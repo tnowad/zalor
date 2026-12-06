@@ -684,7 +684,6 @@ video.no_sound = No sound: this audio format is not supported
 video.seek = Seek
 video.volume = Volume
 
-
 # Group administration (src/group_admin, apps/zalor/src/real/group_admin.rs)
 gadmin.section = Group management
 gadmin.you = You
