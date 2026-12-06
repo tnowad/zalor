@@ -272,6 +272,23 @@ There is no DH or ZRTP-style key agreement. The server hands both sides the same
 and the ROC is tracked per RFC 3711 §3.3.1. **[V-engine]** (`srtp-aes.js`, vectors in
 `tests/js_vectors.rs`). In practice the server can decrypt the media.
 
+Open question (live test 2026-12-06): the first incoming call answered by zalor failed in both
+directions. Every packet from the phone failed authentication (606 audio, 157 video), and the phone
+played none of ours. zalor's derivation, framing and ROC tracking match the engine byte for byte
+(`tests/callee_keys.rs` decrypts packets made by the engine's own `srtp-aes.js`), so the suspect
+is the key **input** on the callee side. `srtp-aes.js` notes that `parseCallConfig` takes the key
+from `zrtc_config.srtpKey` when it is set, and falls back to the session only otherwise. The
+`request` control also carries the session twice, as `session` and as `params.sessId`.
+**[I]**
+
+zalor's `RelaySession` therefore keeps a key ring: the session first, then `params.sessId` when
+it differs, then `zrtc_config.srtpKey`. A peer packet that fails with the active key is tried
+with the engine's fallback ROCs (0, guess ± 1), then with the other keys. If the active key never
+authenticated a packet and another key does, that key becomes the active one for sending too.
+The HMAC tag makes a false match negligible. The app logs the key source (never the bytes), the
+`zrtc_config` SRTP switches, the shape of the `request` control, and the first bad packets
+(MsgType, length, RTP fixed header, SSRC owner, reason) at debug level.
+
 ### 4.4 RTP
 
 1-1 audio header: 20 bytes. `0x90`, PT 112, a random initial seq and ts, ts += 320 per frame.
