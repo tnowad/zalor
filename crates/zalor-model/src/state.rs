@@ -1,10 +1,10 @@
 //! The app state and its reducer.
 
 mod attach;
+mod call_group;
 pub(crate) mod contacts;
 mod list_actions;
 mod msg_actions;
-mod call_group;
 mod snapshot;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};

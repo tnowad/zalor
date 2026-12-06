@@ -1,4 +1,4 @@
-//! Group calls in the call task (`docs/re/calls.md` §10): the [`GroupCallEngine`] and, while a
+//! Group calls in the call task (`docs/re/calls.md` §10): the `GroupCallEngine` and, while a
 //! group call runs, a [`GroupSession`] on the call socket, one jitter buffer and decoder per
 //! member (mixed to the speaker) and one decode thread per member's camera.
 //!

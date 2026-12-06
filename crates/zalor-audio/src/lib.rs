@@ -9,7 +9,7 @@
 //!   need a decoder under a licence `deny.toml` does not allow yet; they come back as
 //!   [`DecodeError::Unsupported`] and the app opens them in the system's player
 //!   (`docs/re/message-actions.md` §7).
-//! - [`player`]: [`Player`] keeps the position, play/pause and seeking, and hands samples to an
+//! - `player`: [`Player`] keeps the position, play/pause and seeking, and hands samples to an
 //!   [`Output`] resampled to the device's rate.
 //! - `cpal_out` (feature `cpal`): the real [`Output`].
 

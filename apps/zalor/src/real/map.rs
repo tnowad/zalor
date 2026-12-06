@@ -129,7 +129,7 @@ pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
     body_named(m, mine, &|_| None)
 }
 
-/// [`body`], with `names` for the users a system line mentions without naming them.
+/// `body`, with `names` for the users a system line mentions without naming them.
 pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> MessageBody {
     let parsed = content::parse_named(m, names);
     let quote = parsed.quote.map(|q| ReplyQuote {

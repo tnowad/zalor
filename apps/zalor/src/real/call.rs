@@ -89,8 +89,8 @@ pub enum CallInput {
     ShareScreen(Option<ScreenSource>),
 }
 
-/// Sends one signal: `api_id` is [`SignalCommand::api_id`], `params` the plaintext JSON of
-/// [`OutgoingSignal::http_params`]. Returns the decrypted `data` of the answer.
+/// Sends one signal: `api_id` is `SignalCommand::api_id`, `params` the plaintext JSON of
+/// `OutgoingSignal::http_params`. Returns the decrypted `data` of the answer.
 pub trait SignalTransport: Send + Sync + 'static {
     fn send(
         &self,

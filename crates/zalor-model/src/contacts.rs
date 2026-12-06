@@ -600,7 +600,7 @@ impl Contacts {
     }
 }
 
-/// What [`Contacts::apply`] wants the user told.
+/// What `Contacts::apply` wants the user told.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Notice {
     None,

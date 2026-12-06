@@ -103,8 +103,10 @@ into a *deleted for everyone* one. So there is no edit action and no "edited" la
 **No server search.** The endpoint table has no message-search call (only friends, stickers and
 recent searches). The PC client searches its own database in a worker (`search-worker`). zalor
 does the same over what the model has: the loaded window of the chat, which grows when history
-is paged in from the server or the synced store. `zalor_model::search` folds case and accents
-(Vietnamese, `đ`, Latin-1 and Latin Extended-A, combining marks) and returns byte ranges;
+is paged in from the server or the synced store. `zalor_model::search::find_matches` folds case
+and accents with the fold every search shares (`zalor_model::text::fold_vietnamese`: Vietnamese,
+`đ`, Latin-1 and Latin Extended-A, combining marks) and returns byte ranges; the global search
+(chat-list-actions.md §9) is the same module;
 `State::search` lists the matching messages oldest first. The bar (`search_bar.rs`) goes to the
 newest match, Up goes older and pages in more history when the loaded matches run out (up to 20
 pages by itself while there is no match at all), Down goes newer, Enter and Shift+Enter do the
