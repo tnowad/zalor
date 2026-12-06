@@ -26,6 +26,7 @@
 //! | [`call`]   | the 1-1 call state machine (`engine-core.js`), [`call::CallIo`] boundary |
 //! | [`relay`]  | the relay media session: `InitZRTP`, ping, SRTP audio and video, RTCP feedback (`backends/zrtc-media.js`) |
 //! | [`video`]  | 1-1 H.264 payloads: packetizer and frame assembler (`native-engine/video.js`) |
+//! | [`bwe`]    | 1-1 video send-side rate control on the `zrtc_config` ladder (`native-engine/send-rate.js`) |
 //!
 //! These are reimplementations from the behaviour of the JS engine and of the
 //! official web bundle's call controller, not translations of their code.
@@ -35,6 +36,7 @@
 //! the value is a parameter instead; timers are `poll_timeout` /
 //! `handle_timeout` pairs driven by the caller.
 
+pub mod bwe;
 pub mod call;
 pub mod callv2;
 pub mod relay;

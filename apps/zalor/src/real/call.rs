@@ -775,6 +775,7 @@ impl<A: AudioIo> CallDriver<A> {
                 log::info!("call: media event {e:?}");
                 self.engine.on_media_event(e, now);
             }
+            RelayEvent::VideoRung(_) => {} // wired by the call driver
         }
     }
 
