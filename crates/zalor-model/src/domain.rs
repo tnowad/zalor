@@ -69,8 +69,23 @@ pub struct Conversation {
     /// A 1-1 chat with a non-friend the account never wrote to: shown behind the one
     /// "Strangers" row of the chat list ([`crate::State::chat_list`]).
     pub stranger: bool,
+    /// "My Cloud" or an Official Account (docs/re/oa-templates.md §3, §4).
+    pub special: SpecialChat,
     /// Bumped by the model on every change, so views can cache by `(id, rev)`.
     pub rev: u64,
+}
+
+/// A conversation the official client draws differently.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum SpecialChat {
+    #[default]
+    None,
+    /// The "send to me" pseudo account (`send2me_id`): "My Cloud" / "My Documents", a cloud
+    /// icon, a fixed subtitle.
+    MyCloud,
+    /// An Official Account (profile `type >= 1`): no online dot, a verified badge when
+    /// `verified`.
+    Official { verified: bool },
 }
 
 impl Conversation {
@@ -87,6 +102,7 @@ impl Conversation {
             pin_ts: None,
             tab: ChatTab::Focused,
             stranger: false,
+            special: SpecialChat::None,
             rev: 0,
         }
     }
@@ -211,6 +227,9 @@ pub enum MessageBody {
     /// A bank account card the account sent ("send bank account", `crate::attach`). The
     /// server's copy comes back as a web card; this is the pending message's body.
     BankAccount(crate::attach::BankCard),
+    /// An Official Account list, e-card, widget or other card-shaped template
+    /// ([`crate::template`]).
+    Template(Box<crate::template::Template>),
     /// A system line (member joined, group renamed, ...), drawn centred without a bubble.
     Notice(String),
     /// The sender recalled the message.
@@ -262,6 +281,7 @@ impl MessageBody {
             },
             Self::Todo(t) => tagged("To-do", t),
             Self::BankAccount(b) => tagged("Bank account", &b.bank_name),
+            Self::Template(t) => t.preview_text(),
             Self::Notice(t) => first(t),
             Self::Recalled => RECALLED_TEXT.to_owned(),
             Self::Unsupported { msg_type } => unsupported_text(msg_type),

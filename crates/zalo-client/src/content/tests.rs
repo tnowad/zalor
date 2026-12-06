@@ -478,11 +478,12 @@ fn official_account_list_and_poll_question() {
         json!([{"type": "l.a.header.full", "title": "Ưu đãi", "description": "Giảm 10%",
                 "href": "https://oa.test/p", "thumb": "https://p.test/t.jpg"}]),
     );
-    let Content::Link(l) = content(&m) else {
+    let Content::Template(t) = content(&m) else {
         panic!("not a card")
     };
+    let h = t.header.unwrap();
     assert_eq!(
-        (l.title.as_str(), l.url.as_str()),
+        (h.title.as_str(), h.url.as_str()),
         ("Ưu đãi", "https://oa.test/p")
     );
     let poll = web(
@@ -506,20 +507,65 @@ fn group_events_become_lines() {
                       "updateMembers": [{"id": "2", "dName": "An"}, {"id": "3", "dName": "Bình"}]});
     assert_eq!(group_event_group(&join).as_deref(), Some("g"));
     assert_eq!(group_event_actor(&join), "1");
+    // Members added by someone else (the official "được X thêm vào nhóm").
     assert_eq!(
-        group_event_text("join", &join, names).as_deref(),
-        Some("An, Bình joined the group")
+        group_event_text("join", &join, "me", names).as_deref(),
+        Some("An, Bình were added to the group by Lan")
     );
     assert_eq!(
-        group_event_text("remove_member", &join, names).as_deref(),
+        group_event_text("remove_member", &join, "me", names).as_deref(),
         Some("Lan removed An, Bình from the group")
     );
     let rename = json!({"group_id": "g", "sourceId": "9", "groupName": "Nhà"});
     assert_eq!(
-        group_event_text("update", &rename, names).as_deref(),
+        group_event_text("update", &rename, "me", names).as_deref(),
         Some("Someone renamed the group to \u{201c}Nhà\u{201d}")
     );
-    assert_eq!(group_event_text("join_request", &rename, names), None);
+    assert_eq!(group_event_text("join_request", &rename, "me", names), None);
+}
+
+#[test]
+fn group_creation_and_joins_read_like_the_official_lines() {
+    let names = |uid: &str| match uid {
+        "1" => Some("Lan".to_owned()),
+        "2" => Some("An".to_owned()),
+        _ => None,
+    };
+    // A new group: the creator alone, then the members the creator added (the account first).
+    let created = json!({"groupId": "g", "sourceId": "1", "creatorId": "1",
+                         "updateMembers": [{"id": "1", "dName": "Lan"}]});
+    assert_eq!(
+        group_event_text("join", &created, "me", names).as_deref(),
+        Some("Lan created the group")
+    );
+    let added = json!({"groupId": "g", "sourceId": "1", "creatorId": "1",
+                       "updateMembers": [{"id": "2", "dName": "An"}, {"id": "me", "dName": "Tôi"}]});
+    assert_eq!(
+        group_event_text("join", &added, "me", names).as_deref(),
+        Some("You, An were added to the group by Lan")
+    );
+    let only_me = json!({"groupId": "g", "sourceId": "1", "updateMembers": [{"id": "me"}]});
+    assert_eq!(
+        group_event_text("join", &only_me, "me", names).as_deref(),
+        Some("You were added to the group by Lan")
+    );
+    let by_me = json!({"groupId": "g", "sourceId": "me", "updateMembers": [{"id": "2"}]});
+    assert_eq!(
+        group_event_text("join", &by_me, "me", names).as_deref(),
+        Some("An was added to the group by you")
+    );
+    let self_join = json!({"groupId": "g", "sourceId": "2", "creatorId": "1",
+                           "updateMembers": [{"id": "2", "dName": "An"}]});
+    assert_eq!(
+        group_event_text("join", &self_join, "me", names).as_deref(),
+        Some("An joined the group")
+    );
+    let link =
+        json!({"groupId": "g", "sourceId": "1", "info": {"group_link": "https://zalo.me/g/abc"}});
+    assert_eq!(
+        group_event_text("new_link", &link, "me", names).as_deref(),
+        Some("Join group link: https://zalo.me/g/abc")
+    );
 }
 
 #[test]
@@ -536,3 +582,5 @@ fn unknown_types_are_unsupported() {
         Content::Text { .. }
     ));
 }
+
+mod templates;

@@ -35,7 +35,9 @@ mod attach;
 mod call;
 mod composer;
 mod connection;
+mod emoji;
 mod files;
+mod group_create;
 mod group_tools;
 mod known;
 mod map;
@@ -298,12 +300,8 @@ impl<T: Transport + 'static> Live<T> {
         };
         let text = {
             let names = self.names();
-            zalo_client::content::group_event_text(&c.act, &c.data, |uid| {
-                if uid == self.uid {
-                    Some("You".to_owned())
-                } else {
-                    names.user(uid).map(str::to_owned)
-                }
+            zalo_client::content::group_event_text(&c.act, &c.data, &self.uid, |uid| {
+                names.user(uid).map(str::to_owned)
             })
         };
         let Some(text) = text else {
@@ -1072,6 +1070,7 @@ impl<P: Platform> Runner<P> {
     }
 
     async fn startup(&mut self) {
+        emoji::spawn_load(&*self.platform, &self.events);
         let p = self.platform.clone();
         match blocking(move || p.load_session()).await {
             Ok(Some(session)) => {
@@ -1426,6 +1425,12 @@ impl<P: Platform> Runner<P> {
                 Some(live) => attach::command(&live, c),
                 None => attach::refuse(&self.events, c, "not signed in"),
             },
+            Command::CreateGroup(group) => match live {
+                Some(live) => group_create::command(live, group),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::GroupTools(c) => match live {
                 Some(live) => group_tools::command(live, c),
                 None => self.emit(ClientEvent::Error {
@@ -1609,7 +1614,13 @@ impl<P: Platform> Runner<P> {
                     log::debug!("an upload control without a file id or url: {}", c.act_type);
                 }
             }
-            RealtimeEvent::Control(c) if c.act_type == "group" => live.group_event(&c),
+            RealtimeEvent::Control(c) if c.act_type == "group" => {
+                // Added to a new group (or created it elsewhere): list it before its lines.
+                if c.act == "join" {
+                    group_create::joined(&live, &c.data);
+                }
+                live.group_event(&c);
+            }
             RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {
                 let c = *c;
                 if !self.call_input(call::CallInput::Control {

@@ -12,6 +12,7 @@ use crate::domain::{
     Profile, QrImage, Sticker, SyncPhase, SyncStatus,
 };
 use crate::event::{ClientEvent, Command};
+use crate::group_create::NewGroup;
 use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
@@ -101,6 +102,8 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
+    /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
+    emoji_sheet: Option<crate::emoji::EmojiSheet>,
 }
 
 impl State {
@@ -292,6 +295,19 @@ impl State {
             },
             _ => None,
         }
+    }
+
+    /// Asks the client to create `group`, or says why it cannot be created.
+    pub fn create_group(&mut self, group: NewGroup) -> Result<Command, &'static str> {
+        match group.problem() {
+            Some(problem) => Err(problem),
+            None => Ok(Command::CreateGroup(group)),
+        }
+    }
+
+    /// Takes the emoji sheet the client delivered, once (the UI keeps it as a texture).
+    pub fn take_emoji_sheet(&mut self) -> Option<crate::emoji::EmojiSheet> {
+        self.emoji_sheet.take()
     }
 
     /// Starts (or restarts, after expiry) QR login.
@@ -938,6 +954,14 @@ impl State {
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
+            ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
+            ClientEvent::GroupCreated { conversation, open } => {
+                let id = conversation.id.clone();
+                self.merge_conversations(vec![conversation]);
+                if open {
+                    follow_ups.extend(self.open_conversation(&id));
+                }
+            }
         }
         follow_ups
     }
@@ -1310,6 +1334,7 @@ impl State {
                 existing.pin_ts = incoming.pin_ts;
                 existing.tab = incoming.tab;
                 existing.stranger = incoming.stranger;
+                existing.special = incoming.special;
                 if !reading {
                     existing.unread = incoming.unread;
                     existing.marked_unread = incoming.marked_unread;
@@ -1329,14 +1354,23 @@ impl State {
     }
 
     fn insert_placeholder(&mut self, conv: &ConvId, sender: &UserId) {
-        let name = self.display_name(sender).to_owned();
-        let mut c = Conversation::new(
-            conv.clone(),
-            ConversationKind::Direct {
-                peer: sender.clone(),
-            },
-            name,
-        );
+        // A group's first message (a new group): a group row until the client names it.
+        let mut c = if let Some(group) = conv.as_str().strip_prefix("g:") {
+            Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 0 },
+                group,
+            )
+        } else {
+            let name = self.display_name(sender).to_owned();
+            Conversation::new(
+                conv.clone(),
+                ConversationKind::Direct {
+                    peer: sender.clone(),
+                },
+                name,
+            )
+        };
         c.rev = 1;
         self.conversations.insert(conv.clone(), c);
         self.resort();

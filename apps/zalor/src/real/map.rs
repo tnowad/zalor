@@ -18,7 +18,7 @@ use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
     MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
-    RichText, Sticker, Timestamp, UserId,
+    RichText, SpecialChat, Sticker, Timestamp, UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -211,9 +211,42 @@ pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
             poll_id,
         }),
         Content::Todo(t) => MessageBody::Todo(t),
+        Content::Template(t) => MessageBody::Template(Box::new(template(t))),
         Content::Notice(t) => MessageBody::Notice(t),
         Content::Recalled => MessageBody::Recalled,
         Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
+    }
+}
+
+/// A parsed template as the model's.
+fn template(t: zalo_client::content::Template) -> zalor_model::Template {
+    use zalo_client::content::TemplateKind as K;
+    use zalor_model::{TemplateButton, TemplateItem, TemplateKind};
+    let item = |i: zalo_client::content::TemplateItem| TemplateItem {
+        title: i.title,
+        description: i.description,
+        thumb_url: opt(i.thumb),
+        url: opt(i.url),
+    };
+    zalor_model::Template {
+        kind: match t.kind {
+            K::OaList => TemplateKind::OaList,
+            K::Ecard => TemplateKind::Ecard,
+            K::Widget => TemplateKind::Widget,
+            K::Generic => TemplateKind::Generic,
+        },
+        header: t.header.map(item),
+        rows: t.rows.into_iter().map(item).collect(),
+        buttons: t
+            .buttons
+            .into_iter()
+            .map(|b| TemplateButton {
+                label: b.label,
+                url: opt(b.url),
+            })
+            .collect(),
+        avatar_url: opt(t.avatar),
+        preview: t.preview,
     }
 }
 
@@ -253,6 +286,13 @@ pub fn conversation(row: &ChatRow) -> Conversation {
     };
     let mut c = Conversation::new(conv_id(thread, &row.id), kind, &row.name);
     c.avatar_url = non_empty(&row.avatar);
+    c.special = if row.send_to_me {
+        SpecialChat::MyCloud
+    } else if let Some(verified) = row.official {
+        SpecialChat::Official { verified }
+    } else {
+        SpecialChat::None
+    };
     if let Some(ts) = row.ts.and_then(|t| i64::try_from(t).ok()) {
         c.last_activity = Timestamp(ts);
         if row.has_message() {

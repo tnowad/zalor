@@ -4,23 +4,21 @@
 //! [`crate::emoji_data`] table), search by Unicode name, and up to [`MAX_RECENT`] recently
 //! used emoji first.
 //!
-//! Emoji render with egui's bundled monochrome emoji fonts (`NotoEmoji` and `emoji-icon-font`, the
+//! Emoji are drawn from Zalo's sprite sheet once the client has it ([`crate::emoji_art`]);
+//! before that, or without it, they render with egui's bundled monochrome emoji fonts (`NotoEmoji` and `emoji-icon-font`, the
 //! `monochrome_emoji_fonts` feature) until colour emoji are enabled (docs/ui-reference.md §5
 //! step 2). The lists avoid variation selectors (U+FE0F) and ZWJ
 //! sequences, which those fonts cannot shape; a test checks that every one has glyphs.
 
-use egui::{Button, FontId, Response, RichText, Ui, vec2};
+use egui::{Response, RichText, Ui, vec2};
 
 const COLUMNS: usize = 8;
 const CELL: f32 = 34.0;
 
+/// An emoji cell: Zalo's sprite when the sheet is loaded, else the emoji font
+/// ([`crate::emoji_art`]).
 fn emoji_button(ui: &mut Ui, emoji: &str, size: f32) -> Response {
-    ui.add_sized(
-        [CELL, CELL],
-        Button::new(RichText::new(emoji).font(FontId::proportional(size)))
-            .frame_when_inactive(false),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    crate::emoji_art::button(ui, emoji, size, CELL)
 }
 
 /// Most recently used emoji kept (as the official picker).
@@ -118,12 +116,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
         }
         for (i, (_, title, list)) in categories.iter().enumerate() {
             let icon = list.first().map_or("?", |(e, _)| e);
-            if ui
-                .add_sized(
-                    [26.0, 26.0],
-                    Button::new(RichText::new(icon).font(FontId::proportional(15.0)))
-                        .frame_when_inactive(false),
-                )
+            if crate::emoji_art::button(ui, icon, 15.0, 26.0)
                 .on_hover_text(*title)
                 .clicked()
             {
@@ -211,7 +204,7 @@ mod tests {
         for (_, _, list) in crate::emoji_data::CATEGORIES {
             for (emoji, name) in *list {
                 assert!(
-                    fonts.has_glyphs(&FontId::proportional(20.0), emoji),
+                    fonts.has_glyphs(&egui::FontId::proportional(20.0), emoji),
                     "{name}"
                 );
                 assert_eq!(emoji.chars().count(), 1);

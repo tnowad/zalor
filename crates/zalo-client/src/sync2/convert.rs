@@ -21,8 +21,12 @@ pub fn msg_type_name(msg_type: i32) -> String {
         12 => "chat.recommended",
         18 => "chat.location.new",
         19 => "chat.video.msg",
+        // Official Account templates (docs/re/oa-templates.md).
+        15 => "chat.list.action",
         20 => "chat.system",
-        21 | 24 | 53 => "chat.link",
+        21 => "chat.link",
+        24 => "chat.webcontent",
+        53 => "chat.webcontent.v2",
         22 => "share.file",
         23 => "chat.gif",
         25 => "chat.live",
@@ -113,6 +117,12 @@ fn content(m: &SyncedMessage, text: bool) -> Value {
     }
     if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(&m.content) {
         return v;
+    }
+    // An Official Account template is all of its parts (header, rows).
+    if m.msg_type == 15
+        && let Some(parts @ Value::Array(_)) = m.meta.as_ref().and_then(|meta| meta.get("attachs"))
+    {
+        return parts.clone();
     }
     if let Some(a) = m
         .meta

@@ -12,7 +12,7 @@ use zalor_model::text::matches_search;
 use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, State, Timestamp};
 
 use crate::theme::{self, Palette};
-use crate::{avatar, icons, time_fmt};
+use crate::{icons, time_fmt};
 
 const ROW_HEIGHT: f32 = 72.0;
 const AVATAR: f32 = 48.0;
@@ -28,6 +28,8 @@ pub struct ChatList {
     tab: ChatTab,
     /// Showing the conversations behind the "Strangers" line.
     strangers: bool,
+    /// The "Create group" dialog, while open.
+    new_group: Option<crate::new_group::NewGroupDialog>,
 }
 
 /// What a list line is: a conversation, or the folded strangers.
@@ -43,7 +45,26 @@ enum Line<'a> {
 impl ChatList {
     /// Shows the list. Returns the conversation the user clicked.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
-        search_field(ui, "zalor-chat-search", &mut self.search);
+        // The search field, then "Create group" as in Zalo PC's list header.
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let width = (ui.available_width() - SEARCH_HEIGHT - 4.0).max(80.0);
+            ui.allocate_ui(vec2(width, SEARCH_HEIGHT), |ui| {
+                search_field(ui, "zalor-chat-search", &mut self.search);
+            });
+            if crate::widgets::icon_button(
+                ui,
+                icons::USERS_THREE,
+                SEARCH_HEIGHT,
+                "Create group",
+                true,
+                self.new_group.is_some(),
+            )
+            .clicked()
+            {
+                self.new_group = Some(crate::new_group::NewGroupDialog::default());
+            }
+        });
         ui.add_space(4.0);
         let searching = !self.search.is_empty();
         if !searching {
@@ -124,6 +145,22 @@ impl ChatList {
             },
         );
         clicked
+    }
+}
+
+impl ChatList {
+    /// The "Create group" dialog, when open. Returns the group to create once it is confirmed.
+    pub fn new_group_dialog(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+    ) -> Option<zalor_model::NewGroup> {
+        let dialog = self.new_group.as_mut()?;
+        let (group, closed) = dialog.show(ctx, state);
+        if closed {
+            self.new_group = None;
+        }
+        group
     }
 }
 
@@ -358,14 +395,7 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     }
 
     let center = Pos2::new(fill_rect.min.x + 8.0 + AVATAR / 2.0, rect.center().y);
-    avatar::show(
-        ui,
-        state,
-        center,
-        AVATAR,
-        (&conv.name, conv.id.as_str()),
-        conv.avatar_url.as_deref(),
-    );
+    crate::special_chat::avatar(ui, state, conv, center, AVATAR);
 
     let unread = conv.has_unread();
     let text_left = center.x + AVATAR / 2.0 + 12.0;

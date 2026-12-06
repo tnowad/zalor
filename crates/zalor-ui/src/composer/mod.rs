@@ -19,7 +19,7 @@ pub mod action;
 mod draft;
 mod format;
 pub mod icons;
-mod shortcuts;
+pub(crate) mod shortcuts;
 mod stickers;
 pub mod styled;
 mod suggest;
@@ -385,6 +385,7 @@ impl Composer {
                         .show(ui)
                 })
                 .inner;
+            crate::emoji_art::paint(ui.painter(), &output.galley, output.galley_pos, p.text);
             styled::paint_markers(
                 ui.painter(),
                 &output.galley,

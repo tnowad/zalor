@@ -184,6 +184,9 @@ impl ChatList {
                 r.stranger = !people.contains_key(r.id.as_str())
                     && !ctx.names.is_official(&r.id)
                     && !r.responded_by_me;
+                if ctx.names.is_official(&r.id) {
+                    r.official = Some(ctx.names.is_verified(&r.id));
+                }
             }
             if r.group && r.name.is_empty() {
                 r.name.clone_from(&r.id);
@@ -378,6 +381,8 @@ pub struct ChatRow {
     pub stranger: bool,
     /// The "My Documents" (send to me) row.
     pub send_to_me: bool,
+    /// A 1-1 chat with an Official Account: `Some(verified)`.
+    pub official: Option<bool>,
 }
 
 impl ChatRow {
@@ -491,6 +496,7 @@ pub fn empty_row(group: bool, id: &str, name: &str) -> ChatRow {
         responded_by_me: false,
         stranger: false,
         send_to_me: false,
+        official: None,
     }
 }
 
@@ -570,6 +576,8 @@ pub struct Names {
     profiled: HashSet<String>,
     /// Official accounts (mini profile `type` >= 1).
     official: HashSet<String>,
+    /// The verified ones among them ([`oa_verified`]).
+    verified: HashSet<String>,
 }
 
 /// Names fetched by [`fetch_names`].
@@ -580,6 +588,15 @@ pub struct FetchedNames {
     /// The users among those looked up that are official accounts (mini profile `type` >= 1,
     /// the PC client's `isOATypeAsync`).
     pub official: HashSet<String>,
+    /// The verified official accounts among them ([`oa_verified`]).
+    pub verified: HashSet<String>,
+}
+
+/// Whether an official account of profile `type` `kind` is verified: the third binary digit
+/// from the left is 1 (the PC client's `isOAVerifiedByInfo`, docs/re/oa-templates.md §4).
+pub fn oa_verified(kind: i64) -> bool {
+    let bits = format!("{kind:b}");
+    kind > 0 && bits.len() >= 3 && bits.as_bytes()[2] == b'1'
 }
 
 impl Names {
@@ -598,6 +615,11 @@ impl Names {
     /// Whether `uid` is known to be an official account.
     pub fn is_official(&self, uid: &str) -> bool {
         self.official.contains(uid)
+    }
+
+    /// Whether `uid` is known to be a verified official account.
+    pub fn is_verified(&self, uid: &str) -> bool {
+        self.verified.contains(uid)
     }
 
     /// The ids among `users` whose mini profile (name and account type) was not asked for
@@ -683,6 +705,7 @@ impl Names {
         }
         self.profiled.extend(fetched.users.keys().cloned());
         self.official.extend(fetched.official.iter().cloned());
+        self.verified.extend(fetched.verified.iter().cloned());
     }
 
     /// Forgets that lookups failed, so the ids are asked for again.
@@ -719,6 +742,9 @@ pub async fn fetch_names<T: Transport>(
         for (uid, p) in &profiles {
             if p.kind >= 1 {
                 out.official.insert(uid.clone());
+                if oa_verified(p.kind) {
+                    out.verified.insert(uid.clone());
+                }
             }
             let name = mini_profile_name(p);
             if !name.is_empty() {
@@ -881,6 +907,7 @@ mod tests {
             users: HashMap::from([("oa".into(), "Shop".into()), ("s2".into(), "Hai".into())]),
             groups: HashMap::new(),
             official: HashSet::from(["oa".to_owned()]),
+            verified: HashSet::from(["oa".to_owned()]),
         });
         let mut answered = activity(false, "s3", 250);
         answered.responded_by_me = true;
@@ -908,6 +935,19 @@ mod tests {
         let names: Vec<&str> = collapsed.iter().map(|r| r.name.as_str()).collect();
         assert_eq!(names, ["Strangers (2)", "s3", "Shop", "Friend"]);
         assert_eq!(collapsed[0].preview, "Hai: msg s2");
+        let shop = collapsed.iter().find(|r| r.id == "oa").unwrap();
+        assert_eq!(shop.official, Some(true));
+    }
+
+    #[test]
+    fn verified_official_accounts() {
+        // `type` in binary, third digit from the left (`isOAVerifiedByInfo`).
+        assert!(oa_verified(0b101));
+        assert!(oa_verified(0b111));
+        assert!(!oa_verified(0b100));
+        assert!(!oa_verified(0b11));
+        assert!(!oa_verified(1));
+        assert!(!oa_verified(0));
     }
 
     /// Sort key: pin order, then the last activity.
@@ -986,7 +1026,7 @@ mod tests {
         n.insert_fetched(&FetchedNames {
             users: HashMap::from([("2".into(), "Two".into())]),
             groups: HashMap::new(),
-            official: HashSet::new(),
+            ..FetchedNames::default()
         });
         assert_eq!(n.user("2"), Some("Two"));
         assert!(!n.insert_user("2", "Two"));

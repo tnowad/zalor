@@ -161,7 +161,7 @@ pub(crate) fn album_id(m: &Message) -> Option<&str> {
 }
 
 /// Draws `texture` cropped to fill `rect` (centre crop, like a grid thumbnail).
-fn paint_cover(ui: &Ui, texture: &egui::TextureHandle, rect: Rect, radius: f32) {
+pub(crate) fn paint_cover(ui: &Ui, texture: &egui::TextureHandle, rect: Rect, radius: f32) {
     let size = texture.size_vec2();
     if size.x <= 0.0 || size.y <= 0.0 {
         return;
@@ -178,7 +178,7 @@ fn paint_cover(ui: &Ui, texture: &egui::TextureHandle, rect: Rect, radius: f32) 
         .paint_at(ui, rect);
 }
 
-fn placeholder(ui: &Ui, rect: Rect, icon: &str, radius: u8) {
+pub(crate) fn placeholder(ui: &Ui, rect: Rect, icon: &str, radius: u8) {
     let p = theme::palette(ui);
     ui.painter()
         .rect_filled(rect, CornerRadius::same(radius), p.input_bg);
@@ -387,6 +387,8 @@ pub(crate) struct CardLayout {
     pub footer: Option<Arc<Galley>>,
     /// Opened in the browser on click.
     pub target: Option<String>,
+    /// A template message, drawn by [`crate::template_card`] instead of the parts above.
+    pub template: Option<crate::template_card::TemplateLayout>,
 }
 
 fn wrapped(
@@ -418,6 +420,19 @@ pub(crate) fn card_layout(
     body: &MessageBody,
     max_width: f32,
 ) -> Option<CardLayout> {
+    if let MessageBody::Template(t) = body {
+        let l = crate::template_card::layout(painter, p, t, crate::template_card::width(max_width));
+        return Some(CardLayout {
+            size: l.size,
+            banner: None,
+            lead: None,
+            title: None,
+            body: None,
+            footer: None,
+            target: None,
+            template: Some(l),
+        });
+    }
     let width = card_width(max_width);
     let text_width = |lead: bool| if lead { width - TILE - 12.0 } else { width };
     let (banner, lead, title, text, footer, target) = match body {
@@ -539,6 +554,7 @@ pub(crate) fn card_layout(
         body,
         footer,
         target,
+        template: None,
     })
 }
 
@@ -550,6 +566,10 @@ pub(crate) fn paint_card(
     rect: Rect,
     response: &egui::Response,
 ) {
+    if let Some(t) = &card.template {
+        crate::template_card::paint(ui, state, t, rect, response);
+        return;
+    }
     let p = theme::palette(ui);
     let painter = ui.painter();
     let mut y = rect.min.y;

@@ -52,6 +52,12 @@ pub trait Platform: Send + Sync + 'static {
         }
     }
 
+    /// Where Zalo's emoji sheet is cached (`real/emoji.rs`). `None` (the default, and in
+    /// tests) skips fetching the sheet: emoji stay drawn with fonts.
+    fn emoji_cache(&self) -> Option<zalo_client::emoji_sheet::Cache> {
+        None
+    }
+
     /// A last change to the realtime config before connecting (tests shorten timers).
     fn tune_realtime(&self, _config: &mut RealtimeConfig) {}
 
@@ -152,6 +158,10 @@ impl Platform for SystemPlatform {
 
     fn sync_root(&self) -> zalo_client::Result<PathBuf> {
         zalo_client::session::data_dir()
+    }
+
+    fn emoji_cache(&self) -> Option<zalo_client::emoji_sheet::Cache> {
+        zalo_client::emoji_sheet::Cache::in_default_dir()
     }
 
     fn clear_queue_store(&self) {

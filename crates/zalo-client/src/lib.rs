@@ -28,6 +28,7 @@ pub mod call;
 pub mod codec;
 pub mod compose;
 pub mod content;
+pub mod emoji_sheet;
 pub mod endpoints;
 pub mod error;
 pub mod hosts;

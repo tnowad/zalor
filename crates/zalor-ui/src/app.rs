@@ -410,6 +410,9 @@ impl UiApp {
         }
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
+        if let Some(sheet) = core.state_mut().take_emoji_sheet() {
+            crate::emoji_art::install(ui.ctx(), sheet);
+        }
         drop(core);
         self.prefs.zoom = ui.ctx().zoom_factor();
         let time = ui.input(|i| i.time);
@@ -588,6 +591,12 @@ impl UiApp {
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
+        }
+        if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
+            match core.state_mut().create_group(group) {
+                Ok(command) => core.dispatch(command),
+                Err(problem) => log::warn!("group not created: {problem}"),
+            }
         }
     }
 

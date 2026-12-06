@@ -269,6 +269,7 @@ impl Visual {
             | MessageBody::Location(_)
             | MessageBody::Poll(_)
             | MessageBody::Todo(_)
+            | MessageBody::Template(_)
             | MessageBody::BankAccount(_) => Self::Card { size: Vec2::ZERO },
             MessageBody::Text(_)
             | MessageBody::RichText(_)
@@ -918,7 +919,7 @@ fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<u
     let mut links = Vec::new();
     let mut at = 0;
     for range in find_links(text) {
-        job.append(&text[at..range.start], 0.0, normal.clone());
+        crate::emoji_art::append(&mut job, &text[at..range.start], 0.0, &normal);
         job.append(&text[range.clone()], 0.0, link.clone());
         let chars_before = text[..range.start].chars().count();
         let chars = text[range.clone()].chars().count();
@@ -928,7 +929,7 @@ fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<u
         ));
         at = range.end;
     }
-    job.append(&text[at..], 0.0, normal);
+    crate::emoji_art::append(&mut job, &text[at..], 0.0, &normal);
     job.wrap.max_width = max_width;
     (job, links)
 }
@@ -1312,6 +1313,7 @@ fn paint_bubble_text(
     match layout.visual {
         Visual::Text => {
             painter.galley(body_pos, layout.body.clone(), Color32::PLACEHOLDER);
+            crate::emoji_art::paint(painter, &layout.body, body_pos, theme::palette(ui).text);
             text_y += layout.body.size().y + 4.0;
             open_links(ui, layout, body_pos, response);
         }

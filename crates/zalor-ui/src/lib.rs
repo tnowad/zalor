@@ -21,6 +21,7 @@ mod composer;
 mod contacts;
 mod conversation;
 mod dialogs;
+mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
 pub mod fonts;
@@ -38,6 +39,7 @@ mod message_log;
 mod message_parts;
 mod modal;
 mod model;
+mod new_group;
 #[cfg(test)]
 mod perf_tests;
 mod pin_banner;
@@ -47,6 +49,8 @@ mod reactions;
 #[cfg(test)]
 mod responsive_tests;
 mod shell;
+mod special_chat;
+mod template_card;
 pub mod theme;
 mod time_fmt;
 #[cfg(test)]

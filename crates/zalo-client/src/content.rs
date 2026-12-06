@@ -9,6 +9,9 @@ use serde_json::{Map, Value};
 
 use crate::api::GroupMsg;
 
+mod template;
+pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
+
 /// What a message shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
@@ -35,6 +38,8 @@ pub enum Content {
         poll_id: Option<i64>,
     },
     Todo(String),
+    /// An Official Account list, e-card, widget or other card ([`Template`]).
+    Template(Template),
     /// A system line: member and group changes, pins, reminders, ...
     Notice(String),
     Recalled,
@@ -550,22 +555,6 @@ fn contact(c: &Value, p: &Value) -> Contact {
     }
 }
 
-/// `chat.list.action` (Official Account templates): an item list, or one object; the first
-/// item with a title becomes a card.
-fn list_action(content: &Value) -> Option<Link> {
-    let items: Vec<&Value> = match content {
-        Value::Array(a) => a.iter().collect(),
-        Value::Object(o) => o
-            .get("items")
-            .and_then(Value::as_array)
-            .map_or_else(|| vec![content], |a| a.iter().collect()),
-        _ => Vec::new(),
-    };
-    let item = items.into_iter().find(|i| !s(i, "title").is_empty())?;
-    let p = object(item.get("params"));
-    Some(link(item, &p))
-}
-
 /// `content.params` (or `content`) `{latitude, longitude}` / `{lat, long}`.
 fn location(c: &Value, p: &Value) -> Location {
     let pick = |keys: &[&str]| {
@@ -596,17 +585,18 @@ fn notice_text(m: &GroupMsg, c: &Value, p: &Value) -> String {
     if !label.is_empty() {
         return label;
     }
-    for v in [
-        p.get("msg"),
-        p.get("customMsg").and_then(|x| x.get("msg")),
-        object(p.get("custom_message")).get("msg"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let t = localised(v);
-        if !t.is_empty() {
-            return t;
+    let custom = p.get("customMsg").cloned().unwrap_or(Value::Null);
+    let admin = object(p.get("custom_message"));
+    for (found, highlights) in [
+        (p.get("msg"), p.get("highLightsV2")),
+        (custom.get("msg"), custom.get("highLightsV2")),
+        (admin.get("msg"), admin.get("highLightsV2")),
+    ] {
+        let Some(msg) = found else { continue };
+        // `%1$s` placeholders name users and times (`highLightsV2`).
+        let line = template::substitute(&localised(msg), highlights, &|_| "Someone".to_owned());
+        if !line.is_empty() {
+            return line;
         }
     }
     let title = first(c, &["title", "description"]);
@@ -639,34 +629,76 @@ pub fn group_event_actor(data: &Value) -> String {
 /// `act` names and `data` (`sourceId` the actor, `updateMembers[].dName` the members,
 /// `groupName`). `name` looks up a display name by uid. `None` for events the chat does not
 /// show (join requests, settings sync, ...).
+///
+/// `self_uid` is the account: it is named "You" and listed first, as the official client does
+/// (`addGroupEventMessages`, docs/re/group-create.md §3).
 pub fn group_event_text(
     act: &str,
     data: &Value,
+    self_uid: &str,
     name: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
     let actor_id = s(data, "sourceId");
-    let actor = name(&actor_id)
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "Someone".to_owned());
-    let members: Vec<String> = data
+    let is_me = |uid: &str| !uid.is_empty() && uid == self_uid;
+    let actor = if is_me(&actor_id) {
+        "You".to_owned()
+    } else {
+        name(&actor_id)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Someone".to_owned())
+    };
+    let list: Vec<(String, String)> = data
         .get("updateMembers")
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
                 .filter_map(|m| {
-                    let n = or(s(m, "dName"), name(&s(m, "id")).unwrap_or_default());
-                    (!n.is_empty()).then_some(n)
+                    let id = s(m, "id");
+                    let n = if is_me(&id) {
+                        "You".to_owned()
+                    } else {
+                        or(s(m, "dName"), name(&id).unwrap_or_default())
+                    };
+                    (!n.is_empty()).then_some((id, n))
                 })
                 .collect()
         })
         .unwrap_or_default();
-    let members = if members.is_empty() {
+    let mut ordered = list.clone();
+    ordered.sort_by_key(|(id, _)| !is_me(id));
+    let count = ordered.len();
+    let members = if ordered.is_empty() {
         actor.clone()
     } else {
-        members.join(", ")
+        ordered
+            .iter()
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     };
+    let creator = s(data, "creatorId");
     Some(match act {
-        "join" => format!("{members} joined the group"),
+        // One member joining by themselves; the creator alone is the creation; anything else
+        // is members added by the actor.
+        "join" if count == 1 && list[0].0 == creator && !creator.is_empty() => {
+            format!("{actor} created the group")
+        }
+        "join" if count <= 1 && (list.is_empty() || list[0].0 == actor_id) => {
+            format!("{members} joined the group")
+        }
+        "join" => {
+            let verb = if count > 1 || members == "You" {
+                "were"
+            } else {
+                "was"
+            };
+            let by = if is_me(&actor_id) {
+                "you"
+            } else {
+                actor.as_str()
+            };
+            format!("{members} {verb} added to the group by {by}")
+        }
         "leave" => format!("{members} left the group"),
         "remove_member" => format!("{actor} removed {members} from the group"),
         "block_member" => format!("{actor} blocked {members} from the group"),
@@ -681,7 +713,10 @@ pub fn group_event_text(
         "update_avatar" => format!("{actor} changed the group photo"),
         "add_admin" => format!("{actor} made {members} an admin"),
         "remove_admin" => format!("{actor} removed {members} as admin"),
-        "new_link" => format!("{actor} created a new group link"),
+        "new_link" => match data.get("info").map(|i| s(i, "group_link")) {
+            Some(link) if !link.is_empty() => format!("Join group link: {link}"),
+            _ => format!("{actor} created a new group link"),
+        },
         "update_setting" => format!("{actor} changed the group settings"),
         "new_pin_topic" | "pin_message" => format!("{actor} pinned a message"),
         "unpin_topic" => format!("{actor} unpinned a message"),
@@ -724,7 +759,7 @@ fn parse_content(m: &GroupMsg) -> Content {
         };
     }
     if kind == "chat.list.action" && !m.content.is_string() {
-        return list_action(&m.content).map_or_else(|| unsupported(kind), Content::Link);
+        return template::oa_list(&m.content).map_or_else(|| unsupported(kind), Content::Template);
     }
     match &m.content {
         Value::String(body) => match kind {
@@ -754,6 +789,10 @@ fn parse_content(m: &GroupMsg) -> Content {
 fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
     let params = object(content.get("params"));
     match kind {
+        // A system line in a text message (`msginfo.actionlist`, MSG_INFO_CHAT).
+        "webchat" | "chat.text" if s(content, "action") == "msginfo.actionlist" => {
+            Content::Notice(notice_text(m, content, &params))
+        }
         "webchat" | "chat.text" => text(m, first(content, &["title", "msg", "description"])),
         "chat.photo" | "chat.doodle" => Content::Photo(photo(content, &params)),
         "chat.video.msg" | "chat.video" => Content::Video(video(content, &params)),
@@ -767,9 +806,16 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
             Content::Todo(or(first(&item, &["content"]), s(content, "title")))
         }
         "group.poll" | "chat.poll" => poll(m, content, &params),
-        "chat.recommended" | "chat.link" | "chat.webcontent" | "chat.ecard" => {
-            recommended(m, kind, content, &params)
+        "chat.ecard" => Content::Template(template::ecard(content, &params)),
+        "chat.webcontent" | "chat.webcontent.v2" => {
+            // Text only: a system line, as the phone shows it; with buttons, a card.
+            match template::widget(content, &params, &|_| "Someone".to_owned()) {
+                Some(t) if t.buttons.is_empty() => Content::Notice(t.preview),
+                Some(t) => Content::Template(t),
+                None => unsupported(kind),
+            }
         }
+        "chat.recommended" | "chat.link" => recommended(m, kind, content, &params),
         "chat.system" | "chat.group" => Content::Notice(notice_text(m, content, &params)),
         other if other.starts_with("group.") || is_custom_notice(&params) => {
             let line = notice_text(m, content, &params);
@@ -779,7 +825,10 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
                 Content::Notice(line)
             }
         }
-        _ => unsupported(kind),
+        // An unknown type: its title, text, picture and buttons as a card, if it has any.
+        _ => {
+            template::generic(content, &params).map_or_else(|| unsupported(kind), Content::Template)
+        }
     }
 }
 

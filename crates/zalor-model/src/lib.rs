@@ -13,12 +13,15 @@ pub mod attach;
 pub mod compose;
 mod content;
 mod domain;
+pub mod emoji;
 mod event;
+pub mod group_create;
 pub mod group_tools;
 mod ids;
 mod pins;
 mod reactions;
 mod state;
+pub mod template;
 pub mod text;
 pub mod video;
 mod window;
@@ -32,15 +35,18 @@ pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
     ConnectionState, Conversation, ConversationKind, DeliveryStatus, IncomingMessage, ListEntry,
-    Message, MessageBody, Preview, Profile, QrImage, Sticker, SyncPhase, SyncStatus,
+    Message, MessageBody, Preview, Profile, QrImage, SpecialChat, Sticker, SyncPhase, SyncStatus,
 };
 pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
+pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
+pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;
 pub use state::{HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, Session, State};
+pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use window::MessageWindow;
 
