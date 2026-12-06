@@ -4,6 +4,7 @@ use crate::attach::{AttachCommand, AttachEvent};
 use crate::compose::{
     ComposerLoad, GroupMembers, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
 };
+use crate::contacts::{ContactsCommand, ContactsEvent};
 use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus, TopMember,
@@ -277,6 +278,8 @@ pub enum ClientEvent {
     Attach(AttachEvent),
     /// Polls, reminders and notes ([`crate::group_tools`]).
     GroupTools(ToolEvent),
+    /// Friend requests, blocking, birthdays and lookups ([`crate::contacts`]).
+    Contacts(ContactsEvent),
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
     /// until then, or if it never comes, emoji are drawn with fonts.
     EmojiSheetLoaded(EmojiSheet),
@@ -427,6 +430,8 @@ pub enum Command {
     Attach(AttachCommand),
     /// Polls, reminders and notes ([`crate::group_tools`]).
     GroupTools(ToolCommand),
+    /// Friend requests, blocking, lookups and profiles ([`crate::contacts`]).
+    Contacts(ContactsCommand),
     /// Create a group (the chat list's "New group"). Answered with
     /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
     CreateGroup(NewGroup),

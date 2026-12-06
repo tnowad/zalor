@@ -27,6 +27,8 @@ pub enum ConversationAction {
     Back,
     /// The user edited the composer (the model throttles the typing call).
     Typing,
+    /// The profile dialog, unblock: from the header and the strip under it.
+    Contacts(crate::contacts::ContactsAction),
 }
 
 /// How the conversation fits the window's layout.
@@ -73,6 +75,24 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
     crate::special_chat::avatar(ui, state, c, center, avatar);
     crate::presence::dot_for(ui, state, c, center, avatar);
+    if let ConversationKind::Direct { peer } = &c.kind
+        && c.special == zalor_model::SpecialChat::None
+    {
+        let hit = egui::Rect::from_center_size(center, egui::Vec2::splat(avatar));
+        let profile = ui
+            .interact(
+                hit,
+                ui.scope_id().with("header-avatar"),
+                egui::Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("View profile");
+        if profile.clicked() {
+            actions.push(ConversationAction::Contacts(
+                crate::contacts::ContactsAction::Profile(peer.clone()),
+            ));
+        }
+    }
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
     let buttons = match (chrome.compact, direct) {
         (true, false) => 1.0,
@@ -237,6 +257,12 @@ impl ConversationView {
                     )),
             )
             .show(ui, |ui| actions.extend(header(ui, state, c, chrome)));
+
+        actions.extend(
+            crate::contacts::strip::show(ui, state, c)
+                .into_iter()
+                .map(ConversationAction::Contacts),
+        );
 
         if PinBanner::has_pins(state, conv) {
             let pin_actions = egui::Panel::top("zalor-pin-banner")

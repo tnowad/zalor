@@ -35,6 +35,7 @@ mod attach;
 mod call;
 mod composer;
 mod connection;
+mod contacts;
 mod emoji;
 mod files;
 mod group_avatars;
@@ -596,6 +597,9 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     }
     live.emit(ClientEvent::ProfilesLoaded(
         list.friends.iter().map(map::profile).collect(),
+    ));
+    live.emit(ClientEvent::Contacts(
+        zalor_model::ContactsEvent::BirthdaysLoaded(contacts::birthdays(&list.friends)),
     ));
     live.emit(ClientEvent::LastOnline {
         users: presence::friend_activity(&list.friends),
@@ -1674,6 +1678,12 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::Contacts(c) => match live {
+                Some(live) => contacts::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::GroupTools(c) => match live {
                 Some(live) => group_tools::command(live, c),
                 None => self.emit(ClientEvent::Error {
@@ -1863,6 +1873,9 @@ impl<P: Platform> Runner<P> {
                 }) {
                     log::info!("a voip control arrived with no call task running");
                 }
+            }
+            RealtimeEvent::Control(c) if contacts::handles(&c) => {
+                contacts::control(&live, &c);
             }
             RealtimeEvent::Control(c) if group_tools::handles(&c) => {
                 group_tools::control(&live, &c);

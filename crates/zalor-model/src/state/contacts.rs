@@ -1,0 +1,177 @@
+//! Contacts intents on [`State`] (`crate::contacts`) and opening a chat with anyone.
+
+use super::State;
+use crate::contacts::{Contacts, ContactsCommand, ContactsEvent, Notice};
+use crate::domain::{Conversation, ConversationKind};
+use crate::event::Command;
+use crate::ids::{ConvId, UserId};
+
+/// The conversation id of a 1-1 chat with `peer`, as the real backend names it
+/// (`apps/zalor/src/real/map.rs`: `u:<uid>`).
+pub fn direct_conv_id(peer: &UserId) -> ConvId {
+    ConvId::new(format!("u:{peer}"))
+}
+
+impl State {
+    pub fn contacts(&self) -> &Contacts {
+        &self.contacts
+    }
+
+    pub fn contacts_mut(&mut self) -> &mut Contacts {
+        &mut self.contacts
+    }
+
+    pub(super) fn apply_contacts(&mut self, event: ContactsEvent) {
+        match self.contacts.apply(event) {
+            Notice::None => {}
+            Notice::Info(text) => self.info = Some(text),
+            Notice::Error(message) => self.last_error = Some(message),
+        }
+    }
+
+    /// Asks for the request lists, the block list and the friends' birthdays.
+    pub fn request_contacts(&mut self) -> Option<Command> {
+        self.account()?;
+        Some(Command::Contacts(ContactsCommand::Load))
+    }
+
+    /// Looks `phone` up. `None` when the text has no usable number (the lookup then says so).
+    pub fn find_by_phone(&mut self, phone: &str) -> Option<Command> {
+        self.account()?;
+        let phone = phone.trim();
+        if phone.chars().filter(char::is_ascii_digit).count() < 8 {
+            self.contacts.set_invalid_phone(phone);
+            return None;
+        }
+        self.contacts.begin_lookup(phone);
+        Some(Command::Contacts(ContactsCommand::FindByPhone {
+            phone: phone.to_owned(),
+        }))
+    }
+
+    /// Sends a friend request. `None` when one is running, or the person is the account.
+    pub fn send_friend_request(&mut self, user: &UserId, message: &str) -> Option<Command> {
+        if self.my_id() == Some(user) || !self.contacts.begin(user) {
+            return None;
+        }
+        Some(Command::Contacts(ContactsCommand::SendRequest {
+            user: user.clone(),
+            message: message.trim().to_owned(),
+        }))
+    }
+
+    pub fn accept_friend_request(&mut self, user: &UserId) -> Option<Command> {
+        self.contacts
+            .begin(user)
+            .then(|| Command::Contacts(ContactsCommand::Accept { user: user.clone() }))
+    }
+
+    pub fn decline_friend_request(&mut self, user: &UserId) -> Option<Command> {
+        self.contacts
+            .begin(user)
+            .then(|| Command::Contacts(ContactsCommand::Decline { user: user.clone() }))
+    }
+
+    pub fn undo_friend_request(&mut self, user: &UserId) -> Option<Command> {
+        self.contacts
+            .begin(user)
+            .then(|| Command::Contacts(ContactsCommand::Undo { user: user.clone() }))
+    }
+
+    pub fn block_user(&mut self, user: &UserId) -> Option<Command> {
+        if self.my_id() == Some(user) {
+            return None;
+        }
+        self.contacts
+            .begin(user)
+            .then(|| Command::Contacts(ContactsCommand::Block { user: user.clone() }))
+    }
+
+    pub fn unblock_user(&mut self, user: &UserId) -> Option<Command> {
+        self.contacts
+            .begin(user)
+            .then(|| Command::Contacts(ContactsCommand::Unblock { user: user.clone() }))
+    }
+
+    pub fn set_feed_blocked(&mut self, user: &UserId, blocked: bool) -> Option<Command> {
+        self.contacts.begin(user).then(|| {
+            Command::Contacts(ContactsCommand::SetFeedBlocked {
+                user: user.clone(),
+                blocked,
+            })
+        })
+    }
+
+    /// Asks once for what the profile dialog of `user` shows.
+    pub fn request_details(&mut self, user: &UserId) -> Option<Command> {
+        self.account()?;
+        if self.contacts.details(user).is_some() {
+            return None;
+        }
+        self.contacts.mark_details_requested(user);
+        Some(Command::Contacts(ContactsCommand::LoadDetails {
+            user: user.clone(),
+        }))
+    }
+
+    /// Opens the 1-1 chat with `peer`. With no chat yet (a friend or a search result nobody
+    /// wrote to) an empty local conversation is made: it is not in the chat list until its
+    /// first message, and nothing is asked of the server for its history. `name` and `avatar`
+    /// are used when the profile is unknown. Returns the id to show and the commands to send.
+    pub fn open_direct(
+        &mut self,
+        peer: &UserId,
+        name: Option<&str>,
+        avatar: Option<&str>,
+    ) -> Option<(ConvId, Vec<Command>)> {
+        self.account()?;
+        if self.my_id() == Some(peer) {
+            return None;
+        }
+        let existing = self
+            .direct_conversation(peer)
+            .cloned()
+            .or_else(|| self.direct_draft(peer));
+        let id = if let Some(id) = existing {
+            id
+        } else {
+            self.make_draft(peer, name, avatar)
+        };
+        let commands = self.open_conversation(&id);
+        Some((id, commands))
+    }
+
+    /// An empty local conversation with `peer`, kept out of the chat list until it has a message.
+    fn make_draft(&mut self, peer: &UserId, name: Option<&str>, avatar: Option<&str>) -> ConvId {
+        let profile = self.profiles.get(peer);
+        let name = profile
+            .map(|p| p.display_name.clone())
+            .or_else(|| name.filter(|n| !n.is_empty()).map(str::to_owned))
+            .unwrap_or_else(|| peer.to_string());
+        let avatar_url = profile
+            .and_then(|p| p.avatar_url.clone())
+            .or_else(|| avatar.map(str::to_owned));
+        let id = direct_conv_id(peer);
+        let mut c = Conversation::new(
+            id.clone(),
+            ConversationKind::Direct { peer: peer.clone() },
+            name,
+        );
+        c.avatar_url = avatar_url;
+        self.conversations.insert(id.clone(), c);
+        self.contacts.drafts.insert(id.clone());
+        self.windows.entry(id.clone()).or_default().requested = true;
+        self.resort();
+        id
+    }
+
+    fn direct_draft(&self, peer: &UserId) -> Option<ConvId> {
+        self.contacts
+            .drafts
+            .iter()
+            .find_map(|id| match &self.conversations.get(id)?.kind {
+                ConversationKind::Direct { peer: p } if p == peer => Some(id.clone()),
+                _ => None,
+            })
+    }
+}

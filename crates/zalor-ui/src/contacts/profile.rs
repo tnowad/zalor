@@ -1,0 +1,246 @@
+//! The profile dialog: picture, name, what the person shares (phone, birthday, status), the
+//! groups in common and the actions (message, friend request, block, diary).
+
+use egui::{RichText, Sense, Ui, vec2};
+use zalor_model::{ConvId, Gender, Relation, State, UserId};
+
+use super::ContactsAction;
+use super::pages::{button, default_greeting};
+use crate::{avatar, modal, theme};
+
+pub(super) struct ProfileDialog {
+    user: UserId,
+    greeting: Option<String>,
+}
+
+impl ProfileDialog {
+    pub fn new(user: UserId) -> Self {
+        Self {
+            user,
+            greeting: None,
+        }
+    }
+
+    /// Draws the dialog. Returns what the user asked for and whether it was closed (also after
+    /// an action that opens a chat).
+    pub fn show(&mut self, ctx: &egui::Context, state: &State) -> (Vec<ContactsAction>, bool) {
+        let mut actions = Vec::new();
+        let mut done = false;
+        let ((), closed) = modal::show(ctx, "zalor-profile", "Profile", 400.0, true, |ui| {
+            done = self.body(ui, state, &mut actions);
+        });
+        (actions, closed || done)
+    }
+
+    #[allow(clippy::too_many_lines)] // one dialog, top to bottom
+    fn body(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) -> bool {
+        let p = theme::palette(ui);
+        let user = self.user.clone();
+        let contacts = state.contacts();
+        let details = contacts.details(&user);
+        let card = details.and_then(|d| d.card.as_ref());
+        let profile = state.profile(&user);
+        let name = card
+            .map(|c| c.name.as_str())
+            .filter(|n| !n.is_empty())
+            .or_else(|| profile.map(|p| p.display_name.as_str()))
+            .or_else(|| {
+                state
+                    .direct_conversation(&user)
+                    .and_then(|c| state.conversation(c))
+                    .map(|c| c.name.as_str())
+            })
+            .unwrap_or_else(|| user.as_str())
+            .to_owned();
+        let avatar_url = card
+            .and_then(|c| c.avatar_url.clone())
+            .or_else(|| profile.and_then(|p| p.avatar_url.clone()));
+        let is_me = state.account().is_some_and(|a| a.user_id == user);
+
+        ui.add_space(16.0);
+        ui.vertical_centered(|ui| {
+            let (rect, _) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::hover());
+            avatar::show(
+                ui,
+                state,
+                rect.center(),
+                88.0,
+                (&name, user.as_str()),
+                avatar_url.as_deref(),
+            );
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(&name)
+                    .font(theme::semibold(18.0))
+                    .color(p.text),
+            );
+            if let Some(status) = card.map(|c| c.status.as_str()).filter(|s| !s.is_empty()) {
+                ui.label(RichText::new(status).color(p.text_secondary));
+            }
+        });
+        ui.add_space(12.0);
+
+        // What the person shares.
+        let birthday = contacts
+            .birthday(&user)
+            .or_else(|| card.and_then(|c| c.birthday));
+        let rows = [
+            ("Phone", card.and_then(|c| c.phone.clone())),
+            ("Birthday", birthday.map(|b| b.text())),
+            (
+                "Gender",
+                card.and_then(|c| c.gender).map(|g| {
+                    match g {
+                        Gender::Male => "Male",
+                        Gender::Female => "Female",
+                    }
+                    .to_owned()
+                }),
+            ),
+        ];
+        for (label, value) in rows {
+            let Some(value) = value else { continue };
+            ui.horizontal(|ui| {
+                ui.add_sized(
+                    [100.0, 20.0],
+                    egui::Label::new(RichText::new(label).color(p.text_secondary)),
+                );
+                ui.label(RichText::new(value).color(p.text));
+            });
+        }
+        if details.is_none_or(|d| !d.loaded) {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.weak("Loading...");
+            });
+        }
+
+        // Groups in common.
+        let mutual: Vec<(&ConvId, &str)> = details
+            .map(|d| {
+                d.mutual_groups
+                    .iter()
+                    .filter_map(|g| Some((g, state.conversation(g)?.name.as_str())))
+                    .collect()
+            })
+            .unwrap_or_default();
+        if !mutual.is_empty() {
+            ui.add_space(8.0);
+            ui.label(
+                RichText::new(format!("Groups in common ({})", mutual.len()))
+                    .font(theme::semibold(14.0))
+                    .color(p.text),
+            );
+            for (conv, group) in mutual.iter().take(8) {
+                if ui.link(*group).clicked() {
+                    actions.push(ContactsAction::Open((*conv).clone()));
+                    return true;
+                }
+            }
+        }
+
+        if is_me {
+            return false;
+        }
+        ui.add_space(16.0);
+        let busy = contacts.is_busy(&user);
+        let relation = if contacts.is_sent(&user) {
+            Relation::RequestSent
+        } else if contacts.is_received(&user) {
+            Relation::RequestReceived
+        } else {
+            details.map_or(Relation::Stranger, |d| d.relation)
+        };
+        let mut close = false;
+        ui.horizontal_wrapped(|ui| {
+            if button(ui, "Message", true, true).clicked() {
+                actions.push(ContactsAction::Message {
+                    user: user.clone(),
+                    name: name.clone(),
+                    avatar: avatar_url.clone(),
+                });
+                close = true;
+            }
+            match relation {
+                Relation::Stranger if self.greeting.is_none() => {
+                    if button(ui, "Add friend", false, !busy).clicked() {
+                        self.greeting = Some(default_greeting(state));
+                    }
+                }
+                Relation::Friend | Relation::Stranger => {}
+                Relation::RequestSent => {
+                    if button(ui, "Cancel request", false, !busy).clicked() {
+                        actions.push(ContactsAction::Undo(user.clone()));
+                    }
+                }
+                Relation::RequestReceived => {
+                    if button(ui, "Decline", false, !busy).clicked() {
+                        actions.push(ContactsAction::Decline(user.clone()));
+                    }
+                    if button(ui, "Accept", true, !busy).clicked() {
+                        actions.push(ContactsAction::Accept(user.clone()));
+                    }
+                }
+            }
+        });
+        if relation == Relation::Stranger
+            && let Some(text) = &mut self.greeting
+        {
+            ui.add_space(8.0);
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .id_salt("zalor-profile-greeting")
+                    .desired_rows(3)
+                    .desired_width(f32::INFINITY),
+            );
+            let mut cancel = false;
+            ui.horizontal(|ui| {
+                if button(ui, "Send request", true, !busy).clicked() {
+                    actions.push(ContactsAction::Send {
+                        user: user.clone(),
+                        message: text.clone(),
+                    });
+                }
+                cancel = button(ui, "Cancel", false, true).clicked();
+            });
+            if cancel {
+                self.greeting = None;
+            }
+        } else if relation != Relation::Stranger {
+            self.greeting = None;
+        }
+
+        // Privacy: block messages and calls; hide the diary.
+        ui.add_space(16.0);
+        ui.separator();
+        ui.add_space(8.0);
+        let blocked = contacts.is_blocked(&user);
+        let feed = contacts.is_feed_blocked(&user);
+        ui.horizontal_wrapped(|ui| {
+            if blocked {
+                if button(ui, "Unblock", false, !busy).clicked() {
+                    actions.push(ContactsAction::Unblock(user.clone()));
+                }
+            } else if button(ui, "Block messages and calls", false, !busy).clicked() {
+                actions.push(ContactsAction::Block(user.clone()));
+            }
+            let label = if feed {
+                "Let them view my diary"
+            } else {
+                "Hide my diary from them"
+            };
+            if button(ui, label, false, !busy).clicked() {
+                actions.push(ContactsAction::FeedBlock {
+                    user: user.clone(),
+                    blocked: !feed,
+                });
+            }
+        });
+        if blocked {
+            ui.add_space(4.0);
+            ui.weak("This person cannot message or call you.");
+        }
+        ui.add_space(12.0);
+        close
+    }
+}

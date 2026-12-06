@@ -1,0 +1,137 @@
+# Contacts: friend requests, find by phone, block, groups, birthdays
+
+How zalor reads and changes the contact graph. Sources: the PC bundle's request builders
+(`compact-app-pc.*.js`, class with `sendFriendRequest`, `getRequestedFriends`, `setBlockFriend`, ...),
+its English strings (`lazy/lang-en.*.js`), zca-js (MIT, `findUser`, `sendFriendRequest`,
+`getSentFriendRequest`, `getFriendRecommendations`, `blockUser`; shapes re-derived, nothing copied)
+and read-only live calls with the CLI (`zalor contacts`, counts and key names only).
+
+Marks: **V** verified on the wire (live, 2026-12-06), **B** read from the PC bundle (path, method
+and param names exact; response only as far as the PC reads it), **I** inferred (zca-js, memory,
+or a guess; treat as unverified).
+
+All calls are session calls (`docs/re/web-api-catalog.md` §3): `zpw_ver, zpw_type`, then `params`
+(AES) in the query for GET or the form for POST. Domain `friend` unless noted. `imei` is filled by
+the client. Code: `crates/zalo-client/src/api/contacts.rs`.
+
+## 1. Calls
+
+| Call | Id | Method, path | Params (wire order) | Mark |
+|---|---|---|---|---|
+| `FindUser` | 11420 | GET `/api/friend/profile/get` | `phone, avatar_size(240), language, imei` (+`reqSrc` when given) | path/params B, response keys V |
+| `ListRecommendations` | 11437 | GET `/api/friend/recommendsv2/list` | `imei` | B, response V |
+| `ListSentRequests` | 12203 | GET `/api/friend/requested/list` | `imei` | B, response V |
+| `SendFriendRequest` | 11424 | POST `/api/friend/sendreq` | `toid, msg, reqsrc, imei, language` | B |
+| `AcceptFriend` | 11427 | POST `/api/friend/accept` | `fid, language` | B |
+| `RejectFriend` | 11428 | POST `/api/friend/reject` | `fid` | B |
+| `UndoFriendRequest` | 11441 | POST `/api/friend/undo` | `fid` | B |
+| `RemoveFriend` | 11423 | POST `/api/friend/remove` | `fid, imei` | B (unused by the UI) |
+| `BlockUser` / `UnblockUser` | 11422 / 11433 | POST `/api/friend/block` / `unblock` | `fid, imei` | B |
+| `BlockFeed` | 12204 | POST `/api/friend/feed/block` | `fid, isBlockFeed(0/1), imei` | B |
+| `ListBlocked` | 11429 | GET `/api/friend/blocklistv2`, query `nretry=0` | `page(1), count(50), avatar(75)` | V (empty list) |
+| `GetRequestStatus` | 11430 | GET `/api/friend/reqstatus` | `fid, imei` | params B, response V |
+| `RelatedGroups` | 11439 | POST `/api/friend/group/related` | `friend_ids` (a JSON array **as a string**), `imei` | params B, response V |
+
+State-changing calls (send, accept, reject, undo, remove, block, unblock, feed block) were **not**
+run against the live service; only their request shapes are covered by the scripted-transport
+tests.
+
+### 1.1 Phone numbers
+
+The PC turns `0xxxxxxxxx` into `84xxxxxxxxx` and sends that as `phone` (V, bundle: `e.startsWith("0")
+&& (e = "84" + e.substring(1))`). zalor also strips spaces, dots, dashes, parentheses and `+`, and
+drops a leading `00`; 8 to 15 digits must remain (`normalize_phone`). Error 216 is "invalid phone
+number" in the PC (B). Error 224 on `sendreq` is logged by the PC as the target's friend list
+being full (B).
+
+### 1.2 Responses
+
+- `profile/get` data keys (V, own number): `uid, zalo_name, display_name, avatar, cover, gender, dob,
+  sdob, status, globalId, bizPkg, isEnterpriseAccount`. Note `uid`, not `userId`. There is **no**
+  `phoneNumber` and no `isFr`, so the relation (friend, request open) comes from `reqstatus`. The
+  card shows the number that was searched.
+- `recommendsv2/list` (V): top keys `recommItems, expiredDuration, collapseMsgListConfig`. Each item is
+  `{recommItemType, dataInfo}`; `dataInfo` keys: `userId, displayName, zaloName, avatar, bizPkg, dob,
+  gender, isEnterpriseAccount, isSeenFriendReq, phoneNumber, recommInfo, recommSrc, recommTime,
+  recommType, status, type`. **Requests received are the items with `dataInfo.recommType == 2`**
+  (B, bundle filters on it); the greeting is `dataInfo.recommInfo.message`; `recommTime` orders them
+  (units not confirmed; only used for ordering). Other types are friend suggestions (not shown).
+  The live account had 0 requests received, so `recommInfo`'s inner keys for a type-2 item are B.
+- `requested/list` (V): a map `userId -> {userId, displayName, zaloName, avatar, globalId, bizPkg,
+  isEnterpriseAccount, fReqInfo}`; `fReqInfo` keys `message, src, time` (seconds; the PC treats `-1` as
+  unknown).
+- `blocklistv2` (V): `{profiles: [], version, hasMore}`. The live list was empty, so the entry shape is
+  I (decoded leniently: `userId` or `uid`, `displayName`, `zaloName`, `avatar`).
+- `reqstatus` (V): `{addFriendPrivacy, isSeenFriendReq, is_friend, is_requested, is_requesting}`.
+  `is_requested` = we asked them; `is_requesting` = they asked us (B, PC naming).
+- `group/related` (V): `{groupRelateds: {"<uid>": ["<gid>", ...]}}`. Used for "groups in common".
+- Friends carry `sdob` (V: `dd/mm/yyyy`, e.g. 42 of 89 friends have one) and `dob` (B: seconds). A
+  hidden year shows as `00` or absent (I).
+- Block and request actions answer `{}`-like data; zalor ignores the body (I).
+
+## 2. Realtime (controls, `act_type == "fr"`)
+
+PC `friend-worker` constants (B): `add`, `remove`, `block`, `unblock`, `add_closefr`, `rm_closefr`,
+`req` / `req_v2`, `reject`, `undo_req`, `refresh`. For `req_v2`, `reject` and `undo_req` the data is
+`{fromUid, toUid, ...}` (B: the PC picks the end that is not the account). Handling
+(`apps/zalor/src/real/contacts.rs`):
+
+| act | what zalor does |
+|---|---|
+| `req_v2`, `req` | reload both request lists; when `fromUid` is someone else, the new request is announced (info line, badge) |
+| `reject`, `undo_req` | reload both lists |
+| `add` | the pair are friends: drop open requests, reload the friend list (and birthdays) |
+| `remove` | the lookup card, if shown, goes back to "Add friend" |
+| `block`, `unblock` | reload the block list |
+
+The payload beyond `fromUid` / `toUid` (greeting, names) is not relied on: the lists are re-read, so a
+wrong guess about the payload only costs a request. Desktop (OS) notifications for requests were not
+added (that path is `NoticeSink::message_arrived`, owned by the message pipeline); the in-app info
+banner and the badge on "Friend requests" are the notification.
+
+## 3. What the official client does, and zalor's version
+
+PC "Contacts" (`STR_CONTACT_TAB_*`): Friends list, "Joined groups and communities", "Friend requests"
+(Requests received (N), Requests sent (N), suggestions), "Group invitations". Per person: "Block
+messages and calls" (`friend/block`) and "Do not allow this user to view my feed" (`feed/block`); the
+block list lives in settings (`blocklistv2`). The PC has **no** birthdays list; it shows the profile
+"Birthday" row and an e-card line "Today is $0$'s birthday" (`STR_ECARD_BIRTHDAY_TODAY`) in a chat.
+
+zalor:
+
+- Nav: Friends, Groups and communities, Friend requests (badge = requests received), Group
+  invitations (disabled), Birthdays, Blocked, Add friend (phone).
+- Groups: built from the conversation list (all groups, `member_count` from `getlg`), search with
+  accent folding, sort by activity / name / member count; click opens the group chat. No extra call.
+- Requests: received (Decline / Accept) and sent (Cancel request); optimistic-free: a busy mark until
+  the server answers, then the row goes.
+- Find by phone: normalise, `profile/get`, then `reqstatus` for the relation. Card: Message, Add friend
+  (greeting field prefilled with the PC's default "Xin chao, minh la <name>. Ket ban voi minh nhe!"),
+  Cancel request, Accept.
+- Block: profile dialog ("Block messages and calls" / Unblock, "Hide my diary from them"), the Blocked
+  page (Unblock), and a strip above a blocked 1-1 chat. The chat header's avatar opens the profile.
+- Birthdays: from friends' `sdob` (else `dob`), refreshed with every friend list; the page lists
+  today and the next 30 days (days left, "turns N" when the year is known); a chat with a friend whose
+  birthday is today shows "Today is <name>'s birthday".
+- Opening a chat with anyone: `State::open_direct` makes an empty local `u:<uid>` conversation (hidden
+  from the chat list until it has a message; no history is requested), so friends, search results and
+  birthday rows can be written to. The first send goes through the normal 1-1 send path.
+- Profile dialog: picture, name, status, phone (when the profile shows it), birthday, gender, groups in
+  common, Message, friend-request actions, block and diary actions.
+
+## 4. Live test (read-only)
+
+```
+zalor contacts          # counts and key names of recommendsv2/list, requested/list, blocklistv2, getfriends, group/related, reqstatus
+zalor contacts --own    # also looks up your own number with friend/profile/get (the number is not printed)
+```
+
+Result on 2026-12-06: 11 recommendation items (0 requests received), 1 request sent, 0 blocked, 89
+friends of which 42 have a birthday (`sdob` `dd/mm/yyyy`), the key sets quoted above.
+
+## 5. Not covered
+
+Friend suggestions, "Group invitations", friend labels, close friends (`closefr/update`), QR add
+(`mget-qr`), username search (`search/by-user-name`, 10004), `last-read-contact-tab` / `read-contact-tab`
+(the PC's "seen" marks for the badge) and `recommendsv2/read-requests`. The red badge therefore counts all
+requests received, not only unseen ones.

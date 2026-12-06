@@ -15,6 +15,7 @@
 
 #[cfg(feature = "unverified-api")]
 pub mod composer;
+pub mod contacts;
 mod conversation;
 mod group;
 #[cfg(feature = "unverified-api")]

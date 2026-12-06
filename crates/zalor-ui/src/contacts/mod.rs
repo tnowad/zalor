@@ -1,0 +1,662 @@
+//! The contacts screen (docs/ui-reference.md §2 S7, §5 step 12; docs/re/contacts.md §7): a nav
+//! column and the page of the chosen entry.
+//!
+//! | Entry | Page |
+//! |---|---|
+//! | Friends | the friends list, grouped by first letter, with a search field |
+//! | Groups and communities | every group with its member count, sorted and searchable |
+//! | Friend requests | requests received (decline / accept) and sent (cancel), with a badge |
+//! | Birthdays | today's and the coming month's |
+//! | Blocked | the block list with Unblock |
+//! | Add friend | find a person by phone number, then Message / Add friend |
+//!
+//! Clicking a friend, a result or a birthday opens the 1-1 chat even when there is none yet
+//! ([`zalor_model::State::open_direct`]). The profile dialog ([`profile`]) can be opened from
+//! here and from the chat header.
+
+mod pages;
+mod profile;
+pub(crate) mod strip;
+
+use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, vec2};
+use zalor_model::text::{fold_vietnamese, matches_search};
+use zalor_model::{ConvId, Profile, State, UserId};
+
+use crate::model::ModelCore;
+use crate::{avatar, chat_list, icons, theme};
+
+pub(crate) const ROW_HEIGHT: f32 = 64.0;
+const NAV_ROW: f32 = 44.0;
+
+/// A nav entry of the contacts screen.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ContactsTab {
+    #[default]
+    Friends,
+    Groups,
+    Requests,
+    Birthdays,
+    Blocked,
+    Find,
+}
+
+impl ContactsTab {
+    const ALL: [Self; 6] = [
+        Self::Friends,
+        Self::Groups,
+        Self::Requests,
+        Self::Birthdays,
+        Self::Blocked,
+        Self::Find,
+    ];
+
+    pub(crate) fn label(self) -> &'static str {
+        match self {
+            Self::Friends => "Friends",
+            Self::Groups => "Groups and communities",
+            Self::Requests => "Friend requests",
+            Self::Birthdays => "Birthdays",
+            Self::Blocked => "Blocked",
+            Self::Find => "Add friend",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Friends => icons::USER,
+            Self::Groups => icons::USERS_THREE,
+            Self::Requests => icons::USER_PLUS,
+            Self::Birthdays => icons::BELL,
+            Self::Blocked => icons::PHONE_X,
+            Self::Find => icons::MAGNIFYING_GLASS,
+        }
+    }
+}
+
+/// What the contacts screen (or the profile dialog, or the chat header) asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ContactsAction {
+    /// Ask for requests, blocked list and birthdays.
+    Load,
+    /// Show an existing conversation.
+    Open(ConvId),
+    /// Open the 1-1 chat with a person, making a local one if there is none.
+    Message {
+        user: UserId,
+        name: String,
+        avatar: Option<String>,
+    },
+    /// Open the profile dialog.
+    Profile(UserId),
+    Find(String),
+    Send {
+        user: UserId,
+        message: String,
+    },
+    Accept(UserId),
+    Decline(UserId),
+    Undo(UserId),
+    Block(UserId),
+    Unblock(UserId),
+    FeedBlock {
+        user: UserId,
+        blocked: bool,
+    },
+}
+
+#[derive(Default)]
+pub struct ContactsView {
+    tab: ContactsTab,
+    search: String,
+    groups_search: String,
+    groups_sort: pages::GroupSort,
+    phone: String,
+    greeting: Option<String>,
+    loaded: bool,
+    profile: Option<profile::ProfileDialog>,
+}
+
+/// The friends to show, sorted the Vietnamese way (accents folded, case ignored), with the
+/// letter that starts each group.
+pub fn grouped<'a>(state: &'a State, search: &str) -> Vec<(char, Vec<&'a Profile>)> {
+    let mut people: Vec<(String, &Profile)> = state
+        .profiles()
+        .filter(|p| search.is_empty() || matches_search(&p.display_name, search))
+        .map(|p| (fold_vietnamese(&p.display_name).to_lowercase(), p))
+        .collect();
+    people.sort_by(|a, b| a.0.cmp(&b.0).then(a.1.display_name.cmp(&b.1.display_name)));
+    let mut groups: Vec<(char, Vec<&Profile>)> = Vec::new();
+    for (key, profile) in people {
+        let letter = key
+            .chars()
+            .next()
+            .filter(char::is_ascii_alphabetic)
+            .map_or('#', |c| c.to_ascii_uppercase());
+        match groups.last_mut() {
+            Some((l, list)) if *l == letter => list.push(profile),
+            _ => groups.push((letter, vec![profile])),
+        }
+    }
+    groups
+}
+
+impl ContactsView {
+    /// The nav column (drawn in the chat-list panel's place).
+    pub fn nav(&mut self, ui: &mut Ui, state: &State) {
+        let p = theme::palette(ui);
+        ui.add_space(8.0);
+        for tab in ContactsTab::ALL {
+            let badge = match tab {
+                ContactsTab::Requests => state.contacts().received_count(),
+                _ => 0,
+            };
+            if nav_row(ui, tab.icon(), tab.label(), tab == self.tab, badge).clicked() {
+                self.tab = tab;
+            }
+        }
+        // Not in the contacts API: kept as a placeholder, as the official client lists it.
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::hover());
+        response.on_hover_text("Coming soon");
+        ui.painter().text(
+            Pos2::new(rect.min.x + 22.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            icons::IDENTIFICATION_CARD,
+            FontId::proportional(18.0),
+            p.text_secondary,
+        );
+        ui.painter().text(
+            Pos2::new(rect.min.x + 42.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            "Group invitations",
+            theme::regular(14.0),
+            p.text_secondary,
+        );
+    }
+
+    /// The page of the chosen entry.
+    pub fn show(&mut self, ui: &mut Ui, state: &State) -> Vec<ContactsAction> {
+        let mut actions = Vec::new();
+        if !self.loaded && state.account().is_some() {
+            self.loaded = true;
+            actions.push(ContactsAction::Load);
+        }
+        match self.tab {
+            ContactsTab::Friends => self.friends(ui, state, &mut actions),
+            ContactsTab::Groups => {
+                pages::groups(
+                    ui,
+                    state,
+                    &mut self.groups_search,
+                    &mut self.groups_sort,
+                    &mut actions,
+                );
+            }
+            ContactsTab::Requests => pages::requests(ui, state, &mut actions),
+            ContactsTab::Birthdays => pages::birthdays(ui, state, &mut actions),
+            ContactsTab::Blocked => pages::blocked(ui, state, &mut actions),
+            ContactsTab::Find => {
+                pages::find(ui, state, &mut self.phone, &mut self.greeting, &mut actions);
+            }
+        }
+        actions
+    }
+
+    /// The friends page.
+    fn friends(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+        let search = &mut self.search;
+        page(ui, icons::ADDRESS_BOOK, "Friends list", |ui, p| {
+            let groups = grouped(state, search);
+            let count: usize = groups.iter().map(|(_, g)| g.len()).sum();
+            ui.label(
+                egui::RichText::new(format!("Friends ({count})"))
+                    .font(theme::semibold(14.0))
+                    .color(p.text),
+            );
+            ui.add_space(12.0);
+            card(ui, |ui| {
+                chat_list::search_field(ui, "zalor-contacts-search", search);
+                ui.add_space(8.0);
+                if groups.is_empty() {
+                    empty(
+                        ui,
+                        if search.is_empty() {
+                            "No friends loaded yet"
+                        } else {
+                            "No matches"
+                        },
+                    );
+                    return;
+                }
+                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    for (letter, people) in &groups {
+                        ui.add_space(8.0);
+                        ui.label(
+                            egui::RichText::new(letter.to_string())
+                                .font(theme::semibold(14.0))
+                                .color(p.text),
+                        );
+                        for person in people {
+                            let subtitle = state
+                                .contacts()
+                                .is_blocked(&person.user_id)
+                                .then_some("Blocked".to_owned());
+                            let event = Row {
+                                id: person.user_id.as_str(),
+                                name: &person.display_name,
+                                avatar_url: person.avatar_url.as_deref(),
+                                subtitle,
+                                buttons: &[Button::new("Profile", false)],
+                            }
+                            .show(ui, state);
+                            match event {
+                                RowEvent::Row => actions.push(ContactsAction::Message {
+                                    user: person.user_id.clone(),
+                                    name: person.display_name.clone(),
+                                    avatar: person.avatar_url.clone(),
+                                }),
+                                RowEvent::Button(_) => {
+                                    actions.push(ContactsAction::Profile(person.user_id.clone()));
+                                }
+                                RowEvent::None => {}
+                            }
+                        }
+                    }
+                });
+            });
+        });
+    }
+
+    /// Opens the profile dialog of `user`.
+    pub fn open_profile(&mut self, user: UserId) {
+        self.profile = Some(profile::ProfileDialog::new(user));
+    }
+
+    /// Applies what the screen, the dialog or the chat header asked for. Returns the
+    /// conversation to show in Messages when one should open.
+    pub fn handle(
+        &mut self,
+        core: &mut ModelCore,
+        actions: impl IntoIterator<Item = ContactsAction>,
+    ) -> Option<ConvId> {
+        let mut open = None;
+        for action in actions {
+            let state = core.state_mut();
+            let command = match action {
+                ContactsAction::Load => state.request_contacts(),
+                ContactsAction::Open(conv) => {
+                    let commands = state.open_conversation(&conv);
+                    core.dispatch_all(commands);
+                    open = Some(conv);
+                    continue;
+                }
+                ContactsAction::Message { user, name, avatar } => {
+                    if let Some((conv, commands)) =
+                        state.open_direct(&user, Some(&name), avatar.as_deref())
+                    {
+                        core.dispatch_all(commands);
+                        open = Some(conv);
+                    }
+                    continue;
+                }
+                ContactsAction::Profile(user) => {
+                    let command = state.request_details(&user);
+                    self.open_profile(user);
+                    command
+                }
+                ContactsAction::Find(phone) => state.find_by_phone(&phone),
+                ContactsAction::Send { user, message } => {
+                    state.send_friend_request(&user, &message)
+                }
+                ContactsAction::Accept(user) => state.accept_friend_request(&user),
+                ContactsAction::Decline(user) => state.decline_friend_request(&user),
+                ContactsAction::Undo(user) => state.undo_friend_request(&user),
+                ContactsAction::Block(user) => state.block_user(&user),
+                ContactsAction::Unblock(user) => state.unblock_user(&user),
+                ContactsAction::FeedBlock { user, blocked } => {
+                    state.set_feed_blocked(&user, blocked)
+                }
+            };
+            core.dispatch_all(command);
+        }
+        open
+    }
+
+    /// The profile dialog, when open; call every frame. Returns a conversation to show.
+    pub fn dialog(&mut self, ctx: &egui::Context, core: &mut ModelCore) -> Option<ConvId> {
+        let dialog = self.profile.as_mut()?;
+        let (actions, closed) = dialog.show(ctx, core.state());
+        if closed {
+            self.profile = None;
+        }
+        self.handle(core, actions)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn profile_open(&self) -> bool {
+        self.profile.is_some()
+    }
+}
+
+fn nav_row(ui: &mut Ui, icon: &str, label: &str, active: bool, badge: usize) -> egui::Response {
+    let p = theme::palette(ui);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    if active {
+        ui.painter().rect_filled(
+            rect.shrink2(vec2(4.0, 2.0)),
+            CornerRadius::same(6),
+            p.row_selected,
+        );
+    } else if response.hovered() {
+        ui.painter().rect_filled(
+            rect.shrink2(vec2(4.0, 2.0)),
+            CornerRadius::same(6),
+            p.row_hover,
+        );
+    }
+    let color = if active { p.text } else { p.text_secondary };
+    ui.painter().text(
+        Pos2::new(rect.min.x + 22.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(18.0),
+        color,
+    );
+    ui.painter().text(
+        Pos2::new(rect.min.x + 42.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        if active {
+            theme::semibold(14.0)
+        } else {
+            theme::regular(14.0)
+        },
+        color,
+    );
+    if badge > 0 {
+        chat_list::paint_badge(
+            ui.painter(),
+            p,
+            u32::try_from(badge).unwrap_or(u32::MAX),
+            Pos2::new(rect.max.x - 12.0, rect.center().y),
+            false,
+        );
+    }
+    response
+}
+
+/// The page frame: the 64 px header with `icon` and `title`, and the body on the page
+/// background.
+pub(crate) fn page(
+    ui: &mut Ui,
+    icon: &str,
+    title: &str,
+    body: impl FnOnce(&mut Ui, &'static theme::Palette),
+) {
+    let p = theme::palette(ui);
+    egui::Panel::top("zalor-contacts-header")
+        .exact_size(64.0)
+        .frame(
+            egui::Frame::new()
+                .fill(p.surface)
+                .inner_margin(egui::Margin::symmetric(16, 0)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.label(egui::RichText::new(icon).size(20.0).color(p.text));
+                ui.label(
+                    egui::RichText::new(title)
+                        .font(theme::semibold(16.0))
+                        .color(p.text),
+                );
+            });
+        });
+    let frame = egui::Frame::new()
+        .fill(p.page_bg)
+        .inner_margin(egui::Margin::same(16));
+    egui::CentralPanel::default()
+        .frame(frame)
+        .show(ui, |ui| body(ui, p));
+}
+
+/// The white card the lists sit in.
+pub(crate) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    let p = theme::palette(ui);
+    egui::Frame::new()
+        .fill(p.surface)
+        .corner_radius(CornerRadius::same(8))
+        .inner_margin(egui::Margin::same(12))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.set_min_height(ui.available_height());
+            body(ui);
+        });
+}
+
+pub(crate) fn empty(ui: &mut Ui, text: &str) {
+    ui.add_space(24.0);
+    ui.vertical_centered(|ui| {
+        ui.weak(text);
+    });
+}
+
+/// A section title inside a card: "Requests received (2)".
+pub(crate) fn section_title(ui: &mut Ui, text: &str) {
+    let p = theme::palette(ui);
+    ui.add_space(8.0);
+    ui.label(
+        egui::RichText::new(text)
+            .font(theme::semibold(14.0))
+            .color(p.text),
+    );
+}
+
+/// One text button of a [`Row`].
+#[derive(Clone, Copy)]
+pub(crate) struct Button {
+    pub label: &'static str,
+    pub primary: bool,
+    pub enabled: bool,
+}
+
+impl Button {
+    pub const fn new(label: &'static str, primary: bool) -> Self {
+        Self {
+            label,
+            primary,
+            enabled: true,
+        }
+    }
+
+    pub const fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+}
+
+/// What a [`Row`] saw.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum RowEvent {
+    None,
+    /// The row itself was clicked.
+    Row,
+    /// The button at this index (as given) was clicked.
+    Button(usize),
+}
+
+/// A 64 px list row: avatar, name, an optional second line and buttons on the right.
+pub(crate) struct Row<'a> {
+    /// A stable id for the row (a user id, a conversation id).
+    pub id: &'a str,
+    pub name: &'a str,
+    pub avatar_url: Option<&'a str>,
+    pub subtitle: Option<String>,
+    pub buttons: &'a [Button],
+}
+
+impl Row<'_> {
+    pub fn show(&self, ui: &mut Ui, state: &State) -> RowEvent {
+        self.show_with(ui, |ui, center| {
+            avatar::show(
+                ui,
+                state,
+                center,
+                48.0,
+                (self.name, self.id),
+                self.avatar_url,
+            );
+        })
+    }
+
+    /// [`Self::show`] with a custom avatar painter (a group's cluster).
+    pub fn show_with(&self, ui: &mut Ui, paint_avatar: impl FnOnce(&Ui, Pos2)) -> RowEvent {
+        let p = theme::palette(ui);
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::hover());
+        if !ui.is_rect_visible(rect) {
+            return RowEvent::None;
+        }
+        let row_id = ui.scope_id().with(("contacts-row", self.id, self.name));
+        let row = ui
+            .interact(rect, row_id, Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if row.hovered() {
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(6), p.row_hover);
+        }
+        paint_avatar(ui, Pos2::new(rect.min.x + 8.0 + 24.0, rect.center().y));
+
+        // Buttons, right to left.
+        let mut right = rect.max.x - 8.0;
+        let mut pressed = None;
+        for (i, button) in self.buttons.iter().enumerate().rev() {
+            let (fill, text) = if button.primary && button.enabled {
+                (p.primary, p.on_primary)
+            } else {
+                (p.input_bg, p.text)
+            };
+            let text = if button.enabled {
+                text
+            } else {
+                p.text_secondary
+            };
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(button.label.to_owned(), theme::semibold(13.0), text);
+            let size = vec2(galley.size().x + 24.0, 30.0);
+            let rect = Rect::from_min_size(
+                Pos2::new(right - size.x, rect.center().y - size.y / 2.0),
+                size,
+            );
+            let sense = if button.enabled {
+                Sense::click()
+            } else {
+                Sense::hover()
+            };
+            let response = ui.interact(rect, row_id.with(("button", i)), sense);
+            let fill = if response.hovered() && button.enabled && !button.primary {
+                p.row_selected
+            } else {
+                fill
+            };
+            ui.painter().rect_filled(rect, CornerRadius::same(4), fill);
+            ui.painter().galley(
+                rect.center() - galley.size() / 2.0,
+                galley,
+                Color32::PLACEHOLDER,
+            );
+            if response.hovered() && button.enabled {
+                ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if response.clicked() {
+                pressed = Some(i);
+            }
+            right = rect.min.x - 8.0;
+        }
+
+        let text_left = rect.min.x + 68.0;
+        let width = (right - text_left).max(40.0);
+        let name = {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                self.name.to_owned(),
+                theme::semibold(15.0),
+                p.text,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+            ui.painter().layout_job(job)
+        };
+        let sub = self.subtitle.as_ref().map(|s| {
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                s.clone(),
+                theme::regular(13.0),
+                p.text_secondary,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
+            ui.painter().layout_job(job)
+        });
+        let total = name.size().y + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
+        let mut y = rect.center().y - total / 2.0;
+        let name_h = name.size().y;
+        ui.painter()
+            .galley(Pos2::new(text_left, y), name, Color32::PLACEHOLDER);
+        y += name_h + 2.0;
+        if let Some(sub) = sub {
+            ui.painter()
+                .galley(Pos2::new(text_left, y), sub, Color32::PLACEHOLDER);
+        }
+        match pressed {
+            Some(i) => RowEvent::Button(i),
+            None if row.clicked() => RowEvent::Row,
+            None => RowEvent::None,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests;
+
+#[cfg(test)]
+mod grouping_tests {
+    use super::*;
+    use zalor_model::{Account, ClientEvent};
+
+    #[test]
+    fn friends_group_by_folded_first_letter() {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let person = |id: &str, name: &str| Profile {
+            user_id: UserId::new(id),
+            display_name: name.into(),
+            avatar_url: None,
+        };
+        s.apply(ClientEvent::ProfilesLoaded(vec![
+            person("1", "Đức"),
+            person("2", "an"),
+            person("3", "Ánh"),
+            person("4", "Bình"),
+            person("5", "123"),
+            person("me", "Tôi"),
+        ]));
+        let groups: Vec<(char, Vec<&str>)> = grouped(&s, "")
+            .into_iter()
+            .map(|(l, g)| (l, g.iter().map(|p| p.display_name.as_str()).collect()))
+            .collect();
+        assert_eq!(
+            groups,
+            [
+                ('#', vec!["123"]),
+                ('A', vec!["an", "Ánh"]),
+                ('B', vec!["Bình"]),
+                ('D', vec!["Đức"]),
+            ]
+        );
+        assert_eq!(grouped(&s, "binh").len(), 1);
+    }
+}

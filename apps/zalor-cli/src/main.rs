@@ -6,6 +6,7 @@ use clap::{Args, Parser, Subcommand};
 mod account;
 mod act;
 mod chat;
+mod contacts;
 mod exit;
 mod login;
 mod qr;
@@ -32,6 +33,9 @@ enum Command {
     Me(chat::OutputArgs),
     /// List your friends
     Friends(chat::OutputArgs),
+    /// Read-only check of the contacts calls: friend requests, blocked list, birthdays (counts
+    /// and key names only)
+    Contacts(contacts::ContactsArgs),
     /// List the groups you are in
     Groups(chat::OutputArgs),
     /// List conversations (groups and recent 1-1 threads) by last activity
@@ -124,6 +128,9 @@ fn run() -> anyhow::Result<()> {
         Command::Whoami => account::whoami()?,
         Command::Me(out) => runtime()?.block_on(chat::me(&chat::Ctx::open()?, &out))?,
         Command::Friends(out) => runtime()?.block_on(chat::friends(&chat::Ctx::open()?, &out))?,
+        Command::Contacts(args) => {
+            runtime()?.block_on(contacts::run(&chat::Ctx::open()?, &args))?;
+        }
         Command::Groups(out) => runtime()?.block_on(chat::groups(&chat::Ctx::open()?, &out))?,
         Command::Chats(args) => runtime()?.block_on(chat::chats(&chat::Ctx::open()?, &args))?,
         Command::History(args) => {
