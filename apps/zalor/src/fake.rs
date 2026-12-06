@@ -316,6 +316,7 @@ impl Backend for FakeBackend {
                         open: true,
                     });
                 }
+                Command::List(c) => fake_list_command(&shared, c),
                 Command::Shutdown => break,
             }
         }
@@ -1046,6 +1047,51 @@ fn history_page(conv: &ConvId, before: Option<&MsgId>, limit: u32, epoch: i64) -
             .collect(),
         has_older: start > 0,
     }
+}
+
+/// The scripted backend accepts every chat-list action (there is no server to refuse it) and
+/// has two labels to show.
+fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
+    use zalor_model::{Label, ListCommand, ListEvent};
+    let event = match c {
+        ListCommand::LoadLabels => ListEvent::LabelsLoaded {
+            labels: vec![
+                Label {
+                    id: 1,
+                    text: "Work".into(),
+                    color: "#E55039".into(),
+                    ..Label::default()
+                },
+                Label {
+                    id: 2,
+                    text: "Family".into(),
+                    color: "#27AE60".into(),
+                    offset: 1,
+                    ..Label::default()
+                },
+            ],
+            version: 1,
+        },
+        ListCommand::SaveLabels {
+            ticket, version, ..
+        } => ListEvent::LabelsSaved {
+            ticket,
+            version: version + 1,
+        },
+        ListCommand::Pin { ticket, .. }
+        | ListCommand::MarkUnread { ticket, .. }
+        | ListCommand::Archive { ticket, .. }
+        | ListCommand::Hide { ticket, .. }
+        | ListCommand::Delete { ticket, .. } => ListEvent::Settled {
+            ticket,
+            error: None,
+        },
+        ListCommand::SearchStored { query } => ListEvent::StoredHits {
+            query,
+            hits: Vec::new(),
+        },
+    };
+    shared.emit(ClientEvent::List(event));
 }
 
 #[cfg(test)]

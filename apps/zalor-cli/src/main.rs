@@ -6,6 +6,7 @@ use clap::{Args, Parser, Subcommand};
 mod account;
 mod act;
 mod chat;
+mod labels;
 mod login;
 mod qr;
 mod sync;
@@ -33,6 +34,8 @@ enum Command {
     Friends(chat::OutputArgs),
     /// List the groups you are in
     Groups(chat::OutputArgs),
+    /// List your conversation labels ("Phân loại"), read-only
+    Labels(chat::OutputArgs),
     /// List conversations (groups and recent 1-1 threads) by last activity
     Chats(chat::ChatsArgs),
     /// Show the newest messages of a group, or of a 1-1 chat synced with `zalor sync`
@@ -117,6 +120,7 @@ fn main() -> anyhow::Result<()> {
         Command::Me(out) => runtime()?.block_on(chat::me(&chat::Ctx::open()?, &out))?,
         Command::Friends(out) => runtime()?.block_on(chat::friends(&chat::Ctx::open()?, &out))?,
         Command::Groups(out) => runtime()?.block_on(chat::groups(&chat::Ctx::open()?, &out))?,
+        Command::Labels(out) => runtime()?.block_on(labels::run(&chat::Ctx::open()?, &out))?,
         Command::Chats(args) => runtime()?.block_on(chat::chats(&chat::Ctx::open()?, &args))?,
         Command::History(args) => {
             runtime()?.block_on(chat::history(&chat::Ctx::open()?, &args))?;

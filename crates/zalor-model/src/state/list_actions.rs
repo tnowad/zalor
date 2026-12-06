@@ -389,7 +389,10 @@ impl State {
         let Some(me) = self.my_id() else {
             return;
         };
-        let group = self.conversations.get(conv).is_some_and(|c| c.is_group());
+        let group = self
+            .conversations
+            .get(conv)
+            .is_some_and(crate::domain::Conversation::is_group);
         let mentioned = |m: &Mention| m.kind == MentionKind::All || m.uid == me.as_str();
         if group && rich.mentions.iter().any(mentioned) {
             self.list.mentions.insert(conv.clone());

@@ -47,9 +47,10 @@ impl Label {
     }
 }
 
-/// Colours the label editor offers (zalor's own set; Zalo takes any hex string).
+/// Colours the label editor offers: the first five are the ones a live account's labels use
+/// (`zalor labels`), then three of zalor's own. Zalo takes any hex string.
 pub const LABEL_COLORS: [&str; 8] = [
-    "#E55039", "#F39C12", "#F1C40F", "#27AE60", "#16A085", "#0068FF", "#8E44AD", "#7F8C8D",
+    "#D91B1B", "#4BC377", "#FAC000", "#0068FF", "#2AC5BB", "#8E44AD", "#F39C12", "#7F8C8D",
 ];
 
 /// The newest message of a conversation, which "mark as unread" and "delete" name.

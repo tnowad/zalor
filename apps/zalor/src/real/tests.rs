@@ -2100,4 +2100,5 @@ fn presence_events_and_calls() {
     });
 }
 
+mod chat_list;
 mod group_create;

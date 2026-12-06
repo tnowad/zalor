@@ -111,7 +111,7 @@ impl Ctx {
         })
     }
 
-    async fn raw<C: ApiCall>(&self, call: &C) -> anyhow::Result<Value> {
+    pub(crate) async fn raw<C: ApiCall>(&self, call: &C) -> anyhow::Result<Value> {
         self.client
             .call_api_raw(call, &self.codec)
             .await
