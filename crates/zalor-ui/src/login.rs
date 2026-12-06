@@ -200,9 +200,9 @@ impl LoginScreen {
             .as_ref()
             .is_none_or(|(g, _)| *g != login.generation)
         {
-            let texture = qr::to_color_image(image).map(|pixels| {
-                ui.ctx()
-                    .load_texture("zalor-login-qr", pixels, TextureOptions::NEAREST)
+            let texture = qr::to_color_image(image).and_then(|pixels| {
+                crate::texture::load(ui.ctx(), "zalor-login-qr", pixels, TextureOptions::NEAREST)
+                    .ok_or_else(|| "the QR code has no pixels".to_owned())
             });
             self.texture = Some((login.generation, texture));
         }

@@ -150,7 +150,40 @@ impl State {
                 }
             }
             AttachEvent::BanksLoaded(banks) => self.banks = banks,
+            AttachEvent::PhotoUploaded {
+                conv,
+                local_id,
+                url,
+                thumb_url,
+                full_url,
+            } => self.photo_uploaded(&conv, local_id, url, thumb_url, full_url),
         }
+    }
+
+    /// Gives the optimistic photo row of `local_id` its pictures.
+    fn photo_uploaded(
+        &mut self,
+        conv: &ConvId,
+        local_id: LocalId,
+        url: String,
+        thumb_url: String,
+        full_url: String,
+    ) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_local(local_id) else {
+            return;
+        };
+        let opt = |s: String| (!s.is_empty()).then_some(s);
+        window.update(uid, |m| {
+            if let MessageBody::Attachment(a) = &mut m.body {
+                let full = opt(full_url).filter(|f| *f != url);
+                a.url = opt(url);
+                a.thumb_url = opt(thumb_url);
+                a.full_url = full;
+            }
+        });
     }
 
     /// An ack or failure ends the upload of that local id.
@@ -171,9 +204,15 @@ impl State {
         now: Timestamp,
     ) -> OutgoingItem {
         let name = source.name();
+        // A photo's name is the caption; a picked or pasted file name is not one.
+        let caption = if matches!(kind, AttachmentKind::Image { .. }) {
+            String::new()
+        } else {
+            name.clone()
+        };
         let body = MessageBody::Attachment(Attachment {
             kind,
-            name: name.clone(),
+            name: caption,
             size,
             ..Attachment::default()
         });
@@ -196,5 +235,94 @@ impl State {
             source,
             size,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::Arc;
+
+    use super::*;
+    use crate::domain::{Account, Conversation, ConversationKind};
+    use crate::ids::MsgId;
+
+    fn signed_in() -> (State, ConvId) {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let id = ConvId::new("a");
+        s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            id.clone(),
+            ConversationKind::Direct {
+                peer: UserId::new("alice"),
+            },
+            "alice",
+        )]));
+        (s, id)
+    }
+
+    fn pasted(name: &str) -> PickedPhoto {
+        PickedPhoto {
+            source: MediaSource::Bytes {
+                name: name.into(),
+                data: Arc::from(vec![1u8, 2, 3]),
+            },
+            size: 3,
+            dimensions: Some((7, 5)),
+        }
+    }
+
+    fn attachment(s: &State, conv: &ConvId) -> Attachment {
+        let w = s.messages(conv).unwrap();
+        match &w.iter().last().unwrap().body {
+            MessageBody::Attachment(a) => a.clone(),
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_pasted_photo_row_gets_its_pictures_when_uploaded_and_keeps_them_after_the_ack() {
+        let (mut s, conv) = signed_in();
+        let Some(Command::Attach(AttachCommand::SendPhotos { items, .. })) =
+            s.send_photos(&conv, vec![pasted("clipboard.png")], false, Timestamp(10))
+        else {
+            panic!("no command");
+        };
+        let local_id = items[0].local_id;
+        // The pending row has the picture's size, no pictures yet and no file-name caption.
+        let a = attachment(&s, &conv);
+        assert_eq!(
+            a.kind,
+            AttachmentKind::Image {
+                width: 7,
+                height: 5
+            }
+        );
+        assert_eq!((a.preview_url(), a.name.as_str()), (None, ""));
+        // The upload chip still shows the name.
+        assert_eq!(s.uploads(&conv).next().unwrap().name, "clipboard.png");
+
+        s.apply(ClientEvent::Attach(AttachEvent::PhotoUploaded {
+            conv: conv.clone(),
+            local_id,
+            url: "https://cdn/org".into(),
+            thumb_url: "https://cdn/thumb".into(),
+            full_url: "https://cdn/org".into(),
+        }));
+        s.apply(ClientEvent::SendAcked {
+            conv: conv.clone(),
+            local_id,
+            server_id: MsgId::new("m1"),
+            ts: Timestamp(11),
+        });
+        let a = attachment(&s, &conv);
+        assert_eq!(a.preview_url(), Some("https://cdn/thumb"));
+        assert_eq!(a.viewer_url(), Some("https://cdn/org"));
+        assert_eq!(a.full_url, None, "same as `url`: no second picture");
+        assert_eq!(s.uploads(&conv).count(), 0);
     }
 }

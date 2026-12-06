@@ -52,6 +52,7 @@ mod responsive_tests;
 mod shell;
 mod special_chat;
 mod template_card;
+mod texture;
 pub mod theme;
 mod time_fmt;
 #[cfg(test)]

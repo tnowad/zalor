@@ -73,7 +73,9 @@ pub fn install(ctx: &Context, sheet: EmojiSheet) {
         mipmap_mode: Some(egui::TextureFilter::Linear),
         ..TextureOptions::LINEAR
     };
-    let texture = ctx.load_texture("zalo-emoji-sheet", image, options);
+    let Some(texture) = crate::texture::load(ctx, "zalo-emoji-sheet", image, options) else {
+        return;
+    };
     let rows = sheet.height / sheet.cell_px();
     let installed = Arc::new(Installed {
         texture,

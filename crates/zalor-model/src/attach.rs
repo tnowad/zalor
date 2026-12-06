@@ -109,6 +109,17 @@ pub enum AttachEvent {
     },
     /// The bank list for the bank card dialog.
     BanksLoaded(Vec<Bank>),
+    /// A photo is uploaded: its pictures, so the optimistic message shows them instead of an
+    /// empty frame (the realtime echo of our own message never replaces the optimistic row).
+    PhotoUploaded {
+        conv: ConvId,
+        local_id: LocalId,
+        /// The uploaded (resized) photo.
+        url: String,
+        thumb_url: String,
+        /// The HD picture for the viewer, when it differs from `url`.
+        full_url: String,
+    },
 }
 
 /// What the chip of an upload in flight shows.

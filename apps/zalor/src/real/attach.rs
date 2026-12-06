@@ -43,6 +43,7 @@ impl Attachments {
     pub(super) fn control(&self, c: &ControlEvent) -> bool {
         match UploadDone::from_control(&c.act_type, &c.act, &c.data, &c.raw) {
             Some(done) => {
+                log::debug!("upload control received: {}", c.act_type);
                 self.hub.deliver(done);
                 true
             }
@@ -295,6 +296,15 @@ async fn send_one_photo<T: Transport + 'static>(
     album: Option<upload::AlbumInfo>,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
+    log::debug!(
+        "photo upload: {} bytes, {}x{}, {} chunk(s) of up to {}, album {}",
+        p.data.len(),
+        p.width,
+        p.height,
+        upload::chunk_count(p.data.len(), CHUNK_SIZE),
+        CHUNK_SIZE,
+        album.is_some(),
+    );
     let job = UploadJob {
         kind: UploadKind::Photo,
         dest: dest.clone(),
@@ -316,6 +326,23 @@ async fn send_one_photo<T: Transport + 'static>(
     let Uploaded::Photo { photo_id, urls } = uploaded else {
         return Err("the upload answered with a file".into());
     };
+    log::debug!(
+        "photo uploaded: urls thumb {} org {} hd {}, sizes {:?}/{:?}/{:?}",
+        !urls.thumb.is_empty(),
+        !urls.normal.is_empty(),
+        !urls.hd.is_empty(),
+        urls.thumb_size,
+        urls.file_size,
+        urls.hd_size,
+    );
+    // The optimistic row shows the picture from now on.
+    live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
+        conv: conv.clone(),
+        local_id: item.local_id,
+        url: urls.normal.clone(),
+        thumb_url: urls.thumb.clone(),
+        full_url: urls.hd.clone(),
+    }));
     let send = SendPhoto {
         dest: dest.clone(),
         photo_id,
@@ -333,6 +360,10 @@ async fn send_one_photo<T: Transport + 'static>(
         .call(&send.request(live.api.info()), &live.codec)
         .await
         .map_err(|e| e.to_string())?;
+    log::debug!(
+        "photo sent: answer keys {:?}",
+        data.as_object().map(|o| o.keys().collect::<Vec<_>>())
+    );
     Ok(Outcome {
         msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
     })

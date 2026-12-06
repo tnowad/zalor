@@ -343,6 +343,59 @@ async fn photo_control_arriving_early_is_kept() {
     );
 }
 
+/// The chunks of a photo add up to the bytes, and every chunk says the same total, name and
+/// chunk count.
+#[tokio::test]
+async fn photo_chunks_match_the_encoded_bytes() {
+    let t = ScriptedTransport::new();
+    chunk_server(&t, "p-3");
+    let api = client(t);
+    let hub = DoneHub::new();
+    let urls = PhotoUrls {
+        thumb: "t".into(),
+        normal: "o".into(),
+        ..PhotoUrls::default()
+    };
+    hub.deliver(UploadDone::Photo {
+        photo_id: "p-3".into(),
+        urls,
+    });
+    let job = UploadJob {
+        kind: UploadKind::Photo,
+        file_name: "clipboard.jpg".into(),
+        ..file_job(11)
+    };
+    upload(
+        &api,
+        &FakeSession,
+        &hub,
+        &job,
+        &CancelToken::new(),
+        |_, _| {},
+    )
+    .await
+    .unwrap();
+    let sent = api.transport().requests();
+    let mut body = Vec::new();
+    for (i, r) in sent.iter().enumerate() {
+        let p = query_params(r);
+        assert_eq!(p["totalSize"], json!(11));
+        assert_eq!(p["totalChunk"], json!(3));
+        assert_eq!(p["chunkId"], json!(i + 1));
+        assert_eq!(p["fileName"], json!("clipboard.jpg"));
+        body.extend(
+            r.multipart
+                .as_ref()
+                .unwrap()
+                .get("chunkContent")
+                .unwrap()
+                .data
+                .to_vec(),
+        );
+    }
+    assert_eq!(body, job.data.to_vec());
+}
+
 #[tokio::test(start_paused = true)]
 async fn photo_falls_back_to_the_chunk_urls() {
     let t = ScriptedTransport::new();

@@ -271,13 +271,25 @@ impl AttachUi {
         }
         if let Shot::Capturing(rx) = &self.shot.1 {
             match rx.try_recv() {
-                Ok(Ok(img)) => self.shot.1 = Shot::Cropping(Box::new(CropDialog::new(img))),
-                Ok(Err(e)) => {
-                    self.notice = Some(format!("The screenshot failed: {e}"));
-                    self.shot = (None, Shot::Idle);
-                }
+                Ok(result) => self.captured(result),
                 Err(TryRecvError::Disconnected) => self.shot = (None, Shot::Idle),
                 Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    /// The capture thread's answer: the crop dialog, or a notice and back to idle (a failed,
+    /// cancelled or empty capture never reaches a texture).
+    fn captured(&mut self, result: Result<image::RgbaImage, String>) {
+        match result.and_then(capture::non_empty) {
+            Ok(img) => {
+                log::debug!("screenshot captured: {}x{}", img.width(), img.height());
+                self.shot.1 = Shot::Cropping(Box::new(CropDialog::new(img)));
+            }
+            Err(e) => {
+                log::debug!("screenshot failed: {e}");
+                self.notice = Some(format!("Screenshot failed: {e}"));
+                self.shot = (None, Shot::Idle);
             }
         }
     }
@@ -485,4 +497,48 @@ fn drop_overlay(ctx: &Context) {
         theme::semibold(20.0),
         egui::Color32::WHITE,
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use image::RgbaImage;
+
+    use super::*;
+
+    fn ui() -> AttachUi {
+        AttachUi::new(PrefsStore::memory(), Box::new(capture::NoCapture))
+    }
+
+    fn capturing(ui: &mut AttachUi) {
+        let (_tx, rx) = mpsc::channel();
+        ui.shot = (Some(ConvId::new("c")), Shot::Capturing(rx));
+    }
+
+    /// A failed (portal cancelled) or empty capture ends in a notice, never in a crop dialog
+    /// (whose texture would have a zero side); a real one opens the dialog.
+    #[test]
+    fn the_screenshot_flow_survives_cancel_and_empty_captures() {
+        let mut a = ui();
+        capturing(&mut a);
+        a.captured(Err("cancelled".into()));
+        assert!(matches!(a.shot.1, Shot::Idle));
+        assert_eq!(a.notice.as_deref(), Some("Screenshot failed: cancelled"));
+
+        for (w, h) in [(0, 0), (0, 9), (9, 0)] {
+            a.notice = None;
+            capturing(&mut a);
+            a.captured(Ok(RgbaImage::new(w, h)));
+            assert!(matches!(a.shot.1, Shot::Idle), "{w}x{h}");
+            assert!(
+                a.notice
+                    .as_deref()
+                    .unwrap()
+                    .starts_with("Screenshot failed")
+            );
+        }
+
+        capturing(&mut a);
+        a.captured(Ok(RgbaImage::new(8, 6)));
+        assert!(matches!(a.shot.1, Shot::Cropping(_)));
+    }
 }

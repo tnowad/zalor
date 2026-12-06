@@ -40,13 +40,21 @@ impl Tex {
             self.handle = None;
             return;
         };
+        if image.width == 0
+            || image.height == 0
+            || image.rgba.len() != image.width as usize * image.height as usize * 4
+        {
+            log::warn!("ignoring an empty video frame");
+            self.handle = None;
+            return;
+        }
         let color = ColorImage::from_rgba_unmultiplied(
             [image.width as usize, image.height as usize],
             &image.rgba,
         );
         match &mut self.handle {
             Some(h) if h.size() == color.size => h.set(color, TextureOptions::LINEAR),
-            _ => self.handle = Some(ctx.load_texture(name, color, TextureOptions::LINEAR)),
+            _ => self.handle = crate::texture::load(ctx, name, color, TextureOptions::LINEAR),
         }
     }
 

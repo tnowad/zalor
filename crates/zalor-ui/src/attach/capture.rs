@@ -30,14 +30,28 @@ impl ScreenCapture for XcapCapture {
         for m in monitors {
             let pos = (m.x().unwrap_or(0), m.y().unwrap_or(0));
             match m.capture_image() {
-                Ok(img) => shots.push((pos, img)),
+                Ok(img) if img.width() > 0 && img.height() > 0 => shots.push((pos, img)),
+                Ok(_) => last_err = Some("a monitor returned an empty image".into()),
                 Err(e) => last_err = Some(e.to_string()),
             }
         }
         if shots.is_empty() {
             return Err(last_err.unwrap_or_else(|| "no monitor to capture".into()));
         }
-        Ok(stitch(shots))
+        non_empty(stitch(shots))
+    }
+}
+
+/// `img` if it has pixels. A portal that was cancelled or a monitor that answered with nothing
+/// can give a 0×0 image; showing it would upload a texture with a zero side.
+pub fn non_empty(img: RgbaImage) -> Result<RgbaImage, String> {
+    if img.width() == 0 || img.height() == 0 {
+        Err(
+            "the capture is empty (the screenshot was cancelled or the compositor gave no image)"
+                .into(),
+        )
+    } else {
+        Ok(img)
     }
 }
 
@@ -130,6 +144,12 @@ pub fn selection(a: (f32, f32), b: (f32, f32), size: (u32, u32)) -> Option<Pixel
 
 /// `img` cut to `rect` (the whole image for `None`), as PNG bytes.
 pub fn crop_png(img: &RgbaImage, rect: Option<PixelRect>) -> Result<Vec<u8>, String> {
+    if img.width() == 0 || img.height() == 0 {
+        return Err("the screenshot is empty".into());
+    }
+    if rect.is_some_and(|r| r.width == 0 || r.height == 0) {
+        return Err("the selection is empty".into());
+    }
     let view = match rect {
         Some(r) => image::imageops::crop_imm(img, r.x, r.y, r.width, r.height).to_image(),
         None => img.clone(),
@@ -199,5 +219,20 @@ mod tests {
         assert_eq!(out.get_pixel(15, 4).0[0], 2);
         assert_eq!(out.get_pixel(15, 0).0[3], 0);
         assert!(NoCapture.capture().is_err());
+    }
+
+    #[test]
+    fn empty_captures_are_errors() {
+        assert!(non_empty(RgbaImage::new(0, 0)).is_err());
+        assert!(non_empty(RgbaImage::new(3, 0)).is_err());
+        assert!(non_empty(RgbaImage::new(3, 2)).is_ok());
+        assert!(crop_png(&RgbaImage::new(0, 4), None).is_err());
+        let zero = PixelRect {
+            x: 0,
+            y: 0,
+            width: 0,
+            height: 2,
+        };
+        assert!(crop_png(&RgbaImage::new(4, 4), Some(zero)).is_err());
     }
 }

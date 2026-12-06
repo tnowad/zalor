@@ -312,20 +312,23 @@ impl CropDialog {
     pub fn show(&mut self, ctx: &Context, hide_window: &mut bool) -> CropOutcome {
         let screen = ctx.content_rect().size();
         let width = (screen.x * 0.9).clamp(320.0, 1600.0);
-        let texture = self.texture.get_or_insert_with(|| {
+        if self.texture.is_none() {
             let preview = if self.image.width().max(self.image.height()) > PREVIEW_MAX {
                 image::imageops::thumbnail(&self.image, PREVIEW_MAX, PREVIEW_MAX)
             } else {
                 self.image.clone()
             };
             let size = [preview.width() as usize, preview.height() as usize];
-            ctx.load_texture(
+            self.texture = crate::texture::load(
+                ctx,
                 "zalor-screenshot",
                 egui::ColorImage::from_rgba_unmultiplied(size, preview.as_raw()),
                 egui::TextureOptions::LINEAR,
-            )
-        });
-        let texture_id = texture.id();
+            );
+        }
+        let Some(texture_id) = self.texture.as_ref().map(TextureHandle::id) else {
+            return CropOutcome::Failed("the capture has no pixels".into());
+        };
         let (w, h) = self.image.dimensions();
         let mut outcome = CropOutcome::Open;
         let ((), closed) = modal::show(ctx, "zalor-screenshot", "Screenshot", width, true, |ui| {
@@ -416,6 +419,10 @@ impl CropDialog {
 }
 
 fn encode(img: &image::RgbaImage, sel: Option<PixelRect>) -> CropOutcome {
+    // A selection under one pixel is a click, not a crop: keep the dialog open.
+    if sel.is_some_and(|r| r.width == 0 || r.height == 0) {
+        return CropOutcome::Open;
+    }
     let dims = sel.map_or(img.dimensions(), |r| (r.width, r.height));
     match capture::crop_png(img, sel) {
         Ok(png) => CropOutcome::Send(png, dims),
@@ -446,5 +453,37 @@ mod tests {
         a.holder = "NGUYEN AN".into();
         a.bin.clear();
         assert!(check_account(&a).is_err());
+    }
+
+    #[test]
+    fn a_selection_under_one_pixel_is_ignored() {
+        let img = image::RgbaImage::new(10, 10);
+        for (w, h) in [(0, 5), (5, 0), (0, 0)] {
+            let rect = PixelRect {
+                x: 1,
+                y: 1,
+                width: w,
+                height: h,
+            };
+            assert!(matches!(encode(&img, Some(rect)), CropOutcome::Open));
+        }
+        assert!(matches!(encode(&img, None), CropOutcome::Send(_, (10, 10))));
+        // An empty screenshot is an error, not an empty PNG.
+        let empty = image::RgbaImage::new(0, 0);
+        assert!(matches!(encode(&empty, None), CropOutcome::Failed(_)));
+    }
+
+    /// The crop dialog on an empty image reports a failure instead of uploading a texture.
+    #[test]
+    fn the_crop_dialog_refuses_an_empty_image() {
+        let ctx = Context::default();
+        let mut dialog = CropDialog::new(image::RgbaImage::new(0, 0));
+        let mut hide = false;
+        let mut outcome = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            outcome = Some(dialog.show(ui.ctx(), &mut hide));
+        });
+        out.textures_delta.clear();
+        assert!(matches!(outcome, Some(CropOutcome::Failed(_))));
     }
 }

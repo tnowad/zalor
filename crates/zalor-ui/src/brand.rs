@@ -22,7 +22,7 @@ pub fn icon(ctx: &Context) -> Option<TextureHandle> {
     let image = crate::media::decode(ICON_PNG)
         .inspect_err(|e| log::warn!("cannot decode the app icon: {e}"))
         .ok()?;
-    let texture = ctx.load_texture("zalor-icon", image, TextureOptions::LINEAR);
+    let texture = crate::texture::load(ctx, "zalor-icon", image, TextureOptions::LINEAR)?;
     ctx.data_mut(|d| d.insert_temp(id, Arc::new(texture.clone())));
     Some(texture)
 }

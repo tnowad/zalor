@@ -136,13 +136,18 @@ fn collect(ctx: &Context, cache: &mut Cache) {
     let finished = std::mem::take(&mut *cache.done.lock().unwrap_or_else(PoisonError::into_inner));
     let frame = cache.frame;
     for (key, result) in finished {
-        let entry = match result {
-            Ok(image) => Entry::Ready {
-                texture: ctx.load_texture(
-                    format!("media:{:?}:{}", key.1, key.0),
-                    image,
-                    TextureOptions::LINEAR,
-                ),
+        let texture = result.and_then(|image| {
+            crate::texture::load(
+                ctx,
+                format!("media:{:?}:{}", key.1, key.0),
+                image,
+                TextureOptions::LINEAR,
+            )
+            .ok_or_else(|| "the picture has no pixels".to_owned())
+        });
+        let entry = match texture {
+            Ok(texture) => Entry::Ready {
+                texture,
                 used: frame,
             },
             Err(e) => {

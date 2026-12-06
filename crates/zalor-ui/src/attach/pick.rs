@@ -83,10 +83,14 @@ pub fn photo_from_png(name: &str, png: Vec<u8>, dimensions: (u32, u32)) -> Picke
 /// A pasted image (egui's `Event::PasteImage`) as PNG.
 pub fn color_image_png(img: &egui::ColorImage) -> Result<(Vec<u8>, (u32, u32)), String> {
     let [w, h] = img.size;
+    log::debug!("pasted image: {w}x{h}, {} pixels", img.pixels.len());
     let (w, h) = (
         u32::try_from(w).map_err(|e| e.to_string())?,
         u32::try_from(h).map_err(|e| e.to_string())?,
     );
+    if w == 0 || h == 0 {
+        return Err("the pasted image is empty".into());
+    }
     let raw: Vec<u8> = img
         .pixels
         .iter()
@@ -131,5 +135,61 @@ mod tests {
         let p = photo_from_png("clipboard.png", png, dims);
         assert_eq!(p.source.name(), "clipboard.png");
         assert_eq!(p.dimensions, Some((3, 2)));
+    }
+
+    /// A clipboard image as the fork delivers it: `ColorImage` pixels made from RGBA or BGRA
+    /// rows (padded to a stride, odd width), straight alpha. The PNG has the same pixels.
+    #[test]
+    fn rgba_and_bgra_clipboards_keep_their_colours_and_size() {
+        let (w, h, stride) = (5usize, 3usize, 5 * 4 + 6);
+        let px = |x: usize, y: usize| [(x * 50) as u8, (y * 80) as u8, 200u8, 255u8];
+        let mut rgba = vec![0xEE; stride * h];
+        let mut bgra = rgba.clone();
+        for y in 0..h {
+            for x in 0..w {
+                let [red, green, blue, alpha] = px(x, y);
+                rgba[y * stride + x * 4..][..4].copy_from_slice(&[red, green, blue, alpha]);
+                bgra[y * stride + x * 4..][..4].copy_from_slice(&[blue, green, red, alpha]);
+            }
+        }
+        // Strip the row padding, swap BGRA to RGBA, as the clipboard code does.
+        let unpad = |buf: &[u8], bgr: bool| -> Vec<u8> {
+            let mut out = Vec::new();
+            for row in buf.chunks(stride) {
+                for p in row[..w * 4].chunks(4) {
+                    out.extend(if bgr {
+                        [p[2], p[1], p[0], p[3]]
+                    } else {
+                        [p[0], p[1], p[2], p[3]]
+                    });
+                }
+            }
+            out
+        };
+        for (buf, bgr) in [(&rgba, false), (&bgra, true)] {
+            let img = egui::ColorImage::from_rgba_unmultiplied([w, h], &unpad(buf, bgr));
+            let (png, dims) = color_image_png(&img).unwrap();
+            assert_eq!(dims, (5, 3));
+            let back = image::load_from_memory(&png).unwrap().to_rgba8();
+            assert_eq!((back.width(), back.height()), (5, 3));
+            for y in 0..h {
+                for x in 0..w {
+                    assert_eq!(back.get_pixel(x as u32, y as u32).0, px(x, y), "{x},{y}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn translucent_pixels_survive_the_premultiplied_round_trip() {
+        let img = egui::ColorImage::from_rgba_unmultiplied([1, 1], &[200, 100, 50, 128]);
+        let (png, _) = color_image_png(&img).unwrap();
+        let p = image::load_from_memory(&png)
+            .unwrap()
+            .to_rgba8()
+            .get_pixel(0, 0)
+            .0;
+        assert_eq!(p[3], 128);
+        assert!(p[0].abs_diff(200) <= 2 && p[1].abs_diff(100) <= 2 && p[2].abs_diff(50) <= 2);
     }
 }

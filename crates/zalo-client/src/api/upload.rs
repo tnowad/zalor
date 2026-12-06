@@ -486,6 +486,12 @@ pub async fn upload<T: Transport>(
             return Err(cancelled_error());
         }
         last = send(chunk(chunk_id)).await?;
+        log::debug!(
+            "upload chunk {chunk_id}/{total_chunk} ({} of {total} bytes) answered: finished {}, id {}",
+            chunk_range(size, job.chunk_size, chunk_id).1,
+            last.finished,
+            last.photo_id.is_some() || last.file_id.is_some(),
+        );
         progress(chunk_range(size, job.chunk_size, chunk_id).1 as u64, total);
     }
     let id = match job.kind {
@@ -511,6 +517,11 @@ pub async fn upload<T: Transport>(
         _ => REPLAY_AFTER,
     };
     let mut done = wait(first_wait).await?;
+    log::debug!(
+        "upload control after the last chunk: {} (chunk urls {})",
+        done.is_some(),
+        chunk_urls.is_some()
+    );
     if done.is_none() && chunk_urls.is_none() {
         log::info!("no upload control after {REPLAY_AFTER:?}; sending the last chunk again");
         // A failed replay is not fatal: the control may still come.

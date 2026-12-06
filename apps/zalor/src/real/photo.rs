@@ -69,8 +69,17 @@ pub fn prepare(bytes: &[u8], name: &str, original: bool) -> Result<Prepared, Str
             gif: false,
         });
     }
+    let (src_w, src_h) = (img.width(), img.height());
     let img = fit(img, PHOTO_MAX_DIMENSION);
     let data = encode_jpeg_under(&img, PHOTO_MAX_BYTES)?;
+    log::debug!(
+        "photo prepared: {format:?} {} bytes {src_w}x{src_h} {:?} -> jpeg {} bytes {}x{}",
+        bytes.len(),
+        img.color(),
+        data.len(),
+        img.width(),
+        img.height(),
+    );
     Ok(Prepared {
         data,
         file_name: jpeg_name(name),
@@ -217,5 +226,34 @@ mod tests {
     fn names() {
         assert_eq!(jpeg_name("a.b.png"), "a.b.jpg");
         assert_eq!(jpeg_name("noext"), "noext.jpg");
+    }
+
+    /// A pasted image reaches `prepare` as a PNG of its `ColorImage` (odd sides, with alpha):
+    /// the JPEG has the same size and colours, the name ends in `.jpg`, and the dimensions
+    /// sent with the message are those of the encoded bytes.
+    #[test]
+    fn pasted_images_become_jpegs_of_the_same_size_and_colours() {
+        for (w, h, alpha) in [(37u32, 21u32, 255u8), (1, 1, 255), (33, 17, 0)] {
+            let src = image::RgbaImage::from_pixel(w, h, image::Rgba([220, 30, 40, alpha]));
+            let mut raw = Vec::new();
+            DynamicImage::ImageRgba8(src)
+                .write_to(&mut Cursor::new(&mut raw), ImageFormat::Png)
+                .unwrap();
+            let p = prepare(&raw, "clipboard.png", false).unwrap();
+            assert_eq!(p.file_name, "clipboard.jpg");
+            assert_eq!(image::guess_format(&p.data).unwrap(), ImageFormat::Jpeg);
+            let back = image::load_from_memory(&p.data).unwrap().to_rgb8();
+            assert_eq!((back.width(), back.height()), (p.width, p.height));
+            assert_eq!((p.width, p.height), (w, h));
+            let px = back.get_pixel(w / 2, h / 2).0;
+            let want: [u8; 3] = if alpha == 255 {
+                [220, 30, 40]
+            } else {
+                [255; 3]
+            };
+            for c in 0..3 {
+                assert!(px[c].abs_diff(want[c]) <= 12, "{px:?} vs {want:?}");
+            }
+        }
     }
 }
