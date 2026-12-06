@@ -1257,6 +1257,28 @@ mod tests {
     }
 
     /// The centre of the first painted text equal to `want`.
+    /// The last place `want` is painted as a whole text.
+    fn last_text_center(shapes: &[egui::epaint::ClippedShape], want: &str) -> Option<egui::Pos2> {
+        fn walk(shape: &egui::Shape, want: &str, out: &mut Option<egui::Pos2>) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == want => {
+                    *out = Some(t.pos + t.galley.rect.center().to_vec2());
+                }
+                egui::Shape::Vec(v) => {
+                    for s in v {
+                        walk(s, want, out);
+                    }
+                }
+                _ => {}
+            }
+        }
+        let mut out = None;
+        for s in shapes {
+            walk(&s.shape, want, &mut out);
+        }
+        out
+    }
+
     fn text_center(shapes: &[egui::epaint::ClippedShape], want: &str) -> Option<egui::Pos2> {
         fn walk(shape: &egui::Shape, want: &str) -> Option<egui::Pos2> {
             match shape {
@@ -1302,6 +1324,15 @@ mod tests {
         let shapes = frame_shapes(ctx, rig, *time, Vec::new());
         let pos = text_center(&shapes, label)
             .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", painted_texts(&shapes)));
+        click_at(ctx, rig, time, pos)
+    }
+
+    fn click_at(
+        ctx: &egui::Context,
+        rig: &mut Rig,
+        time: &mut f64,
+        pos: egui::Pos2,
+    ) -> Vec<egui::epaint::ClippedShape> {
         let button = |pressed| egui::Event::PointerButton {
             pos,
             button: egui::PointerButton::Primary,
@@ -1479,7 +1510,10 @@ mod tests {
         assert!(!texts.iter().any(|t| t == "Group info"), "{texts:?}");
         // The click lands while the panels are laid out; the next frame shows the change.
         let toggle = |rig: &mut Rig, time: &mut f64| {
-            click(&ctx, rig, time, crate::icons::SIDEBAR_SIMPLE);
+            // The rail has one too; the header's is painted last.
+            let shapes = frame_shapes(&ctx, rig, *time, Vec::new());
+            let pos = last_text_center(&shapes, crate::icons::SIDEBAR_SIMPLE).expect("toggle");
+            click_at(&ctx, rig, time, pos);
             *time += 0.05;
             painted_texts(&frame_shapes(&ctx, rig, *time, Vec::new()))
         };

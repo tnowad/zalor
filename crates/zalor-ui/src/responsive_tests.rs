@@ -47,6 +47,25 @@ fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
     output.shapes.iter().find_map(|s| walk(&s.shape, want))
 }
 
+/// The centre of the last painted text equal to `want` (the header's sidebar icon is painted
+/// after the rail's identical one).
+fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
+    fn walk(shape: &egui::Shape, want: &str, out: &mut Option<Pos2>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == want => {
+                *out = Some(t.pos + t.galley.rect.center().to_vec2());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, want, out)),
+            _ => {}
+        }
+    }
+    let mut out = None;
+    for s in &output.shapes {
+        walk(&s.shape, want, &mut out);
+    }
+    out
+}
+
 fn painted(output: &egui::FullOutput, want: &str) -> bool {
     texts(output).iter().any(|t| t == want)
 }
@@ -243,7 +262,8 @@ fn info_drawer_in_medium_layout() {
     open(&bench, "g:1");
     let output = frames(&mut bench, 2);
     assert!(!painted(&output, "Group info"));
-    let output = click(&mut bench, icons::SIDEBAR_SIMPLE);
+    let pos = last_text_at(&frames(&mut bench, 1), icons::SIDEBAR_SIMPLE).expect("header toggle");
+    let output = click_at(&mut bench, pos);
     assert!(painted(&output, "Group info"), "{:?}", texts(&output));
     let title = text_at(&output, "Group info").unwrap();
     assert!(
