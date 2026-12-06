@@ -163,8 +163,13 @@ fn pin_row(
         egui::Popup::menu(&menu)
             .align(egui::RectAlign::BOTTOM_END)
             .show(|ui| {
+                // A group may reserve pinning to its owner and admins (`setTopicOnly`).
                 if ui
-                    .button(format!("{} {}", icons::PUSH_PIN, t("info.unpin")))
+                    .add_enabled(
+                        state.may(conv, zalor_model::group_admin::Action::PinMessage),
+                        egui::Button::new(format!("{} {}", icons::PUSH_PIN, t("info.unpin"))),
+                    )
+                    .on_disabled_hover_text(t("gadmin.err_permission"))
                     .clicked()
                 {
                     actions.push(RowAction::Pin(PinAction::Unpin(pin.msg.clone())));

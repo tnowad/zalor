@@ -331,6 +331,7 @@ composer.search_stickers = Search stickers
 composer.reply_to = Reply to {name}
 composer.pasted_image = Pasted image {w}×{h}
 composer.group_only = {what} are for group chats.
+composer.send_locked = Only owner/admins can send messages to this group.
 composer.err_paste = Cannot send a pasted image: {e}
 contacts.friends_n = Friends ({count})
 conv.members = {n} members

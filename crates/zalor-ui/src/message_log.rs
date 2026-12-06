@@ -1660,18 +1660,17 @@ fn paint_row(
     } else {
         rect.min.x + EDGE + AVATAR_COLUMN
     };
+    let admin = admin_role(state, conv, m);
     if spec.avatar {
         let center = Pos2::new(rect.min.x + EDGE + AVATAR / 2.0, y + AVATAR / 2.0);
-        avatar::show(
-            ui,
-            state,
-            center,
-            AVATAR,
-            (state.display_name(&m.sender), m.sender.as_str()),
-            state
-                .profile(&m.sender)
-                .and_then(|p| p.avatar_url.as_deref()),
-        );
+        avatar::Avatar::new(state.display_name(&m.sender), m.sender.as_str())
+            .url(
+                state
+                    .profile(&m.sender)
+                    .and_then(|p| p.avatar_url.as_deref()),
+            )
+            .badge(admin.and_then(crate::group_admin::badge_of))
+            .paint(ui, state, center, AVATAR);
     }
     if layout.sender_above
         && let Some(sender) = &layout.sender
@@ -1695,6 +1694,15 @@ fn paint_row(
         };
         paint_bubble_frame(ui, bubble, fill);
     }
+    if admin.is_some() {
+        // `.card.admin`: a 1 px `--border-highlight` outline around the bubble or the media.
+        painter.rect_stroke(
+            bubble,
+            CornerRadius::same(RADIUS),
+            Stroke::new(1.0, p.admin_border),
+            egui::StrokeKind::Outside,
+        );
+    }
     let response = ui.interact(
         bubble,
         ui.scope_id().with(("bubble", m.uid)),
@@ -1704,6 +1712,17 @@ fn paint_row(
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
     actions.extend(hover_actions(ui, state, conv, m, bubble, &response));
     actions
+}
+
+/// The role of `m`'s sender when `conv` highlights the owner's and admins' messages
+/// (`signAdminMsg`) and the sender is one of them; `None` otherwise. The official log then
+/// outlines the bubble and puts the role's key on the avatar (`groupKey creator` / `admin`).
+fn admin_role(state: &State, conv: &ConvId, m: &Message) -> Option<zalor_model::group_admin::Role> {
+    if !state.group_settings(conv).sign_admin_msg {
+        return None;
+    }
+    let role = state.role_of(conv, &m.sender);
+    role.is_admin().then_some(role)
 }
 
 /// The layout document a widget message points at, if any.
@@ -2352,7 +2371,15 @@ fn menu_items(
         } else {
             format!("{} {}", icons::PUSH_PIN, t("msg.pin"))
         };
-        if ui.button(label).clicked() {
+        // A group may reserve pinning to its owner and admins (`setTopicOnly`).
+        if ui
+            .add_enabled(
+                state.may(conv, zalor_model::group_admin::Action::PinMessage),
+                egui::Button::new(label),
+            )
+            .on_disabled_hover_text(t("gadmin.err_permission"))
+            .clicked()
+        {
             actions.push(LogAction::SetPinned {
                 uid: m.uid,
                 pin: !pinned,

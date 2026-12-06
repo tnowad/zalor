@@ -32,6 +32,7 @@ use std::sync::Arc;
 use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{Id, Key, Modifiers, TextBuffer, TextEdit, Ui};
+use zalor_model::group_admin::Action;
 use zalor_model::{
     Command, ConvId, Message, MessageBody, MsgId, Quote, RichText, State, StickerInfo, Timestamp,
 };
@@ -179,6 +180,12 @@ impl Composer {
             .is_some_and(zalor_model::Conversation::is_group);
         if group {
             out.push(ComposerOutput::Request(Request::Members(conv.clone())));
+            if !state.may(conv, Action::SendMessage) {
+                // Only the owner and admins send here: the official composer gives way to a
+                // notice (`STR_LOCK_SEND_MESSAGE_MESSAGE_FULL`).
+                send_locked(ui);
+                return out;
+            }
         }
         let id = input_id();
         let ctx = ui.ctx().clone();
@@ -315,6 +322,7 @@ impl Composer {
         toolbar(
             ui,
             state,
+            conv,
             group,
             &mut self.format,
             &mut self.stickers,
@@ -644,6 +652,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
 fn toolbar(
     ui: &mut Ui,
     state: &State,
+    conv: &ConvId,
     group: bool,
     format_open: &mut bool,
     stickers: &mut stickers::StickerPanel,
@@ -809,28 +818,21 @@ fn toolbar(
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .align(egui::RectAlign::TOP_START)
             .show(|ui| {
-                if group
-                    && ui
-                        .button(format!("{}  {}", icons::CHART_BAR, t("tools.create_poll")))
+                // What the group's settings reserve to admins is greyed out, with the reason.
+                let entry = |ui: &mut Ui, icon: &str, label: &str, allowed: bool| {
+                    ui.add_enabled(allowed, egui::Button::new(format!("{icon}  {label}")))
+                        .on_disabled_hover_text(t("gadmin.err_permission"))
                         .clicked()
-                {
+                };
+                let may_poll = state.may(conv, Action::CreatePoll);
+                let may_post = state.may(conv, Action::CreateNote);
+                if group && entry(ui, icons::CHART_BAR, t("tools.create_poll"), may_poll) {
                     actions.push(ComposerAction::CreatePoll);
                 }
-                if ui
-                    .button(format!("{}  {}", icons::ALARM, t("tools.create_reminder")))
-                    .clicked()
-                {
+                if entry(ui, icons::ALARM, t("tools.create_reminder"), may_post) {
                     actions.push(ComposerAction::CreateReminder);
                 }
-                if group
-                    && ui
-                        .button(format!(
-                            "{}  {}",
-                            icons::NOTE_PENCIL,
-                            t("tools.create_note")
-                        ))
-                        .clicked()
-                {
+                if group && entry(ui, icons::NOTE_PENCIL, t("tools.create_note"), may_post) {
                     actions.push(ComposerAction::CreateNote);
                 }
             });
@@ -842,6 +844,25 @@ fn toolbar(
         egui::Stroke::new(1.0, p.divider),
     );
     ui.add_space(6.0);
+}
+
+/// In place of the input when only the owner and admins may send in the group.
+fn send_locked(ui: &mut Ui) {
+    let p = crate::theme::palette(ui);
+    ui.painter().hline(
+        ui.available_rect_before_wrap().x_range(),
+        ui.available_rect_before_wrap().min.y,
+        egui::Stroke::new(1.0, p.divider),
+    );
+    ui.add_space(18.0);
+    ui.vertical_centered(|ui| {
+        ui.label(
+            egui::RichText::new(t("composer.send_locked"))
+                .size(FONT)
+                .color(p.text_secondary),
+        );
+    });
+    ui.add_space(18.0);
 }
 
 #[cfg(test)]

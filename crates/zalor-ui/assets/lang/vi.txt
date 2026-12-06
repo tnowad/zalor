@@ -331,6 +331,7 @@ composer.search_stickers = Tìm sticker
 composer.reply_to = Trả lời {name}
 composer.pasted_image = Hình ảnh đã dán {w}×{h}
 composer.group_only = {what} chỉ dùng được trong nhóm chat.
+composer.send_locked = Chỉ trưởng/phó nhóm được gửi tin nhắn vào nhóm này.
 composer.err_paste = Không thể gửi hình ảnh đã dán: {e}
 contacts.friends_n = Bạn bè ({count})
 conv.members = {n} thành viên

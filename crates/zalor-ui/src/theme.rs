@@ -56,6 +56,9 @@ pub struct Palette {
     pub bubble_halo: Color32,
     /// A 1 px ring drawn inside bubbles (the dark theme's inset highlight); `None` draws none.
     pub bubble_inset: Option<Color32>,
+    /// The 1 px outline of an owner's or admin's bubble when the group highlights their
+    /// messages (`.card.admin`, `--border-highlight`).
+    pub admin_border: Color32,
     /// The send time inside a bubble.
     pub time_text: Color32,
     /// System lines (joins, renames…) and the sender-name pill over media.
@@ -116,6 +119,8 @@ pub const LIGHT: Palette = Palette {
     bubble_shadow: Color32::from_rgba_unmultiplied_const(21, 39, 71, 64),
     bubble_halo: Color32::from_rgba_unmultiplied_const(21, 39, 71, 14),
     bubble_inset: None,
+    // --border-highlight.
+    admin_border: rgb(0x66_a6ff),
     // --N90.
     time_text: rgb(0x44_546f),
     // --bg-message-info: hsla(0,0%,100%,.85).
@@ -170,6 +175,8 @@ pub const DARK: Palette = Palette {
     bubble_shadow: Color32::from_rgba_unmultiplied_const(3, 4, 4, 128),
     bubble_halo: Color32::from_rgba_unmultiplied_const(3, 4, 4, 64),
     bubble_inset: Some(Color32::from_rgba_unmultiplied_const(188, 214, 240, 20)),
+    // --border-highlight.
+    admin_border: rgb(0x42_6d9e),
     // --N90.
     time_text: rgb(0xd4_d7de),
     // --bg-message-info: white .05.

@@ -886,3 +886,118 @@ fn role_badges_are_drawn_on_avatars() {
     let rect = crate::avatar::layout::badge_rect(Badge::Owner, egui::pos2(40.0, 40.0), 48.0);
     assert!(rect.width() > 12.0 && rect.width() <= 16.0);
 }
+
+// ---- permission gating elsewhere -------------------------------------------------------------
+
+fn locked() -> GroupSettings {
+    GroupSettings {
+        sign_admin_msg: true,
+        set_topic_only: true,
+        lock_create_post: true,
+        lock_create_poll: true,
+        lock_send_msg: true,
+        ..GroupSettings::default()
+    }
+}
+
+fn lock(model: &SharedModel) {
+    model
+        .lock()
+        .apply(ClientEvent::GroupAdmin(AdminEvent::SettingsChanged {
+            conv: conv(),
+            settings: locked(),
+        }));
+}
+
+#[test]
+fn locked_switches_gate_pins_tools_and_sending_for_members_only() {
+    use crate::group_tools::{GroupToolsUi, ToolKind, may_create};
+    use zalor_model::group_admin::Action;
+    for (me, admin) in [("me", false), ("d", true), ("o", true)] {
+        let (model, _rx) = rig(me);
+        let core = model.lock();
+        // Nothing is locked before the settings are known.
+        assert!(core.state().may(&conv(), Action::SendMessage));
+        drop(core);
+        lock(&model);
+        let mut core = model.lock();
+        let state = core.state();
+        assert_eq!(state.may(&conv(), Action::SendMessage), admin, "{me}");
+        for kind in [ToolKind::Poll, ToolKind::Note, ToolKind::Reminder] {
+            assert_eq!(may_create(state, kind, &conv()), admin, "{me} {kind:?}");
+        }
+        assert_eq!(
+            GroupToolsUi::default().open(&core, ToolKind::Poll, &conv()),
+            admin
+        );
+        let pin = core
+            .state_mut()
+            .set_pinned_id(&conv(), &MsgId::new("s1"), true);
+        assert_eq!(pin.is_some(), admin, "{me} pins");
+        // A 1-1 chat has no such switches.
+        assert!(core.state().may(&ConvId::new("u:7"), Action::SendMessage));
+    }
+}
+
+#[test]
+fn a_member_of_a_send_locked_group_sees_the_notice_instead_of_the_input() {
+    let ctx = context();
+    for (me, locked_out) in [("me", true), ("d", false)] {
+        let (model, _rx) = rig(me);
+        lock(&model);
+        let core = model.lock();
+        let mut composer = crate::composer::Composer::default();
+        let shown = frame(&ctx, |ui| {
+            composer.show(ui, core.state(), &conv());
+        });
+        assert_eq!(
+            has(&shown, crate::i18n::t("composer.send_locked")),
+            locked_out,
+            "{me}: {shown:?}"
+        );
+    }
+}
+
+#[test]
+fn highlighted_admin_messages_are_outlined_and_badged() {
+    let ctx = context();
+    crate::theme::apply(&ctx);
+    let (model, _rx) = rig("me");
+    model.lock().apply(ClientEvent::HistoryLoaded {
+        conv: conv(),
+        messages: vec![
+            incoming(1, "o", 1_800_000_000_000, MessageBody::Text("owner".into())),
+            incoming(
+                2,
+                "m1",
+                1_800_000_100_000,
+                MessageBody::Text("member".into()),
+            ),
+        ],
+        has_older: false,
+    });
+    let outlines = |model: &SharedModel| {
+        let core = model.lock();
+        let mut log = crate::message_log::MessageLog::default();
+        let border = crate::theme::LIGHT.admin_border;
+        let mut n = 0;
+        for _ in 0..2 {
+            n = 0;
+            for s in shapes(&ctx, |ui| {
+                log.show(ui, core.state(), &conv());
+            }) {
+                if let Shape::Rect(r) = &s.shape
+                    && r.stroke.color == border
+                    && r.stroke.width > 0.0
+                {
+                    n += 1;
+                }
+            }
+        }
+        n
+    };
+    ctx.set_theme(egui::Theme::Light);
+    assert_eq!(outlines(&model), 0, "off until the group turns it on");
+    lock(&model);
+    assert_eq!(outlines(&model), 1, "the owner's message only");
+}

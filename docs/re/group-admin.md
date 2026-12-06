@@ -208,9 +208,21 @@ admin did it".
   "Chặn khỏi nhóm", "Chế độ phê duyệt thành viên mới", "Cho phép thành viên mới đọc tin nhắn
   gần nhất", "Rời nhóm trong im lặng", "Giải tán nhóm".
 
-Not done: the visual highlight of admin messages (the switch is sent; the message log does not
-draw the highlight), and gating the poll, note and pin menus on the settings (the model has the
-answer, `State::may`).
+- **Gating** (`State::may`): the settings come with the roster (`getmg-v2`'s `setting`, read when
+  a group opens) and from realtime `update_setting`. A member of a group that locks them gets
+  the poll, reminder and note entries of the composer's "more" menu greyed out (with
+  `gadmin.err_permission` on hover), no "+ create" links in the info panel's tool sections, and
+  Pin/Unpin greyed out in the bubble menu and the pin banner; the model refuses those commands
+  too (`State::set_pinned_id`, `group_tools::may_create`). With `lockSendMsg` the composer gives
+  way to PC's `STR_LOCK_SEND_MESSAGE_MESSAGE_FULL` ("Only owner/admins can send messages to this
+  group.").
+- **Highlight admin messages** (`signAdminMsg`): as PC's `.card.admin`, the bubbles of the owner
+  and deputies get a 1 px `--border-highlight` outline (`#66a6ff` light, `#426d9e` dark) and
+  their avatar the role badge (PC's `groupKey creator` / `groupKey admin` key icons at the
+  avatar's corner; PC puts no badge by the sender name).
+- **E2EE**: a removal, a block, leaving and disbanding (here or from a realtime control) go
+  through `real::e2ee::group::on_admin_event`, which replaces our sender key of an E2EE group
+  (or forgets the group when the account is the one gone).
 
 ## 6. Storage view (photos/videos, files, links)
 

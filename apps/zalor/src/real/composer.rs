@@ -29,8 +29,9 @@ use zalo_client::api::unverified::{SendGroupSticker, SendSticker, StickerRef};
 use zalo_client::api::{GetGroupInfo, GetGroupMembers, GroupMsg, SendResult};
 use zalo_realtime::ThreadKind;
 use zalor_model::{
-    ClientEvent, Command, ComposerLoad, ConvId, GroupMembers, LocalId, Mention, MentionKind, MsgId,
-    Profile, QuickMessage, Quote, RichText, StickerInfo, StickerPack, StyleKind, TextStyle, UserId,
+    AdminEvent, ClientEvent, Command, ComposerLoad, ConvId, GroupMembers, LocalId, Mention,
+    MentionKind, MsgId, Profile, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
+    StyleKind, TextStyle, UserId,
 };
 
 use super::{Live, map};
@@ -457,6 +458,15 @@ async fn load_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, 
             })),
             Err(e) => log::warn!("member profiles of {group}: {e}"),
         }
+    }
+    // The same answer carries the group's switches: who may send, pin, create polls and notes,
+    // and whether admins' messages are highlighted. The composer and the log need them as soon
+    // as the group is open, not only once the group tools are.
+    if let Some(setting) = &info.setting {
+        live.emit(ClientEvent::GroupAdmin(AdminEvent::SettingsChanged {
+            conv: conv.clone(),
+            settings: super::group_admin::from_api_setting(setting),
+        }));
     }
     let owner = Some(info.creator_id.as_str())
         .filter(|c| !c.is_empty())

@@ -115,6 +115,30 @@ impl ToolDialog {
     }
 }
 
+impl ToolDialog {
+    /// The kind and conversation of a creation dialog (not an edit); `None` for the others.
+    fn creates(&self) -> Option<(ToolKind, &ConvId)> {
+        match self {
+            Self::CreatePoll { conv, .. } => Some((ToolKind::Poll, conv)),
+            Self::Reminder { conv, form } if form.editing.is_none() => {
+                Some((ToolKind::Reminder, conv))
+            }
+            Self::Note { conv, form } if form.editing.is_none() => Some((ToolKind::Note, conv)),
+            _ => None,
+        }
+    }
+}
+
+/// Whether the account may create a `kind` in `conv`: a group may reserve polls, and notes and
+/// reminders, to its owner and admins (`lockCreatePoll`, `lockCreatePost`).
+pub fn may_create(state: &zalor_model::State, kind: ToolKind, conv: &ConvId) -> bool {
+    let action = match kind {
+        ToolKind::Poll => zalor_model::group_admin::Action::CreatePoll,
+        ToolKind::Note | ToolKind::Reminder => zalor_model::group_admin::Action::CreateNote,
+    };
+    state.may(conv, action)
+}
+
 /// Something the user asked for in a tool widget.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Intent {
@@ -179,6 +203,9 @@ impl GroupToolsUi {
             .state()
             .conversation(conv)
             .is_some_and(zalor_model::Conversation::is_group);
+        if !may_create(core.state(), kind, conv) {
+            return false;
+        }
         self.dialog = match kind {
             ToolKind::Poll if group => Some(ToolDialog::create_poll(conv)),
             ToolKind::Note if group => Some(ToolDialog::create_note(conv)),
@@ -193,6 +220,13 @@ impl GroupToolsUi {
         let now = time_fmt::now();
         let me = core.state().account().map(|a| a.user_id.clone());
         let command = match intent {
+            Intent::Open(dialog)
+                if dialog
+                    .creates()
+                    .is_some_and(|(kind, conv)| !may_create(core.state(), kind, conv)) =>
+            {
+                None
+            }
             Intent::Open(dialog) => {
                 let follow = match &dialog {
                     ToolDialog::Poll { conv, poll, .. } => {

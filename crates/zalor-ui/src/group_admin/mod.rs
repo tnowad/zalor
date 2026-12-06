@@ -28,6 +28,7 @@ use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::theme;
 
+pub use members::badge_of;
 pub use panel::{rows, storage_link};
 pub use storage::Tab as StorageTab;
 

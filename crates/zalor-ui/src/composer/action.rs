@@ -99,6 +99,9 @@ pub fn handle(
                 ComposerAction::CreateNote => ToolKind::Note,
                 _ => ToolKind::Reminder,
             };
+            if !crate::group_tools::may_create(core.state(), kind, conv) {
+                return Some(t("gadmin.err_permission").to_owned());
+            }
             return (!features.tools.open(core, kind, conv))
                 .then(|| tf("composer.group_only", &[("what", action.label())]));
         }

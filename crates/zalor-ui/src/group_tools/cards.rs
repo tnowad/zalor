@@ -10,7 +10,7 @@ use zalor_model::group_tools::{
 use zalor_model::{ConvId, State, Timestamp};
 
 use super::time::{utc_offset_s, when};
-use super::{Intent, ToolDialog};
+use super::{Intent, ToolDialog, ToolKind};
 use crate::{icons, theme};
 
 /// What the user did in a [`poll_widget`].
@@ -383,7 +383,8 @@ fn create_link(ui: &mut Ui, label: &str) -> bool {
 pub fn polls_section(ui: &mut Ui, state: &State, conv: &ConvId, now: Timestamp) -> Vec<Intent> {
     let mut out = Vec::new();
     padded(ui, |ui| {
-        if create_link(ui, t("tools.create_poll")) {
+        if super::may_create(state, ToolKind::Poll, conv) && create_link(ui, t("tools.create_poll"))
+        {
             out.push(Intent::Open(ToolDialog::create_poll(conv)));
         }
         let polls: &[Poll] = state
@@ -461,7 +462,9 @@ pub fn reminders_section(
 ) -> Vec<Intent> {
     let mut out = Vec::new();
     padded(ui, |ui| {
-        if create_link(ui, t("tools.create_reminder")) {
+        if super::may_create(state, ToolKind::Reminder, conv)
+            && create_link(ui, t("tools.create_reminder"))
+        {
             out.push(Intent::Open(ToolDialog::create_reminder(conv)));
         }
         let list: &[Reminder] = state
@@ -493,7 +496,8 @@ pub fn reminders_section(
 pub fn notes_section(ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
     let mut out = Vec::new();
     padded(ui, |ui| {
-        if create_link(ui, t("tools.create_note")) {
+        if super::may_create(state, ToolKind::Note, conv) && create_link(ui, t("tools.create_note"))
+        {
             out.push(Intent::Open(ToolDialog::create_note(conv)));
         }
         let list: &[Note] = state

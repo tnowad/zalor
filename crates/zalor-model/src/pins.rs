@@ -91,7 +91,8 @@ impl State {
 
     /// Pins (`pin`) or unpins the message `uid` of `conv`. The board changes when the client
     /// confirms it (`PinAdded` / `PinRemoved`). `None` when signed out, the message is unknown
-    /// or not on the server yet, it already is in the asked state, or a change is in flight.
+    /// or not on the server yet, it already is in the asked state, a change is in flight, or the
+    /// group reserves pins to its owner and admins (`setTopicOnly`) and the account is neither.
     pub fn set_pinned(&mut self, conv: &ConvId, uid: u64, pin: bool) -> Option<Command> {
         self.account()?;
         let msg = self.messages(conv)?.by_uid(uid)?.server_id.clone()?;
@@ -102,6 +103,9 @@ impl State {
     /// loaded).
     pub fn set_pinned_id(&mut self, conv: &ConvId, msg: &MsgId, pin: bool) -> Option<Command> {
         self.account()?;
+        if !self.may(conv, crate::group_admin::Action::PinMessage) {
+            return None;
+        }
         let board = self.pins.entry(conv.clone()).or_default();
         if board.is_pinned(msg) == pin || board.is_busy(msg) {
             return None;
