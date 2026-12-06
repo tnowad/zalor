@@ -203,29 +203,6 @@ pub fn e2ee_group_ids(data: &Value) -> Vec<String> {
     }
 }
 
-/// `GET {profile}/api/gid/decrypt` (12054): global user ids (decrypted mentions and quote
-/// owners) to this account's user ids. Params `{globalUids: JSON.stringify([...])}`; answer
-/// `{<globalId>: <userId>}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct DecryptGlobalIds {
-    pub global_ids: Vec<String>,
-}
-
-impl ApiCall for DecryptGlobalIds {
-    const COMMAND_ID: u32 = 12054;
-    const DOMAIN: DomainType = DomainType::Profile;
-    const PATH: &'static str = "/api/gid/decrypt";
-    const METHOD: Method = Method::Get;
-    type Response = Value;
-
-    fn params(&self, _info: &ClientInfo) -> Option<Params> {
-        Some(Params::new().with(
-            "globalUids",
-            serde_json::to_string(&self.global_ids).unwrap_or_default(),
-        ))
-    }
-}
-
 /// `GET {profile}/api/gid/encrypt` (12053): user ids to global ids (a quoted message's owner
 /// for `qmsgOwner`). Params `{noiseUids: [...]}`; answer `{<userId>: <globalId>}`. The method
 /// is inferred (the decrypt call is a GET).
@@ -246,8 +223,10 @@ impl ApiCall for EncryptUserIds {
     }
 }
 
-/// The `{key: value}` map of a [`DecryptGlobalIds`] / [`EncryptUserIds`] answer.
+/// The `{key: value}` map of an [`EncryptUserIds`] answer (also under `data`, the shape of
+/// `gid/decrypt`).
 pub fn id_map(data: &Value) -> std::collections::HashMap<String, String> {
+    let data = data.get("data").filter(|d| d.is_object()).unwrap_or(data);
     data.as_object()
         .into_iter()
         .flatten()

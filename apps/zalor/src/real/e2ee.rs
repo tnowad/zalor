@@ -34,8 +34,7 @@ use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::GroupMsg;
 use zalo_client::api::e2ee::{
-    DecryptGlobalIds, E2eeDelivered, E2eeKind, GetE2eeGroups, SendE2ee, e2ee_group_ids, id_map,
-    sent_msg_id,
+    E2eeDelivered, E2eeKind, GetE2eeGroups, SendE2ee, e2ee_group_ids, sent_msg_id,
 };
 use zalo_client::session::SecretBackend;
 use zalo_e2ee::content;
@@ -636,14 +635,18 @@ fn finish_decrypt<T: Transport + 'static>(
 
 /// `/api/gid/decrypt` for global ids not seen yet; the answer fills the cache.
 async fn lookup_global_ids<T: Transport + 'static>(live: Arc<Live<T>>, ids: Vec<String>) {
-    let call = DecryptGlobalIds { global_ids: ids };
+    let call = zalo_client::api::DecryptGlobalIds { global_uids: ids };
     match live.api.call_api(&call, &live.codec).await {
-        Ok(data) => live
+        Ok(map) => live
             .e2ee
             .global_ids
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .extend(id_map(&data)),
+            .extend(
+                map.data
+                    .into_iter()
+                    .map(|(g, u)| (g, u.as_str().to_owned())),
+            ),
         Err(e) => log::debug!("e2ee: global id lookup failed: {e}"),
     }
 }
@@ -1290,5 +1293,138 @@ pub(super) fn media_plain(key: Option<&MediaKey>, body: Vec<u8>) -> Result<Vec<u
     match key {
         None => Ok(body),
         Some(k) => media::decrypt(k, &body).map_err(|e| format!("cannot decrypt the file: {e}")),
+    }
+}
+
+#[cfg(test)]
+mod vault_tests {
+    //! The key store's keyring wrapping, with a fake keyring.
+    use std::collections::HashMap;
+
+    use super::*;
+
+    /// A keyring in memory; `broken` refuses everything, as a missing Secret Service does.
+    #[derive(Default)]
+    struct FakeKeyring {
+        entries: Mutex<HashMap<String, String>>,
+        broken: bool,
+    }
+
+    impl SecretBackend for FakeKeyring {
+        fn get(&self, account: &str) -> zalo_client::Result<Option<String>> {
+            if self.broken {
+                return Err(zalo_client::Error::Storage("no keyring".into()));
+            }
+            Ok(self.entries.lock().unwrap().get(account).cloned())
+        }
+        fn set(&self, account: &str, secret: &str) -> zalo_client::Result<()> {
+            if self.broken {
+                return Err(zalo_client::Error::Storage("no keyring".into()));
+            }
+            self.entries
+                .lock()
+                .unwrap()
+                .insert(account.to_owned(), secret.to_owned());
+            Ok(())
+        }
+        fn delete(&self, account: &str) -> zalo_client::Result<()> {
+            self.entries.lock().unwrap().remove(account);
+            Ok(())
+        }
+    }
+
+    fn dir(name: &str) -> PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("zalor-e2ee-vault-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    fn put_identity(e: &E2ee) -> u32 {
+        let mut store = e.store();
+        let local = LocalIdentity::generate(&mut OsRng, device::PC, 0);
+        let reg = local.registration_id;
+        *store = E2eeStore::with_identity(local);
+        e.save(&store);
+        reg
+    }
+
+    #[test]
+    fn the_store_is_sealed_under_a_keyring_key() {
+        let root = dir("sealed");
+        let keyring = FakeKeyring::default();
+        let e = E2ee::open(Some(&root), "42", Some(&keyring));
+        let reg = put_identity(&e);
+        let path = store_path(&root, "42");
+        assert!(E2eeStore::is_sealed(&path));
+        assert!(keyring.entries.lock().unwrap().contains_key("e2ee:42"));
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(!raw.contains("registration_id"));
+        // Reopened with the same keyring: the keys are back.
+        let again = E2ee::open(Some(&root), "42", Some(&keyring));
+        assert_eq!(again.store().local.as_ref().unwrap().registration_id, reg);
+        assert!(again.blocked().is_none());
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn without_a_keyring_the_store_stays_a_private_file() {
+        let root = dir("plain");
+        let keyring = FakeKeyring {
+            broken: true,
+            ..FakeKeyring::default()
+        };
+        let e = E2ee::open(Some(&root), "42", Some(&keyring));
+        let reg = put_identity(&e);
+        let path = store_path(&root, "42");
+        assert!(!E2eeStore::is_sealed(&path));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            let mode = std::fs::metadata(&path).unwrap().permissions().mode() & 0o777;
+            assert_eq!(mode, 0o600);
+        }
+        // A keyring that works later seals it on the next save.
+        let working = FakeKeyring::default();
+        let e = E2ee::open(Some(&root), "42", Some(&working));
+        assert_eq!(e.store().local.as_ref().unwrap().registration_id, reg);
+        let store = e.store();
+        e.save(&store);
+        drop(store);
+        assert!(E2eeStore::is_sealed(&path));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn a_sealed_store_without_its_key_is_left_alone() {
+        let root = dir("locked");
+        let keyring = FakeKeyring::default();
+        let e = E2ee::open(Some(&root), "42", Some(&keyring));
+        put_identity(&e);
+        let path = store_path(&root, "42");
+        let before = std::fs::read(&path).unwrap();
+        for other in [
+            FakeKeyring::default(),
+            FakeKeyring {
+                broken: true,
+                ..FakeKeyring::default()
+            },
+        ] {
+            let locked = E2ee::open(Some(&root), "42", Some(&other));
+            assert_eq!(locked.blocked(), Some(STORE_LOCKED));
+            assert!(locked.store().local.is_none());
+            // Saving does not overwrite the sealed file.
+            let store = locked.store();
+            locked.save(&store);
+            drop(store);
+            assert_eq!(std::fs::read(&path).unwrap(), before);
+            assert!(!locked.register);
+        }
+        // No keyring at all: the same.
+        assert_eq!(
+            E2ee::open(Some(&root), "42", None).blocked(),
+            Some(STORE_LOCKED)
+        );
+        std::fs::remove_dir_all(&root).unwrap();
     }
 }

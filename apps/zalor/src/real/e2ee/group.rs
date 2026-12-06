@@ -95,6 +95,7 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
         return log::debug!("e2ee: a group sender key without its group");
     };
     let addr = Address::new(item.uid_from.as_str(), item.device);
+    let new_group = !live.e2ee.store().is_group(&group);
     let stored = {
         let mut store = live.e2ee.store();
         let r = store
@@ -109,7 +110,12 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
     };
     match stored {
         Ok(_) => {
-            learn(live, &group);
+            if new_group {
+                live.emit(ClientEvent::E2eeStatus {
+                    conv: group_conv(&group),
+                    status: Some(live.e2ee.status()),
+                });
+            }
             if item.kind != group_init::RESPONSE && item.uid_from != live.uid {
                 let _work = live.e2ee.work.lock().await;
                 send_key(
