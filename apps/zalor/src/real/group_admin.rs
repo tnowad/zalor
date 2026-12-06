@@ -316,6 +316,7 @@ async fn group_command<T: Transport + 'static>(
         }
         AdminCommand::PreviewLink { .. } | AdminCommand::JoinLink { .. } => return Ok(()),
     };
+    super::e2ee::group::on_admin_event(live, &event);
     live.emit(ClientEvent::GroupAdmin(event));
     Ok(())
 }
@@ -523,7 +524,7 @@ fn wire(s: &GroupSettings) -> api::SettingsWire {
     }
 }
 
-fn from_api_setting(s: &GroupSetting) -> GroupSettings {
+pub(super) fn from_api_setting(s: &GroupSetting) -> GroupSettings {
     let w = api::SettingsWire::from_setting(s);
     GroupSettings {
         block_name: w.block_name,
@@ -567,6 +568,7 @@ pub fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
     };
     let conv = map::conv_id(ThreadKind::Group, &conv_id);
     for event in events(&c.act, &c.data, &conv, &live.uid) {
+        super::e2ee::group::on_admin_event(live, &event);
         live.emit(ClientEvent::GroupAdmin(event));
     }
     if let Some(text) = notice(live, &c.act, &c.data) {

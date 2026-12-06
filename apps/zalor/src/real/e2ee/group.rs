@@ -18,7 +18,6 @@
 use std::sync::Arc;
 
 use rand_core::OsRng;
-use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::GetGroupInfo;
 use zalo_client::api::e2ee::{E2eeKind, SendE2eeGroup, sent_msg_id};
@@ -27,9 +26,9 @@ use zalo_e2ee::group::member_device;
 use zalo_e2ee::outgoing;
 use zalo_e2ee::protocol::{self, SessionItem, cmd, group_init};
 use zalo_e2ee::{Address, E2eeStore, device};
-use zalo_realtime::{ChatMessage, ControlEvent, ThreadKind};
+use zalo_realtime::{ChatMessage, ThreadKind};
 use zalor_model::e2ee::GROUP_UNREADABLE_TEXT;
-use zalor_model::{ClientEvent, ConvId, E2eeStatus, LocalId, MsgId};
+use zalor_model::{AdminEvent, ClientEvent, ConvId, E2eeStatus, LocalId, MsgId};
 
 use super::{Live, ensure_member_sessions, ensure_sessions, finish_decrypt, map, registered};
 
@@ -321,37 +320,27 @@ async fn members<T: Transport + 'static>(
     Ok(uids)
 }
 
-/// Group member changes of an E2EE group (601 `group` controls): who left or was removed
-/// loses our current key (a new one is made for the next send); our own removal forgets the
-/// group.
-pub(in crate::real) fn on_group_control<T: Transport + 'static>(live: &Live<T>, c: &ControlEvent) {
-    if !matches!(c.act.as_str(), "leave" | "remove_member" | "block_member") {
-        return;
-    }
-    let Some(group) = ["groupId", "group_id", "grid"]
-        .iter()
-        .find_map(|k| match &c.data[*k] {
-            Value::String(s) => Some(s.clone()),
-            Value::Number(n) => Some(n.to_string()),
-            _ => None,
-        })
-    else {
+/// Group administration changed who is in a group: a removal, a block, leaving or disbanding
+/// done here (`real::group_admin`'s commands) or seen in a realtime 601 `group` control. In an
+/// E2EE group, who is gone loses our current sender key (a new one is made for the next send);
+/// when the account itself is gone the group is forgotten.
+pub(in crate::real) fn on_admin_event<T: Transport + 'static>(live: &Live<T>, event: &AdminEvent) {
+    let (conv, gone): (&ConvId, Vec<String>) = match event {
+        AdminEvent::MembersRemoved { conv, users, .. } => {
+            (conv, users.iter().map(|u| u.as_str().to_owned()).collect())
+        }
+        AdminEvent::Left { conv } | AdminEvent::Disbanded { conv } => {
+            (conv, vec![live.uid.clone()])
+        }
+        _ => return,
+    };
+    let Some((ThreadKind::Group, group)) = map::parse_conv(conv) else {
         return;
     };
-    let gone: Vec<String> = c.data["updateMembers"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|m| match &m["id"] {
-            Value::String(s) => Some(s.clone()),
-            Value::Number(n) => Some(n.to_string()),
-            _ => None,
-        })
-        .collect();
-    member_left(live, &group, &gone);
+    member_left(live, group, &gone);
 }
 
-/// Members `gone` left `group` (see [`on_group_control`]).
+/// Members `gone` left `group` (see [`on_admin_event`]).
 pub(in crate::real) fn member_left<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,

@@ -1986,8 +1986,8 @@ impl<P: Platform> Runner<P> {
                 if c.act == "join" {
                     group_create::joined(&live, &c.data);
                 }
+                // Also re-keys an E2EE group's sender key when members leave or are removed.
                 group_admin::control(&live, &c);
-                e2ee::group::on_group_control(&live, &c);
                 live.group_event(&c);
             }
             RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {

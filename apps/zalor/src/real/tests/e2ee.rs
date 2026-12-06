@@ -577,3 +577,62 @@ fn group_sender_keys_messages_and_sends() {
         entry_json: String::new(),
     };
 }
+
+/// An E2EE group `g1` that member `u2` has sent its sender key to: the account's lock is on.
+fn locked_group() -> (Harness, ServerConn) {
+    const MEMBER: &str = "u2";
+    let (_, mine) = devices();
+    let mut member = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+    let bundle = mine.local.as_ref().unwrap().bundle().unwrap();
+    let to_pc = Address::new(UID, 2);
+    member
+        .build_session(&mut OsRng, &to_pc, &bundle, 1)
+        .unwrap();
+    let (h, mut conn) = ready(&mine, &member);
+    let dist = member.own_distribution(&mut OsRng, "g1", MEMBER, 0);
+    let env = member.encrypt(&to_pc, &dist).unwrap().envelope;
+    conn.push(
+        561,
+        0,
+        &session_push(
+            561,
+            "5",
+            MEMBER,
+            0,
+            &json!({"tId": "g1", "type": 2, "data": env}),
+        ),
+    );
+    answer(&h, &mut conn, 545, &json!({}));
+    let mut h = h;
+    h.run_until("the group's lock", |s, _| s.e2ee(&g1()).is_some());
+    (h, conn)
+}
+
+#[test]
+fn leaving_an_e2ee_group_here_forgets_its_keys() {
+    use zalo_client::api::group_admin::LeaveGroup;
+    let (mut h, _conn) = locked_group();
+    h.http.push_ok(&url::<LeaveGroup>(), 200, &ok(&json!({})));
+    h.send(Command::GroupAdmin(zalor_model::AdminCommand::Leave {
+        conv: g1(),
+        silent: false,
+    }));
+    h.run_until("the lock is gone", |s, _| s.e2ee(&g1()).is_none());
+}
+
+#[test]
+fn being_removed_from_an_e2ee_group_forgets_its_keys() {
+    let (mut h, conn) = locked_group();
+    // Another member leaving keeps the group E2EE (our sender key is replaced).
+    super::group_control(
+        &conn,
+        "leave",
+        &json!({"groupId": "g1", "updateMembers": [{"id": "u2", "dName": "Hai"}]}),
+    );
+    super::group_control(
+        &conn,
+        "remove_member",
+        &json!({"groupId": "g1", "sourceId": "u9", "updateMembers": [{"id": UID, "dName": "Me"}]}),
+    );
+    h.run_until("the lock is gone", |s, _| s.e2ee(&g1()).is_none());
+}
