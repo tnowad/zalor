@@ -54,9 +54,13 @@ pub enum RealtimeEvent {
     /// it did not decode. See [`AuthInfo`].
     Connected { url: String, auth: Option<Value> },
     /// The connection was lost; the client reconnects after `retry_in`.
+    /// `attempt` is the retry number: consecutive failures since the last
+    /// authenticated connection (0 for a requested reconnect, which does
+    /// not count). See [`crate::RetryPolicy`].
     Disconnected {
         reason: DisconnectReason,
         retry_in: Duration,
+        attempt: u32,
     },
     /// The client stopped. Always the last event.
     Terminated(TerminalReason),
@@ -116,8 +120,15 @@ pub enum DisconnectReason {
     EstablishTimeout,
     /// The cmd 1 frame was unusable (no key, bad key, `error_code != 0`).
     Handshake(String),
-    /// No pong within `pong_timeout`.
+    /// No pong within `pong_timeout`, after `pong_retries` more pings.
     PingTimeout,
+    /// The last pong is older than `ping_max_timeout` by the wall clock
+    /// (official `ABNORMAL_STOP_PING`; typically after a suspend).
+    /// Reconnects at once.
+    StalePong,
+    /// [`crate::RealtimeHandle::reconnect_now`] while connected. Reconnects
+    /// at once and does not count as a failure.
+    Requested,
     /// The server closed the socket with a non-terminal code.
     Closed { code: Option<u16>, reason: String },
     /// The stream ended without a close frame.
@@ -132,7 +143,8 @@ pub enum DisconnectReason {
 pub enum TerminalReason {
     /// cmd 3000 (`MAX_CONNECTION`): another web/PC session took over.
     SessionTakenOver,
-    /// The server closed with a code in `terminal_close_codes`.
+    /// The server closed with a code in `terminal_close_codes` (none by
+    /// default: the official client retries 3000 and 3003).
     ServerClosed { code: u16, reason: String },
     /// `max_retries` consecutive failures.
     RetriesExhausted { last: DisconnectReason },

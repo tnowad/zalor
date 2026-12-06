@@ -345,7 +345,7 @@ are dropped instead.
 round-2 Fibonacci backoff, both with noise (`retry_noise_factor`). Local error codes
 start at 5000 (`WSS_ERROR` 5001, `UNZIP` 5002, `KEY_INVALID` 5008, `DECRYPT_FAILED` 5009,
 `PING_TIMEOUT` 5011 …). Server close codes include 3000 `NOT_AUTHENTICATED`,
-3001 `READ_MAX_CONNECTION`, 3003 `KICK_CONNECTION`.
+3001 `READ_MAX_CONNECTION`, 3003 `KICK_CONNECTION`. Full reconnect logic: §3.4.
 
 ### 3.2 cmd / subCmd constants [C]
 
@@ -386,6 +386,125 @@ When `socket.enable_chat_socket` is off, or as a fallback, the client long-polls
 
 Long-poll responses are decrypted with `decodeAES` (session key), then `preParse`
 (search `preProcessChatMsgs(e,t=!1,n=!1){`).
+
+### 3.4 Reconnect
+
+Read from `pc-dist/compact-app-pc.6ed8ac72dac5ca3df561.js` (**CA**, 26.11.20). The
+socket is a base class (search `this.caches=[1,2],this.maxItem=2e3`, @≈1351000) and the
+app's subclass (search `_shouldCloseAndReconnect(e){return!!l.default.socket.close_and_retry_codes`,
+@≈3478000). The defaults for `settings.features.socket` are at CA @≈8466300 (search
+`kickout_on_max:!0,skip_message_on_swap`); the server's `getLoginInfo` settings override them.
+The constants are at CA @≈9339700 (search `NOT_AUTHENTICATED:3e3,READ_MAX_CONNECTION:3001`).
+
+**Default socket settings [C]**: `ping_interval` 60000 (the server sends 180000, capture web-1),
+`establish_timeout` 15000, `timeout_authen` 15000 (open → AUTHEN), `close_timeout` 5000,
+`ping_max_timeout` 300000, `retry_noise_factor` 0.2, `rotate_error_codes [5011, 5012, 4001]`,
+`close_and_retry_codes [5008, 5007, 3003, 3000, 5014, 4002, 5015, 5016, 5017]`,
+`reset_endpoint` 300000, `kickout_on_max` true, `logout_on_err_kick` true,
+`enable_fallback_lp` true, `swap_back_socket_time` 900000.
+
+**Retry tables [C]**: `retries` is keyed by retry key:
+
+| Key | Delays | Max |
+|---|---|---|
+| `internal`, `cannot_reach_server`, `4001`, `3000`, `5001`, `5007`, `5008`, `5014`, `5015`, `5017` | 2, 3, 5, 8 s (the last step repeats) | 8 |
+| `5011` (ping timeout) | 2, 3, 5, 8 s | 5 |
+| `3002`, `no_network` | 2, 3, 5, 8 s / 3, 5, 8 s | none |
+| `5012` (establish timeout) | 3 s | 5 |
+| `5013` (missed pong, re-ping) | 1 s | 5 |
+| `manual`, `interval_check`, `swap_endpoint`, `4002`, `5016` | 1 s | none |
+| `system_resume` | 3 s | none |
+| any key not in the table (e.g. `3003`) | 60 s (last of the built-in `[1e3,1e4,3e4,6e4]`) | none |
+
+Each delay becomes `delay * (1 + noise * random + anomaly)`. The noise is
+`retry_noise_factor * Math.random()`, so it only stretches the delay (by up to +20 %). The
+anomaly term is a per-device error-rate heuristic, which zalor leaves out. Once a key
+reaches its max, round 2 starts (`retries_round_2`, `_retryV2`): `fib(n) * multiple`,
+where fib runs 1, 2, 3, 5, 8, … and the result is capped at `max`. `multiple` is 2 s for
+most keys and 3 s for `default` and `5012`; `max` is 60 s. With `disable_lp` false (the
+default), `_retry` stops instead and falls back to HTTP long polling (§3.3), then swaps
+back to the socket after 15 min. Each counter resets when its error recovers:
+`onErrorRecovery([...])` on open, on AUTHEN, and on a pong.
+
+**Close codes [C]** (`_onClose`):
+- 1006 (abnormal): if `pingGlobal()` (an internet check) succeeds, retry with key 4001.
+  Otherwise mark the network down and run `startIntervalCheck` (every 10 s: if the
+  socket is closed and `pingGlobal` succeeds, retry with `interval_check`).
+- 1000: no retry ("receive normal close"). The client only closes with 1000 itself, and it
+  sets `_retryAfterClose` first when it wants a reconnect.
+- 1001–1015: retry with `internal`.
+- Anything else goes to `_handleError(code)`. A code in `close_and_retry_codes` (**3000
+  `NOT_AUTHENTICATED`, 3003 `KICK_CONNECTION`**, 4002, and the local 5007/5008/5014–5017)
+  closes and retries with that code as the key. **So close 3000 and 3003 are retried, not
+  terminal.** 3001 `READ_MAX_CONNECTION` is not in the list and has no case, so the
+  socket class does not retry it. 3002 `NOT_FOUND_WORKER` retries with key 3002.
+
+**cmd 3000 frame [C]** (`MAX_CONNECTION`, chat handler, search `receive cmd max connection, kickout!`):
+the client logs "kickout" and, with `kickout_on_max` on, emits `shouldLogout: true`, so the
+official app **logs out**. This is the "another session took over" case and is distinct
+from close code 3000. A `600` `ERR_KICKOUT` `error_code` in a response also logs out
+(`logout_on_err_kick`).
+
+**Keepalive and health check [C]**: `startPingWss` pings right after AUTHEN, then every
+`ping_interval`. `ping()` sends only when no ping is outstanding (`!this._pingTimer`) and
+the socket is authenticated and OPEN. It arms a 5 s timer. A pong counts only if its
+`eventId === _lastPing`. A missed pong raises 5011 `PING_TIMEOUT`, which first re-pings
+through key 5013 (1 s apart, up to 5 times). Only when those run out does it close and
+retry with 5011 (one of the rotate codes). The subclass's `ping()` also checks
+`Date.now() - _lastPong > ping_max_timeout` (300 s, **wall clock**) while the socket is OPEN.
+If so, it raises 5016 `ABNORMAL_STOP_PING`, which closes and retries after 1 s. After a
+suspend, this check catches a socket that still looks open but is dead.
+
+**Endpoint rotation [C]**: `getSocketUrl(rotate, reset)` keeps a module-level index into
+`zpw_ws`: `rotate` advances it modulo the list length, and `reset` sets it to 0. The client
+rotates only when a key in `rotate_error_codes` (5011 ping, 5012 establish, 4001 cannot
+reach) has used up its round-one retries, and at most `total - 1` times. It then resets that
+key's count. `reset_endpoint` (300 s) later, it goes back to index 0 and forces a reconnect
+through key 4002 `SWAP_ENDPOINT_NUM`.
+
+**Auth failures [C]**: AUTHEN with `error_code != 0`, or unparsable, gives 5007
+`INVALID_AUTH_DATA`. A missing key gives 5008 `KEY_INVALID`. No AUTHEN within
+`timeout_authen` gives 5015. All three close and retry with the 2/3/5/8 s table.
+**The socket code never calls `getLoginInfo` or renews the session** [C, absence in the
+socket class and subclass]. [I] An expired session therefore shows up through the HTTP
+side (API error codes, kickout) or the long-poll fallback, not through the socket.
+
+**Queue resume [C, wire: capture web-1 §2.4]**: after every AUTHEN, the chat and control
+handlers (`onAuthenticated`) pull the AUTHEN queues with the stored `lastId`. Pending
+sends queued while closed are flushed (`_executePending`), but pings are dropped, not
+queued.
+
+**Network change and resume [C]** (`onNetworkChanged`, `onUserActiveChanged`):
+- Network back from DISCONNECT: if the socket is closed, start at once (or, within 3 s of a
+  resume, retry with `system_resume`). If it is open, ping.
+- Network lost: `ping(false)`, which pings without arming the timeout.
+- System UNLOCK_SCREEN/RESUME: if the socket is closed and the network is up, retry with
+  `system_resume` (3 s). If it is open, ping as a health check.
+- While SLEEP, retries are skipped.
+
+**Live observation (zalor tail, 2026-12-06)**: twice, `tail` connected, pulled its queues,
+and received cmd 3000 about 9 s after AUTHEN. [I] Another Web/PC session of the account was
+online. Its close 3000 or 3003 is retried after 2–8 s (+ noise), and its new connection
+takes the slot back. This matches the user's "disconnected without reconnect" report: a
+desktop that treats close 3000/3003 as terminal, or that gets the cmd 3000 kick, stays
+offline.
+
+**zalor's implementation** (`crates/zalo-realtime`, `RetryPolicy`; `apps/zalor/src/real/connection.rs`):
+
+| Official | zalor | |
+|---|---|---|
+| 2/3/5/8 s, max 8, then round 2 fib × 2 s ≤ 60 s, noise +0–20 % | same, with one counter across keys that resets on AUTHEN | [C] → ported |
+| close 3000/3003 close-and-retry; 3003 at 60 s | same; 3001 treated like 3003 (60 s) instead of never retrying | [C] / [I] for 3001 |
+| close 1000 from the server: no retry | retried (the server should not send it; staying offline is worse) | deviation |
+| cmd 3000 frame → logout | the client stops (`TakenOver`); the desktop keeps the account signed in and offers **Reconnect** | [C], softened |
+| missed pong: 5 re-pings 1 s apart, then reconnect | same (`pong_retries`, `reping_delay`) | [C] → ported |
+| `ping_max_timeout` 300 s by wall clock → reconnect | same (`StalePong`, immediate) | [C] → ported |
+| rotate after round one of 5011/5012/4001 | rotate after `rotate_after` (2) consecutive endpoint failures (connect, refused upgrade, establish timeout, ping timeout, drop) | deviation, faster |
+| back to endpoint 0 after 300 s with a forced reconnect | back to endpoint 0 on the next connect after 300 s; a working socket is not dropped | deviation |
+| resume → retry after 3 s or ping | the desktop checks every 5 s for a wall-clock jump over 20 s beyond monotonic time, and then reconnects at once (`reconnect_now`) | [I] equivalent; Linux `CLOCK_MONOTONIC` stops in suspend |
+| network-change events | none (no network monitor); the ping health check and the resume check cover it | gap |
+| auth failure: retry, no session refresh | retry on the schedule, no refresh | [C] |
+| fallback to long polling after max retries | not implemented; keeps retrying in round 2 | gap |
 
 ---
 

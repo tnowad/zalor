@@ -172,6 +172,8 @@ fn disconnect_text(reason: &DisconnectReason) -> String {
         DisconnectReason::EstablishTimeout => "no handshake in time".to_owned(),
         DisconnectReason::Handshake(e) => format!("bad handshake: {e}"),
         DisconnectReason::PingTimeout => "no pong in time".to_owned(),
+        DisconnectReason::StalePong => "no pong for too long (after a suspend?)".to_owned(),
+        DisconnectReason::Requested => "reconnect requested".to_owned(),
         DisconnectReason::Closed { code, reason } => match code {
             Some(c) if reason.is_empty() => format!("closed by the server (code {c})"),
             Some(c) => format!("closed by the server (code {c}: {reason})"),
@@ -257,7 +259,9 @@ pub fn format_event(
             format!("{}  -- connecting to {url} (attempt {attempt})", now())
         }
         RealtimeEvent::Connected { .. } => format!("{}  -- connected", now()),
-        RealtimeEvent::Disconnected { reason, retry_in } => format!(
+        RealtimeEvent::Disconnected {
+            reason, retry_in, ..
+        } => format!(
             "{}  -- disconnected: {}; retrying in {}s",
             now(),
             disconnect_text(reason),
@@ -403,7 +407,9 @@ pub fn event_json(event: &RealtimeEvent) -> Value {
         RealtimeEvent::Connected { url, auth } => {
             json!({"event": "connected", "url": url, "auth": auth})
         }
-        RealtimeEvent::Disconnected { reason, retry_in } => json!({
+        RealtimeEvent::Disconnected {
+            reason, retry_in, ..
+        } => json!({
             "event": "disconnected",
             "reason": disconnect_text(reason),
             "retryInMs": u64::try_from(retry_in.as_millis()).unwrap_or(u64::MAX),
@@ -571,6 +577,7 @@ mod tests {
         let ev = RealtimeEvent::Disconnected {
             reason: DisconnectReason::PingTimeout,
             retry_in: Duration::from_secs(4),
+            attempt: 1,
         };
         assert_eq!(
             format_event(&ev, &names(), "me", &time).as_deref(),

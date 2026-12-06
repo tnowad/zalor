@@ -238,6 +238,12 @@ pub enum ConnectionState {
     Offline,
     Connecting,
     Online,
+    /// The connection was lost; retry number `attempt` starts at `retry_at`
+    /// ([`crate::Command::Reconnect`] starts it now).
+    Reconnecting {
+        attempt: u32,
+        retry_at: Timestamp,
+    },
 }
 
 /// Where a "sync messages from phone" run is.

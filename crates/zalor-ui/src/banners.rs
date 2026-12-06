@@ -1,14 +1,19 @@
 //! Status strips at the top of the chat-list column (docs/ui-reference.md §2 S2, §5 step 7):
-//! the connection when it is not online, a stopped client, the last error, and the progress of
-//! "sync messages from phone". They replace the old top status bar.
+//! the connection when it is not online (with a "Reconnect now" button and the countdown to the
+//! next retry), a stopped client, the last error, and the progress of "sync messages from phone".
+//! They replace the old top status bar.
+
+use std::time::Duration;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
-use zalor_model::{ConnectionState, State, SyncPhase};
+use zalor_model::{ConnectionState, State, SyncPhase, Timestamp};
 
 use crate::{icons, theme};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BannerAction {
+    /// [`zalor_model::Command::Reconnect`].
+    Reconnect,
     DismissError,
     CancelSync,
     DismissSync,
@@ -27,10 +32,22 @@ struct Banner {
     text: String,
     hover: Option<String>,
     tone: Tone,
+    /// A text button (action, label) before the close button.
+    button: Option<(BannerAction, &'static str)>,
     close: Option<(BannerAction, &'static str)>,
 }
 
-fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
+/// "Reconnecting in 5s…", counting down to `retry_at`.
+fn reconnecting_text(retry_at: Timestamp, now: Timestamp) -> String {
+    let ms = retry_at.millis().saturating_sub(now.millis());
+    if ms <= 0 {
+        return "Reconnecting…".into();
+    }
+    // Round up, so the count never shows 0 while waiting.
+    format!("Reconnecting in {}s…", (ms + 999) / 1000)
+}
+
+fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     let mut out = Vec::new();
     if client_gone {
         out.push(Banner {
@@ -38,14 +55,16 @@ fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
             text: "The client stopped. Restart zalor.".into(),
             hover: None,
             tone: Tone::Error,
+            button: None,
             close: None,
         });
     } else if let Some(reason) = state.terminated() {
         out.push(Banner {
             icon: Some(icons::WIFI_SLASH),
-            text: "Disconnected".into(),
+            text: format!("Disconnected: {reason}"),
             hover: Some(reason.to_owned()),
             tone: Tone::Error,
+            button: Some((BannerAction::Reconnect, "Reconnect")),
             close: None,
         });
     } else if state.account().is_some() {
@@ -56,6 +75,15 @@ fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
                 text: "Connecting…".into(),
                 hover: None,
                 tone: Tone::Normal,
+                button: None,
+                close: None,
+            }),
+            ConnectionState::Reconnecting { attempt, retry_at } => out.push(Banner {
+                icon: Some(icons::WIFI_SLASH),
+                text: reconnecting_text(retry_at, now),
+                hover: Some(format!("Connection lost. Retry {attempt}.")),
+                tone: Tone::Warn,
+                button: Some((BannerAction::Reconnect, "Reconnect now")),
                 close: None,
             }),
             ConnectionState::Offline => out.push(Banner {
@@ -63,6 +91,7 @@ fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
                 text: "Offline".into(),
                 hover: None,
                 tone: Tone::Warn,
+                button: Some((BannerAction::Reconnect, "Reconnect")),
                 close: None,
             }),
         }
@@ -75,6 +104,7 @@ fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
             text: error.to_owned(),
             hover: Some(error.to_owned()),
             tone: Tone::Warn,
+            button: None,
             close: Some((BannerAction::DismissError, "Dismiss")),
         });
     }
@@ -94,6 +124,7 @@ fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
                 SyncPhase::NeedsPhone | SyncPhase::Failed => Tone::Warn,
                 _ => Tone::Normal,
             },
+            button: None,
             close: Some(if active {
                 (BannerAction::CancelSync, "Cancel the sync")
             } else {
@@ -107,13 +138,63 @@ fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
 /// Draws the banners that apply. Returns what the user clicked.
 pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerAction> {
     let mut action = None;
-    for banner in banners(state, client_gone) {
+    if matches!(state.connection(), ConnectionState::Reconnecting { .. }) {
+        // The countdown.
+        ui.ctx().request_repaint_after(Duration::from_secs(1));
+    }
+    for banner in banners(state, client_gone, now()) {
         if let Some(a) = draw(ui, &banner) {
             action = Some(a);
         }
         ui.add_space(6.0);
     }
     action
+}
+
+fn now() -> Timestamp {
+    let ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis());
+    Timestamp::from_millis(i64::try_from(ms).unwrap_or(i64::MAX))
+}
+
+/// A text button at the right end of `rect` (left of `right` px reserved for the close button).
+/// Returns the clicked action and the width it took.
+fn draw_button(
+    ui: &Ui,
+    rect: Rect,
+    right: f32,
+    (action, label): (BannerAction, &'static str),
+) -> (Option<BannerAction>, f32) {
+    let p = theme::palette(ui);
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label.to_owned(), theme::semibold(13.0), p.primary);
+    let size = galley.size() + vec2(12.0, 8.0);
+    let button = Rect::from_center_size(
+        Pos2::new(rect.max.x - right - size.x / 2.0, rect.center().y),
+        size,
+    );
+    let response = ui
+        .interact(
+            button,
+            ui.scope_id().with(("banner-button", label)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.hovered() {
+        ui.painter().rect_filled(
+            button,
+            CornerRadius::same(4),
+            p.primary.gamma_multiply(0.12),
+        );
+    }
+    ui.painter().galley(
+        button.center() - galley.size() / 2.0,
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    (response.clicked().then_some(action), size.x + 4.0)
 }
 
 fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
@@ -141,7 +222,13 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
             .color(fg)
             .paint_at(ui, spinner);
     }
-    let right = if banner.close.is_some() { 30.0 } else { 8.0 };
+    let mut right = if banner.close.is_some() { 30.0 } else { 8.0 };
+    let mut clicked_button = None;
+    if let Some(button) = banner.button {
+        let (clicked, width) = draw_button(ui, rect, right, button);
+        clicked_button = clicked;
+        right += width;
+    }
     let mut job =
         egui::text::LayoutJob::simple_singleline(banner.text.clone(), theme::regular(13.0), fg);
     job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 32.0 - right);
@@ -153,6 +240,9 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
     );
     if let Some(hover) = &banner.hover {
         response.on_hover_text(hover);
+    }
+    if clicked_button.is_some() {
+        return clicked_button;
     }
     let (close, hint) = banner.close?;
     let x = Rect::from_center_size(
@@ -194,14 +284,32 @@ mod tests {
         s
     }
 
+    const NOW: Timestamp = Timestamp::from_millis(100_000);
+
     fn texts(s: &State, gone: bool) -> Vec<String> {
-        banners(s, gone).into_iter().map(|b| b.text).collect()
+        banners(s, gone, NOW).into_iter().map(|b| b.text).collect()
+    }
+
+    fn button(s: &State) -> Option<BannerAction> {
+        banners(s, false, NOW).first()?.button.map(|b| b.0)
     }
 
     #[test]
     fn banners_follow_the_state() {
         let mut s = signed_in();
         assert_eq!(texts(&s, false), ["Offline"]);
+        assert_eq!(button(&s), Some(BannerAction::Reconnect));
+        s.apply(ClientEvent::Connection(ConnectionState::Reconnecting {
+            attempt: 2,
+            retry_at: Timestamp::from_millis(104_200),
+        }));
+        assert_eq!(texts(&s, false), ["Reconnecting in 5s…"]);
+        assert_eq!(button(&s), Some(BannerAction::Reconnect));
+        s.apply(ClientEvent::Connection(ConnectionState::Reconnecting {
+            attempt: 2,
+            retry_at: NOW,
+        }));
+        assert_eq!(texts(&s, false), ["Reconnecting…"]);
         s.apply(ClientEvent::Connection(ConnectionState::Online));
         assert!(texts(&s, false).is_empty());
         s.apply(ClientEvent::Error {
@@ -209,21 +317,22 @@ mod tests {
         });
         assert_eq!(texts(&s, false), ["boom"]);
         assert_eq!(
-            banners(&s, false)[0].close.map(|c| c.0),
+            banners(&s, false, NOW)[0].close.map(|c| c.0),
             Some(BannerAction::DismissError)
         );
         s.dismiss_error();
         s.apply(ClientEvent::Terminated {
             reason: "taken over".into(),
         });
-        // The reason shows once, as the hover text of "Disconnected".
-        assert_eq!(texts(&s, false), ["Disconnected"]);
+        // The reason shows once, in the "Disconnected" banner, with a way back.
+        assert_eq!(texts(&s, false), ["Disconnected: taken over"]);
+        assert_eq!(button(&s), Some(BannerAction::Reconnect));
         assert_eq!(texts(&s, true), ["The client stopped. Restart zalor."]);
         s.apply(ClientEvent::SyncProgress(SyncStatus {
             phase: SyncPhase::NeedsPhone,
             text: "Confirm on your phone".into(),
         }));
-        let sync = banners(&s, false).pop().unwrap();
+        let sync = banners(&s, false, NOW).pop().unwrap();
         assert_eq!(sync.text, "Confirm on your phone");
         assert_eq!(sync.close.map(|c| c.0), Some(BannerAction::CancelSync));
     }

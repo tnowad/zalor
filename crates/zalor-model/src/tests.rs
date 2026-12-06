@@ -821,6 +821,12 @@ fn terminated_is_kept_until_the_next_connection() {
     );
     s.apply(ClientEvent::Connection(ConnectionState::Connecting));
     assert_eq!(s.terminated(), None);
+    let reconnecting = ConnectionState::Reconnecting {
+        attempt: 2,
+        retry_at: Timestamp::from_millis(5_000),
+    };
+    s.apply(ClientEvent::Connection(reconnecting));
+    assert_eq!(s.connection(), reconnecting);
 }
 
 /// An empty first page that claims older history (the server's `hasMore` with nothing in the

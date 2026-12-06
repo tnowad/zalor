@@ -366,6 +366,7 @@ impl UiApp {
 
     fn banner_action(core: &mut ModelCore, action: BannerAction) {
         match action {
+            BannerAction::Reconnect => core.dispatch(Command::Reconnect),
             BannerAction::DismissError => core.state_mut().dismiss_error(),
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
             BannerAction::CancelSync => {

@@ -25,6 +25,7 @@ use crate::config::RealtimeConfig;
 use crate::event::{self, AuthInfo, Body, DisconnectReason, RealtimeEvent, TerminalReason};
 use crate::queue::{LastId, PullBody};
 use crate::socket::{CloseFrame, ConnectRequest, Connector, Socket, SocketError, WsMessage};
+use crate::supervisor::RetryPolicy;
 use crate::tungstenite::TungsteniteConnector;
 
 /// Errors from [`RealtimeClient::connect`] / [`RealtimeClient::with_connector`].
@@ -78,6 +79,7 @@ enum Command {
         req_id: String,
         reply: Reply,
     },
+    Reconnect,
     Shutdown,
 }
 
@@ -129,6 +131,7 @@ impl std::fmt::Debug for Command {
                 "Request(cmd {} sub {} reqId {req_id})",
                 frame.cmd, frame.sub_cmd
             ),
+            Self::Reconnect => f.write_str("Reconnect"),
             Self::Shutdown => f.write_str("Shutdown"),
         }
     }
@@ -251,6 +254,15 @@ impl RealtimeHandle {
         self.send(Frame::keep_active(at, &self.next_req_id()))
     }
 
+    /// Reconnect now: while waiting to retry, skip the rest of the delay;
+    /// while connected, close the socket (code 1000) and open a new one
+    /// right away ([`DisconnectReason::Requested`], not counted as a
+    /// failure). Ignored while a connect is in progress. Use it after a
+    /// system resume or network change, or for a "Reconnect now" button.
+    pub fn reconnect_now(&self) {
+        let _ = self.tx.send(Command::Reconnect);
+    }
+
     /// Close the socket (code 1000) and stop. The last event is
     /// [`TerminalReason::Shutdown`].
     pub fn shutdown(&self) {
@@ -356,8 +368,9 @@ enum End {
 enum Step {
     Gone,
     EstablishTimeout,
-    PingTimeout,
+    PongMissed,
     Ping,
+    Reping,
     Cmd(Command),
     Msg(Option<Result<WsMessage, SocketError>>),
 }
@@ -422,9 +435,21 @@ fn close_msg(code: u16) -> WsMessage {
 
 impl<C: Connector> Driver<C> {
     async fn run(mut self) {
+        // Consecutive failures since the last authenticated connection.
         let mut failures = 0u32;
+        // Connection attempts since start.
         let mut attempt = 0u32;
+        // Consecutive endpoint failures on the current host.
+        let mut host_failures = 0u32;
+        // When the client moved away from the first host.
+        let mut rotated_at: Option<Instant> = None;
         loop {
+            if rotated_at.is_some_and(|t| t.elapsed() >= self.cfg.retry.reset_endpoint) {
+                log::info!("realtime: going back to the first endpoint");
+                self.host = 0;
+                rotated_at = None;
+                host_failures = 0;
+            }
             attempt = attempt.saturating_add(1);
             let Some(url) = self.cfg.url_for(self.host, now_ms()) else {
                 return; // unreachable: ws_urls is non-empty and host < len
@@ -447,24 +472,39 @@ impl<C: Connector> Driver<C> {
                 } => (reason, authenticated),
             };
             if authenticated {
-                // The host worked; stay on it and restart the backoff.
                 failures = 0;
-            } else {
-                self.host = (self.host + 1) % self.cfg.ws_urls.len();
+                host_failures = 0;
             }
-            failures = failures.saturating_add(1);
-            if self.cfg.max_retries.is_some_and(|m| failures > m) {
-                self.emit(RealtimeEvent::Terminated(
-                    TerminalReason::RetriesExhausted { last: reason },
-                ));
-                return;
+            if RetryPolicy::counts_for_rotation(&reason) {
+                host_failures = host_failures.saturating_add(1);
+                let hosts = self.cfg.ws_urls.len();
+                if hosts > 1 && host_failures >= self.cfg.retry.rotate_after.max(1) {
+                    self.host = (self.host + 1) % hosts;
+                    host_failures = 0;
+                    rotated_at = match (self.host, rotated_at) {
+                        (0, _) => None,
+                        (_, None) => Some(Instant::now()),
+                        (_, at) => at,
+                    };
+                    log::info!("realtime: moving to endpoint {}", self.host);
+                }
+            }
+            if RetryPolicy::is_failure(&reason) {
+                failures = failures.saturating_add(1);
+                if self.cfg.max_retries.is_some_and(|m| failures > m) {
+                    self.emit(RealtimeEvent::Terminated(
+                        TerminalReason::RetriesExhausted { last: reason },
+                    ));
+                    return;
+                }
             }
             let rand = self.next_rand();
-            let delay = self.cfg.backoff.delay(failures, rand);
-            log::info!("realtime: disconnected ({reason:?}), retrying in {delay:?}");
+            let delay = self.cfg.retry.delay(&reason, failures, rand);
+            log::info!("realtime: disconnected ({reason:?}), retry {failures} in {delay:?}");
             if !self.emit(RealtimeEvent::Disconnected {
                 reason,
                 retry_in: delay,
+                attempt: failures,
             }) {
                 return;
             }
@@ -509,6 +549,7 @@ impl<C: Connector> Driver<C> {
                 Step::Cmd(Command::Request { reply, .. }) => {
                     let _ = reply.send(Err(RequestError::NotConnected));
                 }
+                Step::Cmd(Command::Reconnect) => return None,
                 Step::Cmd(Command::Shutdown) => {
                     return Some(End::Terminal(TerminalReason::Shutdown));
                 }
@@ -533,7 +574,11 @@ impl<C: Connector> Driver<C> {
             key: None,
             authed: false,
             ping: None,
-            pongs: VecDeque::new(),
+            pong_deadline: None,
+            unanswered_since: None,
+            misses: 0,
+            reping_at: None,
+            last_pong_wall: SystemTime::now(),
             requests: HashMap::new(),
             pulls: HashMap::new(),
         };
@@ -547,12 +592,16 @@ impl<C: Connector> Driver<C> {
 
     async fn session_loop(&mut self, conn: &mut Conn<C::Socket>, deadline: Instant) -> End {
         loop {
-            let pong_deadline = conn.pongs.front().map(|p| p.1);
+            let pong_deadline = conn.pong_deadline;
+            let reping_at = conn.reping_at;
             let step = tokio::select! {
                 () = self.events.closed() => Step::Gone,
                 () = sleep_until(deadline), if !conn.authed => Step::EstablishTimeout,
                 () = sleep_until(pong_deadline.unwrap_or(deadline)), if pong_deadline.is_some() => {
-                    Step::PingTimeout
+                    Step::PongMissed
+                }
+                () = sleep_until(reping_at.unwrap_or(deadline)), if reping_at.is_some() => {
+                    Step::Reping
                 }
                 () = tick(&mut conn.ping) => Step::Ping,
                 c = next_cmd(&mut self.cmds, &mut self.cmds_open) => Step::Cmd(c),
@@ -590,6 +639,9 @@ impl<C: Connector> Driver<C> {
                 Step::Cmd(Command::Request { reply, .. }) => {
                     let _ = reply.send(Err(RequestError::NotConnected));
                 }
+                Step::Cmd(Command::Reconnect) => {
+                    log::debug!("realtime: already connecting");
+                }
                 Step::Cmd(Command::Shutdown) => {
                     return Err(End::Terminal(TerminalReason::Shutdown));
                 }
@@ -613,8 +665,47 @@ impl<C: Connector> Driver<C> {
                 Some(End::Gone)
             }
             Step::EstablishTimeout => retry(DisconnectReason::EstablishTimeout),
-            Step::PingTimeout => retry(DisconnectReason::PingTimeout),
-            Step::Ping => self.ping(conn).await.err().and_then(retry),
+            Step::PongMissed => {
+                conn.pong_deadline = None;
+                if conn.misses >= self.cfg.pong_retries {
+                    return retry(DisconnectReason::PingTimeout);
+                }
+                conn.misses += 1;
+                log::info!(
+                    "realtime: no pong, pinging again ({}/{})",
+                    conn.misses,
+                    self.cfg.pong_retries
+                );
+                conn.reping_at = Some(Instant::now() + self.cfg.reping_delay);
+                None
+            }
+            Step::Reping => {
+                conn.reping_at = None;
+                self.ping(conn).await.err().and_then(retry)
+            }
+            Step::Ping => {
+                // One ping in flight at a time, as in the official client.
+                if conn.pong_deadline.is_some() || conn.reping_at.is_some() {
+                    return None;
+                }
+                let since_pong = SystemTime::now()
+                    .duration_since(conn.last_pong_wall)
+                    .unwrap_or_default();
+                if self
+                    .cfg
+                    .ping_max_timeout
+                    .is_some_and(|max| since_pong > max)
+                {
+                    log::info!("realtime: last pong {since_pong:?} ago, reconnecting");
+                    let _ = conn.sock.send(close_msg(1000)).await;
+                    return retry(DisconnectReason::StalePong);
+                }
+                self.ping(conn).await.err().and_then(retry)
+            }
+            Step::Cmd(Command::Reconnect) => {
+                let _ = conn.sock.send(close_msg(1000)).await;
+                retry(DisconnectReason::Requested)
+            }
             Step::Cmd(Command::Shutdown) => {
                 let _ = conn.sock.send(close_msg(1000)).await;
                 Some(End::Terminal(TerminalReason::Shutdown))
@@ -726,9 +817,21 @@ impl<C: Connector> Driver<C> {
                 None
             }
             cmd::PING => {
-                match pong_event_id(&frame, conn.key.as_ref()) {
-                    Some(id) => conn.pongs.retain(|(p, _)| *p > id),
-                    None => conn.pongs.clear(),
+                // The pong echoes the ping's eventId. A pong for any ping of
+                // the current unanswered run counts; one without an id is
+                // taken as an answer too.
+                let id = pong_event_id(&frame, conn.key.as_ref());
+                let answers = match (id, conn.unanswered_since) {
+                    (_, None) => false,
+                    (None, Some(_)) => true,
+                    (Some(id), Some(first)) => id >= first,
+                };
+                if answers {
+                    conn.pong_deadline = None;
+                    conn.unanswered_since = None;
+                    conn.reping_at = None;
+                    conn.misses = 0;
+                    conn.last_pong_wall = SystemTime::now();
                 }
                 None
             }
@@ -802,8 +905,8 @@ impl<C: Connector> Driver<C> {
         let id = now_ms().max(self.last_event_id + 1);
         self.last_event_id = id;
         conn.send(&Frame::ping(id)).await?;
-        conn.pongs
-            .push_back((id, Instant::now() + self.cfg.pong_timeout));
+        conn.unanswered_since.get_or_insert(id);
+        conn.pong_deadline = Some(Instant::now() + self.cfg.pong_timeout);
         Ok(())
     }
 
@@ -875,8 +978,16 @@ struct Conn<S> {
     authed: bool,
     /// Started after authentication.
     ping: Option<Interval>,
-    /// Outstanding pings: (eventId, pong deadline), oldest first.
-    pongs: VecDeque<(u64, Instant)>,
+    /// When the pong of the ping in flight is due.
+    pong_deadline: Option<Instant>,
+    /// eventId of the first ping not answered yet.
+    unanswered_since: Option<u64>,
+    /// Missed pongs in a row (re-pings sent).
+    misses: u32,
+    /// When to ping again after a missed pong.
+    reping_at: Option<Instant>,
+    /// Wall-clock time of the last pong (or of the connect).
+    last_pong_wall: SystemTime,
     /// Pending [`RealtimeHandle::request`]s by `reqId`.
     requests: HashMap<String, Reply>,
     /// Pending queue pulls by `reqId`.

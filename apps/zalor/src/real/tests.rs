@@ -20,7 +20,7 @@ use zalo_client::sync2::{
 use zalo_client::testing::{ScriptedTransport, TempDir};
 use zalo_client::{CookieJar, DomainType, HostMap, Session, SessionCodec};
 use zalo_realtime::testing::{FakeConnector, FakeServer, ServerConn, fake_connector};
-use zalo_realtime::{Backoff, MemoryQueueStore, QueueStore, RealtimeConfig};
+use zalo_realtime::{MemoryQueueStore, QueueStore, RealtimeConfig, RetryPolicy};
 use zalor_model::{
     ChatTab, ClientEvent, Command, ConnectionState, ConvId, ConversationKind, DeliveryStatus,
     ListEntry, MsgId, QrImage, Session as ModelSession, State, SyncPhase, Timestamp, UserId,
@@ -175,10 +175,10 @@ impl Platform for TestPlatform {
     }
 
     fn tune_realtime(&self, config: &mut RealtimeConfig) {
-        config.backoff = Backoff {
-            initial: Duration::from_millis(10),
-            jitter_percent: 0,
-            ..Backoff::default()
+        config.retry = RetryPolicy {
+            steps: vec![Duration::from_millis(10)],
+            noise_percent: 0,
+            ..RetryPolicy::default()
         };
     }
 }
@@ -1375,4 +1375,44 @@ fn stored_sync_fills_the_chat_list_and_one_to_one_history() {
     let w = h.state.messages(&u9).unwrap();
     assert_eq!(w.len(), 1);
     assert!(w.notice().is_none());
+}
+
+/// A dropped socket shows "reconnecting" (with the retry number) and comes back by itself; a
+/// server close 3000 (`NOT_AUTHENTICATED`) is retried too, as the official client does.
+#[test]
+fn dropped_connection_reconnects() {
+    let (mut h, conn) = restored();
+    drop(conn);
+    h.run_until("reconnecting", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(
+                e,
+                ClientEvent::Connection(ConnectionState::Reconnecting { attempt: 1, .. })
+            )
+        })
+    });
+    let conn = h.accept();
+    h.run_until("online again", |s, _| {
+        s.connection() == ConnectionState::Online
+    });
+    conn.close(3000, "");
+    let _conn = h.accept();
+    h.run_until("online after 3000", |s, _| {
+        s.connection() == ConnectionState::Online
+    });
+    assert_eq!(h.state.terminated(), None);
+}
+
+/// After another session took the connection over, "Reconnect" takes it back.
+#[test]
+fn reconnect_after_takeover() {
+    let (mut h, conn) = restored();
+    conn.take_over();
+    h.run_until("terminated", |s, _| s.terminated().is_some());
+    h.send(Command::Reconnect);
+    let _conn = h.accept();
+    h.run_until("online again", |s, _| {
+        s.connection() == ConnectionState::Online
+    });
+    assert_eq!(h.state.terminated(), None);
 }

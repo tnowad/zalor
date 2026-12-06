@@ -195,6 +195,9 @@ pub enum Command {
     SetCallMuted {
         muted: bool,
     },
+    /// Reconnect to Zalo now: skip the wait before the next retry, or take the realtime
+    /// connection back after it stopped (another Zalo Web/PC session took it over).
+    Reconnect,
     /// Download the picture at `url` (with the session's cookies) and answer with
     /// [`ClientEvent::MediaLoaded`] or [`ClientEvent::MediaFailed`].
     FetchMedia {
