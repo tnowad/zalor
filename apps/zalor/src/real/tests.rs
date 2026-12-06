@@ -1054,6 +1054,25 @@ fn videos_download_to_a_temp_file_for_the_player() {
 }
 
 #[test]
+fn e2ee_videos_are_fetched_without_their_key_and_decrypted() {
+    let (mut h, _conn) = restored();
+    let bare = "https://video.test/e2ee/clip";
+    let (sealed, key) = zalo_e2ee::media::encrypt(&mut rand_core::OsRng, b"plain mp4");
+    let video = zalo_e2ee::media::url_with_key(bare, &key);
+    h.http.serve_bytes(bare, 200, sealed);
+    let command = h.state.request_video(&video).expect("a fetch command");
+    h.send(command);
+    h.run_until("video ready", |s, _| {
+        matches!(s.video(&video), Some(zalor_model::VideoLoad::Ready(_)))
+    });
+    let Some(zalor_model::VideoLoad::Ready(path)) = h.state.video(&video).cloned() else {
+        panic!("ready")
+    };
+    assert_eq!(std::fs::read(&path).unwrap(), b"plain mp4");
+    assert!(h.http.downloads().iter().all(|u| !u.contains("e2esession")));
+}
+
+#[test]
 fn logout_forgets_the_session_locally() {
     let (mut h, _conn) = restored();
     h.send(Command::Logout);

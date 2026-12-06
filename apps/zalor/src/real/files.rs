@@ -152,7 +152,10 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
     url: String,
 ) {
     let result = async {
-        let parsed = url::Url::parse(&url).map_err(|e| format!("bad URL: {e}"))?;
+        // A video of an E2EE chat (`?e2esession=<key>`) is fetched without its key and
+        // decrypted in place once it is all here.
+        let (target, key) = super::e2ee::media_target(&url)?;
+        let parsed = url::Url::parse(&target).map_err(|e| format!("bad URL: {e}"))?;
         if !matches!(parsed.scheme(), "https" | "http") {
             return Err(format!("unsupported scheme {}", parsed.scheme()));
         }
@@ -188,10 +191,24 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
                 }
             })?;
         match status {
-            200..=299 => Ok(path),
-            404 | 410 => Err("the video is no longer on Zalo's server".to_owned()),
-            s => Err(format!("HTTP {s}")),
+            200..=299 => {}
+            404 | 410 => return Err("the video is no longer on Zalo's server".to_owned()),
+            s => return Err(format!("HTTP {s}")),
         }
+        if key.is_some() {
+            let decrypted = std::fs::read(&path)
+                .map_err(|e| format!("cannot read {}: {e}", path.display()))
+                .and_then(|body| super::e2ee::media_plain(key.as_ref(), body))
+                .and_then(|plain| {
+                    std::fs::write(&path, plain)
+                        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+                });
+            if let Err(e) = decrypted {
+                let _ = std::fs::remove_file(&path);
+                return Err(e);
+            }
+        }
+        Ok(path)
     }
     .await;
     live.emit(match result {
