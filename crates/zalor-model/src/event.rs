@@ -33,6 +33,10 @@ pub enum ClientEvent {
     LoginFailed {
         reason: String,
     },
+    /// What the last run knew, read from disk before any network call: the account, chat list,
+    /// names and the latest messages of the conversations that were open. Merged under whatever
+    /// the network brings later. Ignored once signed in as another account.
+    Restored(Box<crate::state::Snapshot>),
     LoggedIn(Account),
     LoggedOut {
         reason: Option<String>,

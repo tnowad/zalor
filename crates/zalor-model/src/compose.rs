@@ -43,7 +43,7 @@ pub fn utf16_to_byte(s: &str, unit: u32) -> usize {
 // ---- formatted text ----------------------------------------------------------------------------
 
 /// A text style code (`st`) of `textProperties.styles[]`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum StyleKind {
     Bold,
     Italic,
@@ -112,7 +112,7 @@ impl StyleKind {
 }
 
 /// One `textProperties.styles[]` entry: `kind` on `len` UTF-16 units from `start`.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct TextStyle {
     pub start: u32,
     pub len: u32,
@@ -120,7 +120,7 @@ pub struct TextStyle {
 }
 
 /// What a mention points at.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub enum MentionKind {
     /// One member (wire `type` 0).
     User,
@@ -129,7 +129,7 @@ pub enum MentionKind {
 }
 
 /// One `mentionInfo[]` entry: `len` UTF-16 units from `pos` mention `uid`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Mention {
     /// The member's uid, or [`Mention::ALL_UID`] for `@All`.
     pub uid: String,
@@ -152,7 +152,7 @@ impl Mention {
 }
 
 /// Text with styles and mentions, and for a received (or pending) reply the quoted message.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RichText {
     pub text: String,
     pub styles: Vec<TextStyle>,

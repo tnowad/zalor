@@ -83,6 +83,10 @@ pub struct UiPrefs {
     pub zoom: f32,
     /// The chat list's width in points (medium and wide modes).
     pub chat_list_width: f32,
+    /// The chat-list sidebar is collapsed (medium and wide modes; the rail stays).
+    pub sidebar_collapsed: bool,
+    /// The conversation info panel is open (docked in wide mode).
+    pub info_open: bool,
 }
 
 impl Default for UiPrefs {
@@ -90,6 +94,8 @@ impl Default for UiPrefs {
         Self {
             zoom: 1.0,
             chat_list_width: LIST_DEFAULT,
+            sidebar_collapsed: false,
+            info_open: true,
         }
     }
 }
@@ -111,6 +117,7 @@ impl UiPrefs {
         Self {
             zoom,
             chat_list_width,
+            ..self
         }
     }
 }
@@ -120,6 +127,9 @@ pub fn zoom_step(zoom: f32, steps: i8) -> f32 {
     let z = zoom + f32::from(steps) * ZOOM_STEP;
     ((z / ZOOM_STEP).round() * ZOOM_STEP).clamp(ZOOM_MIN, ZOOM_MAX)
 }
+
+/// Ctrl/Cmd `B` folds and unfolds the chat-list sidebar.
+pub const SIDEBAR_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::B);
 
 /// Ctrl/Cmd `+`, `-` and `0` change the zoom (egui's own handling is turned off in
 /// [`crate::launch`] so these run once per key, in the window that has focus).
@@ -197,6 +207,7 @@ mod tests {
         let p = UiPrefs {
             zoom: 40.0,
             chat_list_width: f32::NAN,
+            ..UiPrefs::default()
         }
         .sanitized();
         assert_eq!(p.zoom, ZOOM_MAX);

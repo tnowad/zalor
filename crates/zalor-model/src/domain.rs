@@ -6,7 +6,7 @@ use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
 
 /// The signed-in account.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Account {
     pub user_id: UserId,
     pub display_name: String,
@@ -15,7 +15,7 @@ pub struct Account {
 }
 
 /// Another user as the account sees them.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Profile {
     pub user_id: UserId,
     /// The name to show: the account's alias for this user if set, else their Zalo name.
@@ -23,7 +23,7 @@ pub struct Profile {
     pub avatar_url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ConversationKind {
     /// A one-to-one chat with `peer`.
     Direct { peer: UserId },
@@ -32,7 +32,7 @@ pub enum ConversationKind {
 }
 
 /// The last message of a conversation, as shown in the chat list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Preview {
     pub sender: UserId,
     pub text: String,
@@ -41,7 +41,9 @@ pub struct Preview {
 
 /// The chat-list tab a conversation is in (Zalo's "Focused" / "Other", from
 /// `archivedchat/list`).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize,
+)]
 pub enum ChatTab {
     #[default]
     Focused,
@@ -49,7 +51,7 @@ pub enum ChatTab {
 }
 
 #[allow(clippy::struct_excessive_bools)] // independent flags of one conversation
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Conversation {
     pub id: ConvId,
     pub kind: ConversationKind,
@@ -70,13 +72,14 @@ pub struct Conversation {
     /// "Strangers" row of the chat list ([`crate::State::chat_list`]).
     pub stranger: bool,
     /// "My Cloud" or an Official Account (docs/re/oa-templates.md §3, §4).
+    #[serde(default)] // absent in caches written before special chats
     pub special: SpecialChat,
     /// Bumped by the model on every change, so views can cache by `(id, rev)`.
     pub rev: u64,
 }
 
 /// A conversation the official client draws differently.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum SpecialChat {
     #[default]
     None,
@@ -133,7 +136,7 @@ pub enum ListEntry<'a> {
     },
 }
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum AttachmentKind {
     /// A photo (or a doodle). `0` sides when unknown.
     Image {
@@ -167,7 +170,7 @@ impl AttachmentKind {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Attachment {
     pub kind: AttachmentKind,
     /// File name, or the caption of a photo.
@@ -201,14 +204,14 @@ impl Attachment {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Sticker {
     pub id: u64,
     pub category: u64,
     pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MessageBody {
     Text(String),
     /// Text with styles and/or mentions (`textProperties`, `mentions`), or a reply
@@ -351,7 +354,7 @@ pub struct Message {
 }
 
 /// A message as it arrives from the server: realtime, history or the echo of an own send.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IncomingMessage {
     pub server_id: MsgId,
     /// The `cliMsgId` the sender attached, if any. Used to reconcile own optimistic sends.
@@ -461,7 +464,7 @@ impl Call {
 }
 
 /// How a call ended.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CallOutcome {
     /// It connected; the record has the duration.
     Completed,
@@ -481,7 +484,7 @@ pub enum CallOutcome {
 }
 
 /// A finished call, as a chat line.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CallRecord {
     pub outgoing: bool,
     pub video: bool,

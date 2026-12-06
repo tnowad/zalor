@@ -4,7 +4,7 @@
 //! shows its title, text, picture and buttons, never raw JSON.
 
 /// What kind of template it was, for the layout and the preview.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum TemplateKind {
     /// An Official Account message: a banner header and list rows (`chat.list.action`).
     #[default]
@@ -18,7 +18,7 @@ pub enum TemplateKind {
 }
 
 /// A header or a row of a template.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TemplateItem {
     pub title: String,
     pub description: String,
@@ -29,7 +29,7 @@ pub struct TemplateItem {
 }
 
 /// A button under a template.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TemplateButton {
     pub label: String,
     /// Opened in the browser on click; `None` for actions only the phone can do.
@@ -37,7 +37,7 @@ pub struct TemplateButton {
 }
 
 /// A template message.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Template {
     pub kind: TemplateKind,
     /// The top part: banner picture, title, text.

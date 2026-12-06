@@ -49,7 +49,10 @@ pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, OnlineStatus, ReceiptLabel,
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
-pub use state::{HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, Session, State};
+pub use state::{
+    CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
+    Snapshot, State,
+};
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use window::MessageWindow;

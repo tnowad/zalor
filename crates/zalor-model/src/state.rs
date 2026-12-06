@@ -1,6 +1,8 @@
 //! The app state and its reducer.
 
 mod attach;
+mod snapshot;
+pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -108,6 +110,8 @@ pub struct State {
     /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
     emoji_sheet: Option<crate::emoji::EmojiSheet>,
     presence: Presence,
+    /// See [`State::changes`].
+    changes: u64,
 }
 
 impl State {
@@ -852,6 +856,7 @@ impl State {
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         self.end_upload(&event);
+        self.changes += u64::from(Self::is_cached(&event));
         match event {
             ClientEvent::QrReady { image, expires_at } => {
                 self.qr_generation += 1;
@@ -876,6 +881,7 @@ impl State {
                     self.last_error = Some(reason);
                 }
             }
+            ClientEvent::Restored(snapshot) => self.restore(*snapshot),
             ClientEvent::LoggedIn(account) => {
                 if self.account().is_some_and(|a| a.user_id != account.user_id) {
                     self.clear_account_data();
@@ -1334,6 +1340,31 @@ impl State {
         self.group_tools.clear();
         self.active = None;
         self.presence = Presence::default();
+    }
+
+    /// Whether `event` changes something a [`Snapshot`] holds.
+    fn is_cached(event: &ClientEvent) -> bool {
+        !matches!(
+            event,
+            ClientEvent::Connection(_)
+                | ClientEvent::SyncProgress(_)
+                | ClientEvent::MediaLoaded { .. }
+                | ClientEvent::MediaFailed { .. }
+                | ClientEvent::QrReady { .. }
+                | ClientEvent::QrScanned { .. }
+                | ClientEvent::QrExpired
+                | ClientEvent::Error { .. }
+                // Presence is ephemeral and never stored; the emoji sheet and the live call
+                // state are not in a snapshot either.
+                | ClientEvent::Typing { .. }
+                | ClientEvent::TypingStopped { .. }
+                | ClientEvent::SeenBy { .. }
+                | ClientEvent::LastOnline { .. }
+                | ClientEvent::EmojiSheetLoaded { .. }
+                | ClientEvent::CallPhase { .. }
+                | ClientEvent::CallPeerMuted { .. }
+                | ClientEvent::CallPeerCamera { .. }
+        )
     }
 
     fn resort(&mut self) {

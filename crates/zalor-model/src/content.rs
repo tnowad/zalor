@@ -4,7 +4,7 @@
 use crate::ids::{MsgId, UserId};
 
 /// The quoted message of a reply.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReplyQuote {
     pub sender: Option<UserId>,
     /// The quoted message's server id, to jump to it.
@@ -16,7 +16,7 @@ pub struct ReplyQuote {
 }
 
 /// A shared web link with its preview.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct LinkPreview {
     pub url: String,
     pub title: String,
@@ -27,7 +27,7 @@ pub struct LinkPreview {
 }
 
 /// A shared contact (business card).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ContactCard {
     pub user_id: Option<UserId>,
     pub name: String,
@@ -37,7 +37,7 @@ pub struct ContactCard {
 }
 
 /// A shared location. Coordinates are kept as the decimal strings Zalo sent.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Location {
     pub lat: String,
     pub lng: String,
@@ -56,7 +56,7 @@ impl Location {
 
 /// A poll message: a created poll as a card (live from the group board when it is loaded),
 /// votes and changes as notices.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Poll {
     pub question: String,
     /// What happened: `None` for a new poll, else the notice line ("X voted ...").
@@ -66,7 +66,7 @@ pub struct Poll {
 }
 
 /// Where a picture sits in an album (several photos sent together).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Album {
     pub id: String,
     /// 0-based position.

@@ -18,6 +18,7 @@ const FILE_NAME: &str = "settings.json";
 /// their default, so the file survives version changes in both directions.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
 pub struct Settings {
     /// Closing the window hides it to the tray (only while a tray icon is shown).
     pub close_to_tray: bool,
@@ -29,6 +30,10 @@ pub struct Settings {
     pub ui_zoom_percent: u16,
     /// The chat list's width in points.
     pub chat_list_width: u16,
+    /// The chat-list sidebar is collapsed (Ctrl+B or the rail's toggle).
+    pub sidebar_collapsed: bool,
+    /// The conversation info panel is open.
+    pub info_panel_open: bool,
 }
 
 impl Settings {
@@ -37,6 +42,8 @@ impl Settings {
         zalor_ui::UiPrefs {
             zoom: f32::from(self.ui_zoom_percent) / 100.0,
             chat_list_width: f32::from(self.chat_list_width),
+            sidebar_collapsed: self.sidebar_collapsed,
+            info_open: self.info_panel_open,
         }
         .sanitized()
     }
@@ -50,6 +57,8 @@ impl Settings {
             self.ui_zoom_percent = (prefs.zoom * 100.0).round() as u16;
             self.chat_list_width = prefs.chat_list_width.round() as u16;
         }
+        self.sidebar_collapsed = prefs.sidebar_collapsed;
+        self.info_panel_open = prefs.info_open;
     }
 }
 
@@ -61,6 +70,8 @@ impl Default for Settings {
             show_preview: true,
             ui_zoom_percent: 100,
             chat_list_width: 320,
+            sidebar_collapsed: false,
+            info_panel_open: true,
         }
     }
 }
@@ -201,6 +212,8 @@ mod tests {
             show_preview: false,
             ui_zoom_percent: 120,
             chat_list_width: 360,
+            sidebar_collapsed: true,
+            info_panel_open: false,
         };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);
@@ -234,12 +247,15 @@ mod tests {
         settings.set_ui_prefs(zalor_ui::UiPrefs {
             zoom: 1.25,
             chat_list_width: 401.4,
+            sidebar_collapsed: true,
+            info_open: false,
         });
         assert_eq!(
             (settings.ui_zoom_percent, settings.chat_list_width),
             (125, 401)
         );
         let prefs = settings.ui_prefs();
+        assert!(prefs.sidebar_collapsed && !prefs.info_open);
         assert!((prefs.zoom - 1.25).abs() < 1e-6);
         assert!((prefs.chat_list_width - 401.0).abs() < 1e-6);
         // A hand-edited file with silly values still gives a usable window.

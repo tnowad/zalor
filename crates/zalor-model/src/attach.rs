@@ -44,7 +44,7 @@ pub struct OutgoingItem {
 }
 
 /// A bank account, as the official bank card (`transfer/card`) carries it.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct BankCard {
     /// The bank's BIN (NAPAS acquirer id, 6 digits, for example `970436` for Vietcombank).
     pub bin: String,

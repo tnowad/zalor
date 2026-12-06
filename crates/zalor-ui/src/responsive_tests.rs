@@ -47,6 +47,25 @@ fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
     output.shapes.iter().find_map(|s| walk(&s.shape, want))
 }
 
+/// The centre of the last painted text equal to `want` (the header's sidebar icon is painted
+/// after the rail's identical one).
+fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
+    fn walk(shape: &egui::Shape, want: &str, out: &mut Option<Pos2>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == want => {
+                *out = Some(t.pos + t.galley.rect.center().to_vec2());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, want, out)),
+            _ => {}
+        }
+    }
+    let mut out = None;
+    for s in &output.shapes {
+        walk(&s.shape, want, &mut out);
+    }
+    out
+}
+
 fn painted(output: &egui::FullOutput, want: &str) -> bool {
     texts(output).iter().any(|t| t == want)
 }
@@ -243,7 +262,8 @@ fn info_drawer_in_medium_layout() {
     open(&bench, "g:1");
     let output = frames(&mut bench, 2);
     assert!(!painted(&output, "Group info"));
-    let output = click(&mut bench, icons::SIDEBAR_SIMPLE);
+    let pos = last_text_at(&frames(&mut bench, 1), icons::SIDEBAR_SIMPLE).expect("header toggle");
+    let output = click_at(&mut bench, pos);
     assert!(painted(&output, "Group info"), "{:?}", texts(&output));
     let title = text_at(&output, "Group info").unwrap();
     assert!(
@@ -274,6 +294,8 @@ fn prefs_are_applied_and_reported() {
     let saved = UiPrefs {
         zoom: 1.0,
         chat_list_width: 400.0,
+        sidebar_collapsed: true,
+        info_open: false,
     };
     bench.app = crate::UiApp::new(bench.app.model().clone()).with_prefs(saved);
     frames(&mut bench, 2);
@@ -289,6 +311,28 @@ fn prefs_are_applied_and_reported() {
     frames(&mut bench, 1);
     assert!((bench.app.prefs().zoom - 1.1).abs() < 1e-4);
     assert!((bench.ctx.zoom_factor() - 1.1).abs() < 1e-4);
+}
+
+/// Ctrl+B folds the chat list away and back; the choice is part of the saved prefs.
+#[test]
+fn ctrl_b_toggles_the_sidebar_and_updates_the_prefs() {
+    let (model, _commands) = model(3, 5);
+    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+    frames(&mut bench, 2);
+    assert!(!bench.app.prefs().sidebar_collapsed);
+    let ctrl_b = || Event::Key {
+        key: egui::Key::B,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    bench.run(vec![ctrl_b()]);
+    frames(&mut bench, 2);
+    assert!(bench.app.prefs().sidebar_collapsed);
+    bench.run(vec![ctrl_b()]);
+    frames(&mut bench, 2);
+    assert!(!bench.app.prefs().sidebar_collapsed);
 }
 
 /// Older history arriving above keeps the message the user is reading where it was.

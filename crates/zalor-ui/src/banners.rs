@@ -146,6 +146,11 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     out
 }
 
+/// Whether [`show`] would draw anything.
+pub fn any(state: &State, client_gone: bool) -> bool {
+    !banners(state, client_gone, now()).is_empty()
+}
+
 /// Draws the banners that apply. Returns what the user clicked.
 pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerAction> {
     let mut action = None;

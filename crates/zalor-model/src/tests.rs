@@ -1660,3 +1660,133 @@ fn sent_cards_are_card_bodies() {
         ["[Contact] Bob", "[Bank account] Vietcombank"]
     );
 }
+#[test]
+fn snapshot_restores_the_chat_list_and_messages_without_a_network_round() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+        user_id: UserId::new("alice"),
+        display_name: "Alice".into(),
+        avatar_url: Some("https://cdn.test/a.jpg".into()),
+    }]));
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: (0..80)
+            .map(|i| incoming(&format!("m{i}"), "alice", 1000 + i, &format!("t{i}")))
+            .collect(),
+        has_older: true,
+    });
+    let snapshot = s.snapshot(50).expect("signed in");
+    let json = serde_json::to_string(&snapshot).unwrap();
+    let snapshot: Snapshot = serde_json::from_str(&json).unwrap();
+
+    // A fresh start: no events, no commands.
+    let mut fresh = State::new();
+    fresh.apply(ClientEvent::Restored(Box::new(snapshot)));
+    assert_eq!(fresh.account().map(|a| a.user_id.clone()), Some(me()));
+    assert_eq!(order(&fresh), order(&s));
+    assert_eq!(fresh.display_name(&UserId::new("alice")), "Alice");
+    assert_eq!(texts(&fresh, "a").len(), 50, "the latest page only");
+    assert_eq!(texts(&fresh, "a").last().map(String::as_str), Some("t79"));
+    assert!(fresh.messages(&conv("b")).is_none());
+
+    // Opening still asks for the fresh page; it merges without duplicates.
+    let commands = fresh.open_conversation(&conv("a"));
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::LoadHistory { before: None, .. }))
+    );
+    fresh.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: (30..90)
+            .map(|i| incoming(&format!("m{i}"), "alice", 1000 + i, &format!("t{i}")))
+            .collect(),
+        has_older: true,
+    });
+    let after = texts(&fresh, "a");
+    assert_eq!(after.len(), 60);
+    assert_eq!(after.last().map(String::as_str), Some("t89"));
+    let mut sorted = after.clone();
+    sorted.sort_by_key(|t| t[1..].parse::<u32>().unwrap());
+    assert_eq!(after, sorted, "no reordering");
+}
+
+#[test]
+fn snapshot_of_another_account_is_ignored() {
+    let s = signed_in();
+    let snapshot = s.snapshot(50).unwrap();
+    let mut other = State::new();
+    other.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("someone"),
+        ..account()
+    }));
+    other.apply(ClientEvent::Restored(Box::new(snapshot)));
+    assert_eq!(other.conversations().len(), 0);
+}
+
+/// Template bodies and special chats survive the cache; presence (typing, last online) is
+/// ephemeral: it is neither stored nor counted as a change worth saving.
+#[test]
+fn snapshot_keeps_templates_and_special_chats_but_not_presence() {
+    let mut s = signed_in();
+    let mut oa = direct("oa", "oa1", 300);
+    oa.special = SpecialChat::Official { verified: true };
+    s.apply(ClientEvent::ConversationsLoaded(vec![oa]));
+    let template = Template {
+        kind: TemplateKind::OaList,
+        header: Some(TemplateItem {
+            title: "Hello".into(),
+            ..TemplateItem::default()
+        }),
+        buttons: vec![TemplateButton {
+            label: "Open".into(),
+            url: Some("https://oa.test".into()),
+        }],
+        preview: "Hello".into(),
+        ..Template::default()
+    };
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("oa"),
+        messages: vec![IncomingMessage {
+            body: MessageBody::Template(Box::new(template.clone())),
+            ..incoming("t1", "oa1", 1000, "")
+        }],
+        has_older: false,
+    });
+
+    let before = s.changes();
+    s.apply(ClientEvent::Typing {
+        conv: conv("a"),
+        user: UserId::new("alice"),
+        activity: Activity::Typing,
+        client_id: None,
+        at: Timestamp(5000),
+    });
+    s.apply(ClientEvent::LastOnline {
+        users: vec![(UserId::new("bob"), Timestamp(4000))],
+    });
+    assert_eq!(s.changes(), before, "presence is not saved, so nothing to write");
+
+    let json = serde_json::to_string(&s.snapshot(50).unwrap()).unwrap();
+    let mut fresh = State::new();
+    fresh.apply(ClientEvent::Restored(Box::new(serde_json::from_str(&json).unwrap())));
+    assert_eq!(
+        fresh.conversation(&conv("oa")).map(|c| c.special),
+        Some(SpecialChat::Official { verified: true })
+    );
+    let restored = fresh.messages(&conv("oa")).unwrap();
+    assert_eq!(
+        restored.last().map(|m| m.body.clone()),
+        Some(MessageBody::Template(Box::new(template)))
+    );
+    assert!(fresh.typers(&conv("a"), Timestamp(5001)).is_empty());
+    assert_eq!(fresh.last_active(&UserId::new("bob")), None);
+
+    // A cache written before special chats existed still loads.
+    let mut value: serde_json::Value = serde_json::from_str(&json).unwrap();
+    for c in value["conversations"].as_array_mut().unwrap() {
+        c.as_object_mut().unwrap().remove("special");
+    }
+    let old: Snapshot = serde_json::from_value(value).unwrap();
+    assert!(old.conversations.iter().all(|c| c.special == SpecialChat::None));
+}

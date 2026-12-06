@@ -85,6 +85,8 @@ pub enum LogAction {
 }
 
 const HEADER: f32 = 32.0;
+/// Space under the newest row, so it does not touch the composer.
+const BOTTOM_PAD: f32 = 20.0;
 const PAD: Vec2 = vec2(12.0, 10.0);
 const RADIUS: u8 = 8;
 /// Space between the log's sides and the bubbles.
@@ -447,14 +449,37 @@ impl Rows {
     }
 }
 
+/// What the log remembers about one conversation.
+#[derive(Default)]
+struct View {
+    anchor: Option<Anchor>,
+    /// The view was at the bottom last frame: it stays there (an explicit offset every frame,
+    /// not the scroll area's own `stick_to_bottom`, which acts a frame late) instead of
+    /// following the anchor, as rows under the anchor may change height too.
+    at_bottom: bool,
+    /// A frame with rows has been shown, placed at the bottom.
+    placed: bool,
+}
+
+/// What the last [`MessageLog::show`] painted.
+#[cfg(test)]
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct FrameInfo {
+    pub offset: f32,
+    pub max_offset: f32,
+    /// Uids of the painted rows, top to bottom.
+    pub painted: Vec<u64>,
+}
+
 #[derive(Default)]
 pub struct MessageLog {
     heights: HashMap<HeightKey, f32>,
     rows: Option<Rows>,
-    anchor: Option<(ConvId, Anchor)>,
-    /// The view was at the bottom last frame: it stays there (`stick_to_bottom`) instead of
-    /// following the anchor, as rows under the anchor may change height too.
-    at_bottom: bool,
+    /// Per conversation, so switching back keeps the place.
+    views: HashMap<ConvId, View>,
+    /// What the last frame painted, for tests.
+    #[cfg(test)]
+    pub(crate) frame: FrameInfo,
     /// The newest row's uid when the log was last shown, to notice a message just sent.
     newest: Option<(ConvId, u64)>,
     /// A row to scroll to on the next frame ([`MessageLog::jump_to`]).
@@ -482,6 +507,11 @@ impl MessageLog {
             ui.centered_and_justified(Ui::spinner);
             return actions;
         };
+        if window.is_empty() && window.is_loading_older() {
+            // No blank frame, and no "beginning of conversation" before the page arrives.
+            ui.centered_and_justified(Ui::spinner);
+            return actions;
+        }
         let is_group = state
             .conversation(conv)
             .is_some_and(zalor_model::Conversation::is_group);
@@ -510,7 +540,26 @@ impl MessageLog {
         let Some(rows) = self.rows.as_mut() else {
             return actions;
         };
-        if measure_some(ui, state, &messages, rows, &mut self.heights, width) {
+        let viewport_height = ui.available_height();
+        let view = self.views.entry(conv.clone()).or_default();
+        // The rows at the bottom are what a view at the bottom shows: measure them whatever the
+        // budget, so their heights are exact before the first paint and nothing visible moves
+        // when the estimates above them are replaced later.
+        let mut changed = if view.at_bottom || !view.placed {
+            measure_bottom(
+                ui,
+                state,
+                &messages,
+                rows,
+                &mut self.heights,
+                width,
+                viewport_height * 1.5,
+            )
+        } else {
+            false
+        };
+        changed |= measure_some(ui, state, &messages, rows, &mut self.heights, width);
+        if changed {
             rows.geometry = Geometry::new(HEADER, rows.heights.iter().copied(), 0.0);
         }
         if !rows.all_measured() {
@@ -518,6 +567,8 @@ impl MessageLog {
             ui.ctx().request_repaint();
         }
         let geometry = &rows.geometry;
+        let content_height = geometry.total_height() + BOTTOM_PAD;
+        let bottom = (content_height - viewport_height).max(0.0);
 
         // A message the user just sent scrolls the log to the bottom even when it was
         // scrolled up; other new messages leave the view where it is.
@@ -544,16 +595,14 @@ impl MessageLog {
                 .vertical_scroll_offset(offset.max(0.0))
                 .stick_to_bottom(false);
             self.flash = Some((uid, ui.input(|i| i.time)));
-        } else if sent {
-            let bottom = (geometry.total_height() - ui.available_height()).max(0.0);
+        } else if sent || (!geometry.is_empty() && (!view.placed || view.at_bottom)) {
             area = area.vertical_scroll_offset(bottom);
-        } else if let Some((anchor_conv, anchor)) = &self.anchor
-            && anchor_conv == conv
-            && !self.at_bottom
+        } else if let Some(anchor) = &view.anchor
             && let Some(offset) = anchor.correction(geometry, &rows.uids)
         {
             area = area.vertical_scroll_offset(offset);
         }
+        let settled = view.placed;
         let now = ui.input(|i| i.time);
         let flash = self
             .flash
@@ -568,8 +617,10 @@ impl MessageLog {
         // Visible rows measured while painting; applied after the anchor is taken from the
         // geometry this frame was painted with.
         let mut measured_now = Vec::new();
+        #[cfg(test)]
+        let mut painted = Vec::new();
         let output = area.show_viewport(ui, |ui, viewport| {
-            ui.set_min_size(vec2(width, geometry.total_height()));
+            ui.set_min_size(vec2(width, content_height));
             let origin = ui.max_rect().min;
             paint_header(ui, window, Rect::from_min_size(origin, vec2(width, HEADER)));
             for row in geometry.visible(viewport.min.y, viewport.max.y) {
@@ -589,6 +640,8 @@ impl MessageLog {
                         p.primary.gamma_multiply(0.18 * strength),
                     );
                 }
+                #[cfg(test)]
+                painted.push(m.uid);
                 let layout = layout_row(ui, state, m, rows.specs[row], width);
                 if !rows.measured[row] {
                     measured_now.push((row, layout.height()));
@@ -609,11 +662,20 @@ impl MessageLog {
 
         let offset = output.state.clamped_offset().y;
         let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
-        self.at_bottom = offset >= max_offset - 1.0;
+        let view = self.views.entry(conv.clone()).or_default();
+        view.at_bottom = offset >= max_offset - 1.0;
+        view.anchor = Anchor::take(geometry, &rows.uids, offset);
+        view.placed |= !geometry.is_empty();
+        #[cfg(test)]
+        {
+            self.frame = FrameInfo {
+                offset,
+                max_offset,
+                painted,
+            };
+        }
         // Do not page before this conversation has been shown for a frame: the area may not
-        // have settled at the bottom yet.
-        let settled = self.anchor.as_ref().is_some_and(|(c, _)| c == conv);
-        self.anchor = Anchor::take(geometry, &rows.uids, offset).map(|a| (conv.clone(), a));
+        // have settled at the bottom yet (`settled`).
         let mut changed = false;
         for (row, height) in measured_now {
             changed |= rows.set_measured(row, height, &mut self.heights);
@@ -628,6 +690,32 @@ impl MessageLog {
         }
         actions
     }
+}
+
+/// Measures the newest rows until they cover `height` points, ignoring the frame budget.
+/// Returns whether any height changed.
+fn measure_bottom(
+    ui: &Ui,
+    state: &State,
+    messages: &[&Message],
+    rows: &mut Rows,
+    cache: &mut HashMap<HeightKey, f32>,
+    width: f32,
+    height: f32,
+) -> bool {
+    let mut changed = false;
+    let mut covered = 0.0;
+    for row in (0..messages.len()).rev() {
+        if covered >= height {
+            break;
+        }
+        if !rows.measured[row] {
+            let h = layout_row(ui, state, messages[row], rows.specs[row], width).height();
+            changed |= rows.set_measured(row, h, cache);
+        }
+        covered += rows.heights[row];
+    }
+    changed
 }
 
 /// Measures rows that still have an estimated height, newest first, until the frame's budget
@@ -2199,5 +2287,260 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    // ---- the log as a whole, headless ------------------------------------------------------
+
+    fn account() -> zalor_model::Account {
+        zalor_model::Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }
+    }
+
+    fn incoming(i: i64, ts_base: i64) -> zalor_model::IncomingMessage {
+        zalor_model::IncomingMessage {
+            server_id: zalor_model::MsgId::new(format!("m{i}")),
+            local_id: None,
+            sender: UserId::new(if i % 3 == 0 { "me" } else { "lan" }),
+            ts: Timestamp(ts_base + i * 60_000),
+            body: MessageBody::Text(format!("message number {i} with some text to wrap around")),
+            reactions: zalor_model::Reactions::default(),
+        }
+    }
+
+    /// A state with conversations `a` and `b`, each with messages `from..to`.
+    fn chat_state(range: std::ops::Range<i64>) -> State {
+        use zalor_model::{ClientEvent, ConversationKind};
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(account()));
+        let conv = |id: &str| {
+            zalor_model::Conversation::new(
+                ConvId::new(id),
+                ConversationKind::Group { member_count: 3 },
+                id,
+            )
+        };
+        state.apply(ClientEvent::ConversationsLoaded(vec![conv("a"), conv("b")]));
+        for id in ["a", "b"] {
+            state.apply(ClientEvent::HistoryLoaded {
+                conv: ConvId::new(id),
+                messages: range
+                    .clone()
+                    .map(|i| incoming(i, 1_700_000_000_000))
+                    .collect(),
+                has_older: true,
+            });
+        }
+        state
+    }
+
+    fn harness() -> egui::Context {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        ctx
+    }
+
+    fn frame(
+        ctx: &egui::Context,
+        log: &mut MessageLog,
+        state: &State,
+        conv: &str,
+    ) -> Vec<LogAction> {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            ..Default::default()
+        };
+        let mut actions = Vec::new();
+        let mut out = ctx.run_ui(raw, |ui| {
+            actions = log.show(ui, state, &ConvId::new(conv));
+        });
+        out.textures_delta.clear();
+        actions
+    }
+
+    #[test]
+    fn the_first_frame_shows_the_newest_message_at_the_bottom() {
+        let ctx = harness();
+        let state = chat_state(0..200);
+        let newest = state
+            .messages(&ConvId::new("a"))
+            .unwrap()
+            .last()
+            .unwrap()
+            .uid;
+        let mut log = MessageLog::default();
+        // No "load older" before the view has settled.
+        assert!(frame(&ctx, &mut log, &state, "a").is_empty());
+        let first = log.frame.clone();
+        assert!(first.max_offset > 1000.0, "a long log: {first:?}");
+        assert!((first.offset - first.max_offset).abs() < 0.5, "{first:?}");
+        assert_eq!(
+            first.painted.last(),
+            Some(&newest),
+            "the newest row is painted"
+        );
+        assert!(first.painted.len() < 40, "still virtualised");
+
+        // Later frames replace the estimates of the rows above with measured heights, which
+        // changes the content height but never what is on screen: still the same rows, still
+        // at the bottom.
+        for _ in 0..30 {
+            frame(&ctx, &mut log, &state, "a");
+            assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+            assert_eq!(log.frame.painted, first.painted);
+        }
+    }
+
+    #[test]
+    fn a_new_message_keeps_a_bottom_view_at_the_bottom() {
+        let ctx = harness();
+        let mut state = chat_state(0..60);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        state.apply(zalor_model::ClientEvent::MessageReceived {
+            conv: ConvId::new("a"),
+            message: incoming(500, 1_700_000_000_000),
+        });
+        let newest = state
+            .messages(&ConvId::new("a"))
+            .unwrap()
+            .last()
+            .unwrap()
+            .uid;
+        frame(&ctx, &mut log, &state, "a");
+        assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+        assert_eq!(
+            log.frame.painted.last(),
+            Some(&newest),
+            "painted in the same frame"
+        );
+    }
+
+    #[test]
+    fn the_last_message_has_room_above_the_composer() {
+        let ctx = harness();
+        let state = chat_state(0..60);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        // The content ends BOTTOM_PAD below the last row, and the view is scrolled to the end.
+        let heights_end = {
+            let window = state.messages(&ConvId::new("a")).unwrap();
+            let messages: Vec<&Message> = window.iter().collect();
+            let specs = row_specs(&messages, true);
+            let mut total = HEADER;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                for (m, spec) in messages.iter().zip(&specs) {
+                    total += layout_row(ui, &state, m, *spec, 800.0).height();
+                }
+            });
+            out.textures_delta.clear();
+            total
+        };
+        let content = log.frame.max_offset + 600.0;
+        assert!(
+            content >= heights_end + BOTTOM_PAD - 40.0,
+            "{content} {heights_end}"
+        );
+    }
+
+    #[test]
+    fn older_history_keeps_the_viewport_on_the_same_rows() {
+        let ctx = harness();
+        let mut state = chat_state(100..160);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        // Scroll up a little by dragging the wheel: use a raw scroll event.
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            events: vec![
+                egui::Event::PointerMoved(egui::pos2(400.0, 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, 400.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let conv = ConvId::new("a");
+        let mut out = ctx.run_ui(raw, |ui| {
+            log.show(ui, &state, &conv);
+        });
+        out.textures_delta.clear();
+        frame(&ctx, &mut log, &state, "a");
+        assert!(
+            log.frame.offset < log.frame.max_offset - 100.0,
+            "scrolled up"
+        );
+        let top_row = log.frame.painted[0];
+        let before_offset = log.frame.offset;
+
+        state.apply(zalor_model::ClientEvent::HistoryLoaded {
+            conv: conv.clone(),
+            messages: (40..100).map(|i| incoming(i, 1_700_000_000_000)).collect(),
+            has_older: true,
+        });
+        frame(&ctx, &mut log, &state, "a");
+        frame(&ctx, &mut log, &state, "a");
+        assert!(
+            log.frame.offset > before_offset + 500.0,
+            "content moved down by the new rows"
+        );
+        assert!(
+            log.frame.painted.contains(&top_row),
+            "the same row is still on screen"
+        );
+    }
+
+    #[test]
+    fn each_conversation_keeps_its_place() {
+        let ctx = harness();
+        let state = chat_state(0..120);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            events: vec![
+                egui::Event::PointerMoved(egui::pos2(400.0, 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, 700.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let conv_a = ConvId::new("a");
+        let mut out = ctx.run_ui(raw, |ui| {
+            log.show(ui, &state, &conv_a);
+        });
+        out.textures_delta.clear();
+        // Let the smooth-scroll animation of the wheel finish.
+        for _ in 0..60 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        let a_offset = log.frame.offset;
+        let a_top = log.frame.painted[0];
+        assert!(a_offset < log.frame.max_offset - 300.0);
+
+        // `b` opens at its bottom.
+        frame(&ctx, &mut log, &state, "b");
+        assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+        // Back in `a`: where it was.
+        frame(&ctx, &mut log, &state, "a");
+        frame(&ctx, &mut log, &state, "a");
+        assert!(
+            log.frame.offset < log.frame.max_offset - 300.0,
+            "not at the bottom"
+        );
+        assert_eq!(log.frame.painted[0], a_top, "the same row is on top");
     }
 }
