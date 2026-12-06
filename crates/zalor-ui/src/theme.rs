@@ -1,8 +1,9 @@
 //! Colours, font helpers and the egui [`Visuals`] for zalor's light and dark themes.
 //!
-//! The layout follows docs/ui-reference.md §1; the accent colours are zalor's own (the indigo and
-//! teal of `packaging/icons/io.github.tnowad.Zalor.svg`), not the official client's blue. Widgets
-//! read the palette of the theme in use with [`palette`], so nothing else hard-codes colours.
+//! The layout follows docs/ui-reference.md §1. The colours are the official client's design
+//! tokens resolved for its light and dark themes (docs/ui-message-view.md §1 lists each token and
+//! the variable it comes from); zalor keeps its own icon and artwork. Widgets read the palette of
+//! the theme in use with [`palette`], so nothing else hard-codes colours.
 
 use egui::epaint::Shadow;
 use egui::{Color32, CornerRadius, FontFamily, FontId, Stroke, Theme, Ui, Visuals};
@@ -46,9 +47,26 @@ pub struct Palette {
     pub badge: Color32,
     /// Unread badge of a muted conversation.
     pub badge_muted: Color32,
-    /// Date / time separators in the log.
+    /// Date / time separators in the log, and the delivery-status pill.
     pub day_pill: Color32,
     pub day_pill_text: Color32,
+    /// The bubble shadow: a 1 px line under the bubble (`0 1px 1px`) and a faint 1 px halo
+    /// around it (`0 0 1px`).
+    pub bubble_shadow: Color32,
+    pub bubble_halo: Color32,
+    /// A 1 px ring drawn inside bubbles (the dark theme's inset highlight); `None` draws none.
+    pub bubble_inset: Option<Color32>,
+    /// The send time inside a bubble.
+    pub time_text: Color32,
+    /// System lines (joins, renames…) and the sender-name pill over media.
+    pub notice_bg: Color32,
+    /// A reply quote inside an own / another's bubble.
+    pub quote_own: Color32,
+    pub quote_other: Color32,
+    /// The reaction chip and the react button.
+    pub reaction_bg: Color32,
+    /// The round buttons of a bubble's hover menu.
+    pub floating_menu: Color32,
     pub error: Color32,
     pub warn: Color32,
     /// Modal backdrop.
@@ -60,62 +78,109 @@ const fn rgb(hex: u32) -> Color32 {
 }
 
 pub const LIGHT: Palette = Palette {
-    primary: rgb(0x4f_46e5),
+    // --button-primary-normal / --link.
+    primary: rgb(0x00_68ff),
     on_primary: Color32::WHITE,
     teal: rgb(0x0d_9488),
-    rail_bg: rgb(0x43_38ca),
-    rail_active: rgb(0x31_2e81),
+    // --layer-background-leftmenu, and its selected tile (rgba(0,0,0,.25) over it).
+    rail_bg: rgb(0x00_5ae0),
+    rail_active: rgb(0x00_43a8),
     rail_icon: Color32::WHITE,
+    // --layer-background.
     surface: Color32::WHITE,
     list_bg: Color32::WHITE,
-    chat_bg: rgb(0xee_f0f3),
+    // --layer-background-CSC: behind the message view.
+    chat_bg: rgb(0xeb_ecf0),
     page_bg: rgb(0xeb_ecf0),
     input_bg: rgb(0xeb_ecf0),
-    text: rgb(0x0f_1b2d),
-    text_secondary: rgb(0x6b_7a90),
-    divider: rgb(0xe1_e4ea),
-    row_selected: rgb(0xe8_e9fd),
-    row_hover: rgb(0xf3_f5f6),
-    bubble_own: rgb(0xe8_e9fd),
-    bubble_own_border: Some(rgb(0xcb_cdf8)),
+    // --text-primary, --text-secondary.
+    text: rgb(0x08_1b3a),
+    text_secondary: rgb(0x5a_6981),
+    // --divider (rgba(0,0,0,.15)) over white.
+    divider: rgb(0xd9_d9d9),
+    // --layer-background-selected, --layer-background-hover.
+    row_selected: rgb(0xe5_f1ff),
+    row_hover: rgb(0xf1_f2f4),
+    // --blue-message, --white-message.
+    bubble_own: rgb(0xe5_f1ff),
+    bubble_own_border: None,
     bubble_other: Color32::WHITE,
-    bubble_other_border: Some(rgb(0xe1_e4ea)),
-    badge: rgb(0xe5_383b),
-    badge_muted: rgb(0xa0_a8b4),
-    day_pill: Color32::from_rgba_premultiplied(0x90, 0x97, 0xa0, 0xd9),
+    bubble_other_border: None,
+    // --icon-count-noti-enable-bg / -disable-bg.
+    badge: rgb(0xc3_1818),
+    badge_muted: rgb(0x8b_96a7),
+    // --timestamp: rgba(0,0,0,.2); text --text-on-color.
+    day_pill: Color32::from_black_alpha(51),
     day_pill_text: Color32::WHITE,
-    error: rgb(0xd9_2d20),
+    // --shadow-bubble: 0 0 1px and 0 1px 1px of rgba(21,39,71,.25).
+    bubble_shadow: Color32::from_rgba_unmultiplied_const(21, 39, 71, 64),
+    bubble_halo: Color32::from_rgba_unmultiplied_const(21, 39, 71, 14),
+    bubble_inset: None,
+    // --N90.
+    time_text: rgb(0x44_546f),
+    // --bg-message-info: hsla(0,0%,100%,.85).
+    notice_bg: Color32::from_rgba_unmultiplied_const(255, 255, 255, 217),
+    // --blue-quote, --white-quote.
+    quote_own: rgb(0xc7_e0ff),
+    quote_other: rgb(0xeb_ecf0),
+    // --reaction-background, --floating-menu (hsla(0,0%,100%,.8)).
+    reaction_bg: Color32::WHITE,
+    floating_menu: Color32::from_rgba_unmultiplied_const(255, 255, 255, 204),
+    // --text-errors, --text-warning.
+    error: rgb(0xc3_1818),
     warn: rgb(0xb5_4708),
     scrim: Color32::from_black_alpha(77),
 };
 
 pub const DARK: Palette = Palette {
-    primary: rgb(0x81_8cf8),
-    on_primary: rgb(0x10_1030),
+    // The dark theme's --B60 (its --link stays #0068ff, too dark for text on dark bubbles).
+    primary: rgb(0x33_84ff),
+    on_primary: Color32::WHITE,
     teal: rgb(0x2d_d4bf),
-    rail_bg: rgb(0x23_2152),
-    rail_active: rgb(0x37_30a3),
-    rail_icon: Color32::WHITE,
-    surface: rgb(0x25_262a),
-    list_bg: rgb(0x1e_1f22),
-    chat_bg: rgb(0x16_171a),
-    page_bg: rgb(0x1b_1c1f),
-    input_bg: rgb(0x30_3237),
-    text: rgb(0xe6_e8eb),
-    text_secondary: rgb(0x9a_a3ae),
-    divider: rgb(0x36_383e),
-    row_selected: rgb(0x33_3560),
-    row_hover: rgb(0x2c_2e33),
-    bubble_own: rgb(0x3a_3f9e),
+    // --layer-background-navbar-normal and its selected tile (white .05 over it).
+    rail_bg: rgb(0x12_1416),
+    rail_active: rgb(0x1e_2022),
+    rail_icon: rgb(0xdf_e2e7),
+    // --layer-background.
+    surface: rgb(0x22_262b),
+    list_bg: rgb(0x22_262b),
+    // --layer-background-CSC.
+    chat_bg: rgb(0x16_191d),
+    page_bg: rgb(0x16_191d),
+    // --layer-background-subtle.
+    input_bg: rgb(0x1d_2025),
+    text: rgb(0xdf_e2e7),
+    text_secondary: rgb(0x9f_acbc),
+    // --divider (white .1) over --layer-background.
+    divider: rgb(0x38_3c40),
+    row_selected: rgb(0x1f_344d),
+    // --layer-background-hover (white .05) over --layer-background.
+    row_hover: rgb(0x2d_3136),
+    bubble_own: rgb(0x1f_344d),
     bubble_own_border: None,
-    bubble_other: rgb(0x2e_3036),
+    bubble_other: rgb(0x28_2d33),
     bubble_other_border: None,
-    badge: rgb(0xe5_484d),
-    badge_muted: rgb(0x5c_626c),
-    day_pill: rgb(0x34_373e),
-    day_pill_text: rgb(0xd0_d4da),
-    error: rgb(0xf9_7066),
-    warn: rgb(0xfd_b022),
+    badge: rgb(0xe9_4949),
+    badge_muted: rgb(0x59_6473),
+    // --timestamp: white .05 is nearly invisible on the dark log; a little more keeps the
+    // pill readable.
+    day_pill: Color32::from_rgba_unmultiplied_const(255, 255, 255, 20),
+    day_pill_text: rgb(0xdf_e2e7),
+    // --shadow-bubble: rgba(3,4,4,.5) and an inset ring of rgba(188,214,240,.08).
+    bubble_shadow: Color32::from_rgba_unmultiplied_const(3, 4, 4, 128),
+    bubble_halo: Color32::from_rgba_unmultiplied_const(3, 4, 4, 64),
+    bubble_inset: Some(Color32::from_rgba_unmultiplied_const(188, 214, 240, 20)),
+    // --N90.
+    time_text: rgb(0xd4_d7de),
+    // --bg-message-info: white .05.
+    notice_bg: Color32::from_rgba_unmultiplied_const(255, 255, 255, 13),
+    // --blue-quote (black .3) over the own bubble, --white-quote.
+    quote_own: rgb(0x16_2436),
+    quote_other: rgb(0x22_262b),
+    reaction_bg: rgb(0x1d_2025),
+    floating_menu: Color32::from_rgba_unmultiplied_const(255, 255, 255, 26),
+    error: rgb(0xe9_4949),
+    warn: rgb(0xff_cd29),
     scrim: Color32::from_black_alpha(140),
 };
 
