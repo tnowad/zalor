@@ -104,6 +104,7 @@ fn main() -> ExitCode {
         .map(settings::load)
         .unwrap_or_default();
     log::info!("settings: {loaded:?}");
+    let ui_prefs = loaded.ui_prefs();
     let settings = SharedSettings::new(loaded, config_dir);
 
     let notifier = Notifier::spawn(
@@ -153,6 +154,7 @@ fn main() -> ExitCode {
         // compositor matches the window, its icon and its notifications to it.
         app_id: notify::DESKTOP_ENTRY.into(),
         title: "zalor".into(),
+        prefs: ui_prefs,
     };
     let result = zalor_ui::launch(&options, &waker, model.clone(), Some(desktop));
 

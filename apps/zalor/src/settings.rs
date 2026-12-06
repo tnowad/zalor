@@ -25,6 +25,32 @@ pub struct Settings {
     pub notifications: bool,
     /// Put the message text in notifications. Off shows only who wrote.
     pub show_preview: bool,
+    /// UI zoom in percent (Ctrl +/-/0 and Settings → General).
+    pub ui_zoom_percent: u16,
+    /// The chat list's width in points.
+    pub chat_list_width: u16,
+}
+
+impl Settings {
+    /// The window's layout preferences.
+    pub fn ui_prefs(&self) -> zalor_ui::UiPrefs {
+        zalor_ui::UiPrefs {
+            zoom: f32::from(self.ui_zoom_percent) / 100.0,
+            chat_list_width: f32::from(self.chat_list_width),
+        }
+        .sanitized()
+    }
+
+    /// Takes the window's layout preferences.
+    pub fn set_ui_prefs(&mut self, prefs: zalor_ui::UiPrefs) {
+        let prefs = prefs.sanitized();
+        // Sanitized values are small and positive.
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        {
+            self.ui_zoom_percent = (prefs.zoom * 100.0).round() as u16;
+            self.chat_list_width = prefs.chat_list_width.round() as u16;
+        }
+    }
 }
 
 impl Default for Settings {
@@ -33,6 +59,8 @@ impl Default for Settings {
             close_to_tray: true,
             notifications: true,
             show_preview: true,
+            ui_zoom_percent: 100,
+            chat_list_width: 320,
         }
     }
 }
@@ -171,6 +199,8 @@ mod tests {
             close_to_tray: false,
             notifications: true,
             show_preview: false,
+            ui_zoom_percent: 120,
+            chat_list_width: 360,
         };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);
@@ -195,6 +225,28 @@ mod tests {
             }
         );
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn ui_prefs_round_trip_and_are_sanitized() {
+        let mut settings = Settings::default();
+        assert_eq!(settings.ui_prefs(), zalor_ui::UiPrefs::default());
+        settings.set_ui_prefs(zalor_ui::UiPrefs {
+            zoom: 1.25,
+            chat_list_width: 401.4,
+        });
+        assert_eq!(
+            (settings.ui_zoom_percent, settings.chat_list_width),
+            (125, 401)
+        );
+        let prefs = settings.ui_prefs();
+        assert!((prefs.zoom - 1.25).abs() < 1e-6);
+        assert!((prefs.chat_list_width - 401.0).abs() < 1e-6);
+        // A hand-edited file with silly values still gives a usable window.
+        settings.ui_zoom_percent = 9000;
+        settings.chat_list_width = 0;
+        let prefs = settings.ui_prefs();
+        assert!(prefs.zoom <= 3.0 && prefs.chat_list_width >= 260.0);
     }
 
     #[test]

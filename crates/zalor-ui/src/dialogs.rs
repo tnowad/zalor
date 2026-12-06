@@ -154,12 +154,28 @@ fn field(ui: &mut Ui, label: &str, value: &str) {
     });
 }
 
+/// Below this modal width the settings nav is a row of tabs above the page instead of a column
+/// beside it.
+const STACKED_SETTINGS: f32 = 520.0;
+
 fn settings(ui: &mut Ui, state: &State, page: &mut Page, actions: &mut Vec<DialogAction>) {
     let p = theme::palette(ui);
     let height = 480.0;
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
-    let side = Rect::from_min_size(rect.min, vec2(200.0, height));
-    let content = Rect::from_min_max(Pos2::new(side.max.x, rect.min.y), rect.max);
+    let stacked = rect.width() < STACKED_SETTINGS;
+    let (side, content) = if stacked {
+        let side = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0));
+        (
+            side,
+            Rect::from_min_max(Pos2::new(rect.min.x, side.max.y), rect.max),
+        )
+    } else {
+        let side = Rect::from_min_size(rect.min, vec2(200.0, height));
+        (
+            side,
+            Rect::from_min_max(Pos2::new(side.max.x, rect.min.y), rect.max),
+        )
+    };
     ui.painter().rect_filled(
         content,
         CornerRadius {
@@ -169,14 +185,29 @@ fn settings(ui: &mut Ui, state: &State, page: &mut Page, actions: &mut Vec<Dialo
         p.page_bg,
     );
 
-    let mut nav = ui.new_child(egui::UiBuilder::new().max_rect(side.shrink(8.0)));
-    for (icon, label, target) in [
+    let layout = if stacked {
+        egui::Layout::left_to_right(egui::Align::Center)
+    } else {
+        egui::Layout::top_down(egui::Align::Min)
+    };
+    let mut nav = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(side.shrink(8.0))
+            .layout(layout),
+    );
+    let pages = [
         (icons::GEAR_SIX, "General", Page::General),
         (icons::ARROW_CLOCKWISE, "Sync", Page::Sync),
         (icons::INFO, "About", Page::About),
-    ] {
-        let (row, response) =
-            nav.allocate_exact_size(vec2(nav.available_width(), 36.0), Sense::click());
+    ];
+    #[expect(clippy::cast_precision_loss, reason = "three pages")]
+    let tab_width = if stacked {
+        (nav.available_width() - 12.0 * (pages.len() - 1) as f32) / pages.len() as f32
+    } else {
+        nav.available_width()
+    };
+    for (icon, label, target) in pages {
+        let (row, response) = nav.allocate_exact_size(vec2(tab_width, 36.0), Sense::click());
         if *page == target {
             nav.painter()
                 .rect_filled(row, CornerRadius::same(6), p.row_selected);
@@ -241,6 +272,7 @@ fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
 
 fn general(ui: &mut Ui) {
     card(ui, "Appearance", |ui| {
+        zoom_row(ui);
         ui.horizontal(|ui| {
             ui.label("Theme");
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -261,12 +293,41 @@ fn general(ui: &mut Ui) {
     });
     ui.label(
         RichText::new(
-            "Notification and tray preferences are in the tray icon's menu. Choices here last \
-             until zalor quits.",
+            "Notification and tray preferences are in the tray icon's menu. The theme lasts until \
+             zalor quits; the zoom is remembered.",
         )
         .size(12.0)
         .color(theme::palette(ui).text_secondary),
     );
+}
+
+/// The UI zoom: smaller, the percentage (click resets), larger. Ctrl +, Ctrl - and Ctrl 0 do
+/// the same anywhere.
+fn zoom_row(ui: &mut Ui) {
+    ui.horizontal(|ui| {
+        ui.label("Zoom")
+            .on_hover_text("Ctrl + and Ctrl − zoom, Ctrl 0 resets");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            let zoom = ui.ctx().zoom_factor();
+            let mut next = zoom;
+            if ui.button("+").on_hover_text("Zoom in (Ctrl +)").clicked() {
+                next = crate::layout::zoom_step(zoom, 1);
+            }
+            if ui
+                .add(egui::Button::new(format!("{:.0} %", zoom * 100.0)).min_size(vec2(56.0, 0.0)))
+                .on_hover_text("Reset (Ctrl 0)")
+                .clicked()
+            {
+                next = 1.0;
+            }
+            if ui.button("−").on_hover_text("Zoom out (Ctrl −)").clicked() {
+                next = crate::layout::zoom_step(zoom, -1);
+            }
+            if (next - zoom).abs() > f32::EPSILON {
+                ui.ctx().set_zoom_factor(next);
+            }
+        });
+    });
 }
 
 fn sync(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {

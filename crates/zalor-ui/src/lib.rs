@@ -21,8 +21,10 @@ mod conversation;
 mod dialogs;
 mod emoji_picker;
 pub mod fonts;
+mod frame_stats;
 pub mod icons;
 mod info_panel;
+mod layout;
 mod lifecycle;
 mod log_geometry;
 mod login;
@@ -30,8 +32,12 @@ mod media;
 mod message_log;
 mod modal;
 mod model;
+#[cfg(test)]
+mod perf_tests;
 mod qr;
 mod rail;
+#[cfg(test)]
+mod responsive_tests;
 mod shell;
 pub mod theme;
 mod time_fmt;
@@ -39,6 +45,7 @@ mod widgets;
 mod wiring;
 
 pub use app::UiApp;
+pub use layout::UiPrefs;
 pub use lifecycle::Surface;
 pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use shell::{
@@ -58,6 +65,8 @@ pub struct LaunchOptions {
     /// Wayland app id / X11 WM class, matching the `.desktop` file.
     pub app_id: String,
     pub title: String,
+    /// Layout preferences saved by the app (see [`DesktopHooks::prefs_changed`]).
+    pub prefs: UiPrefs,
 }
 
 impl Default for LaunchOptions {
@@ -65,6 +74,7 @@ impl Default for LaunchOptions {
         Self {
             app_id: "zalor".to_owned(),
             title: "zalor".to_owned(),
+            prefs: UiPrefs::default(),
         }
     }
 }
@@ -122,9 +132,14 @@ pub fn launch(
                 created = true;
                 fonts::install(&cc.egui_ctx);
                 theme::apply(&cc.egui_ctx);
+                // The zoom keys are handled by the app (layout::zoom_keys), once per press. The
+                // zoom multiplies the display's own scale factor, which eframe applies.
+                cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+                let prefs = options.prefs.sanitized();
+                cc.egui_ctx.set_zoom_factor(prefs.zoom);
                 waker.attach(&cc.egui_ctx);
                 let (model, desktop) = parts.take().ok_or("the UI was already created")?;
-                let app = UiApp::with_surface(model, surface, window.clone());
+                let app = UiApp::with_surface(model, surface, window.clone()).with_prefs(prefs);
                 log::info!("window surface: {surface:?}");
                 Ok(Box::new(match desktop {
                     Some(desktop) => app.with_desktop(desktop),

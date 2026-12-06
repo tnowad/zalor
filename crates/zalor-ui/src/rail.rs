@@ -96,6 +96,65 @@ pub fn show(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> 
     action
 }
 
+/// The rail as a bottom bar for narrow windows (the whole bar panel): account, Messages,
+/// Contacts and Settings spread evenly.
+pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    let rect = ui.max_rect();
+    let cell = rect.width() / 4.0;
+    let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
+
+    if let Some(account) = state.account() {
+        let c = center(0.0);
+        let response = ui
+            .interact(
+                Rect::from_center_size(c, TILE),
+                ui.scope_id().with("bar-account"),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(format!("{} · account", account.display_name));
+        avatar::show(
+            ui,
+            state,
+            c,
+            32.0,
+            (&account.display_name, account.user_id.as_str()),
+            account.avatar_url.as_deref(),
+        );
+        ui.painter()
+            .circle_stroke(c, 16.5, (1.5, p.rail_icon.gamma_multiply(0.6)));
+        if response.clicked() {
+            action = Some(RailAction::Account);
+        }
+    }
+    let tiles = [
+        (
+            icons::CHAT_CIRCLE_DOTS,
+            "Messages",
+            Some(Section::Messages),
+            badge_label(state.total_unread()),
+        ),
+        (
+            icons::ADDRESS_BOOK,
+            "Contacts",
+            Some(Section::Contacts),
+            None,
+        ),
+        (icons::GEAR_SIX, "Settings", None, None),
+    ];
+    for (i, (icon, hint, target, badge)) in tiles.into_iter().enumerate() {
+        #[expect(clippy::cast_precision_loss, reason = "three tiles")]
+        let tile_rect = Rect::from_center_size(center(i as f32 + 1.0), TILE);
+        let selected = target == Some(section);
+        if tile(ui, tile_rect, icon, hint, selected, badge.as_deref()) {
+            action = Some(target.map_or(RailAction::Settings, RailAction::Section));
+        }
+    }
+    action
+}
+
 fn tile(ui: &Ui, rect: Rect, icon: &str, hint: &str, selected: bool, badge: Option<&str>) -> bool {
     let p = theme::palette(ui);
     let response = ui

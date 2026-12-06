@@ -24,6 +24,10 @@ pub fn show<T>(
         .shadow(style.visuals.window_shadow)
         .inner_margin(Margin::ZERO);
     let mut close_button = false;
+    // Small windows: the card shrinks to the window and its body scrolls.
+    let screen = ctx.content_rect();
+    let width = fit_width(width, screen.width());
+    let max_body = (screen.height() - 2.0 * MARGIN - HEADER).max(120.0);
     let response = egui::Modal::new(Id::unique(id))
         .backdrop_color(p.scrim)
         .frame(frame)
@@ -52,8 +56,35 @@ pub fn show<T>(
             ui.painter()
                 .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
             ui.spacing_mut().item_spacing.y = 6.0;
-            body(ui)
+            egui::ScrollArea::vertical()
+                .id_salt((id, "body"))
+                .max_height(max_body)
+                .auto_shrink([false, true])
+                .show(ui, body)
+                .inner
         });
     let closed = close_button || (closable && response.should_close());
     (response.inner, closed)
+}
+
+/// Space kept between a modal and the window's edges.
+const MARGIN: f32 = 12.0;
+const HEADER: f32 = 48.0;
+
+/// The width of a modal that wants `width` in a window `screen` wide.
+pub fn fit_width(width: f32, screen: f32) -> f32 {
+    width.min(screen - 2.0 * MARGIN).max(240.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    #[expect(clippy::float_cmp, reason = "exact constants and clamped values")]
+    fn modals_fit_small_windows() {
+        assert_eq!(fit_width(400.0, 1280.0), 400.0);
+        assert_eq!(fit_width(720.0, 480.0), 480.0 - 2.0 * MARGIN);
+        assert_eq!(fit_width(720.0, 100.0), 240.0);
+    }
 }
