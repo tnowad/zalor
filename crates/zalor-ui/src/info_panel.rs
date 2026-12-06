@@ -36,13 +36,22 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
     for m in messages.rev() {
         match &m.body {
             MessageBody::Attachment(a) => match a.kind {
-                AttachmentKind::Image { .. } => {
-                    shared.media.push((&a.name, a.url.as_deref(), false));
+                AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } => {
+                    shared.media.push((&a.name, a.preview_url(), false));
                 }
-                AttachmentKind::Video => shared.media.push((&a.name, a.url.as_deref(), true)),
-                AttachmentKind::File => shared.files.push((&a.name, a.size)),
+                AttachmentKind::Video { .. } => {
+                    shared.media.push((&a.name, a.preview_url(), true));
+                }
+                AttachmentKind::File | AttachmentKind::Voice => {
+                    shared.files.push((&a.name, a.size));
+                }
             },
-            MessageBody::Text(text) => {
+            MessageBody::Link(l) => {
+                if !shared.links.contains(&l.url) {
+                    shared.links.push(l.url.clone());
+                }
+            }
+            MessageBody::Text(text) | MessageBody::Rich(zalor_model::RichText { text, .. }) => {
                 for range in find_links(text) {
                     let url = link_url(&text[range]);
                     if !shared.links.contains(&url) {
@@ -50,7 +59,7 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
                     }
                 }
             }
-            MessageBody::Sticker(_) | MessageBody::Call(_) => {}
+            _ => {}
         }
     }
     shared
@@ -375,6 +384,7 @@ mod tests {
                 name: name.into(),
                 size: 2048,
                 url: Some(format!("https://cdn.test/{name}")),
+                ..Attachment::default()
             })
         };
         let messages = [
@@ -390,7 +400,16 @@ mod tests {
             ),
             message(2, MessageBody::Text("https://x.test and www.y.test".into())),
             message(3, attachment(AttachmentKind::File, "b.pdf")),
-            message(4, attachment(AttachmentKind::Video, "c.mp4")),
+            message(
+                4,
+                attachment(
+                    AttachmentKind::Video {
+                        width: 0,
+                        height: 0,
+                    },
+                    "c.mp4",
+                ),
+            ),
             message(5, MessageBody::Text("again https://x.test".into())),
         ];
         let shared = collect(messages.iter());

@@ -8,11 +8,14 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use zalo_client::api::{GroupMsg, MeResp, Profile as ApiProfile, from_value_lenient};
 use zalo_client::compose::{ChatRow, is_self};
+use zalo_client::content::{self, Content, SpanStyle};
 use zalo_client::login::qr::QrCode;
 use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
 use zalor_model::{
-    Account, ConvId, Conversation, ConversationKind, IncomingMessage, LocalId, MessageBody, MsgId,
-    Preview, Profile, QrImage, Timestamp, UserId,
+    Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ContactCard, ConvId,
+    Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location, MessageBody,
+    MsgId, Poll, Preview, Profile, QrImage, Quote, RichText, Sticker, TextSpan, TextStyle,
+    Timestamp, UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -85,8 +88,134 @@ pub fn incoming(m: &GroupMsg, self_uid: &str) -> IncomingMessage {
             .ts_ms()
             .and_then(|t| i64::try_from(t).ok())
             .map_or_else(now, Timestamp),
-        body: MessageBody::Text(m.preview()),
+        body: body(m, mine),
         reactions: Vec::new(),
+    }
+}
+
+fn opt(s: String) -> Option<String> {
+    (!s.is_empty()).then_some(s)
+}
+
+fn span(s: content::Span) -> TextSpan {
+    TextSpan {
+        start: s.start,
+        len: s.len,
+        style: match s.style {
+            SpanStyle::Bold => TextStyle::Bold,
+            SpanStyle::Italic => TextStyle::Italic,
+            SpanStyle::Underline => TextStyle::Underline,
+            SpanStyle::Strike => TextStyle::Strike,
+            SpanStyle::Color(c) => TextStyle::Color(c),
+            SpanStyle::Size(s) => TextStyle::Size(s),
+            SpanStyle::Mention(uid) => TextStyle::Mention(uid.map(UserId::new)),
+        },
+    }
+}
+
+fn media(kind: AttachmentKind, m: content::Media) -> Attachment {
+    Attachment {
+        kind,
+        name: m.caption,
+        size: m.size,
+        url: opt(m.url),
+        thumb_url: opt(m.thumb),
+        full_url: opt(m.hd),
+        duration_ms: m.duration_ms,
+        album: m.album.map(|a| Album {
+            id: a.id,
+            index: a.index,
+            total: a.total,
+        }),
+    }
+}
+
+/// The model body of a message: its typed content ([`content::parse`]), with the quote of a
+/// reply. A call log's direction comes from who sent it (`mine`).
+pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
+    let parsed = content::parse(m);
+    let quote = parsed.quote.map(|q| Quote {
+        sender: opt(q.owner).map(UserId::new),
+        msg: opt(q.msg_id).map(MsgId::new),
+        text: q.text,
+        thumb_url: opt(q.thumb),
+    });
+    match parsed.content {
+        Content::Text { text, spans } if spans.is_empty() && quote.is_none() => {
+            MessageBody::Text(text)
+        }
+        Content::Text { text, spans } => MessageBody::Rich(RichText {
+            text,
+            spans: spans.into_iter().map(span).collect(),
+            quote,
+        }),
+        Content::Photo(p) => {
+            let (width, height) = (p.width, p.height);
+            MessageBody::Attachment(media(AttachmentKind::Image { width, height }, p))
+        }
+        Content::Video(v) => {
+            let (width, height) = (v.width, v.height);
+            let mut a = media(AttachmentKind::Video { width, height }, v);
+            if a.name.is_empty() {
+                "video.mp4".clone_into(&mut a.name);
+            }
+            MessageBody::Attachment(a)
+        }
+        Content::Gif(g) => {
+            let (width, height) = (g.width, g.height);
+            MessageBody::Attachment(media(AttachmentKind::Gif { width, height }, g))
+        }
+        Content::Voice(v) => {
+            let mut a = media(AttachmentKind::Voice, v);
+            "voice.m4a".clone_into(&mut a.name);
+            MessageBody::Attachment(a)
+        }
+        Content::File(f) => MessageBody::Attachment(Attachment {
+            kind: AttachmentKind::File,
+            name: f.name,
+            size: f.size,
+            url: opt(f.url),
+            thumb_url: opt(f.thumb),
+            ..Attachment::default()
+        }),
+        Content::Sticker(s) => MessageBody::Sticker(Sticker {
+            id: s.id,
+            category: s.cat_id,
+            url: opt(s.url),
+        }),
+        Content::Link(l) => MessageBody::Link(LinkPreview {
+            url: l.url,
+            title: l.title,
+            description: l.description,
+            thumb_url: opt(l.thumb),
+            site: l.site,
+        }),
+        Content::Contact(c) => MessageBody::Contact(ContactCard {
+            user_id: opt(c.uid).map(UserId::new),
+            name: c.name,
+            avatar_url: opt(c.avatar),
+            detail: c.detail,
+        }),
+        Content::Location(l) => MessageBody::Location(Location {
+            lat: l.lat,
+            lng: l.lng,
+            label: l.label,
+        }),
+        Content::Call(c) => MessageBody::Call(CallRecord {
+            outgoing: mine,
+            video: c.video,
+            outcome: match (c.missed, mine) {
+                (false, _) => CallOutcome::Completed,
+                (true, false) => CallOutcome::Missed,
+                (true, true) => CallOutcome::NoAnswer,
+            },
+            duration_s: c.duration_s,
+        }),
+        Content::Poll { question, event } => MessageBody::Poll(Poll { question, event }),
+        Content::Todo(t) => MessageBody::Todo(t),
+        Content::Notice(t) => MessageBody::Notice(t),
+        Content::Recalled => MessageBody::Recalled,
+        Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
     }
 }
 
@@ -266,11 +395,128 @@ mod tests {
         other.uid_from = "42".into();
         assert_eq!(incoming(&other, "me").local_id, None);
         let mut photo = m;
-        photo.content = json!({"title": "ảnh"});
+        photo.content = json!({"title": "ảnh", "href": "https://p.test/jxl/a.jxl",
+            "params": "{\"width\":4,\"height\":3,\"group_layout_id\":9,\"is_group_layout\":1,\
+                       \"id_in_group\":1,\"total_item_in_group\":2}"});
         photo.msg_type = "chat.photo".into();
         assert_eq!(
             incoming(&photo, "me").body,
-            MessageBody::Text("[chat.photo] ảnh".into())
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Image {
+                    width: 4,
+                    height: 3
+                },
+                name: "ảnh".into(),
+                url: Some("https://p.test/jpg/a.jpg".into()),
+                album: Some(Album {
+                    id: "9".into(),
+                    index: 1,
+                    total: 2
+                }),
+                ..Attachment::default()
+            })
+        );
+    }
+
+    /// Every content type maps to its model body; quotes and spans make rich text, and a call
+    /// log's direction follows the sender.
+    #[test]
+    fn content_types_map_to_bodies() {
+        let msg = |msg_type: &str, content: serde_json::Value, extra: serde_json::Value| {
+            let mut v = json!({"msgId": "1", "uidFrom": "42", "msgType": msg_type,
+                "content": content, "ts": "1"});
+            if let (serde_json::Value::Object(o), serde_json::Value::Object(e)) = (&mut v, extra) {
+                o.extend(e);
+            }
+            from_value_lenient::<GroupMsg>(v).unwrap()
+        };
+        let none = json!({});
+        assert_eq!(
+            body(&msg("webchat", json!("hi"), none.clone()), false),
+            MessageBody::Text("hi".into())
+        );
+        let reply = msg(
+            "webchat",
+            json!("ok"),
+            json!({"quote": {"ownerId": "7", "globalMsgId": "5", "msg": "trước"}}),
+        );
+        let MessageBody::Rich(r) = body(&reply, false) else {
+            panic!("a reply is rich text")
+        };
+        assert_eq!(
+            r.quote.map(|q| (q.sender, q.msg, q.text)),
+            Some((
+                Some(UserId::new("7")),
+                Some(MsgId::new("5")),
+                "trước".to_owned()
+            ))
+        );
+        let video = msg(
+            "chat.video.msg",
+            json!({"href": "https://v.test/a", "thumb": "https://v.test/a.jpg",
+                   "params": "{\"duration\":3000,\"video_width\":640,\"video_height\":360}"}),
+            none.clone(),
+        );
+        let MessageBody::Attachment(a) = body(&video, false) else {
+            panic!("a video is an attachment")
+        };
+        assert_eq!(
+            a.kind,
+            AttachmentKind::Video {
+                width: 640,
+                height: 360
+            }
+        );
+        assert_eq!(
+            (a.duration_ms, a.preview_url()),
+            (3000, Some("https://v.test/a.jpg"))
+        );
+        let voice = msg(
+            "chat.voice",
+            json!({"href": "https://v.test/b"}),
+            none.clone(),
+        );
+        assert!(matches!(
+            body(&voice, false),
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Voice,
+                ..
+            })
+        ));
+        let missed = msg(
+            "chat.recommended",
+            json!({"action": "recommened.misscall", "params": "{\"calltype\":1}"}),
+            none.clone(),
+        );
+        assert!(matches!(
+            body(&missed, false),
+            MessageBody::Call(CallRecord {
+                outcome: CallOutcome::Missed,
+                video: true,
+                outgoing: false,
+                ..
+            })
+        ));
+        assert!(matches!(
+            body(&missed, true),
+            MessageBody::Call(CallRecord {
+                outcome: CallOutcome::NoAnswer,
+                outgoing: true,
+                ..
+            })
+        ));
+        assert_eq!(
+            body(
+                &msg("chat.undo", json!({"globalMsgId": 1}), none.clone()),
+                false
+            ),
+            MessageBody::Recalled
+        );
+        assert_eq!(
+            body(&msg("chat.mystery", json!({"x": 1}), none), false),
+            MessageBody::Unsupported {
+                msg_type: "chat.mystery".into()
+            }
         );
     }
 

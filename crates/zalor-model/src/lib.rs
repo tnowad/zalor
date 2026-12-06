@@ -9,6 +9,7 @@
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
 //! (`apps/zalor/src/real`).
 
+mod content;
 mod domain;
 mod event;
 mod ids;
@@ -16,12 +17,15 @@ mod state;
 pub mod text;
 mod window;
 
-pub use domain::format_duration;
+pub use content::{
+    Album, ContactCard, LinkPreview, Location, Poll, Quote, RichText, TextSpan, TextStyle,
+};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ConnectionState,
     Conversation, ConversationKind, DeliveryStatus, IncomingMessage, Message, MessageBody, Preview,
     Profile, QrImage, Reaction, Sticker, SyncPhase, SyncStatus,
 };
+pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
 pub use event::{ClientEvent, Command};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use state::{HISTORY_PAGE, Media, QrLogin, QrPhase, Session, State};

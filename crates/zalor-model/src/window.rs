@@ -72,14 +72,15 @@ impl MessageWindow {
         self.by_local.get(&id).and_then(|uid| self.by_uid(*uid))
     }
 
-    /// The oldest message the server knows, used as the cursor for older pages.
+    /// The oldest message the server knows, used as the cursor for older pages. System notices
+    /// are skipped: those made from group events carry a local id the server does not know.
     pub fn oldest_server_id(&self) -> Option<&MsgId> {
-        self.items.values().find_map(|m| m.server_id.as_ref())
+        self.items.values().find_map(cursor_id)
     }
 
-    /// The newest message the server knows, used for read receipts.
+    /// The newest message the server knows, used for read receipts (notices skipped).
     pub fn newest_server_id(&self) -> Option<&MsgId> {
-        self.items.values().rev().find_map(|m| m.server_id.as_ref())
+        self.items.values().rev().find_map(cursor_id)
     }
 
     pub(crate) fn uid_for_server(&self, id: &MsgId) -> Option<u64> {
@@ -124,5 +125,14 @@ impl MessageWindow {
         message.rev += 1;
         self.insert(message);
         self.by_uid(uid)
+    }
+}
+
+/// The server id of `m` as a paging or read cursor; `None` for system notices.
+fn cursor_id(m: &Message) -> Option<&MsgId> {
+    if matches!(m.body, crate::domain::MessageBody::Notice(_)) {
+        None
+    } else {
+        m.server_id.as_ref()
     }
 }

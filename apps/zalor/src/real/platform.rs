@@ -1,7 +1,7 @@
 //! What [`super::RealBackend`] needs from the outside world, behind one trait so tests can run it
 //! without a network, a keyring or the user's data directory.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use zalo_client::imei::DeviceId;
@@ -54,6 +54,46 @@ pub trait Platform: Send + Sync + 'static {
 
     /// A last change to the realtime config before connecting (tests shorten timers).
     fn tune_realtime(&self, _config: &mut RealtimeConfig) {}
+
+    /// Where "Save to Downloads" puts files: the user's downloads folder, else the home folder.
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        let dirs = directories::UserDirs::new()?;
+        Some(
+            dirs.download_dir()
+                .map_or_else(|| dirs.home_dir().to_path_buf(), Path::to_path_buf),
+        )
+    }
+
+    /// Where files opened with the system's app are downloaded first.
+    fn open_dir(&self) -> PathBuf {
+        std::env::temp_dir().join("zalor")
+    }
+
+    /// Opens `path` with the system's default app (a video in the video player, ...).
+    fn open_path(&self, path: &Path) -> Result<(), String> {
+        open_with_system(path)
+    }
+}
+
+/// Hands `path` to the desktop's opener (`xdg-open`, `open`, `start`) without waiting for it.
+pub fn open_with_system(path: &Path) -> Result<(), String> {
+    let mut command = if cfg!(target_os = "windows") {
+        let mut c = std::process::Command::new("cmd");
+        c.args(["/C", "start", ""]);
+        c
+    } else if cfg!(target_os = "macos") {
+        std::process::Command::new("open")
+    } else {
+        std::process::Command::new("xdg-open")
+    };
+    command
+        .arg(path)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map(drop)
+        .map_err(|e| format!("cannot open the file: {e}"))
 }
 
 /// The real thing: the default session store (keyring when available), the device file, reqwest

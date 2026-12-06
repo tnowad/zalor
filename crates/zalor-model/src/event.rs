@@ -133,6 +133,23 @@ pub enum ClientEvent {
         url: String,
         reason: String,
     },
+    /// The sender recalled `msg`: its content is replaced by the recall notice.
+    MessageRecalled {
+        conv: ConvId,
+        msg: MsgId,
+    },
+    /// A file asked for with [`Command::OpenFile`] or [`Command::SaveFile`] is on disk at
+    /// `path` (and was handed to the system's default app when `opened`).
+    FileDownloaded {
+        url: String,
+        path: String,
+        opened: bool,
+    },
+    /// [`Command::OpenFile`] or [`Command::SaveFile`] failed.
+    FileFailed {
+        url: String,
+        reason: String,
+    },
     /// The call is over. Adds a call line to `conv`. `call_id` is `None` when the call never
     /// started (for example [`Command::StartCall`] was refused).
     CallEnded {
@@ -199,6 +216,18 @@ pub enum Command {
     /// [`ClientEvent::MediaLoaded`] or [`ClientEvent::MediaFailed`].
     FetchMedia {
         url: String,
+    },
+    /// Download `url` (a video, voice message or file) to a temporary file and open it with the
+    /// system's default app. Answered with [`ClientEvent::FileDownloaded`] or
+    /// [`ClientEvent::FileFailed`].
+    OpenFile {
+        url: String,
+        name: String,
+    },
+    /// Download `url` into the user's downloads folder as `name` (made unique).
+    SaveFile {
+        url: String,
+        name: String,
     },
     /// The app is closing.
     Shutdown,

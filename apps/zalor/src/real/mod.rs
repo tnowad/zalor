@@ -29,6 +29,7 @@
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
 mod call;
+mod files;
 mod map;
 mod platform;
 #[cfg(test)]
@@ -226,6 +227,45 @@ impl<T: Transport + 'static> Live<T> {
         if !new.is_empty() {
             self.emit(ClientEvent::ProfilesLoaded(new));
         }
+    }
+
+    /// A group control event (member joined, group renamed, ...) as a system line in the
+    /// group's log. Its id is local (`ev:...`); the model never sends it to the server.
+    fn group_event(&self, c: &zalo_realtime::ControlEvent) {
+        let Some(group) = zalo_client::content::group_event_group(&c.data) else {
+            return;
+        };
+        let text = {
+            let names = self.names();
+            zalo_client::content::group_event_text(&c.act, &c.data, |uid| {
+                if uid == self.uid {
+                    Some("You".to_owned())
+                } else {
+                    names.user(uid).map(str::to_owned)
+                }
+            })
+        };
+        let Some(text) = text else {
+            log::debug!("group event {} not shown", c.act);
+            return;
+        };
+        let ts = c.ts.map_or_else(map::now, Timestamp);
+        let id = c
+            .action_id
+            .clone()
+            .unwrap_or_else(|| format!("{}-{}", ts.millis(), c.act));
+        let sender = zalo_client::content::group_event_actor(&c.data);
+        self.emit(ClientEvent::MessageReceived {
+            conv: map::conv_id(ThreadKind::Group, &group),
+            message: zalor_model::IncomingMessage {
+                server_id: MsgId::new(format!("ev:{id}")),
+                local_id: None,
+                sender: UserId::new(if sender.is_empty() { &group } else { &sender }),
+                ts,
+                body: zalor_model::MessageBody::Notice(text),
+                reactions: Vec::new(),
+            },
+        });
     }
 
     /// A realtime message: model event, sender name, delivery receipt.
@@ -1225,6 +1265,8 @@ impl<P: Platform> Runner<P> {
                     reason: "not signed in".into(),
                 }),
             },
+            Command::OpenFile { url, name } => self.download(live, url, name, true),
+            Command::SaveFile { url, name } => self.download(live, url, name, false),
             Command::React { .. } => self.emit(ClientEvent::Error {
                 message: "Reactions are not supported yet.".into(),
             }),
@@ -1240,6 +1282,31 @@ impl<P: Platform> Runner<P> {
             | Command::HangUpCall
             | Command::SetCallMuted { .. }) => self.call_command(c),
             Command::Shutdown => {}
+        }
+    }
+
+    /// [`Command::OpenFile`] (`open`) and [`Command::SaveFile`].
+    fn download(
+        &self,
+        live: Option<Arc<Live<P::Transport>>>,
+        url: String,
+        name: String,
+        open: bool,
+    ) {
+        match live {
+            Some(live) => {
+                tokio::spawn(files::download(
+                    live,
+                    self.platform.clone(),
+                    url,
+                    name,
+                    open,
+                ));
+            }
+            None => self.emit(ClientEvent::FileFailed {
+                url,
+                reason: "not signed in".into(),
+            }),
         }
     }
 
@@ -1384,12 +1451,16 @@ impl<P: Platform> Runner<P> {
                     });
                 }
             }
-            RealtimeEvent::Undo(u) => {
-                log::info!(
-                    "a message was recalled in {}; recalls are not shown yet",
-                    u.thread_id
-                );
-            }
+            RealtimeEvent::Undo(u) => match &u.target_msg_id {
+                Some(target) if !target.is_empty() && target != "0" => {
+                    self.emit(ClientEvent::MessageRecalled {
+                        conv: map::conv_id(u.thread, &u.thread_id),
+                        msg: MsgId::new(target),
+                    });
+                }
+                _ => log::debug!("a recall without a target message id"),
+            },
+            RealtimeEvent::Control(c) if c.act_type == "group" => live.group_event(&c),
             RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {
                 let c = *c;
                 if !self.call_input(call::CallInput::Control {

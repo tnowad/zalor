@@ -1,5 +1,6 @@
 //! Domain types: accounts, profiles, conversations and messages.
 
+use crate::content::{Album, ContactCard, LinkPreview, Location, Poll, RichText};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 
 /// The signed-in account.
@@ -71,19 +72,72 @@ impl Conversation {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum AttachmentKind {
-    Image { width: u32, height: u32 },
-    Video,
+    /// A photo (or a doodle). `0` sides when unknown.
+    Image {
+        width: u32,
+        height: u32,
+    },
+    Video {
+        width: u32,
+        height: u32,
+    },
+    /// An animated GIF, shown as its first frame.
+    Gif {
+        width: u32,
+        height: u32,
+    },
+    /// A voice message.
+    Voice,
+    #[default]
     File,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+impl AttachmentKind {
+    /// The picture's size, for kinds shown as a picture.
+    pub fn picture_size(self) -> Option<(u32, u32)> {
+        match self {
+            Self::Image { width, height }
+            | Self::Video { width, height }
+            | Self::Gif { width, height } => Some((width, height)),
+            Self::Voice | Self::File => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Attachment {
     pub kind: AttachmentKind,
+    /// File name, or the caption of a photo.
     pub name: String,
+    /// Bytes; 0 when unknown.
     pub size: u64,
+    /// The content: the picture as shown inline, or the video, voice or file to download.
     pub url: Option<String>,
+    /// A smaller picture for the bubble (a video's poster, a photo's thumbnail).
+    pub thumb_url: Option<String>,
+    /// The full-size picture for the viewer, when it differs from `url`.
+    pub full_url: Option<String>,
+    /// Videos and voice messages; 0 when unknown.
+    pub duration_ms: u32,
+    /// Set for a photo sent as part of an album.
+    pub album: Option<Album>,
+}
+
+impl Attachment {
+    /// The picture to show in the bubble: the thumbnail, else the content of a picture kind.
+    pub fn preview_url(&self) -> Option<&str> {
+        self.thumb_url.as_deref().or(match self.kind {
+            AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } => self.url.as_deref(),
+            _ => None,
+        })
+    }
+
+    /// The picture for the full-size viewer.
+    pub fn viewer_url(&self) -> Option<&str> {
+        self.full_url.as_deref().or(self.url.as_deref())
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -96,25 +150,89 @@ pub struct Sticker {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessageBody {
     Text(String),
+    /// Text with styles, mentions or a quoted reply.
+    Rich(RichText),
     Attachment(Attachment),
     Sticker(Sticker),
     /// A call line ("Outgoing call · 1:05"), added when a call ends.
     Call(CallRecord),
+    Link(LinkPreview),
+    Contact(ContactCard),
+    Location(Location),
+    Poll(Poll),
+    /// A to-do assigned in the chat.
+    Todo(String),
+    /// A system line (member joined, group renamed, ...), drawn centred without a bubble.
+    Notice(String),
+    /// The sender recalled the message.
+    Recalled,
+    /// A message type zalor does not show; `msg_type` is Zalo's name for it.
+    Unsupported {
+        msg_type: String,
+    },
+}
+
+/// The text shown for a recalled message.
+pub const RECALLED_TEXT: &str = "Message recalled";
+
+/// "Unsupported message (type X)".
+pub fn unsupported_text(msg_type: &str) -> String {
+    format!("Unsupported message (type {msg_type})")
 }
 
 impl MessageBody {
     /// One-line text for the chat list and notifications.
     pub fn preview_text(&self) -> String {
+        let first = |t: &str| t.lines().next().unwrap_or_default().to_owned();
+        let tagged = |tag: &str, detail: &str| {
+            let detail = first(detail);
+            if detail.is_empty() {
+                format!("[{tag}]")
+            } else {
+                format!("[{tag}] {detail}")
+            }
+        };
         match self {
-            Self::Text(text) => text.lines().next().unwrap_or_default().to_owned(),
+            Self::Text(text) => first(text),
+            Self::Rich(r) => first(&r.text),
             Self::Attachment(a) => match a.kind {
                 AttachmentKind::Image { .. } => "[Image]".to_owned(),
-                AttachmentKind::Video => "[Video]".to_owned(),
+                AttachmentKind::Video { .. } => "[Video]".to_owned(),
+                AttachmentKind::Gif { .. } => "[GIF]".to_owned(),
+                AttachmentKind::Voice => "[Voice]".to_owned(),
                 AttachmentKind::File => format!("[File] {}", a.name),
             },
             Self::Sticker(_) => "[Sticker]".to_owned(),
             Self::Call(c) => c.describe(),
+            Self::Link(l) => tagged("Link", if l.title.is_empty() { &l.url } else { &l.title }),
+            Self::Contact(c) => tagged("Contact", &c.name),
+            Self::Location(l) => tagged("Location", &l.label),
+            Self::Poll(p) => match &p.event {
+                Some(e) => first(e),
+                None => tagged("Poll", &p.question),
+            },
+            Self::Todo(t) => tagged("To-do", t),
+            Self::Notice(t) => first(t),
+            Self::Recalled => RECALLED_TEXT.to_owned(),
+            Self::Unsupported { msg_type } => unsupported_text(msg_type),
         }
+    }
+
+    /// The text of a text message (plain or rich), for copying.
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(t) | Self::Todo(t) => Some(t),
+            Self::Rich(r) => Some(&r.text),
+            _ => None,
+        }
+    }
+
+    /// Centred system lines drawn without a bubble: notices, and poll votes and changes.
+    pub fn is_notice(&self) -> bool {
+        matches!(
+            self,
+            Self::Notice(_) | Self::Poll(Poll { event: Some(_), .. })
+        )
     }
 }
 

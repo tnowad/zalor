@@ -164,13 +164,33 @@ pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
         (Some(icons::VIDEO), "Video".to_owned())
     } else if text == "[Sticker]" {
         (Some(icons::STICKER), "Sticker".to_owned())
+    } else if text == "[GIF]" {
+        (Some(icons::IMAGE), "GIF".to_owned())
+    } else if text == "[Voice]" {
+        (Some(icons::MICROPHONE), "Voice message".to_owned())
     } else if let Some(name) = text.strip_prefix("[File] ") {
         (Some(icons::FILE), name.to_owned())
+    } else if let Some(rest) = text.strip_prefix("[Link]") {
+        (Some(icons::LINK), rest.trim_start().to_owned())
+    } else if let Some(rest) = text.strip_prefix("[Location]") {
+        (Some(icons::MAP_PIN), or_label(rest, "Location"))
+    } else if let Some(rest) = text.strip_prefix("[Contact]") {
+        (Some(icons::USER), or_label(rest, "Contact"))
+    } else if let Some(rest) = text.strip_prefix("[Poll]") {
+        (Some(icons::CHART_BAR), or_label(rest, "Poll"))
+    } else if let Some(rest) = text.strip_prefix("[To-do]") {
+        (Some(icons::LIST_CHECKS), or_label(rest, "To-do"))
     } else if is_call_line(text) {
         (Some(icons::PHONE), text.to_owned())
     } else {
         (None, text.to_owned())
     }
+}
+
+/// The detail after a `[Tag]` marker, or `label` without one.
+fn or_label(rest: &str, label: &str) -> String {
+    let rest = rest.trim_start();
+    if rest.is_empty() { label } else { rest }.to_owned()
 }
 
 /// Whether `text` looks like `CallRecord::describe` output.

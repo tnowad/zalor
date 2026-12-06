@@ -56,6 +56,16 @@ pub const VIDEO: &str = "\u{E740}";
 pub const CIRCLE_NOTCH: &str = "\u{EB44}";
 pub const WIFI_SLASH: &str = "\u{E4F2}";
 pub const PENCIL_SIMPLE: &str = "\u{E3B4}";
+// Message content (docs/re/message-types.md).
+pub const MAP_PIN: &str = "\u{E316}";
+pub const CHART_BAR: &str = "\u{E150}";
+pub const LIST_CHECKS: &str = "\u{EADC}";
+pub const MAGNIFYING_GLASS_PLUS: &str = "\u{E310}";
+pub const MAGNIFYING_GLASS_MINUS: &str = "\u{E30E}";
+pub const ARROW_SQUARE_OUT: &str = "\u{E5DE}";
+pub const FLOPPY_DISK: &str = "\u{E248}";
+pub const WAVEFORM: &str = "\u{E802}";
+pub const ARROW_BEND_UP_LEFT: &str = "\u{E024}";
 
 /// Every icon above, for the coverage test.
 #[cfg(test)]
@@ -111,4 +121,13 @@ pub const ALL: &[(&str, &str)] = &[
     ("CIRCLE_NOTCH", CIRCLE_NOTCH),
     ("WIFI_SLASH", WIFI_SLASH),
     ("PENCIL_SIMPLE", PENCIL_SIMPLE),
+    ("MAP_PIN", MAP_PIN),
+    ("CHART_BAR", CHART_BAR),
+    ("LIST_CHECKS", LIST_CHECKS),
+    ("MAGNIFYING_GLASS_PLUS", MAGNIFYING_GLASS_PLUS),
+    ("MAGNIFYING_GLASS_MINUS", MAGNIFYING_GLASS_MINUS),
+    ("ARROW_SQUARE_OUT", ARROW_SQUARE_OUT),
+    ("FLOPPY_DISK", FLOPPY_DISK),
+    ("WAVEFORM", WAVEFORM),
+    ("ARROW_BEND_UP_LEFT", ARROW_BEND_UP_LEFT),
 ];
