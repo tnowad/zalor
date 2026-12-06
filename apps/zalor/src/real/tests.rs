@@ -2100,4 +2100,5 @@ fn presence_events_and_calls() {
     });
 }
 
+mod e2ee;
 mod group_create;

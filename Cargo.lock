@@ -7364,6 +7364,7 @@ dependencies = [
  "zalo-call",
  "zalo-call-media",
  "zalo-client",
+ "zalo-e2ee",
  "zalo-realtime",
  "zalo-sync",
  "zalor-model",
