@@ -2,7 +2,7 @@
 //! labels, and the controls of the account's other devices (`docs/re/chat-list-actions.md`).
 
 use zalo_client::api::chat_actions::{
-    AddUnreadMark, DeleteGroupConversation, DeleteUserConversation, GetLabels, RemoveUnreadMark,
+    AddUnreadMark, DeleteGroupConversation, DeleteUserConversation, RemoveUnreadMark,
     UpdateArchived, UpdateHidden, UpdateLabels, UpdatePinned,
 };
 use zalor_model::{ListCommand, ListEvent};
@@ -260,11 +260,7 @@ fn label_data(conversations: &Value) -> Value {
 #[test]
 fn labels_load_assign_and_save_the_whole_list() {
     let (mut h, _conn) = restored();
-    h.http.push_ok(
-        &url::<GetLabels>(),
-        200,
-        &encrypted(&label_data(&json!([]))),
-    );
+    h.set_labels(label_data(&json!([])));
     h.send(h.state.load_labels());
     h.run_until("the labels", |s, _| s.labels().len() == 1);
     assert_eq!(h.state.labels()[0].display_name(), "Công việc");
@@ -302,19 +298,12 @@ fn labels_load_assign_and_save_the_whole_list() {
 #[test]
 fn a_refused_label_save_rolls_back_and_reloads_the_server_list() {
     let (mut h, _conn) = restored();
-    h.http.push_ok(
-        &url::<GetLabels>(),
-        200,
-        &encrypted(&label_data(&json!([]))),
-    );
+    h.set_labels(label_data(&json!([])));
     h.send(h.state.load_labels());
     h.run_until("the labels", |s, _| s.labels().len() == 1);
     h.http.push_ok(&url::<UpdateLabels>(), 200, &api_error(112));
-    h.http.push_ok(
-        &url::<GetLabels>(),
-        200,
-        &encrypted(&label_data(&json!(["u3"]))),
-    );
+    // Another device changed them meanwhile: that is what the reload reads.
+    h.set_labels(label_data(&json!(["u3"])));
     let command = h.state.assign_label(&g1(), Some(1)).unwrap();
     h.send(command);
     // The reload brings what the other device did.
@@ -346,11 +335,7 @@ fn other_devices_pins_and_label_changes_arrive_as_controls() {
     });
     assert!(h.state.conversation(&g1()).unwrap().is_pinned());
 
-    h.http.push_ok(
-        &url::<GetLabels>(),
-        200,
-        &encrypted(&label_data(&json!(["gg1"]))),
-    );
+    h.set_labels(label_data(&json!(["gg1"])));
     control(&conn, "label_convers", "update", &json!({}));
     h.run_until("the labels", |s, _| s.label_of(&g1()).is_some());
 }

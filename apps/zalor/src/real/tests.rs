@@ -28,7 +28,8 @@ use zalo_realtime::testing::{FakeConnector, FakeServer, ServerConn, fake_connect
 use zalo_realtime::{MemoryQueueStore, QueueStore, RealtimeConfig, RetryPolicy};
 use zalor_model::{
     ChatTab, ClientEvent, Command, ConnectionState, ConvId, ConversationKind, DeliveryStatus,
-    ListEntry, MsgId, QrImage, Session as ModelSession, State, SyncPhase, Timestamp, UserId,
+    ListEntry, ListEvent, MsgId, QrImage, Session as ModelSession, State, SyncPhase, Timestamp,
+    UserId,
 };
 use zalor_ui::CommandSink as _;
 
@@ -220,6 +221,9 @@ struct Harness {
     dir: TempDir,
     /// What `board/pin/list` answers (`LoadPins` of a group); 1-1 boards answer empty.
     group_pins: Arc<Mutex<Value>>,
+    /// What `convlabel/get` answers: the server's labels. The chat list's load reads them in
+    /// the background, so they are served by URL, never from the ordered script.
+    labels: Arc<Mutex<Value>>,
 }
 
 impl Harness {
@@ -255,8 +259,24 @@ impl Harness {
             Ok(reply(encrypted(&json!({"data": [], "version": 0}))))
         });
         script(&http);
-        // The reads that follow the chat list (the server's mutes and nicknames) are answered
-        // by route, after the script's own, so they never take a reply the script queued.
+        // The reads that follow the chat list (labels, the server's mutes and nicknames) run in
+        // the background, at times a test does not control. They are answered by URL (routes
+        // are consulted before the ordered script), registered after the script's own routes
+        // so a test can still answer them its way, and never take a reply the script queued.
+        let labels = Arc::new(Mutex::new(
+            json!({"labelData": "[]", "version": 0, "lastUpdateTime": 0}),
+        ));
+        let served = labels.clone();
+        http.route(
+            &url::<zalo_client::api::chat_actions::GetLabels>(),
+            move |_| {
+                let data = served
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .clone();
+                Ok(reply(encrypted(&data)))
+            },
+        );
         http.route(&url::<zalo_client::api::GetMute>(), |_| {
             Ok(reply(encrypted(&json!({}))))
         });
@@ -295,11 +315,17 @@ impl Harness {
                 .unwrap(),
             dir,
             group_pins,
+            labels,
         }
     }
 
     fn send(&self, command: Command) {
         assert!(self.commands.send(command));
+    }
+
+    /// The labels the server holds from now on (`convlabel/get`).
+    fn set_labels(&self, data: Value) {
+        *self.labels.lock().unwrap_or_else(PoisonError::into_inner) = data;
     }
 
     /// Applies events (dispatching follow-ups, as the model thread does) until `done` holds.
@@ -431,6 +457,17 @@ fn restored() -> (Harness, ServerConn) {
     h.run_until("the chat list", |s, _| s.conversations().len() == 2);
     let conn = h.accept();
     h.run_until("online", |s, _| s.connection() == ConnectionState::Online);
+    // The background reads that follow the chat list are done before the test goes on, so
+    // none of their answers lands in the middle of what the test checks.
+    h.run_until("the background reads", |_, seen| {
+        let has = |f: fn(&ListEvent) -> bool| {
+            seen.iter()
+                .any(|e| matches!(e, ClientEvent::List(l) if f(l)))
+        };
+        has(|l| matches!(l, ListEvent::LabelsLoaded { .. }))
+            && has(|l| matches!(l, ListEvent::MutesLoaded(_)))
+            && has(|l| matches!(l, ListEvent::NicknamesLoaded(_)))
+    });
     (h, conn)
 }
 
