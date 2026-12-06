@@ -688,7 +688,16 @@ fn toolbar(
         {
             actions.push(ComposerAction::PickPhotos);
         }
-        if icon_button(ui, crate::icons::PAPERCLIP, B, t("composer.attach_file"), true, false).clicked() {
+        if icon_button(
+            ui,
+            crate::icons::PAPERCLIP,
+            B,
+            t("composer.attach_file"),
+            true,
+            false,
+        )
+        .clicked()
+        {
             actions.push(ComposerAction::AttachFile);
         }
         if icon_button(

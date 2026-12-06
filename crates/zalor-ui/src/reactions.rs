@@ -371,7 +371,7 @@ fn person_row(ui: &mut Ui, state: &State, row: &PersonRow) {
             .layout(Layout::left_to_right(Align::Center)),
     );
     let label = if state.account().is_some_and(|a| a.user_id == row.user) {
-        tf("react.you", &[("name", &name)])
+        tf("react.you", &[("name", name)])
     } else {
         name.to_owned()
     };

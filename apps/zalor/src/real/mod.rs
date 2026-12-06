@@ -54,6 +54,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
+use zalor_ui::i18n::t;
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
@@ -870,8 +871,8 @@ fn sync_status_for(event: &SyncEvent) -> (SyncPhase, String) {
         _ => SyncPhase::Running,
     };
     let text = match event {
-        SyncEvent::ApprovalNeeded => "Open Zalo on your phone and confirm the sync.".to_owned(),
-        SyncEvent::Requested { .. } => "Waiting for the phone… keep Zalo open on it.".to_owned(),
+        SyncEvent::ApprovalNeeded => t("sync.approve").to_owned(),
+        SyncEvent::Requested { .. } => t("sync.waiting").to_owned(),
         other => other.describe(),
     };
     (phase, text)
@@ -1420,7 +1421,7 @@ impl<P: Platform> Runner<P> {
             task.abort();
             self.emit(ClientEvent::SyncProgress(SyncStatus {
                 phase: SyncPhase::Failed,
-                text: "The sync stopped.".into(),
+                text: t("sync.stopped").into(),
             }));
         }
     }
@@ -1433,7 +1434,7 @@ impl<P: Platform> Runner<P> {
         let (Some(live), Some(realtime)) = (self.live.clone(), self.realtime.clone()) else {
             self.emit(ClientEvent::SyncProgress(SyncStatus {
                 phase: SyncPhase::Failed,
-                text: "Cannot sync while disconnected from Zalo.".into(),
+                text: t("sync.offline").into(),
             }));
             return;
         };
@@ -1616,13 +1617,13 @@ impl<P: Platform> Runner<P> {
             Command::CreateGroup(group) => match live {
                 Some(live) => group_create::command(live, group),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: t("sync.not_signed_in").into(),
                 }),
             },
             Command::GroupTools(c) => match live {
                 Some(live) => group_tools::command(live, c),
                 None => self.emit(ClientEvent::Error {
-                    message: "Not signed in.".into(),
+                    message: t("sync.not_signed_in").into(),
                 }),
             },
             Command::Shutdown => {}

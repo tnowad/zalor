@@ -79,6 +79,10 @@ enum Line<'a> {
 
 impl ChatList {
     /// Shows the list. Returns the conversation the user clicked.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the header, the tabs and the rows, in order"
+    )]
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         // The search field, then "Create group" as in Zalo PC's list header.
         ui.horizontal(|ui| {

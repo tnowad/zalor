@@ -1,0 +1,927 @@
+//! Backup and restore inside the app (Settings, Sync & backup).
+//!
+//! Two things, both run on a thread of their own so the window never waits:
+//!
+//! 1. **Import a Zalo PC backup** (`ZDB4.0`, [`zalo_backup`]). The backup is decrypted with the
+//!    private key the official app asks for, the text messages are read out of its databases
+//!    ([`zalo_backup::messages`]), merged into `imported-history.json` in the data directory and
+//!    shown in their conversations at once. The file is read again at every start
+//!    ([`restore_history`]), so the history stays after the import. Only text is imported.
+//! 2. **Export and restore zalor's own data**: the chat cache, the imported history and
+//!    `settings.json`, in one gzip-compressed JSON file ([`write_archive`], [`read_archive`]).
+//!    The login session and everything else in the data directory are never put in it.
+//!
+//! The pieces that touch no window or model ([`History`], the archive) are plain functions and
+//! have their own tests.
+
+use std::collections::BTreeMap;
+use std::fs;
+use std::io::{self, Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use base64::Engine;
+use base64::engine::general_purpose::STANDARD;
+use serde::{Deserialize, Serialize};
+use zalo_backup::BackupError;
+use zalo_backup::messages::Extracted;
+use zalor_model::{
+    ClientEvent, ConvId, Conversation, ConversationKind, IncomingMessage, MessageBody, MsgId,
+    Reactions, Timestamp, UserId,
+};
+use zalor_ui::{BackupOutcome, BackupRequest, BackupStatus, SharedModel, Waker};
+
+use crate::settings::{Settings, SharedSettings};
+
+/// The imported history, in the data directory.
+pub const HISTORY_FILE: &str = "imported-history.json";
+/// The chat cache's file name ([`crate::cache`]).
+const CACHE_FILE: &str = "chat-cache.json";
+const ARCHIVE_FORMAT: &str = "zalor-backup";
+const ARCHIVE_VERSION: u32 = 1;
+/// Messages per `HistoryLoaded` event when the history is put into the model.
+const CHUNK: usize = 500;
+/// The most a restored archive may unpack to.
+const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+
+// ---- imported history ------------------------------------------------------------------------
+
+/// One imported message.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct StoredMessage {
+    pub id: String,
+    pub sender: String,
+    pub ts_ms: i64,
+    pub text: String,
+}
+
+/// The messages imported from backups, by conversation id.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct History {
+    pub version: u32,
+    pub conversations: BTreeMap<String, Vec<StoredMessage>>,
+}
+
+impl History {
+    /// Adds what a backup holds; messages already there (same id) are kept once. Returns how
+    /// many were new.
+    pub fn merge(&mut self, found: &Extracted) -> usize {
+        self.version = 1;
+        let mut added = 0;
+        for message in &found.messages {
+            let list = self
+                .conversations
+                .entry(message.conversation.clone())
+                .or_default();
+            if list.iter().any(|m| m.id == message.id) {
+                continue;
+            }
+            list.push(StoredMessage {
+                id: message.id.clone(),
+                sender: message.sender.clone(),
+                ts_ms: message.ts_ms,
+                text: message.text.clone(),
+            });
+            added += 1;
+        }
+        for list in self.conversations.values_mut() {
+            list.sort_by(|a, b| (a.ts_ms, &a.id).cmp(&(b.ts_ms, &b.id)));
+        }
+        added
+    }
+
+    pub fn message_count(&self) -> usize {
+        self.conversations.values().map(Vec::len).sum()
+    }
+
+    /// The events that put this history into a model: the conversations it does not know, then
+    /// the messages, in chunks.
+    pub fn events(&self, known_name: impl Fn(&str) -> String) -> Vec<ClientEvent> {
+        let mut events = Vec::new();
+        let conversations: Vec<Conversation> = self
+            .conversations
+            .keys()
+            .map(|id| {
+                Conversation::new(
+                    ConvId::new(id.as_str()),
+                    ConversationKind::Direct {
+                        peer: UserId::new(id.as_str()),
+                    },
+                    known_name(id),
+                )
+            })
+            .collect();
+        events.push(ClientEvent::ConversationsDiscovered(conversations));
+        for (id, list) in &self.conversations {
+            for chunk in list.chunks(CHUNK) {
+                events.push(ClientEvent::HistoryLoaded {
+                    conv: ConvId::new(id.as_str()),
+                    messages: chunk.iter().map(incoming).collect(),
+                    has_older: false,
+                });
+            }
+        }
+        events
+    }
+}
+
+fn incoming(m: &StoredMessage) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new(format!("zdb:{}", m.id)),
+        local_id: None,
+        sender: UserId::new(m.sender.as_str()),
+        ts: Timestamp(m.ts_ms),
+        body: MessageBody::Text(m.text.clone()),
+        reactions: Reactions::default(),
+    }
+}
+
+/// `<data dir>/imported-history.json`.
+pub fn history_path(data_dir: &Path) -> PathBuf {
+    data_dir.join(HISTORY_FILE)
+}
+
+/// Reads the imported history. A missing or unreadable file gives an empty one.
+pub fn load_history(path: &Path) -> History {
+    match fs::read(path) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
+            log::warn!("the imported history {} is not valid: {e}", path.display());
+            History::default()
+        }),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => History::default(),
+        Err(e) => {
+            log::warn!("cannot read {}: {e}", path.display());
+            History::default()
+        }
+    }
+}
+
+pub fn save_history(path: &Path, history: &History) -> io::Result<()> {
+    let bytes = serde_json::to_vec(history).map_err(io::Error::other)?;
+    zalo_client::session::write_private_with(path, &bytes, false).map_err(io::Error::other)
+}
+
+/// Puts `history` into the model's conversations. Returns the number of conversations.
+pub fn apply_history(model: &SharedModel, history: &History) -> usize {
+    let mut core = model.lock();
+    let events = history.events(|id| core.state().display_name(&UserId::new(id)).to_owned());
+    for event in events {
+        let follow_ups = core.state_mut().apply(event);
+        core.dispatch_all(follow_ups);
+    }
+    history.conversations.len()
+}
+
+/// At start: shows the imported history in the model before the window opens.
+pub fn restore_history(model: &SharedModel, data_dir: &Path) {
+    let history = load_history(&history_path(data_dir));
+    if history.message_count() > 0 {
+        let n = apply_history(model, &history);
+        log::info!(
+            "imported history: {} message(s) in {n} conversation(s)",
+            history.message_count()
+        );
+    }
+}
+
+/// Reads a Zalo PC backup into `history`. Returns `(new messages, conversations touched)`.
+pub fn import_zalo(
+    bytes: &[u8],
+    key: &str,
+    history: &mut History,
+    mut step: impl FnMut(&'static str, f32),
+) -> Result<(usize, usize), BackupOutcome> {
+    step("backup.step_decrypt", 0.1);
+    let found = zalo_backup::messages::extract_from_backup(bytes, key, |name| {
+        log::debug!("backup: reading {name}");
+    })
+    .map_err(|e| match e {
+        BackupError::BadMagic | BackupError::BadCiphertext => BackupOutcome::WrongKeyOrFile,
+        BackupError::NoDatabase => BackupOutcome::NothingFound,
+        other => BackupOutcome::Failed(other.to_string()),
+    })?;
+    step("backup.step_read", 0.6);
+    if found.messages.is_empty() {
+        return Err(BackupOutcome::NothingFound);
+    }
+    let conversations: std::collections::BTreeSet<&str> = found
+        .messages
+        .iter()
+        .map(|m| m.conversation.as_str())
+        .collect();
+    let touched = conversations.len();
+    let added = history.merge(&found);
+    Ok((added, touched))
+}
+
+// ---- own archive -----------------------------------------------------------------------------
+
+/// Which directory a file of the archive belongs in.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Place {
+    Data,
+    Config,
+}
+
+/// The files an archive may hold. Nothing else is ever written or read, so the session and
+/// other secrets in the data directory stay out, and a hostile archive cannot name a path.
+pub const ARCHIVE_FILES: &[(&str, Place)] = &[
+    (CACHE_FILE, Place::Data),
+    (HISTORY_FILE, Place::Data),
+    ("settings.json", Place::Config),
+];
+
+#[derive(Debug, thiserror::Error)]
+pub enum ArchiveError {
+    #[error("not a zalor backup")]
+    NotArchive,
+    #[error("this backup is from a newer version of zalor (format {0})")]
+    Newer(u32),
+    #[error("the backup is damaged: {0}")]
+    Damaged(String),
+    #[error("the backup is too large")]
+    TooLarge,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ArchiveFile {
+    format: String,
+    version: u32,
+    created_ms: i64,
+    files: BTreeMap<String, String>,
+}
+
+/// Packs `files` (name, bytes) into an archive. Names outside [`ARCHIVE_FILES`] are left out.
+pub fn write_archive(files: &[(String, Vec<u8>)], created_ms: i64) -> io::Result<Vec<u8>> {
+    let archive = ArchiveFile {
+        format: ARCHIVE_FORMAT.to_owned(),
+        version: ARCHIVE_VERSION,
+        created_ms,
+        files: files
+            .iter()
+            .filter(|(name, _)| ARCHIVE_FILES.iter().any(|(n, _)| n == name))
+            .map(|(name, data)| (name.clone(), STANDARD.encode(data)))
+            .collect(),
+    };
+    let json = serde_json::to_vec(&archive).map_err(io::Error::other)?;
+    let mut gz = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::default());
+    gz.write_all(&json)?;
+    gz.finish()
+}
+
+/// Unpacks an archive into `(name, bytes)` of the files in [`ARCHIVE_FILES`].
+pub fn read_archive(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
+    let mut json = Vec::new();
+    flate2::read::GzDecoder::new(bytes)
+        .take(MAX_ARCHIVE_BYTES + 1)
+        .read_to_end(&mut json)
+        .map_err(|_| ArchiveError::NotArchive)?;
+    if json.len() as u64 > MAX_ARCHIVE_BYTES {
+        return Err(ArchiveError::TooLarge);
+    }
+    let archive: ArchiveFile =
+        serde_json::from_slice(&json).map_err(|_| ArchiveError::NotArchive)?;
+    if archive.format != ARCHIVE_FORMAT {
+        return Err(ArchiveError::NotArchive);
+    }
+    if archive.version > ARCHIVE_VERSION {
+        return Err(ArchiveError::Newer(archive.version));
+    }
+    let mut files = Vec::new();
+    for (name, data) in archive.files {
+        // Unknown names are ignored, not trusted.
+        if !ARCHIVE_FILES.iter().any(|(n, _)| *n == name) {
+            continue;
+        }
+        let data = STANDARD
+            .decode(data)
+            .map_err(|e| ArchiveError::Damaged(format!("{name}: {e}")))?;
+        files.push((name, data));
+    }
+    Ok(files)
+}
+
+/// Where zalor keeps its files.
+#[derive(Clone, Debug)]
+pub struct Dirs {
+    pub data: Option<PathBuf>,
+    pub config: Option<PathBuf>,
+}
+
+impl Dirs {
+    fn of(&self, place: Place) -> Option<&Path> {
+        match place {
+            Place::Data => self.data.as_deref(),
+            Place::Config => self.config.as_deref(),
+        }
+    }
+}
+
+/// Reads the files an archive would hold from `dirs`. Missing files are left out.
+pub fn collect_files(dirs: &Dirs) -> Vec<(String, Vec<u8>)> {
+    ARCHIVE_FILES
+        .iter()
+        .filter_map(|(name, place)| {
+            let bytes = fs::read(dirs.of(*place)?.join(name)).ok()?;
+            Some(((*name).to_owned(), bytes))
+        })
+        .collect()
+}
+
+/// Writes unpacked archive files into `dirs`.
+pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
+    for (name, data) in files {
+        let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| n == name) else {
+            continue;
+        };
+        let Some(dir) = dirs.of(*place) else {
+            continue;
+        };
+        fs::create_dir_all(dir)?;
+        zalo_client::session::write_private_with(&dir.join(name), data, false)
+            .map_err(io::Error::other)?;
+    }
+    Ok(())
+}
+
+// ---- the runner ------------------------------------------------------------------------------
+
+/// Runs backup jobs for the Settings dialog and reports their status.
+#[derive(Clone)]
+pub struct BackupRunner {
+    status: Arc<Mutex<BackupStatus>>,
+    model: SharedModel,
+    dirs: Dirs,
+    settings: SharedSettings,
+    waker: Waker,
+}
+
+impl BackupRunner {
+    pub fn new(model: SharedModel, dirs: Dirs, settings: SharedSettings, waker: Waker) -> Self {
+        Self {
+            status: Arc::default(),
+            model,
+            dirs,
+            settings,
+            waker,
+        }
+    }
+
+    pub fn status(&self) -> BackupStatus {
+        self.status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn update(&self, f: impl FnOnce(&mut BackupStatus)) {
+        f(&mut self.status.lock().unwrap_or_else(PoisonError::into_inner));
+        self.waker.wake();
+    }
+
+    /// Starts `request` on its own thread. Ignored while another job runs.
+    pub fn start(&self, request: BackupRequest) {
+        let started = {
+            let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+            if status.busy {
+                false
+            } else {
+                *status = BackupStatus {
+                    busy: true,
+                    fraction: Some(0.0),
+                    step: Some("backup.step_decrypt"),
+                    outcome: None,
+                };
+                true
+            }
+        };
+        if !started {
+            return;
+        }
+        let runner = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-backup".into())
+            .spawn(move || {
+                let outcome = runner.run(request);
+                log::info!("backup job finished: {outcome:?}");
+                runner.update(|s| {
+                    *s = BackupStatus {
+                        busy: false,
+                        fraction: None,
+                        step: None,
+                        outcome: Some(outcome),
+                    };
+                });
+            });
+        if let Err(e) = spawned {
+            self.update(|s| {
+                *s = BackupStatus {
+                    outcome: Some(BackupOutcome::Failed(e.to_string())),
+                    ..BackupStatus::default()
+                };
+            });
+        }
+    }
+
+    fn step(&self, step: &'static str, fraction: f32) {
+        self.update(|s| {
+            s.step = Some(step);
+            s.fraction = Some(fraction);
+        });
+    }
+
+    fn run(&self, request: BackupRequest) -> BackupOutcome {
+        match request {
+            BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
+            BackupRequest::Export { path } => self.run_export(&path).map_or_else(
+                |e| BackupOutcome::Failed(e.to_string()),
+                |()| BackupOutcome::Exported,
+            ),
+            BackupRequest::Restore { path } => self
+                .run_restore(&path)
+                .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
+        }
+    }
+
+    fn run_import(&self, path: &Path, key: &str) -> BackupOutcome {
+        let Some(data_dir) = &self.dirs.data else {
+            return BackupOutcome::Failed("no data directory".into());
+        };
+        let bytes = match fs::read(path) {
+            Ok(b) => b,
+            Err(e) => return BackupOutcome::Failed(format!("{}: {e}", path.display())),
+        };
+        let file = history_path(data_dir);
+        let mut history = load_history(&file);
+        let (_, conversations) =
+            match import_zalo(&bytes, key, &mut history, |s, f| self.step(s, f)) {
+                Ok(done) => done,
+                Err(outcome) => return outcome,
+            };
+        self.step("backup.step_apply", 0.8);
+        if let Err(e) = save_history(&file, &history) {
+            return BackupOutcome::Failed(format!("{}: {e}", file.display()));
+        }
+        apply_history(&self.model, &history);
+        BackupOutcome::Imported {
+            messages: history.message_count(),
+            conversations,
+        }
+    }
+
+    fn run_export(&self, path: &Path) -> io::Result<()> {
+        self.step("backup.step_export", 0.3);
+        let files = collect_files(&self.dirs);
+        let created = chrono::Utc::now().timestamp_millis();
+        let archive = write_archive(&files, created)?;
+        self.step("backup.step_export", 0.8);
+        zalo_client::session::write_private_with(path, &archive, true).map_err(io::Error::other)
+    }
+
+    fn run_restore(&self, path: &Path) -> io::Result<BackupOutcome> {
+        self.step("backup.step_restore", 0.2);
+        let bytes = fs::read(path)?;
+        let files = match read_archive(&bytes) {
+            Ok(files) => files,
+            Err(ArchiveError::NotArchive) => return Ok(BackupOutcome::WrongKeyOrFile),
+            Err(e) => return Ok(BackupOutcome::Failed(e.to_string())),
+        };
+        self.step("backup.step_restore", 0.5);
+        // The machine-specific start-up switches stay as they are here.
+        let kept = self.settings.get();
+        let files: Vec<_> = files
+            .into_iter()
+            .map(|(name, data)| {
+                if name == "settings.json"
+                    && let Ok(mut restored) = serde_json::from_slice::<Settings>(&data)
+                {
+                    restored.autostart = kept.autostart;
+                    restored.start_minimized = kept.start_minimized;
+                    if let Ok(data) = serde_json::to_vec_pretty(&restored) {
+                        return (name, data);
+                    }
+                }
+                (name, data)
+            })
+            .collect();
+        write_files(&self.dirs, &files)?;
+        self.step("backup.step_restore", 0.8);
+        // Into the running app: no restart needed.
+        for (name, data) in &files {
+            match name.as_str() {
+                CACHE_FILE => {
+                    if let Ok(snapshot) = serde_json::from_slice(data) {
+                        let mut core = self.model.lock();
+                        let follow_ups = core
+                            .state_mut()
+                            .apply(ClientEvent::Restored(Box::new(snapshot)));
+                        core.dispatch_all(follow_ups);
+                    }
+                }
+                HISTORY_FILE => {
+                    if let Ok(history) = serde_json::from_slice::<History>(data) {
+                        apply_history(&self.model, &history);
+                    }
+                }
+                "settings.json" => {
+                    if let Ok(restored) = serde_json::from_slice::<Settings>(data) {
+                        self.settings.update(|s| *s = restored);
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(BackupOutcome::Restored)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+    use std::time::{Duration, Instant};
+
+    use zalo_backup::Entry;
+    use zalor_model::{Account, Command, State};
+    use zalor_ui::{ModelOptions, event_channel};
+
+    use super::*;
+
+    /// The fixture `crates/zalo-backup/tests/fixtures/msg.db`: a `SQLite` file with 400 text
+    /// messages (two conversations), one very long one and one blank one.
+    const FIXTURE: &[u8] = include_bytes!("../../../crates/zalo-backup/tests/fixtures/msg.db");
+
+    fn backup_file(key: &str) -> Vec<u8> {
+        zalo_backup::build(
+            &[
+                Entry {
+                    name: "msg.db".into(),
+                    data: FIXTURE.to_vec(),
+                },
+                Entry {
+                    name: "readme.txt".into(),
+                    data: b"x".to_vec(),
+                },
+            ],
+            key,
+        )
+    }
+
+    fn temp(name: &str) -> PathBuf {
+        let dir =
+            std::env::temp_dir().join(format!("zalor-backup-test-{name}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn signed_in_state() -> State {
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        state
+    }
+
+    #[test]
+    fn importing_the_fixture_backup_reads_every_text_message() {
+        let mut history = History::default();
+        let mut steps = Vec::new();
+        let (added, conversations) =
+            import_zalo(&backup_file("secret"), "SECRET", &mut history, |s, f| {
+                steps.push((s, f));
+            })
+            .unwrap();
+        assert_eq!((added, conversations), (401, 2));
+        assert_eq!(history.message_count(), 401);
+        assert_eq!(history.conversations["g-77"].len(), 80);
+        assert_eq!(history.conversations["1001"].len(), 321);
+        // Steps run in order, as language keys, and the fraction only grows.
+        assert_eq!(steps[0].0, "backup.step_decrypt");
+        assert!(steps.windows(2).all(|w| w[0].1 <= w[1].1));
+        // The same backup again adds nothing.
+        let (again, _) =
+            import_zalo(&backup_file("secret"), "secret", &mut history, |_, _| {}).unwrap();
+        assert_eq!(again, 0);
+        assert_eq!(history.message_count(), 401);
+    }
+
+    #[test]
+    fn a_wrong_key_or_a_foreign_file_is_reported() {
+        let mut history = History::default();
+        let err =
+            import_zalo(&backup_file("secret"), "other", &mut history, |_, _| {}).unwrap_err();
+        assert_eq!(err, BackupOutcome::WrongKeyOrFile);
+        let err =
+            import_zalo(b"not a backup at all, no", "k", &mut history, |_, _| {}).unwrap_err();
+        assert_eq!(err, BackupOutcome::WrongKeyOrFile);
+        // A backup with no database in it.
+        let empty = zalo_backup::build(
+            &[Entry {
+                name: "a.txt".into(),
+                data: b"hi".to_vec(),
+            }],
+            "k",
+        );
+        let err = import_zalo(&empty, "k", &mut history, |_, _| {}).unwrap_err();
+        assert_eq!(err, BackupOutcome::NothingFound);
+        assert_eq!(history.message_count(), 0);
+    }
+
+    #[test]
+    fn imported_messages_show_in_their_conversations() {
+        let mut history = History::default();
+        import_zalo(&backup_file("k"), "k", &mut history, |_, _| {}).unwrap();
+        let mut state = signed_in_state();
+        for event in history.events(|id| format!("Chat {id}")) {
+            state.apply(event);
+        }
+        let group = state
+            .conversation(&ConvId::new("g-77"))
+            .expect("discovered");
+        assert_eq!(group.name, "Chat g-77");
+        let window = state
+            .messages(&ConvId::new("g-77"))
+            .expect("messages loaded");
+        assert_eq!(window.len(), 80);
+        // Oldest first, and the text is the backup's.
+        let texts: Vec<String> = window
+            .iter()
+            .map(|m| match &m.body {
+                MessageBody::Text(t) => t.clone(),
+                other => format!("{other:?}"),
+            })
+            .collect();
+        assert_eq!(texts[0], "Tin nhắn số 5 — xin chào, ăn cơm chưa?");
+        assert_eq!(
+            texts.last().unwrap(),
+            "Tin nhắn số 400 — xin chào, ăn cơm chưa?"
+        );
+        // Loading the same history twice does not double it.
+        for event in history.events(ToOwned::to_owned) {
+            state.apply(event);
+        }
+        assert_eq!(state.messages(&ConvId::new("g-77")).unwrap().len(), 80);
+    }
+
+    #[test]
+    fn the_history_file_round_trips() {
+        let dir = temp("history");
+        let path = history_path(&dir);
+        assert_eq!(load_history(&path), History::default());
+        let mut history = History::default();
+        import_zalo(&backup_file("k"), "k", &mut history, |_, _| {}).unwrap();
+        save_history(&path, &history).unwrap();
+        assert_eq!(load_history(&path), history);
+        fs::write(&path, b"{ nope").unwrap();
+        assert_eq!(load_history(&path), History::default());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn archives_round_trip_and_keep_secrets_out() {
+        let files = vec![
+            ("chat-cache.json".to_owned(), br#"{"version":1}"#.to_vec()),
+            ("settings.json".to_owned(), b"{}".to_vec()),
+            // Not on the list: dropped on the way in...
+            ("session.json".to_owned(), b"SECRET COOKIES".to_vec()),
+            ("../../etc/passwd".to_owned(), b"x".to_vec()),
+        ];
+        let archive = write_archive(&files, 1_700_000_000_000).unwrap();
+        assert!(!archive.windows(14).any(|w| w == b"SECRET COOKIES"));
+        let back = read_archive(&archive).unwrap();
+        let names: Vec<_> = back.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["chat-cache.json", "settings.json"]);
+        assert_eq!(back[0].1, br#"{"version":1}"#);
+    }
+
+    #[test]
+    fn foreign_and_newer_archives_are_refused() {
+        assert!(matches!(
+            read_archive(b"hello"),
+            Err(ArchiveError::NotArchive)
+        ));
+        let gz = |json: &str| {
+            let mut enc = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+            enc.write_all(json.as_bytes()).unwrap();
+            enc.finish().unwrap()
+        };
+        assert!(matches!(
+            read_archive(&gz(
+                r#"{"format":"other","version":1,"created_ms":0,"files":{}}"#
+            )),
+            Err(ArchiveError::NotArchive)
+        ));
+        assert!(matches!(
+            read_archive(&gz(
+                r#"{"format":"zalor-backup","version":9,"created_ms":0,"files":{}}"#
+            )),
+            Err(ArchiveError::Newer(9))
+        ));
+        // A hostile archive naming a path outside the list gets nothing written for it.
+        let hostile = gz(
+            r#"{"format":"zalor-backup","version":1,"created_ms":0,"files":{"../x":"aGk=","settings.json":"e30="}}"#,
+        );
+        let files = read_archive(&hostile).unwrap();
+        assert_eq!(files.len(), 1);
+        assert_eq!(files[0].0, "settings.json");
+        assert!(matches!(
+            read_archive(&gz(
+                r#"{"format":"zalor-backup","version":1,"created_ms":0,"files":{"settings.json":"***"}}"#
+            )),
+            Err(ArchiveError::Damaged(_))
+        ));
+    }
+
+    fn new_runner(dirs: &Dirs, settings: &SharedSettings) -> (BackupRunner, SharedModel) {
+        let (tx, _rx) = mpsc::channel::<Command>();
+        let (_events, _) = event_channel();
+        let model = SharedModel::new(Box::new(tx), &ModelOptions::default());
+        model
+            .lock()
+            .state_mut()
+            .apply(ClientEvent::LoggedIn(Account {
+                user_id: UserId::new("me"),
+                display_name: "Tôi".into(),
+                phone: None,
+                avatar_url: None,
+            }));
+        (
+            BackupRunner::new(model.clone(), dirs.clone(), settings.clone(), Waker::new()),
+            model,
+        )
+    }
+
+    fn wait(runner: &BackupRunner) -> BackupStatus {
+        let deadline = Instant::now() + Duration::from_secs(20);
+        loop {
+            let status = runner.status();
+            if !status.busy && status.outcome.is_some() {
+                return status;
+            }
+            assert!(Instant::now() < deadline, "the job did not finish");
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    /// The whole flow through the runner: import a Zalo backup, then export zalor's data,
+    /// lose it, and restore it into a fresh run.
+    #[test]
+    #[expect(clippy::too_many_lines, reason = "one flow, step by step")]
+    fn import_export_and_restore_round_trip() {
+        let root = temp("flow");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: Some(root.join("config")),
+        };
+        fs::create_dir_all(&root).unwrap();
+        let settings = SharedSettings::new(
+            Settings {
+                language: "vi".into(),
+                notify_sound: false,
+                ..Settings::default()
+            },
+            dirs.config.clone(),
+        );
+        // A cache file the app wrote earlier, and a session file that must stay out.
+        fs::create_dir_all(dirs.data.as_ref().unwrap()).unwrap();
+        fs::write(
+            dirs.data.as_ref().unwrap().join("chat-cache.json"),
+            b"not a snapshot",
+        )
+        .unwrap();
+        fs::write(
+            dirs.data.as_ref().unwrap().join("session.json"),
+            b"SECRET COOKIES",
+        )
+        .unwrap();
+        settings.update(|s| s.notify_calls = false);
+
+        let (runner, model) = new_runner(&dirs, &settings);
+        let zalo = root.join("zalo.zdb");
+        fs::write(&zalo, backup_file("topsecret")).unwrap();
+
+        // A wrong key first: reported, nothing written.
+        runner.start(BackupRequest::ImportZalo {
+            path: zalo.clone(),
+            key: "wrong".into(),
+        });
+        assert_eq!(wait(&runner).outcome, Some(BackupOutcome::WrongKeyOrFile));
+        assert!(!history_path(dirs.data.as_ref().unwrap()).exists());
+
+        runner.start(BackupRequest::ImportZalo {
+            path: zalo,
+            key: "topsecret".into(),
+        });
+        assert_eq!(
+            wait(&runner).outcome,
+            Some(BackupOutcome::Imported {
+                messages: 401,
+                conversations: 2
+            })
+        );
+        // It is in the running model and on disk.
+        assert_eq!(
+            model
+                .lock()
+                .state()
+                .messages(&ConvId::new("g-77"))
+                .unwrap()
+                .len(),
+            80
+        );
+        assert_eq!(
+            load_history(&history_path(dirs.data.as_ref().unwrap())).message_count(),
+            401
+        );
+
+        // Export.
+        let archive = root.join("mine.zalorbak");
+        runner.start(BackupRequest::Export {
+            path: archive.clone(),
+        });
+        assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
+        let bytes = fs::read(&archive).unwrap();
+        assert!(!bytes.windows(14).any(|w| w == b"SECRET COOKIES"));
+        let names: Vec<String> = read_archive(&bytes)
+            .unwrap()
+            .into_iter()
+            .map(|(n, _)| n)
+            .collect();
+        assert_eq!(
+            names,
+            ["chat-cache.json", "imported-history.json", "settings.json"]
+        );
+
+        // Lose the data, then restore into a fresh app.
+        fs::remove_file(history_path(dirs.data.as_ref().unwrap())).unwrap();
+        fs::remove_file(dirs.data.as_ref().unwrap().join("chat-cache.json")).unwrap();
+        let fresh = SharedSettings::new(Settings::default(), dirs.config.clone());
+        let (fresh_runner, fresh_model) = new_runner(&dirs, &fresh);
+        fresh_runner.start(BackupRequest::Restore { path: archive });
+        assert_eq!(wait(&fresh_runner).outcome, Some(BackupOutcome::Restored));
+        assert_eq!(
+            load_history(&history_path(dirs.data.as_ref().unwrap())).message_count(),
+            401
+        );
+        assert_eq!(
+            fresh_model
+                .lock()
+                .state()
+                .messages(&ConvId::new("1001"))
+                .unwrap()
+                .len(),
+            321
+        );
+        // The settings came back, live and on disk.
+        assert_eq!(fresh.get().language, "vi");
+        assert!(!fresh.get().notify_sound && !fresh.get().notify_calls);
+        assert_eq!(
+            crate::settings::load(dirs.config.as_ref().unwrap()).language,
+            "vi"
+        );
+
+        // Not an archive: reported, nothing changes.
+        let junk = root.join("junk.zalorbak");
+        fs::write(&junk, b"junk").unwrap();
+        fresh_runner.start(BackupRequest::Restore { path: junk });
+        assert_eq!(
+            wait(&fresh_runner).outcome,
+            Some(BackupOutcome::WrongKeyOrFile)
+        );
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn restoring_keeps_this_machines_startup_switches() {
+        let root = temp("startup");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: Some(root.join("config")),
+        };
+        let theirs = Settings {
+            autostart: true,
+            start_minimized: true,
+            ..Settings::default()
+        };
+        let archive = write_archive(
+            &[(
+                "settings.json".to_owned(),
+                serde_json::to_vec(&theirs).unwrap(),
+            )],
+            0,
+        )
+        .unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("theirs.zalorbak");
+        fs::write(&file, archive).unwrap();
+        let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
+        let (runner, _model) = new_runner(&dirs, &mine);
+        runner.start(BackupRequest::Restore { path: file });
+        assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Restored));
+        assert!(!mine.get().autostart && !mine.get().start_minimized);
+        fs::remove_dir_all(&root).unwrap();
+    }
+}

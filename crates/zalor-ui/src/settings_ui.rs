@@ -372,6 +372,7 @@ pub(crate) fn shortcuts_page(ui: &mut Ui) {
 // ---- backup ----------------------------------------------------------------------------------
 
 /// The Zalo PC import and zalor's own export and restore.
+#[expect(clippy::too_many_lines, reason = "the page, card by card")]
 pub(crate) fn backup(
     ui: &mut Ui,
     status: &BackupStatus,
@@ -502,7 +503,7 @@ fn progress(ui: &mut Ui, status: &BackupStatus) {
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(150));
     } else if let Some(outcome) = &status.outcome {
-        let (text, color) = outcome_text(outcome, &p);
+        let (text, color) = outcome_text(outcome, p);
         ui.colored_label(color, text);
     }
 }

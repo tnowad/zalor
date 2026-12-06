@@ -1,6 +1,6 @@
-//! A small, bounds-checked reader for SQLite 3 database files held in memory.
+//! A small, bounds-checked reader for `SQLite` 3 database files held in memory.
 //!
-//! Zalo PC backups carry SQLite databases. Reading them needs only the file format (tables are
+//! Zalo PC backups carry `SQLite` databases. Reading them needs only the file format (tables are
 //! b-trees of records), so this avoids a C dependency: it lists the tables and returns their rows
 //! as [`Value`]s. It reads rowid tables only (no `WITHOUT ROWID`, no indexes, no views) and never
 //! panics on malformed input; anything it cannot follow is an [`SqliteError`].
@@ -46,7 +46,10 @@ impl Value {
     pub fn as_int(&self) -> Option<i64> {
         match self {
             Self::Int(i) => Some(*i),
-            #[expect(clippy::cast_possible_truncation, reason = "timestamps are whole numbers")]
+            #[expect(
+                clippy::cast_possible_truncation,
+                reason = "timestamps are whole numbers"
+            )]
             Self::Real(f) if f.is_finite() => Some(*f as i64),
             Self::Text(s) => s.trim().parse().ok(),
             _ => None,
@@ -311,8 +314,9 @@ impl<'a> Database<'a> {
                 5 => 6,
                 6 | 7 => 8,
                 10 | 11 => return Err(SqliteError::Corrupt("reserved serial type")),
-                n => usize::try_from((n - 12) / 2)
-                    .map_err(|_| SqliteError::Corrupt("value size"))?,
+                n => {
+                    usize::try_from((n - 12) / 2).map_err(|_| SqliteError::Corrupt("value size"))?
+                }
             };
             let end = at.checked_add(size).ok_or(SqliteError::Corrupt("size"))?;
             let bytes = payload
@@ -364,7 +368,7 @@ fn be_int(bytes: &[u8]) -> i64 {
     v
 }
 
-/// SQLite's varint: 1 to 9 bytes, big-endian, 7 bits each (the ninth byte has 8).
+/// `SQLite`'s varint: 1 to 9 bytes, big-endian, 7 bits each (the ninth byte has 8).
 fn varint(buf: &[u8], pos: &mut usize) -> Option<u64> {
     let mut v: u64 = 0;
     for i in 0..9 {
@@ -394,7 +398,6 @@ fn parse_columns(sql: &str) -> (Vec<String>, Option<usize>) {
     for (i, c) in body.char_indices() {
         match (quote, c) {
             (Some(q), c) if c == q => quote = None,
-            (Some(_), _) => {}
             (None, '"' | '\'' | '`') => quote = Some(c),
             (None, '[') => quote = Some(']'),
             (None, '(') => depth += 1,

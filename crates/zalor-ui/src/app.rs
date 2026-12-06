@@ -84,6 +84,10 @@ impl WindowSpec {
     }
 }
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent flags of the window's state"
+)]
 pub struct UiApp {
     model: SharedModel,
     login: LoginScreen,
@@ -557,7 +561,7 @@ impl UiApp {
         }
     }
 
-    fn dialog_action(core: &mut ModelCore, action: DialogAction) {
+    fn dialog_action(core: &mut ModelCore, action: &DialogAction) {
         let command = match action {
             DialogAction::Logout => Some(Command::Logout),
             DialogAction::StartSync => core.state_mut().start_sync(),
@@ -743,7 +747,7 @@ impl UiApp {
                     self.backup_status.outcome = None;
                 }
             } else {
-                Self::dialog_action(core, action);
+                Self::dialog_action(core, &action);
             }
         }
         let ctx = ui.ctx().clone();

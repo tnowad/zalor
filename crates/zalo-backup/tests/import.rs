@@ -1,4 +1,4 @@
-//! Reading messages out of a (synthetic) Zalo PC backup: a SQLite file built with the sqlite3
+//! Reading messages out of a (synthetic) Zalo PC backup: a `SQLite` file built with the sqlite3
 //! shell (1 KiB pages, so the table is a multi-level b-tree with an overflow chain) packed into a
 //! ZDB4.0 container.
 

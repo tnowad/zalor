@@ -66,7 +66,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     } else if let Some(reason) = state.terminated() {
         out.push(Banner {
             icon: Some(icons::WIFI_SLASH),
-            text: tf("banners.disconnected", &[("reason", &reason)]),
+            text: tf("banners.disconnected", &[("reason", reason)]),
             hover: Some(reason.to_owned()),
             tone: Tone::Error,
             button: Some((BannerAction::Reconnect, t("banners.reconnect"))),

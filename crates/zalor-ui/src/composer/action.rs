@@ -125,7 +125,7 @@ fn send_images(core: &mut ModelCore, conv: &ConvId, images: &[PastedImage]) -> O
                 };
                 photos.push(pick::photo_from_png(&name, png, dims));
             }
-            Err(e) => failed = Some(tf("composer.err_paste", &[("e", &e.to_string())])),
+            Err(e) => failed = Some(tf("composer.err_paste", &[("e", e.as_str())])),
         }
     }
     let now = crate::time_fmt::now();

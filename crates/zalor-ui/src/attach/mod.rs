@@ -212,7 +212,7 @@ impl AttachUi {
                             .send_photos(conv, vec![photo], false, time_fmt::now());
                     core.dispatch_all(cmd);
                 }
-                Err(e) => self.notice = Some(tf("attach.err_paste", &[("e", &e.to_string())])),
+                Err(e) => self.notice = Some(tf("attach.err_paste", &[("e", e.as_str())])),
             }
         }
         if shot {
@@ -289,7 +289,7 @@ impl AttachUi {
             }
             Err(e) => {
                 log::debug!("screenshot failed: {e}");
-                self.notice = Some(tf("attach.err_screenshot_failed", &[("e", &e.to_string())]));
+                self.notice = Some(tf("attach.err_screenshot_failed", &[("e", e.as_str())]));
                 self.shot = (None, Shot::Idle);
             }
         }
@@ -437,8 +437,7 @@ impl AttachUi {
                 }
                 CropOutcome::Failed(e) => {
                     self.shot = (None, Shot::Idle);
-                    self.notice =
-                        Some(tf("attach.err_screenshot_failed", &[("e", &e.to_string())]));
+                    self.notice = Some(tf("attach.err_screenshot_failed", &[("e", e.as_str())]));
                 }
             }
         }
@@ -446,7 +445,7 @@ impl AttachUi {
 
     fn save_prefs(&mut self) {
         if let Err(e) = self.store.save(&self.prefs) {
-            self.notice = Some(tf("attach.err_save", &[("e", &e.to_string())]));
+            self.notice = Some(tf("attach.err_save", &[("e", e.as_str())]));
         }
     }
 }

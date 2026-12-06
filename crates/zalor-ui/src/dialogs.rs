@@ -217,6 +217,10 @@ fn field(ui: &mut Ui, label: &str, value: &str) {
 /// beside it.
 const STACKED_SETTINGS: f32 = 520.0;
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "the frame, the nav and the page, in order"
+)]
 fn settings(
     ui: &mut Ui,
     state: &State,

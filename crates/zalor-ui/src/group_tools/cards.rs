@@ -358,7 +358,7 @@ fn status(
     if let Some(e) = &board.error
         && !has
     {
-        ui.weak(tf("tools.err_load", &[("e", &e.to_string())]));
+        ui.weak(tf("tools.err_load", &[("e", e.as_str())]));
         if ui.link(t("common.retry")).clicked() {
             out.push(Intent::Reload { conv: conv.clone() });
         }

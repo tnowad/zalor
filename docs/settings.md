@@ -1,0 +1,138 @@
+# Settings and app features
+
+What the Settings dialog (rail gear, `Ctrl+,`) holds, where each preference is stored, and what is
+and is not supported. The pages follow the official Zalo PC Settings: General settings,
+Notification settings, Hotkeys, and Export & sync.
+
+All preferences live in `settings.json` in the config directory (`~/.config/zalor` on Linux;
+`ZALOR_CONFIG_DIR` overrides it). Unknown fields are ignored and missing ones take their default,
+so the file survives upgrades and downgrades. Code: `apps/zalor/src/settings.rs` (storage),
+`crates/zalor-ui/src/settings_ui.rs` (pages), `crates/zalor-ui/src/app_prefs.rs` (the types the
+dialog edits).
+
+## General
+
+| Setting | Key in `settings.json` | Notes |
+|---|---|---|
+| Language | `language` (`""`, `"en"`, `"vi"`) | Empty follows the system locale. Applies live. |
+| Theme | `theme` (`system`, `light`, `dark`) | Applied before the first frame. `system` follows the OS and its changes. |
+| Zoom | `ui_zoom_percent` | Also `Ctrl +`, `Ctrl -`, `Ctrl 0`. |
+| Start zalor when I log in | `autostart` | See Start at login. |
+| Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
+| Close to the tray | `close_to_tray` | |
+
+## Notifications
+
+| Setting | Key | Notes |
+|---|---|---|
+| Notify new messages | `notifications` | Master switch; also in the tray menu. |
+| Play a sound | `notify_sound` | A short chime zalor generates itself (`apps/zalor/src/sound.rs`), played with `pw-play`, `paplay`, `aplay` or `play` (Linux), `afplay` (macOS) or PowerShell (Windows). No player, no sound. |
+| Show message previews | `show_preview` | Off: the notification names who wrote, not what. |
+| Incoming call notifications | `notify_calls` | Calls ring even in do-not-disturb hours. |
+| Do not disturb | `dnd` (`enabled`, `start_minute`, `end_minute`) | Minutes after local midnight; a range may cross midnight (22:00 to 07:00). |
+| Muted conversations | `mutes` (conversation id to end time, ms) | See Muting. |
+
+The decision for one message is `notify::should_notify` (switch on and window not looked at) and
+`notify::notice_allowed` (conversation not muted, not in do-not-disturb hours); the notifier
+thread reads the settings for every message, so a change applies at once. Muted conversations are
+also left out of the unread count on the tray badge.
+
+### Muting a conversation
+
+Right-click a conversation in the chat list: 1 hour, 4 hours, until 8:00 AM, or until turned on
+(the official menu's four choices). A muted row gets the grey badge and a bell-slash; Settings
+lists the muted conversations with a "Turn notifications on" button.
+
+Mutes are **local**. The official client also stores them on the server, found in the PC bundle
+(`compact-app-pc.*.js`):
+
+- `POST {profile domain}/api/social/profile/setmute` with the encrypted params
+  `{toid, duration, action, startTime, muteType, imei}`: `toid` is the user or group id,
+  `duration` is -1 for "until turned on" (otherwise seconds), `muteType` is 1 for a user and 2 for a
+  group, `startTime` is Unix seconds and `action` is the mute or unmute flag.
+- `GET {profile domain}/api/social/profile/getmute` with `{imei}` returns the muted list.
+
+zalor does not call either yet. Reading `getmute` to fill the local list is the natural next step
+(read-only); writing `setmute` changes the account's real settings, so it waits for an explicit go.
+
+## Language
+
+`crates/zalor-ui/src/i18n.rs`. The strings are `key = value` lines in
+`crates/zalor-ui/assets/lang/en.txt` and `vi.txt` (our own text; the official `lang-*.js` files were
+only a reference for wording). `t("key")` returns the text for the current language, falling back to
+English, then to the key. `tf("key", &[("name", value)])` fills `{name}` placeholders. The language
+is process-wide, so the window, the tray and the notifier thread switch together.
+
+Tests: both files have the same keys, no empty values, the same placeholders per key, and every
+`t("...")` or `tf("...")` literal in `crates/zalor-ui/src` and `apps/zalor/src` is in `en.txt`.
+
+To add a language: add a variant to `Lang` and its file, list it in `Lang::ALL`.
+
+Not translated: text that comes from the model or the server, such as the sync progress line,
+call history lines ("Outgoing call · 1:05"), notices of the group-event kind, and a few error
+details from the OS. The preview labels in the chat list are, by matching the model's English
+markers.
+
+## Start at login
+
+`apps/zalor/src/autostart.rs`. Linux writes `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop`;
+macOS writes the LaunchAgent `~/Library/LaunchAgents/io.github.tnowad.Zalor.plist`; Windows sets
+`HKCU\Software\Microsoft\Windows\CurrentVersion\Run\zalor` with `reg.exe`. Start minimised adds
+`--minimized`, which closes the window to the tray as soon as the tray is up (never without a tray).
+The entry is rewritten at each start so it follows the program if it moves. Not handled: Flatpak and
+Snap sandboxes (they need the autostart portal).
+
+## Keyboard shortcuts
+
+`crates/zalor-ui/src/shortcuts.rs` is the one list. `Ctrl+/` shows it; the Shortcuts page prints it.
+A test fails if two shortcuts that can be active together share a key. `Ctrl` is `Cmd` on macOS.
+
+| Keys | Action |
+|---|---|
+| `Ctrl+F` | Search conversations |
+| `Ctrl+N` | Create a group |
+| `Ctrl+Tab`, `Ctrl+PageDown` / `Ctrl+Shift+Tab`, `Ctrl+PageUp` | Next / previous conversation |
+| `Ctrl+1` to `Ctrl+9` | Go to conversation 1 to 9 of the list |
+| `Ctrl+Shift+B` | Show or hide the sidebar (`Ctrl+B` stays bold in the message box) |
+| `Ctrl+,` | Settings |
+| `Ctrl+/` | This list |
+| `Ctrl +`, `Ctrl -`, `Ctrl 0` | Zoom |
+| `Esc` | Close a dialog or the picture viewer |
+| `Ctrl+B`, `Ctrl+I`, `Ctrl+U`, `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y`, `Enter`, `Shift+Enter` | Message box |
+| `Ctrl+Alt+S`, `Ctrl+Alt+A` | Screenshot, screenshot with zalor hidden |
+
+The official client has no sidebar shortcut and no conversation switching keys that its language
+files name; the global ones follow other chat clients. `Ctrl+Tab` may be taken by the window manager
+or by egui's focus handling on some setups, which is why `Ctrl+PageDown` is bound too.
+
+## Backup and restore
+
+Settings, Sync & backup. Jobs run on a thread of their own; the page shows the step, a progress bar
+and the result, and its buttons are off while one runs.
+
+### Import a Zalo PC backup
+
+Choose the backup file (the `ZDB4.0` file Zalo PC wrote) and type the key Zalo PC asked for (the
+password you set for the backup). zalor decrypts it with `zalo-backup` (the same code as
+`zalor-cli backup decrypt`), reads the messages from its SQLite databases with a small pure-Rust
+reader (`zalo_backup::sqlite`, no C library), and merges them into `imported-history.json` in the
+data directory. They show in their conversations at once and again at every start. Importing the
+same backup twice adds nothing.
+
+Supported: text messages, in any database of the backup that has a text column and a conversation or
+sender column (`zalo_backup::messages`). Zalo documents no schema; the importer finds the message
+table by column names (`idTo`, `uidFrom`, `sendDttm`, `content`, ...), and has been tested only
+against a synthetic database with that shape, not against a real Zalo PC backup. Not imported:
+pictures, files, stickers, calls, reactions, group member lists, contact names (a conversation
+without a known name shows its id until the chat list learns the name). Imported conversations are
+direct chats keyed by the id in the backup; a conversation the account already has is kept as it is.
+
+### Export and restore zalor's own data
+
+Export writes one `.zalorbak` file (gzip-compressed JSON) holding the chat cache
+(`chat-cache.json`), the imported history and `settings.json`. The login session and anything else
+in the data directory are never included. Restore reads such a file back after a confirmation,
+into the running app: the chat cache and history are merged into the open model, the settings apply
+at once, and the files on disk are replaced. This machine's start-at-login switches are kept. The
+archive is not encrypted: it holds your chat cache and message history in readable form, so keep it
+somewhere private.

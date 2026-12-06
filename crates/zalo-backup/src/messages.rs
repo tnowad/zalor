@@ -21,13 +21,7 @@ const CONVERSATION: &[&str] = &[
     "peerid",
 ];
 const SENDER: &[&str] = &[
-    "uidfrom",
-    "senderid",
-    "fromuid",
-    "sender",
-    "fromid",
-    "userid",
-    "uid",
+    "uidfrom", "senderid", "fromuid", "sender", "fromid", "userid", "uid",
 ];
 const TIME: &[&str] = &[
     "senddttm",
@@ -79,12 +73,9 @@ fn normalize(name: &str) -> String {
 
 fn find(table: &Table, names: &[&str]) -> Option<usize> {
     // Earlier names in `names` win over later ones.
-    names.iter().find_map(|want| {
-        table
-            .columns
-            .iter()
-            .position(|c| normalize(c) == *want)
-    })
+    names
+        .iter()
+        .find_map(|want| table.columns.iter().position(|c| normalize(c) == *want))
 }
 
 /// Timestamps in seconds (before year 5138 as milliseconds) become milliseconds.
@@ -149,9 +140,8 @@ pub fn extract(
         }
     }
     progress(total, total);
-    out.messages.sort_by(|a, b| {
-        (&a.conversation, a.ts_ms, &a.id).cmp(&(&b.conversation, b.ts_ms, &b.id))
-    });
+    out.messages
+        .sort_by(|a, b| (&a.conversation, a.ts_ms, &a.id).cmp(&(&b.conversation, b.ts_ms, &b.id)));
     Ok(out)
 }
 

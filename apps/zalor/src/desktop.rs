@@ -2,8 +2,13 @@
 //! to the UI. New-message notices reach the [`Notifier`] from the model thread instead
 //! ([`zalor_ui::NoticeSink`]), so they do not depend on the window.
 
-use zalor_ui::{DesktopHooks, ShellSender, ShellStatus, UiPrefs};
+use zalor_ui::{
+    AppPrefs, BackupRequest, BackupStatus, DesktopHooks, ShellRequest, ShellSender, ShellStatus,
+    UiPrefs,
+};
 
+use crate::autostart;
+use crate::backup::BackupRunner;
 use crate::notify::Notifier;
 use crate::settings::SharedSettings;
 use crate::tray::{self, Tray, TrayActions, TrayModel, TrayPresence};
@@ -16,6 +21,11 @@ pub struct DesktopIntegration {
     presence: TrayPresence,
     attended: bool,
     warned_no_tray: bool,
+    /// The tray's last content, to redraw it when a setting or the language changes.
+    last_model: TrayModel,
+    backups: Option<BackupRunner>,
+    /// `--minimized`: close the window to the tray as soon as the tray is up.
+    start_hidden: bool,
 }
 
 impl DesktopIntegration {
@@ -28,7 +38,24 @@ impl DesktopIntegration {
             presence: TrayPresence::default(),
             attended: true,
             warned_no_tray: false,
+            last_model: TrayModel::default(),
+            backups: None,
+            start_hidden: false,
         }
+    }
+
+    /// Wires the in-app backup jobs.
+    #[must_use]
+    pub fn with_backups(mut self, backups: BackupRunner) -> Self {
+        self.backups = Some(backups);
+        self
+    }
+
+    /// Starts with the window closed to the tray (only if a tray icon is shown).
+    #[must_use]
+    pub fn start_hidden(mut self, hidden: bool) -> Self {
+        self.start_hidden = hidden;
+        self
     }
 }
 
@@ -40,11 +67,16 @@ impl DesktopHooks for DesktopIntegration {
             settings: self.settings.clone(),
         };
         self.tray = tray::start(actions, &self.presence);
+        // Without a tray there would be no way back to a hidden window.
+        if self.start_hidden && self.presence.get() {
+            self.shell.send(ShellRequest::Hide);
+        }
     }
 
     fn status_changed(&mut self, status: &ShellStatus) {
+        self.last_model = TrayModel::from_status(status);
         if let Some(tray) = &mut self.tray {
-            tray.update(&TrayModel::from_status(status));
+            tray.update(&self.last_model);
         }
         let attended = status.attended();
         if attended
@@ -58,6 +90,39 @@ impl DesktopHooks for DesktopIntegration {
 
     fn prefs_changed(&mut self, prefs: &UiPrefs) {
         self.settings.update(|s| s.set_ui_prefs(*prefs));
+    }
+
+    fn app_prefs(&mut self) -> Option<AppPrefs> {
+        Some(self.settings.get().app_prefs())
+    }
+
+    fn app_prefs_changed(&mut self, prefs: &AppPrefs) {
+        let before = self.settings.get();
+        let now = self.settings.update(|s| s.set_app_prefs(prefs));
+        if (before.autostart, before.start_minimized) != (now.autostart, now.start_minimized)
+            && let Err(e) = autostart::set(now.autostart, now.start_minimized)
+        {
+            log::warn!("cannot change start at login: {e}");
+        }
+        // The tray's labels and ticks follow the language and the switches.
+        zalor_ui::i18n::set_language(prefs.effective_language());
+        if let Some(tray) = &mut self.tray {
+            tray.update(&self.last_model);
+        }
+    }
+
+    fn backup_request(&mut self, request: BackupRequest) {
+        match &self.backups {
+            Some(backups) => backups.start(request),
+            None => log::warn!("no backup runner: {request:?}"),
+        }
+    }
+
+    fn backup_status(&mut self) -> BackupStatus {
+        self.backups
+            .as_ref()
+            .map(BackupRunner::status)
+            .unwrap_or_default()
     }
 
     fn close_to_tray(&mut self) -> bool {

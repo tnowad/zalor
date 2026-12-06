@@ -287,7 +287,7 @@ mod tests {
             assert_eq!(tf("time.minutes", &[("n", "5")]), "5 phút");
         });
         with_lang(Lang::En, || {
-            assert_eq!(tf("time.minutes", &[("n", "5")]), "5 min")
+            assert_eq!(tf("time.minutes", &[("n", "5")]), "5 min");
         });
         assert_eq!(t("no.such.key"), "no.such.key");
     }
