@@ -1,0 +1,172 @@
+//! Picking a time for reminders and poll deadlines, the way PC's chips work: "In 15 minutes",
+//! "In 30 minutes" (the default), "9:00 tomorrow" or "Other" (a typed date and time).
+
+use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use egui::{RichText, Ui};
+use zalor_model::Timestamp;
+
+use crate::theme;
+
+/// One of the time chips.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Quick {
+    In15,
+    #[default]
+    In30,
+    TomorrowNine,
+    Other,
+}
+
+impl Quick {
+    const ALL: [Self; 4] = [Self::In15, Self::In30, Self::TomorrowNine, Self::Other];
+
+    fn label(self) -> &'static str {
+        match self {
+            Self::In15 => "In 15 minutes",
+            Self::In30 => "In 30 minutes",
+            Self::TomorrowNine => "9:00 tomorrow",
+            Self::Other => "Other",
+        }
+    }
+}
+
+/// A time being picked: a chip, or a typed `dd/mm/yyyy` and `HH:MM` (local time).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TimeInput {
+    pub quick: Quick,
+    pub date: String,
+    pub time: String,
+}
+
+impl Default for TimeInput {
+    fn default() -> Self {
+        Self::at(
+            Timestamp(Local::now().timestamp_millis() + 30 * 60_000),
+            Quick::In30,
+        )
+    }
+}
+
+/// The local date-time of `ms`.
+fn local(ms: i64) -> Option<NaiveDateTime> {
+    Local
+        .timestamp_millis_opt(ms)
+        .single()
+        .map(|t| t.naive_local())
+}
+
+/// ms of a local date-time (the earlier one in a DST fold).
+pub fn from_local(at: NaiveDateTime) -> Option<Timestamp> {
+    Local
+        .from_local_datetime(&at)
+        .earliest()
+        .map(|t| Timestamp(t.timestamp_millis()))
+}
+
+/// Parses `dd/mm/yyyy` and `HH:MM`.
+pub fn parse(date: &str, time: &str) -> Option<NaiveDateTime> {
+    let d = NaiveDate::parse_from_str(date.trim(), "%d/%m/%Y").ok()?;
+    let t = NaiveTime::parse_from_str(time.trim(), "%H:%M").ok()?;
+    Some(d.and_time(t))
+}
+
+impl TimeInput {
+    /// A typed time showing `at` (for editing).
+    pub fn at(at: Timestamp, quick: Quick) -> Self {
+        let naive = local(at.millis()).unwrap_or_default();
+        Self {
+            quick,
+            date: naive.format("%d/%m/%Y").to_string(),
+            time: naive.format("%H:%M").to_string(),
+        }
+    }
+
+    /// The chosen time, relative to `now` for the chips.
+    pub fn resolve(&self, now: Timestamp) -> Option<Timestamp> {
+        match self.quick {
+            Quick::In15 => Some(Timestamp(now.millis() + 15 * 60_000)),
+            Quick::In30 => Some(Timestamp(now.millis() + 30 * 60_000)),
+            Quick::TomorrowNine => {
+                let today = local(now.millis())?.date();
+                let nine = (today + Duration::days(1)).and_hms_opt(9, 0, 0)?;
+                from_local(nine)
+            }
+            Quick::Other => from_local(parse(&self.date, &self.time)?),
+        }
+    }
+
+    /// The chips, then the date and time fields for "Other".
+    pub fn show(&mut self, ui: &mut Ui, id: &str) {
+        ui.horizontal_wrapped(|ui| {
+            for q in Quick::ALL {
+                if ui.selectable_label(self.quick == q, q.label()).clicked() {
+                    self.quick = q;
+                }
+            }
+        });
+        if self.quick == Quick::Other {
+            ui.horizontal(|ui| {
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.date)
+                        .id_salt((id, "date"))
+                        .hint_text("dd/mm/yyyy")
+                        .desired_width(110.0),
+                );
+                ui.add(
+                    egui::TextEdit::singleline(&mut self.time)
+                        .id_salt((id, "time"))
+                        .hint_text("HH:MM")
+                        .desired_width(64.0),
+                );
+                if parse(&self.date, &self.time).is_none() {
+                    let p = theme::palette(ui);
+                    ui.label(RichText::new("dd/mm/yyyy HH:MM").size(12.0).color(p.error));
+                }
+            });
+        }
+    }
+}
+
+/// `HH:MM dd/mm/yyyy` of a timestamp.
+pub fn when(ts: Timestamp) -> String {
+    local(ts.millis()).map_or_else(String::new, |t| t.format("%H:%M %d/%m/%Y").to_string())
+}
+
+/// The local offset from UTC now, in seconds.
+pub fn utc_offset_s() -> i32 {
+    Local::now().offset().local_minus_utc()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chips_resolve_relative_to_now() {
+        let now = Timestamp(1_800_000_000_000);
+        let mut t = TimeInput {
+            quick: Quick::In15,
+            ..TimeInput::default()
+        };
+        assert_eq!(t.resolve(now), Some(Timestamp(now.millis() + 900_000)));
+        t.quick = Quick::TomorrowNine;
+        let at = local(t.resolve(now).unwrap().millis()).unwrap();
+        assert_eq!(at.format("%H:%M").to_string(), "09:00");
+        assert_eq!(
+            at.date(),
+            local(now.millis()).unwrap().date() + Duration::days(1)
+        );
+    }
+
+    #[test]
+    fn typed_times_roundtrip() {
+        let now = Timestamp(1_800_000_000_000);
+        let t = TimeInput::at(now, Quick::Other);
+        // Minutes only: the seconds are dropped.
+        let back = t.resolve(now).unwrap();
+        assert!((now.millis() - back.millis()) < 60_000);
+        assert!(parse("31/02/2026", "10:00").is_none());
+        assert!(parse("28/02/2026", "24:00").is_none());
+        assert!(parse(" 01/03/2026", "07:05 ").is_some());
+    }
+}

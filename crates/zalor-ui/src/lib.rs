@@ -21,6 +21,7 @@ mod conversation;
 mod dialogs;
 mod emoji_picker;
 pub mod fonts;
+mod group_tools;
 pub mod icons;
 mod info_panel;
 mod lifecycle;

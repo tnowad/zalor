@@ -14,6 +14,7 @@ use crate::chat_list::ChatList;
 use crate::contacts::ContactsView;
 use crate::conversation::{ConversationAction, ConversationView};
 use crate::dialogs::{self, Dialog, DialogAction, Page};
+use crate::group_tools::GroupToolsUi;
 use crate::info_panel::{self, InfoPanel};
 use crate::lifecycle::{Effect, Lifecycle, Surface};
 use crate::login::{LoginAction, LoginScreen};
@@ -82,6 +83,8 @@ pub struct UiApp {
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
+    /// Poll, reminder and note dialogs.
+    tools: GroupToolsUi,
     /// The info panel's toggle. Until the user uses it, the panel hides while the window is too
     /// narrow for it (`info_chosen`).
     info_open: bool,
@@ -124,6 +127,7 @@ impl UiApp {
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
+            tools: GroupToolsUi::default(),
             info_open: true,
             info_chosen: false,
             section: Section::default(),
@@ -429,6 +433,8 @@ impl UiApp {
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state()) {
             Self::dialog_action(core, action);
         }
+        let ctx = ui.ctx().clone();
+        self.tools.show(&ctx, core);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -465,11 +471,15 @@ impl UiApp {
         let wide = ui.available_width() >= info_panel::WIDTH + MIN_CONVERSATION;
         let show_info = self.info_open && (wide || self.info_chosen);
         if show_info {
-            egui::Panel::right("zalor-info")
+            let intents = egui::Panel::right("zalor-info")
                 .exact_size(info_panel::WIDTH)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::palette(ui).surface))
-                .show(ui, |ui| self.info.show(ui, core.state(), &conv));
+                .show(ui, |ui| self.info.show(ui, core.state(), &conv))
+                .inner;
+            for intent in intents {
+                self.tools.handle(core, intent);
+            }
         }
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
@@ -1106,7 +1116,11 @@ mod tests {
         // The header's call button.
         let shapes = click(&ctx, &mut rig, &mut time, crate::icons::PHONE);
         assert_eq!(
-            rig.commands.try_iter().collect::<Vec<_>>(),
+            // The open chat's board loads too (group tools).
+            rig.commands
+                .try_iter()
+                .filter(|c| !matches!(c, Command::GroupTools(_)))
+                .collect::<Vec<_>>(),
             [Command::StartCall {
                 conv: lan.clone(),
                 peer: UserId::new("lan"),

@@ -1,6 +1,6 @@
 //! The conversation info panel on the right (docs/ui-reference.md §2 S3/S4, §5 step 9): title,
-//! avatar and name, quick actions, then collapsible sections for members, photos and videos,
-//! files and links found in the loaded messages.
+//! avatar and name, quick actions, then collapsible sections for members, reminders, polls and
+//! notes (`group_tools`), photos and videos, files and links found in the loaded messages.
 
 use std::collections::HashMap;
 
@@ -9,6 +9,7 @@ use zalor_model::{
     AttachmentKind, ConvId, ConversationKind, Message, MessageBody, MessageWindow, State,
 };
 
+use crate::group_tools::{self, Intent, cards};
 use crate::message_log::{find_links, human_size, link_url};
 use crate::{avatar, icons, media, theme};
 
@@ -57,10 +58,12 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
 }
 
 impl InfoPanel {
-    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) {
+    /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
+    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
         let p = theme::palette(ui);
+        let mut intents = Vec::new();
         let Some(c) = state.conversation(conv) else {
-            return;
+            return intents;
         };
         let group = c.is_group();
         let (header, _) =
@@ -120,6 +123,18 @@ impl InfoPanel {
                     });
                 });
             }
+            let now = group_tools::now();
+            self.section(ui, "Reminders", |ui| {
+                intents.extend(cards::reminders_section(ui, state, conv, group, now));
+            });
+            if group {
+                self.section(ui, "Polls", |ui| {
+                    intents.extend(cards::polls_section(ui, state, conv, now));
+                });
+                self.section(ui, "Notes", |ui| {
+                    intents.extend(cards::notes_section(ui, state, conv));
+                });
+            }
             self.section(ui, "Photos/Videos", |ui| {
                 media_grid(ui, state, &shared.media);
             });
@@ -144,6 +159,7 @@ impl InfoPanel {
             });
             ui.add_space(16.0);
         });
+        intents
     }
 
     /// An 8 px band, then a section header with a caret that collapses `body`.

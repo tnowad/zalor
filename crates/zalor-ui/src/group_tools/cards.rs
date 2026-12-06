@@ -1,0 +1,454 @@
+//! The interactive pieces: the poll widget (vote buttons, result bars, voter count), reminder
+//! cards (join, decline, edit, delete), note rows, and the info-panel section bodies that list
+//! them.
+
+use egui::{Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, vec2};
+use zalor_model::group_tools::{Note, Poll, PollId, Reminder, ReminderResponse, Repeat};
+use zalor_model::{ConvId, State, Timestamp};
+
+use super::time::{utc_offset_s, when};
+use super::{Intent, ToolDialog};
+use crate::{icons, theme};
+
+/// What the user did in a [`poll_widget`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PollAction {
+    /// Clicked an option (toggle).
+    Vote(i64),
+    Unvote,
+    /// Open the details (voters, add an option, lock).
+    Details,
+}
+
+/// A poll with its options as vote buttons and result bars. Usable in the message log (for
+/// `group.poll` messages) as well as in the info panel.
+#[allow(clippy::too_many_lines, reason = "one widget, drawn in order")]
+pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollAction> {
+    let p = theme::palette(ui);
+    let mut action = None;
+    let open = poll.is_open(now);
+    let results = poll.results();
+    ui.label(
+        RichText::new(&poll.question)
+            .font(theme::semibold(15.0))
+            .color(p.text),
+    );
+    let mut tags = Vec::new();
+    if poll.closed {
+        tags.push("Locked".to_owned());
+    } else if let Some(d) = poll.deadline {
+        if now >= d {
+            tags.push("Ended".to_owned());
+        } else {
+            tags.push(format!("Ends {}", when(d)));
+        }
+    }
+    tags.push(
+        if poll.multi {
+            "Multiple choice"
+        } else {
+            "One choice"
+        }
+        .to_owned(),
+    );
+    if poll.anonymous {
+        tags.push("Hidden voters".to_owned());
+    }
+    if poll.hide_results && !results.visible {
+        tags.push("Results after voting".to_owned());
+    }
+    ui.label(
+        RichText::new(tags.join(" · "))
+            .size(12.0)
+            .color(p.text_secondary),
+    );
+    ui.add_space(4.0);
+    for row in &results.rows {
+        let width = ui.available_width();
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(width, 34.0),
+            if open { Sense::click() } else { Sense::hover() },
+        );
+        let painter = ui.painter();
+        painter.rect_filled(rect, CornerRadius::same(6), p.page_bg);
+        if results.visible && row.fraction > 0.0 {
+            let bar =
+                Rect::from_min_size(rect.min, vec2(rect.width() * row.fraction, rect.height()));
+            let color = if row.voted {
+                p.primary
+            } else {
+                p.text_secondary
+            };
+            painter.rect_filled(bar, CornerRadius::same(6), color.gamma_multiply(0.18));
+        }
+        if row.voted {
+            painter.rect_stroke(
+                rect,
+                CornerRadius::same(6),
+                (1.0, p.primary),
+                egui::StrokeKind::Inside,
+            );
+        }
+        // A box for multiple choice, a ring for one choice.
+        let mark = Rect::from_center_size(
+            Pos2::new(rect.min.x + 16.0, rect.center().y),
+            vec2(14.0, 14.0),
+        );
+        let radius = if poll.multi { 3 } else { 7 };
+        if row.voted {
+            painter.rect_filled(mark, CornerRadius::same(radius), p.primary);
+            painter.text(
+                mark.center(),
+                Align2::CENTER_CENTER,
+                icons::CHECK,
+                FontId::proportional(10.0),
+                p.on_primary,
+            );
+        } else {
+            painter.rect_stroke(
+                mark,
+                CornerRadius::same(radius),
+                (1.0, p.text_secondary),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let mut job = egui::text::LayoutJob::simple_singleline(
+            row.content.clone(),
+            if row.leading && results.visible {
+                theme::semibold(14.0)
+            } else {
+                theme::regular(14.0)
+            },
+            p.text,
+        );
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 84.0);
+        let galley = painter.layout_job(job);
+        painter.galley(
+            Pos2::new(rect.min.x + 32.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            p.text,
+        );
+        if results.visible {
+            painter.text(
+                Pos2::new(rect.max.x - 10.0, rect.center().y),
+                Align2::RIGHT_CENTER,
+                row.votes.to_string(),
+                theme::regular(13.0),
+                p.text_secondary,
+            );
+        }
+        if response
+            .on_hover_cursor(if open {
+                egui::CursorIcon::PointingHand
+            } else {
+                egui::CursorIcon::Default
+            })
+            .clicked()
+        {
+            action = Some(PollAction::Vote(row.id));
+        }
+        ui.add_space(4.0);
+    }
+    ui.horizontal(|ui| {
+        let voters = match results.voters {
+            0 => "No votes yet".to_owned(),
+            1 => "1 person voted".to_owned(),
+            n => format!("{n} people voted"),
+        };
+        if ui.link(voters).on_hover_text("Details").clicked() {
+            action = Some(PollAction::Details);
+        }
+        if open && poll.joined && ui.small_button("Unvote").clicked() {
+            action = Some(PollAction::Unvote);
+        }
+    });
+    action
+}
+
+/// What the user did on a [`reminder_card`].
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReminderAction {
+    Join,
+    Decline,
+    Edit,
+    Delete,
+    /// Who joined / declined.
+    Details,
+}
+
+/// `"Weekly · next 09:00 08/12/2026"`.
+pub fn schedule_text(r: &Reminder, now: Timestamp) -> String {
+    let mut text = when(r.start);
+    if r.repeat != Repeat::None {
+        text = format!("{text} · {}", r.repeat.label());
+        if let Some(next) = r.next(now, utc_offset_s())
+            && next != r.start
+        {
+            text = format!("{text} · next {}", when(next));
+        }
+    } else if r.start < now {
+        text = format!("{text} · past");
+    }
+    text
+}
+
+/// A reminder: emoji and title, time and repeat, and its actions. `group` adds join/decline.
+pub fn reminder_card(
+    ui: &mut Ui,
+    r: &Reminder,
+    group: bool,
+    now: Timestamp,
+) -> Option<ReminderAction> {
+    let p = theme::palette(ui);
+    let mut action = None;
+    let emoji = if r.emoji.is_empty() { "⏰" } else { &r.emoji };
+    ui.label(
+        RichText::new(format!("{emoji} {}", r.title))
+            .font(theme::semibold(14.0))
+            .color(p.text),
+    );
+    ui.label(
+        RichText::new(format!("{} {}", icons::CLOCK, schedule_text(r, now)))
+            .size(12.0)
+            .color(p.text_secondary),
+    );
+    ui.horizontal_wrapped(|ui| {
+        if group {
+            let joined = r.my_response == ReminderResponse::Accepted;
+            let declined = r.my_response == ReminderResponse::Declined;
+            if ui
+                .selectable_label(joined, format!("Join ({})", r.accepted))
+                .clicked()
+            {
+                action = Some(ReminderAction::Join);
+            }
+            if ui
+                .selectable_label(declined, format!("Decline ({})", r.declined))
+                .clicked()
+            {
+                action = Some(ReminderAction::Decline);
+            }
+            if ui.small_button("Who").clicked() {
+                action = Some(ReminderAction::Details);
+            }
+        }
+        if ui
+            .small_button(format!("{} Edit", icons::PENCIL_SIMPLE))
+            .clicked()
+        {
+            action = Some(ReminderAction::Edit);
+        }
+        if ui.small_button(format!("{} Delete", icons::X)).clicked() {
+            action = Some(ReminderAction::Delete);
+        }
+    });
+    action
+}
+
+/// A note row: pin mark, up to three lines of text, who edited it. Returns `true` when clicked
+/// (open it to view or edit).
+pub fn note_row(ui: &mut Ui, state: &State, n: &Note) -> bool {
+    let p = theme::palette(ui);
+    let response = ui
+        .scope(|ui| {
+            let mut job = egui::text::LayoutJob::default();
+            if n.pinned {
+                job.append(
+                    &format!("{} ", icons::PUSH_PIN),
+                    0.0,
+                    egui::TextFormat::simple(FontId::proportional(13.0), p.primary),
+                );
+            }
+            job.append(
+                &n.title,
+                0.0,
+                egui::TextFormat::simple(theme::regular(14.0), p.text),
+            );
+            job.wrap.max_rows = 3;
+            job.wrap.max_width = ui.available_width();
+            ui.label(job);
+            let by = state.display_name(if n.editor.as_str().is_empty() {
+                &n.creator
+            } else {
+                &n.editor
+            });
+            ui.label(
+                RichText::new(format!("{by} · {}", when(n.edited)))
+                    .size(12.0)
+                    .color(p.text_secondary),
+            );
+        })
+        .response
+        .interact(Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.clicked()
+}
+
+/// Padding for section bodies inside the info panel.
+fn padded<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
+    egui::Frame::new()
+        .inner_margin(egui::Margin::symmetric(16, 4))
+        .show(ui, |ui| {
+            ui.set_width(ui.available_width());
+            ui.spacing_mut().item_spacing.y = 4.0;
+            body(ui)
+        })
+        .inner
+}
+
+fn status(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    empty: &str,
+    has: bool,
+    out: &mut Vec<Intent>,
+) -> bool {
+    let Some(board) = state.group_tools().board(conv) else {
+        ui.weak("Loading…");
+        return false;
+    };
+    if let Some(e) = &board.error
+        && !has
+    {
+        ui.weak(format!("Could not load: {e}"));
+        if ui.link("Retry").clicked() {
+            out.push(Intent::Reload { conv: conv.clone() });
+        }
+        return false;
+    }
+    if board.loading && !board.loaded {
+        ui.weak("Loading…");
+        return false;
+    }
+    if !has {
+        ui.weak(empty);
+    }
+    has
+}
+
+fn create_link(ui: &mut Ui, label: &str) -> bool {
+    ui.link(RichText::new(format!("+ {label}")).size(13.0))
+        .clicked()
+}
+
+/// Body of the "Polls" info-panel section (groups).
+pub fn polls_section(ui: &mut Ui, state: &State, conv: &ConvId, now: Timestamp) -> Vec<Intent> {
+    let mut out = Vec::new();
+    padded(ui, |ui| {
+        if create_link(ui, "Create poll") {
+            out.push(Intent::Open(ToolDialog::create_poll(conv)));
+        }
+        let polls: &[Poll] = state
+            .group_tools()
+            .board(conv)
+            .map_or(&[], |b| b.polls.as_slice());
+        if status(ui, state, conv, "No polls yet", !polls.is_empty(), &mut out) {
+            for poll in polls {
+                ui.add_space(6.0);
+                ui.push_id(("poll", poll.id), |ui| {
+                    if let Some(a) = poll_widget(ui, poll, now) {
+                        out.push(poll_intent(conv, poll.id, a));
+                    }
+                });
+            }
+        }
+    });
+    out
+}
+
+/// What a [`PollAction`] means.
+pub fn poll_intent(conv: &ConvId, poll: PollId, action: PollAction) -> Intent {
+    match action {
+        PollAction::Vote(option) => Intent::Vote {
+            conv: conv.clone(),
+            poll,
+            option,
+        },
+        PollAction::Unvote => Intent::Unvote {
+            conv: conv.clone(),
+            poll,
+        },
+        PollAction::Details => Intent::Open(ToolDialog::Poll {
+            conv: conv.clone(),
+            poll,
+            new_option: String::new(),
+        }),
+    }
+}
+
+/// What a [`ReminderAction`] means.
+pub fn reminder_intent(conv: &ConvId, r: &Reminder, action: ReminderAction) -> Intent {
+    let (conv, id) = (conv.clone(), r.id.clone());
+    match action {
+        ReminderAction::Join => Intent::Respond {
+            conv,
+            id,
+            accept: true,
+        },
+        ReminderAction::Decline => Intent::Respond {
+            conv,
+            id,
+            accept: false,
+        },
+        ReminderAction::Edit => Intent::Open(ToolDialog::edit_reminder(&conv, r)),
+        ReminderAction::Delete => Intent::Open(ToolDialog::ConfirmDelete { conv, id }),
+        ReminderAction::Details => Intent::Open(ToolDialog::ReminderInfo { conv, id }),
+    }
+}
+
+/// Body of the "Reminders" info-panel section (groups and 1-1).
+pub fn reminders_section(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    group: bool,
+    now: Timestamp,
+) -> Vec<Intent> {
+    let mut out = Vec::new();
+    padded(ui, |ui| {
+        if create_link(ui, "Create reminder") {
+            out.push(Intent::Open(ToolDialog::create_reminder(conv)));
+        }
+        let list: &[Reminder] = state
+            .group_tools()
+            .board(conv)
+            .map_or(&[], |b| b.reminders.as_slice());
+        if status(ui, state, conv, "No reminders", !list.is_empty(), &mut out) {
+            for r in list {
+                ui.add_space(6.0);
+                ui.push_id(("reminder", &r.id), |ui| {
+                    if let Some(a) = reminder_card(ui, r, group, now) {
+                        out.push(reminder_intent(conv, r, a));
+                    }
+                });
+            }
+        }
+    });
+    out
+}
+
+/// Body of the "Notes" info-panel section (groups).
+pub fn notes_section(ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
+    let mut out = Vec::new();
+    padded(ui, |ui| {
+        if create_link(ui, "Create note") {
+            out.push(Intent::Open(ToolDialog::create_note(conv)));
+        }
+        let list: &[Note] = state
+            .group_tools()
+            .board(conv)
+            .map_or(&[], |b| b.notes.as_slice());
+        if status(ui, state, conv, "No notes", !list.is_empty(), &mut out) {
+            for n in list {
+                ui.add_space(6.0);
+                ui.push_id(("note", &n.id), |ui| {
+                    if note_row(ui, state, n) {
+                        out.push(Intent::Open(ToolDialog::edit_note(conv, n)));
+                    }
+                });
+            }
+        }
+    });
+    out
+}

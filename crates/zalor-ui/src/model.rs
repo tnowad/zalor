@@ -137,6 +137,18 @@ impl ModelCore {
             }
             _ => None,
         };
+        if let ClientEvent::GroupTools(zalor_model::ToolEvent::ReminderDue {
+            conv,
+            title,
+            emoji,
+            at,
+            ..
+        }) = &event
+        {
+            let notice = self.reminder_notice(conv, title, emoji, *at);
+            self.state.apply(event);
+            return Some((notice, self.status()));
+        }
         let ringing = self.ringing_call_id();
         self.collect_call_notice(&event, ringing);
         let follow_ups = self.state.apply(event);
@@ -152,6 +164,32 @@ impl ModelCore {
         }
         self.dispatch_all(follow_ups);
         pending.map(|p| (p.finish(&self.state), self.status()))
+    }
+
+    /// The desktop notice of a due reminder (shown through the same path as messages).
+    fn reminder_notice(
+        &self,
+        conv: &zalor_model::ConvId,
+        title: &str,
+        emoji: &str,
+        at: zalor_model::Timestamp,
+    ) -> MessageNotice {
+        let c = self.state.conversation(conv);
+        let conv_name = c.map_or_else(|| conv.to_string(), |c| c.name.clone());
+        let group = c.is_some_and(zalor_model::Conversation::is_group);
+        let emoji = if emoji.is_empty() { "⏰" } else { emoji };
+        MessageNotice {
+            conv: conv.clone(),
+            sender_name: if group {
+                "Reminder".to_owned()
+            } else {
+                format!("Reminder · {conv_name}")
+            },
+            conv_name,
+            group,
+            preview: format!("{emoji} {title}"),
+            ts: at,
+        }
     }
 
     /// The id of the incoming call that is ringing, if one is.
