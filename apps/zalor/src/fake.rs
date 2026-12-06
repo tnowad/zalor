@@ -18,6 +18,7 @@
 
 mod attach;
 mod contacts;
+mod group_admin;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -319,6 +320,7 @@ impl Backend for FakeBackend {
                 }
                 Command::Attach(c) => attach::command(&shared, c),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
+                Command::GroupAdmin(c) => group_admin::command(&shared, c),
                 Command::Contacts(c) => contacts::command(&shared, c),
                 Command::CreateGroup(group) => {
                     // A local group: the scripted backend has no server to ask.

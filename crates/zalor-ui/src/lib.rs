@@ -31,6 +31,7 @@ mod emoji_picker;
 pub mod fonts;
 mod forward_dialog;
 mod frame_stats;
+mod group_admin;
 mod group_tools;
 pub mod i18n;
 pub mod icons;

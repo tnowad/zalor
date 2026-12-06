@@ -3,6 +3,7 @@
 mod attach;
 mod call_group;
 pub(crate) mod contacts;
+mod group_admin;
 mod list_actions;
 mod msg_actions;
 mod snapshot;
@@ -135,6 +136,7 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
+    group_admin: crate::group_admin::GroupAdmin,
     contacts: crate::contacts::Contacts,
     /// The "new messages" divider of the open conversation.
     unread_marks: HashMap<ConvId, msg_actions::UnreadMark>,
@@ -1179,6 +1181,7 @@ impl State {
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
+            ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
@@ -1569,6 +1572,7 @@ impl State {
         self.pending_stickers.clear();
         self.uploads.clear();
         self.group_tools.clear();
+        self.group_admin = crate::group_admin::GroupAdmin::default();
         self.contacts.clear();
         self.active = None;
         self.unread_marks.clear();

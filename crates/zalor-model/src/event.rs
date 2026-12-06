@@ -10,6 +10,7 @@ use crate::domain::{
     QrImage, SyncStatus, TopMember,
 };
 use crate::emoji::EmojiSheet;
+use crate::group_admin::{AdminCommand, AdminEvent};
 use crate::group_create::NewGroup;
 use crate::group_tools::{ToolCommand, ToolEvent};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
@@ -297,6 +298,8 @@ pub enum ClientEvent {
     Attach(AttachEvent),
     /// Polls, reminders and notes ([`crate::group_tools`]).
     GroupTools(ToolEvent),
+    /// Roles, settings, join link and requests, leaving and disbanding ([`crate::group_admin`]).
+    GroupAdmin(AdminEvent),
     /// Friend requests, blocking, birthdays and lookups ([`crate::contacts`]).
     Contacts(ContactsEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
@@ -490,6 +493,9 @@ pub enum Command {
     Attach(AttachCommand),
     /// Polls, reminders and notes ([`crate::group_tools`]).
     GroupTools(ToolCommand),
+    /// Group administration ([`crate::group_admin`]); send it through
+    /// [`crate::State::admin_command`], which checks the account's role first.
+    GroupAdmin(AdminCommand),
     /// Friend requests, blocking, lookups and profiles ([`crate::contacts`]).
     Contacts(ContactsCommand),
     /// Create a group (the chat list's "New group"). Answered with

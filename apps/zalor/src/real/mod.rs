@@ -26,6 +26,7 @@
 //! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` / `SetCallCamera` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio and video |
 //! | `GroupTools` | polls, reminders and notes ([`group_tools`]) |
+//! | `GroupAdmin` | roles, settings, join link and requests, leave and disband ([`group_admin`]) |
 //!
 //! Realtime controls with `act_type` `"voip"` go to the call task as well.
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
@@ -41,6 +42,7 @@ mod contacts;
 mod e2ee;
 mod emoji;
 mod files;
+mod group_admin;
 mod group_avatars;
 mod group_create;
 mod group_tools;
@@ -1709,6 +1711,10 @@ impl<P: Platform> Runner<P> {
                     message: t("sync.not_signed_in").into(),
                 }),
             },
+            Command::GroupAdmin(c) => match live {
+                Some(live) => group_admin::command(live, c),
+                None => self.emit(group_admin::signed_out(&c)),
+            },
             Command::List(c) => match live {
                 Some(live) => chat_list::command(&live, c),
                 None => self.emit(ClientEvent::Error {
@@ -1943,6 +1949,7 @@ impl<P: Platform> Runner<P> {
                 if c.act == "join" {
                     group_create::joined(&live, &c.data);
                 }
+                group_admin::control(&live, &c);
                 live.group_event(&c);
             }
             RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {
