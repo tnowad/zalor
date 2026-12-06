@@ -19,7 +19,7 @@ use zalo_client::sync2::{
 use zalo_client::testing::{ScriptedTransport, TempDir};
 use zalo_client::{CookieJar, DomainType, HostMap, Session, SessionCodec};
 use zalo_realtime::testing::{FakeConnector, FakeServer, ServerConn, fake_connector};
-use zalo_realtime::{Backoff, MemoryQueueStore, QueueStore, RealtimeConfig};
+use zalo_realtime::{MemoryQueueStore, QueueStore, RealtimeConfig, RetryPolicy};
 use zalor_model::{
     ClientEvent, Command, ConnectionState, ConvId, ConversationKind, DeliveryStatus, MsgId,
     QrImage, Session as ModelSession, State, SyncPhase, Timestamp, UserId,
@@ -173,10 +173,10 @@ impl Platform for TestPlatform {
     }
 
     fn tune_realtime(&self, config: &mut RealtimeConfig) {
-        config.backoff = Backoff {
-            initial: Duration::from_millis(10),
-            jitter_percent: 0,
-            ..Backoff::default()
+        config.retry = RetryPolicy {
+            steps: vec![Duration::from_millis(10)],
+            noise_percent: 0,
+            ..RetryPolicy::default()
         };
     }
 }

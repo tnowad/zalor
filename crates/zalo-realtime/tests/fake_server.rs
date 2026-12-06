@@ -14,9 +14,9 @@ use tokio::time::Instant;
 use zalo_proto::Frame;
 use zalo_proto::ws::{CipherKey, queue};
 use zalo_realtime::{
-    Backoff, CloseFrame, ConnectRequest, Connector, ControlKind, DisconnectReason,
-    MemoryQueueStore, QueueId, QueueStore, RealtimeClient, RealtimeConfig, RealtimeEvent,
-    RequestError, Socket, SocketError, Sync2Control, TerminalReason, ThreadKind, WsMessage,
+    CloseFrame, ConnectRequest, Connector, ControlKind, DisconnectReason, MemoryQueueStore,
+    QueueId, QueueStore, RealtimeClient, RealtimeConfig, RealtimeEvent, RequestError, RetryPolicy,
+    Socket, SocketError, Sync2Control, TerminalReason, ThreadKind, WsMessage,
 };
 
 // ---- fake transport -------------------------------------------------------
@@ -97,9 +97,9 @@ fn config() -> RealtimeConfig {
         25,
     );
     c.ping_interval = Duration::from_secs(20);
-    c.backoff = Backoff {
-        jitter_percent: 0,
-        ..Backoff::default()
+    c.retry = RetryPolicy {
+        noise_percent: 0,
+        ..RetryPolicy::default()
     };
     c
 }
@@ -848,12 +848,23 @@ async fn keepalive_pong_and_ping_timeout() {
         .unwrap(),
     );
     let sent = Instant::now();
-    let RealtimeEvent::Disconnected { reason, retry_in } = h.event().await else {
+    // Official: 5 more pings, each 1 s after the 5 s pong timeout.
+    for n in 1..=5u32 {
+        let (f, _) = conn.next_json().await;
+        assert_eq!((f.cmd, f.sub_cmd), (2, 1));
+        assert_eq!(Instant::now() - sent, Duration::from_secs(6) * n);
+    }
+    let RealtimeEvent::Disconnected {
+        reason,
+        retry_in,
+        attempt,
+    } = h.event().await
+    else {
         panic!()
     };
     assert_eq!(reason, DisconnectReason::PingTimeout);
-    assert_eq!(Instant::now() - sent, Duration::from_secs(5));
-    assert_eq!(retry_in, Duration::from_secs(1));
+    assert_eq!(Instant::now() - sent, Duration::from_secs(35));
+    assert_eq!((retry_in, attempt), (Duration::from_secs(2), 1));
     assert!(matches!(
         h.event().await,
         RealtimeEvent::Connecting { attempt: 2, .. }
@@ -1056,38 +1067,54 @@ async fn takeover_is_terminal() {
         Some(WsMessage::Close(Some(CloseFrame { code: 1000, .. })))
     ));
     assert!(h.client.handle().is_closed());
-    // No reconnect.
+    // No reconnect, not even when asked.
+    h.client.handle().reconnect_now();
     assert!(h.accepted.recv().await.is_none());
 }
 
 #[tokio::test(start_paused = true)]
 async fn drop_reconnect_rotation_and_backoff() {
-    let mut h = start(config());
+    let mut cfg = config();
+    cfg.retry.reset_endpoint = Duration::from_mins(1);
+    let mut h = start(cfg);
+    let disconnected = |reason, secs, attempt| RealtimeEvent::Disconnected {
+        reason,
+        retry_in: Duration::from_secs(secs),
+        attempt,
+    };
 
-    // Dropped before the handshake: rotate to ws2 after 1 s.
+    // Dropped before the handshake: retry on ws1 after 2 s (official round one).
     assert!(matches!(h.event().await, RealtimeEvent::Connecting { .. }));
     drop(h.accept().await);
     let t = Instant::now();
-    assert_eq!(
-        h.event().await,
-        RealtimeEvent::Disconnected {
-            reason: DisconnectReason::Eof,
-            retry_in: Duration::from_secs(1)
-        }
-    );
+    assert_eq!(h.event().await, disconnected(DisconnectReason::Eof, 2, 1));
 
-    // Then two refused upgrades: back to ws1 after 2 s, ws2 after 4 s.
+    // Two refused upgrades. The second endpoint failure in a row on ws1
+    // moves to ws2; the delays follow 2, 3, 5 s.
     h.refuse.lock().unwrap().extend([503, 503]);
     assert!(
-        matches!(h.event().await, RealtimeEvent::Connecting { attempt: 2, url } if url.starts_with("wss://ws2.test/?"))
+        matches!(h.event().await, RealtimeEvent::Connecting { attempt: 2, url } if url.starts_with("wss://ws1.test/?"))
     );
-    assert_eq!(Instant::now() - t, Duration::from_secs(1));
+    assert_eq!(Instant::now() - t, Duration::from_secs(2));
     assert_eq!(
         h.event().await,
-        RealtimeEvent::Disconnected {
-            reason: DisconnectReason::HttpStatus(503),
-            retry_in: Duration::from_secs(2)
-        }
+        disconnected(DisconnectReason::HttpStatus(503), 3, 2)
+    );
+    assert!(
+        h.refused
+            .recv()
+            .await
+            .unwrap()
+            .url
+            .starts_with("wss://ws1.test/?")
+    );
+    assert!(
+        matches!(h.event().await, RealtimeEvent::Connecting { attempt: 3, url } if url.starts_with("wss://ws2.test/?"))
+    );
+    assert_eq!(Instant::now() - t, Duration::from_secs(5));
+    assert_eq!(
+        h.event().await,
+        disconnected(DisconnectReason::HttpStatus(503), 5, 3)
     );
     assert!(
         h.refused
@@ -1097,36 +1124,221 @@ async fn drop_reconnect_rotation_and_backoff() {
             .url
             .starts_with("wss://ws2.test/?")
     );
-    assert!(
-        matches!(h.event().await, RealtimeEvent::Connecting { attempt: 3, url } if url.starts_with("wss://ws1.test/?"))
-    );
-    assert!(matches!(
-        h.event().await,
-        RealtimeEvent::Disconnected { retry_in, .. } if retry_in == Duration::from_secs(4)
-    ));
-    assert!(
-        h.refused
-            .recv()
-            .await
-            .unwrap()
-            .url
-            .starts_with("wss://ws1.test/?")
-    );
 
-    // ws2 accepts: authenticated, then the server drops the connection.
+    // ws2 accepts, then drops: the backoff restarts and the host is kept.
     let conn = h.connected(&KEY).await;
+    assert_eq!(Instant::now() - t, Duration::from_secs(10));
     assert!(conn.request.url.starts_with("wss://ws2.test/?"));
     drop(conn);
-    // After an authenticated session the backoff restarts and the host is kept.
+    assert_eq!(h.event().await, disconnected(DisconnectReason::Eof, 2, 1));
+    let mut conn = h.connected(&KEY).await;
+    assert!(conn.request.url.starts_with("wss://ws2.test/?"));
+
+    // A minute after moving away, the next connect goes back to ws1.
+    for _ in 0..3 {
+        conn.answer_ping().await;
+    }
+    drop(conn);
+    assert_eq!(h.event().await, disconnected(DisconnectReason::Eof, 2, 1));
+    let conn = h.connected(&KEY).await;
+    assert!(conn.request.url.starts_with("wss://ws1.test/?"));
+}
+
+/// Past round one (8 retries) the delays are Fibonacci multiples of 2 s,
+/// capped at 60 s.
+#[tokio::test(start_paused = true)]
+async fn round_two_backoff() {
+    let mut h = start(config());
+    h.refuse.lock().unwrap().extend([503; 14]);
+    let mut delays = Vec::new();
+    for _ in 0..14 {
+        assert!(matches!(h.event().await, RealtimeEvent::Connecting { .. }));
+        let RealtimeEvent::Disconnected { retry_in, .. } = h.event().await else {
+            panic!()
+        };
+        delays.push(retry_in.as_secs());
+    }
+    assert_eq!(delays, [2, 3, 5, 8, 8, 8, 8, 8, 2, 4, 6, 10, 16, 26]);
+}
+
+/// The server stops answering pings: a missed pong is retried, a late answer
+/// keeps the connection.
+#[tokio::test(start_paused = true)]
+async fn missed_pong_then_answer_keeps_the_connection() {
+    let mut h = start(config());
+    let mut conn = h.connected(&KEY).await;
+    let t0 = Instant::now();
+    // The interval ping goes unanswered ...
+    let (f, _) = conn.next_json().await;
+    assert_eq!(f.cmd, 2);
+    assert_eq!(Instant::now() - t0, Duration::from_secs(20));
+    // ... the re-ping 6 s later is answered.
+    conn.answer_ping().await;
+    assert_eq!(Instant::now() - t0, Duration::from_secs(26));
+    // The next ping is the regular one, on the interval.
+    conn.answer_ping().await;
+    assert_eq!(Instant::now() - t0, Duration::from_secs(40));
+    assert!(h.accepted.try_recv().is_err(), "no reconnect");
+}
+
+/// Close codes: 3000 (`NOT_AUTHENTICATED`) and 3003 (`KICK_CONNECTION`) are
+/// retried as in the official client, 3003 after 60 s; a configured
+/// terminal code ends the client.
+#[tokio::test(start_paused = true)]
+async fn close_codes() {
+    let close = |conn: &ServerConn, code: u16| {
+        conn.to_client
+            .send(WsMessage::Close(Some(CloseFrame {
+                code,
+                reason: "r".into(),
+            })))
+            .unwrap();
+    };
+    let closed = |code| DisconnectReason::Closed {
+        code: Some(code),
+        reason: "r".into(),
+    };
+    let mut cfg = config();
+    cfg.terminal_close_codes = vec![4999];
+    let mut h = start(cfg);
+    let conn = h.connected(&KEY).await;
+    close(&conn, 3000);
+    let t = Instant::now();
+    assert!(matches!(
+        h.event().await,
+        RealtimeEvent::Disconnected { reason, retry_in, attempt: 1 }
+            if reason == closed(3000) && retry_in == Duration::from_secs(2)
+    ));
+    let conn = h.connected(&KEY).await;
+    assert_eq!(Instant::now() - t, Duration::from_secs(2));
+    assert!(conn.request.url.starts_with("wss://ws1.test/?"));
+    close(&conn, 3003);
+    let t = Instant::now();
+    assert!(matches!(
+        h.event().await,
+        RealtimeEvent::Disconnected { reason, retry_in, .. }
+            if reason == closed(3003) && retry_in == Duration::from_mins(1)
+    ));
+    let conn = h.connected(&KEY).await;
+    assert_eq!(Instant::now() - t, Duration::from_mins(1));
+    close(&conn, 1001);
+    assert!(matches!(
+        h.event().await,
+        RealtimeEvent::Disconnected { reason, .. } if reason == closed(1001)
+    ));
+    let conn = h.connected(&KEY).await;
+    close(&conn, 4999);
+    assert_eq!(
+        h.event().await,
+        RealtimeEvent::Terminated(TerminalReason::ServerClosed {
+            code: 4999,
+            reason: "r".into()
+        })
+    );
+    assert!(h.client.recv().await.is_none());
+}
+
+/// AUTHEN with a non-zero `error_code` (and refused upgrades) are retried on
+/// the schedule, without moving to another endpoint for a bad handshake.
+#[tokio::test(start_paused = true)]
+async fn rejected_auth_is_retried() {
+    let mut h = start(config());
+    let t = Instant::now();
+    for (n, secs) in [(1u32, 2u64), (2, 3), (3, 5)] {
+        assert!(
+            matches!(h.event().await, RealtimeEvent::Connecting { url, .. } if url.starts_with("wss://ws1.test/?"))
+        );
+        let conn = h.accept().await;
+        let mut f = inner_push(
+            1,
+            1,
+            2,
+            &json!({"error_code": 102, "error_message": "auth", "data": {}}),
+            &KEY,
+        );
+        let mut v: Value = serde_json::from_slice(&f.payload).unwrap();
+        v["key"] = json!(B64.encode(KEY));
+        f.payload = serde_json::to_vec(&v).unwrap();
+        conn.send(&f);
+        assert!(matches!(
+            h.event().await,
+            RealtimeEvent::Disconnected {
+                reason: DisconnectReason::Handshake(_),
+                retry_in,
+                attempt,
+            } if retry_in == Duration::from_secs(secs) && attempt == n
+        ));
+    }
+    assert_eq!(Instant::now() - t, Duration::from_secs(5));
+    // A 401 on the upgrade is retried too.
+    h.refuse.lock().unwrap().push_back(401);
+    assert!(matches!(h.event().await, RealtimeEvent::Connecting { .. }));
+    assert!(matches!(
+        h.event().await,
+        RealtimeEvent::Disconnected {
+            reason: DisconnectReason::HttpStatus(401),
+            attempt: 4,
+            ..
+        }
+    ));
+    let _conn = h.connected(&KEY).await;
+}
+
+/// `reconnect_now` skips the wait while disconnected and drops a live
+/// socket; queues resume from their stored `lastId` either way.
+#[tokio::test(start_paused = true)]
+async fn reconnect_now_resumes_queues() {
+    let store = Arc::new(MemoryQueueStore::new());
+    let mut cfg = config();
+    cfg.queue_store = store.clone();
+    let mut h = start(cfg);
+    let handle = h.client.handle();
+    let auth = auth_data(&[queue::MSG_GROUP], &[]);
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    let (_, v) = conn.next_json().await;
+    assert_eq!(v["lastId"], json!(0));
+    conn.send(&push(
+        511,
+        1,
+        2,
+        &json!({"more": 0, "groupMsgs": [], "reqId": v["reqId"],
+            "queueStatus": {"511_1": {"ids": [], "lastId": "60", "evict": 0}}}),
+        &KEY,
+    ));
+    assert!(matches!(h.event().await, RealtimeEvent::Batch(_)));
+
+    // Dropped: the retry would wait 2 s; reconnect_now starts it at once.
+    drop(conn);
+    assert!(matches!(
+        h.event().await,
+        RealtimeEvent::Disconnected { attempt: 1, .. }
+    ));
+    let t = Instant::now();
+    handle.reconnect_now();
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    assert_eq!(Instant::now(), t);
+    let (f, v) = conn.next_json().await;
+    assert_eq!((f.cmd, v["first"].clone()), (511, json!(true)));
+    assert_eq!(v["lastId"], json!("60"));
+
+    // While connected: close with 1000 and reconnect without a delay.
+    handle.reconnect_now();
+    assert!(matches!(
+        conn.from_client.recv().await,
+        Some(WsMessage::Close(Some(CloseFrame { code: 1000, .. })))
+    ));
     assert_eq!(
         h.event().await,
         RealtimeEvent::Disconnected {
-            reason: DisconnectReason::Eof,
-            retry_in: Duration::from_secs(1)
+            reason: DisconnectReason::Requested,
+            retry_in: Duration::ZERO,
+            attempt: 0,
         }
     );
-    let conn = h.connected(&KEY).await;
-    assert!(conn.request.url.starts_with("wss://ws2.test/?"));
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    assert_eq!(Instant::now(), t);
+    let (_, v) = conn.next_json().await;
+    assert_eq!(v["lastId"], json!("60"));
 }
 
 #[tokio::test(start_paused = true)]
@@ -1144,7 +1356,7 @@ async fn establish_timeout_and_retries_exhausted() {
             ..
         }
     ));
-    assert_eq!(Instant::now() - t, Duration::from_secs(10));
+    assert_eq!(Instant::now() - t, Duration::from_secs(15));
     assert!(matches!(h.event().await, RealtimeEvent::Connecting { .. }));
     let _silent2 = h.accept().await;
     assert_eq!(
@@ -1172,43 +1384,9 @@ async fn handshake_without_key_is_retried() {
 }
 
 #[tokio::test(start_paused = true)]
-async fn terminal_close_code_and_shutdown() {
-    let mut h = start(config());
-    let conn = h.connected(&KEY).await;
-    conn.to_client
-        .send(WsMessage::Close(Some(CloseFrame {
-            code: 3003,
-            reason: "kick".into(),
-        })))
-        .unwrap();
-    assert_eq!(
-        h.event().await,
-        RealtimeEvent::Terminated(TerminalReason::ServerClosed {
-            code: 3003,
-            reason: "kick".into()
-        })
-    );
-
+async fn shutdown_closes_the_socket() {
     let mut h = start(config());
     let mut conn = h.connected(&KEY).await;
-    // A non-terminal close reconnects.
-    conn.to_client
-        .send(WsMessage::Close(Some(CloseFrame {
-            code: 1001,
-            reason: String::new(),
-        })))
-        .unwrap();
-    assert!(matches!(
-        h.event().await,
-        RealtimeEvent::Disconnected {
-            reason: DisconnectReason::Closed {
-                code: Some(1001),
-                ..
-            },
-            ..
-        }
-    ));
-    conn = h.connected(&KEY).await;
     h.client.handle().shutdown();
     assert_eq!(
         h.event().await,

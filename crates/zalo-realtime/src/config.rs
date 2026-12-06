@@ -7,6 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::queue::{MemoryQueueStore, QueueStore};
+use crate::supervisor::RetryPolicy;
 
 /// `Origin` sent by zca-js and ctdozlite on the handshake.
 pub const DEFAULT_ORIGIN: &str = "https://chat.zalo.me";
@@ -35,9 +36,20 @@ pub struct RealtimeConfig {
     pub ping_interval: Duration,
     /// How long to wait for a pong carrying the ping's `eventId` (official: 5 s).
     pub pong_timeout: Duration,
+    /// Extra pings after a missed pong before the connection counts as dead
+    /// (official `retries[5013]`: 5, `reping_delay` apart).
+    pub pong_retries: u32,
+    /// Wait between a missed pong and the next ping (official: 1 s).
+    pub reping_delay: Duration,
+    /// On a ping tick, reconnect at once when the last pong is older than
+    /// this by the wall clock (official `ping_max_timeout` 300 s,
+    /// `ABNORMAL_STOP_PING`). Catches a socket that went stale over a
+    /// suspend. `None` disables the check.
+    pub ping_max_timeout: Option<Duration>,
     /// Connect + cmd 1 handshake deadline (`establish_timeout`).
     pub establish_timeout: Duration,
-    pub backoff: Backoff,
+    /// Reconnect delays and endpoint rotation.
+    pub retry: RetryPolicy,
     /// Consecutive failed attempts (without a completed handshake in between)
     /// before giving up. `None` retries forever.
     pub max_retries: Option<u32>,
@@ -67,8 +79,11 @@ impl std::fmt::Debug for RealtimeConfig {
             .field("zpw_type", &self.zpw_type)
             .field("ping_interval", &self.ping_interval)
             .field("pong_timeout", &self.pong_timeout)
+            .field("pong_retries", &self.pong_retries)
+            .field("reping_delay", &self.reping_delay)
+            .field("ping_max_timeout", &self.ping_max_timeout)
             .field("establish_timeout", &self.establish_timeout)
-            .field("backoff", &self.backoff)
+            .field("retry", &self.retry)
             .field("max_retries", &self.max_retries)
             .field("terminal_close_codes", &self.terminal_close_codes)
             .field("max_pending_frames", &self.max_pending_frames)
@@ -81,10 +96,12 @@ impl std::fmt::Debug for RealtimeConfig {
 
 impl RealtimeConfig {
     /// Defaults: ping every 180 s ([`DEFAULT_PING_INTERVAL`], the server's
-    /// value in capture web-1), pong timeout 5 s, establish timeout 10 s,
-    /// backoff 1 s doubling to 30 s with 20 % jitter, unlimited retries,
-    /// terminal close codes 3000 (`NOT_AUTHENTICATED`; zca-js: duplicate
-    /// connection), 3001 (`READ_MAX_CONNECTION`), 3003 (`KICK_CONNECTION`),
+    /// value in capture web-1), pong timeout 5 s with 5 more pings 1 s
+    /// apart, a stale-pong check at 300 s, establish timeout 15 s (official
+    /// `establish_timeout`), the official retry schedule
+    /// ([`RetryPolicy::default`]), unlimited retries, no terminal close codes
+    /// (the official client closes and retries on 3000 `NOT_AUTHENTICATED`
+    /// and 3003 `KICK_CONNECTION`; only the cmd 3000 frame ends the client),
     /// request timeout 10 s, queue pulls on with up to 20 follow-ups, and an
     /// in-memory [`MemoryQueueStore`].
     pub fn new(
@@ -103,10 +120,13 @@ impl RealtimeConfig {
             zpw_type,
             ping_interval: DEFAULT_PING_INTERVAL,
             pong_timeout: Duration::from_secs(5),
-            establish_timeout: Duration::from_secs(10),
-            backoff: Backoff::default(),
+            pong_retries: 5,
+            reping_delay: Duration::from_secs(1),
+            ping_max_timeout: Some(Duration::from_mins(5)),
+            establish_timeout: Duration::from_secs(15),
+            retry: RetryPolicy::default(),
             max_retries: None,
-            terminal_close_codes: vec![3000, 3001, 3003],
+            terminal_close_codes: Vec::new(),
             max_pending_frames: 256,
             request_timeout: Duration::from_secs(10),
             pull_queues: true,
@@ -179,52 +199,6 @@ impl RealtimeConfig {
     }
 }
 
-/// Exponential reconnect backoff with jitter.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Backoff {
-    /// Delay before the first retry.
-    pub initial: Duration,
-    pub max: Duration,
-    /// Multiplier per consecutive failure.
-    pub factor: u32,
-    /// Random spread of each delay, in percent (0 = deterministic). The
-    /// official client adds noise too (`retry_noise_factor`).
-    pub jitter_percent: u8,
-}
-
-impl Default for Backoff {
-    fn default() -> Self {
-        Self {
-            initial: Duration::from_secs(1),
-            max: Duration::from_secs(30),
-            factor: 2,
-            jitter_percent: 20,
-        }
-    }
-}
-
-impl Backoff {
-    /// Delay before retry number `failures` (1-based). `random` is any u64,
-    /// used for the jitter.
-    pub fn delay(&self, failures: u32, random: u64) -> Duration {
-        let exp = failures.saturating_sub(1).min(32);
-        let mult = u128::from(self.factor.max(1)).saturating_pow(exp);
-        let base = self
-            .initial
-            .as_millis()
-            .saturating_mul(mult)
-            .min(self.max.as_millis());
-        let spread = base * u128::from(self.jitter_percent.min(100)) / 100;
-        let ms = if spread == 0 {
-            base
-        } else {
-            // base - spread ..= base + spread
-            base - spread + u128::from(random) % (2 * spread + 1)
-        };
-        Duration::from_millis(u64::try_from(ms).unwrap_or(u64::MAX))
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -259,22 +233,6 @@ mod tests {
             "wss://h/p?a=1&zpw_ver=698&zpw_type=25&t=1"
         );
         assert!(c.url_for(3, 1).is_none());
-    }
-
-    #[test]
-    fn backoff_grows_and_caps() {
-        let b = Backoff {
-            jitter_percent: 0,
-            ..Backoff::default()
-        };
-        let secs: Vec<u64> = (1..=7).map(|n| b.delay(n, 0).as_secs()).collect();
-        assert_eq!(secs, [1, 2, 4, 8, 16, 30, 30]);
-        assert_eq!(b.delay(1000, 0), Duration::from_secs(30));
-        let j = Backoff::default();
-        for r in [0, 1, u64::MAX, 12345] {
-            let d = j.delay(1, r).as_millis();
-            assert!((800..=1200).contains(&d), "{d}");
-        }
     }
 
     #[test]
