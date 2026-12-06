@@ -64,6 +64,14 @@ sudo apt-get install pkg-config libdbus-1-dev libasound2-dev   # Debian, Ubuntu
 sudo pacman -S --needed pkgconf dbus alsa-lib                  # Arch
 ```
 
+Video calls add a C++ compiler (OpenH264 is compiled from source by `openh264-sys2`; `nasm`
+is used for its assembly when present, otherwise the plain C++ paths are built) and, on Linux,
+`libclang` (bindgen for the V4L2 bindings of the nokhwa camera crate; the screenshot tool already
+needs it). The binary then also links `libstdc++`. H.264 is covered by patents: Cisco's
+royalty-free licence applies only to the OpenH264 binaries Cisco distributes, not to this source
+build. Distributors in countries where that matters can switch `openh264` to its `libloading`
+feature and load Cisco's `libopenh264` at runtime instead.
+
 `zalor-desktop` links only glibc, libgcc, libdbus-1 and libasound; the CLI does not need ALSA.
 winit and wgpu load Wayland, X11, xkbcommon, Vulkan and GL with `dlopen` at runtime. ALSA
 reaches PipeWire or PulseAudio through the host's ALSA plugins (`pipewire-alsa` or

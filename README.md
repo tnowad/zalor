@@ -131,6 +131,20 @@ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
 ```
 
+`crates/zalo-call-media` compiles in Cisco's [OpenH264](https://github.com/cisco/openh264) (H.264
+for video calls), built from source by the `openh264-sys2` crate. BSD-2-Clause. Copyright (c)
+2013, Cisco Systems. All rights reserved. Redistribution and use in source and binary forms, with
+or without modification, are permitted provided that the following conditions are met: (1)
+redistributions of source code must retain the above copyright notice, this list of conditions
+and the following disclaimer; (2) redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following disclaimer in the documentation
+and/or other materials provided with the distribution. THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT
+HOLDERS AND CONTRIBUTORS "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES ARE DISCLAIMED; IN NO EVENT
+SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE FOR ANY DAMAGES ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE. (Full text: `upstream/LICENSE` in the `openh264-sys2` crate.) H.264 is
+covered by patents; Cisco's royalty-free licence covers only the binaries Cisco itself
+distributes, not this source build (see docs/packaging.md).
+
 `crates/zalor-ui` bundles these fonts:
 
 - [Inter](https://github.com/rsms/inter) Regular and SemiBold

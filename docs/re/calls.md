@@ -1,7 +1,7 @@
 # 1-1 calls: signalling and media
 
 Stage 3. How a Zalo 1-1 voice/video call is offered, answered, declined and ended, how the
-relay, session and keys are handed out, and how audio is carried. It also maps each step to the
+relay, session and keys are handed out, and how audio and video are carried (video: §9). It also maps each step to the
 zalor code in `crates/zalo-call` and `crates/zalo-call-media`.
 
 ## 0. Sources and markers
@@ -260,9 +260,9 @@ covers the session logic.
 - Audio up: `MsgType 3 | u32 token LE | SRTP(RTP)`. Audio down: `MsgType 4 | SRTP(RTP)`, no token.
   **[V-engine]**
 - No peer audio for 20 s: hang up. **[V-engine]**
-- RTCP feedback (TWCC 50 ms, SR/RR 1 s), video (types 13/14) and P2P (type 0x7f; bind to the
-  peer's candidates; the phone moves to P2P on its own) are implemented in zcall. They are **not**
-  in `RelaySession` yet.
+- RTCP feedback (TWCC 50 ms, SR/RR 1 s) and video (types 13/14) are in `RelaySession`; see §9.
+  P2P (type 0x7f; bind to the peer's candidates; the phone moves to P2P on its own) is
+  implemented in zcall but **not** in `RelaySession` yet.
 
 ### 4.3 Keys: no in-band key exchange
 
@@ -361,5 +361,181 @@ the paths and keys, **[V-engine]** for the flow. `CallEngine` ignores `CallContr
 - Whether the server accepts 402 / 416 without `imei` beyond what the bundle sends.
 - The meaning of the `ReqForward` sub 10 words, and of sub 8.
 - P2P (the phone moves audio to P2P when it can, and relay audio may thin out without our
-  binding), RTCP feedback and video are missing from `RelaySession`.
+  binding) is missing from `RelaySession`.
+- Video (§9.10): whether the phone answers our NACKs with retransmissions, whether it accepts
+  our retransmissions (we resend the identical SRTP packet), what `requestaudio2video` (12056)
+  does, and the send-side bandwidth estimator (we stay on the start rung).
 - Echo cancellation and noise suppression for the cpal path.
+
+## 9. Video
+
+1-1 video calls. Sources as in §0: the call controller of the PC bundle (**[V-bundle]**), and
+zcall's `native-engine/video.js`, `backends/zrtc-media.js`, `rtcp.js`, `send-rate.js`,
+`engine-core.js` and its call window `plugins/zcall/ui/call.js` (**[V-engine]**, with the dates of
+the zcall captures and live tests they cite). **[I]** marks what is inferred. zalor has no capture
+of a video call either.
+
+### 9.1 Asking for a video call
+
+- The bundle's `makeCall` sends `type` 1 (voice) or 3 (video) to the native helper, 5 / 6 for
+  groups (`o = group ? (video ? 6 : 5) : (video ? 3 : 1)`). **[V-bundle]**
+- 401 `requestcall` carries it as `typeRequest` 3; 405 `cancel` as `callType` 1; `extendData`
+  has `callType` 1 and `video: {codec: [{name: "h264", payload: 97}]}`, `supportHevcDecode` 0.
+  The `codec` field of 401 / 416 / 402 stays the Opus list. **[V-engine]**
+- The callee learns it from the caller's `extendData.callType` (1 = video) in `request.params`.
+  **[V-engine]**
+- 12056 `/api/voicecall/requestaudio2video` is in the bundle's API table, but its `sendSignal`
+  switch has no case for it: the PC client never sends it. **[V-bundle]** What it does is
+  unknown. **[I]**
+
+### 9.2 Codec and packetization
+
+- H.264. With `supportHevcDecode` 0 the phone sends H.264 (High profile, progressive, CABAC);
+  with HEVC announced it sends H.265 in the same packetization. **[V-engine]** (capture
+  2026-10-01) VP8 / VP9 are not used.
+- What the PC side sends: zcall's call window encodes with WebCodecs (Chromium's OpenH264):
+  `avc1.42E01E` (Constrained Baseline, level 3.0) up to 640 pixels on the long side, `42E028`
+  (level 4.0) above, Annex-B, real-time; a 1920x1080 picture at level 3.0 never showed on the
+  phone. **[V-engine]** Whether Zalo's own `ZaloCall` encodes Baseline too is not known; the
+  phone decodes zcall's. **[I]**
+- **Not RFC 6184.** The RTP payload is a piece of the **whole Annex-B access unit** (start codes
+  included): either the whole unit (it starts with `00 00`), or a fragment behind a 2-byte header
+  `1c 80` (first), `1c 00` (middle), `1c 40` (last). `1c` reads as an FU-A indicator (type 28, NRI
+  0) and the second byte as an FU header with S / E bits and NAL type 0, but the unit cut up is
+  the access unit, not one NAL unit. The phone's fragments carry 1068 bytes (1070 with the
+  header). The marker bit is on the last packet of a frame; all packets of a frame share the
+  timestamp. **[V-engine]** (capture 2026-10-01)
+- Group calls use another packetization (SVC NAL units 14 / 15 / 20 dropped, an SFU extension);
+  not covered here. **[V-engine]**
+
+### 9.3 RTP, SSRC, relay and SRTP
+
+- Payload types: **98** on every packet of a key frame (SPS / PPS / IDR), **97** on the others,
+  one RTP sequence for both. The phone also sends **PT 100** with a sequence of its own (FEC?);
+  zcall ignores it. **[V-engine]** zalor drops PT 100 before the ROC, NACK and statistics, so
+  its sequence cannot disturb them. **[I]**
+- SSRC = the sender's media UID, **the same SSRC as its audio**, with a video sequence number and
+  ROC of its own; clock 90 kHz. Our header is the 20-byte audio layout (`0x90`, one-byte
+  extension `0xBEDE` with transport-cc id 5) with PT 97 / 98 and the marker. The transport-wide
+  sequence is **shared** by audio and video. **[V-engine]**
+- Relay: up as `MsgType` 13 (`0x0d`) with the u32 LE token, down as 14 (`0x0e`) without it, on
+  the same relay, socket and token as the audio. P2P: kinds 8 (video) and 9 (video RTCP).
+  **[V-engine]**
+- SRTP: the same session keys as audio (§4.3), AES-CM + HMAC-SHA1-80, indexed by the video
+  sequence and ROC. **[V-engine]** Since audio and video share the SSRC and the keys but count
+  their sequences separately, an audio and a video packet with the same index get the same
+  AES-CM keystream (a two-time pad). zalor matches the wire format. **[I]**
+- RTCP is plain (no SRTCP) behind the 5-byte relay header: `MsgType` 5 (`0x05`, the "audio FEC"
+  type) carries the audio RTCP, 15 (`0x0f`) the video RTCP; sender SSRC = our UID, media SSRC =
+  the peer's UID. **[V-engine]** (strace of `ZaloCall.exe`, 2026-09-29 / 30)
+
+### 9.4 Resolution, frame rate and bitrate (`zrtc_config`)
+
+- The server sends a ladder in `zrtc_config.bwProfiles` (`[{id, res, fps, bitrate}]`, res = the
+  shorter side). Seen in a call of 2026-10-08: id 1 240p 8 fps 30 kb/s, 2 240p 10 / 100, 3 360p
+  15 / 300, 4 360p 20 / 500, 5 360p 24 / 700, 6 480p 24 / 900, 7 720p 24 / 1100. Bounds:
+  `maxWidth` / `maxHeight` (1280 x 720), `codecMaxFps` (24), `maxBitrate` (1500),
+  `startupBitrate` (300), `keyFrameIntervalMs` (0 = key frames only on request), and
+  `bweSendSideHighLoss` / `bweSendSideLowLoss` (10 / 2 %). **[V-engine]**
+- Landscape sizes per rung: 426x240, 640x360, 848x480 (a multiple of 16), 1280x720. **[V-engine]**
+- macOS `ZaloCall` moves along the ladder with webrtc's send-side estimator (GoogCC: delay and
+  loss from transport-cc, "Feedback timed out"). zcall's `send-rate.js` approximates it.
+  **[V-engine]** There is no in-band resolution negotiation: each side encodes what its rung says
+  and the decoder follows the SPS. **[I]**
+- zalor: `zalo_call::video::plan_from_zrtc_config` reads the ladder (rungs under 100 kb/s are
+  dropped, as zcall does) and starts on the highest rung at or under `startupBitrate`: 640x360,
+  15 fps, 300 kb/s with the defaults. **It does not adapt yet** (no bandwidth estimator).
+
+### 9.5 RTCP feedback
+
+- What `ZaloCall.exe` sends: transport-cc (RTPFB fmt 15) about every 50 ms on the audio channel,
+  covering audio and video; SR + SDES (empty CNAME) about once a second on the audio channel; RR
+  (or SR) + SDES, generic NACK (RTPFB fmt 1) and PLI (PSFB fmt 1) on the video channel.
+  **[V-engine]** No REMB or TMMBR was seen; bandwidth runs on transport-cc. **[I]**
+- Without this feedback the phone's estimator sees a dead return path and stays on its lowest
+  rung (240p, 8 fps, 30 kb/s; measured 2026-10-01). **[V-engine]**
+- Key frame requests: the phone's PLI (PSFB fmt 1) or FIR (PSFB fmt 4) naming our SSRC asks for an
+  IDR. **[V-engine]** zcall sends a PLI on a hole in the received video or a decoder error, at
+  most one a second. **[V-engine]**
+- NACK: zcall NACKs a hole of up to 64 packets at once, then every 40 ms, 5 times, forgotten after
+  400 ms. **[V-engine]** zcall does not answer the phone's NACKs. Whether the phone retransmits
+  for ours, and whether it NACKs us expecting a retransmission, is not known. **[I]**
+
+zalor (`RelaySession`): transport-cc every 50 ms and SR + SDES every second (type 5), RR + SDES
+every second once video arrived (type 15), NACK as above, `request_key_frame` (PLI, at most one a
+second), `RelayEvent::KeyFrameRequest(Pli | Fir)` for the peer's requests, and a retransmission
+of the identical SRTP packet for each NACKed sequence still in a 512-packet history **[I]**.
+`RelayConfig::rtcp` turns the feedback off (it is on for voice calls too, as `ZaloCall.exe` does).
+
+### 9.6 Key frames and sending
+
+- Until our first key frame went out the phone shows nothing, so other frames are dropped and a
+  key frame is asked of the encoder instead. **[V-engine]**
+- The phone sends key frames rarely (2 in a 20 s call), so a hole is decoded through (the decoder
+  conceals it) rather than freezing until the next key frame; only the very first frame must be
+  a key frame. Frames go out in sequence order; a complete frame waits up to 200 ms (at most 3
+  frames) for an earlier one. **[V-engine]** (over P2P packets came up to ~13 late)
+- With `keyFrameIntervalMs` 0, zcall still sends a key frame every 10 s in case a PLI is lost.
+  **[V-engine]**
+- A 720p key frame is 30-70 packets; sent at once, a relay or home router dropped the tail.
+  zcall paces frames of more than 8 packets at 8 packets per millisecond. **[V-engine]**
+- The frame rate gate is a schedule (one frame per 1/fps, half a period of slack), not "at least
+  1/fps since the last frame", which let only 9 of 15 frames a second through. **[V-engine]**
+
+### 9.7 Camera on / off, answering without the camera, voice to video
+
+- Our camera: 12006 `/api/voicecall/conf` with `isOnCam` 1 / 0 (`isOnMic` -1). The phone gets it
+  as the control `onoff_camera`, `params.type` 1 on / 0 off; ours arrives the same way.
+  **[V-engine]** (capture 2026-10-01) The caller sends it when it connects and again 2 s later,
+  because the phone missed the first and showed the camera as off. **[V-engine]**
+- With the camera off nothing is sent on the video stream. **[V-engine]**
+- The incoming notice offers "answer without camera": 402 as usual, then 12006 `isOnCam` 0.
+  **[V-engine]**
+- Voice to video in the middle of a call: the official desktop client greys the camera button in
+  a voice call (zcall copies this). **[V-engine]** The unused 12056 `requestaudio2video` (§9.1)
+  may be the phones' way; not implemented. **[I]**
+
+### 9.8 Screen sharing (not implemented)
+
+- 1-1: 12064 `/api/voicecall/requestsharescreen` `{uidTo, callId, status}` (1 start, 0 stop).
+  **[V-bundle]** (wrapper and keys) The screen then **replaces the camera** in the same video
+  stream (same SSRC, PT 97 / 98, the same packetization; zcall encodes it at level 4.0, up to
+  1280 px, 10 fps, 1.5 Mb/s). **[V-engine]** The peer's `share_screen` control is assumed to be
+  `params.type` 1 / 0 like `onoff_camera`. **[I]**
+- Group calls use 12044 and a separate share peer (UID = `shareScreenId`). **[V-engine]**
+- In zalor it would be a screen source in place of the camera (`xcap` is already in `zalor-ui`)
+  plus 12064; left out to keep this change to the camera path.
+
+### 9.9 zalor's code
+
+| piece | where |
+|---|---|
+| packetizer, frame assembler, SPS size, `zrtc_config` ladder | `zalo_call::video` |
+| video RTP / SRTP up and down, pacing, RTCP feedback, PLI / FIR / NACK, retransmission | `zalo_call::relay::RelaySession` (`send_video_frame`, `request_key_frame`, `RelayEvent::{Video, KeyFrameRequest}`) |
+| PLI / FIR / NACK parsing, FIR building | `zalo_call::rtcp::{parse_feedback, build_fir}` |
+| 12006 repeat 2 s after connecting, camera state before answering | `zalo_call::call::CallEngine::set_camera` |
+| I420 frames, RGBA / YUYV / NV12 / RGB conversion, scaling | `zalo_call_media::video::frame` |
+| H.264 encoder (Constrained Baseline) and decoder | `zalo_call_media::video::codec` (OpenH264 0.9, built from source) |
+| frame rate gate, rung size, key frames; assembly + decoding + "want a key frame" | `zalo_call_media::video::pipeline::{VideoSender, VideoReceiver}` |
+| test pattern with a frame counter | `zalo_call_media::video::pattern::TestPattern` |
+| camera (feature `camera`) | `zalo_call_media::video::camera` (nokhwa) |
+| camera / decode threads, preview, fake peer | `apps/zalor/src/video.rs` |
+| driver wiring | `apps/zalor/src/real/call.rs` (`CallInput::{Dial{video}, Camera}`) |
+| pictures to the UI | `zalor_model::VideoFeed` (latest RGBA per source) |
+| stage, picture-in-picture, controls, corner window, incoming prompt | `zalor_ui` `video_view.rs`, `call_bar.rs` |
+
+Tests: `crates/zalo-call/tests/video.rs` (packetizer / assembler round trips with fragmentation,
+reordering and loss; ladder; RTCP parsing; relay video both ways, pacing, PLI / FIR, NACK and
+retransmission, feedback timers), `crates/zalo-call-media/tests/video_loopback.rs` (H.264 round
+trip; a 3 s two-way call through a lossy fake relay with a lost first key frame, recovered by PLI,
+and lost packets recovered by NACK), `apps/zalor/src/real/call_tests.rs` (a video call through
+the driver, a localhost relay and the test-pattern camera), `apps/zalor/src/fake.rs` (the
+simulated video call), `crates/zalor-ui/src/video_tests.rs` (headless UI).
+
+### 9.10 Open questions
+
+- A capture of a zalor video call with a phone: the phone's resolution and frame rate with our
+  feedback, its RTCP, and whether it NACKs or retransmits.
+- What the phone does with our retransmitted packets (zcall never sent any).
+- The bandwidth estimator (we stay on the start rung, 300 kb/s by default).
+- 12056 `requestaudio2video`, and 1-1 screen sharing on the wire.
