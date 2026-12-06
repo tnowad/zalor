@@ -30,6 +30,7 @@ fn oa() -> Template {
         buttons: Vec::new(),
         avatar_url: None,
         preview: "Thông báo".into(),
+        data_url: None,
     }
 }
 
@@ -170,4 +171,38 @@ fn widths_are_clamped() {
     assert_eq!(width(1000.0), MAX_WIDTH);
     assert_eq!(width(100.0), 180.0);
     assert_eq!(host("https://www.zalo.me/a?b"), "zalo.me");
+}
+
+#[test]
+fn a_widget_with_a_downloaded_layout_is_drawn_from_it_and_keeps_its_fallback_otherwise() {
+    let widget = Template {
+        kind: TemplateKind::Widget,
+        header: Some(TemplateItem {
+            description: "Fallback line".into(),
+            ..TemplateItem::default()
+        }),
+        data_url: Some("https://w.test/layout".into()),
+        ..Template::default()
+    };
+    // Not downloaded yet: the fallback text.
+    let before = with_painter(|ui, painter| layout(painter, theme::palette(ui), &widget, 300.0));
+    assert!(before.widget.is_none());
+    assert!(before.parts.iter().any(|p| matches!(p, Part::Text { .. })));
+    // Downloaded: the document's layout, which is taller than one text line.
+    let doc = crate::widget_card::parse(
+        "<style>.c{flex-direction: column; padding: 10px; background-color: white;} \
+         .t{font-size: 15; color: #222}</style>\
+         <body><div class=\"c\"><p class=\"t\">Hello card</p><img style=\"content: url(https://p.test/x.jpg); width: 100%; aspect-ratio: 2/1\"></div></body>",
+    )
+    .unwrap();
+    crate::widget_card::insert_for_test("https://w.test/layout", doc);
+    let after = with_painter(|ui, painter| layout(painter, theme::palette(ui), &widget, 300.0));
+    let laid = after.widget.as_ref().expect("the downloaded layout");
+    assert!(
+        after.parts.is_empty(),
+        "the fallback text is not drawn as well"
+    );
+    assert!(laid.size.y > 100.0, "{:?}", laid.size);
+    assert!(after.size.y >= laid.size.y);
+    assert!(after.size.y > before.size.y);
 }

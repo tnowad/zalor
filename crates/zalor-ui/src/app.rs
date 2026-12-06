@@ -517,6 +517,15 @@ impl UiApp {
         }
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
+        let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
+        core.dispatch_all(fetches);
+        let widgets = crate::widget_card::revision();
+        let fetches = crate::widget_card::after_frame(core.state_mut());
+        if widgets != crate::widget_card::revision() {
+            // A card's layout arrived: the rows with its fallback are measured again.
+            ui.ctx().request_repaint();
+        }
+        core.dispatch_all(fetches);
         if let Some(sheet) = core.state_mut().take_emoji_sheet() {
             crate::emoji_art::install(ui.ctx(), sheet);
         }
@@ -912,6 +921,7 @@ impl UiApp {
     }
 
     /// The open conversation, with the docked info panel in the wide layout.
+    #[expect(clippy::too_many_lines, reason = "one arm per conversation action")]
     fn conversation_pane(
         &mut self,
         ui: &mut Ui,
@@ -939,6 +949,7 @@ impl UiApp {
             },
             back: mode.single_pane(),
             compact: mode.single_pane(),
+            search_open: false,
         };
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
@@ -976,8 +987,38 @@ impl UiApp {
                         // The conversation view handles these itself (the "who reacted"
                         // dialog, the composer's reply chip).
                         ConversationAction::Log(
-                            LogAction::ShowReactions(_) | LogAction::Reply(_),
+                            LogAction::ShowReactions(_)
+                            | LogAction::Reply(_)
+                            | LogAction::Forward(_)
+                            | LogAction::DeleteForMe(_)
+                            | LogAction::ShowSeen(_),
                         ) => None,
+                        ConversationAction::Forward(request) => core.state_mut().forward(
+                            conv,
+                            request.uid,
+                            &request.targets,
+                            &request.note,
+                        ),
+                        ConversationAction::DeleteForMe(uid) => {
+                            core.state_mut().delete_for_me(conv, uid)
+                        }
+                        ConversationAction::AddMembers(users) => {
+                            core.state_mut().add_members(conv, &users)
+                        }
+                        ConversationAction::LoadMembers => {
+                            core.state_mut().request_group_members(conv)
+                        }
+                        ConversationAction::ToggleSearch => {
+                            self.conversation.toggle_search();
+                            None
+                        }
+                        ConversationAction::AddMember => {
+                            self.conversation.open_add_members(conv);
+                            if let Some(c) = core.state_mut().request_group_members(conv) {
+                                core.dispatch_all(Some(c));
+                            }
+                            None
+                        }
                         ConversationAction::Log(LogAction::Poll { poll, action }) => {
                             let intent = crate::group_tools::cards::poll_intent(conv, poll, action);
                             self.tools.handle(core, intent);

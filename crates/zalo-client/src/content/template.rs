@@ -40,6 +40,8 @@ pub struct Template {
     pub buttons: Vec<TemplateButton>,
     pub avatar: String,
     pub preview: String,
+    /// A widget's layout document (`params.item.data_url`); empty for other templates.
+    pub data_url: String,
 }
 
 impl Template {
@@ -51,6 +53,7 @@ impl Template {
             buttons: Vec::new(),
             avatar: String::new(),
             preview: String::new(),
+            data_url: String::new(),
         }
     }
 
@@ -225,7 +228,8 @@ pub fn widget(content: &Value, params: &Value, name: &dyn Fn(&str) -> String) ->
     }
     let mut t = Template::new(TemplateKind::Widget);
     t.buttons = buttons(custom.get("actions"), &["actionLabel", "name"]);
-    if text.is_empty() && t.buttons.is_empty() {
+    t.data_url = web(first(&object(params.get("item")), &["data_url"]));
+    if text.is_empty() && t.buttons.is_empty() && t.data_url.is_empty() {
         return None;
     }
     t.header = Some(TemplateItem {

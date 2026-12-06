@@ -44,6 +44,8 @@ pub(crate) struct TemplateLayout {
     parts: Vec<Part>,
     /// Click targets, in card coordinates.
     links: Vec<(Rect, String)>,
+    /// A widget's downloaded layout ([`crate::widget_card`]), drawn at the card's top.
+    widget: Option<crate::widget_card::Laid>,
 }
 
 fn text(
@@ -85,6 +87,7 @@ struct Builder<'a> {
     y: f32,
     parts: Vec<Part>,
     links: Vec<(Rect, String)>,
+    widget: Option<crate::widget_card::Laid>,
 }
 
 impl Builder<'_> {
@@ -169,6 +172,7 @@ impl Builder<'_> {
             size: vec2(self.w, self.y),
             parts: self.parts,
             links: self.links,
+            widget: self.widget,
         }
     }
 }
@@ -187,6 +191,7 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
         y: 0.0,
         parts: Vec::new(),
         links: Vec::new(),
+        widget: None,
     };
     let header = t.header.as_ref();
     match t.kind {
@@ -287,7 +292,14 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
             }
         }
         TemplateKind::Widget => {
-            if let Some(h) = header {
+            let doc = t.data_url.as_deref().and_then(crate::widget_card::lookup);
+            if let Some(doc) = doc {
+                // The downloaded card, as the official client draws it.
+                let laid = crate::widget_card::layout(painter, &doc, width);
+                b.y = laid.size.y + GAP;
+                b.w = b.w.max(laid.size.x);
+                b.widget = Some(laid);
+            } else if let Some(h) = header {
                 b.title(&h.title, 2);
                 b.body(&h.description, 10);
             }
@@ -308,6 +320,9 @@ pub(crate) fn paint(
     let p = theme::palette(ui);
     let painter = ui.painter();
     let origin = rect.min.to_vec2();
+    if let Some(widget) = &l.widget {
+        crate::widget_card::paint(ui, state, widget, rect.min);
+    }
     let hovered = response.hover_pos().and_then(|pos| {
         l.links
             .iter()

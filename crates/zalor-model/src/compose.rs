@@ -270,6 +270,17 @@ impl ComposerData {
         self.members.get(conv)
     }
 
+    /// Adds `users` to the loaded member list of group `conv` (people just invited).
+    pub(crate) fn add_members(&mut self, conv: &ConvId, users: &[UserId]) {
+        if let Some(m) = self.members.get_mut(conv) {
+            for u in users {
+                if !m.members.contains(u) {
+                    m.members.push(u.clone());
+                }
+            }
+        }
+    }
+
     /// The sticker packs, once loaded.
     pub fn sticker_packs(&self) -> Option<&[StickerPack]> {
         self.packs.as_deref()

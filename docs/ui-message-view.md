@@ -197,3 +197,25 @@ information in the bar over the composer (`presence::typing_bar`).
   rules, which were not traced in full.
 - **Not drawn.** The new-messages divider, the in-log typing line, the scroll-to-bottom and
   unread floating buttons, and sticky separators.
+
+---
+
+## Additions: divider, sticky day, scroll button, album caption, search
+
+How the log carries the features of `docs/re/message-actions.md` §4 and §8 (zalor's own numbers;
+the official client's values for these were not captured):
+
+| Feature | Where | Height / geometry |
+|---|---|---|
+| "New messages" divider | `RowSpec::divider`, drawn after the day separator | adds `DIVIDER_HEIGHT` (36) above the row; part of `HeightKey` and of `estimate_height` |
+| Sticky day pill | `paint_sticky_day`, over the rows in the scroll area | 22 px pill, 8 px under the top, pushed out by the next day's pill |
+| Scroll-to-bottom button | `log_extras::scroll_button`, over the scroll area | 40 px circle, 16 px from the right and bottom, shown past 240 px from the bottom |
+| Album caption | `RowSpec::album_caption`, the first photo's row | caption under the grid in the bubble like a photo caption; its character count is in `HeightKey` |
+| Search highlight | `paint_highlight`, from egui temp data | rectangles from the galley's glyphs; the current message's matches are orange |
+| Widget card | `template_card` with `widget_card` | rows holding a widget follow the widget registry revision through `HeightKey::board` |
+
+The `Rows` height cache, the first-frame bottom anchoring and the anchor correction are
+unchanged: every new row part is part of the key or of the estimate, nothing is measured per
+frame that was not before, and the sticky pill and the button are painted over the rows without
+touching their geometry.
+

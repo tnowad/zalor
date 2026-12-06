@@ -5,13 +5,16 @@
 //! server-side message search call exists in the PC bundle. zalor does the same over what it
 //! has: the loaded message windows (which include the restored cache) and, on request, the
 //! synced history on disk ([`crate::State::search_stored`]).
+//!
+//! The in-chat search bar (`docs/re/message-actions.md` §5) uses [`find_matches`]: the query
+//! as one phrase over one message. Both fold text with [`crate::text::fold_vietnamese`].
 
 use std::ops::Range;
 
 use crate::domain::{AttachmentKind, ConversationKind, MessageBody};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::state::State;
-use crate::text::fold_vietnamese;
+use crate::text::{fold_char, fold_vietnamese};
 
 /// Messages kept per search.
 pub const MAX_MESSAGE_HITS: usize = 50;
@@ -108,30 +111,69 @@ pub fn fold_with_map(s: &str) -> (String, Vec<(usize, usize)>) {
     let mut out = String::with_capacity(s.len());
     let mut map = Vec::with_capacity(s.len());
     for (start, c) in s.char_indices() {
-        let end = start + c.len_utf8();
-        let mut buf = [0u8; 4];
-        let folded = fold_vietnamese(c.encode_utf8(&mut buf));
-        for _ in 0..folded.len() {
-            map.push((start, end));
+        if let Some(f) = fold_char(c) {
+            for _ in 0..f.len_utf8() {
+                map.push((start, start + c.len_utf8()));
+            }
+            out.push(f);
         }
-        out.push_str(&folded);
     }
     (out, map)
 }
 
-/// The text of `body` that search looks in (`None` for bodies without words).
+/// Where `query` occurs in `text` as one phrase, as byte ranges of `text`, ignoring case and
+/// accents (the in-chat search). An empty (or all-blank) query matches nothing. A match covers
+/// whole letters with their combining marks.
+pub fn find_matches(text: &str, query: &str) -> Vec<Range<usize>> {
+    let needle: Vec<char> = query.trim().chars().filter_map(fold_char).collect();
+    if needle.is_empty() {
+        return Vec::new();
+    }
+    // One entry per folded character: the original byte range it came from.
+    let mut hay: Vec<(char, Range<usize>)> = Vec::new();
+    for (at, c) in text.char_indices() {
+        let end = at + c.len_utf8();
+        match fold_char(c) {
+            Some(f) => hay.push((f, at..end)),
+            None => {
+                if let Some(last) = hay.last_mut() {
+                    last.1.end = end;
+                }
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let mut i = 0;
+    while i + needle.len() <= hay.len() {
+        if hay[i..i + needle.len()]
+            .iter()
+            .map(|(c, _)| *c)
+            .eq(needle.iter().copied())
+        {
+            found.push(hay[i].1.start..hay[i + needle.len() - 1].1.end);
+            i += needle.len();
+        } else {
+            i += 1;
+        }
+    }
+    found
+}
+
+/// The text of `body` that search looks in (`None` for bodies without words: system lines,
+/// recalls, stickers, voice).
 pub fn searchable_text(body: &MessageBody) -> Option<String> {
     match body {
         MessageBody::Text(t) | MessageBody::Todo(t) => Some(t.clone()),
         MessageBody::RichText(r) => Some(r.text.clone()),
         MessageBody::Attachment(a) => match &a.kind {
-            AttachmentKind::File => Some(a.name.clone()),
+            AttachmentKind::File if !a.name.trim().is_empty() => Some(a.name.clone()),
             _ => a.caption().map(str::to_owned),
         },
-        MessageBody::Link(l) => Some(format!("{} {}", l.title, l.url)),
-        MessageBody::Contact(c) => Some(c.name.clone()),
+        MessageBody::Link(l) => Some(format!("{} {} {}", l.title, l.description, l.url)),
+        MessageBody::Contact(c) => Some(format!("{} {}", c.name, c.detail)),
         MessageBody::Location(l) => Some(l.label.clone()),
         MessageBody::Poll(p) => Some(p.question.clone()),
+        MessageBody::Template(t) => Some(t.preview_text()),
         _ => None,
     }
 }
@@ -311,4 +353,39 @@ pub fn snippet(text: &str, q: &Query) -> (String, Vec<Range<usize>>) {
         .map(|r| shift(r.start)..shift(r.end))
         .collect();
     (out, ranges)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn matches_ignore_case_and_accents_and_report_byte_ranges() {
+        let text = "Hôm nay đi ĐÀ nẵng";
+        let hits = find_matches(text, "da nang");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&text[hits[0].clone()], "ĐÀ nẵng");
+        let hits = find_matches("tuấn, Tuan, TUẤN", "tuan");
+        assert_eq!(hits.len(), 3);
+        assert!(find_matches("abc", "   ").is_empty());
+        assert!(find_matches("abc", "").is_empty());
+        assert!(find_matches("abc", "abcd").is_empty());
+    }
+
+    #[test]
+    fn the_folded_map_points_at_the_original_letters() {
+        let (folded, map) = fold_with_map("Đà e\u{301}");
+        assert_eq!(folded, "da e");
+        assert_eq!(map.len(), folded.len());
+        assert_eq!(map[0], (0, 2));
+        assert_eq!(map[1], (2, 4));
+    }
+
+    #[test]
+    fn combining_marks_stay_inside_the_match() {
+        let text = "xe\u{301}y";
+        let hits = find_matches(text, "e");
+        assert_eq!(hits.len(), 1);
+        assert_eq!(&text[hits[0].clone()], "e\u{301}");
+    }
 }

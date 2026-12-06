@@ -124,6 +124,8 @@ fn widget_shows_its_text_with_highlights_and_actions() {
     assert_eq!(t.preview, "Lan invited you to Nhóm A.");
     assert_eq!(t.buttons[0].label, "View");
     assert_eq!(t.buttons[0].url, "https://zalo.test/g");
+    // The layout document the official client downloads and draws.
+    assert_eq!(t.data_url, "https://z.test/tpl");
 
     // Nothing to show: unsupported, never JSON.
     assert_eq!(

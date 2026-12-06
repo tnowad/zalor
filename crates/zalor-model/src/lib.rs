@@ -60,8 +60,8 @@ pub use state::presence::{
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION,
-    SendState, Session, Snapshot, State,
+    CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, ReceiptRoster,
+    SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, forwardable,
 };
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use video::{VideoFeed, VideoImage, VideoSource};
@@ -69,6 +69,8 @@ pub use window::MessageWindow;
 
 #[cfg(test)]
 mod list_tests;
+#[cfg(test)]
+mod msg_actions_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

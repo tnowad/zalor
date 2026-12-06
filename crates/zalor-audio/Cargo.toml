@@ -1,0 +1,24 @@
+[package]
+name = "zalor-audio"
+description = "Voice message playback for zalor: format detection, decoding (WAV, MP3), a player with a seekable position and a cpal output"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# Real playback through cpal (ALSA on Linux: needs libasound headers to build). Off in tests, so
+# they never open a device; the desktop app turns it on.
+cpal = ["dep:cpal"]
+
+[dependencies]
+# Pure-Rust MP3 (MIT OR Apache-2.0), a safe port of minimp3.
+nanomp3 = { version = "0.2", default-features = false, features = ["std", "wide"] }
+cpal = { version = "0.18", optional = true }
+thiserror.workspace = true
+log.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,588 @@
+//! Voice messages played inside zalor: a play/pause button, a waveform that doubles as the
+//! progress and seek bar, and the duration.
+//!
+//! The deck fetches a voice message's bytes through the model ([`zalor_model::Command::FetchMedia`],
+//! like pictures), decodes them on a thread ([`zalor_audio::decode`]) and plays one at a time
+//! through a [`zalor_audio::Player`]. Formats without a decoder ([`DecodeError::Unsupported`]:
+//! AAC, AMR, Opus) fall back to the system's player, as before.
+
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use zalor_audio::{DecodeError, Output, Pcm, Player, decode, peaks};
+
+/// Bars in a waveform.
+pub const BARS: usize = 36;
+
+/// What the deck knows about one voice message.
+#[derive(Clone, Debug)]
+pub enum Entry {
+    /// The bytes were asked for.
+    Fetching,
+    /// The bytes are on a decoder thread.
+    Decoding,
+    Ready {
+        pcm: Arc<Pcm>,
+        peaks: Vec<f32>,
+    },
+    /// No decoder for the format: the system's player opens it.
+    Unsupported(String),
+    Failed(String),
+}
+
+type Done = Arc<Mutex<Vec<(String, Result<Pcm, DecodeError>)>>>;
+
+/// What a click on a voice message's button asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Click {
+    /// Nothing more to do (playing, paused or started).
+    Handled,
+    /// The bytes are needed: fetch `url`.
+    Fetch,
+    /// The format cannot be played here: open the file with the system's player.
+    OpenExternally,
+}
+
+/// The state behind every voice message in the log.
+pub struct Deck {
+    entries: HashMap<String, Entry>,
+    /// Voice messages that start playing as soon as they are decoded.
+    autoplay: Vec<String>,
+    /// URLs to fetch after the frame.
+    wanted: Vec<String>,
+    /// URLs whose bytes were handed to a decoder (the model can drop them).
+    taken: Vec<String>,
+    done: Done,
+    player: Player,
+    /// The voice message the player holds.
+    active: Option<String>,
+    /// Called when a decode finishes (the UI wakes up).
+    wake: Box<dyn Fn()>,
+}
+
+impl Deck {
+    pub fn new(output: Box<dyn Output>, wake: Box<dyn Fn()>) -> Self {
+        Self {
+            entries: HashMap::new(),
+            autoplay: Vec::new(),
+            wanted: Vec::new(),
+            taken: Vec::new(),
+            done: Done::default(),
+            player: Player::new(output),
+            active: None,
+            wake,
+        }
+    }
+
+    pub fn entry(&self, url: &str) -> Option<&Entry> {
+        self.entries.get(url)
+    }
+
+    /// Whether `url` is the message playing now.
+    pub fn is_playing(&self, url: &str) -> bool {
+        self.active.as_deref() == Some(url) && self.player.is_playing()
+    }
+
+    /// Playback progress of `url` (0.0..=1.0), when it is the active message.
+    pub fn progress(&self, url: &str) -> Option<f32> {
+        (self.active.as_deref() == Some(url)).then(|| self.player.progress())
+    }
+
+    /// The position of `url` in milliseconds, when it is the active message.
+    pub fn position_ms(&self, url: &str) -> Option<u64> {
+        (self.active.as_deref() == Some(url)).then(|| self.player.position_ms())
+    }
+
+    /// The play/pause button of `url` was clicked.
+    pub fn click(&mut self, url: &str) -> Click {
+        match self.entries.get(url) {
+            None | Some(Entry::Failed(_)) => {
+                self.entries.insert(url.to_owned(), Entry::Fetching);
+                self.autoplay.push(url.to_owned());
+                self.wanted.push(url.to_owned());
+                Click::Fetch
+            }
+            Some(Entry::Fetching | Entry::Decoding) => Click::Handled,
+            Some(Entry::Unsupported(_)) => Click::OpenExternally,
+            Some(Entry::Ready { pcm, .. }) => {
+                let pcm = pcm.clone();
+                self.play_or_pause(url, &pcm);
+                Click::Handled
+            }
+        }
+    }
+
+    fn play_or_pause(&mut self, url: &str, pcm: &Pcm) {
+        if self.active.as_deref() != Some(url) {
+            self.player.load(pcm.clone());
+            self.active = Some(url.to_owned());
+        }
+        if let Err(e) = self.player.toggle() {
+            log::warn!("cannot play the voice message: {e}");
+            self.entries
+                .insert(url.to_owned(), Entry::Failed(e.to_string()));
+            self.active = None;
+        }
+    }
+
+    /// A click on the waveform: starts `url` (or moves within it) at `fraction`.
+    pub fn seek(&mut self, url: &str, fraction: f32) -> Click {
+        let Some(Entry::Ready { pcm, .. }) = self.entries.get(url) else {
+            return self.click(url);
+        };
+        let pcm = pcm.clone();
+        if self.active.as_deref() != Some(url) {
+            self.player.load((*pcm).clone());
+            self.active = Some(url.to_owned());
+        }
+        self.player.seek(fraction);
+        if let Err(e) = self.player.play() {
+            log::warn!("cannot play the voice message: {e}");
+            self.entries
+                .insert(url.to_owned(), Entry::Failed(e.to_string()));
+        }
+        Click::Handled
+    }
+
+    /// The bytes of `url` arrived: decode them on a thread.
+    pub fn on_bytes(&mut self, url: &str, bytes: Arc<[u8]>) {
+        if !matches!(self.entries.get(url), Some(Entry::Fetching)) {
+            return;
+        }
+        self.entries.insert(url.to_owned(), Entry::Decoding);
+        self.taken.push(url.to_owned());
+        let (done, url) = (self.done.clone(), url.to_owned());
+        let spawned = std::thread::Builder::new()
+            .name("zalor-voice-decode".into())
+            .spawn(move || {
+                let result = decode(&bytes);
+                done.lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .push((url, result));
+            });
+        if let Err(e) = spawned {
+            log::warn!("cannot start the voice decoder: {e}");
+        }
+    }
+
+    /// The fetch of `url` failed.
+    pub fn on_failed(&mut self, url: &str, reason: &str) {
+        if matches!(self.entries.get(url), Some(Entry::Fetching)) {
+            self.entries
+                .insert(url.to_owned(), Entry::Failed(reason.to_owned()));
+            self.autoplay.retain(|u| u != url);
+        }
+    }
+
+    /// Takes finished decodes in, starting the ones that were clicked. Returns whether
+    /// anything changed.
+    pub fn poll(&mut self) -> bool {
+        let finished: Vec<_> =
+            std::mem::take(&mut *self.done.lock().unwrap_or_else(PoisonError::into_inner));
+        let changed = !finished.is_empty();
+        for (url, result) in finished {
+            match result {
+                Ok(pcm) => {
+                    let bars = peaks(&pcm, BARS);
+                    let pcm = Arc::new(pcm);
+                    self.entries.insert(
+                        url.clone(),
+                        Entry::Ready {
+                            pcm: pcm.clone(),
+                            peaks: bars,
+                        },
+                    );
+                    if let Some(at) = self.autoplay.iter().position(|u| *u == url) {
+                        self.autoplay.remove(at);
+                        self.play_or_pause(&url, &pcm);
+                    }
+                }
+                Err(DecodeError::Unsupported(format)) => {
+                    self.entries
+                        .insert(url.clone(), Entry::Unsupported(format.name().to_owned()));
+                    self.autoplay.retain(|u| *u != url);
+                }
+                Err(e) => {
+                    self.entries
+                        .insert(url.clone(), Entry::Failed(e.to_string()));
+                    self.autoplay.retain(|u| *u != url);
+                }
+            }
+            (self.wake)();
+        }
+        changed
+    }
+
+    /// URLs to fetch, and URLs whose bytes the model can drop.
+    pub fn drain_requests(&mut self) -> (Vec<String>, Vec<String>) {
+        (
+            std::mem::take(&mut self.wanted),
+            std::mem::take(&mut self.taken),
+        )
+    }
+
+    /// Whether the player is running (the UI keeps repainting to move the progress).
+    pub fn is_busy(&self) -> bool {
+        self.player.is_playing()
+            || self
+                .entries
+                .values()
+                .any(|e| matches!(e, Entry::Fetching | Entry::Decoding))
+    }
+}
+
+thread_local! {
+    static DECK: RefCell<Option<Deck>> = const { RefCell::new(None) };
+}
+
+/// Runs `f` on the UI thread's deck, made on first use.
+pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
+    DECK.with(|cell| {
+        let mut slot = cell.borrow_mut();
+        let deck = slot.get_or_insert_with(|| {
+            let ctx = ctx.clone();
+            Deck::new(
+                zalor_audio::default_output(),
+                Box::new(move || ctx.request_repaint()),
+            )
+        });
+        f(deck)
+    })
+}
+
+/// After a frame: hands the model's loaded bytes to the decoder, finished decodes to the deck,
+/// and returns the fetch commands of the clicks of this frame.
+pub fn after_frame(
+    ctx: &egui::Context,
+    state: &mut zalor_model::State,
+) -> Vec<zalor_model::Command> {
+    use zalor_model::Media;
+    with_deck(ctx, |deck| {
+        let (wanted, taken) = deck.drain_requests();
+        let mut commands: Vec<_> = wanted
+            .iter()
+            .filter_map(|url| state.request_media(url))
+            .collect();
+        for url in deck
+            .entries
+            .iter()
+            .filter(|(_, e)| matches!(e, Entry::Fetching))
+            .map(|(u, _)| u.clone())
+            .collect::<Vec<_>>()
+        {
+            match state.media(&url) {
+                Some(Media::Loaded(bytes)) => {
+                    let bytes = bytes.clone();
+                    deck.on_bytes(&url, bytes);
+                }
+                Some(Media::Failed) => deck.on_failed(&url, "download failed"),
+                // Not asked for yet (a retry after a failure): ask now.
+                None => commands.extend(state.request_media(&url)),
+                Some(Media::Pending) => {}
+            }
+        }
+        for url in taken {
+            state.take_media(&url);
+        }
+        if deck.poll() || deck.is_busy() {
+            ctx.request_repaint();
+        }
+        commands
+    })
+}
+
+/// What the voice card shows next to its play button.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Look {
+    Idle,
+    /// Fetching or decoding.
+    Loading,
+    Playing,
+}
+
+/// The heights of the waveform bars in 0.0..=1.0: the message's peaks once decoded, else a fixed
+/// placeholder pattern.
+#[expect(clippy::cast_precision_loss, reason = "a few dozen bars")]
+pub fn bar_levels(entry: Option<&Entry>) -> Vec<f32> {
+    match entry {
+        Some(Entry::Ready { peaks, .. }) if !peaks.is_empty() => peaks.clone(),
+        _ => (0..BARS)
+            .map(|i| 0.3 + 0.2 * ((i as f32) * 0.9).sin().abs())
+            .collect(),
+    }
+}
+
+/// The fraction of the waveform at `x` in `wave` (for seeking).
+pub fn fraction_at(x: f32, wave: egui::Rect) -> f32 {
+    ((x - wave.min.x) / wave.width().max(1.0)).clamp(0.0, 1.0)
+}
+
+/// The voice card's body: the play/pause button on `tile`, the waveform right of it (up to
+/// `right`), the duration under it. Returns the actions of a click.
+#[expect(clippy::cast_precision_loss, reason = "a few dozen bars")]
+pub fn paint(
+    ui: &egui::Ui,
+    rect: egui::Rect,
+    tile: egui::Rect,
+    right: f32,
+    uid: u64,
+    attachment: &zalor_model::Attachment,
+) -> Vec<crate::message_log::LogAction> {
+    use egui::{Color32, Pos2, Rect, Sense};
+
+    use crate::message_log::LogAction;
+    let Some(url) = attachment.url.as_deref() else {
+        return Vec::new();
+    };
+    let p = crate::theme::palette(ui);
+    let (entry, playing, progress, position) = with_deck(ui.ctx(), |d| {
+        (
+            d.entry(url).cloned(),
+            d.is_playing(url),
+            d.progress(url),
+            d.position_ms(url),
+        )
+    });
+    let mut actions = Vec::new();
+    let wave = Rect::from_min_max(
+        Pos2::new(tile.max.x + 8.0, rect.min.y + 6.0),
+        Pos2::new(right, rect.min.y + 30.0),
+    );
+    let button = ui
+        .interact(
+            tile,
+            ui.scope_id().with(("voice-play", uid)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(if playing {
+            crate::msg_strings::VOICE_PAUSE
+        } else {
+            crate::msg_strings::VOICE_PLAY
+        });
+    let wave_response = ui
+        .interact(
+            wave,
+            ui.scope_id().with(("voice-wave", uid)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mut open = false;
+    let mut clicked = |click: Click| match click {
+        Click::OpenExternally => open = true,
+        Click::Handled | Click::Fetch => {}
+    };
+    if button.clicked() {
+        clicked(with_deck(ui.ctx(), |d| d.click(url)));
+    } else if wave_response.clicked()
+        && let Some(pos) = wave_response.interact_pointer_pos()
+    {
+        clicked(with_deck(ui.ctx(), |d| {
+            d.seek(url, fraction_at(pos.x, wave))
+        }));
+    }
+    if open {
+        actions.push(LogAction::OpenFile {
+            url: url.to_owned(),
+            name: attachment.name.clone(),
+        });
+    }
+    // The bars: played ones in the accent colour.
+    let levels = bar_levels(entry.as_ref());
+    let slot = wave.width() / levels.len() as f32;
+    let played = progress.unwrap_or(0.0);
+    let quiet = p.text_secondary.gamma_multiply(0.55);
+    for (i, level) in levels.iter().enumerate() {
+        let h = (level * wave.height()).max(3.0);
+        let x = wave.min.x + slot * (i as f32 + 0.5);
+        let color = if (i as f32 + 0.5) / levels.len() as f32 <= played {
+            p.primary
+        } else {
+            quiet
+        };
+        ui.painter().line_segment(
+            [
+                Pos2::new(x, wave.center().y - h / 2.0),
+                Pos2::new(x, wave.center().y + h / 2.0),
+            ],
+            egui::Stroke::new((slot * 0.6).clamp(1.5, 3.0), color),
+        );
+    }
+    // The duration, or position / duration while it is the message in the player.
+    let total = u64::from(attachment.duration_ms);
+    let label = match (&entry, position) {
+        (Some(Entry::Unsupported(format)), _) => crate::msg_strings::voice_unsupported(format),
+        (Some(Entry::Failed(reason)), _) => reason.clone(),
+        (_, Some(pos)) => format!(
+            "{} / {}",
+            zalor_model::format_duration(u32::try_from(pos / 1000).unwrap_or(0)),
+            zalor_model::format_duration(u32::try_from(total / 1000).unwrap_or(0)),
+        ),
+        _ => zalor_model::format_duration(u32::try_from(total / 1000).unwrap_or(0)),
+    };
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label, crate::theme::regular(12.0), p.text_secondary);
+    ui.painter().galley(
+        Pos2::new(wave.min.x, rect.max.y - 4.0 - galley.size().y),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    actions
+}
+
+/// What the play button shows.
+pub fn look(ui: &egui::Ui, url: &str) -> Look {
+    with_deck(ui.ctx(), |d| {
+        if d.is_playing(url) {
+            Look::Playing
+        } else if matches!(d.entry(url), Some(Entry::Fetching | Entry::Decoding)) {
+            Look::Loading
+        } else {
+            Look::Idle
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use std::time::{Duration, Instant};
+
+    use zalor_audio::FakeOutput;
+
+    use super::*;
+
+    fn wav(frames: usize) -> Arc<[u8]> {
+        let samples: Vec<i16> = (0..frames)
+            .map(|i| i16::try_from(i % 1000).unwrap())
+            .collect();
+        let data_len = u32::try_from(samples.len() * 2).unwrap();
+        let mut b = Vec::new();
+        b.extend_from_slice(b"RIFF");
+        b.extend_from_slice(&(36 + data_len).to_le_bytes());
+        b.extend_from_slice(b"WAVEfmt ");
+        b.extend_from_slice(&16u32.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1u16.to_le_bytes());
+        b.extend_from_slice(&1000u32.to_le_bytes());
+        b.extend_from_slice(&2000u32.to_le_bytes());
+        b.extend_from_slice(&2u16.to_le_bytes());
+        b.extend_from_slice(&16u16.to_le_bytes());
+        b.extend_from_slice(b"data");
+        b.extend_from_slice(&data_len.to_le_bytes());
+        for s in samples {
+            b.extend_from_slice(&s.to_le_bytes());
+        }
+        b.into()
+    }
+
+    fn deck() -> (Deck, FakeOutput) {
+        let out = FakeOutput::default();
+        (Deck::new(Box::new(out.clone()), Box::new(|| {})), out)
+    }
+
+    fn settle(deck: &mut Deck) {
+        let end = Instant::now() + Duration::from_secs(5);
+        while Instant::now() < end {
+            deck.poll();
+            if !matches!(deck.entries.values().next(), Some(Entry::Decoding)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("the decoder did not finish");
+    }
+
+    #[test]
+    fn click_fetches_then_decodes_then_plays_and_pauses() {
+        let (mut d, out) = deck();
+        assert_eq!(d.click("u"), Click::Fetch);
+        assert_eq!(
+            d.click("u"),
+            Click::Handled,
+            "a second click while fetching"
+        );
+        let (wanted, _) = d.drain_requests();
+        assert_eq!(wanted, ["u"]);
+        d.on_bytes("u", wav(2000));
+        settle(&mut d);
+        // The click that asked for it starts it.
+        assert!(d.is_playing("u"));
+        assert!(matches!(d.entry("u"), Some(Entry::Ready { peaks, .. }) if peaks.len() == BARS));
+        let heard = out.pull(100, 1000, 1);
+        assert!(heard.iter().any(|s| s.abs() > 0.0));
+        assert_eq!(d.click("u"), Click::Handled);
+        assert!(!d.is_playing("u"));
+        d.click("u");
+        assert!(d.is_playing("u"));
+        let (_, taken) = d.drain_requests();
+        assert_eq!(taken, ["u"]);
+    }
+
+    #[test]
+    fn seeking_starts_and_moves_playback() {
+        let (mut d, out) = deck();
+        d.click("u");
+        d.on_bytes("u", wav(2000));
+        settle(&mut d);
+        d.click("u");
+        assert!(!d.is_playing("u"));
+        d.seek("u", 0.5);
+        assert!(d.is_playing("u"));
+        assert_eq!(d.position_ms("u"), Some(1000));
+        assert!((d.progress("u").unwrap() - 0.5).abs() < 0.01);
+        assert!(out.is_open());
+    }
+
+    #[test]
+    fn only_one_message_plays_at_a_time() {
+        let (mut d, _out) = deck();
+        for url in ["a", "b"] {
+            d.click(url);
+            d.on_bytes(url, wav(2000));
+        }
+        let end = Instant::now() + Duration::from_secs(5);
+        while d.entries.values().any(|e| matches!(e, Entry::Decoding)) && Instant::now() < end {
+            d.poll();
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        d.poll();
+        let playing: Vec<&str> = ["a", "b"].into_iter().filter(|u| d.is_playing(u)).collect();
+        assert_eq!(playing.len(), 1, "{playing:?}");
+        let other = if playing[0] == "a" { "b" } else { "a" };
+        d.click(other);
+        assert!(d.is_playing(other));
+        assert!(!d.is_playing(playing[0]));
+    }
+
+    #[test]
+    fn unsupported_formats_go_to_the_system_player() {
+        let (mut d, _out) = deck();
+        assert_eq!(d.click("aac"), Click::Fetch);
+        d.on_bytes("aac", vec![0xFF, 0xF1, 0x50, 0x80, 0, 0].into());
+        settle(&mut d);
+        assert!(matches!(d.entry("aac"), Some(Entry::Unsupported(f)) if f == "AAC"));
+        assert_eq!(d.click("aac"), Click::OpenExternally);
+        assert!(!d.is_playing("aac"));
+    }
+
+    #[test]
+    fn failed_downloads_can_be_retried() {
+        let (mut d, _out) = deck();
+        d.click("u");
+        d.on_failed("u", "HTTP 404");
+        assert!(matches!(d.entry("u"), Some(Entry::Failed(_))));
+        assert_eq!(d.click("u"), Click::Fetch);
+    }
+
+    #[test]
+    fn a_missing_sound_card_marks_the_message_failed() {
+        let mut d = Deck::new(Box::new(FakeOutput::failing()), Box::new(|| {}));
+        d.click("u");
+        d.on_bytes("u", wav(100));
+        settle(&mut d);
+        assert!(matches!(d.entry("u"), Some(Entry::Failed(_))));
+        assert!(!d.is_playing("u"));
+    }
+}

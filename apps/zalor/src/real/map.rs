@@ -258,6 +258,7 @@ fn template(t: zalo_client::content::Template) -> zalor_model::Template {
             .collect(),
         avatar_url: opt(t.avatar),
         preview: t.preview,
+        data_url: opt(t.data_url),
     }
 }
 

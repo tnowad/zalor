@@ -3,7 +3,9 @@
 mod attach;
 pub(crate) mod contacts;
 mod list_actions;
+mod msg_actions;
 mod snapshot;
+pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -117,6 +119,8 @@ pub struct State {
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
     contacts: crate::contacts::Contacts,
+    /// The "new messages" divider of the open conversation.
+    unread_marks: HashMap<ConvId, msg_actions::UnreadMark>,
     /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
     emoji_sheet: Option<crate::emoji::EmojiSheet>,
     presence: Presence,
@@ -516,11 +520,17 @@ impl State {
         };
         self.active = Some(conv.clone());
         self.list.mentions.remove(conv);
-        let had_unread = c.unread > 0;
+        let unread_now = c.unread;
+        let had_unread = unread_now > 0;
         if c.has_unread() {
             c.unread = 0;
             c.marked_unread = false;
             c.rev += 1;
+        }
+        if had_unread {
+            self.note_unread_on_open(conv, unread_now);
+        } else if self.unread_marks.keys().any(|k| k != conv) {
+            self.unread_marks.clear();
         }
         let window = self.windows.entry(conv.clone()).or_default();
         if !window.requested {
@@ -543,6 +553,7 @@ impl State {
 
     pub fn close_conversation(&mut self) {
         self.active = None;
+        self.unread_marks.clear();
     }
 
     /// The window became attended (shown and focused) or stopped being so. Coming back clears the
@@ -999,6 +1010,14 @@ impl State {
             }
             ClientEvent::ConversationsLoaded(list) => self.merge_conversations(list),
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
+            ClientEvent::MessageDeleted { conv, msg } => self.message_deleted(&conv, &msg),
+            ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
+            ClientEvent::DeleteFailed { reason, .. } => self.set_error(reason),
+            ClientEvent::MembersAdded {
+                conv,
+                added,
+                refused,
+            } => self.members_added(&conv, &added, refused),
             ClientEvent::ConversationsDiscovered(list) => self.discover_conversations(list),
             ClientEvent::SyncProgress(status) => self.sync = Some(status),
             ClientEvent::HistoryLoaded {
@@ -1323,6 +1342,7 @@ impl State {
         for message in messages {
             self.ingest(conv, message, false);
         }
+        self.resolve_unread_mark(conv);
     }
 
     fn message_received(&mut self, conv: ConvId, message: IncomingMessage) -> Vec<Command> {
@@ -1443,6 +1463,7 @@ impl State {
         self.group_tools.clear();
         self.contacts.clear();
         self.active = None;
+        self.unread_marks.clear();
         self.presence = Presence::default();
         self.clear_list_meta();
     }

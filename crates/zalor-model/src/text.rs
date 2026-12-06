@@ -1,29 +1,44 @@
 //! Text helpers that do not need a UI.
 
-/// Lowercases `s` and strips Vietnamese diacritics, so "Tiếng Việt" and "tieng viet" compare
-/// equal. Handles precomposed letters (NFC) and drops combining marks (NFD input).
-///
-/// This is a stopgap for chat-list search; `craft-i18n` collation can replace it later.
+/// Letters that fold to the same base letter, by base.
+const FOLD_TABLE: &[(&str, char)] = &[
+    ("àáạảãâầấậẩẫăằắặẳẵäåāąǎ", 'a'),
+    ("èéẹẻẽêềếệểễëēėęě", 'e'),
+    ("ìíịỉĩîïīįǐ", 'i'),
+    ("òóọỏõôồốộổỗơờớợởỡöøōőǒ", 'o'),
+    ("ùúụủũưừứựửữûüūůűųǔ", 'u'),
+    ("ỳýỵỷỹÿŷ", 'y'),
+    ("đď", 'd'),
+    ("çćčĉċ", 'c'),
+    ("ñńňņ", 'n'),
+    ("śšşŝ", 's'),
+    ("źžż", 'z'),
+    ("ğĝġ", 'g'),
+    ("ťţ", 't'),
+    ("łĺľļ", 'l'),
+    ("řŕŗ", 'r'),
+];
+
+/// The base letter of `c` with its marks removed, lower-cased, or `None` for a combining mark
+/// (which belongs to the letter before it). Covers Vietnamese and the Latin letters of Latin-1
+/// and Latin Extended-A; any other character only changes case.
+pub fn fold_char(c: char) -> Option<char> {
+    if ('\u{300}'..='\u{36f}').contains(&c) {
+        return None;
+    }
+    let lower = c.to_lowercase().next().unwrap_or(c);
+    FOLD_TABLE
+        .iter()
+        .find(|(letters, _)| letters.contains(lower))
+        .map_or(Some(lower), |(_, base)| Some(*base))
+}
+
+/// Lowercases `s` and strips diacritics, so "Tiếng Việt" and "tieng viet" compare equal.
+/// Handles precomposed letters (NFC) and drops combining marks (NFD input). The one fold of
+/// every search: the chat list's, the global search's and the in-chat search's
+/// ([`crate::search`]).
 pub fn fold_vietnamese(s: &str) -> String {
-    const GROUPS: &[(char, &str)] = &[
-        ('a', "àáảãạăằắẳẵặâầấẩẫậ"),
-        ('e', "èéẻẽẹêềếểễệ"),
-        ('i', "ìíỉĩị"),
-        ('o', "òóỏõọôồốổỗộơờớởỡợ"),
-        ('u', "ùúủũụưừứửữự"),
-        ('y', "ỳýỷỹỵ"),
-        ('d', "đ"),
-    ];
-    s.chars()
-        .flat_map(char::to_lowercase)
-        .filter(|c| !('\u{0300}'..='\u{036f}').contains(c))
-        .map(|c| {
-            GROUPS
-                .iter()
-                .find(|(_, variants)| variants.contains(c))
-                .map_or(c, |(base, _)| *base)
-        })
-        .collect()
+    s.chars().filter_map(fold_char).collect()
 }
 
 /// Whether `haystack` contains `needle`, ignoring case and Vietnamese diacritics.
@@ -40,6 +55,8 @@ mod tests {
         assert_eq!(fold_vietnamese("Tiếng Việt ổ ạ ữ Đ"), "tieng viet o a u d");
         // NFD: e + combining circumflex + combining acute.
         assert_eq!(fold_vietnamese("Vie\u{0302}\u{0301}t"), "viet");
+        assert_eq!(fold_vietnamese("ĐÀ NẴNG"), "da nang");
+        assert_eq!(fold_vietnamese("Crème brûlée"), "creme brulee");
     }
 
     #[test]

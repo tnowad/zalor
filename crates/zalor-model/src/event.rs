@@ -296,6 +296,30 @@ pub enum ClientEvent {
     /// News for the chat list: labels, pins, tabs and marks changed here or elsewhere
     /// ([`crate::list_actions`]).
     List(crate::list_actions::ListEvent),
+    /// The message `msg` of `conv` was deleted for this account only (here, confirmed, or on
+    /// another device of the account): it leaves the log. Not a recall.
+    MessageDeleted {
+        conv: ConvId,
+        msg: MsgId,
+    },
+    /// The answer of [`Command::Forward`]: where the message arrived and where it did not.
+    Forwarded {
+        sent: Vec<ConvId>,
+        failed: Vec<(ConvId, String)>,
+    },
+    /// A [`Command::DeleteMessage`] failed; `reason` is shown to the user.
+    DeleteFailed {
+        conv: ConvId,
+        msg: MsgId,
+        reason: String,
+    },
+    /// The answer of [`Command::AddMembers`]: `added` joined group `conv`, `refused` could not
+    /// be added (privacy settings, already members, blocked, ...).
+    MembersAdded {
+        conv: ConvId,
+        added: Vec<UserId>,
+        refused: usize,
+    },
 }
 
 /// Something the UI asks the client to do.
@@ -441,6 +465,29 @@ pub enum Command {
     /// A chat-list action: pin, mark unread, archive, hide, delete, labels
     /// ([`crate::list_actions`]).
     List(crate::list_actions::ListCommand),
+    /// Forward message `msg` of `conv` to each conversation of `targets`, then send `note` (if
+    /// any) as a text message to each. Answered with [`ClientEvent::Forwarded`].
+    Forward {
+        conv: ConvId,
+        msg: MsgId,
+        targets: Vec<ConvId>,
+        note: Option<String>,
+    },
+    /// Delete message `msg` of `conv`. `only_me` removes it for this account only ("delete for
+    /// me"); otherwise it is the delete-for-everyone action (not offered yet; a recall is a
+    /// separate action). Answered with [`ClientEvent::MessageDeleted`] or
+    /// [`ClientEvent::DeleteFailed`].
+    DeleteMessage {
+        conv: ConvId,
+        msg: MsgId,
+        only_me: bool,
+    },
+    /// Add `users` to group `conv`. Answered with [`ClientEvent::MembersAdded`] or
+    /// [`ClientEvent::Error`].
+    AddMembers {
+        conv: ConvId,
+        users: Vec<UserId>,
+    },
     /// The app is closing.
     Shutdown,
 }

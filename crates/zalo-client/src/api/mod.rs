@@ -26,6 +26,8 @@ pub mod group_create;
 // calls marked so. (The module's own docs say more; an outer doc here would make rustdoc resolve
 // their links from this module.)
 pub mod group_tools;
+#[cfg(feature = "unverified-api")]
+pub mod message_actions;
 mod models;
 #[cfg(feature = "unverified-api")]
 pub mod pins;

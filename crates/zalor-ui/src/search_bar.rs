@@ -1,0 +1,396 @@
+//! Search inside a chat: the bar under the header and the navigation over the matches.
+//!
+//! Zalo has no server-side message search call (`docs/re/message-actions.md` §5), so this
+//! searches the messages the model has: the loaded window, which grows as older history is
+//! paged in from the server or the synced store. Up goes to the next older match, loading older
+//! history when the loaded ones run out.
+
+use egui::{Align, Layout, RichText, Ui};
+use zalor_model::{ConvId, State};
+
+use crate::log_extras::{Highlight, icons};
+use crate::{msg_strings, theme, widgets};
+
+/// Pages of older history the search loads by itself looking for a first match.
+pub const AUTO_PAGES: u32 = 20;
+
+/// What the navigation asks the screen to do.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Move {
+    /// Scroll to this message.
+    Jump(u64),
+    /// Load an older page of history, then look again.
+    LoadOlder,
+}
+
+/// The matches (oldest first) and which one the search is on.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchNav {
+    hits: Vec<u64>,
+    current: Option<usize>,
+    /// Older history was asked for to find a match before the current one.
+    waiting: bool,
+    /// Pages loaded on its own so far.
+    pages: u32,
+}
+
+impl SearchNav {
+    /// The message the search is on.
+    pub fn current_uid(&self) -> Option<u64> {
+        self.current.and_then(|i| self.hits.get(i)).copied()
+    }
+
+    /// "3 / 12": the position of the current match among all.
+    pub fn position(&self) -> Option<(usize, usize)> {
+        self.current.map(|i| (i + 1, self.hits.len()))
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.hits.is_empty()
+    }
+
+    /// Whether older history was asked for and has not arrived.
+    pub fn is_waiting(&self) -> bool {
+        self.waiting
+    }
+
+    /// A new query: starts at the newest match.
+    pub fn restart(&mut self, hits: Vec<u64>, has_older: bool) -> Option<Move> {
+        self.hits = hits;
+        self.waiting = false;
+        self.pages = 0;
+        self.current = self.hits.len().checked_sub(1);
+        match self.current_uid() {
+            Some(uid) => Some(Move::Jump(uid)),
+            None => self.page_more(has_older),
+        }
+    }
+
+    /// The messages changed (history arrived, a message came in): the matches again, staying on
+    /// the current message when it is still a match. A wait for older matches ends with the first
+    /// older one.
+    pub fn update(&mut self, hits: Vec<u64>, has_older: bool) -> Option<Move> {
+        let before = self.current_uid();
+        let was_empty = self.hits.is_empty();
+        let index = before.and_then(|uid| hits.iter().position(|h| *h == uid));
+        let old_index = self.current;
+        self.hits = hits;
+        if self.hits.is_empty() {
+            self.current = None;
+            return self.page_more(has_older);
+        }
+        if let Some(i) = index
+            && self.waiting
+            && i > 0
+        {
+            self.waiting = false;
+            self.current = Some(i - 1);
+            return Some(Move::Jump(self.hits[i - 1]));
+        }
+        self.current = match index {
+            Some(i) => Some(i),
+            // The current match is gone (deleted) or there was none: stay near it, or start at
+            // the newest.
+            None => Some(old_index.map_or(self.hits.len() - 1, |i| i.min(self.hits.len() - 1))),
+        };
+        if self.waiting {
+            return self.page_more(has_older);
+        }
+        let uid = self.current_uid()?;
+        (was_empty || Some(uid) != before).then_some(Move::Jump(uid))
+    }
+
+    /// Asks for another page of older history, up to [`AUTO_PAGES`] in a row; ends a wait when
+    /// there is none to ask for.
+    fn page_more(&mut self, has_older: bool) -> Option<Move> {
+        if has_older && self.pages < AUTO_PAGES {
+            self.pages += 1;
+            Some(Move::LoadOlder)
+        } else {
+            self.waiting = false;
+            None
+        }
+    }
+
+    /// The next older match (Up). At the oldest loaded one it asks for older history.
+    pub fn older(&mut self, has_older: bool) -> Option<Move> {
+        match self.current {
+            Some(i) if i > 0 => {
+                self.current = Some(i - 1);
+                self.current_uid().map(Move::Jump)
+            }
+            Some(_) if has_older => {
+                self.waiting = true;
+                self.pages = 0;
+                Some(Move::LoadOlder)
+            }
+            Some(_) => None,
+            None => {
+                self.current = self.hits.len().checked_sub(1);
+                self.current_uid().map(Move::Jump)
+            }
+        }
+    }
+
+    /// The next newer match (Down).
+    pub fn newer(&mut self) -> Option<Move> {
+        match self.current {
+            Some(i) if i + 1 < self.hits.len() => {
+                self.current = Some(i + 1);
+                self.current_uid().map(Move::Jump)
+            }
+            Some(_) => None,
+            None => {
+                self.current = (!self.hits.is_empty()).then_some(0);
+                self.current_uid().map(Move::Jump)
+            }
+        }
+    }
+}
+
+/// The search bar's state for the open conversation.
+#[derive(Default)]
+pub struct SearchBar {
+    open: bool,
+    conv: Option<ConvId>,
+    query: String,
+    /// What the matches were computed for: the query and the window's revision.
+    computed: Option<(String, u64)>,
+    nav: SearchNav,
+    focus: bool,
+}
+
+impl SearchBar {
+    pub fn is_open(&self) -> bool {
+        self.open
+    }
+
+    pub fn toggle(&mut self) {
+        self.open = !self.open;
+        if self.open {
+            self.focus = true;
+        } else {
+            self.close();
+        }
+    }
+
+    pub fn close(&mut self) {
+        self.open = false;
+        self.query.clear();
+        self.computed = None;
+        self.nav = SearchNav::default();
+    }
+
+    /// What the log highlights while the bar is open.
+    pub fn highlight(&self) -> Option<Highlight> {
+        (self.open && !self.query.trim().is_empty()).then(|| Highlight {
+            query: self.query.clone(),
+            current: self.nav.current_uid(),
+        })
+    }
+
+    /// Searches again when the query or the messages changed. Returns what to do about it.
+    fn refresh(&mut self, state: &State, conv: &ConvId) -> Option<Move> {
+        if self.conv.as_ref() != Some(conv) {
+            // Another conversation: the search ends.
+            self.close();
+            self.conv = Some(conv.clone());
+            return None;
+        }
+        let window = state.messages(conv)?;
+        let has_older = window.has_older() && !window.is_loading_older();
+        let key = (self.query.trim().to_owned(), window.rev());
+        if self.computed.as_ref() == Some(&key) {
+            // Idle: nothing changed, but an unfinished wait for older history goes on once the
+            // page in flight has arrived.
+            return None;
+        }
+        let same_query = self.computed.as_ref().is_some_and(|(q, _)| *q == key.0);
+        self.computed = Some(key);
+        if self.query.trim().is_empty() {
+            self.nav = SearchNav::default();
+            return None;
+        }
+        let hits: Vec<u64> = state
+            .search(conv, &self.query)
+            .into_iter()
+            .map(|h| h.uid)
+            .collect();
+        if same_query {
+            self.nav.update(hits, has_older)
+        } else {
+            self.nav.restart(hits, has_older)
+        }
+    }
+
+    /// Shows the bar (when open) and returns what the screen should do.
+    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Move> {
+        let mut moves = Vec::new();
+        if !self.open {
+            self.conv = Some(conv.clone());
+            return moves;
+        }
+        moves.extend(self.refresh(state, conv));
+        let p = theme::palette(ui);
+        let has_older = state
+            .messages(conv)
+            .is_some_and(|w| w.has_older() && !w.is_loading_older());
+        let enter = ui.input(|i| i.key_pressed(egui::Key::Enter));
+        let shift = ui.input(|i| i.modifiers.shift);
+        let escape = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            let edit = ui.add(
+                egui::TextEdit::singleline(&mut self.query)
+                    .hint_text(format!(
+                        "{} {}",
+                        crate::icons::MAGNIFYING_GLASS,
+                        msg_strings::SEARCH_HINT
+                    ))
+                    .desired_width((ui.available_width() - 220.0).max(120.0)),
+            );
+            if self.focus {
+                edit.request_focus();
+                self.focus = false;
+            }
+            if edit.lost_focus() && enter {
+                moves.extend(if shift {
+                    self.nav.newer()
+                } else {
+                    self.nav.older(has_older)
+                });
+                edit.request_focus();
+            }
+            let status = if self.query.trim().is_empty() {
+                String::new()
+            } else if let Some((at, total)) = self.nav.position() {
+                msg_strings::search_position(at, total)
+            } else if self.nav.is_waiting() || has_older {
+                msg_strings::SEARCH_LOADING.to_owned()
+            } else {
+                msg_strings::SEARCH_NONE.to_owned()
+            };
+            ui.label(RichText::new(status).color(p.text_secondary));
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                ui.add_space(12.0);
+                if widgets::icon_button(
+                    ui,
+                    crate::icons::X,
+                    28.0,
+                    msg_strings::SEARCH_CLOSE,
+                    true,
+                    false,
+                )
+                .clicked()
+                {
+                    self.close();
+                }
+                let can = !self.nav.is_empty();
+                if widgets::icon_button(
+                    ui,
+                    crate::icons::CARET_DOWN,
+                    28.0,
+                    msg_strings::SEARCH_NEXT,
+                    can,
+                    false,
+                )
+                .clicked()
+                {
+                    moves.extend(self.nav.newer());
+                }
+                if widgets::icon_button(
+                    ui,
+                    icons::CARET_UP,
+                    28.0,
+                    msg_strings::SEARCH_PREVIOUS,
+                    can || has_older,
+                    false,
+                )
+                .clicked()
+                {
+                    moves.extend(self.nav.older(has_older));
+                }
+            });
+        });
+        if escape {
+            self.close();
+        }
+        moves
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_new_query_starts_at_the_newest_match_and_up_goes_older() {
+        let mut nav = SearchNav::default();
+        assert_eq!(nav.restart(vec![3, 7, 9], false), Some(Move::Jump(9)));
+        assert_eq!(nav.position(), Some((3, 3)));
+        assert_eq!(nav.older(false), Some(Move::Jump(7)));
+        assert_eq!(nav.older(false), Some(Move::Jump(3)));
+        // The oldest and nothing older on the server: stays.
+        assert_eq!(nav.older(false), None);
+        assert_eq!(nav.position(), Some((1, 3)));
+        assert_eq!(nav.newer(), Some(Move::Jump(7)));
+        assert_eq!(nav.newer(), Some(Move::Jump(9)));
+        assert_eq!(nav.newer(), None);
+    }
+
+    #[test]
+    fn going_past_the_oldest_match_loads_history_and_lands_on_the_next_older_one() {
+        let mut nav = SearchNav::default();
+        nav.restart(vec![5, 8], true);
+        assert_eq!(nav.older(true), Some(Move::Jump(5)));
+        assert_eq!(nav.older(true), Some(Move::LoadOlder));
+        assert!(nav.is_waiting());
+        // The page had no match: still waiting, keeps paging.
+        assert_eq!(nav.update(vec![5, 8], true), Some(Move::LoadOlder));
+        // The next page has two.
+        assert_eq!(nav.update(vec![1, 2, 5, 8], true), Some(Move::Jump(2)));
+        assert!(!nav.is_waiting());
+        assert_eq!(nav.position(), Some((2, 4)));
+    }
+
+    #[test]
+    fn the_wait_ends_when_history_runs_out() {
+        let mut nav = SearchNav::default();
+        nav.restart(vec![5], true);
+        assert_eq!(nav.older(true), Some(Move::LoadOlder));
+        // The last page had nothing and there is no more.
+        assert_eq!(nav.update(vec![5], false), None);
+        assert!(!nav.is_waiting());
+        assert_eq!(nav.current_uid(), Some(5));
+    }
+
+    #[test]
+    fn no_match_pages_back_on_its_own_up_to_the_cap() {
+        let mut nav = SearchNav::default();
+        assert_eq!(nav.restart(vec![], true), Some(Move::LoadOlder));
+        for _ in 1..AUTO_PAGES {
+            assert_eq!(nav.update(vec![], true), Some(Move::LoadOlder));
+        }
+        assert_eq!(nav.update(vec![], true), None);
+        // A match turns up in a later page: the search jumps to it.
+        let mut nav = SearchNav::default();
+        nav.restart(vec![], true);
+        assert_eq!(nav.update(vec![4], true), Some(Move::Jump(4)));
+        // No match and no history: nothing to do.
+        let mut nav = SearchNav::default();
+        assert_eq!(nav.restart(vec![], false), None);
+        assert_eq!(nav.position(), None);
+    }
+
+    #[test]
+    fn new_messages_keep_the_current_match() {
+        let mut nav = SearchNav::default();
+        nav.restart(vec![2, 4], false);
+        nav.older(false);
+        assert_eq!(nav.current_uid(), Some(2));
+        // A newer match arrives: the position stays on message 2.
+        assert_eq!(nav.update(vec![2, 4, 9], false), None);
+        assert_eq!(nav.current_uid(), Some(2));
+        assert_eq!(nav.position(), Some((1, 3)));
+    }
+}

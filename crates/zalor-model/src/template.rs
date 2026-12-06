@@ -49,6 +49,10 @@ pub struct Template {
     pub avatar_url: Option<String>,
     /// The one-line text for the chat list.
     pub preview: String,
+    /// A widget's layout document (`params.item.data_url`), fetched and drawn by the UI; the
+    /// fields above are its fallback.
+    #[serde(default)]
+    pub data_url: Option<String>,
 }
 
 impl Template {

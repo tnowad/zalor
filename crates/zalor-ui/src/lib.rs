@@ -28,6 +28,7 @@ mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
 pub mod fonts;
+mod forward_dialog;
 mod frame_stats;
 mod group_tools;
 pub mod i18n;
@@ -36,17 +37,21 @@ mod image_viewer;
 mod info_panel;
 mod layout;
 mod lifecycle;
+mod log_extras;
 mod log_geometry;
 mod login;
 mod media;
+mod member_dialog;
 mod message_log;
 mod message_parts;
 mod modal;
 mod model;
 pub mod mute;
+mod msg_strings;
 mod new_group;
 #[cfg(test)]
 mod perf_tests;
+mod picker;
 mod pin_banner;
 mod presence;
 mod qr;
@@ -56,11 +61,14 @@ mod reactions;
 mod responsive_tests;
 mod search_panel;
 mod settings_ui;
+mod search_bar;
+mod seen_dialog;
 mod shell;
 pub mod shortcuts;
 #[cfg(test)]
 mod snapshot_tests;
 mod special_chat;
+mod system_font;
 mod template_card;
 mod texture;
 pub mod theme;
@@ -68,6 +76,8 @@ mod time_fmt;
 #[cfg(test)]
 mod video_tests;
 mod video_view;
+mod voice;
+mod widget_card;
 mod widgets;
 mod wiring;
 
@@ -162,6 +172,8 @@ pub fn launch(
             Box::new(|cc| {
                 created = true;
                 fonts::install(&cc.egui_ctx);
+                // Segoe UI, the official client's face, when the system has it (never bundled).
+                system_font::spawn_discovery(&cc.egui_ctx);
                 theme::apply(&cc.egui_ctx);
                 // The zoom keys are handled by the app (layout::zoom_keys), once per press. The
                 // zoom multiplies the display's own scale factor, which eframe applies.

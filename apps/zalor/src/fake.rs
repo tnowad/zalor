@@ -319,6 +319,18 @@ impl Backend for FakeBackend {
                     });
                 }
                 Command::List(c) => fake_list_command(&shared, c),
+                Command::Forward { targets, .. } => shared.emit(ClientEvent::Forwarded {
+                    sent: targets,
+                    failed: Vec::new(),
+                }),
+                Command::DeleteMessage { conv, msg, .. } => {
+                    shared.emit(ClientEvent::MessageDeleted { conv, msg });
+                }
+                Command::AddMembers { conv, users } => shared.emit(ClientEvent::MembersAdded {
+                    conv,
+                    added: users,
+                    refused: 0,
+                }),
                 Command::Shutdown => break,
             }
         }
