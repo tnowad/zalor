@@ -612,7 +612,7 @@ mod tests {
     #[tokio::test]
     async fn sent_requests_are_a_map() {
         let data = json!({"7": {"userId": "7", "displayName": "B", "avatar": "u",
-            "fReqInfo": {"message": "hi", "time": 1700000000}}});
+            "fReqInfo": {"message": "hi", "time": 1_700_000_000}}});
         let (r, sent) = typed(&ListSentRequests, data).await;
         expect::<ListSentRequests>(&sent, GET_Q, &["imei"]);
         let one = &r["7"];

@@ -128,37 +128,41 @@ impl State {
         if self.my_id() == Some(peer) {
             return None;
         }
-        let id = match self
+        let existing = self
             .direct_conversation(peer)
             .cloned()
-            .or_else(|| self.direct_draft(peer))
-        {
-            Some(id) => id,
-            None => {
-                let profile = self.profiles.get(peer);
-                let name = profile
-                    .map(|p| p.display_name.clone())
-                    .or_else(|| name.filter(|n| !n.is_empty()).map(str::to_owned))
-                    .unwrap_or_else(|| peer.to_string());
-                let avatar_url = profile
-                    .and_then(|p| p.avatar_url.clone())
-                    .or_else(|| avatar.map(str::to_owned));
-                let id = direct_conv_id(peer);
-                let mut c = Conversation::new(
-                    id.clone(),
-                    ConversationKind::Direct { peer: peer.clone() },
-                    name,
-                );
-                c.avatar_url = avatar_url;
-                self.conversations.insert(id.clone(), c);
-                self.contacts.drafts.insert(id.clone());
-                self.windows.entry(id.clone()).or_default().requested = true;
-                self.resort();
-                id
-            }
+            .or_else(|| self.direct_draft(peer));
+        let id = if let Some(id) = existing {
+            id
+        } else {
+            self.make_draft(peer, name, avatar)
         };
         let commands = self.open_conversation(&id);
         Some((id, commands))
+    }
+
+    /// An empty local conversation with `peer`, kept out of the chat list until it has a message.
+    fn make_draft(&mut self, peer: &UserId, name: Option<&str>, avatar: Option<&str>) -> ConvId {
+        let profile = self.profiles.get(peer);
+        let name = profile
+            .map(|p| p.display_name.clone())
+            .or_else(|| name.filter(|n| !n.is_empty()).map(str::to_owned))
+            .unwrap_or_else(|| peer.to_string());
+        let avatar_url = profile
+            .and_then(|p| p.avatar_url.clone())
+            .or_else(|| avatar.map(str::to_owned));
+        let id = direct_conv_id(peer);
+        let mut c = Conversation::new(
+            id.clone(),
+            ConversationKind::Direct { peer: peer.clone() },
+            name,
+        );
+        c.avatar_url = avatar_url;
+        self.conversations.insert(id.clone(), c);
+        self.contacts.drafts.insert(id.clone());
+        self.windows.entry(id.clone()).or_default().requested = true;
+        self.resort();
+        id
     }
 
     fn direct_draft(&self, peer: &UserId) -> Option<ConvId> {

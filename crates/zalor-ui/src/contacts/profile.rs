@@ -26,12 +26,13 @@ impl ProfileDialog {
     pub fn show(&mut self, ctx: &egui::Context, state: &State) -> (Vec<ContactsAction>, bool) {
         let mut actions = Vec::new();
         let mut done = false;
-        let (_, closed) = modal::show(ctx, "zalor-profile", "Profile", 400.0, true, |ui| {
+        let ((), closed) = modal::show(ctx, "zalor-profile", "Profile", 400.0, true, |ui| {
             done = self.body(ui, state, &mut actions);
         });
         (actions, closed || done)
     }
 
+    #[allow(clippy::too_many_lines)] // one dialog, top to bottom
     fn body(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) -> bool {
         let p = theme::palette(ui);
         let user = self.user.clone();
@@ -161,13 +162,12 @@ impl ProfileDialog {
                 close = true;
             }
             match relation {
-                Relation::Friend => {}
                 Relation::Stranger if self.greeting.is_none() => {
                     if button(ui, "Add friend", false, !busy).clicked() {
                         self.greeting = Some(default_greeting(state));
                     }
                 }
-                Relation::Stranger => {}
+                Relation::Friend | Relation::Stranger => {}
                 Relation::RequestSent => {
                     if button(ui, "Cancel request", false, !busy).clicked() {
                         actions.push(ContactsAction::Undo(user.clone()));

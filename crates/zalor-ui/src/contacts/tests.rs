@@ -45,6 +45,24 @@ fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
     output.shapes.iter().find_map(|s| walk(&s.shape, want))
 }
 
+/// The centre of the last painted text equal to `want`.
+fn last_text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
+    fn walk(shape: &egui::Shape, want: &str, found: &mut Option<Pos2>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == want => {
+                *found = Some(t.pos + t.galley.rect.center().to_vec2());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, want, found)),
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for s in &output.shapes {
+        walk(&s.shape, want, &mut found);
+    }
+    found
+}
+
 fn painted(output: &egui::FullOutput, want: &str) -> bool {
     texts(output).iter().any(|t| t == want)
 }
@@ -546,23 +564,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     }
     // The greeting editor appears with the official default, then the request goes out.
     // (The nav also paints "Add friend": click the button, the last one painted.)
-    let button = {
-        let mut found = None;
-        fn walk(shape: &egui::Shape, found: &mut Option<Pos2>) {
-            match shape {
-                egui::Shape::Text(t) if t.galley.text() == "Add friend" => {
-                    *found = Some(t.pos + t.galley.rect.center().to_vec2());
-                }
-                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, found)),
-                _ => {}
-            }
-        }
-        output
-            .shapes
-            .iter()
-            .for_each(|s| walk(&s.shape, &mut found));
-        found.unwrap()
-    };
+    let button = last_text_at(&output, "Add friend").unwrap();
     let output = click_at(&mut bench, button);
     assert!(painted(&output, "Send request"), "{:?}", texts(&output));
     assert!(painted(&output, "Greeting"));

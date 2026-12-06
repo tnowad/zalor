@@ -166,9 +166,11 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                     .show(ui, state);
                     match event {
                         RowEvent::Button(0) => {
-                            actions.push(ContactsAction::Decline(r.user.clone()))
+                            actions.push(ContactsAction::Decline(r.user.clone()));
                         }
-                        RowEvent::Button(1) => actions.push(ContactsAction::Accept(r.user.clone())),
+                        RowEvent::Button(1) => {
+                            actions.push(ContactsAction::Accept(r.user.clone()));
+                        }
                         RowEvent::Row => actions.push(ContactsAction::Profile(r.user.clone())),
                         _ => {}
                     }
@@ -234,18 +236,18 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let mut last = None;
+                let mut section = None;
                 for e in list {
                     let heading = if e.days == 0 { "Today" } else { "Coming up" };
-                    if last != Some(heading) {
+                    if section != Some(heading) {
                         section_title(ui, heading);
-                        last = Some(heading);
+                        section = Some(heading);
                     }
                     let name = state.display_name(e.user).to_owned();
                     let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());
                     let mut line = format!("{} - {}", when(e.days), e.birthday.text());
                     if let Some(age) = e.birthday.turning(today) {
-                        line.push_str(&format!(" - turns {age}"));
+                        line = format!("{line} - turns {age}");
                     }
                     let event = Row {
                         id: e.user.as_str(),
@@ -302,7 +304,7 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                     .show(ui, state);
                     match event {
                         RowEvent::Button(_) => {
-                            actions.push(ContactsAction::Unblock(b.user.clone()))
+                            actions.push(ContactsAction::Unblock(b.user.clone()));
                         }
                         RowEvent::Row => actions.push(ContactsAction::Profile(b.user.clone())),
                         RowEvent::None => {}

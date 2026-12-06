@@ -108,7 +108,10 @@ pub(super) fn related_group_ids(v: &Value, uid: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(v) = v.get(uid) {
         ids(v, &mut out);
-    } else if let Some(inner) = ["data", "groups", "related"].iter().find_map(|k| v.get(*k)) {
+    } else if let Some(inner) = ["groupRelateds", "data", "groups", "related"]
+        .iter()
+        .find_map(|k| v.get(*k))
+    {
         match inner.get(uid) {
             Some(v) => ids(v, &mut out),
             None => ids(inner, &mut out),
@@ -138,6 +141,7 @@ pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Conta
     tokio::spawn(run(live, command));
 }
 
+#[allow(clippy::too_many_lines)] // one arm per command
 async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsCommand) {
     let call_err = |u: &str, what: &str, e: &zalo_client::Error| live.contact_failed(u, what, e);
     match command {
@@ -428,7 +432,7 @@ async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
             relation: Relation::Stranger,
         });
     }
-    let card = card_of_found(&found, "");
+    let card = card_of_found(&found, &typed);
     let relation = if found.is_fr == 1 {
         Relation::Friend
     } else {
@@ -588,6 +592,9 @@ mod tests {
     fn related_groups_are_read_from_a_few_shapes() {
         let by_user = json!({"7": [{"groupId": "1"}, 2, "3"]});
         assert_eq!(related_group_ids(&by_user, "7"), ["1", "2", "3"]);
+        // Verified live: `{groupRelateds: {<uid>: ["<gid>", ...]}}`.
+        let live = json!({"groupRelateds": {"7": ["11", "12"]}});
+        assert_eq!(related_group_ids(&live, "7"), ["11", "12"]);
         let wrapped = json!({"data": {"7": {"groups": ["5", "5"]}}});
         assert_eq!(related_group_ids(&wrapped, "7"), ["5"]);
         assert!(related_group_ids(&json!({}), "7").is_empty());

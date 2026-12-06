@@ -476,6 +476,7 @@ impl Contacts {
     }
 
     /// Applies an event; returns a line for the user when there is news.
+    #[allow(clippy::too_many_lines)] // one arm per event
     pub(crate) fn apply(&mut self, event: ContactsEvent) -> Notice {
         match event {
             ContactsEvent::RequestsLoaded { received, sent } => {
