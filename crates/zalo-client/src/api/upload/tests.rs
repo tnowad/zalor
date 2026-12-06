@@ -57,6 +57,7 @@ fn chunking_splits_on_chunk_size() {
 #[test]
 fn chunk_request_shape() {
     let c = UploadChunk {
+        e2ee: false,
         kind: UploadKind::Photo,
         dest: Dest::group("77"),
         file_name: "a.jpg".into(),
@@ -83,6 +84,15 @@ fn chunk_request_shape() {
         p.to_json(),
         r#"{"totalChunk":3,"fileName":"a.jpg","clientId":1700,"totalSize":10,"imei":"imei-1","chunkId":2,"grid":"77"}"#
     );
+    let e2ee = UploadChunk {
+        e2ee: true,
+        dest: Dest::user("5"),
+        ..c.clone()
+    };
+    assert_eq!(
+        e2ee.params(&info()).to_json(),
+        r#"{"totalChunk":3,"fileName":"a.jpg","clientId":1700,"totalSize":10,"imei":"imei-1","chunkId":2,"isE2EE":1,"toid":"5","eeType":"normal"}"#
+    );
     let req = c.request_with(&info(), Multipart::with_boundary("B"));
     assert_eq!(
         req.target,
@@ -98,6 +108,7 @@ Content-Type: application/octet-stream\r\n\r\nabcd\r\n--B--\r\n"
     );
 
     let file = UploadChunk {
+        e2ee: false,
         kind: UploadKind::File,
         dest: Dest::user("5"),
         ..c
@@ -113,6 +124,7 @@ Content-Type: application/octet-stream\r\n\r\nabcd\r\n--B--\r\n"
 
 fn file_job(len: usize) -> UploadJob {
     UploadJob {
+        e2ee: false,
         kind: UploadKind::File,
         dest: Dest::user("5"),
         file_name: "doc.pdf".into(),
