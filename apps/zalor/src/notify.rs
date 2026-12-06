@@ -55,6 +55,22 @@ pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock)
         && !settings.dnd.active_at(clock.minute_of_day)
 }
 
+/// Whether a call notice may become a notification: notifications and call notifications are
+/// on, and for a group call its group is not muted. A 1-1 call rings even in a muted chat, and
+/// every call even in the do-not-disturb hours. "Stopped ringing" always passes (it only
+/// replaces a ringing notification that was shown).
+pub fn call_allowed(settings: &Settings, notice: &CallNotice, clock: Clock) -> bool {
+    if !settings.notifications || !settings.notify_calls {
+        return false;
+    }
+    match notice {
+        CallNotice::Incoming {
+            conv, group: true, ..
+        } => !settings.mutes.is_muted(conv.as_str(), clock.now_ms),
+        CallNotice::Incoming { .. } | CallNotice::Over { .. } => true,
+    }
+}
+
 /// Limits for [`Coalescer`].
 #[derive(Clone, Copy, Debug)]
 pub struct CoalesceLimits {
@@ -293,12 +309,16 @@ pub trait Toaster: Send + 'static {
 pub fn call_content(notice: &CallNotice) -> (String, String) {
     match notice {
         CallNotice::Incoming {
-            peer_name, video, ..
+            peer_name,
+            video,
+            group,
+            ..
         } => {
-            let what = if *video {
-                t("notify.incoming_video")
-            } else {
-                t("notify.incoming_call")
+            let what = match (*group, *video) {
+                (true, true) => t("notify.incoming_group_video"),
+                (true, false) => t("notify.incoming_group_call"),
+                (false, true) => t("notify.incoming_video"),
+                (false, false) => t("notify.incoming_call"),
             };
             (peer_name.clone(), format!("{what} · zalor"))
         }
@@ -389,7 +409,7 @@ fn run(
                 Vec::new()
             }
             Some(Msg::Call(notice)) => {
-                if settings.notifications && settings.notify_calls {
+                if call_allowed(&settings, &notice, Clock::now()) {
                     toaster.call(&notice);
                 }
                 coalescer.poll(now)
@@ -790,6 +810,7 @@ mod tests {
                 conv: ConvId::new("u:1"),
                 peer_name: "Lan".into(),
                 video: false,
+                group: false,
             },
             &attended,
         );
@@ -933,6 +954,7 @@ mod tests {
                 conv: ConvId::new("u:1"),
                 peer_name: "Lan".into(),
                 video: true,
+                group: false,
             };
             assert_eq!(call_content(&call).1, "Cuộc gọi video đến · zalor");
         });
@@ -998,6 +1020,7 @@ mod tests {
             conv: ConvId::new("u:1"),
             peer_name: "Lan".into(),
             video: false,
+            group: false,
         };
         let mut sink = notifier.clone();
         NoticeSink::call(&mut sink, ring.clone(), &away);
@@ -1022,5 +1045,48 @@ mod tests {
         NoticeSink::call(&mut sink, ring, &away);
         wait_for(|| *counter.calls.lock().unwrap() == 2);
         assert_eq!(*counter.calls.lock().unwrap(), 2);
+    }
+
+    /// A group call follows the call switch and its group's mute; a 1-1 call rings in a muted
+    /// chat.
+    #[test]
+    fn group_calls_follow_the_call_switch_and_the_mute() {
+        let clock = Clock {
+            now_ms: 1_000,
+            minute_of_day: 23 * 60,
+        };
+        let ring = |conv: &str, group| CallNotice::Incoming {
+            call_id: 1,
+            conv: ConvId::new(conv),
+            peer_name: "Nhóm".into(),
+            video: false,
+            group,
+        };
+        let mut settings = Settings::default();
+        settings.mutes.mute("g:muted", zalor_ui::mute::FOREVER);
+        settings.mutes.mute("u:muted", zalor_ui::mute::FOREVER);
+        settings.dnd.enabled = true;
+        assert!(call_allowed(&settings, &ring("g:open", true), clock));
+        assert!(!call_allowed(&settings, &ring("g:muted", true), clock));
+        assert!(call_allowed(&settings, &ring("u:muted", false), clock));
+        // A mute that ended no longer counts.
+        settings.mutes.mute("g:was", 500);
+        assert!(call_allowed(&settings, &ring("g:was", true), clock));
+        let over = CallNotice::Over {
+            call_id: 1,
+            text: "x".into(),
+        };
+        assert!(call_allowed(&settings, &over, clock));
+        settings.notify_calls = false;
+        assert!(!call_allowed(&settings, &ring("g:open", true), clock));
+        settings.notify_calls = true;
+        settings.notifications = false;
+        assert!(!call_allowed(&settings, &ring("g:open", true), clock));
+        assert_eq!(
+            zalor_ui::i18n::with_lang(zalor_ui::i18n::Lang::En, || call_content(&ring(
+                "g:open", true
+            ))),
+            ("Nhóm".to_owned(), "Incoming group call · zalor".to_owned())
+        );
     }
 }

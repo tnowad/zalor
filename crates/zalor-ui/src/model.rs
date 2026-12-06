@@ -243,6 +243,28 @@ impl ModelCore {
                     conv: conv.clone(),
                     peer_name: name,
                     video: *video,
+                    group: false,
+                }
+            }
+            ClientEvent::CallUpdate(zalor_model::CallUpdate::GroupIncoming {
+                call_id,
+                conv,
+                title,
+                video,
+                ..
+            }) if self.state.call().is_none() && self.state.account().is_some() => {
+                let name = self
+                    .state
+                    .conversation(conv)
+                    .map(|c| c.name.clone())
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| title.clone());
+                CallNotice::Incoming {
+                    call_id: *call_id,
+                    conv: conv.clone(),
+                    peer_name: name,
+                    video: *video,
+                    group: true,
                 }
             }
             ClientEvent::CallEnded {
@@ -643,7 +665,8 @@ mod tests {
                 call_id: 1,
                 conv: ConvId::new("u:lan"),
                 peer_name: "u:lan".into(),
-                video: false
+                video: false,
+                group: false,
             }]
         );
         // Answered here: the notification goes.
@@ -684,6 +707,37 @@ mod tests {
                 call_id: 2,
                 text: "Missed call".into()
             })
+        );
+    }
+
+    /// A group call ringing here becomes a call notice for the group, so the desktop applies
+    /// the call switch and the group's mute to it.
+    #[test]
+    fn group_calls_become_call_notices() {
+        let (model, _commands) = model(1024);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("u:lan", 0)]);
+        tx.send(ClientEvent::CallUpdate(
+            zalor_model::CallUpdate::GroupIncoming {
+                call_id: 9,
+                conv: ConvId::new("g:team"),
+                title: "Team".into(),
+                inviter: "Lan".into(),
+                video: true,
+                members: Vec::new(),
+            },
+        ));
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        assert_eq!(
+            core.take_call_notices(),
+            [CallNotice::Incoming {
+                call_id: 9,
+                conv: ConvId::new("g:team"),
+                peer_name: "Team".into(),
+                video: true,
+                group: true,
+            }]
         );
     }
 }

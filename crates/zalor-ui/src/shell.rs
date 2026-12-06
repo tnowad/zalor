@@ -95,12 +95,14 @@ pub struct MessageNotice {
 /// A call event for a desktop notification.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallNotice {
-    /// Someone calls: ring, with accept and decline.
+    /// Someone calls: ring, with accept and decline. For a group call (`group`), `conv` is the
+    /// group and `peer_name` its name; the conversation's mute applies to it.
     Incoming {
         call_id: u32,
         conv: ConvId,
         peer_name: String,
         video: bool,
+        group: bool,
     },
     /// The incoming call stopped ringing (answered, declined, missed). `text` says how.
     Over { call_id: u32, text: String },
