@@ -655,7 +655,7 @@ async fn lookup_global_ids<T: Transport + 'static>(live: Arc<Live<T>>, ids: Vec<
 /// model's text), in the typed fields and in `raw` (which the mapping reads).
 fn set_unreadable(m: &mut ChatMessage, unreadable: &str) {
     m.content = Value::String(unreadable.to_owned());
-    m.msg_type = "webchat".to_owned();
+    "webchat".clone_into(&mut m.msg_type);
     if let Some(o) = m.raw.as_object_mut() {
         o.insert("content".to_owned(), m.content.clone());
         o.insert("msgType".to_owned(), Value::String("webchat".into()));

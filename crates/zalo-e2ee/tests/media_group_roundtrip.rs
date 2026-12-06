@@ -1,3 +1,5 @@
+#![allow(clippy::many_single_char_names)]
+
 //! A photo, a file, a sticker and a reply sent from this computer to a simulated phone, and a
 //! group conversation between three devices, through the same entry builders and field
 //! decryption the app uses: what the phone gets after the server copies each device's entry

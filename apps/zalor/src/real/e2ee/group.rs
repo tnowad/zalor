@@ -357,7 +357,7 @@ pub(in crate::real) fn member_left<T: Transport + 'static>(
     group: &str,
     gone: &[String],
 ) {
-    let me_gone = gone.iter().any(|u| *u == live.uid);
+    let me_gone = gone.contains(&live.uid);
     {
         let mut store = live.e2ee.store();
         if !store.is_group(group) || gone.is_empty() {

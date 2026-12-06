@@ -345,25 +345,17 @@ async fn send_one_photo<T: Transport + 'static>(
         urls.hd_size,
     );
     if let (Some(peer), Some(key)) = (&e2ee_peer, &key) {
-        let (url, full_url) = super::e2ee::attach::keyed_photo_urls(&urls, key);
-        live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
-            conv: conv.clone(),
+        let photo = super::e2ee::attach::UploadedPhoto {
+            conv,
             local_id: item.local_id,
-            url: url.clone(),
-            thumb_url: url,
-            full_url,
-        }));
-        let id = super::e2ee::attach::send_photo(
-            live,
-            peer,
-            job.client_id,
+            client_id: job.client_id,
             photo_id,
-            p.width,
-            p.height,
-            &urls,
+            width: p.width,
+            height: p.height,
+            urls: &urls,
             key,
-        )
-        .await?;
+        };
+        let id = super::e2ee::attach::send_photo(live, peer, photo).await?;
         return Ok(Outcome {
             msg_id: Some(id.as_str().to_owned()),
         });

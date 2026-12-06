@@ -235,6 +235,43 @@ fn client_id(local_id: LocalId) -> i64 {
     i64::try_from(local_id.0).unwrap_or(i64::MAX)
 }
 
+/// [`send_rich`] in an E2EE chat: the same text, styles and quote, encrypted per device.
+async fn send_rich_e2ee<T: Transport + 'static>(
+    live: &Live<T>,
+    peer: &str,
+    client_id: i64,
+    message: &str,
+    styles: Vec<StyleWire>,
+    quote: Option<Quote>,
+) -> Result<MsgId, String> {
+    let props = (!styles.is_empty())
+        .then(|| zalo_client::api::composer::TextProperties { styles, ver: 0 }.to_json());
+    let Some(q) = quote else {
+        return super::e2ee::send_styled(live, peer, client_id, message, props.as_deref()).await;
+    };
+    let w = quote_wire(live, None, &q);
+    let fields = zalo_e2ee::outgoing::QuoteFields {
+        msg: w.text.clone(),
+        attach: w.attach.clone().unwrap_or_default(),
+        owner_name: String::new(),
+        owner_global_id: String::new(),
+        msg_id: w.msg_id.clone(),
+        cli_msg_id: w.cli_msg_id.clone(),
+        msg_type: w.msg_type,
+        ts: w.ts,
+    };
+    super::e2ee::attach::send_quote(
+        live,
+        peer,
+        client_id,
+        message,
+        props.as_deref(),
+        &w.owner,
+        fields,
+    )
+    .await
+}
+
 async fn send_rich<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
@@ -251,42 +288,7 @@ async fn send_rich<T: Transport + 'static>(
     let styles = wire_styles(&text.styles);
     let message = text.text.clone();
     if kind == ThreadKind::User && super::e2ee::attach::is_peer(&live, &id) {
-        // An E2EE chat: the same text, styles and quote, encrypted per device.
-        let props = (!styles.is_empty()).then(|| {
-            zalo_client::api::composer::TextProperties {
-                styles: styles.clone(),
-                ver: 0,
-            }
-            .to_json()
-        });
-        let result = match quote {
-            Some(q) => {
-                let w = quote_wire(&live, None, &q);
-                let fields = zalo_e2ee::outgoing::QuoteFields {
-                    msg: w.text.clone(),
-                    attach: w.attach.clone().unwrap_or_default(),
-                    owner_name: String::new(),
-                    owner_global_id: String::new(),
-                    msg_id: w.msg_id.clone(),
-                    cli_msg_id: w.cli_msg_id.clone(),
-                    msg_type: w.msg_type,
-                    ts: w.ts,
-                };
-                super::e2ee::attach::send_quote(
-                    &live,
-                    &id,
-                    client_id,
-                    &message,
-                    props.as_deref(),
-                    &w.owner,
-                    fields,
-                )
-                .await
-            }
-            None => {
-                super::e2ee::send_styled(&live, &id, client_id, &message, props.as_deref()).await
-            }
-        };
+        let result = send_rich_e2ee(&live, &id, client_id, &message, styles, quote).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
     let result = match (kind, quote) {

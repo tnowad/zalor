@@ -16,7 +16,7 @@ use zalo_client::api::upload::{Dest, PhotoUrls};
 use zalo_e2ee::media::{self, MediaKey};
 use zalo_e2ee::outgoing::{self, FileFields, PhotoFields, QuoteFields};
 use zalo_e2ee::protocol::E2eeExt;
-use zalor_model::MsgId;
+use zalor_model::{AttachEvent, ClientEvent, ConvId, LocalId, MsgId};
 
 use super::{Live, send_to_peer};
 
@@ -56,25 +56,40 @@ pub(in crate::real) fn keyed_photo_urls(urls: &PhotoUrls, key: &MediaKey) -> (St
     (keyed_url(org, key), keyed_url(hd, key))
 }
 
-/// `/api/e2ee/pc/message/photo` for an uploaded encrypted photo.
-#[allow(clippy::too_many_arguments)]
+/// An encrypted photo the upload accepted.
+pub(in crate::real) struct UploadedPhoto<'a> {
+    pub conv: &'a ConvId,
+    pub local_id: LocalId,
+    pub client_id: i64,
+    pub photo_id: String,
+    pub width: u32,
+    pub height: u32,
+    pub urls: &'a PhotoUrls,
+    pub key: &'a MediaKey,
+}
+
+/// The optimistic row gets the keyed URLs (fetched and decrypted like any E2EE picture), then
+/// `/api/e2ee/pc/message/photo` goes out.
 pub(in crate::real) async fn send_photo<T: Transport + 'static>(
     live: &Live<T>,
     peer: &str,
-    client_id: i64,
-    photo_id: String,
-    width: u32,
-    height: u32,
-    urls: &PhotoUrls,
-    key: &MediaKey,
+    photo: UploadedPhoto<'_>,
 ) -> Result<MsgId, String> {
-    let (org, hd) = keyed_photo_urls(urls, key);
+    let (org, hd) = keyed_photo_urls(photo.urls, photo.key);
+    live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
+        conv: photo.conv.clone(),
+        local_id: photo.local_id,
+        url: org.clone(),
+        thumb_url: org.clone(),
+        full_url: hd.clone(),
+    }));
+    let client_id = photo.client_id;
     let fields = PhotoFields {
-        photo_id,
+        photo_id: photo.photo_id,
         client_id,
         desc: String::new(),
-        width,
-        height,
+        width: photo.width,
+        height: photo.height,
         raw_url: org.clone(),
         thumb_url: org.clone(),
         normal_url: org,
