@@ -44,9 +44,7 @@ impl State {
     /// [`Command`] to send. When it is not allowed (or `conv` is not a group) the failure is
     /// recorded ([`GroupAdmin::failure`]) and `None` comes back.
     pub fn admin_command(&mut self, command: AdminCommand) -> Option<Command> {
-        if self.account().is_none() {
-            return None;
-        }
+        self.account()?;
         if let Some(conv) = command.conv()
             && !self
                 .conversation(conv)
@@ -166,7 +164,7 @@ impl State {
                 users,
                 deputy,
             } => self.roles_changed(&conv, &users, deputy),
-            AdminEvent::OwnerChanged { conv, owner } => self.owner_changed(&conv, owner),
+            AdminEvent::OwnerChanged { conv, owner } => self.owner_changed(&conv, &owner),
             AdminEvent::MembersJoined {
                 conv,
                 users,
@@ -285,15 +283,15 @@ impl State {
         });
     }
 
-    fn owner_changed(&mut self, conv: &ConvId, owner: UserId) {
+    fn owner_changed(&mut self, conv: &ConvId, owner: &UserId) {
         self.edit_roster(conv, |r| {
-            if r.owner.as_ref() == Some(&owner) {
+            if r.owner.as_ref() == Some(owner) {
                 return;
             }
             // The old owner is a plain member now.
             r.owner = Some(owner.clone());
-            r.admins.retain(|a| a != &owner);
-            if !r.members.contains(&owner) {
+            r.admins.retain(|a| a != owner);
+            if !r.members.contains(owner) {
                 r.members.push(owner.clone());
             }
         });

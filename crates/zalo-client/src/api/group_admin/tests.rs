@@ -128,31 +128,6 @@ fn link_calls() {
 }
 
 #[test]
-fn link_parsing() {
-    for ok in [
-        "https://zalo.me/g/abcxyz",
-        "  http://zalo.me/g/abcxyz/ ",
-        "zalo.me/g/abcxyz?x=1",
-        "https://www.zalo.me/g/abcxyz#top",
-    ] {
-        assert_eq!(
-            parse_group_link(ok).as_deref(),
-            Some("https://zalo.me/g/abcxyz"),
-            "{ok}"
-        );
-    }
-    for bad in [
-        "",
-        "https://zalo.me/",
-        "https://example.com/g/abc",
-        "zalo.me/g/",
-        "zalo.me/g/a b",
-    ] {
-        assert_eq!(parse_group_link(bad), None, "{bad}");
-    }
-}
-
-#[test]
 fn pending_and_blocked_lists() {
     assert_eq!(
         json_of(&ListPendingMembers { grid: "g1".into() }),

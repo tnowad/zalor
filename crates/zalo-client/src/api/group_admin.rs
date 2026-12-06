@@ -163,24 +163,6 @@ impl ApiCall for JoinGroupLink {
     }
 }
 
-/// The group link out of whatever the user pasted: the bare `https://zalo.me/g/<id>` form, with
-/// or without the scheme, `www.`, a trailing slash or query. `None` for anything else.
-pub fn parse_group_link(text: &str) -> Option<String> {
-    let t = text.trim();
-    let rest = t
-        .strip_prefix("https://")
-        .or_else(|| t.strip_prefix("http://"))
-        .unwrap_or(t);
-    let rest = rest.strip_prefix("www.").unwrap_or(rest);
-    let id = rest.strip_prefix("zalo.me/g/")?;
-    let id = id.split(['?', '#', '/']).next().unwrap_or_default();
-    (!id.is_empty()
-        && id
-            .chars()
-            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-'))
-    .then(|| format!("https://zalo.me/g/{id}"))
-}
-
 // ---- join requests --------------------------------------------------------------------------------
 
 /// One person waiting to be approved (`pending-mems/list` `users[]`).
