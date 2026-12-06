@@ -9,7 +9,7 @@ Marks:
 | Mark | Meaning |
 |---|---|
 | **[V-bundle]** | Read in the PC bundle (`compact-app-pc.6ed8ac72dac5ca3df561.js`, offsets `PC@n`) or in `libs/libsignal-protocol.static.js` (`LS`). |
-| **[V-node]** | Checked by running Zalo's own `libsignal-protocol.static.js` in Node (`crates/zalo-e2ee/tests/gen_vectors.js`); zalor reproduces the bytes (`tests/vectors.rs`). |
+| **[V-node]** | Checked by running Zalo's own code in Node: `libsignal-protocol.static.js` (`crates/zalo-e2ee/tests/gen_vectors.js`), and the group and attachment ciphers cut out of the renderer bundle (`tests/gen_group_media_vectors.js`); zalor reproduces or decrypts the bytes (`tests/vectors.rs`, `tests/group_media_vectors.rs`). |
 | **[V-cap]** | Seen on the wire in capture web-1 (`capture-2026-12-06-web-1-ws.md` §2.3, §3.5, §3.6). |
 | **[I]** | Inferred from code paths or naming, not observed. |
 | **[U]** | Unknown. |
@@ -26,8 +26,12 @@ No live E2EE traffic has been sent or received by zalor yet; see §12 for the te
 - So the protocol is libsignal v3: X3DH (no one-time prekey required), Double Ratchet, AES-256-CBC
   + HMAC-SHA256/8, `WhisperMessage`/`PreKeyWhisperMessage` protobufs with version byte `0x33`.
   No sealed sender. **[V-bundle] [V-node]**
-- Group chats use libsignal **sender keys**, reimplemented in the bundle with info `ZaloGroup`.
-  **[V-bundle]**
+- Group chats use libsignal **sender keys**, reimplemented in the bundle with info `ZaloGroup`;
+  group E2EE ships switched off (`e2ee.group.deactivated`). PC never rejects a group message
+  signature (§9.1). **[V-bundle] [V-node]**
+- Attachments are AES-256-GCM encrypted before upload, the key (with the tag) travelling
+  encrypted inside the message; Zalo's "version 2" video mode reuses the CTR keystream per
+  4 KB block and leaves the last partial block in the clear (§5.4). **[V-node]**
 - Key management and session setup go over the **chat websocket** (cmds 540–564), not HTTP.
   There is no HTTP prekey-bundle endpoint. Encrypted messages are sent with HTTP
   (`/api/e2ee/pc/message/*`, `/api/e2ee/pc/group/*`) and arrive on the websocket (551/552,
@@ -54,7 +58,7 @@ zalor signs in as Zalo PC, so it uses device 2 (`zalo_e2ee::device::PC`).
 | identity | `KeyHelper.generateIdentityKeyPair(SHA-256(utf8("<uid>:<deviceId>")))`: the hash is the private key (clamped). Anyone who knows the uid can compute a PC's identity key. **[V-node]** (vector `identity_from_uid`) |
 | registration id | `16383 & random u16` (0 is treated as missing). Sent as `iKey.id`; peers call it `iid`. |
 | signed prekey | id = registration id + 1; `XEdDSA(identity, 0x05 ‖ spk.u)` (libsignal `curve25519_sign`, deterministic). **[V-node]** |
-| one-time prekeys | 20 at a time, ids registration id + 3 … + 22, continuing (`signal_cur_opid`). Refill on 549 `REQUEST_PREKEYS` with 542 `SUBMIT_PREKEYS`. |
+| one-time prekeys | 20 at a time, ids registration id + 3 … + 22, continuing (`signal_cur_opid`). Refill on 549 `REQUEST_PREKEYS` with 542 `SUBMIT_PREKEYS` (§2.4). |
 
 Keys are `0x05 ‖ u` (33 bytes) and sent base64. zalor: `identity::LocalIdentity` follows the
 numbering, but **draws a random identity key** (peers do not check identities, so this
@@ -80,6 +84,26 @@ the account's other devices (§3), then 563 and merge the thread list, marking e
 `delSS` 1 makes the server tell peers (548 `NOTIFY_DELETE_KEY`) to drop their sessions with this
 slot. **[I]** from the name and the `enable_notify_delete_session` / `_actualTsSentDeleteKey`
 bookkeeping.
+
+### 2.4 Prekey refill and lifecycle [V-bundle]
+
+| Item | PC (`handleRequestPrekeys`, `handleDeleteKey`, `handleDisableE2ee`, `handleEnableE2ee`, `handleAckMessage`) |
+|---|---|
+| 549 `REQUEST_PREKEYS` | `sessionData.type` (`RequestKeys`): 1 `OP_KEYS` → `_genBatchOPKeys(regId, 20)` (ids `regId + 2 + n`, `n` going on from the last batch) and 542 `{deviceId, id: regId, opKeys}`; 2 `BUNDLE_KEY` → `submitNewBundle()` (a new registration id, signed prekey and 20 one-time prekeys; the identity is re-derived, so unchanged), **skipped when the item came from the offline queue**. Then 545 `{gid: msgId, cmd: 549, subCmd: 0, sid, deviceId}`. |
+| Signed prekey | `generateSignedPreKey` is called only in `_generatePreKeyBundleAsync`, i.e. with a new bundle (549 type 2, a 564 mismatch, a restored database, recovery after repeated init failures). **No timed rotation.** Old signed and one-time prekeys stay in the database. |
+| Local count | PC does not count its uploaded one-time prekeys; the server asks. |
+| 548 `NOTIFY_DELETE_KEY` | `deleteType` 0: the device is marked stale (`markStale`, re-init before the next send); 1: downgrade (stale, or E2EE turned off with the peer when `default_11_allow_downgrade` is off and unencrypted messages are allowed); 3: re-init now. Group keys of the device are dropped. Acked with 545 **`cmd: 547`** (`DELETE_KEY`). |
+| 550 `SUBDEVICE_UNSUPPORT` | `{uid, err: -1, ts, unsupports: [{uid, deviceId}]}` after a send: the first owner other than us is warned about once; the devices are marked stale (or the chat downgraded, by config). |
+| 580 `DISABLE_E2EE` | `sessionData.threadId`: E2EE messaging with that peer is turned off (`TURN_OFF`); `ignore` → only acked. Acked 545 cmd 580. |
+| 581 `ENABLE_E2EE` | `sessionData.data` = the peer's uid: `initSessionWith(uid, -1, {isReinit})` (541/543), status ENABLED. Acked 545 cmd 581. |
+| Offline | The same items come in the session queue (516/517) with their own `cmd`. |
+
+zalor's choices: a 549 type 2 renews the bundle as PC does (same identity key, new registration
+id, `delSS` 0) and keeps the previous two bundles' keys; it also uploads a batch on its own when
+fewer than 5 unused one-time prekeys are left **locally** (the server cannot hold more than we
+uploaded and did not use, so this is a safe lower bound). Signed prekeys are not rotated on a
+timer: a rotation needs a 540, which changes the registration id and makes every peer rebuild
+its sessions, and PC does not do it.
 
 ## 3. The trusted-device requirement; how a new PC joins
 
@@ -180,11 +204,70 @@ reply from the peer decrypts (`pendingPreKey`).
 ### 5.3 Several ciphertexts per message [V-bundle]
 
 A message is encrypted field by field, each a separate ratchet message (`encrypt(e, deviceId,
-...texts)`, empty strings are left empty): text → `[text, styles JSON]`; mention → `[text,
-styles, gUid…]`; photo/file/video/voice → `[base64 AES key of the uploaded file
-(`e2esession=` URL parameter), params, thumb key, title, description, …]`; sticker → `[id, catId,
-type, params]`. Media are uploaded encrypted with AES (linear AES-GCM or block-by-block, `version=2`)
-and the key travels inside the ratchet message. zalor handles text only.
+...texts)`; empty strings are left empty, numbers are sent as 4 bytes little-endian). The fields
+of each kind are in §5.5; attachments in §5.4.
+
+### 5.4 Attachments [V-bundle] [V-node]
+
+Modules `vPsb` (`PC@20659162`), `8I6r` (`PC@3438058`), `sg3c` (`PC@19472675`); the cipher was run
+in Node (`tests/gen_group_media_vectors.js`) and zalor decrypts its output
+(`tests/group_media_vectors.rs`).
+
+- **LINEAR** (photos, files, thumbnails, voice; the default): AES-256-GCM through node `crypto`
+  (`aes-256-gcm`, 16-byte tag, **no AAD**), random 32-byte key and 12-byte IV. The whole file is
+  encrypted once as a stream; the upload chunks are slices of the ciphertext; **the tag is not
+  uploaded**, it goes into the key: `e2esession = base64(key ‖ iv ‖ tag)`.
+- **BLOCK_BY_BLOCK** (video, only with `enable_video_version_2`): AES-256-CTR, key 32, IV 16 (last
+  4 bytes 0), `e2esession = base64(key ‖ iv)` plus `&version=2`. Each full 4096-byte block is
+  encrypted with a **fresh cipher from the same key and IV** (the counter restarts every block),
+  and a last partial block is **left in the clear** (the vectors show it). Finding: keystream
+  reuse leaks the XOR of any two blocks, and the tail of every such video is plaintext. zalor
+  reads this mode but never produces it.
+- **Upload**: the same endpoints as plain uploads (`photo_original/upload`, `asyncfile/upload`),
+  with `isE2EE: 1` after `chunkId` and before `toid`/`grid`, and `eeType: "normal"` after it (the
+  default config `e2ee.force_upload_normal`). The 601 `photo_success` / `file_done` give the URLs;
+  for E2EE photos PC does not copy the sizes. `enrichEncryptUrlV2` then appends
+  `?e2esession=<key>` (`stringifyUrl`) to `fileUrl` (files) or `rawUrl, oriUrl, hdUrl, normalUrl`
+  (photos). PC draws its own thumbnail and uploads it separately with its own key (the server
+  cannot make thumbnails of ciphertext). E2EE photos are limited to 5 MB
+  (`e2ee.max_resize_photo`).
+- **In the message**: the `e2esession` value of each URL (everything after `=` up to `#`, so a
+  `&version=2` is part of it) is replaced by its ratchet ciphertext for each device
+  (`updateBase64Key`); the receiver decrypts it and puts the plaintext back.
+- **Download** (`downloadE2ee` → `parseE2eeProtocol`): the URL is cut at `?e2esession` and
+  fetched; the body is the ciphertext without tag; `parseKeyFromUrl` reads the key (`version=2`
+  → CTR).
+
+### 5.5 Fields per kind [V-bundle]
+
+Receiving (`extractTextContentFromServer`, the decrypt switch of `decryptMsgFromServer`):
+
+| type | ciphertexts, in order |
+|---|---|
+| text | `content` (or `content.title`, `content.params` for formatted text), `quote.msg`, `quote.fromD`, `quote.gOwnerId`, `quote.attach`, `mentions[].gUid`, `reference.data` |
+| photo | key of `content.href`, `content.params`, key of `content.thumb`, `content.title`, `content.description`, `mentions[].gUid`, `reference.data` |
+| file | key of `content.href`, `content.params`, `content.title`, key of `content.thumb`, `content.description`, `content.type`, `reference.data` |
+| sticker | `content.id`, `content.catId`, `content.type` (numbers as 4 bytes little-endian, `numberToBuffer`), `extInfo.params` |
+| voice / video | key of `href`, `params` (video: key of `thumb`, `title`), `reference.data` |
+
+`gUid` and `gOwnerId` decrypt to *global* user ids, mapped to the viewer's ids with
+`GET {profile}/api/gid/decrypt` (12054, `{globalUids: "[…]"}` → `{data: {globalId: uid}}`);
+senders get them with `/api/gid/encrypt` (12053, `{noiseUids: […]}` → `{uid: globalId}`; the
+method is inferred to be GET).
+
+Sending, one entry per device (`buildMsgParams` → `buildParams`; keys in this order):
+
+| kind (cmd) | entry |
+|---|---|
+| `sms` (16000) | `message, textProperties?, e2eeExt, ttl, toId, platform` |
+| `sticker` (16001) | `stickerId, cateId, type` (encrypted numbers), `clientId`, `extInfo?`, `e2eeExt, ttl, toId, platform` |
+| `quote` (16003) | fields encrypted `[text, qmsg, qmsgAttach, styles, ownerDName, owner global id]`; keys `toId, message, qmsgOwner, qmsgId ("1" when 0), qmsgOwnerDName, qmsgCliId, qmsgType, qmsgTs, qmsg, platform, textProperties?, qmsgAttach? (non-text quotes), e2eeExt, qmsgTTL, ttl` |
+| `photo` (16004) | fields encrypted `[desc, prmE2EE, key(thumbUrl), key(normalUrl), key(hdUrl), key(rawUrl), key(oriUrl)]`; keys `photoId, clientId, desc, width, height, rawUrl, thumbUrl, normalUrl, hdUrl, oriUrl ("" for 1-1), prmE2EE`, tail; `prmE2EE` = `{flip, width, height, rotation, hdUrl, rawUrl, rawThumbUrl, id_in_group, is_group_layout, hd, group_layout_id, total_item_in_group}` with the keyed URLs |
+| `file` (16005) | fields encrypted `[key(fileUrl), key(thumbUrl), prmE2EE, fileName, thumb]`; keys `fileId, fileName, clientId, fileUrl, [thumbUrl, thumbW, thumbH], prmE2EE, thumb`, tail; `prmE2EE` = `{fileSize, checksum, checksumSha, fileExt, fdata, fType}` |
+
+The tail is `e2eeExt` (`{version: 0, compat_version: 0, sender_iid, iid}`; `retry` first on a
+resend), `ttl`, `toId`, `platform`. There is no 1-1 mention send (only groups have mentions).
+The answer's message id is `msgId`, or `minGlobalMsgId` (`parseE2eeResp`).
 
 ## 6. Sending and multi-device fan-out [V-bundle]
 
@@ -204,10 +287,11 @@ are skipped and stale sessions re-initialised first. Each target gets its own ci
 ```
 
 `sender_iid` is added when the server config `e2ee.attach_sender_registration_id` is set
-(1-1 only). The other kinds use the same shape at `/api/e2ee/pc/message/{quote,link,gif,sticker,
-photo,file,contact,forward,undo,multi_undo,delete,deleteconver}` and receipts at
-`/api/e2ee/pc/t/message/{delivered,seen}`. Groups: `/api/e2ee/pc/group/*` with one entry (the
-sender-key ciphertext) plus `clientId`. The answer shape is not captured. **[U]**
+(1-1 only; on by default). The other kinds use the same shape at `/api/e2ee/pc/message/{quote,
+link,gif,sticker,photo,file,contact,forward,undo,multi_undo,delete,deleteconver}` (entries in
+§5.5) and delivery receipts at `/api/e2ee/pc/t/message/delivered` (§10). Groups:
+`/api/e2ee/pc/group/*` with one entry (the sender-key ciphertexts) plus `clientId` (§9). The
+answer's message id is `msgId` or `minGlobalMsgId`; the rest of the answer is not captured. **[U]**
 
 ## 7. Receiving
 
@@ -220,7 +304,8 @@ sender-key ciphertext) plus `clientId`. The answer shape is not captured. **[U]*
 | 516 (PC), 517 (Web) | offline session queue: `eesession[]` |
 | 543 / 544 (subCmd 1) pushes | `eesession[]`: inits from peers, acks of ours |
 | 545 | `DONE_PROCESS_SESSION` request: `{queueName: "", info: [{gid: msgId, cmd, subCmd: 0, sid: uidFrom, deviceId}]}` |
-| 548 `NOTIFY_DELETE_KEY`, 549 `REQUEST_PREKEYS`, 550 `SUBDEVICE_UNSUPPORT`, 553/554 delivered/seen acks, 580/581 disable/enable, 582 group downgrade | control pushes |
+| 548 `NOTIFY_DELETE_KEY`, 549 `REQUEST_PREKEYS`, 580/581 disable/enable, 561 group sender key, 546 group stale, 559 group init failed, 582 group downgrade | `eesession` control items (§2.4, §9) |
+| 550 `SUBDEVICE_UNSUPPORT`, 553/554 delivered acks (resend requests), 557/558 their queue acks | acks (§2.4, §10) |
 
 `eesession` item: `{cmd, subCmd, msgId, sessionData: {uidFrom, uidTo, reqServerTs, forwardTs,
 data: <envelope>, deviceId, msgId, type}}`. **[V-cap]**
@@ -256,69 +341,153 @@ zalor's `session.rs` implements these rules; `tests/vectors.rs` replays a Zalo t
 (prekey messages out of order, three ratchet steps, an old-chain skipped key) and matches every
 ciphertext byte for byte.
 
-## 9. Group E2EE (sender keys) [V-bundle]
+## 9. Group E2EE (sender keys)
 
-- `GroupCipher`: chain `seed' = HMAC(seed, 0x02)`, message seed `HMAC(seed, 0x01)`; message
-  keys `HKDF(seed, 0×32, "ZaloGroup")` → IV (16) ‖ AES-256 key (32); AES-CBC.
-- `SenderKeyMessage` = `0x33 ‖ proto{id, iteration, ciphertext} ‖ XEdDSA(signing key)` (64).
-- Sender-key distribution: per member device over the pairwise sessions, 561
-  `INIT_SESSION_GROUP` `{type, uidTo, data: [{deviceId, data, ts}], tId: <group>}`; group
-  compatibility 562; group list `/api/group/getlg/e2ee`.
-- **Finding:** PC's `verifySignature` checks `message[0 .. len-64+1]` (one signature byte too
-  many) and treats libsignal's `verifySignature` result (which is `true` when verification
-  **fails**) as success, so it never rejects a group message signature. **[V-node]** (Zalo's
-  `Curve.verifySignature` returns `false` for a valid signature, `true` for a tampered one.)
-- zalor: `group.rs` has the cipher and distribution message (verifying signatures correctly);
-  group send/receive is not wired, and E2EE group messages show a notice.
+Sources: the group manager of the bundle (`PC@6165856`–`6187997` for the cipher classes,
+`onReceiveInitGroup` `PC@6228782`, `onE2eeGroupMembersChange` `PC@6240046`). The cipher was run
+in Node (`tests/gen_group_media_vectors.js` cuts those classes out of the bundle at run time);
+zalor reproduces the distribution message and every ciphertext byte for byte
+(`tests/group_media_vectors.rs`). **[V-node]** unless marked.
 
-## 10. Thread flag and key storage
+- **Off by default.** The PC config ships `e2ee.group.deactivated: true`; the server can turn it
+  on. A group is E2EE when it is in `GET {group}/api/group/getlg/e2ee` (12146, common params; the
+  answer shape is not captured **[U]**), when a member's 561 arrives, or a 552/514 message does.
+  **[V-bundle]**
+- **Cipher.** `GroupCipher`: chain `seed' = HMAC(seed, 0x02)`, message seed `HMAC(seed, 0x01)`;
+  message keys `HKDF(seed, 0×32, "ZaloGroup")` → IV (16) ‖ AES-256 key (32); AES-CBC/PKCS#7.
+  `SenderKeyMessage` = `0x33 ‖ proto{id, iteration, ciphertext} ‖ XEdDSA(signing key, 0x33 ‖
+  proto)` (64 bytes). In a message: `base64(0x04 ‖ SenderKeyMessage)`; PC refuses any type byte
+  but 4.
+- **Keys.** Key id: a random 16-bit number; chain seed 32 random bytes; signing key a Curve25519
+  pair, public key `0x05 ‖ u` (33 bytes). A record keeps 5 states per sender, newest first; a
+  message is tried with the states of its key id (key id 0 means the newest). Name:
+  `g<group>::<uid>_<device>::<device>`. A new key is made only when the record is empty (after
+  `needResetKey`: delivered-fail −6, restore, overflow; or `deleteSession`: disable, downgrade,
+  leave). No timer. **[V-bundle]**
+- **Distribution, 561 `INIT_SESSION_GROUP`.** Plaintext over the pairwise session: the
+  `SenderKeyDistributionMessage` = `0x33 ‖ proto{id, iteration, chainKey, signingKey}` (raw
+  bytes, no JSON); envelope `base64(type ‖ body)` as for 1-1. Body, one per member device:
+  `{type, uidTo, data: [{deviceId, data, ts}], tId: <raw group id>}`; `type` 0 `CREATE`
+  (receivers enable E2EE and answer everyone with their key), 1 `REINIT` (the receiver sends its
+  key back to us), 2 `RESPONSE` (nothing more). The receiver acks with 545; when the pairwise
+  decrypt fails it sends 559 `{groupId, uidTo, toDeviceId, ts, err: -1}`. **[V-bundle]** (the
+  distribution bytes **[V-node]**)
+- **Members.** Someone joins: PC sends its **existing** key to the new members (`RESPONSE`), no
+  re-key. Someone leaves or is removed: PC drops their keys, **keeps its own key** and sends
+  nothing. 546 `ACK_GROUP_SESSIONS_STALE`: PC resends its key to that device. 548: the device's
+  keys are marked stale. **[V-bundle]**
+- **Send.** `POST {group_e2e}/api/e2ee/pc/group/<kind>` (`sms` 16100, `mention` 16111, `quote`,
+  `sticker`, `photo`, `file`, …), params = the one entry plus `clientId`:
+  `{message, textProperties?, visibility, grid, clientId, e2eeExt: "{\"version\":0,\"compat_version\":0}", ttl}`
+  (no `iid`/`sender_iid` for groups). Each field is its own group ciphertext. Mentions:
+  `mentionInfo` with each `gUid` encrypted. **[V-bundle]**; `visibility` 0 and `ttl` 0 **[I]**.
+- **Receive.** 552/514 items: group `idTo`, sender `uidFrom` (0 = us), device
+  `paramsExt.platformType`; the key id is inside the `SenderKeyMessage`. A missing key gives
+  error 404/414; nothing is requested at once (the failure goes back in the delivered receipt,
+  and the sender re-inits). **[V-bundle]**
+- **582 `DOWNGRADE_E2EE_GROUP`.** Sent by an owner/admin `{destId, id, reason}`; received
+  `sessionData.threadId` → the group is no longer E2EE. 562 `CHECK_COMPATIBLE_GROUP`
+  `{uids, groupId, enableEE}` (admins only, err −6 otherwise). **[V-bundle]**
+
+### 9.1 Signatures: Zalo never rejects, zalor does
+
+`verifySignature` slices `message[0 .. len-64+1]` (one byte too many) and treats libsignal's
+`verifySignature` result (`true` when verification **fails**) as success; so it throws only if a
+signature verifies over the wrong span, which never happens. The vectors include a message whose
+signature was altered: Zalo's code decrypts it (`pc_accepts_tampered_signature: true`).
+**[V-node]**
+
+zalor signs over `0x33 ‖ proto` (what PC signs) and **verifies over the same bytes, refusing a bad
+signature** (`Error::BadSignature`). PC's own signatures verify under that check (vectors), so
+this cannot break interop with a sender that signs as PC does. The trade-off: a client that signs
+wrongly (none known) would have its group messages refused by zalor. The safe default stays.
+
+## 10. Thread flag, receipts, typing and key storage
 
 - **Thread flag** [V-bundle]: per peer, `E2eeMeta.status == ENABLED` in the local metadata,
   filled from 563 (`threads`, `uids`), from received inits, and from 580/581. `isOnE2ee(uid)` is
-  what makes the composer use `/api/e2ee/...`. Server config `e2ee.default_11` ("E2EE by
-  default") auto-upgrades 1-1 chats (`autoUpgradeE2ee`: 541 with `isAutoUpgrade`, 543 type 1).
+  what makes the composer use `/api/e2ee/...`.
+- **Turning E2EE on for a 1-1 chat** [V-bundle]: PC can. A menu item (hidden when the server
+  config `e2ee.default_11` is on) opens `E2EE_ONBOARDING`, then `initSessionWith(uid, -1,
+  {forwardSubdevice: true, isManualUpgrade: true})`: 541 `{uids:[{uid, deviceId:-1}], isReInit: 0,
+  msgInfoNoti: 1, isAutoUpgrade: 0}`, then 543 with `type` 1. With `default_11` on, PC upgrades
+  friends automatically (`autoUpgradeE2ee`: 541 with `isAutoUpgrade: 1`, 543 type 1). There is no
+  HTTP enable call. Turning it off is local only with `default_11`, else 580 `{destId,
+  subDevices, id, reason, deviceUids, forward}`; the UI offers it only to staging accounts.
+  zalor does not offer either (no UI); see §11.
+- **Receipts** [V-bundle]: E2EE 1-1 delivery receipts go to `POST {chat_e2e}/api/e2ee/pc/t/
+  message/delivered` (16200), `msgInfos = JSON.stringify({seen, data: [{cmi, gmi, si, di, mt, st,
+  at, cmd, ts, fDI, rGmi, …}]})`: the plain item plus the sender's device and the real message id;
+  nothing in it is encrypted. On a decrypt failure PC adds `err`, `errC`, `retry` and possibly
+  `retry_key` (sha256 of the message) or `request_retry` (a ratchet ciphertext); the server relays
+  that to the sender as 553 `delivereds`, and the sender re-inits and resends (`E2eeMessageResender`,
+  same `cliMsgId`, `retry` in `e2eeExt`). Groups: 16203 `/api/e2ee/pc/t/group/delivered`, 554.
+  **Read receipts use the plain `seenv2`** (16201/16204 exist but nothing calls them).
+- **Typing** [V-bundle]: the plain `/api/message/typing` and `/api/group/typing`; nothing E2EE.
 - **PC storage** [V-bundle]: `ZaloData/Database/_production/<uid>/E2ee.db` (sessions, prekeys,
-  metadata, `E2eeMeta`), plus local-storage keys `_signalik`, `signalrk`, `_signal_mypk`,
-  `_signal_myspk`, `_signalsession`, `signalsubdevices`, … (`SIGNAL_STORE_POSTFIX` family);
-  database encryption state in `database-config.json` (`pc-network.md`). A backup of decrypted
-  messages (`backup_deciphered`) lets PC re-show messages after a duplicate.
+  metadata, `E2eeMeta`), plus local-storage keys `_signalik`, `signalrk`, … (`pc-network.md`).
 - **zalor storage**: `<data dir>/e2ee/<uid>.json`, mode 0600, written to a temporary file and
-  renamed: local identity (private keys), sessions (root/chain/message keys, base64), peers and
-  their devices, own devices. Not keyring-wrapped yet.
+  renamed: local identity (private keys, retired bundles), sessions, sender keys, peers and their
+  devices, E2EE groups, own devices. It is sealed with AES-256-GCM (random 12-byte nonce, AAD
+  `zalor-e2ee-store-v1`) under a 32-byte key kept in the OS keyring (service `zalor`, account
+  `e2ee:<uid>`; Secret Service, Keychain or Credential Manager): `{"sealed":1,"nonce","data"}`.
+  Without a keyring (or when it refuses the key) the file stays plain 0600 and the log says so; a
+  plain store is sealed on the next save once a keyring works. A sealed store whose key is not
+  available is **left untouched** and the chats show `e2ee.store_locked`.
 
 ## 11. What zalor does
 
 | Step | Behaviour |
 |---|---|
-| connect | 563 (read-only, as Zalo Web does on start): peers get a lock in the header; status `NotReady` with the "not set up" text unless registered. If registered: 564; a different `keyId` → "another Zalo PC registered" notice. |
+| connect | 563 (read-only, as Zalo Web does on start); when registered, `getlg/e2ee` (read-only); peers and E2EE groups get a lock; status `NotReady` with the "not set up" notice unless registered. If registered: 564; a different `keyId` → "another Zalo PC registered" notice. |
 | register | Only with `ZALOR_E2EE=register`: new identity, 540 (`delSS` 1), then 541/543 with own devices, then 563 again. |
-| receive | Messages of E2EE cmds/queues are decrypted in place (text and formatted-text title); failures show `Encrypted message: this computer cannot read it…`. Own echoes from device 2 are dropped. `eesession` items are decrypted and answered with 544 + 545 (when registered). |
-| send | To a peer on the E2EE list: sessions are completed with 541/543 where missing or where the device's registration id changed, the text is encrypted for each peer device and own device, and sent with `SendE2eeText`. Not registered → the send fails with the "not set up" text. A plain send answered 10002 marks the chat with the trusted-device notice. |
-| UI | A lock after the name in the header (grey when ready, amber when not, hover text); a notice under the header when not ready. |
+| 549 | type 1: 20 new one-time prekeys (ids continue), 542; type 2 (not from the offline queue): a new bundle for the same identity (new registration id, signed prekey, prekeys), 540 `delSS` 0, then re-init with own devices; the old bundle's keys stay (2 bundles) for messages on their way. Acked 545 (cmd 549). Also: 542 on its own when fewer than 5 unused prekeys are left locally. Stored prekeys are capped at 400. |
+| signed prekey | Not rotated on a timer, as PC (§2.4). |
+| 548 | type 0/1: the device's session is archived (still decrypts what was sent with it; the next send rebuilds it with 541/543); type 3: rebuilt now. The device's sender keys are dropped. Acked 545 with cmd 547, as PC. |
+| 550 | The listed devices' sessions are archived (re-checked on the next send). |
+| 580 / 581 | 580: the peer leaves the E2EE list (lock removed). 581: the peer joins it and sessions are set up. Acked 545. |
+| receive | 1-1 and group messages of E2EE cmds/queues are decrypted field by field (§5.3): text, formatted text, replies, mentions (global ids mapped with `gid/decrypt`, cached), photos, files, stickers, voice, video. Failures show the unreadable notice. Own echoes from device 2 are dropped. |
+| send | Text, formatted text, replies (`quote`; the owner's global id from `gid/encrypt`), stickers, photos and files to an E2EE peer go through the E2EE endpoints, encrypted per device (peer and own devices). Photos and files are encrypted (AES-256-GCM) before an `isE2EE` upload. |
+| media | URLs with `e2esession` are fetched without the key and decrypted (pictures in the log, files saved or opened). |
+| groups | Sender keys stored from 561 (answering `CREATE`/`REINIT` with ours); 552/514 decrypted; a text to an E2EE group distributes our key to member devices that lack it (561) and goes to `/api/e2ee/pc/group/sms`. A member who leaves or is removed: their keys are dropped **and our key is replaced** (PC keeps its key; zalor re-keys so they cannot read what follows; members still accept a new key, they keep 5). 582 / our removal: the group is forgotten. |
+| receipts | E2EE 1-1 delivered receipts to 16200 with `fDI`, `rGmi`; read receipts as before (`seenv2`). |
+| storage | Keyring-sealed store (§10). |
+| UI | A lock after the name (grey when ready, amber when not), the notice under the header; notices are i18n keys (English and Vietnamese). |
 
-Not done: media, stickers, quotes and mentions in E2EE chats; E2EE receipts
-(`/api/e2ee/pc/t/message/*`); 548/549/550/580/581 handling (549 prekey refill in particular);
-group E2EE; keyring wrapping; E2EE history from the server (1-1 history comes from the phone sync).
+Not done: E2EE in groups beyond plain text (photos, stickers, mentions, replies in groups go
+plain or fail); 1-1 mentions (PC has none); thumbnails for E2EE photos (zalor uses the photo
+itself as its thumbnail, PC uploads a separate encrypted thumbnail); video and voice sends;
+resend requests (`err`/`retry_key` in delivered receipts, 553 handling) — a message zalor cannot
+read is not re-requested; turning E2EE on or off with a contact (PC can, §10); 559/546/562
+beyond what is described; E2EE history from the server.
 
 ## 12. Live test plan (for the user)
 
-Nothing here was run live. Each step changes account state as noted.
+Nothing here was run live. Each step changes account state as noted. Keep
+`RUST_LOG=zalor=debug,zalo_e2ee=debug` (no keys or texts are logged).
 
-1. **Read-only** (no flag): start zalor normally. Expected: E2EE chats show a lock and the
-   "not set up" notice; log line `e2ee:` shows the 563 list was read. Risk: none beyond what
-   Zalo Web does on every start (563 with `reqIid: 1`).
-2. **Register** (changes state): quit the official Zalo PC first (zalor and Zalo PC share device
-   slot 2; registering replaces Zalo PC's E2EE keys, and Zalo PC would re-register on its next
-   start, replacing zalor's). Start `ZALOR_E2EE=register zalor`. Expected log: bundle accepted,
-   init sent to the phone. Keep Zalo open on the phone. Risks: peers' sessions with "PC" are
-   dropped (`delSS` 1); the phone and peers re-init with the new keys; messages sent to the old
-   PC keys become unreadable on PC (they stay on the phone). Rollback: start the official Zalo
-   PC, which re-registers its own keys.
-3. **Receive**: have the E2EE contact send a text. Expected: plaintext in zalor. If it shows the
-   unreadable notice, keep `RUST_LOG=zalor=debug,zalo_e2ee=debug` logs (they print no keys or
-   texts) and the error name (bad MAC, no session, …).
-4. **Send**: reply from zalor. Expected: the contact's phone shows the text, and so does your own
-   phone (fan-out to own devices). Risk: a malformed `listParams` is refused by the server (no
-   message sent) or delivered undecryptable ("Waiting for this message" on the phone).
-5. **Remove**: delete `<data dir>/e2ee/<uid>.json` to forget zalor's keys locally (the server
-   keeps the bundle until another PC registers).
+1. **Read-only** (no flag): start zalor. Expected: E2EE chats and groups show a lock and the
+   "not set up" notice; the key store is created sealed (check `<data dir>/e2ee/<uid>.json`
+   starts with `{"sealed":1` and the keyring has `e2ee:<uid>` under `zalor`). Risk: none beyond
+   563 (read-only).
+2. **Register** (changes state): quit the official Zalo PC first (same device slot 2; see the
+   previous plan). `ZALOR_E2EE=register zalor`. Expected: bundle accepted, init to the phone.
+   Rollback: start the official Zalo PC (it re-registers).
+3. **Receive** text, a photo, a file, a sticker and a reply from the contact. Expected: all
+   readable; the photo loads; the file saves and opens. Risk: none (receiving).
+4. **Send** a text, a formatted text, a reply, a sticker, a photo and a file. Expected: the
+   contact's phone shows each, and so does your own phone. Risks: a send shape the server
+   refuses (error, no message) or a field the phone cannot decrypt ("Waiting for this message");
+   the photo's thumbnail on the phone is the full photo (zalor uploads no separate thumbnail);
+   `gid/encrypt` (GET assumed) could fail, failing the reply.
+5. **Prekeys**: after a few new contacts have messaged this computer, look for `uploaded 20
+   one-time prekeys` in the log (549 or the low-water refill). Risk: low (542 adds keys only).
+6. **Groups** (only if the server lists E2EE groups): send a text in an E2EE group. Expected:
+   561 to each member device, then the message on everyone's phone. Risks: each member device
+   gets our sender key (pairwise sessions are set up with every member: one 541 per member);
+   a member removed afterwards makes zalor make a new key, which every remaining member receives
+   on the next send.
+7. **Keyring**: lock the keyring (or remove `e2ee:<uid>`) and restart. Expected: the
+   "cannot open its encryption keys" notice, the file unchanged. Unlock and restart: back to
+   normal. Removing the keyring entry for good loses the keys: register again (step 2).
+8. **Remove**: delete `<data dir>/e2ee/<uid>.json` and the `e2ee:<uid>` keyring entry.

@@ -329,6 +329,20 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
         Ok(list) => apply_list(&live, list),
         Err(e) => log::info!("e2ee: the list of encrypted chats is unavailable: {e}"),
     }
+    check_registration(&live, &rt).await;
+    if live.e2ee.register && !registered(&live) {
+        let _work = live.e2ee.work.lock().await;
+        register(&live, &rt).await;
+    }
+    // The E2EE groups matter only to a registered computer (group E2EE is off by default).
+    if registered(&live) {
+        fetch_groups(&live).await;
+    }
+    emit_statuses(&live);
+}
+
+/// `getlg/e2ee` (read-only): the account's E2EE groups.
+async fn fetch_groups<T: Transport + 'static>(live: &Live<T>) {
     match live.api.call_api(&GetE2eeGroups, &live.codec).await {
         Ok(data) => {
             let mut store = live.e2ee.store();
@@ -342,18 +356,6 @@ async fn refresh<T: Transport + 'static>(live: Arc<Live<T>>) {
         }
         Err(e) => log::debug!("e2ee: the list of encrypted groups is unavailable: {e}"),
     }
-    check_registration(&live, &rt).await;
-    let registered = live
-        .e2ee
-        .store()
-        .local
-        .as_ref()
-        .is_some_and(|l| l.registered);
-    if live.e2ee.register && !registered {
-        let _work = live.e2ee.work.lock().await;
-        register(&live, &rt).await;
-    }
-    emit_statuses(&live);
 }
 
 /// The 563 list replaces the known peers (and their devices).
