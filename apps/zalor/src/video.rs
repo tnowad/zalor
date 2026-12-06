@@ -48,6 +48,7 @@ pub trait CameraIo: Send + 'static {
 /// The default camera through nokhwa.
 pub struct SystemCamera;
 
+#[cfg(feature = "call-camera")]
 impl CameraIo for SystemCamera {
     fn start(
         &mut self,
@@ -68,6 +69,19 @@ impl CameraIo for SystemCamera {
                 Box::new(())
             }
         }
+    }
+}
+
+/// Lean dev build (`cargo dev`): no camera capture is compiled in.
+#[cfg(not(feature = "call-camera"))]
+impl CameraIo for SystemCamera {
+    fn start(
+        &mut self,
+        _frames: FrameSink,
+        errors: UnboundedSender<String>,
+    ) -> Box<dyn CaptureGuard> {
+        let _ = errors.send("this build has no camera support (feature call-camera)".to_owned());
+        Box::new(())
     }
 }
 

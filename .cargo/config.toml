@@ -4,3 +4,9 @@
 # https://github.com/ to ssh (url.<base>.insteadOf) is honoured only by the git CLI; libgit2 would
 # fail on the rewritten URL. Harmless where no such rewrite exists, e.g. on the CI runners.
 git-fetch-with-cli = true
+
+[alias]
+# Lean dev build: no call audio device or camera capture (cpal/ALSA, nokhwa/V4L2 and their
+# bindgen stack are not compiled). Calls still run, just without real devices.
+dev = "run -p zalor --no-default-features"
+dev-check = "check -p zalor --no-default-features"

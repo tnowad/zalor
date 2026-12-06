@@ -3,7 +3,8 @@
 //! GPU. The thresholds are generous (debug builds, shared CI runners); they catch regressions
 //! back to per-frame work that grows with the history, not small slowdowns.
 //!
-//! `cargo test -p zalor-ui --release perf_ -- --nocapture` prints the numbers.
+//! `cargo test -p zalor-ui --release perf_ -- --include-ignored --nocapture` prints the numbers.
+//! The big-state test is `#[ignore]`d so a plain `cargo test` stays fast.
 
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
@@ -236,6 +237,7 @@ fn wheel(delta: f32, at: egui::Pos2) -> Vec<egui::Event> {
 }
 
 #[test]
+#[ignore = "~160 s in a debug build; run with `cargo test -p zalor-ui --release perf_ -- --include-ignored` (CI runs it with --ignored)"]
 fn perf_frame_times_with_a_big_state() {
     let mut failures = Vec::new();
     for (label, size) in [

@@ -20,6 +20,41 @@ CI runs all of these, plus a build on the minimum supported Rust version
 (`rust-version` in the root `Cargo.toml`). Keep the workspace lints; do not add
 `unsafe` code.
 
+## Fast builds
+
+The dev profile (root `Cargo.toml`) already keeps debug info to line tables for
+the workspace and drops it for dependencies. Timings on a 12-core machine: clean
+`cargo build -p zalor` about 2 min, an edit to one line of `zalor-ui` or
+`zalor-model` about 5 s, `cargo test -p zalor-ui --no-run` about 1 min once.
+Beyond that:
+
+- **Linker.** Rust 1.90+ on x86_64 Linux already links with `rust-lld`. mold is a
+  bit faster still: `sudo pacman -S mold clang`, then put this in your own
+  `~/.cargo/config.toml` (not in the repo, so CI and other platforms are
+  unaffected):
+
+  ```toml
+  [target.x86_64-unknown-linux-gnu]
+  linker = "clang"
+  rustflags = ["-C", "link-arg=-fuse-ld=mold"]
+  ```
+
+- **sccache** caches dependency builds across clones and `cargo clean`:
+  `sudo pacman -S sccache`, then `export RUSTC_WRAPPER=sccache` (shell profile).
+  Do not combine it with `CARGO_INCREMENTAL=1` for the workspace crates (cargo
+  skips sccache for incremental ones anyway); dependencies are what it caches.
+- **Lean run.** `cargo dev` is `cargo run -p zalor --no-default-features`: no real
+  call audio (cpal/ALSA) or camera capture (nokhwa), saving about 20 s on a clean
+  build. `cargo dev-check` is the matching `cargo check`. The default build, CI and
+  releases keep both features (`call-audio`, `call-camera`).
+- **Debugging with locals.** Line tables give backtraces and breakpoints but not
+  variable values. Use `CARGO_PROFILE_DEV_DEBUG=2 cargo build` when you need them.
+- Do not set `CARGO_INCREMENTAL=0` in your shell; CI does, the dev loop should not.
+- **Perf tests.** `perf_frame_times_with_a_big_state` is `#[ignore]`d (about 160 s in
+  debug). Run it in release:
+  `cargo test -p zalor-ui --release perf_ -- --include-ignored --nocapture`.
+  CI runs it with `--ignored`.
+
 ## Ported code needs attribution
 
 Code ported from another project keeps its origin visible:

@@ -102,6 +102,21 @@ pub trait AudioIo: Send + 'static {
 /// The default input and output through cpal, on a thread of their own.
 pub struct CpalIo;
 
+#[cfg(not(feature = "call-audio"))]
+impl AudioIo for CpalIo {
+    /// Lean dev build (`cargo dev`): no audio devices are compiled in.
+    fn start(
+        &mut self,
+        _mic: PcmQueue,
+        _speaker: PcmQueue,
+        errors: UnboundedSender<String>,
+    ) -> Box<dyn AudioGuard> {
+        let _ = errors.send("this build has no audio support (feature call-audio)".to_owned());
+        Box::new(())
+    }
+}
+
+#[cfg(feature = "call-audio")]
 impl AudioIo for CpalIo {
     fn start(
         &mut self,

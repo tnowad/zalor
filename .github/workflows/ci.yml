@@ -90,6 +90,8 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-targets --locked
       - run: cargo test --workspace --doc --locked
+      # The slow frame-time benchmark is #[ignore]d locally (crates/zalor-ui/src/perf_tests.rs).
+      - run: cargo test -p zalor-ui --locked perf_ -- --ignored
 
   # Builds on the workspace `rust-version` (root Cargo.toml, currently 1.95, required by the
   # storytold egui/winit fork). The version is read from Cargo.toml, so bumping it there is enough.
