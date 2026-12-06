@@ -266,11 +266,11 @@ impl Harness {
         let labels = Arc::new(Mutex::new(
             json!({"labelData": "[]", "version": 0, "lastUpdateTime": 0}),
         ));
-        let served = labels.clone();
+        let label_state = labels.clone();
         http.route(
             &url::<zalo_client::api::chat_actions::GetLabels>(),
             move |_| {
-                let data = served
+                let data = label_state
                     .lock()
                     .unwrap_or_else(PoisonError::into_inner)
                     .clone();

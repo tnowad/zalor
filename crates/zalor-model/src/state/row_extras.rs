@@ -14,7 +14,7 @@ impl State {
     // ---- mutes ---------------------------------------------------------------------------------
 
     /// The command that mirrors a mute decision of the settings on the server: `until_ms` is the
-    /// end of the mute ([`MUTE_FOREVER`] for none), `None` turns notifications on.
+    /// end of the mute ([`MUTE_FOREVER`](crate::list_actions::MUTE_FOREVER) for none), `None` turns notifications on.
     pub fn mute_command(&self, conv: &ConvId, until_ms: Option<i64>, now: Timestamp) -> Command {
         Command::List(ListCommand::SetMute {
             conv: conv.clone(),

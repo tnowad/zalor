@@ -40,6 +40,17 @@ fn int(v: Option<&Value>) -> Option<i64> {
     })
 }
 
+/// The model events of `m` for this device, its ids mapped through what `live` knows.
+pub(super) fn events_for<T: zalo_client::Transport + 'static>(
+    live: &super::Live<T>,
+    m: &ChatMessage,
+) -> Vec<ClientEvent> {
+    let known = live.known();
+    events(m, &live.uid, |conv, global, client| {
+        known.local_id(conv, global, client)
+    })
+}
+
 /// The model events a `chat.delete` message stands for. `local` maps the id another device
 /// names (`globalDelMsgId`, `clientDelMsgId`) to the one this device knows: the copies of an E2EE
 /// message have a `msgId` per device and share `realMsgId` and `cliMsgId` (PC deletes by

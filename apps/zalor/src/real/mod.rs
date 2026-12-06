@@ -1919,13 +1919,7 @@ impl<P: Platform> Runner<P> {
         }
         match event {
             RealtimeEvent::Message(m) if remote_delete::is_delete(&m) => {
-                let events = {
-                    let known = live.known();
-                    remote_delete::events(&m, &live.uid, |conv, global, client| {
-                        known.local_id(conv, global, client)
-                    })
-                };
-                for event in events {
+                for event in remote_delete::events_for(&live, &m) {
                     self.emit(event);
                 }
             }
@@ -1987,15 +1981,7 @@ impl<P: Platform> Runner<P> {
                     log::debug!("an upload control without a file id or url: {}", c.act_type);
                 }
             }
-            RealtimeEvent::Control(c) if c.act_type == "group" => {
-                // Added to a new group (or created it elsewhere): list it before its lines.
-                if c.act == "join" {
-                    group_create::joined(&live, &c.data);
-                }
-                // Also re-keys an E2EE group's sender key when members leave or are removed.
-                group_admin::control(&live, &c);
-                live.group_event(&c);
-            }
+            RealtimeEvent::Control(c) if c.act_type == "group" => group_control(&live, &c),
             RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {
                 let c = *c;
                 if !self.call_input(call::CallInput::Control {
@@ -2020,6 +2006,17 @@ impl<P: Platform> Runner<P> {
             other => log::debug!("realtime event not mapped: {}", short_name(&other)),
         }
     }
+}
+
+/// A `group` control (cmd 601): a new group is listed before its lines (added to it, or created
+/// elsewhere); group administration follows it (which also re-keys an E2EE group's sender key
+/// when members leave or are removed); then the log's system line.
+fn group_control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &zalo_realtime::ControlEvent) {
+    if c.act == "join" {
+        group_create::joined(live, &c.data);
+    }
+    group_admin::control(live, c);
+    live.group_event(c);
 }
 
 fn short_name(event: &RealtimeEvent) -> String {
