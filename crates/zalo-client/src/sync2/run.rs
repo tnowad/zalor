@@ -359,10 +359,21 @@ fn meta_json(meta: &history::MetaData, ids: &BTreeMap<String, String>) -> Option
             meta.attachs
                 .iter()
                 .map(|a| {
-                    json!({
+                    let mut v = json!({
                         "type": a.r#type, "title": a.title, "href": a.href, "thumb": a.thumb,
                         "description": a.description, "params": a.params, "action": a.action,
-                    })
+                    });
+                    // Stickers name themselves by `id`/`catId`; albums count with `childnumber`.
+                    for (key, n) in [
+                        ("id", a.id),
+                        ("catId", a.cat_id),
+                        ("childnumber", a.child_number),
+                    ] {
+                        if n != 0 {
+                            v[key] = json!(n);
+                        }
+                    }
+                    v
                 })
                 .collect(),
         );
