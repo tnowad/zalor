@@ -1,0 +1,319 @@
+//! An MP4 file opened for playback: what is in it and its encoded samples.
+
+use std::fs::File;
+use std::io::BufReader;
+use std::path::Path;
+
+use mp4::{MediaType, Mp4Reader, Mp4Track, TrackType};
+
+/// Why a clip cannot be played in the app.
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+pub enum ClipError {
+    #[error("cannot open the video: {0}")]
+    Open(String),
+    #[error("the video is not an MP4 with an H.264 track")]
+    NoVideo,
+    #[error("the video is damaged: {0}")]
+    Damaged(&'static str),
+    #[error("the video decoder failed: {0}")]
+    Decoder(String),
+}
+
+/// What the player shows about a clip.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ClipInfo {
+    pub width: u32,
+    pub height: u32,
+    pub fps: f32,
+    pub duration_ms: u64,
+    /// The sound is AAC-LC and will play; false means the picture plays silently.
+    pub has_audio: bool,
+}
+
+/// Presentation times of one track's samples.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Timeline {
+    /// Presentation time of each sample in milliseconds, in decode order.
+    pub pts_ms: Vec<u64>,
+    /// Whether each sample is a key frame (all true when the file has no sync table).
+    pub sync: Vec<bool>,
+    /// Duration of the last sample in milliseconds.
+    pub last_duration_ms: u64,
+}
+
+impl Timeline {
+    /// Builds the sample tables of `track` (`stts`, `ctts`, `stss`).
+    pub fn of(track: &Mp4Track) -> Self {
+        let stbl = &track.trak.mdia.minf.stbl;
+        let scale = u64::from(track.timescale().max(1));
+        let count = stbl.stsz.sample_count as usize;
+        let mut dts = Vec::with_capacity(count);
+        let mut t = 0u64;
+        let mut last_delta = 0u64;
+        for e in &stbl.stts.entries {
+            for _ in 0..e.sample_count {
+                if dts.len() == count {
+                    break;
+                }
+                dts.push(t);
+                t += u64::from(e.sample_delta);
+            }
+            last_delta = u64::from(e.sample_delta);
+        }
+        dts.truncate(count);
+        let mut pts: Vec<i64> = dts.iter().map(|d| i64::try_from(*d).unwrap_or(0)).collect();
+        if let Some(ctts) = &stbl.ctts {
+            let mut i = 0;
+            for e in &ctts.entries {
+                for _ in 0..e.sample_count {
+                    if let Some(p) = pts.get_mut(i) {
+                        *p += i64::from(e.sample_offset);
+                    }
+                    i += 1;
+                }
+            }
+        }
+        let sync = match &stbl.stss {
+            Some(stss) => {
+                let mut s = vec![false; pts.len()];
+                for n in &stss.entries {
+                    if let Some(slot) = (*n as usize).checked_sub(1).and_then(|i| s.get_mut(i)) {
+                        *slot = true;
+                    }
+                }
+                s
+            }
+            None => vec![true; pts.len()],
+        };
+        let to_ms = |v: i64| u64::try_from(v.max(0)).unwrap_or(0) * 1000 / scale;
+        Self {
+            pts_ms: pts.into_iter().map(to_ms).collect(),
+            sync,
+            last_duration_ms: last_delta * 1000 / scale,
+        }
+    }
+
+    pub fn len(&self) -> usize {
+        self.pts_ms.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.pts_ms.is_empty()
+    }
+
+    /// The end of the track in milliseconds.
+    pub fn end_ms(&self) -> u64 {
+        self.pts_ms.iter().copied().max().unwrap_or(0) + self.last_duration_ms
+    }
+
+    /// The index (0-based) of the last key frame whose presentation time is `<= ms` in decode
+    /// order, or the first sample.
+    pub fn key_before(&self, ms: u64) -> usize {
+        (0..self.len())
+            .rev()
+            .find(|&i| self.sync[i] && self.pts_ms[i] <= ms)
+            .unwrap_or(0)
+    }
+
+    /// How many pictures a decoder that outputs in decode order must hold back to sort them into
+    /// presentation order: the most samples decoded just before another that show after it.
+    pub fn reorder_depth(&self) -> usize {
+        (0..self.len())
+            .map(|i| {
+                self.pts_ms[i.saturating_sub(16)..i]
+                    .iter()
+                    .filter(|p| **p > self.pts_ms[i])
+                    .count()
+            })
+            .max()
+            .unwrap_or(0)
+    }
+
+    /// The first audio-style sample (0-based) at or after `ms`: samples are in time order.
+    pub fn first_at(&self, ms: u64) -> usize {
+        self.pts_ms
+            .partition_point(|p| *p < ms)
+            .min(self.len().saturating_sub(1))
+    }
+}
+
+/// The video track's decoder configuration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct VideoConfig {
+    pub track_id: u32,
+    /// Bytes of the length prefix in front of each NAL unit of a sample (1, 2 or 4).
+    pub nal_length: usize,
+    pub sps: Vec<u8>,
+    pub pps: Vec<u8>,
+}
+
+/// The audio track's decoder configuration (AAC-LC, `AudioSpecificConfig`).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct AudioConfig {
+    pub track_id: u32,
+    pub asc: [u8; 2],
+}
+
+pub struct Clip {
+    reader: Mp4Reader<BufReader<File>>,
+    pub info: ClipInfo,
+    pub video: VideoConfig,
+    pub video_times: Timeline,
+    /// Subtracted from video presentation times so the first picture is at 0 (what an edit list
+    /// does for streams with B-frames).
+    pub video_origin_ms: u64,
+    pub audio: Option<AudioConfig>,
+    pub audio_times: Timeline,
+}
+
+impl std::fmt::Debug for Clip {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Clip")
+            .field("info", &self.info)
+            .finish_non_exhaustive()
+    }
+}
+
+impl Clip {
+    pub fn open(path: &Path) -> Result<Self, ClipError> {
+        let file = File::open(path).map_err(|e| ClipError::Open(e.to_string()))?;
+        let size = file
+            .metadata()
+            .map_err(|e| ClipError::Open(e.to_string()))?
+            .len();
+        let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
+            .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
+        Self::from_reader(reader)
+    }
+
+    fn from_reader(reader: Mp4Reader<BufReader<File>>) -> Result<Self, ClipError> {
+        let (video, video_times, width, height, fps) = {
+            let track = reader
+                .tracks()
+                .values()
+                .filter(|t| {
+                    matches!(t.track_type(), Ok(TrackType::Video))
+                        && matches!(t.media_type(), Ok(MediaType::H264))
+                })
+                .min_by_key(|t| t.track_id())
+                .ok_or(ClipError::NoVideo)?;
+            let avc = track
+                .trak
+                .mdia
+                .minf
+                .stbl
+                .stsd
+                .avc1
+                .as_ref()
+                .ok_or(ClipError::NoVideo)?;
+            let config = VideoConfig {
+                track_id: track.track_id(),
+                nal_length: usize::from(avc.avcc.length_size_minus_one & 3) + 1,
+                sps: track
+                    .sequence_parameter_set()
+                    .map_err(|_| ClipError::Damaged("no H.264 parameter sets"))?
+                    .to_vec(),
+                pps: track
+                    .picture_parameter_set()
+                    .map_err(|_| ClipError::Damaged("no H.264 parameter sets"))?
+                    .to_vec(),
+            };
+            let times = Timeline::of(track);
+            (
+                config,
+                times,
+                u32::from(track.width()),
+                u32::from(track.height()),
+                track.frame_rate() as f32,
+            )
+        };
+        if video_times.is_empty() {
+            return Err(ClipError::Damaged("no video samples"));
+        }
+        let audio_track = reader
+            .tracks()
+            .values()
+            .filter(|t| matches!(t.media_type(), Ok(MediaType::AAC)))
+            .min_by_key(|t| t.track_id());
+        let (audio, audio_times) = match audio_track {
+            Some(track) => match zalor_audio::audio_specific_config(track) {
+                // Only AAC-LC plays; anything else keeps the picture and drops the sound.
+                Ok(asc) if zalor_audio::AacFrameDecoder::from_config(&asc).is_ok() => (
+                    Some(AudioConfig {
+                        track_id: track.track_id(),
+                        asc,
+                    }),
+                    Timeline::of(track),
+                ),
+                _ => (None, Timeline::default()),
+            },
+            None => (None, Timeline::default()),
+        };
+        let origin = video_times.pts_ms.iter().copied().min().unwrap_or(0);
+        let duration_ms = video_times.end_ms().saturating_sub(origin);
+        let info = ClipInfo {
+            width,
+            height,
+            fps,
+            duration_ms: duration_ms.max(audio_times.end_ms()),
+            has_audio: audio.is_some(),
+        };
+        Ok(Self {
+            reader,
+            info,
+            video,
+            video_times,
+            video_origin_ms: origin,
+            audio,
+            audio_times,
+        })
+    }
+
+    /// Video sample `index` (0-based, decode order) as Annex-B, with the parameter sets in front
+    /// when `with_params` (the first sample a fresh decoder gets).
+    pub fn video_sample(&mut self, index: usize, with_params: bool) -> Result<Vec<u8>, ClipError> {
+        let id = u32::try_from(index + 1).map_err(|_| ClipError::Damaged("sample index"))?;
+        let sample = self
+            .reader
+            .read_sample(self.video.track_id, id)
+            .map_err(|_| ClipError::Damaged("cannot read a video sample"))?
+            .ok_or(ClipError::Damaged("missing video sample"))?;
+        let mut out = Vec::with_capacity(sample.bytes.len() + 64);
+        if with_params {
+            for ps in [&self.video.sps, &self.video.pps] {
+                out.extend_from_slice(&[0, 0, 0, 1]);
+                out.extend_from_slice(ps);
+            }
+        }
+        let n = self.video.nal_length;
+        let mut at = 0;
+        let data = &sample.bytes[..];
+        while at + n <= data.len() {
+            let len = data[at..at + n]
+                .iter()
+                .fold(0usize, |acc, b| (acc << 8) | usize::from(*b));
+            at += n;
+            let end = at.saturating_add(len).min(data.len());
+            out.extend_from_slice(&[0, 0, 0, 1]);
+            out.extend_from_slice(&data[at..end]);
+            at = end;
+        }
+        Ok(out)
+    }
+
+    /// Audio sample `index` (0-based): one raw AAC frame.
+    pub fn audio_sample(&mut self, index: usize) -> Result<Vec<u8>, ClipError> {
+        let track = self
+            .audio
+            .as_ref()
+            .ok_or(ClipError::Damaged("no audio track"))?
+            .track_id;
+        let id = u32::try_from(index + 1).map_err(|_| ClipError::Damaged("sample index"))?;
+        let sample = self
+            .reader
+            .read_sample(track, id)
+            .map_err(|_| ClipError::Damaged("cannot read an audio sample"))?
+            .ok_or(ClipError::Damaged("missing audio sample"))?;
+        Ok(sample.bytes.to_vec())
+    }
+}

@@ -1,9 +1,10 @@
 //! The player: position, play/pause, seeking, and the [`Feed`] an [`Output`] pulls samples from.
 
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::decode::Pcm;
+use crate::stream::Stream;
 
 /// Why an output could not start.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -15,31 +16,51 @@ pub enum OutputError {
 }
 
 #[derive(Debug)]
-struct Playing {
+pub(crate) struct Playing {
     /// Position in source frames (fractional while resampling).
-    pos: f64,
-    playing: bool,
+    pub(crate) pos: f64,
+    pub(crate) playing: bool,
 }
 
 /// What an [`Output`] pulls from: the decoded audio and where playback is.
 #[derive(Debug)]
 pub struct Feed {
-    pcm: Pcm,
-    state: Mutex<Playing>,
+    pub(crate) pcm: Pcm,
+    pub(crate) state: Mutex<Playing>,
+    /// Set for a stream (a video's audio) instead of a whole decoded file.
+    pub(crate) stream: Option<Stream>,
+    /// The output volume, `f32` bits.
+    volume: AtomicU32,
 }
 
 impl Feed {
     fn new(pcm: Pcm) -> Self {
+        Self::with(pcm, None)
+    }
+
+    pub(crate) fn with(pcm: Pcm, stream: Option<Stream>) -> Self {
         Self {
             pcm,
             state: Mutex::new(Playing {
                 pos: 0.0,
                 playing: false,
             }),
+            stream,
+            volume: AtomicU32::new(1.0_f32.to_bits()),
         }
     }
 
-    fn lock(&self) -> MutexGuard<'_, Playing> {
+    /// The output volume, 0.0..=1.0.
+    pub fn volume(&self) -> f32 {
+        f32::from_bits(self.volume.load(Ordering::Relaxed))
+    }
+
+    pub fn set_volume(&self, volume: f32) {
+        self.volume
+            .store(volume.clamp(0.0, 1.0).to_bits(), Ordering::Relaxed);
+    }
+
+    pub(crate) fn lock(&self) -> MutexGuard<'_, Playing> {
         // A panic in an audio callback must not silence the app for good.
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -47,6 +68,21 @@ impl Feed {
     /// Fills `out` (interleaved, `out_channels` wide, at `out_rate`) with the next samples,
     /// resampled linearly and mixed to the output's channels; silence while paused. At the end
     /// of the audio playback stops and goes back to the start.
+    pub fn fill(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
+        out.fill(0.0);
+        if let Some(stream) = &self.stream {
+            stream.fill(self, out, out_rate, out_channels);
+        } else {
+            self.fill_fixed(out, out_rate, out_channels);
+        }
+        let volume = self.volume();
+        if (volume - 1.0).abs() > f32::EPSILON {
+            for s in out.iter_mut() {
+                *s *= volume;
+            }
+        }
+    }
+
     #[expect(
         clippy::cast_precision_loss,
         reason = "frame counts are far below 2^52"
@@ -56,8 +92,7 @@ impl Feed {
         clippy::cast_sign_loss,
         reason = "the position is never negative"
     )]
-    pub fn fill(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
-        out.fill(0.0);
+    fn fill_fixed(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
         let mut st = self.lock();
         let src_ch = usize::from(self.pcm.channels.max(1));
         let frames = self.pcm.frames();
@@ -183,6 +218,7 @@ pub struct Player {
     out: Box<dyn Output>,
     feed: Option<Arc<Feed>>,
     open: bool,
+    volume: f32,
 }
 
 impl Player {
@@ -191,6 +227,7 @@ impl Player {
             out,
             feed: None,
             open: false,
+            volume: 1.0,
         }
     }
 
@@ -198,7 +235,35 @@ impl Player {
     pub fn load(&mut self, pcm: Pcm) {
         self.out.close();
         self.open = false;
-        self.feed = Some(Arc::new(Feed::new(pcm)));
+        let feed = Arc::new(Feed::new(pcm));
+        feed.set_volume(self.volume);
+        self.feed = Some(feed);
+    }
+
+    /// Makes an empty audio stream the audio to play (a video's soundtrack, pushed by the
+    /// caller with [`Feed::push`]), stopped. The feed is the audio clock too.
+    pub fn load_stream(&mut self, rate: u32, channels: u16) -> Arc<Feed> {
+        self.out.close();
+        self.open = false;
+        let feed = Arc::new(Feed::with(
+            Pcm {
+                rate,
+                channels,
+                samples: Vec::new(),
+            },
+            Some(Stream::new()),
+        ));
+        feed.set_volume(self.volume);
+        self.feed = Some(feed.clone());
+        feed
+    }
+
+    /// The volume of what is loaded and of what is loaded next, 0.0..=1.0.
+    pub fn set_volume(&mut self, volume: f32) {
+        self.volume = volume.clamp(0.0, 1.0);
+        if let Some(feed) = &self.feed {
+            feed.set_volume(self.volume);
+        }
     }
 
     /// Whether any audio is loaded.

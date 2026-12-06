@@ -18,6 +18,7 @@ mod decode;
 mod format;
 mod ogg_opus;
 mod player;
+mod stream;
 
 #[cfg(feature = "cpal")]
 mod cpal_out;

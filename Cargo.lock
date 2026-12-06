@@ -7664,6 +7664,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "zalor-video"
+version = "0.1.0"
+dependencies = [
+ "bytes",
+ "log",
+ "mp4",
+ "thiserror 2.0.21",
+ "zalo-call-media",
+ "zalor-audio",
+ "zalor-video",
+]
+
+[[package]]
 name = "zbus"
 version = "4.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"

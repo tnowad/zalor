@@ -175,4 +175,25 @@ impl H264Decoder {
         .ok_or_else(|| VideoError::Decoder("decoded planes are too short".into()))?;
         Ok(Some(frame))
     }
+
+    /// The pictures still held back for reordering (B-frames) at the end of a stream. Calls
+    /// never need it; the video message player does.
+    pub fn flush(&mut self) -> Result<Vec<I420Frame>, VideoError> {
+        let rest = self
+            .inner
+            .flush_remaining()
+            .map_err(|e| VideoError::Decoder(e.to_string()))?;
+        Ok(rest
+            .iter()
+            .filter_map(|yuv| {
+                let (w, h) = yuv.dimensions();
+                I420Frame::from_strided(
+                    w as u32,
+                    h as u32,
+                    (yuv.y(), yuv.u(), yuv.v()),
+                    yuv.strides(),
+                )
+            })
+            .collect())
+    }
 }

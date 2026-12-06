@@ -1,0 +1,30 @@
+[package]
+name = "zalor-video"
+description = "In-app playback of Zalo video messages for zalor: MP4 demux, H.264 and AAC decoding off the UI thread, A/V sync driven by the audio clock"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# Test clips (an H.264 + AAC MP4 built in memory) for this crate's and zalor-ui's tests.
+testing = ["dep:bytes"]
+
+[dependencies]
+zalor-audio.workspace = true
+# H.264 through OpenH264 (BSD-2-Clause) and the I420 -> RGBA conversion; no audio processing.
+zalo-call-media = { path = "../zalo-call-media", default-features = false }
+# MP4 demux (MIT).
+mp4 = "0.14"
+thiserror.workspace = true
+log.workspace = true
+# For the sample clips of the `testing` feature (mp4 takes `Bytes`).
+bytes = { version = "1", optional = true }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+zalor-video = { path = ".", features = ["testing"] }
