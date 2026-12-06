@@ -11,6 +11,7 @@
 //! lets the window close to the tray on Wayland.
 
 mod app;
+pub mod attach;
 mod avatar;
 mod banners;
 mod brand;

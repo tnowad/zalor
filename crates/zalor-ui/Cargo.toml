@@ -18,5 +18,19 @@ chrono = { workspace = true, features = ["clock", "std"] }
 # pictures fetched with Command::FetchMedia.
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
 
+# Attachments (src/attach): the native file dialog (xdg-desktop-portal on Linux, no GTK), the
+# saved bank accounts file, and screen capture (X11, Wayland via the portal / GNOME / wlroots,
+# Windows, macOS). xcap needs libpipewire, libxcb and libclang at build time on Linux; build with
+# `--no-default-features` on zalor-ui to leave the screenshot tool out.
+rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
+serde.workspace = true
+serde_json.workspace = true
+directories.workspace = true
+xcap = { version = "0.9", default-features = false, optional = true }
+
+[features]
+default = ["screenshot"]
+screenshot = ["dep:xcap"]
+
 [lints]
 workspace = true

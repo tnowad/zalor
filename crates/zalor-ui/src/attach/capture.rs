@@ -1,0 +1,203 @@
+//! Screen capture for the screenshot tool.
+//!
+//! Zalo PC drives a native helper (`ZaloCap`, Windows and macOS only) that captures, lets the user
+//! select a region and puts the result on the clipboard, which the app then sends as
+//! `screenshot.png` (`docs/re/attachments.md` §7). zalor captures the whole desktop with `xcap`
+//! (X11; on Wayland xcap goes through the GNOME Shell screenshot interface, the
+//! xdg-desktop-portal Screenshot API or wlr-screencopy; Windows; macOS), then shows its own region
+//! selection ([`super::dialogs`]).
+
+use std::io::Cursor;
+
+use image::RgbaImage;
+
+/// Takes a picture of the screen. Called on a background thread.
+pub trait ScreenCapture: Send + Sync {
+    fn capture(&self) -> Result<RgbaImage, String>;
+}
+
+/// All monitors through `xcap`, stitched at their desktop positions.
+#[cfg(feature = "screenshot")]
+#[derive(Debug, Default, Clone, Copy)]
+pub struct XcapCapture;
+
+#[cfg(feature = "screenshot")]
+impl ScreenCapture for XcapCapture {
+    fn capture(&self) -> Result<RgbaImage, String> {
+        let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
+        let mut shots = Vec::new();
+        let mut last_err = None;
+        for m in monitors {
+            let pos = (m.x().unwrap_or(0), m.y().unwrap_or(0));
+            match m.capture_image() {
+                Ok(img) => shots.push((pos, img)),
+                Err(e) => last_err = Some(e.to_string()),
+            }
+        }
+        if shots.is_empty() {
+            return Err(last_err.unwrap_or_else(|| "no monitor to capture".into()));
+        }
+        Ok(stitch(shots))
+    }
+}
+
+/// No capture backend in this build.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct NoCapture;
+
+impl ScreenCapture for NoCapture {
+    fn capture(&self) -> Result<RgbaImage, String> {
+        Err("this build has no screen capture (the `screenshot` feature is off)".into())
+    }
+}
+
+/// The capture backend of this build.
+pub fn default_capture() -> Box<dyn ScreenCapture> {
+    #[cfg(feature = "screenshot")]
+    {
+        Box::new(XcapCapture)
+    }
+    #[cfg(not(feature = "screenshot"))]
+    {
+        Box::new(NoCapture)
+    }
+}
+
+/// Places each monitor image at its desktop position (which may be negative) on one canvas.
+/// Monitors with a different scale are placed by their logical origin; the canvas grows to fit.
+pub fn stitch(shots: Vec<((i32, i32), RgbaImage)>) -> RgbaImage {
+    if shots.len() == 1 {
+        return shots
+            .into_iter()
+            .next()
+            .map(|(_, img)| img)
+            .unwrap_or_default();
+    }
+    let min_x = shots.iter().map(|((x, _), _)| *x).min().unwrap_or(0);
+    let min_y = shots.iter().map(|((_, y), _)| *y).min().unwrap_or(0);
+    let offset = |v: i32, min: i32| u32::try_from(i64::from(v) - i64::from(min)).unwrap_or(0);
+    let width = shots
+        .iter()
+        .map(|((x, _), img)| offset(*x, min_x) + img.width())
+        .max()
+        .unwrap_or(0);
+    let height = shots
+        .iter()
+        .map(|((_, y), img)| offset(*y, min_y) + img.height())
+        .max()
+        .unwrap_or(0);
+    let mut canvas = RgbaImage::new(width, height);
+    for ((x, y), img) in &shots {
+        image::imageops::replace(
+            &mut canvas,
+            img,
+            i64::from(offset(*x, min_x)),
+            i64::from(offset(*y, min_y)),
+        );
+    }
+    canvas
+}
+
+/// A selection in image pixels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PixelRect {
+    pub x: u32,
+    pub y: u32,
+    pub width: u32,
+    pub height: u32,
+}
+
+/// The pixel rectangle between two points given as fractions (0..=1) of the image, clamped to it.
+/// `None` when it is smaller than 4×4 pixels (a click, not a drag).
+pub fn selection(a: (f32, f32), b: (f32, f32), size: (u32, u32)) -> Option<PixelRect> {
+    let px = |f: f32, n: u32| -> u32 {
+        let f = f.clamp(0.0, 1.0);
+        // Pixel sizes are far below f32's exact-integer range.
+        #[expect(clippy::cast_precision_loss, clippy::cast_sign_loss)]
+        let v = (f * n as f32).round() as u32;
+        v.min(n)
+    };
+    let (x0, x1) = (px(a.0.min(b.0), size.0), px(a.0.max(b.0), size.0));
+    let (y0, y1) = (px(a.1.min(b.1), size.1), px(a.1.max(b.1), size.1));
+    let (width, height) = (x1 - x0, y1 - y0);
+    (width >= 4 && height >= 4).then_some(PixelRect {
+        x: x0,
+        y: y0,
+        width,
+        height,
+    })
+}
+
+/// `img` cut to `rect` (the whole image for `None`), as PNG bytes.
+pub fn crop_png(img: &RgbaImage, rect: Option<PixelRect>) -> Result<Vec<u8>, String> {
+    let view = match rect {
+        Some(r) => image::imageops::crop_imm(img, r.x, r.y, r.width, r.height).to_image(),
+        None => img.clone(),
+    };
+    let mut out = Vec::new();
+    view.write_to(&mut Cursor::new(&mut out), image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A fake backend: a fixed picture, never the real screen.
+    struct Fake(RgbaImage);
+
+    impl ScreenCapture for Fake {
+        fn capture(&self) -> Result<RgbaImage, String> {
+            Ok(self.0.clone())
+        }
+    }
+
+    #[test]
+    fn fake_capture_then_crop_to_png() {
+        let img = RgbaImage::from_fn(100, 50, |x, _| image::Rgba([x as u8, 0, 0, 255]));
+        let shot = Fake(img).capture().unwrap();
+        let rect = selection((0.5, 0.0), (0.1, 1.0), (100, 50)).unwrap();
+        assert_eq!(
+            rect,
+            PixelRect {
+                x: 10,
+                y: 0,
+                width: 40,
+                height: 50
+            }
+        );
+        let png = crop_png(&shot, Some(rect)).unwrap();
+        let back = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert_eq!(back.dimensions(), (40, 50));
+        assert_eq!(back.get_pixel(0, 0).0[0], 10);
+        let full = image::load_from_memory(&crop_png(&shot, None).unwrap()).unwrap();
+        assert_eq!((full.width(), full.height()), (100, 50));
+    }
+
+    #[test]
+    fn clicks_are_not_selections_and_drags_are_clamped() {
+        assert_eq!(selection((0.5, 0.5), (0.51, 0.51), (100, 100)), None);
+        assert_eq!(
+            selection((-1.0, -1.0), (2.0, 2.0), (30, 20)),
+            Some(PixelRect {
+                x: 0,
+                y: 0,
+                width: 30,
+                height: 20
+            })
+        );
+    }
+
+    #[test]
+    fn monitors_are_stitched_at_their_positions() {
+        let left = RgbaImage::from_pixel(10, 8, image::Rgba([1, 0, 0, 255]));
+        let right = RgbaImage::from_pixel(20, 5, image::Rgba([2, 0, 0, 255]));
+        let out = stitch(vec![((-10, 0), left), ((0, 3), right)]);
+        assert_eq!(out.dimensions(), (30, 8));
+        assert_eq!(out.get_pixel(0, 0).0[0], 1);
+        assert_eq!(out.get_pixel(15, 4).0[0], 2);
+        assert_eq!(out.get_pixel(15, 0).0[3], 0);
+        assert!(NoCapture.capture().is_err());
+    }
+}

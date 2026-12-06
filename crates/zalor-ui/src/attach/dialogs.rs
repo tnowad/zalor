@@ -1,0 +1,450 @@
+//! The attachment dialogs: contact picker, bank accounts and the screenshot region selection.
+
+use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
+use zalor_model::{BankCard, State, UserId};
+
+use super::capture::{self, PixelRect};
+use super::pick::MAX_PER_SEND;
+use super::store::SavedAccount;
+use crate::{modal, theme};
+
+// ---- contact picker ---------------------------------------------------------------------------
+
+/// "Share contact": pick up to [`MAX_PER_SEND`] friends; each becomes its own card (Zalo PC
+/// `max_mem = 9`).
+#[derive(Default)]
+pub struct ContactPicker {
+    query: String,
+    selected: Vec<UserId>,
+}
+
+pub enum ContactOutcome {
+    Open,
+    Cancel,
+    Send(Vec<UserId>),
+}
+
+impl ContactPicker {
+    pub fn show(&mut self, ctx: &Context, state: &State) -> ContactOutcome {
+        let me = state.account().map(|a| a.user_id.clone());
+        let mut people: Vec<_> = state
+            .profiles()
+            .filter(|p| Some(&p.user_id) != me.as_ref() && !p.display_name.is_empty())
+            .collect();
+        people.sort_by_key(|p| p.display_name.to_lowercase());
+        let (send, closed) = modal::show(
+            ctx,
+            "zalor-share-contact",
+            "Share contact",
+            420.0,
+            true,
+            |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.add(
+                        egui::TextEdit::singleline(&mut self.query)
+                            .hint_text("Search friends")
+                            .desired_width(380.0),
+                    );
+                });
+                let q = self.query.to_lowercase();
+                egui::ScrollArea::vertical()
+                    .max_height(360.0)
+                    .auto_shrink([false, true])
+                    .show(ui, |ui| {
+                        for p in people
+                            .iter()
+                            .filter(|p| q.is_empty() || p.display_name.to_lowercase().contains(&q))
+                        {
+                            let mut on = self.selected.contains(&p.user_id);
+                            let full = self.selected.len() >= MAX_PER_SEND && !on;
+                            ui.horizontal(|ui| {
+                                ui.add_space(16.0);
+                                let r = ui.add_enabled(
+                                    !full,
+                                    egui::Checkbox::new(&mut on, &p.display_name),
+                                );
+                                if r.changed() {
+                                    if on {
+                                        self.selected.push(p.user_id.clone());
+                                    } else {
+                                        self.selected.retain(|u| u != &p.user_id);
+                                    }
+                                }
+                            });
+                        }
+                        if people.is_empty() {
+                            ui.label("No friends loaded yet.");
+                        }
+                    });
+                footer(ui, |ui| {
+                    let label = format!("Send ({})", self.selected.len());
+                    ui.add_enabled(!self.selected.is_empty(), egui::Button::new(label))
+                        .clicked()
+                })
+            },
+        );
+        if send {
+            ContactOutcome::Send(std::mem::take(&mut self.selected))
+        } else if closed {
+            ContactOutcome::Cancel
+        } else {
+            ContactOutcome::Open
+        }
+    }
+}
+
+fn footer<T>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> T) -> T {
+    ui.add_space(8.0);
+    let out = ui
+        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            ui.add_space(16.0);
+            body(ui)
+        })
+        .inner;
+    ui.add_space(12.0);
+    out
+}
+
+// ---- bank accounts ----------------------------------------------------------------------------
+
+/// "Send bank account": saved accounts (local file) and a form to add one.
+#[derive(Default)]
+pub struct BankDialog {
+    chosen: Option<usize>,
+    form: SavedAccount,
+    bank_query: String,
+    error: Option<String>,
+}
+
+pub enum BankOutcome {
+    Open,
+    Cancel,
+    Send(BankCard),
+    Save(SavedAccount),
+    Delete(usize),
+}
+
+/// The official form's rules: number `[A-Za-z0-9]{1,19}`, holder 5-50 of `[A-Z0-9 ]`.
+pub fn check_account(a: &SavedAccount) -> Result<(), &'static str> {
+    if a.bin.trim().is_empty() {
+        return Err("Choose a bank.");
+    }
+    let n = &a.account_number;
+    if n.is_empty() || n.len() > 19 || !n.chars().all(|c| c.is_ascii_alphanumeric()) {
+        return Err("The account number is 1-19 letters or digits.");
+    }
+    let h = a.holder.trim();
+    if !(5..=50).contains(&h.chars().count()) {
+        return Err("The account holder is 5-50 characters.");
+    }
+    Ok(())
+}
+
+impl BankDialog {
+    pub fn show(&mut self, ctx: &Context, state: &State, saved: &[SavedAccount]) -> BankOutcome {
+        let mut outcome = None;
+        let ((), closed) = modal::show(
+            ctx,
+            "zalor-bank-card",
+            "Send bank account",
+            440.0,
+            true,
+            |ui| {
+                let p = theme::palette(ui);
+                ui.add_space(8.0);
+                egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
+                if saved.is_empty() {
+                    ui.label("No saved accounts yet. Add one below; it is kept on this computer only.");
+                }
+                for (i, a) in saved.iter().enumerate() {
+                    ui.horizontal(|ui| {
+                        let text = format!("{} · {} · {}", a.bank_name, a.account_number, a.holder);
+                        if ui.radio(self.chosen == Some(i), text).clicked() {
+                            self.chosen = Some(i);
+                        }
+                        if ui.small_button("Delete").clicked() {
+                            outcome = Some(BankOutcome::Delete(i));
+                            self.chosen = None;
+                        }
+                    });
+                }
+                ui.separator();
+                ui.label(egui::RichText::new("Add an account").strong());
+                self.bank_picker(ui, state);
+                ui.horizontal(|ui| {
+                    ui.label("Account number");
+                    ui.text_edit_singleline(&mut self.form.account_number);
+                });
+                ui.horizontal(|ui| {
+                    ui.label("Account holder");
+                    if ui.text_edit_singleline(&mut self.form.holder).changed() {
+                        // The official form upper-cases as you type.
+                        self.form.holder = self.form.holder.to_uppercase();
+                    }
+                });
+                if let Some(e) = &self.error {
+                    ui.colored_label(p.error, e);
+                }
+                if ui.button("Save account").clicked() {
+                    match check_account(&self.form) {
+                        Ok(()) => {
+                            let mut a = std::mem::take(&mut self.form);
+                            let holder = a.holder.trim().to_owned();
+                            a.holder = holder;
+                            outcome = Some(BankOutcome::Save(a));
+                            self.error = None;
+                        }
+                        Err(e) => self.error = Some(e.into()),
+                    }
+                }
+            });
+                let send = footer(ui, |ui| {
+                    ui.add_enabled(
+                        self.chosen.is_some_and(|i| i < saved.len()),
+                        egui::Button::new("Send"),
+                    )
+                    .clicked()
+                });
+                if send && let Some(a) = self.chosen.and_then(|i| saved.get(i)) {
+                    outcome = Some(BankOutcome::Send(a.card()));
+                }
+            },
+        );
+        match outcome {
+            Some(o) => o,
+            None if closed => BankOutcome::Cancel,
+            None => BankOutcome::Open,
+        }
+    }
+
+    fn bank_picker(&mut self, ui: &mut Ui, state: &State) {
+        let banks = state.banks();
+        if banks.is_empty() {
+            ui.horizontal(|ui| {
+                ui.label("Bank BIN");
+                ui.text_edit_singleline(&mut self.form.bin)
+                    .on_hover_text("The bank list is loading; you can type the 6-digit BIN.");
+            });
+            ui.horizontal(|ui| {
+                ui.label("Bank name");
+                ui.text_edit_singleline(&mut self.form.bank_name);
+            });
+            return;
+        }
+        let current = if self.form.bank_name.is_empty() {
+            "Choose a bank".to_owned()
+        } else {
+            self.form.bank_name.clone()
+        };
+        egui::ComboBox::from_id_salt("zalor-bank-list")
+            .selected_text(current)
+            .width(300.0)
+            .height(300.0)
+            .show_ui(ui, |ui| {
+                ui.text_edit_singleline(&mut self.bank_query);
+                let q = self.bank_query.to_lowercase();
+                for b in banks.iter().filter(|b| {
+                    q.is_empty()
+                        || b.short_name.to_lowercase().contains(&q)
+                        || b.name.to_lowercase().contains(&q)
+                        || b.bin.contains(&q)
+                }) {
+                    let label = if b.name.is_empty() || b.name == b.short_name {
+                        b.short_name.clone()
+                    } else {
+                        format!("{} ({})", b.short_name, b.name)
+                    };
+                    if ui.selectable_label(self.form.bin == b.bin, label).clicked() {
+                        self.form.bin.clone_from(&b.bin);
+                        self.form.bank_name = if b.short_name.is_empty() {
+                            b.name.clone()
+                        } else {
+                            b.short_name.clone()
+                        };
+                    }
+                }
+            });
+    }
+}
+
+// ---- screenshot crop --------------------------------------------------------------------------
+
+/// The captured screen, shown for region selection.
+pub struct CropDialog {
+    pub image: image::RgbaImage,
+    texture: Option<TextureHandle>,
+    /// Drag start and end as fractions of the image.
+    drag: Option<((f32, f32), (f32, f32))>,
+}
+
+pub enum CropOutcome {
+    Open,
+    Cancel,
+    Retake,
+    /// PNG bytes and their dimensions.
+    Send(Vec<u8>, (u32, u32)),
+    Failed(String),
+}
+
+/// Largest side of the preview texture (GPU limits; the crop uses the full image).
+const PREVIEW_MAX: u32 = 4096;
+
+impl CropDialog {
+    pub fn new(image: image::RgbaImage) -> Self {
+        Self {
+            image,
+            texture: None,
+            drag: None,
+        }
+    }
+
+    fn selection(&self) -> Option<PixelRect> {
+        let (a, b) = self.drag?;
+        capture::selection(a, b, self.image.dimensions())
+    }
+
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one modal: preview, selection and buttons"
+    )]
+    pub fn show(&mut self, ctx: &Context, hide_window: &mut bool) -> CropOutcome {
+        let screen = ctx.content_rect().size();
+        let width = (screen.x * 0.9).clamp(320.0, 1600.0);
+        let texture = self.texture.get_or_insert_with(|| {
+            let preview = if self.image.width().max(self.image.height()) > PREVIEW_MAX {
+                image::imageops::thumbnail(&self.image, PREVIEW_MAX, PREVIEW_MAX)
+            } else {
+                self.image.clone()
+            };
+            let size = [preview.width() as usize, preview.height() as usize];
+            ctx.load_texture(
+                "zalor-screenshot",
+                egui::ColorImage::from_rgba_unmultiplied(size, preview.as_raw()),
+                egui::TextureOptions::LINEAR,
+            )
+        });
+        let texture_id = texture.id();
+        let (w, h) = self.image.dimensions();
+        let mut outcome = CropOutcome::Open;
+        let ((), closed) = modal::show(ctx, "zalor-screenshot", "Screenshot", width, true, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label("Drag to select a region, or send the whole screen.");
+            });
+            // Pixel sizes are far below f32's exact-integer range.
+            #[expect(clippy::cast_precision_loss)]
+            let aspect = h as f32 / w.max(1) as f32;
+            let max = vec2(width - 32.0, (screen.y * 0.7).max(200.0));
+            let mut size = vec2(max.x, max.x * aspect);
+            if size.y > max.y {
+                size = vec2(max.y / aspect.max(f32::EPSILON), max.y);
+            }
+            let (rect, response) = ui
+                .horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.allocate_exact_size(size, Sense::drag())
+                })
+                .inner;
+            ui.painter().image(
+                texture_id,
+                rect,
+                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                Color32::WHITE,
+            );
+            let frac = |p: Pos2| {
+                (
+                    (p.x - rect.min.x) / rect.width(),
+                    (p.y - rect.min.y) / rect.height(),
+                )
+            };
+            if response.drag_started()
+                && let Some(p) = response.interact_pointer_pos()
+            {
+                self.drag = Some((frac(p), frac(p)));
+            }
+            if response.dragged()
+                && let (Some(p), Some((a, _))) = (response.interact_pointer_pos(), self.drag)
+            {
+                self.drag = Some((a, frac(p)));
+            }
+            if let Some(sel) = self.drag.filter(|_| self.selection().is_some()) {
+                let at =
+                    |f: (f32, f32)| rect.min + Vec2::new(f.0 * rect.width(), f.1 * rect.height());
+                let r = Rect::from_two_pos(at(sel.0), at(sel.1)).intersect(rect);
+                let shade = Color32::from_black_alpha(120);
+                for part in [
+                    Rect::from_min_max(rect.min, Pos2::new(rect.max.x, r.min.y)),
+                    Rect::from_min_max(Pos2::new(rect.min.x, r.max.y), rect.max),
+                    Rect::from_min_max(Pos2::new(rect.min.x, r.min.y), Pos2::new(r.min.x, r.max.y)),
+                    Rect::from_min_max(Pos2::new(r.max.x, r.min.y), Pos2::new(rect.max.x, r.max.y)),
+                ] {
+                    ui.painter().rect_filled(part, 0.0, shade);
+                }
+                ui.painter().rect_stroke(
+                    r,
+                    0.0,
+                    Stroke::new(2.0, theme::palette(ui).primary),
+                    egui::StrokeKind::Outside,
+                );
+            }
+            footer(ui, |ui| {
+                let sel = self.selection();
+                if ui
+                    .add_enabled(sel.is_some(), egui::Button::new("Send selection"))
+                    .clicked()
+                {
+                    outcome = encode(&self.image, sel);
+                }
+                if ui.button("Send whole screen").clicked() {
+                    outcome = encode(&self.image, None);
+                }
+                if ui.button("Retake").clicked() {
+                    outcome = CropOutcome::Retake;
+                }
+                ui.checkbox(hide_window, "Hide zalor while capturing");
+            });
+        });
+        if closed && matches!(outcome, CropOutcome::Open) {
+            CropOutcome::Cancel
+        } else {
+            outcome
+        }
+    }
+}
+
+fn encode(img: &image::RgbaImage, sel: Option<PixelRect>) -> CropOutcome {
+    let dims = sel.map_or(img.dimensions(), |r| (r.width, r.height));
+    match capture::crop_png(img, sel) {
+        Ok(png) => CropOutcome::Send(png, dims),
+        Err(e) => CropOutcome::Failed(e),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn account_rules() {
+        let mut a = SavedAccount {
+            bin: "970436".into(),
+            bank_name: "VCB".into(),
+            account_number: "0011001234567".into(),
+            holder: "NGUYEN VAN A".into(),
+        };
+        assert!(check_account(&a).is_ok());
+        a.account_number = "12-34".into();
+        assert!(check_account(&a).is_err());
+        a.account_number = "1".repeat(20);
+        assert!(check_account(&a).is_err());
+        a.account_number = "123".into();
+        a.holder = "AN".into();
+        assert!(check_account(&a).is_err());
+        a.holder = "NGUYEN AN".into();
+        a.bin.clear();
+        assert!(check_account(&a).is_err());
+    }
+}
