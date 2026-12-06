@@ -271,6 +271,11 @@ pub enum ClientEvent {
     Attach(AttachEvent),
     /// Polls, reminders and notes ([`crate::group_tools`]).
     GroupTools(ToolEvent),
+    /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
+    E2eeStatus {
+        conv: ConvId,
+        status: Option<crate::E2eeStatus>,
+    },
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
     /// until then, or if it never comes, emoji are drawn with fonts.
     EmojiSheetLoaded(EmojiSheet),

@@ -110,6 +110,8 @@ pub struct State {
     /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
     emoji_sheet: Option<crate::emoji::EmojiSheet>,
     presence: Presence,
+    /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
+    e2ee: HashMap<ConvId, crate::E2eeStatus>,
     /// See [`State::changes`].
     changes: u64,
 }
@@ -130,6 +132,11 @@ impl State {
             Session::SignedIn(account) => Some(account),
             _ => None,
         }
+    }
+
+    /// Whether `conv` is end-to-end encrypted, and what this computer can do there.
+    pub fn e2ee(&self, conv: &ConvId) -> Option<&crate::E2eeStatus> {
+        self.e2ee.get(conv)
     }
 
     pub fn connection(&self) -> ConnectionState {
@@ -1010,6 +1017,14 @@ impl State {
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
+            ClientEvent::E2eeStatus { conv, status } => match status {
+                Some(status) => {
+                    self.e2ee.insert(conv, status);
+                }
+                None => {
+                    self.e2ee.remove(&conv);
+                }
+            },
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
             ClientEvent::GroupCreated { conversation, open } => {
                 let id = conversation.id.clone();
@@ -1405,6 +1420,7 @@ impl State {
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
+                | ClientEvent::E2eeStatus { .. }
         )
     }
 
