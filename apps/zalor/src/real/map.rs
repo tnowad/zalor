@@ -11,8 +11,9 @@ use zalo_client::compose::{ChatRow, is_self};
 use zalo_client::login::qr::QrCode;
 use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
 use zalor_model::{
-    Account, ConvId, Conversation, ConversationKind, IncomingMessage, LocalId, MessageBody, MsgId,
-    Preview, Profile, QrImage, Timestamp, UserId,
+    Account, Attachment, AttachmentKind, ChatTab, ConvId, Conversation, ConversationKind,
+    IncomingMessage, LocalId, MessageBody, MsgId, Preview, Profile, QrImage, Sticker, Timestamp,
+    UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -85,8 +86,77 @@ pub fn incoming(m: &GroupMsg, self_uid: &str) -> IncomingMessage {
             .ts_ms()
             .and_then(|t| i64::try_from(t).ok())
             .map_or_else(now, Timestamp),
-        body: MessageBody::Text(m.preview()),
+        body: body(m, mine),
         reactions: Vec::new(),
+    }
+}
+
+/// The model body of a message: pictures, videos, files and stickers as such (so the chat
+/// list shows `[Image]`-style labels, not raw `msgType` tags), call lines and other
+/// structured messages as the text of [`GroupMsg::list_preview`] (links keep their URL on a
+/// second line).
+pub fn body(m: &GroupMsg, own: bool) -> MessageBody {
+    let field = |k: &str| {
+        m.content
+            .get(k)
+            .and_then(serde_json::Value::as_str)
+            .filter(|s| !s.is_empty())
+            .map(str::to_owned)
+    };
+    // `params` is a JSON object inside a string on the wire.
+    let params: serde_json::Value = field("params")
+        .and_then(|s| serde_json::from_str(&s).ok())
+        .unwrap_or_default();
+    let number = |k: &str| {
+        params.get(k).and_then(|v| {
+            v.as_u64()
+                .or_else(|| v.as_str().and_then(|s| s.parse().ok()))
+        })
+    };
+    let url = field("thumb").or_else(|| field("href"));
+    let attachment = |kind: AttachmentKind, url: Option<String>| {
+        MessageBody::Attachment(Attachment {
+            kind,
+            name: field("title").unwrap_or_default(),
+            size: number("fileSize").unwrap_or(0),
+            url,
+        })
+    };
+    let dim = |k: &str| number(k).and_then(|n| u32::try_from(n).ok()).unwrap_or(0);
+    match m.msg_type.as_str() {
+        "chat.photo" => attachment(
+            AttachmentKind::Image {
+                width: dim("width"),
+                height: dim("height"),
+            },
+            url,
+        ),
+        "chat.video.msg" => attachment(AttachmentKind::Video, field("href")),
+        "share.file" => attachment(AttachmentKind::File, field("href")),
+        "chat.sticker" => MessageBody::Sticker(Sticker {
+            id: m
+                .content
+                .get("id")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            category: m
+                .content
+                .get("catId")
+                .and_then(serde_json::Value::as_u64)
+                .unwrap_or(0),
+            url: None,
+        }),
+        "chat.recommended" | "chat.link" | "chat.webcontent" => {
+            let line = m.list_preview(own);
+            match field("href") {
+                Some(href) if line.starts_with("[Link]") => {
+                    MessageBody::Text(format!("{line}\n{href}"))
+                }
+                _ => MessageBody::Text(line),
+            }
+        }
+        _ if m.text().is_some() => MessageBody::Text(m.preview()),
+        _ => MessageBody::Text(m.list_preview(own)),
     }
 }
 
@@ -106,7 +176,8 @@ pub fn group_msg(m: &ChatMessage) -> GroupMsg {
     g
 }
 
-/// A chat-list row as a model conversation.
+/// A chat-list row as a model conversation. A row without a message gets no preview, only its
+/// activity time.
 pub fn conversation(row: &ChatRow) -> Conversation {
     let (kind, thread) = if row.group {
         (
@@ -127,20 +198,30 @@ pub fn conversation(row: &ChatRow) -> Conversation {
     c.avatar_url = non_empty(&row.avatar);
     if let Some(ts) = row.ts.and_then(|t| i64::try_from(t).ok()) {
         c.last_activity = Timestamp(ts);
-        c.last_message = Some(Preview {
-            sender: UserId::new(if row.from_uid.is_empty() {
-                &row.id
-            } else {
-                &row.from_uid
-            }),
-            text: row.preview.lines().next().unwrap_or_default().to_owned(),
-            ts: Timestamp(ts),
-        });
+        if row.has_message() {
+            c.last_message = Some(Preview {
+                sender: UserId::new(if row.from_uid.is_empty() {
+                    &row.id
+                } else {
+                    &row.from_uid
+                }),
+                text: row.preview.lines().next().unwrap_or_default().to_owned(),
+                ts: Timestamp(ts),
+            });
+        }
     }
     c.unread = row
         .unread
         .and_then(|n| u32::try_from(n.max(0)).ok())
         .unwrap_or(0);
+    c.marked_unread = row.marked_unread;
+    c.pin_ts = row.pin_ts.and_then(|p| i64::try_from(p).ok());
+    c.tab = if row.other_tab {
+        ChatTab::Other
+    } else {
+        ChatTab::Focused
+    };
+    c.stranger = row.stranger;
     c
 }
 
@@ -266,11 +347,77 @@ mod tests {
         other.uid_from = "42".into();
         assert_eq!(incoming(&other, "me").local_id, None);
         let mut photo = m;
-        photo.content = json!({"title": "ảnh"});
+        photo.content = json!({"title": "ảnh", "href": "https://p/1.jpg",
+                               "params": "{\"width\":640,\"height\":480}"});
         photo.msg_type = "chat.photo".into();
+        let body = incoming(&photo, "me").body;
+        assert_eq!(body.preview_text(), "[Image]");
+        assert!(matches!(
+            body,
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Image {
+                    width: 640,
+                    height: 480
+                },
+                ..
+            })
+        ));
+    }
+
+    /// Rows without a message get no preview; pin, tab, stranger and mark carry over.
+    #[test]
+    fn rows_become_conversations() {
+        let mut row = zalo_client::compose::empty_row(false, "42", "Cloud");
+        row.ts = Some(1_700_000_000_000);
+        row.pin_ts = Some(3);
+        row.other_tab = true;
+        row.stranger = true;
+        row.marked_unread = true;
+        let c = conversation(&row);
+        assert_eq!(c.last_message, None);
+        assert_eq!(c.last_activity, Timestamp(1_700_000_000_000));
+        assert_eq!(c.pin_ts, Some(3));
+        assert_eq!(c.tab, ChatTab::Other);
+        assert!(c.stranger && c.marked_unread);
+        row.preview = "[Image]".into();
+        row.from_uid = "7".into();
+        let c = conversation(&row);
+        let p = c.last_message.unwrap();
+        assert_eq!((p.sender.as_str(), p.text.as_str()), ("7", "[Image]"));
+    }
+
+    #[test]
+    fn bodies_by_type() {
+        let m = |kind: &str, content: serde_json::Value| -> GroupMsg {
+            from_value_lenient(json!({"msgType": kind, "content": content})).unwrap()
+        };
+        let sticker = body(&m("chat.sticker", json!({"id": 5, "catId": 2})), false);
+        assert_eq!(sticker.preview_text(), "[Sticker]");
+        let file = body(
+            &m(
+                "share.file",
+                json!({"title": "a.pdf", "params": "{\"fileSize\":\"12\"}"}),
+            ),
+            false,
+        );
+        assert_eq!(file.preview_text(), "[File] a.pdf");
+        let call = body(
+            &m("chat.recommended", json!({"action": "recommened.misscall"})),
+            false,
+        );
+        assert_eq!(call, MessageBody::Text("Missed call".into()));
+        let link = body(
+            &m(
+                "chat.recommended",
+                json!({"action": "recommened.link", "title": "Site",
+                                          "href": "https://x"}),
+            ),
+            true,
+        );
+        assert_eq!(link, MessageBody::Text("[Link] Site\nhttps://x".into()));
         assert_eq!(
-            incoming(&photo, "me").body,
-            MessageBody::Text("[chat.photo] ảnh".into())
+            body(&m("chat.voice", json!({"href": "https://v"})), false),
+            MessageBody::Text("[Voice message]".into())
         );
     }
 

@@ -152,16 +152,72 @@ fn chat_list_orders_pinned_then_newest() {
     let mut s = signed_in();
     assert_eq!(order(&s), ["b", "a"]);
     let mut pinned = direct("c", "carol", 1);
-    pinned.pinned = true;
-    s.apply(ClientEvent::ConversationsLoaded(vec![pinned]));
-    assert_eq!(order(&s), ["c", "b", "a"]);
+    pinned.pin_ts = Some(1);
+    let mut top = direct("d", "dan", 0);
+    top.pin_ts = Some(2);
+    s.apply(ClientEvent::ConversationsLoaded(vec![pinned, top]));
+    assert_eq!(order(&s), ["d", "c", "b", "a"]);
     s.apply(ClientEvent::MessageReceived {
         conv: conv("a"),
         message: incoming("m1", "alice", 300, "hi"),
     });
-    assert_eq!(order(&s), ["c", "a", "b"]);
+    assert_eq!(order(&s), ["d", "c", "a", "b"]);
     let a = s.conversation(&conv("a")).unwrap();
     assert_eq!(a.last_message.as_ref().unwrap().text, "hi");
+}
+
+fn entry_ids(list: &[ListEntry<'_>]) -> Vec<String> {
+    list.iter()
+        .map(|e| match e {
+            ListEntry::Conversation(c) => c.id.as_str().to_owned(),
+            ListEntry::Strangers { count, newest, .. } => {
+                format!("strangers({count}, {})", newest.id.as_str())
+            }
+        })
+        .collect()
+}
+
+/// Tabs split the list; unpinned strangers fold into one line where the newest would be.
+#[test]
+fn chat_list_tabs_and_strangers() {
+    let mut s = signed_in();
+    let mut other = direct("o", "olga", 500);
+    other.tab = ChatTab::Other;
+    let mut s1 = direct("s1", "sam", 150);
+    s1.stranger = true;
+    s1.unread = 2;
+    let mut s2 = direct("s2", "sue", 50);
+    s2.stranger = true;
+    s2.unread = 1;
+    let mut pinned_stranger = direct("s3", "sid", 10);
+    pinned_stranger.stranger = true;
+    pinned_stranger.pin_ts = Some(1);
+    let mut marked = direct("m", "mia", 20);
+    marked.marked_unread = true;
+    s.apply(ClientEvent::ConversationsLoaded(vec![
+        other,
+        s1,
+        s2,
+        pinned_stranger,
+        marked,
+    ]));
+    let focused = s.chat_list(ChatTab::Focused);
+    assert_eq!(
+        entry_ids(&focused),
+        ["s3", "b", "strangers(2, s1)", "a", "m"]
+    );
+    assert!(matches!(focused[2], ListEntry::Strangers { unread: 3, .. }));
+    assert_eq!(entry_ids(&s.chat_list(ChatTab::Other)), ["o"]);
+    let strangers: Vec<&str> = s
+        .strangers(ChatTab::Focused)
+        .map(|c| c.id.as_str())
+        .collect();
+    assert_eq!(strangers, ["s1", "s2"]);
+    assert_eq!(s.unread_in(ChatTab::Focused), 3);
+    assert_eq!(s.unread_in(ChatTab::Other), 0);
+    // Opening a conversation clears its hand-set mark.
+    s.open_conversation(&conv("m"));
+    assert!(!s.conversation(&conv("m")).unwrap().has_unread());
 }
 
 #[test]

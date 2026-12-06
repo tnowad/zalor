@@ -461,6 +461,7 @@ mod tests {
         n.insert_fetched(&FetchedNames {
             users: [("u1".to_owned(), "Lan".to_owned())].into(),
             groups: [("g1".to_owned(), "Nhóm".to_owned())].into(),
+            ..FetchedNames::default()
         });
         n
     }

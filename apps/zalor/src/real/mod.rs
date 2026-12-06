@@ -11,7 +11,7 @@
 //! | Command | Zalo call |
 //! |---|---|
 //! | `StartQrLogin` | `getServerInfo` → `reqqr` → scan/confirm polls → `getLoginInfo` (ignored while signed in) |
-//! | `LoadConversations` | `getlg/v4` + `getmg-v2` + `get-last-msgs` + `getfriends` (as `zalor chats`) |
+//! | `LoadConversations` | `getlg/v4` + `getmg-v2` + `get-last-msgs` + `getfriends` + `pinconvers/list` + `hiddenconvers/get-all` + `archivedchat/list` + `conv/getUnreadMark` (+ `getminiprofiles` for non-friends), with the synced store (as `zalor chats`) |
 //! | `LoadHistory` (group) | `getrecentv2`; an empty newest page falls back to the synced copy, else `HistoryUnavailable` with the reason |
 //! | `LoadHistory` (1-1) | the copy synced from the phone (local store), else `HistoryUnavailable` |
 //! | `SyncFromPhone` | Sync V2 (`zalo_client::sync2`): ws 590/591/592 + 601 controls, batch downloads, `gid/decrypt`; saved to the local store, then `ConversationsDiscovered` + `HistoryLoaded` |
@@ -44,7 +44,9 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use zalo_client::api::{GetMe, GroupDelivered, GroupMsg, SendGroupText, SubtabSeen};
-use zalo_client::compose::{Names, fetch_chat_list, fetch_group_history, fetch_names, is_self};
+use zalo_client::compose::{
+    ListContext, Names, fetch_chat_list, fetch_group_history, fetch_names, is_self,
+};
 use zalo_client::imei::DeviceId;
 use zalo_client::login::qr::{QrEvent, QrLogin, QrOutcome};
 use zalo_client::realtime::config_from_session;
@@ -123,6 +125,8 @@ struct Live<T> {
     device_name: String,
     /// See [`Platform::sync_root`]; `None` when there is no data directory.
     sync_root: Option<PathBuf>,
+    /// The session's "My Documents" account, if the session knows it.
+    send2me_id: Option<String>,
     api: ApiClient<T>,
     codec: SessionCodec,
     events: EventSink,
@@ -258,10 +262,16 @@ async fn resolve_users<T: Transport + 'static>(live: Arc<Live<T>>, uids: Vec<Str
     let (users, _) = live
         .names()
         .take_missing(uids.iter().map(String::as_str), []);
+    look_up_users(&live, &users).await;
+}
+
+/// Fetches the mini profiles of `users` (already marked as asked), records their names and
+/// account types, and emits the names as profiles.
+async fn look_up_users<T: Transport + 'static>(live: &Arc<Live<T>>, users: &[String]) {
     if users.is_empty() {
         return;
     }
-    match fetch_names(&live.api, &live.codec, &users, &[]).await {
+    match fetch_names(&live.api, &live.codec, users, &[]).await {
         Ok(found) => {
             live.names().insert_fetched(&found);
             let profiles: Vec<Profile> = found
@@ -312,6 +322,9 @@ async fn receipts_loop<T: Transport + 'static>(
     }
 }
 
+/// The chat list as the PC client builds it (`compose::ChatList::finish`): conversations with
+/// activity (`get-last-msgs` and the synced store), "My Documents", pins, hidden chats, the
+/// "Other" tab and strangers.
 async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let list = match fetch_chat_list(&live.api, &live.codec).await {
         Ok(list) => list,
@@ -334,28 +347,37 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.remember(&list.last.group_msgs);
     let mut rows = list.rows(&live.uid);
     let stored = live.stored_conversations().await;
-    let from_server: std::collections::HashSet<(bool, String)> =
-        rows.iter().map(|r| (r.group, r.id.clone())).collect();
-    merge_synced_rows(&mut rows, &stored, &live.uid, &list.friends);
-    // Synced 1-1 chats with people who are not friends: look their names up first, so the
-    // conversations are not named by uid.
-    let unnamed = |r: &zalo_client::compose::ChatRow| {
-        !r.group && r.name == r.id && !from_server.contains(&(false, r.id.clone()))
+    merge_synced_rows(&mut rows, &stored, &live.uid, &live.names());
+    // Non-friends: their names and whether they are official accounts (strangers are the
+    // others). Group senders without a name: their names.
+    let send2me = live.send2me_id.as_deref();
+    let peers = list.non_friend_peers(&rows, send2me);
+    let users = {
+        let mut names = live.names();
+        let mut users = names.take_unprofiled(peers.iter().map(String::as_str));
+        let senders = rows
+            .iter()
+            .filter(|r| r.group && !is_self(&r.from_uid, &live.uid))
+            .map(|r| r.from_uid.as_str());
+        users.extend(names.take_missing(senders, []).0);
+        users
     };
-    let missing: Vec<String> = rows
-        .iter()
-        .filter(|r| unnamed(r))
-        .map(|r| r.id.clone())
-        .collect();
-    if !missing.is_empty() {
-        resolve_users(live.clone(), missing).await;
-        let names = live.names();
-        for r in rows.iter_mut().filter(|r| unnamed(r)) {
-            if let Some(n) = names.user(&r.id) {
-                r.name = n.to_owned();
-            }
-        }
-    }
+    look_up_users(&live, &users).await;
+    let rows = list.finish(
+        rows,
+        &ListContext {
+            self_uid: &live.uid,
+            send2me_id: send2me,
+            names: &live.names(),
+        },
+    );
+    log::info!(
+        "chat list: {} conversation(s), {} pinned, {} in Other, {} stranger(s)",
+        rows.len(),
+        rows.iter().filter(|r| r.pin_ts.is_some()).count(),
+        rows.iter().filter(|r| r.other_tab).count(),
+        rows.iter().filter(|r| r.stranger).count()
+    );
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
     ));
@@ -990,6 +1012,7 @@ impl<P: Platform> Runner<P> {
                 device.computer_name.clone()
             },
             sync_root,
+            send2me_id: session.send2me_id.clone(),
             api,
             codec,
             events: self.events.clone(),

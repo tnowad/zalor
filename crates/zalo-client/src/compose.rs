@@ -2,15 +2,16 @@
 //! chat list (`zalor chats` and the desktop chat list), a name cache for
 //! users and groups (`zalor tail`, the desktop app), and group history pages.
 
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 use crate::api::{
-    GetFriends, GetGroupInfo, GetGroupList, GetGroupRecent, GetLastMsgs, GetMiniProfiles,
-    GroupInfo, GroupInfoResp, GroupList, GroupMsg, GroupRecent, JsonString, LastMsgs, MiniProfile,
-    Profile, from_value_lenient,
+    ArchivedChats, GetFriends, GetGroupInfo, GetGroupList, GetGroupRecent, GetLastMsgs,
+    GetMiniProfiles, GetUnreadMarks, GroupInfo, GroupInfoResp, GroupList, GroupMsg, GroupRecent,
+    HiddenConvs, JsonString, LastMsgs, ListArchived, ListHidden, ListPinned, MiniProfile,
+    PinnedConvs, Profile, UnreadMarksResp, from_value_lenient,
 };
 use crate::codec::SessionCodec;
 use crate::error::Result;
@@ -45,6 +46,22 @@ pub async fn fetch_groups<T: Transport>(
     Ok((list_raw, info_raw, info.grid_info_map))
 }
 
+/// A conversation key: `(is_group, id)`, the id without any `g`/`u` prefix.
+pub type ConvKey = (bool, String);
+
+/// Per-conversation state from the server that decides where a row goes: pins
+/// (`pinconvers/list`), hidden chats (`hiddenconvers/get-all`), the "Other" tab
+/// (`archivedchat/list`) and "mark as unread" flags (`conv/getUnreadMark`). Each part is empty
+/// when its call failed.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ConvState {
+    /// Highest first.
+    pub pinned: Vec<ConvKey>,
+    pub hidden: HashSet<ConvKey>,
+    pub other_tab: HashSet<ConvKey>,
+    pub marked_unread: HashSet<ConvKey>,
+}
+
 /// Everything the chat list is made of: the raw answers (for `--json`) and
 /// their parsed forms.
 #[derive(Debug, Clone, Default)]
@@ -53,39 +70,281 @@ pub struct ChatList {
     pub group_info: Value,
     pub last_msgs: Value,
     pub friend_list: Value,
+    /// `pinconvers/list`, `hiddenconvers/get-all`, `archivedchat/list` and
+    /// `conv/getUnreadMark` answers; `Null` when the call failed.
+    pub pinned: Value,
+    pub hidden: Value,
+    pub archived: Value,
+    pub unread_marks: Value,
+    /// The groups the account is in (`getlg/v4`); a group outside it is "outdate" (left,
+    /// removed, disbanded) and has no row.
+    pub group_ids: BTreeSet<String>,
     pub groups: BTreeMap<String, GroupInfo>,
     pub last: LastMsgs,
     pub friends: Vec<Profile>,
+    pub state: ConvState,
+}
+
+/// Name of the "My Documents" (send to me) row.
+pub const MY_DOCUMENTS: &str = "My Documents";
+
+/// What [`ChatList::finish`] needs besides the server answers.
+#[derive(Debug, Clone, Copy)]
+pub struct ListContext<'a> {
+    pub self_uid: &'a str,
+    /// The session's `send2me_id`: its row is always shown.
+    pub send2me_id: Option<&'a str>,
+    /// Names (and official-account flags) of users and groups known so far.
+    pub names: &'a Names,
 }
 
 impl ChatList {
-    /// The rows, newest first ([`merge_chats`]).
+    /// The rows with activity in `get-last-msgs`, newest first ([`merge_chats`]). Add the
+    /// synced conversations (`sync2::merge_synced_rows`), then call [`ChatList::finish`].
     pub fn rows(&self, self_uid: &str) -> Vec<ChatRow> {
         merge_chats(self_uid, &self.groups, &self.friends, &self.last)
+    }
+
+    /// The friends' uids.
+    pub fn friend_ids(&self) -> HashSet<&str> {
+        self.friends.iter().map(|p| p.user_id.as_str()).collect()
+    }
+
+    /// The 1-1 rows with someone who is not a friend (official accounts and strangers among
+    /// them): whose mini profiles to look up before [`ChatList::finish`].
+    pub fn non_friend_peers(&self, rows: &[ChatRow], send2me_id: Option<&str>) -> Vec<String> {
+        let friends = self.friend_ids();
+        rows.iter()
+            .filter(|r| {
+                !r.group && !friends.contains(r.id.as_str()) && Some(r.id.as_str()) != send2me_id
+            })
+            .map(|r| r.id.clone())
+            .collect()
+    }
+
+    /// The chat list as the PC client builds it (`ConvList.groupConversation` and
+    /// `sortConvItem`, `docs/re/web-api-catalog.md` §4.3):
+    ///
+    /// - rows come only from conversations with activity (`rows`), plus the "My Documents"
+    ///   row, always;
+    /// - groups the account is no longer in are dropped; hidden chats are dropped;
+    /// - groups and friends only name the rows;
+    /// - 1-1 chats with a non-friend, non-official account the account never wrote in are
+    ///   marked [`ChatRow::stranger`] (the app shows them behind one row);
+    /// - pinned rows come first, highest pin first, then by last activity, newest first.
+    pub fn finish(&self, mut rows: Vec<ChatRow>, ctx: &ListContext<'_>) -> Vec<ChatRow> {
+        let people: HashMap<&str, &Profile> = self
+            .friends
+            .iter()
+            .map(|p| (p.user_id.as_str(), p))
+            .collect();
+        if let Some(me) = ctx.send2me_id.filter(|s| !s.is_empty()) {
+            if !rows.iter().any(|r| !r.group && r.id == me) {
+                rows.push(empty_row(false, me, MY_DOCUMENTS));
+            }
+            for r in rows.iter_mut().filter(|r| !r.group && r.id == me) {
+                r.send_to_me = true;
+                MY_DOCUMENTS.clone_into(&mut r.name);
+            }
+        }
+        let before = rows.len();
+        rows.retain(|r| !r.group || self.group_ids.contains(&r.id));
+        let outdated = before - rows.len();
+        rows.retain(|r| !self.state.hidden.contains(&(r.group, r.id.clone())));
+        log::debug!(
+            "chat list: {} row(s); {outdated} outdated group(s) and {} hidden chat(s) left out",
+            rows.len(),
+            before - outdated - rows.len()
+        );
+        let pins: HashMap<&ConvKey, u64> = self
+            .state
+            .pinned
+            .iter()
+            .enumerate()
+            .map(|(i, k)| (k, (self.state.pinned.len() - i) as u64))
+            .collect();
+        for r in &mut rows {
+            if r.group {
+                if let Some(g) = self.groups.get(&r.id) {
+                    if !g.name.is_empty() {
+                        r.name.clone_from(&g.name);
+                    }
+                    r.avatar.clone_from(&g.avt);
+                    r.members = Some(g.total_member);
+                }
+            } else if !r.send_to_me {
+                if let Some(p) = people.get(r.id.as_str()) {
+                    r.name = p.name().to_owned();
+                    if !p.avatar.is_empty() {
+                        r.avatar.clone_from(&p.avatar);
+                    }
+                } else if let Some(n) = ctx.names.user(&r.id) {
+                    r.name = n.to_owned();
+                }
+                r.stranger = !people.contains_key(r.id.as_str())
+                    && !ctx.names.is_official(&r.id)
+                    && !r.responded_by_me;
+            }
+            if r.group && r.name.is_empty() {
+                r.name.clone_from(&r.id);
+            }
+            if !r.from_uid.is_empty() && !is_self(&r.from_uid, ctx.self_uid) {
+                let named = people
+                    .get(r.from_uid.as_str())
+                    .map(|p| p.name())
+                    .or_else(|| ctx.names.user(&r.from_uid));
+                if let Some(n) = named {
+                    r.from = n.to_owned();
+                }
+            }
+            let key = (r.group, r.id.clone());
+            r.pin_ts = pins.get(&key).copied();
+            r.other_tab = self.state.other_tab.contains(&key);
+            r.marked_unread = self.state.marked_unread.contains(&key);
+        }
+        sort_rows(&mut rows);
+        rows
+    }
+}
+
+/// Chat-list order: pinned first (highest pin first), then newest activity first, then by name.
+pub fn sort_rows(rows: &mut [ChatRow]) {
+    rows.sort_by(|a, b| {
+        b.pin_ts
+            .cmp(&a.pin_ts)
+            .then_with(|| b.ts.cmp(&a.ts))
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+            .then_with(|| a.id.cmp(&b.id))
+    });
+}
+
+/// The stranger rows of `rows` folded into one row named `Strangers (n)`, placed by its newest
+/// member (for the CLI; the desktop model folds them itself).
+pub fn collapse_strangers(rows: Vec<ChatRow>) -> Vec<ChatRow> {
+    let (strangers, mut out): (Vec<ChatRow>, Vec<ChatRow>) = rows
+        .into_iter()
+        .partition(|r| r.stranger && r.pin_ts.is_none());
+    if let Some(newest) = strangers.iter().max_by_key(|r| r.ts) {
+        let mut row = newest.clone();
+        row.id = String::new();
+        row.name = format!("Strangers ({})", strangers.len());
+        row.preview = format!("{}: {}", newest.name, newest.preview);
+        row.from.clear();
+        row.unread = strangers
+            .iter()
+            .filter_map(|r| r.unread)
+            .reduce(|a, b| a + b);
+        out.push(row);
+        sort_rows(&mut out);
+    }
+    out
+}
+
+/// Turns a failed optional call into `Null` (logged): the chat list loads without it.
+fn optional(what: &str, r: Result<Value>) -> Value {
+    r.unwrap_or_else(|e| {
+        log::warn!("chat list: {what} failed, continuing without it: {e}");
+        Value::Null
+    })
+}
+
+impl ConvState {
+    /// Parses the four optional answers (`Null` for a failed call).
+    pub fn parse(pinned: &Value, hidden: &Value, archived: &Value, marks: &Value) -> Self {
+        let mut s = Self::default();
+        if !pinned.is_null() {
+            match parse::<PinnedConvs>(pinned.clone()) {
+                Ok(p) => s.pinned = p.ids(),
+                Err(e) => log::warn!("chat list: unexpected pinconvers/list shape: {e}"),
+            }
+        }
+        if !hidden.is_null() {
+            match parse::<HiddenConvs>(hidden.clone()) {
+                Ok(h) => {
+                    s.hidden = h
+                        .threads
+                        .iter()
+                        .filter(|t| !t.thread_id.is_empty())
+                        .map(|t| (t.is_group != 0, t.thread_id.to_string()))
+                        .collect();
+                }
+                Err(e) => log::warn!("chat list: unexpected hiddenconvers/get-all shape: {e}"),
+            }
+        }
+        if !archived.is_null() {
+            match parse::<ArchivedChats>(archived.clone()) {
+                Ok(a) => {
+                    for item in &a.items {
+                        if !matches!(item.kind, 0 | 1) {
+                            log::debug!(
+                                "chat list: archivedchat item of type {} taken as a 1-1 chat",
+                                item.kind
+                            );
+                        }
+                        s.other_tab.insert(item.key());
+                    }
+                }
+                Err(e) => log::warn!("chat list: unexpected archivedchat/list shape: {e}"),
+            }
+        }
+        if !marks.is_null() {
+            match parse::<UnreadMarksResp>(marks.clone()) {
+                Ok(m) => s.marked_unread = m.data.keys().collect(),
+                Err(e) => log::warn!("chat list: unexpected conv/getUnreadMark shape: {e}"),
+            }
+        }
+        s
     }
 }
 
 /// Groups (`getlg/v4` + `getmg-v2`), the last messages of recent threads
-/// (`get-last-msgs`) and friends (`getfriends`).
+/// (`get-last-msgs`) and friends (`getfriends`), then pins, hidden chats, the "Other" tab and
+/// unread marks. Those last four may fail without failing the list.
 pub async fn fetch_chat_list<T: Transport>(
     client: &ApiClient<T>,
     codec: &SessionCodec,
 ) -> Result<ChatList> {
     let (group_list, group_info, groups) = fetch_groups(client, codec).await?;
+    let group_ids = parse::<GroupList>(group_list.clone())
+        .map(|l| l.grid_ver_map.into_keys().collect())
+        .unwrap_or_default();
     let last_msgs = client.call_api_raw(&GetLastMsgs::default(), codec).await?;
     let friend_list = client.call_api_raw(&GetFriends::default(), codec).await?;
+    let pinned = optional(
+        "pinconvers/list",
+        client.call_api_raw(&ListPinned, codec).await,
+    );
+    let hidden = optional(
+        "hiddenconvers/get-all",
+        client.call_api_raw(&ListHidden, codec).await,
+    );
+    let archived = optional(
+        "archivedchat/list",
+        client.call_api_raw(&ListArchived::default(), codec).await,
+    );
+    let unread_marks = optional(
+        "conv/getUnreadMark",
+        client.call_api_raw(&GetUnreadMarks, codec).await,
+    );
     Ok(ChatList {
         last: parse(last_msgs.clone())?,
         friends: parse(friend_list.clone())?,
+        state: ConvState::parse(&pinned, &hidden, &archived, &unread_marks),
         group_list,
         group_info,
         last_msgs,
         friend_list,
+        pinned,
+        hidden,
+        archived,
+        unread_marks,
+        group_ids,
         groups,
     })
 }
 
 /// One conversation of the chat list.
+#[allow(clippy::struct_excessive_bools)] // independent flags of one row
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChatRow {
     pub group: bool,
@@ -95,19 +354,42 @@ pub struct ChatRow {
     pub avatar: String,
     /// `totalMember` for groups.
     pub members: Option<i64>,
+    /// Last activity (ms): the last message, or the synced conversation's `lastTs`.
     pub ts: Option<u64>,
     pub msg_id: Option<u64>,
-    /// Sender of the last message: `"me"`, the sender's name or uid.
+    /// Sender of the last message: `"me"`, the sender's name or uid. Empty without a message.
     pub from: String,
-    /// Sender uid of the last message (the account's own uid for "me").
+    /// Sender uid of the last message (the account's own uid for "me"). Empty without one.
     pub from_uid: String,
+    /// The last message ([`GroupMsg::list_preview`]); empty when there is none.
     pub preview: String,
     /// `None` when the server said nothing about this thread.
     pub unread: Option<i64>,
+    /// Pin order, higher first; `None` when not pinned.
+    pub pin_ts: Option<u64>,
+    /// In the "Other" tab (`archivedchat/list`).
+    pub other_tab: bool,
+    /// Marked unread by hand (`conv/getUnreadMark`).
+    pub marked_unread: bool,
+    /// The account wrote in this conversation (an own last message, or the phone's
+    /// `respondedByMe`).
+    pub responded_by_me: bool,
+    /// A 1-1 chat with a non-friend, non-official account the account never wrote in.
+    pub stranger: bool,
+    /// The "My Documents" (send to me) row.
+    pub send_to_me: bool,
 }
 
-/// Merges groups, 1-1 threads and their last messages into rows, newest
-/// first; threads without a message follow, by name.
+impl ChatRow {
+    /// Whether the row has a last message to show.
+    pub fn has_message(&self) -> bool {
+        !self.preview.is_empty() || !self.from_uid.is_empty()
+    }
+}
+
+/// Merges the last messages of `get-last-msgs` into rows, one per thread with a message,
+/// newest first. Groups and friends only name the rows; a group or friend without a message
+/// gets no row.
 ///
 /// Unread counts come from the last message's `paramsExt.countUnread`,
 /// reset to 0 when a `clearUnreads` entry covers that message.
@@ -118,33 +400,36 @@ pub fn merge_chats(
     last: &LastMsgs,
 ) -> Vec<ChatRow> {
     let people: HashMap<&str, &Profile> = friends.iter().map(|p| (p.user_id.as_str(), p)).collect();
-    let mut rows: HashMap<(bool, String), ChatRow> = groups
-        .iter()
-        .map(|(id, g)| {
-            let name = if g.name.is_empty() { id } else { &g.name };
-            let mut row = empty_row(true, id, name);
-            row.avatar.clone_from(&g.avt);
-            row.members = Some(g.total_member);
-            ((true, id.clone()), row)
-        })
-        .collect();
+    let mut rows: HashMap<(bool, String), ChatRow> = HashMap::new();
     let mut apply = |group: bool, thread: &str, m: &GroupMsg| {
         let row = rows.entry((group, thread.to_owned())).or_insert_with(|| {
-            let friend = people.get(thread);
-            let mut row = empty_row(group, thread, friend.map_or(thread, |p| p.name()));
-            if let Some(p) = friend {
-                row.avatar.clone_from(&p.avatar);
+            if group {
+                let g = groups.get(thread);
+                let name = g.map_or(thread, |g| if g.name.is_empty() { thread } else { &g.name });
+                let mut row = empty_row(true, thread, name);
+                if let Some(g) = g {
+                    row.avatar.clone_from(&g.avt);
+                    row.members = Some(g.total_member);
+                }
+                row
+            } else {
+                let friend = people.get(thread);
+                let mut row = empty_row(false, thread, friend.map_or(thread, |p| p.name()));
+                if let Some(p) = friend {
+                    row.avatar.clone_from(&p.avatar);
+                }
+                row
             }
-            row
         });
+        let mine = is_self(m.uid_from.as_str(), self_uid);
+        row.responded_by_me |= mine;
         let id = m.msg_id.as_u64();
         if row.msg_id.is_some() && id <= row.msg_id {
             return;
         }
         row.msg_id = id;
         row.ts = m.ts_ms();
-        row.preview = m.preview();
-        let mine = is_self(m.uid_from.as_str(), self_uid);
+        row.preview = m.list_preview(mine);
         row.from_uid = if mine {
             self_uid.to_owned()
         } else {
@@ -152,6 +437,8 @@ pub fn merge_chats(
         };
         row.from = if mine {
             "me".into()
+        } else if let Some(p) = people.get(m.uid_from.as_str()) {
+            p.name().to_owned()
         } else if m.d_name.is_empty() {
             m.uid_from.to_string()
         } else {
@@ -180,15 +467,12 @@ pub fn merge_chats(
         }
     }
     let mut rows: Vec<ChatRow> = rows.into_values().collect();
-    rows.sort_by(|a, b| {
-        b.ts.cmp(&a.ts)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-            .then_with(|| a.id.cmp(&b.id))
-    });
+    sort_rows(&mut rows);
     rows
 }
 
-fn empty_row(group: bool, id: &str, name: &str) -> ChatRow {
+/// A row without a message.
+pub fn empty_row(group: bool, id: &str, name: &str) -> ChatRow {
     ChatRow {
         group,
         id: id.to_owned(),
@@ -201,6 +485,12 @@ fn empty_row(group: bool, id: &str, name: &str) -> ChatRow {
         from_uid: String::new(),
         preview: String::new(),
         unread: None,
+        pin_ts: None,
+        other_tab: false,
+        marked_unread: false,
+        responded_by_me: false,
+        stranger: false,
+        send_to_me: false,
     }
 }
 
@@ -276,6 +566,10 @@ pub struct Names {
     groups: HashMap<String, String>,
     asked_users: HashSet<String>,
     asked_groups: HashSet<String>,
+    /// Users whose mini profile was asked for ([`Names::take_unprofiled`]).
+    profiled: HashSet<String>,
+    /// Official accounts (mini profile `type` >= 1).
+    official: HashSet<String>,
 }
 
 /// Names fetched by [`fetch_names`].
@@ -283,6 +577,9 @@ pub struct Names {
 pub struct FetchedNames {
     pub users: HashMap<String, String>,
     pub groups: HashMap<String, String>,
+    /// The users among those looked up that are official accounts (mini profile `type` >= 1,
+    /// the PC client's `isOATypeAsync`).
+    pub official: HashSet<String>,
 }
 
 impl Names {
@@ -296,6 +593,25 @@ impl Names {
 
     pub fn group(&self, id: &str) -> Option<&str> {
         self.groups.get(id).map(String::as_str)
+    }
+
+    /// Whether `uid` is known to be an official account.
+    pub fn is_official(&self, uid: &str) -> bool {
+        self.official.contains(uid)
+    }
+
+    /// The ids among `users` whose mini profile (name and account type) was not asked for
+    /// yet, marked as asked. Unlike [`Names::take_missing`] a known name does not count: the
+    /// chat list needs the account type of every non-friend. Feed them to [`fetch_names`].
+    pub fn take_unprofiled<'a>(&mut self, users: impl IntoIterator<Item = &'a str>) -> Vec<String> {
+        let mut out = Vec::new();
+        for id in users {
+            if !id.is_empty() && id != "0" && self.profiled.insert(id.to_owned()) {
+                self.asked_users.insert(id.to_owned());
+                out.push(id.to_owned());
+            }
+        }
+        out
     }
 
     /// Records a name. Empty names are ignored. Returns whether it was new
@@ -365,12 +681,15 @@ impl Names {
         for (id, name) in &fetched.groups {
             self.insert_group(id, name);
         }
+        self.profiled.extend(fetched.users.keys().cloned());
+        self.official.extend(fetched.official.iter().cloned());
     }
 
     /// Forgets that lookups failed, so the ids are asked for again.
     pub fn retry_unknown(&mut self) {
         self.asked_users.clear();
         self.asked_groups.clear();
+        self.profiled.clear();
     }
 }
 
@@ -398,6 +717,9 @@ pub async fn fetch_names<T: Transport>(
             .call_api(&GetMiniProfiles::new(users.to_vec()), codec)
             .await?;
         for (uid, p) in &profiles {
+            if p.kind >= 1 {
+                out.official.insert(uid.clone());
+            }
             let name = mini_profile_name(p);
             if !name.is_empty() {
                 out.users.insert(uid.clone(), name.to_owned());
@@ -467,20 +789,190 @@ mod tests {
         };
         let rows = merge_chats("me", &groups, &[friend], &last);
         let order: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
-        assert_eq!(order, ["u9", "g1", "g2", "u7", "g3"]);
+        // A group without a message (g3) gets no row.
+        assert_eq!(order, ["u9", "g1", "g2", "u7"]);
         assert_eq!(rows[0].name, "Nine");
         assert_eq!(rows[0].unread, Some(0), "cleared by clearUnreads");
+        assert!(!rows[0].responded_by_me);
         assert_eq!(rows[1].preview, "new");
         assert_eq!(rows[1].unread, Some(3));
-        assert_eq!(rows[1].from, "Peer");
+        assert_eq!(rows[1].from, "Nine", "a friend's name wins over dName");
         assert_eq!(rows[1].from_uid, "u9");
         assert_eq!(rows[1].members, Some(4));
         assert_eq!(rows[2].from, "me");
         assert_eq!(rows[2].from_uid, "me");
+        assert!(rows[2].responded_by_me);
         assert_eq!(rows[3].name, "u7");
         assert!(!rows[3].group);
-        assert_eq!(rows[4].name, "g3");
-        assert_eq!(rows[4].unread, None);
+    }
+
+    fn chat_list() -> ChatList {
+        let mut groups = BTreeMap::new();
+        for (id, name) in [("11", "Alpha"), ("22", "Beta"), ("33", "Gamma")] {
+            groups.insert(
+                id.to_owned(),
+                GroupInfo {
+                    name: name.into(),
+                    ..GroupInfo::default()
+                },
+            );
+        }
+        ChatList {
+            group_ids: groups.keys().cloned().collect(),
+            groups,
+            friends: vec![
+                from_value_lenient(json!({"userId": "f1", "displayName": "Friend"})).unwrap(),
+            ],
+            ..ChatList::default()
+        }
+    }
+
+    fn activity(group: bool, id: &str, ts: u64) -> ChatRow {
+        let mut r = empty_row(group, id, id);
+        r.ts = Some(ts);
+        r.preview = format!("msg {id}");
+        r.from_uid = "x".into();
+        r
+    }
+
+    /// Only active conversations; outdated groups and hidden chats dropped; My Documents always.
+    #[test]
+    fn finish_keeps_activity_rows_only() {
+        let mut list = chat_list();
+        list.state = ConvState::parse(
+            &json!({"conversations": ["g22", "m1"], "otherTabConvs": [], "version": 1}),
+            &json!({"pin": null, "threads": [{"thread_id": "f1", "is_group": 0}]}),
+            &json!({"items": [{"id": "11", "type": 1}, {"id": "s1", "type": 0}],
+                    "version": 2}),
+            &json!({"data": "{\"convsGroup\":[{\"id\":\"11\"}],\"convsUser\":[]}", "status": 0}),
+        );
+        let rows = vec![
+            activity(true, "11", 100),
+            activity(true, "22", 50),
+            activity(true, "gone", 400),
+            activity(false, "f1", 300),
+            activity(false, "s1", 200),
+        ];
+        let names = Names::new();
+        let ctx = ListContext {
+            self_uid: "me",
+            send2me_id: Some("cloud"),
+            names: &names,
+        };
+        let rows = list.finish(rows, &ctx);
+        let order: Vec<&str> = rows.iter().map(|r| r.id.as_str()).collect();
+        // 22 pinned first; the outdated group and the hidden friend chat are gone; My Documents
+        // has no activity and comes last.
+        assert_eq!(order, ["22", "s1", "11", "cloud"]);
+        assert_eq!(rows[0].pin_ts, Some(1));
+        assert_eq!(rows[0].name, "Beta");
+        assert!(rows[1].other_tab && rows[1].stranger);
+        assert!(rows[2].other_tab && rows[2].marked_unread && !rows[2].stranger);
+        assert!(rows[3].send_to_me && !rows[3].stranger && !rows[3].has_message());
+        assert_eq!(rows[3].name, MY_DOCUMENTS);
+    }
+
+    /// Non-friends are strangers unless the account wrote to them or they are official accounts.
+    #[test]
+    fn strangers_are_classified_and_collapsed() {
+        let list = chat_list();
+        let mut names = Names::new();
+        names.insert_fetched(&FetchedNames {
+            users: HashMap::from([("oa".into(), "Shop".into()), ("s2".into(), "Hai".into())]),
+            groups: HashMap::new(),
+            official: HashSet::from(["oa".to_owned()]),
+        });
+        let mut answered = activity(false, "s3", 250);
+        answered.responded_by_me = true;
+        let rows = vec![
+            activity(false, "f1", 100),
+            activity(false, "oa", 200),
+            activity(false, "s1", 300),
+            activity(false, "s2", 400),
+            answered,
+        ];
+        let ctx = ListContext {
+            self_uid: "me",
+            send2me_id: None,
+            names: &names,
+        };
+        let rows = list.finish(rows, &ctx);
+        let strangers: Vec<&str> = rows
+            .iter()
+            .filter(|r| r.stranger)
+            .map(|r| r.id.as_str())
+            .collect();
+        assert_eq!(strangers, ["s2", "s1"]);
+        assert_eq!(rows[0].name, "Hai", "named from looked-up profiles");
+        let collapsed = collapse_strangers(rows);
+        let names: Vec<&str> = collapsed.iter().map(|r| r.name.as_str()).collect();
+        assert_eq!(names, ["Strangers (2)", "s3", "Shop", "Friend"]);
+        assert_eq!(collapsed[0].preview, "Hai: msg s2");
+    }
+
+    /// Sort key: pin order, then the last activity.
+    #[test]
+    fn pinned_rows_sort_first_by_pin_order() {
+        let mut list = chat_list();
+        list.state.pinned = vec![(false, "f1".into()), (true, "33".into())];
+        let rows = vec![
+            activity(true, "11", 900),
+            activity(true, "33", 10),
+            activity(false, "f1", 5),
+        ];
+        let names = Names::new();
+        let ctx = ListContext {
+            self_uid: "me",
+            send2me_id: None,
+            names: &names,
+        };
+        let order: Vec<String> = list.finish(rows, &ctx).into_iter().map(|r| r.id).collect();
+        assert_eq!(order, ["f1", "33", "11"]);
+    }
+
+    #[test]
+    fn list_previews_use_labels() {
+        let m = |kind: &str, content: Value| -> GroupMsg {
+            from_value_lenient(json!({"msgType": kind, "content": content})).unwrap()
+        };
+        assert_eq!(m("webchat", json!("hi\nthere")).list_preview(false), "hi");
+        assert_eq!(
+            m("chat.photo", json!({"title": "", "href": "https://x"})).list_preview(false),
+            "[Image]"
+        );
+        assert_eq!(
+            m("chat.sticker", json!({"id": 1})).list_preview(true),
+            "[Sticker]"
+        );
+        assert_eq!(
+            m("share.file", json!({"title": "a.pdf"})).list_preview(false),
+            "[File] a.pdf"
+        );
+        let call = |action: &str| m("chat.recommended", json!({"action": action}));
+        assert_eq!(
+            call("recommened.misscall").list_preview(false),
+            "Missed call"
+        );
+        assert_eq!(
+            call("recommened.calltime").list_preview(true),
+            "Outgoing call"
+        );
+        assert_eq!(
+            call("recommened.calltime").list_preview(false),
+            "Incoming call"
+        );
+        assert_eq!(
+            m(
+                "chat.recommended",
+                json!({"action": "recommened.link", "title": "Site"})
+            )
+            .list_preview(false),
+            "[Link] Site"
+        );
+        assert_eq!(
+            m("chat.voice", json!({})).list_preview(false),
+            "[Voice message]"
+        );
     }
 
     #[test]
@@ -494,6 +986,7 @@ mod tests {
         n.insert_fetched(&FetchedNames {
             users: HashMap::from([("2".into(), "Two".into())]),
             groups: HashMap::new(),
+            official: HashSet::new(),
         });
         assert_eq!(n.user("2"), Some("Two"));
         assert!(!n.insert_user("2", "Two"));

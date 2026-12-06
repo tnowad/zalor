@@ -628,7 +628,7 @@ impl FakeConv {
             ts: last.ts,
         });
         c.unread = self.unread;
-        c.pinned = self.pinned;
+        c.pin_ts = self.pinned.then_some(1);
         c
     }
 }

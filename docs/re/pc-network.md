@@ -148,16 +148,16 @@ The API class itself is DLMS module `fBUP` (≈12318000–12459000, search
 | 1:1 messaging | `chat` | `/api/message/{sms,link,contact,sticker,quote,delete,deleteconver,undo,multi_undo,typing,seen,seenv2,delivered,deliveredv2,fetchImportant,getStatusMsg}`, `/keepalive`, `/api/preloadconvers/get-last-seen` |
 | Group messaging and admin | `group` | `/api/group/{sendmsg,sendlink,mention,quote,forward,mforward,sticker,typing,seen,delivered,deletemsg,undomsg,history,getmg,getmg-v2,getlg/v4,getgi,create/v2,invite/v2,kickout,leave,disperse,updateinfo,upavatar,setting/update,admins/*,blockedmems/*,link/*,pending-mems/*,inv-box/*,change-owner,upgrade/community}` |
 | Files and media upload | `file` / `up_file` / `zcloud_up_file` | `/api/{message,group}/photo_original/{upload,send}`, `/api/{message,group}/upload/photo`, `/api/{message,group}/zcloud-upload/photo`, `/api/{message,group}/asyncfile/{upload,msg}`, `/api/{message,group}/video/{file,thumb}/upload`, `/api/{message,group}/voice/upload`, `/api/message/{photo,sharefile,gif,upthumb,pull_mobile_msg,get_crossdb}`, `/api/transfer-sync-v2/request-sync` |
-| Profile | `profile` | `/api/social/profile/{me,me-v2,update,avatar,ping,deactive,lastOnline,getmute,setmute,status,extra,mode}`, `/api/social/friend/{getfriends,getprofiles/v2,getminiprofiles,onlines}`, `/api/pinconvers/*`, `/api/hiddenconvers/*`, `/api/archivedchat/*` |
+| Profile | `profile` | `/api/social/profile/{me,me-v2,update,avatar,ping,deactive,lastOnline,getmute,setmute,status,extra,mode}`, `/api/social/friend/{getfriends,getprofiles/v2,getminiprofiles,onlines}`, `/api/pinconvers/*`, `/api/hiddenconvers/*` |
 | Friends | `friend` | `/api/friend/{sendreq,accept,reject,undo,remove,block,unblock,blocklistv2,profile/get,profile/multiget,search/by-user-name,recommendsv2/*,requested/list,context/multiget,mget-qr}` |
-| Conversations | `conversation` | `/api/conv/*`, `/api/preloadconvers/get-last-msgs`, `/api/archivedchat/*`, `/api/suggestconvers/list` |
+| Conversations | `conversation` | `/api/conv/*`, `/api/preloadconvers/get-last-msgs`, `/api/pinconvers/*`, `/api/hiddenconvers/*`, `/api/suggestconvers/list`; `/api/archivedchat/*` goes to `label` |
 | Stickers, GIF | `sticker` | `/api/message/sticker/*`, `/api/message/giphy/*`, `/api/message/guggy/*`, `/api/message/effect/get`. CDN URL template: `https://api.${Ye}/api/emoticon/sticker/webpc?size=130&eid=` |
 | Reactions | `reaction` | `/api/{message,group}/{reaction,react_seen}`, `/api/react/gLastSn` |
 | Boards, polls, notes | `boards`, `group_board`, `group_poll`, `friend_board` | `/api/board/*`, `/api/poll/*` |
 | E2EE | `chat_e2e`, `group_e2e` | `/api/e2ee/pc/{message,group}/*`, `/api/e2ee/pc/t/{message,group}/{seen,delivered}` |
 | Cloud messages | `group_cloud_message` | `/api/cm/{getoldv2,getrecentv2,rgetv2,getpath,mget,pc/dl}` |
 | Calls | `voice_call` | `/api/voicecall/*` (1:1 and group signalling, 29 paths) |
-| Misc | various | `alias`, `label` (`/api/convlabel/*`), `quick_message`, `auto_reply`, `catalog` (`/api/prodcatalog/*`), `recent_search`, `friendLan` (`/api/lan/*`), `fallback_LP` (`/api/flp/sn`), `zimsg` (`/api/transfer/*`, payments), `emoji_stt` (`/api/v1/emoji-status/*`), `ai_features` (`/api/aifeatures/*`), `banner` (`/api/banner/v1/info`), `backuppcmobile` (`/api/backuppc2mb/upload`) |
+| Misc | various | `alias`, `label` (`/api/convlabel/*`, `/api/archivedchat/*`), `quick_message`, `auto_reply`, `catalog` (`/api/prodcatalog/*`), `recent_search`, `friendLan` (`/api/lan/*`), `fallback_LP` (`/api/flp/sn`), `zimsg` (`/api/transfer/*`, payments), `emoji_stt` (`/api/v1/emoji-status/*`), `ai_features` (`/api/aifeatures/*`), `banner` (`/api/banner/v1/info`), `backuppcmobile` (`/api/backuppc2mb/upload`) |
 | QoS, logs | `qos_setting.apiUrl` | `${apiUrl}/actionlog?zpw_type=&zpw_ver=&viewerkey=` (DLMS @4978255). Main also logs to `https://zlog.zingmp3.vn`, `https://zlog.zing.vn` (`/api/tr/nw`). Sentry: `https://sentrypc.api.zalo.me/api/` |
 
 ### 1.5 Non-API hosts seen [C]
@@ -554,9 +554,9 @@ Extracted from DLMS module `675T` (search `"commandId-manager"`). The format is
 
 16203 `/api/e2ee/pc/t/group/delivered`, 16204 `/api/e2ee/pc/t/group/seen`, 16109 `/api/e2ee/pc/group/deleteMsg`, 16110 `/api/e2ee/pc/group/deleteConv`, 16107 `/api/e2ee/pc/group/undoMsg`, 16108 `/api/e2ee/pc/group/multiUndoMsg`, 16111 `/api/e2ee/pc/group/mention`, 16100 `/api/e2ee/pc/group/sms`, 16103 `/api/e2ee/pc/group/quote`, 16102 `/api/e2ee/pc/group/link`, 16113 `/api/e2ee/pc/group/gif`, 16101 `/api/e2ee/pc/group/sticker`, 16104 `/api/e2ee/pc/group/photo`, 16105 `/api/e2ee/pc/group/file`, 16106 `/api/e2ee/pc/group/contact`, 16112 `/api/e2ee/pc/group/forward`
 
-**`CONVERSATION`** (17)
+**`CONVERSATION`** (15)
 
-12011 `/api/conv/getUnreadMark`, 12013 `/api/conv/addUnreadMark`, 12014 `/api/conv/removeUnreadMark`, 12120 `/api/pinconvers/list`, 12121 `/api/pinconvers/update`, 12122 `/api/pinconvers/updatev2`, 11233 `/api/suggestconvers/list`, 10048 `/api/hiddenconvers/get-all`, 10049 `/api/hiddenconvers/add-remove`, 10050 `/api/hiddenconvers/update-pin`, 10051 `/api/hiddenconvers/reset`, 10053 `/api/preloadconvers/get-last-msgs`, 12022 `/api/conv/autodelete/getConvers`, 12023 `/api/conv/autodelete/updateConvers`, 12076 `/api/archivedchat/list`, 12077 `/api/archivedchat/update`, 12300 `/api/conv/cm/grOfl`
+12011 `/api/conv/getUnreadMark`, 12013 `/api/conv/addUnreadMark`, 12014 `/api/conv/removeUnreadMark`, 12120 `/api/pinconvers/list`, 12121 `/api/pinconvers/update`, 12122 `/api/pinconvers/updatev2`, 11233 `/api/suggestconvers/list`, 10048 `/api/hiddenconvers/get-all`, 10049 `/api/hiddenconvers/add-remove`, 10050 `/api/hiddenconvers/update-pin`, 10051 `/api/hiddenconvers/reset`, 10053 `/api/preloadconvers/get-last-msgs`, 12022 `/api/conv/autodelete/getConvers`, 12023 `/api/conv/autodelete/updateConvers`, 12300 `/api/conv/cm/grOfl`
 
 **`FILE`** (43)
 
@@ -590,9 +590,14 @@ Extracted from DLMS module `675T` (search `"commandId-manager"`). The format is
 
 12080 `/api/poll/create`, 12081 `/api/poll/detail`, 12083 `/api/poll/option/add`, 12084 `/api/poll/vote`, 12085 `/api/poll/share`, 12089 `/api/poll/end`
 
-**`LABEL`** (2)
+**`LABEL`** (4)
 
-12160 `/api/convlabel/update`, 12161 `/api/convlabel/get`
+12160 `/api/convlabel/update`, 12161 `/api/convlabel/get`, 12076 `/api/archivedchat/list`, 12077 `/api/archivedchat/update`
+
+The commandId table lists 12076/12077 under `CONVERSATION`, but the calls that use them
+(`getListArchivedChat` / `updateListArchivedChat`, `PC@15617478`) build the URL from
+`getLabelDomain()`, and the web sent `archivedchat/list` to the `label` host; they are listed
+here so the generated table routes them there.
 
 **`MEDIA_STORE`** (3)
 

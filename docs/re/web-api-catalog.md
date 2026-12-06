@@ -138,7 +138,7 @@ Phase: `boot` = first 11 s after login, `idle` = 11 to 23 s, `open` = group chat
 | 12011 | GET | `/api/conv/getUnreadMark` | conversation | S (`{}`) | — | 1 | boot | yes |
 | 12022 | GET | `/api/conv/autodelete/getConvers` | conversation | S (`{}`) | — | 1 | boot (first call after login) | yes |
 | 12178 | GET | `/api/conv/blocksharing/getConvers` | conversation | S (`{}`) | — | 1 | boot | **no** |
-| 12076 | GET | `/api/archivedchat/list` | label host (`label-wpa`) | S | — | 1 | boot | yes, but under `Conversation`; the web sent it to the `label` host |
+| 12076 | GET | `/api/archivedchat/list` | label host (`label-wpa`) | S | — | 1 | boot | yes; the commandId table lists it under `Conversation`, but the PC call builds the URL from `getLabelDomain()` and the web sent it to the `label` host (zalor's table now routes it to `label`) |
 | 12161 | GET | `/api/convlabel/get` | label | S | — | 1 | boot | yes |
 | 12205 | GET | `/api/alias/list/v2` | alias | S | — | 1 | idle | yes |
 | 11429 | GET | `/api/friend/blocklistv2` | friend | S | `nretry` | 1 | boot | yes |
@@ -259,12 +259,12 @@ Members are not inline (`memberIds` empty); they come from `memVerList` →
 | Call | Params | `data` |
 |---|---|---|
 | `preloadconvers/get-last-msgs` | `{threadIdLocalMsgId: json<map<threadId, localMsgId>>, imei}` (sent `"{}"`) | `{lastActionId, lastActionIdOther, more:int, msgs:[], groupMsgs:[], pageMsgs:[], clearUnreads:[CU], clearUnreadsReact:[CU]}`, CU = `{actionId, idTo, lastMsgId:numstr, isGroup:int, type:int}` |
-| `pinconvers/list` | `{imei}` | `{otherTabConvs:[], conversations:[], version:int}` |
-| `hiddenconvers/get-all` | `{imei}` | `{pin:null, threads:[]}` |
-| `conv/getUnreadMark` | `{}` | `{data: json<{convsGroup:[], convsUser:[]}>, status:int}` |
+| `pinconvers/list` | `{imei}` | `{otherTabConvs:[str], conversations:[str], version:int}`. Ids are `g<group id>` / `u<uid>` strings, highest pin first; the PC client skips `"m1"` and feeds `conversations` then `otherTabConvs` to its pin store (main-startup `@594900`). Live (2026-12-06, zalor, throwaway account): same keys, both lists empty |
+| `hiddenconvers/get-all` | `{imei}` | `{pin:null\|str, threads:[{thread_id, is_group:int}]}`; a thread is `g<thread_id>` when `is_group` is set (`HiddenChatManager.replaceFromServer`, `PC@5169160`). Live: same keys, `threads` empty, `pin` null |
+| `conv/getUnreadMark` | `{}` (in the query `params`) | `{data: json<{convsGroup:[M], convsUser:[M]}>, status:int}`, M = `{id, cliMsgId, fromUid, ts}` (`_transformAddParams`, `PC@9007007`); group ids without the `g`. These are hand-set "mark as unread" flags, not counts. Live: same keys, both lists empty |
 | `conv/autodelete/getConvers` | `{}` | `{convers:[]}` |
 | `conv/blocksharing/getConvers` | `{}` | `{convers:[]}` |
-| `archivedchat/list` | `{version:int, imei}` | `{items:[{id:numstr, type:int}], version:int}` |
+| `archivedchat/list` (**label** host) | `{version:int, imei}` (the PC client sends its cached version, 1 without one; zalor sends 0) | `{items:[{id:numstr, type:int}], version:int}`: the "Other" tab. `type` 1 is a group whose `id` has no `g` prefix, anything else a user (`ArchivedChatManager`, `PC@5606396`: `1==n.type?GROUPID_PREFIX+n.id:n.id`). Live: same keys, 1 item of type 0 |
 | `convlabel/get` | `{imei}` | `{labelData: json<[{id, text, textKey, conversations:[str], color, offset, emoji, createTime}]>, version, lastUpdateTime}` |
 | `friendboard/list` | `{conversationId:str<id>, version:int, imei}` | `{data:[], version}` |
 | `quickmessage/list` | `{version:int, lang:int, imei}` | `{cursor, version, items:[{id, keyword, type, createdTime, lastModified, message:{title, params}, media}]}` |
@@ -274,6 +274,23 @@ Members are not inline (`memberIds` empty); they come from `memVerList` →
 There is **no HTTP "conversation list" call** on the web. The list is assembled from
 the local store, groups (`getlg`/`getmg`), friends, pins, the websocket queue pulls and
 the sync2 transfer from the phone (§6).
+
+How the PC client builds it (`ConvList.onLoadPreview` / `groupConversation`, main-startup
+`@331700`; `sortConvItem`, compact-app-pc `@9644000`-`@9649400`), as `zalo_client::compose`
+reimplements it:
+
+- Rows are the conversations with a preview (a last message from the local store, Sync V2,
+  `get-last-msgs` or realtime) plus the send-to-me id (`send2me_id` of `getLoginInfo`, "My
+  Documents"), always. Groups and friends never add rows; they only name them.
+- Hidden threads (`hiddenconvers/get-all`) are left out; groups not in `getlg` are "outdate"
+  and left out.
+- A 1-1 chat with someone who is not a friend, not an official account (mini profile
+  `type >= 1`) and not the send-to-me id is a stranger; strangers the account never answered
+  (`respondedByMe` false) are shown behind one "strangers" row.
+- Order: pin time descending (pins first), then `max(preview.messageTime, draft.draftTime)`
+  descending.
+- With archived chat on (`archived_chat_status`), `archivedchat/list` splits the list into the
+  Focused and Other tabs.
 
 ### 4.4 History (group)
 
@@ -547,14 +564,15 @@ Helpers: `JsonString<T>` (serde adapter for the double-encoded fields: `gridVerM
 | `GetProfilesV2` | profile POST `/api/social/friend/getprofiles/v2` 11140 | `phonebook_version, friend_pversion_map, avatar_size, language, show_online_status, imei` | `{ unchanged_profiles, phonebook_version, changed_profiles: BTreeMap<String, Profile> }` |
 | `GetMiniProfiles` | profile POST `/api/social/friend/getminiprofiles` 12134 | `friend_ids, avatar_size, inc_invalid, src_req` | `BTreeMap<String, MiniProfile>` |
 | `GetLastMsgs` | conversation GET `/api/preloadconvers/get-last-msgs` 10053 | `thread_id_local_msg_id: JsonString<BTreeMap<String, NumStr>>, imei` | `LastMsgs { last_action_id, last_action_id_other, more, msgs: Vec<UserMsg>, group_msgs: Vec<GroupMsg>, page_msgs, clear_unreads: Vec<ClearUnread>, clear_unreads_react }` |
-| `ListPinned` | conversation GET `/api/pinconvers/list` 12120 | `imei` | `{ other_tab_convs, conversations: Vec<String>, version }` |
-| `ListHidden` | conversation GET `/api/hiddenconvers/get-all` 10048 | `imei` | `{ pin, threads }` |
+| `ListPinned` | conversation GET `/api/pinconvers/list` 12120 | `imei` | `PinnedConvs { other_tab_convs: Vec<String>, conversations: Vec<String>, version }`, `ids()` → `(is_group, id)` |
+| `ListHidden` | conversation GET `/api/hiddenconvers/get-all` 10048 | `imei` | `HiddenConvs { pin, threads: Vec<HiddenThread { thread_id, is_group }> }` |
+| `ListArchived` | label GET `/api/archivedchat/list` 12076 | `version, imei` | `ArchivedChats { items: Vec<ArchivedItem { id, type }>, version }` |
+| `GetUnreadMarks` | conversation GET `/api/conv/getUnreadMark` 12011 | `{}` | `UnreadMarksResp { data: JsonString<UnreadMarks { convs_group, convs_user }>, status }` |
 | `GetMute` | profile GET `/api/social/profile/getmute` 11280 | `imei` | `{ chat_entries: Vec<Mute>, group_chat_entries: Vec<Mute> }` |
 | `ListAliases` | alias GET `/api/alias/list/v2` 12205 | `page, count, src, imei` | `{ items: Vec<Alias>, update_time, has_more }` |
 | `DecryptGlobalIds` | profile GET `/api/gid/decrypt` 12054 | `global_uids: JsonString<Vec<String>>` | `{ data: BTreeMap<String, String> }` |
 
-Later (same pattern, low value for a CLI): `getUnreadMark`, `archivedchat/list` (send to
-the `label` host, not `conversation`), `convlabel/get`, `blocklistv2`, `autodelete` and
+Later (same pattern, low value for a CLI): `convlabel/get`, `blocklistv2`, `autodelete` and
 `blocksharing` `getConvers`.
 
 For a useful chat list without the phone sync, also implement the websocket queue pulls

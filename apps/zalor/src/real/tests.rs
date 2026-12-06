@@ -8,7 +8,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Value, json};
 use zalo_client::api::{
     ApiCall, DecryptGlobalIds, GetFriends, GetGroupInfo, GetGroupList, GetGroupRecent, GetLastMsgs,
-    GetMe, GetMiniProfiles, GroupDelivered, SendGroupText, SubtabSeen,
+    GetMe, GetMiniProfiles, GetUnreadMarks, GroupDelivered, ListArchived, ListHidden, ListPinned,
+    SendGroupText, SubtabSeen,
 };
 use zalo_client::http::{HttpRequest, HttpResponse};
 use zalo_client::imei::{DeviceId, zalo_pc_user_agent};
@@ -21,8 +22,8 @@ use zalo_client::{CookieJar, DomainType, HostMap, Session, SessionCodec};
 use zalo_realtime::testing::{FakeConnector, FakeServer, ServerConn, fake_connector};
 use zalo_realtime::{Backoff, MemoryQueueStore, QueueStore, RealtimeConfig};
 use zalor_model::{
-    ClientEvent, Command, ConnectionState, ConvId, ConversationKind, DeliveryStatus, MsgId,
-    QrImage, Session as ModelSession, State, SyncPhase, Timestamp, UserId,
+    ChatTab, ClientEvent, Command, ConnectionState, ConvId, ConversationKind, DeliveryStatus,
+    ListEntry, MsgId, QrImage, Session as ModelSession, State, SyncPhase, Timestamp, UserId,
 };
 use zalor_ui::CommandSink as _;
 
@@ -104,6 +105,7 @@ fn stored_session(device: &DeviceId) -> Session {
         hosts,
         created_at: 0,
         socket_settings: None,
+        send2me_id: None,
     }
 }
 
@@ -380,6 +382,107 @@ fn restored() -> (Harness, ServerConn) {
     let conn = h.accept();
     h.run_until("online", |s, _| s.connection() == ConnectionState::Online);
     (h, conn)
+}
+
+/// The chat list as the PC client builds it: only conversations with a message (the group
+/// `g2` without one gets no row), "My Documents", pins, the Other tab, hidden chats and
+/// strangers folded into one line.
+#[test]
+fn chat_list_follows_the_pc_rules() {
+    let device = device();
+    let mut session = stored_session(&device);
+    session.send2me_id = Some("cloud1".into());
+    let mut h = Harness::start(Some(session), &device, |http| {
+        me_reply(http);
+        http.push_ok(
+            &url::<GetGroupList>(),
+            200,
+            &ok(&json!({"version": "1", "gridVerMap": {"g1": "3", "g2": "1"}})),
+        );
+        http.push_ok(
+            &url::<GetGroupInfo>(),
+            200,
+            &ok(&json!({"gridInfoMap": {
+                "g1": {"groupId": "g1", "name": "Nhóm", "totalMember": 3},
+                "g2": {"groupId": "g2", "name": "Im lặng", "totalMember": 9}}})),
+        );
+        http.push_ok(
+            &url::<GetLastMsgs>(),
+            200,
+            &ok(&json!({
+                "groupMsgs": [
+                    {"msgId": "50", "uidFrom": "u2", "idTo": "g1", "dName": "Bình",
+                     "msgType": "chat.photo", "content": {"href": "https://p"},
+                     "ts": "1700000000050"},
+                    {"msgId": "51", "uidFrom": "u2", "idTo": "g-left", "msgType": "webchat",
+                     "content": "outdated", "ts": "1700000000090"}],
+                "msgs": [
+                    {"msgId": "60", "uidFrom": "u3", "idTo": UID, "msgType": "webchat",
+                     "content": "hi", "ts": "1700000000060"},
+                    {"msgId": "70", "uidFrom": "u9", "idTo": UID, "msgType": "webchat",
+                     "content": "mua không", "ts": "1700000000070"},
+                    {"msgId": "80", "uidFrom": "u8", "idTo": UID, "msgType": "webchat",
+                     "content": "bí mật", "ts": "1700000000080"}],
+            })),
+        );
+        http.push_ok(
+            &url::<GetFriends>(),
+            200,
+            &ok(&json!([{"userId": "u3", "displayName": "Ba"},
+                        {"userId": "u8", "displayName": "Tám"}])),
+        );
+        http.push_ok(
+            &url::<ListPinned>(),
+            200,
+            &ok(&json!({"conversations": ["gg1", "m1"], "otherTabConvs": [], "version": 1})),
+        );
+        http.push_ok(
+            &url::<ListHidden>(),
+            200,
+            &ok(&json!({"pin": "x", "threads": [{"thread_id": "u8", "is_group": 0}]})),
+        );
+        http.push_ok(
+            &url::<ListArchived>(),
+            200,
+            &ok(&json!({"items": [{"id": "u3", "type": 0}], "version": 2})),
+        );
+        http.push_ok(
+            &url::<GetUnreadMarks>(),
+            200,
+            &ok(&json!({"data": "{\"convsGroup\":[],\"convsUser\":[]}", "status": 0})),
+        );
+        http.push_ok(
+            &url::<GetMiniProfiles>(),
+            200,
+            &ok(&json!({"u9": {"userId": "u9", "zaloName": "Chín", "type": 0}})),
+        );
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 4);
+    let focused: Vec<String> = h
+        .state
+        .chat_list(ChatTab::Focused)
+        .iter()
+        .map(|e| match e {
+            ListEntry::Conversation(c) => c.id.as_str().to_owned(),
+            ListEntry::Strangers { count, newest, .. } => {
+                format!("strangers {count} {}", newest.name)
+            }
+        })
+        .collect();
+    assert_eq!(focused, ["g:g1", "strangers 1 Chín", "u:cloud1"]);
+    let group = h.state.conversation(&g1()).unwrap();
+    assert!(group.is_pinned());
+    assert_eq!(group.last_message.as_ref().unwrap().text, "[Image]");
+    let cloud = h.state.conversation(&ConvId::new("u:cloud1")).unwrap();
+    assert_eq!(cloud.name, "My Documents");
+    assert_eq!(cloud.last_message, None);
+    let other = h.state.chat_list(ChatTab::Other);
+    assert!(matches!(other.as_slice(), [ListEntry::Conversation(c)] if c.id == u3()));
+    assert!(h.state.conversation(&ConvId::new("g:g2")).is_none());
+    assert!(
+        h.state.conversation(&ConvId::new("u:u8")).is_none(),
+        "hidden"
+    );
 }
 
 #[test]
@@ -659,7 +762,7 @@ fn incoming_realtime_messages_become_model_events() {
         .last_message
         .clone()
         .unwrap();
-    assert_eq!(preview.text, "[chat.sticker]");
+    assert_eq!(preview.text, "[Sticker]", "a label, not the raw msgType");
     assert_eq!(preview.sender, UserId::new("u6"));
     let direct = h.state.conversation(&u3()).unwrap();
     assert_eq!(direct.last_message.as_ref().unwrap().text, "tin riêng");
@@ -853,10 +956,7 @@ fn live_shaped_history_lands_in_the_selected_conversation() {
         [
             ("chào".to_owned(), false),
             ("của tôi".to_owned(), true),
-            (
-                "[chat.photo] https://example.invalid/p.jpg".to_owned(),
-                false
-            ),
+            ("[Image]".to_owned(), false),
         ]
     );
     assert!(!window.has_older());

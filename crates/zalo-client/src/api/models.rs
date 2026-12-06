@@ -297,6 +297,68 @@ impl GroupMsg {
         }
     }
 
+    /// The chat-list line for this message, in the marker format of the app model's
+    /// `MessageBody::preview_text` (`[Image]`, `[Video]`, `[Sticker]`, `[File] name`, call lines
+    /// such as `Missed call`), which the desktop chat list turns into icons. Text messages give
+    /// their first line. `own`: the account sent it (decides the call direction).
+    ///
+    /// Types and call actions are the PC client's (`chat.recommended` with
+    /// `action` `recommened.calltime` / `misscall` / `calling` / `receivecall` is a call line).
+    pub fn list_preview(&self, own: bool) -> String {
+        let field = |k: &str| {
+            self.content
+                .get(k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|s| !s.is_empty())
+        };
+        let with = |label: &str, detail: Option<&str>| match detail {
+            Some(d) => format!("{label} {}", d.lines().next().unwrap_or_default()),
+            None => label.to_owned(),
+        };
+        let first_line = |s: &str| s.lines().next().unwrap_or_default().to_owned();
+        match self.msg_type.as_str() {
+            "chat.photo" => "[Image]".to_owned(),
+            "chat.video.msg" => "[Video]".to_owned(),
+            "chat.sticker" => "[Sticker]".to_owned(),
+            "share.file" => format!("[File] {}", field("title").unwrap_or("file")),
+            "chat.voice" => "[Voice message]".to_owned(),
+            "chat.gif" => "[GIF]".to_owned(),
+            "chat.doodle" => "[Drawing]".to_owned(),
+            "chat.location.new" => "[Location]".to_owned(),
+            "group.poll" => with("[Poll]", field("title")),
+            "chat.ecard" => with("[Card]", field("title")),
+            "chat.todo" => with("[Task]", field("title")),
+            "chat.recommended" | "chat.link" | "chat.webcontent" => {
+                let action = self.content.get("action").and_then(Value::as_str);
+                match (action, own) {
+                    (Some("recommened.misscall"), true) => "Outgoing call · no answer".to_owned(),
+                    (Some("recommened.misscall"), false) => "Missed call".to_owned(),
+                    (
+                        Some(
+                            "recommened.calltime" | "recommened.calling" | "recommened.receivecall",
+                        ),
+                        true,
+                    ) => "Outgoing call".to_owned(),
+                    (
+                        Some(
+                            "recommened.calltime" | "recommened.calling" | "recommened.receivecall",
+                        ),
+                        false,
+                    ) => "Incoming call".to_owned(),
+                    (Some("recommened.user"), _) => with("[Contact]", field("title")),
+                    _ => with("[Link]", field("title").or_else(|| field("href"))),
+                }
+            }
+            _ => match self.text() {
+                Some(t) => first_line(t),
+                None => field("title")
+                    .or_else(|| field("description"))
+                    .map_or_else(|| "[Message]".to_owned(), first_line),
+            },
+        }
+    }
+
     /// `ts` in milliseconds.
     pub fn ts_ms(&self) -> Option<u64> {
         self.ts.as_u64()

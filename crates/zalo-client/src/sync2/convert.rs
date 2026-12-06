@@ -5,8 +5,8 @@ use serde_json::{Value, json};
 
 use super::run::{SyncedConversation, SyncedMessage};
 use super::store::StoredConversation;
-use crate::api::{GroupMsg, Profile};
-use crate::compose::ChatRow;
+use crate::api::GroupMsg;
+use crate::compose::{ChatRow, Names, empty_row};
 
 /// The web's `msgType` string for the phone's numeric type. The numbers come from ctdozlite's
 /// mapping (unverified against a capture); the strings are the ones the web uses for the same
@@ -189,14 +189,16 @@ pub fn to_group_msg(conv: &SyncedConversation, m: &SyncedMessage, self_uid: &str
 }
 
 /// Adds the stored synced conversations to a chat list: a conversation the list lacks becomes a
-/// row (named from `friends` when possible, else by id), and a row whose last message is older
-/// than the synced one gets the synced preview. Rows are re-sorted newest first, rows without a
-/// time last.
+/// row (named from `names` when possible, else by id), and a row whose last activity is older
+/// than the synced one gets the synced preview (or, for a conversation synced without messages,
+/// its `lastTs`). `responded_by_me` is set from the phone's flag and from own synced messages.
+/// Rows are re-sorted newest first, rows without a time last. Group senders are named from
+/// `names` too (friends, group members and looked-up profiles), not from friends only.
 pub fn merge_synced_rows(
     rows: &mut Vec<ChatRow>,
     stored: &[StoredConversation],
     self_uid: &str,
-    friends: &[Profile],
+    names: &Names,
 ) {
     for s in stored {
         let synced = s.to_synced();
@@ -204,6 +206,8 @@ pub fn merge_synced_rows(
             .messages
             .last()
             .map(|m| to_group_msg(&synced, m, self_uid));
+        let responded =
+            s.responded_by_me || s.messages.iter().any(|m| is_own(&synced, m, self_uid));
         let ts = last.as_ref().and_then(GroupMsg::ts_ms).unwrap_or(s.last_ts);
         let (from, from_uid, preview, msg_id) = match &last {
             Some(m) => {
@@ -212,13 +216,12 @@ pub fn merge_synced_rows(
                     if own {
                         "me".to_owned()
                     } else {
-                        friends
-                            .iter()
-                            .find(|p| p.user_id.as_str() == m.uid_from.as_str())
-                            .map_or_else(|| m.uid_from.to_string(), |p| p.name().to_owned())
+                        names
+                            .user(m.uid_from.as_str())
+                            .map_or_else(|| m.uid_from.to_string(), str::to_owned)
                     },
                     m.uid_from.to_string(),
-                    m.preview(),
+                    m.list_preview(own),
                     m.msg_id.as_u64(),
                 )
             }
@@ -228,36 +231,32 @@ pub fn merge_synced_rows(
             .iter_mut()
             .find(|r| r.group == s.group && r.id == s.thread_id)
         {
-            if last.is_some() && row.ts.is_none_or(|t| t < ts) {
+            row.responded_by_me |= responded;
+            if ts != 0 && row.ts.is_none_or(|t| t < ts) {
                 row.ts = Some(ts);
-                row.preview = preview;
-                row.from = from;
-                row.from_uid = from_uid;
-                row.msg_id = msg_id;
+                if last.is_some() {
+                    row.preview = preview;
+                    row.from = from;
+                    row.from_uid = from_uid;
+                    row.msg_id = msg_id;
+                }
             }
             continue;
         }
-        let name = friends
-            .iter()
-            .find(|p| p.user_id.as_str() == s.thread_id)
-            .map_or_else(|| s.thread_id.clone(), |p| p.name().to_owned());
-        rows.push(ChatRow {
-            group: s.group,
-            id: s.thread_id.clone(),
-            name,
-            avatar: friends
-                .iter()
-                .find(|p| p.user_id.as_str() == s.thread_id)
-                .map(|p| p.avatar.clone())
-                .unwrap_or_default(),
-            members: None,
-            ts: (ts != 0).then_some(ts),
-            msg_id,
-            from,
-            from_uid,
-            preview,
-            unread: None,
-        });
+        let name = if s.group {
+            names.group(&s.thread_id)
+        } else {
+            names.user(&s.thread_id)
+        }
+        .map_or_else(|| s.thread_id.clone(), str::to_owned);
+        let mut row = empty_row(s.group, &s.thread_id, &name);
+        row.ts = (ts != 0).then_some(ts);
+        row.msg_id = msg_id;
+        row.from = from;
+        row.from_uid = from_uid;
+        row.preview = preview;
+        row.responded_by_me = responded;
+        rows.push(row);
     }
     rows.sort_by_key(|r| std::cmp::Reverse(r.ts));
 }

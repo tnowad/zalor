@@ -28,8 +28,9 @@ use serde::de::DeserializeOwned;
 use serde_json::Value;
 
 pub use conversation::{
-    GetLastMsgs, HiddenConvs, LastMsgs, ListHidden, ListPinned, PinnedConvs, SeenResult,
-    SubtabSeen, SubtabSeenInfo, SubtabSeenItem,
+    ArchivedChats, ArchivedItem, GetLastMsgs, GetUnreadMarks, HiddenConvs, HiddenThread, LastMsgs,
+    ListArchived, ListHidden, ListPinned, PinnedConvs, SeenResult, SubtabSeen, SubtabSeenInfo,
+    SubtabSeenItem, UnreadMark, UnreadMarks, UnreadMarksResp,
 };
 pub use group::{
     DeliveredInfo, DeliveredItem, GetGroupInfo, GetGroupList, GetGroupMembers, GetGroupRecent,

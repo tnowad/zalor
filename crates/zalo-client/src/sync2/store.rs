@@ -31,6 +31,11 @@ pub struct StoredConversation {
     pub last_ts: u64,
     /// When the last sync wrote it (ms).
     pub synced_at: u64,
+    /// The phone's `respondedByMe` for the conversation: the account wrote in it. 1-1 chats with
+    /// non-friends that the account never answered go to the strangers row of the chat list.
+    /// `false` in files written before it was stored.
+    #[serde(default)]
+    pub responded_by_me: bool,
     /// Oldest first.
     pub messages: Vec<SyncedMessage>,
 }
@@ -48,7 +53,7 @@ impl StoredConversation {
                 .messages
                 .last()
                 .map_or_else(|| "0".to_owned(), |m| m.msg_id.clone()),
-            responded_by_me: false,
+            responded_by_me: self.responded_by_me,
             messages: self.messages.clone(),
         }
     }
@@ -167,6 +172,7 @@ impl HistoryStore {
                     global_id: conv.global_id.clone(),
                     last_ts: 0,
                     synced_at: 0,
+                    responded_by_me: false,
                     messages: Vec::new(),
                 });
             let mut by_key: BTreeMap<String, SyncedMessage> =
@@ -195,6 +201,7 @@ impl HistoryStore {
                 .max(conv.last_ts)
                 .max(stored.messages.last().map_or(0, |m| m.ts));
             stored.synced_at = now_ms;
+            stored.responded_by_me |= conv.responded_by_me;
             if stored.messages.is_empty() && stored.last_ts == 0 {
                 continue;
             }

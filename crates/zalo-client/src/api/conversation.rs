@@ -76,16 +76,51 @@ impl ApiCall for ListPinned {
     }
 }
 
-/// `pinconvers/list` data. The id format of `conversations` was not captured
-/// (empty); zca-js types it as `string[]`.
+/// `pinconvers/list` data: pinned conversations, highest first, in both tabs.
+///
+/// Ids are prefixed strings, `g<group id>` or `u<uid>` (the PC client's
+/// `updatePinnedConversations` adds the `u`). `"m1"` is skipped by the PC client
+/// (`PinDataManager._parseData`, main-startup `@594900`); [`PinnedConvs::ids`]
+/// does the same. Numbers are accepted too.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PinnedConvs {
-    pub other_tab_convs: Vec<Value>,
-    pub conversations: Vec<NumStr>,
+    #[serde(deserialize_with = "lenient_ids")]
+    pub other_tab_convs: Vec<String>,
+    #[serde(deserialize_with = "lenient_ids")]
+    pub conversations: Vec<String>,
     pub version: i64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
+}
+
+impl PinnedConvs {
+    /// Every pinned conversation as `(is_group, id)`, highest first: `conversations`, then
+    /// `otherTabConvs` (the order the PC client feeds them to its pin store), `"m1"` and
+    /// duplicates left out.
+    pub fn ids(&self) -> Vec<(bool, String)> {
+        let mut out: Vec<(bool, String)> = Vec::new();
+        for raw in self.conversations.iter().chain(&self.other_tab_convs) {
+            if raw == "m1" || raw.is_empty() {
+                continue;
+            }
+            let key = if let Some(g) = raw.strip_prefix('g') {
+                (true, g.to_owned())
+            } else {
+                (false, raw.strip_prefix('u').unwrap_or(raw).to_owned())
+            };
+            if !key.1.is_empty() && !out.contains(&key) {
+                out.push(key);
+            }
+        }
+        out
+    }
+}
+
+/// A list of ids that may come as strings or numbers.
+fn lenient_ids<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    let ids: Option<Vec<NumStr>> = Deserialize::deserialize(d)?;
+    Ok(ids.unwrap_or_default().into_iter().map(|n| n.0).collect())
 }
 
 /// `GET {conversation}/api/hiddenconvers/get-all` (10048).
@@ -104,12 +139,138 @@ impl ApiCall for ListHidden {
     }
 }
 
-/// `hiddenconvers/get-all` data.
+/// `hiddenconvers/get-all` data: the hidden threads and the PIN that unlocks them (not used).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct HiddenConvs {
     pub pin: Option<Value>,
-    pub threads: Vec<Value>,
+    pub threads: Vec<HiddenThread>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One `threads` entry: `{thread_id, is_group}` (the PC client's `HiddenChatManager`
+/// `replaceFromServer` builds `g<thread_id>` when `is_group` is set).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct HiddenThread {
+    pub thread_id: NumStr,
+    pub is_group: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `GET {label}/api/archivedchat/list` (12076): the conversations of the "Other" tab.
+///
+/// The PC client sends its cached `version` (1 when it has none) and replaces its list only
+/// when the answer's `version` differs; zalor keeps no cache and sends 0.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListArchived {
+    pub version: i64,
+}
+
+impl ApiCall for ListArchived {
+    const COMMAND_ID: u32 = 12076;
+    const DOMAIN: DomainType = DomainType::Label;
+    const PATH: &'static str = "/api/archivedchat/list";
+    const METHOD: Method = Method::Get;
+    type Response = ArchivedChats;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("version", self.version)
+                .with("imei", info.imei.as_str()),
+        )
+    }
+}
+
+/// `archivedchat/list` data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchivedChats {
+    pub items: Vec<ArchivedItem>,
+    pub version: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// One `items` entry. `type` 1 is a group, whose `id` has no `g` prefix; anything else is a
+/// user (the PC client's `ArchivedChatManager`: `1==n.type ? GROUPID_PREFIX+n.id : n.id`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ArchivedItem {
+    pub id: NumStr,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl ArchivedItem {
+    /// `(is_group, id)`. A group id that still carries a `g` prefix is accepted too.
+    pub fn key(&self) -> (bool, String) {
+        let id = self.id.as_str();
+        if self.kind == 1 {
+            (true, id.strip_prefix('g').unwrap_or(id).to_owned())
+        } else {
+            (false, id.to_owned())
+        }
+    }
+}
+
+/// `GET {conversation}/api/conv/getUnreadMark` (12011): the conversations marked unread by
+/// hand ("Mark as unread"). Params are `{}`.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GetUnreadMarks;
+
+impl ApiCall for GetUnreadMarks {
+    const COMMAND_ID: u32 = 12011;
+    const DOMAIN: DomainType = DomainType::Conversation;
+    const PATH: &'static str = "/api/conv/getUnreadMark";
+    const METHOD: Method = Method::Get;
+    type Response = UnreadMarksResp;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new())
+    }
+}
+
+/// `getUnreadMark` data: `{data: json<{convsGroup, convsUser}>, status}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct UnreadMarksResp {
+    pub data: JsonString<UnreadMarks>,
+    pub status: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// The marked conversations.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UnreadMarks {
+    pub convs_group: Vec<UnreadMark>,
+    pub convs_user: Vec<UnreadMark>,
+}
+
+impl UnreadMarks {
+    /// Every mark as `(is_group, id)`.
+    pub fn keys(&self) -> impl Iterator<Item = (bool, String)> + '_ {
+        let g = self.convs_group.iter().map(|m| (true, m.id.to_string()));
+        g.chain(self.convs_user.iter().map(|m| (false, m.id.to_string())))
+    }
+}
+
+/// One mark: the conversation and the message it was set on (the PC client's
+/// `_transformAddParams`: `{id, cliMsgId, fromUid, ts}`).
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct UnreadMark {
+    pub id: NumStr,
+    pub cli_msg_id: NumStr,
+    pub from_uid: NumStr,
+    pub ts: NumStr,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

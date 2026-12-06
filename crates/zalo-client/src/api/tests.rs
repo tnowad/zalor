@@ -342,12 +342,71 @@ async fn list_pinned_and_hidden() {
     )
     .await;
     expect::<ListPinned>(&sent, GET_Q, &["imei"]);
-    assert_eq!(r.conversations, [NumStr::from("g1"), NumStr::from("5")]);
+    assert_eq!(r.conversations, ["g1", "5"]);
     assert_eq!(r.version, 2);
 
     let (r, sent) = typed(&ListHidden, json!({"pin": null, "threads": []})).await;
     expect::<ListHidden>(&sent, GET_Q, &["imei"]);
     assert!(r.pin.is_none() && r.threads.is_empty());
+}
+
+/// Pin ids: `g`/`u` prefixes, `"m1"` skipped, the other tab after the focused one.
+#[tokio::test]
+async fn pinned_ids_and_hidden_threads() {
+    let (r, _) = typed(
+        &ListPinned,
+        json!({"otherTabConvs": ["u7", "g1"], "conversations": ["g1", "m1", "u42", 9],
+               "version": 3}),
+    )
+    .await;
+    assert_eq!(
+        r.ids(),
+        [
+            (true, "1".to_owned()),
+            (false, "42".to_owned()),
+            (false, "9".to_owned()),
+            (false, "7".to_owned()),
+        ]
+    );
+    let (r, _) = typed(
+        &ListHidden,
+        json!({"pin": "x", "threads": [{"thread_id": 5, "is_group": 1},
+                                       {"thread_id": "6", "is_group": 0}]}),
+    )
+    .await;
+    assert_eq!(r.threads.len(), 2);
+    assert_eq!(
+        (r.threads[0].thread_id.as_str(), r.threads[0].is_group),
+        ("5", 1)
+    );
+}
+
+#[tokio::test]
+async fn list_archived_on_the_label_host() {
+    let (r, sent) = typed(
+        &ListArchived::default(),
+        json!({"items": [{"id": "11", "type": 1}, {"id": 22, "type": 0}], "version": 4}),
+    )
+    .await;
+    expect::<ListArchived>(&sent, GET_Q, &["version", "imei"]);
+    assert_eq!(sent.plain.unwrap().get("version"), Some(&json!(0)));
+    assert_eq!(ListArchived::DOMAIN, crate::hosts::DomainType::Label);
+    let keys: Vec<_> = r.items.iter().map(ArchivedItem::key).collect();
+    assert_eq!(keys, [(true, "11".to_owned()), (false, "22".to_owned())]);
+    assert_eq!(r.version, 4);
+}
+
+#[tokio::test]
+async fn unread_marks() {
+    let (r, sent) = typed(
+        &GetUnreadMarks,
+        json!({"data": "{\"convsGroup\":[{\"id\":\"3\",\"cliMsgId\":\"1\",\"fromUid\":\"2\",\"ts\":5}],\"convsUser\":[{\"id\":\"4\"}]}",
+               "status": 0}),
+    )
+    .await;
+    expect::<GetUnreadMarks>(&sent, GET_Q, &[]);
+    let keys: Vec<_> = r.data.keys().collect();
+    assert_eq!(keys, [(true, "3".to_owned()), (false, "4".to_owned())]);
 }
 
 #[tokio::test]
@@ -526,6 +585,8 @@ fn command_ids_match_the_endpoint_table() {
     check::<GetLastMsgs>();
     check::<ListPinned>();
     check::<ListHidden>();
+    check::<ListArchived>();
+    check::<GetUnreadMarks>();
     check::<GetMute>();
     check::<ListAliases>();
     check::<DecryptGlobalIds>();

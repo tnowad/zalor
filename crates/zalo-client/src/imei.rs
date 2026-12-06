@@ -312,6 +312,7 @@ mod tests {
             hosts: crate::HostMap::new(),
             created_at: 0,
             socket_settings: None,
+            send2me_id: None,
         };
         let same = DeviceId::for_session(Some(device.clone()), &session);
         assert_eq!(same, device);

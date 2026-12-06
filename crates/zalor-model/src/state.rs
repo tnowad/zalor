@@ -4,9 +4,9 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::domain::{
-    Account, Call, CallOutcome, CallPhase, CallRecord, ConnectionState, Conversation,
-    ConversationKind, DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Profile,
-    QrImage, Reaction, SyncPhase, SyncStatus,
+    Account, Call, CallOutcome, CallPhase, CallRecord, ChatTab, ConnectionState, Conversation,
+    ConversationKind, DeliveryStatus, IncomingMessage, ListEntry, Message, MessageBody, Preview,
+    Profile, QrImage, Reaction, SyncPhase, SyncStatus,
 };
 use crate::event::{ClientEvent, Command};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
@@ -111,6 +111,52 @@ impl State {
 
     pub fn conversation(&self, id: &ConvId) -> Option<&Conversation> {
         self.conversations.get(id)
+    }
+
+    /// The chat list of `tab`, in order: pinned first (highest pin first), then by last
+    /// activity, newest first. The unpinned stranger conversations of the tab are folded into
+    /// one [`ListEntry::Strangers`] line where the newest of them would be.
+    pub fn chat_list(&self, tab: ChatTab) -> Vec<ListEntry<'_>> {
+        let mut out = Vec::new();
+        let mut folded: Option<usize> = None;
+        for c in self.conversations().filter(|c| c.tab == tab) {
+            if !c.stranger || c.is_pinned() {
+                out.push(ListEntry::Conversation(c));
+                continue;
+            }
+            match folded {
+                None => {
+                    folded = Some(out.len());
+                    out.push(ListEntry::Strangers {
+                        count: 1,
+                        unread: c.unread,
+                        newest: c,
+                    });
+                }
+                Some(i) => {
+                    if let ListEntry::Strangers { count, unread, .. } = &mut out[i] {
+                        *count += 1;
+                        *unread += c.unread;
+                    }
+                }
+            }
+        }
+        out
+    }
+
+    /// The unpinned stranger conversations of `tab` (behind its [`ListEntry::Strangers`]
+    /// line), newest first.
+    pub fn strangers(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
+        self.conversations()
+            .filter(move |c| c.tab == tab && c.stranger && !c.is_pinned())
+    }
+
+    /// Conversations of `tab` with something unread (for the tab's dot).
+    pub fn unread_in(&self, tab: ChatTab) -> usize {
+        self.conversations
+            .values()
+            .filter(|c| c.tab == tab && c.has_unread())
+            .count()
     }
 
     pub fn messages(&self, id: &ConvId) -> Option<&MessageWindow> {
@@ -268,8 +314,9 @@ impl State {
         };
         self.active = Some(conv.clone());
         let had_unread = c.unread > 0;
-        if had_unread {
+        if c.has_unread() {
             c.unread = 0;
+            c.marked_unread = false;
             c.rev += 1;
         }
         let window = self.windows.entry(conv.clone()).or_default();
@@ -835,9 +882,10 @@ impl State {
 
     fn unread_cleared(&mut self, conv: &ConvId) {
         if let Some(c) = self.conversations.get_mut(conv)
-            && c.unread > 0
+            && c.has_unread()
         {
             c.unread = 0;
+            c.marked_unread = false;
             c.rev += 1;
         }
     }
@@ -939,8 +987,8 @@ impl State {
         self.order = convs.keys().cloned().collect();
         self.order.sort_by(|a, b| {
             let (a, b) = (&convs[a], &convs[b]);
-            b.pinned
-                .cmp(&a.pinned)
+            b.pin_ts
+                .cmp(&a.pin_ts)
                 .then(b.last_activity.cmp(&a.last_activity))
                 .then_with(|| a.id.cmp(&b.id))
         });
@@ -953,9 +1001,12 @@ impl State {
                 existing.kind = incoming.kind;
                 existing.name = incoming.name;
                 existing.avatar_url = incoming.avatar_url;
-                existing.pinned = incoming.pinned;
+                existing.pin_ts = incoming.pin_ts;
+                existing.tab = incoming.tab;
+                existing.stranger = incoming.stranger;
                 if !reading {
                     existing.unread = incoming.unread;
+                    existing.marked_unread = incoming.marked_unread;
                 }
                 if incoming.last_activity >= existing.last_activity {
                     existing.last_activity = incoming.last_activity;

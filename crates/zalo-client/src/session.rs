@@ -46,6 +46,11 @@ pub struct Session {
     /// sessions saved before it was stored.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub socket_settings: Option<Value>,
+    /// `send2me_id` of `getLoginInfo`: the "My Documents" (send to me) pseudo account, which
+    /// the chat list always shows. Not secret. Absent in sessions saved before it was stored
+    /// (a new `zalor login` fills it).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub send2me_id: Option<String>,
 }
 
 impl fmt::Debug for Session {
@@ -62,6 +67,7 @@ impl fmt::Debug for Session {
             .field("hosts", &self.hosts)
             .field("created_at", &self.created_at)
             .field("socket_settings", &self.socket_settings)
+            .field("send2me_id", &self.send2me_id.as_ref().map(|_| "<set>"))
             .finish()
     }
 }
@@ -397,6 +403,7 @@ mod tests {
             hosts: HostMap::from_login(&json!({"zpw_service_map_v3": {"chat": ["https://c"]}})),
             created_at: 1_765_000_000_000,
             socket_settings: Some(json!({"ping_interval": 180_000})),
+            send2me_id: None,
         }
     }
 

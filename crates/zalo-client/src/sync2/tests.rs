@@ -977,19 +977,12 @@ fn controls_and_temp_keys_are_picked_from_realtime_events() {
 
 #[test]
 fn synced_conversations_join_the_chat_list() {
-    use crate::compose::ChatRow;
+    use crate::compose::{ChatRow, FetchedNames, Names, empty_row};
     let row = |group: bool, id: &str, ts: Option<u64>| ChatRow {
-        group,
-        id: id.into(),
-        name: format!("name {id}"),
-        avatar: String::new(),
-        members: None,
         ts,
-        msg_id: None,
-        from: String::new(),
-        from_uid: String::new(),
         preview: "server".into(),
         unread: Some(1),
+        ..empty_row(group, id, &format!("name {id}"))
     };
     let stored = |group: bool, id: &str, ts: u64| StoredConversation {
         version: 1,
@@ -999,34 +992,56 @@ fn synced_conversations_join_the_chat_list() {
         global_id: format!("G{id}"),
         last_ts: ts,
         synced_at: 0,
+        responded_by_me: false,
         messages: vec![SyncedMessage {
             ts,
             ..synced(Some(id), &format!("G{id}"), 1, "synced")
         }],
     };
     let mut rows = vec![row(true, "g", Some(5_000)), row(false, "a", Some(100))];
-    let friends: Vec<crate::api::Profile> =
-        vec![serde_json::from_value(json!({"userId": "n", "displayName": "Năm"})).unwrap()];
+    // A group the list knows with no activity yet: synced with `lastTs` but no messages.
+    rows.push(row(true, "quiet", None));
+    let mut names = Names::new();
+    names.insert_fetched(&FetchedNames {
+        users: [("n".to_owned(), "Năm".to_owned())].into(),
+        ..FetchedNames::default()
+    });
+    let mut quiet = stored(true, "quiet", 2_000);
+    quiet.messages.clear();
+    let mut answered = stored(false, "r", 1_000);
+    answered.responded_by_me = true;
     merge_synced_rows(
         &mut rows,
         &[
             stored(false, "a", 3_000),
             stored(true, "g", 10),
             stored(false, "n", 4_000),
+            quiet,
+            answered,
         ],
         SELF_UID,
-        &friends,
+        &names,
     );
     let ids: Vec<_> = rows.iter().map(|r| (r.id.as_str(), r.ts)).collect();
     assert_eq!(
         ids,
-        [("g", Some(5_000)), ("n", Some(4_000)), ("a", Some(3_000))]
+        [
+            ("g", Some(5_000)),
+            ("n", Some(4_000)),
+            ("a", Some(3_000)),
+            ("quiet", Some(2_000)),
+            ("r", Some(1_000)),
+        ]
     );
     // The newer synced message replaces the old preview; the newer server one is kept.
     assert_eq!(rows[2].preview, "synced");
     assert_eq!(rows[2].unread, Some(1));
     assert_eq!(rows[0].preview, "server");
-    // A new row is named from the friends list.
+    // A new row is named from the known names.
     assert_eq!(rows[1].name, "Năm");
     assert_eq!(rows[1].from, "Năm");
+    // `lastTs` alone moves the time but leaves the preview alone.
+    assert_eq!(rows[3].preview, "server");
+    assert!(rows[4].responded_by_me);
+    assert!(!rows[1].responded_by_me);
 }

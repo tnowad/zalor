@@ -100,7 +100,7 @@ impl InfoPanel {
                 );
             });
             ui.add_space(16.0);
-            quick_actions(ui, group, c.pinned);
+            quick_actions(ui, group, c.is_pinned());
             ui.add_space(12.0);
 
             let shared = collect(

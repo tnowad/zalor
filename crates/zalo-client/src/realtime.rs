@@ -216,6 +216,7 @@ mod tests {
             hosts: HostMap::from_login(&json!({ "zpw_ws": ws })),
             created_at: 0,
             socket_settings: Some(json!({"ping_interval": 60_000})),
+            send2me_id: None,
         }
     }
 

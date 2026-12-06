@@ -13,7 +13,8 @@ use zalo_client::api::{
     MeResp, Profile, from_value_lenient,
 };
 use zalo_client::compose::{
-    fetch_chat_list, fetch_groups, is_self, retry_cursor, unwrap_json_string,
+    ChatRow, ListContext, Names, collapse_strangers, fetch_chat_list, fetch_groups, fetch_names,
+    is_self, retry_cursor, unwrap_json_string,
 };
 use zalo_client::imei::DeviceId;
 use zalo_client::session::default_store;
@@ -42,6 +43,10 @@ pub struct ChatsArgs {
     /// Show at most N conversations
     #[arg(long, value_name = "N")]
     pub limit: Option<usize>,
+    /// List chats with strangers (non-friends you never wrote to) one by one instead of as a
+    /// single "Strangers (n)" row
+    #[arg(long)]
+    pub expand_strangers: bool,
     #[command(flatten)]
     pub out: OutputArgs,
 }
@@ -224,8 +229,16 @@ pub async fn chats(ctx: &Ctx, args: &ChatsArgs) -> anyhow::Result<()> {
             "groupInfo": list.group_info,
             "lastMsgs": list.last_msgs,
             "friends": list.friend_list,
+            "pinned": list.pinned,
+            "hidden": list.hidden,
+            "archived": list.archived,
+            "unreadMarks": list.unread_marks,
         }));
     }
+    let send2me = ctx.session.send2me_id.as_deref();
+    let mut names = Names::new();
+    names.learn_profiles(&list.friends);
+    names.learn_groups(&list.groups);
     let mut rows = list.rows(&ctx.uid);
     let synced = HistoryStore::at_default_path(&ctx.uid)
         .and_then(|s| s.list())
@@ -233,35 +246,104 @@ pub async fn chats(ctx: &Ctx, args: &ChatsArgs) -> anyhow::Result<()> {
             eprintln!("warning: cannot read the synced history: {e}");
             Vec::new()
         });
-    merge_synced_rows(&mut rows, &synced, &ctx.uid, &list.friends);
+    merge_synced_rows(&mut rows, &synced, &ctx.uid, &names);
+    // Names and account types of non-friends (strangers and official accounts), and the names
+    // of group senders.
+    let peers = list.non_friend_peers(&rows, send2me);
+    let mut users = names.take_unprofiled(peers.iter().map(String::as_str));
+    let senders: Vec<&str> = rows
+        .iter()
+        .filter(|r| r.group && !is_self(&r.from_uid, &ctx.uid))
+        .map(|r| r.from_uid.as_str())
+        .collect();
+    users.extend(names.take_missing(senders, []).0);
+    if !users.is_empty() {
+        match fetch_names(&ctx.client, &ctx.codec, &users, &[]).await {
+            Ok(found) => names.insert_fetched(&found),
+            Err(e) => eprintln!("warning: cannot look up names: {}", api_error(&e)),
+        }
+    }
+    let rows = list.finish(
+        rows,
+        &ListContext {
+            self_uid: &ctx.uid,
+            send2me_id: send2me,
+            names: &names,
+        },
+    );
+    let mut rows = if args.expand_strangers {
+        rows
+    } else {
+        collapse_strangers(rows)
+    };
     let total = rows.len();
     if let Some(n) = args.limit {
         rows.truncate(n);
     }
-    let mut t = Table::new(&["TYPE", "ID", "NAME", "LAST", "UNREAD", "LAST MESSAGE"]);
-    for r in &rows {
-        let preview = if r.from.is_empty() {
-            r.preview.clone()
-        } else {
+    print_chat_rows(&rows);
+    println!(
+        "{} of {total} conversation(s): the ones with a last message (get-last-msgs, realtime, \
+         or `zalor sync`; {} synced conversation(s) stored), pinned first.",
+        rows.len(),
+        synced.len()
+    );
+    if send2me.is_none() {
+        println!(
+            "The session has no send2me_id (saved before it was kept); `zalor login` again to \
+             get the My Documents row."
+        );
+    }
+    Ok(())
+}
+
+/// The `zalor chats` table.
+fn print_chat_rows(rows: &[ChatRow]) {
+    let mut t = Table::new(&[
+        "TYPE",
+        "ID",
+        "NAME",
+        "TAB",
+        "PIN",
+        "LAST",
+        "UNREAD",
+        "LAST MESSAGE",
+    ]);
+    for r in rows {
+        let preview = if r.from == "me" {
+            format!("You: {}", r.preview)
+        } else if r.group && !r.from.is_empty() {
             format!("{}: {}", r.from, r.preview)
+        } else {
+            r.preview.clone()
+        };
+        let kind = if r.send_to_me {
+            "self"
+        } else if r.id.is_empty() {
+            "strangers"
+        } else if r.group {
+            "group"
+        } else if r.stranger {
+            "stranger"
+        } else {
+            "user"
+        };
+        let unread = match (r.unread, r.marked_unread) {
+            (Some(n), _) if n > 0 => n.to_string(),
+            (_, true) => "marked".to_owned(),
+            (n, false) => n.map(|n| n.to_string()).unwrap_or_default(),
         };
         t.row(vec![
-            if r.group { "group" } else { "user" }.into(),
+            kind.into(),
             r.id.clone(),
             r.name.clone(),
+            if r.other_tab { "other" } else { "focused" }.into(),
+            if r.pin_ts.is_some() { "pin" } else { "" }.into(),
             fmt_time(r.ts, true),
-            r.unread.map(|n| n.to_string()).unwrap_or_default(),
+            unread,
             preview,
         ]);
     }
     print!("{}", t.render());
-    println!(
-        "{} of {total} conversation(s). 1-1 chats appear when the server lists them in \
-         get-last-msgs or after `zalor sync` ({} synced conversation(s) stored).",
-        rows.len(),
-        synced.len()
-    );
-    Ok(())
 }
 
 pub async fn history(ctx: &Ctx, args: &HistoryArgs) -> anyhow::Result<()> {

@@ -36,17 +36,36 @@ pub struct Preview {
     pub ts: Timestamp,
 }
 
+/// The chat-list tab a conversation is in (Zalo's "Focused" / "Other", from
+/// `archivedchat/list`).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub enum ChatTab {
+    #[default]
+    Focused,
+    Other,
+}
+
+#[allow(clippy::struct_excessive_bools)] // independent flags of one conversation
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Conversation {
     pub id: ConvId,
     pub kind: ConversationKind,
     pub name: String,
     pub avatar_url: Option<String>,
+    /// `None` when there is no message to show (a conversation known only by its activity
+    /// time, or the "My Documents" row).
     pub last_message: Option<Preview>,
     /// Sort key of the chat list. Usually the time of the last message.
     pub last_activity: Timestamp,
     pub unread: u32,
-    pub pinned: bool,
+    /// Marked unread by hand on some device ("Mark as unread"): shown as a dot until opened.
+    pub marked_unread: bool,
+    /// Pin order, higher first; `None` when not pinned.
+    pub pin_ts: Option<i64>,
+    pub tab: ChatTab,
+    /// A 1-1 chat with a non-friend the account never wrote to: shown behind the one
+    /// "Strangers" row of the chat list ([`crate::State::chat_list`]).
+    pub stranger: bool,
     /// Bumped by the model on every change, so views can cache by `(id, rev)`.
     pub rev: u64,
 }
@@ -61,7 +80,10 @@ impl Conversation {
             last_message: None,
             last_activity: Timestamp::default(),
             unread: 0,
-            pinned: false,
+            marked_unread: false,
+            pin_ts: None,
+            tab: ChatTab::Focused,
+            stranger: false,
             rev: 0,
         }
     }
@@ -69,6 +91,27 @@ impl Conversation {
     pub fn is_group(&self) -> bool {
         matches!(self.kind, ConversationKind::Group { .. })
     }
+
+    pub fn is_pinned(&self) -> bool {
+        self.pin_ts.is_some()
+    }
+
+    /// Whether the chat list shows it as unread (a count or a hand-set mark).
+    pub fn has_unread(&self) -> bool {
+        self.unread > 0 || self.marked_unread
+    }
+}
+
+/// One line of the chat list ([`crate::State::chat_list`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ListEntry<'a> {
+    Conversation(&'a Conversation),
+    /// The stranger conversations of the tab folded into one row, placed by the newest.
+    Strangers {
+        count: usize,
+        unread: u32,
+        newest: &'a Conversation,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -579,6 +579,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             hosts,
             created_at: unix_millis(),
             socket_settings: socket_settings(&data, &self.server_info),
+            send2me_id: send2me_id(&data),
         };
         let result = LoginResult {
             session,
@@ -603,6 +604,15 @@ fn socket_settings(login_info: &Value, server_info: &Value) -> Option<Value> {
     .find_map(|(v, k)| v.get(k)?.get("features")?.get("socket"))
     .filter(|v| v.is_object())
     .cloned()
+}
+
+/// `send2me_id` of the `getLoginInfo` answer (a number or a string), if set.
+fn send2me_id(login_info: &Value) -> Option<String> {
+    match login_info.get("send2me_id")? {
+        Value::String(s) if !s.is_empty() && s != "0" => Some(s.clone()),
+        Value::Number(n) if n.as_u64().is_some_and(|n| n != 0) => Some(n.to_string()),
+        _ => None,
+    }
 }
 
 /// One long-poll answer.
@@ -833,6 +843,7 @@ mod tests {
                 "zpw_service_map_v3": {"chat": ["https://tt-chat3-wpa.chat.zalo.me"]},
                 "zpw_ws": ["wss://ws1-msg.chat.zalo.me"],
                 "settings": {"features": {"socket": {"ping_interval": 60000}}},
+                "send2me_id": 7_000_000_000_000_000_i64,
             }
         });
         t.push_ok(
@@ -869,6 +880,7 @@ mod tests {
         assert_eq!(s.refresh_token.as_deref(), Some("KT"));
         assert_eq!(s.hosts.ws, vec!["wss://ws1-msg.chat.zalo.me"]);
         assert_eq!(s.socket_settings, Some(json!({"ping_interval": 60000})));
+        assert_eq!(s.send2me_id.as_deref(), Some("7000000000000000"));
         let names: Vec<_> = s.cookies.iter().map(|c| c.name.as_str()).collect();
         assert!(
             names.contains(&"zpw_sek") && names.contains(&"zpsid"),

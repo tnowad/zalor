@@ -9,7 +9,7 @@ use egui::{
     TextFormat, Ui, vec2,
 };
 use zalor_model::text::matches_search;
-use zalor_model::{ConvId, Conversation, State, Timestamp};
+use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, State, Timestamp};
 
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, time_fmt};
@@ -20,28 +20,76 @@ const AVATAR: f32 = 48.0;
 const INSET: f32 = 4.0;
 const SEARCH_HEIGHT: f32 = 32.0;
 
+const TAB_HEIGHT: f32 = 32.0;
+
 #[derive(Default)]
 pub struct ChatList {
     search: String,
+    tab: ChatTab,
+    /// Showing the conversations behind the "Strangers" line.
+    strangers: bool,
+}
+
+/// What a list line is: a conversation, or the folded strangers.
+enum Line<'a> {
+    Conv(&'a Conversation),
+    Strangers {
+        count: usize,
+        unread: u32,
+        newest: &'a Conversation,
+    },
 }
 
 impl ChatList {
     /// Shows the list. Returns the conversation the user clicked.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         search_field(ui, "zalor-chat-search", &mut self.search);
-        ui.add_space(8.0);
+        ui.add_space(4.0);
+        let searching = !self.search.is_empty();
+        if !searching {
+            if let Some(tab) = tabs(ui, state, self.tab) {
+                self.tab = tab;
+                self.strangers = false;
+            }
+            if self.strangers && strangers_header(ui) {
+                self.strangers = false;
+            }
+        }
+        ui.add_space(4.0);
 
-        let rows: Vec<&Conversation> = state
-            .conversations()
-            .filter(|c| self.search.is_empty() || matches_search(&c.name, &self.search))
-            .collect();
+        let rows: Vec<Line<'_>> = if searching {
+            state
+                .conversations()
+                .filter(|c| matches_search(&c.name, &self.search))
+                .map(Line::Conv)
+                .collect()
+        } else if self.strangers {
+            state.strangers(self.tab).map(Line::Conv).collect()
+        } else {
+            state
+                .chat_list(self.tab)
+                .into_iter()
+                .map(|e| match e {
+                    ListEntry::Conversation(c) => Line::Conv(c),
+                    ListEntry::Strangers {
+                        count,
+                        unread,
+                        newest,
+                    } => Line::Strangers {
+                        count,
+                        unread,
+                        newest,
+                    },
+                })
+                .collect()
+        };
         if rows.is_empty() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                ui.weak(if self.search.is_empty() {
-                    "No conversations yet"
-                } else {
+                ui.weak(if searching {
                     "No matches"
+                } else {
+                    "No conversations yet"
                 });
             });
             return None;
@@ -54,16 +102,107 @@ impl ChatList {
             ROW_HEIGHT,
             rows.len(),
             |ui, range| {
-                for conv in &rows[range] {
-                    let selected = state.active() == Some(&conv.id);
-                    if row(ui, state, conv, selected, now) {
-                        clicked = Some(conv.id.clone());
+                for line in &rows[range] {
+                    match line {
+                        Line::Conv(conv) => {
+                            let selected = state.active() == Some(&conv.id);
+                            if row(ui, state, conv, selected, now) {
+                                clicked = Some(conv.id.clone());
+                            }
+                        }
+                        Line::Strangers {
+                            count,
+                            unread,
+                            newest,
+                        } => {
+                            if strangers_row(ui, *count, *unread, newest, now) {
+                                self.strangers = true;
+                            }
+                        }
                     }
                 }
             },
         );
         clicked
     }
+}
+
+/// The "Focused" / "Other" tabs. Returns the tab clicked.
+fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> Option<ChatTab> {
+    let p = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
+    let mut clicked = None;
+    let mut x = rect.min.x + 12.0;
+    for (tab, label) in [(ChatTab::Focused, "Focused"), (ChatTab::Other, "Other")] {
+        let active = tab == current;
+        let font = if active {
+            theme::semibold(14.0)
+        } else {
+            theme::regular(14.0)
+        };
+        let color = if active { p.primary } else { p.text_secondary };
+        let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+        let unread = tab != current && state.unread_in(tab) > 0;
+        let width = galley.size().x + if unread { 10.0 } else { 0.0 };
+        let hit = Rect::from_min_size(
+            Pos2::new(x - 6.0, rect.min.y),
+            vec2(width + 12.0, TAB_HEIGHT),
+        );
+        let response = ui
+            .interact(hit, ui.scope_id().with(("chat-tab", label)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        ui.painter().galley(
+            Pos2::new(x, rect.center().y - galley.size().y / 2.0),
+            galley.clone(),
+            Color32::PLACEHOLDER,
+        );
+        if unread {
+            ui.painter().circle_filled(
+                Pos2::new(x + galley.size().x + 6.0, rect.center().y - 5.0),
+                3.5,
+                p.badge,
+            );
+        }
+        if active {
+            let y = rect.max.y - 1.0;
+            ui.painter().line_segment(
+                [Pos2::new(x, y), Pos2::new(x + galley.size().x, y)],
+                egui::Stroke::new(2.0, p.primary),
+            );
+        }
+        if response.clicked() && !active {
+            clicked = Some(tab);
+        }
+        x += width + 24.0;
+    }
+    ui.painter().hline(
+        rect.x_range(),
+        rect.max.y,
+        egui::Stroke::new(1.0, p.divider),
+    );
+    clicked
+}
+
+/// "< Strangers" above the stranger conversations. Returns whether "back" was clicked.
+fn strangers_header(ui: &mut Ui) -> bool {
+    let p = theme::palette(ui);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let mut job = LayoutJob::default();
+    job.append(
+        icons::CARET_LEFT,
+        0.0,
+        format(FontId::proportional(14.0), p.text),
+    );
+    job.append("  Strangers", 0.0, format(theme::semibold(14.0), p.text));
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        Pos2::new(rect.min.x + 12.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    response.clicked()
 }
 
 /// A filled, frameless search field with a magnifier and a clear button.
@@ -208,7 +347,7 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
         conv.avatar_url.as_deref(),
     );
 
-    let unread = conv.unread > 0;
+    let unread = conv.has_unread();
     let text_left = center.x + AVATAR / 2.0 + 12.0;
     let right = fill_rect.max.x - 10.0;
     let line1 = rect.min.y + 24.0;
@@ -240,11 +379,14 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
         Color32::PLACEHOLDER,
     );
 
-    // Line 2, right: unread badge.
+    // Line 2, right: unread badge (a dot for a conversation marked unread by hand).
     let mut preview_right = right;
-    if unread {
+    if conv.unread > 0 {
         let badge_rect = paint_badge(painter, p, conv.unread, Pos2::new(right, line2), false);
         preview_right = badge_rect.min.x - 8.0;
+    } else if conv.marked_unread {
+        painter.circle_filled(Pos2::new(right - 5.0, line2), 5.0, p.badge);
+        preview_right = right - 18.0;
     }
 
     // Line 2, left: [type icon] sender: preview.
@@ -275,6 +417,88 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     response.clicked()
 }
 
+/// The line that stands for the folded stranger conversations: "Strangers (n)", the newest
+/// one's sender and preview, its time and the unread total. Returns whether it was clicked.
+fn strangers_row(
+    ui: &mut Ui,
+    count: usize,
+    unread: u32,
+    newest: &Conversation,
+    now: Timestamp,
+) -> bool {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
+    let p = theme::palette(ui);
+    let painter = ui.painter();
+    let fill_rect = rect.shrink2(vec2(INSET, 0.0));
+    if response.hovered() {
+        painter.rect_filled(fill_rect, CornerRadius::same(6), p.row_hover);
+    }
+    let center = Pos2::new(fill_rect.min.x + 8.0 + AVATAR / 2.0, rect.center().y);
+    painter.circle_filled(center, AVATAR / 2.0, p.input_bg);
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        icons::USER_PLUS,
+        FontId::proportional(22.0),
+        p.text_secondary,
+    );
+    let text_left = center.x + AVATAR / 2.0 + 12.0;
+    let right = fill_rect.max.x - 10.0;
+    let line1 = rect.min.y + 24.0;
+    let line2 = rect.min.y + 49.0;
+    let has_unread = unread > 0;
+    let mut view = newest.clone();
+    view.pin_ts = None;
+    let x = paint_time_and_pin(painter, p, &view, has_unread, now, right, line1);
+    let name_font = if has_unread {
+        theme::semibold(16.0)
+    } else {
+        theme::regular(16.0)
+    };
+    let mut job = LayoutJob::default();
+    job.append(
+        &format!("Strangers ({count})"),
+        0.0,
+        format(name_font, p.text),
+    );
+    let name = elided(ui, job, (x - 8.0 - text_left).max(20.0));
+    painter.galley(
+        Pos2::new(text_left, line1 - name.size().y / 2.0),
+        name,
+        Color32::PLACEHOLDER,
+    );
+    let mut preview_right = right;
+    if has_unread {
+        let badge_rect = paint_badge(painter, p, unread, Pos2::new(right, line2), false);
+        preview_right = badge_rect.min.x - 8.0;
+    }
+    let color = if has_unread { p.text } else { p.text_secondary };
+    let text = newest.last_message.as_ref().map_or_else(String::new, |m| {
+        let (_, text) = preview_parts(&m.text);
+        text
+    });
+    let line = if text.is_empty() {
+        newest.name.clone()
+    } else {
+        format!("{}: {text}", newest.name)
+    };
+    let mut job = LayoutJob::default();
+    job.append(&line, 0.0, format(theme::regular(14.0), color));
+    let galley = elided(ui, job, (preview_right - text_left).max(20.0));
+    painter.galley(
+        Pos2::new(text_left, line2 - galley.size().y / 2.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
 /// Paints the time (and a pin for pinned conversations) right-aligned at `right` on the line
 /// centred at `line1`. Returns the left edge of what it painted.
 fn paint_time_and_pin(
@@ -286,11 +510,15 @@ fn paint_time_and_pin(
     right: f32,
     line1: f32,
 ) -> f32 {
-    let time = conv
+    let ts = conv
         .last_message
         .as_ref()
-        .map(|m| time_fmt::list_time_relative(m.ts, now))
-        .unwrap_or_default();
+        .map_or(conv.last_activity, |m| m.ts);
+    let time = if ts.millis() > 0 {
+        time_fmt::list_time_relative(ts, now)
+    } else {
+        String::new()
+    };
     let time_font = if unread {
         theme::semibold(12.0)
     } else {
@@ -304,7 +532,7 @@ fn paint_time_and_pin(
         time_galley,
         Color32::PLACEHOLDER,
     );
-    if conv.pinned {
+    if conv.is_pinned() {
         let pin = painter.layout_no_wrap(
             icons::PUSH_PIN.to_owned(),
             FontId::proportional(13.0),
@@ -402,7 +630,7 @@ mod tests {
             "Nhóm Gia Đình",
         );
         group.unread = 120;
-        group.pinned = true;
+        group.pin_ts = Some(1);
         group.last_message = Some(Preview {
             sender: UserId::new("lan"),
             text: "[Image]".into(),
@@ -420,7 +648,34 @@ mod tests {
             text: "hẹn gặp lại".into(),
             ts: Timestamp(time_fmt::now().millis() - 3 * 86_400_000),
         });
-        state.apply(ClientEvent::ConversationsLoaded(vec![group, direct]));
+        let mut stranger = Conversation::new(
+            ConvId::new("s"),
+            ConversationKind::Direct {
+                peer: UserId::new("s"),
+            },
+            "Người lạ",
+        );
+        stranger.stranger = true;
+        stranger.unread = 2;
+        stranger.last_message = Some(Preview {
+            sender: UserId::new("s"),
+            text: "[Sticker]".into(),
+            ts: time_fmt::now(),
+        });
+        let mut other = Conversation::new(
+            ConvId::new("o"),
+            ConversationKind::Direct {
+                peer: UserId::new("o"),
+            },
+            "Shop",
+        );
+        other.tab = ChatTab::Other;
+        other.marked_unread = true;
+        other.last_activity = time_fmt::now();
+        state.apply(ClientEvent::ConversationsLoaded(vec![
+            group, direct, stranger, other,
+        ]));
+        assert_eq!(state.chat_list(ChatTab::Focused).len(), 3);
 
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
@@ -430,6 +685,14 @@ mod tests {
             ctx.set_theme(theme);
             let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
                 assert_eq!(list.show(ui, &state), None);
+            });
+            out.textures_delta.clear();
+        }
+        for (tab, strangers) in [(ChatTab::Focused, true), (ChatTab::Other, false)] {
+            list.tab = tab;
+            list.strangers = strangers;
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                list.show(ui, &state);
             });
             out.textures_delta.clear();
         }

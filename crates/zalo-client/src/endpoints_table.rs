@@ -154,8 +154,6 @@ pub(crate) static TABLE: &[Endpoint] = &[
     Endpoint { command_id: 10053, domain: DomainType::Conversation, path: "/api/preloadconvers/get-last-msgs" },
     Endpoint { command_id: 12022, domain: DomainType::Conversation, path: "/api/conv/autodelete/getConvers" },
     Endpoint { command_id: 12023, domain: DomainType::Conversation, path: "/api/conv/autodelete/updateConvers" },
-    Endpoint { command_id: 12076, domain: DomainType::Conversation, path: "/api/archivedchat/list" },
-    Endpoint { command_id: 12077, domain: DomainType::Conversation, path: "/api/archivedchat/update" },
     Endpoint { command_id: 12300, domain: DomainType::Conversation, path: "/api/conv/cm/grOfl" },
     // FILE
     Endpoint { command_id: 11285, domain: DomainType::File, path: "/api/message/parselink" },
@@ -335,6 +333,8 @@ pub(crate) static TABLE: &[Endpoint] = &[
     // LABEL
     Endpoint { command_id: 12160, domain: DomainType::Label, path: "/api/convlabel/update" },
     Endpoint { command_id: 12161, domain: DomainType::Label, path: "/api/convlabel/get" },
+    Endpoint { command_id: 12076, domain: DomainType::Label, path: "/api/archivedchat/list" },
+    Endpoint { command_id: 12077, domain: DomainType::Label, path: "/api/archivedchat/update" },
     // MEDIA_STORE
     Endpoint { command_id: 11841, domain: DomainType::MediaStore, path: "/api/mediastore/list" },
     Endpoint { command_id: 11843, domain: DomainType::MediaStore, path: "/api/mediastore/preview" },
