@@ -15,7 +15,9 @@ path = "src/main.rs"
 default = ["call-audio", "call-camera"]
 # Real call audio (cpal/ALSA) and camera capture (nokhwa/V4L2). Both are on in every normal build
 # and release; `cargo dev` (.cargo/config.toml) turns them off to skip compiling those stacks.
-call-audio = ["zalo-call-media/cpal"]
+call-audio = ["zalo-call-media/cpal", "voice-audio"]
+# In-app voice message playback through cpal (zalor-audio).
+voice-audio = ["zalor-audio/cpal"]
 call-camera = ["zalo-call-media/camera"]
 
 [dependencies]
@@ -32,6 +34,7 @@ zalo-realtime.workspace = true
 # libclang for its bindings).
 zalo-call.workspace = true
 zalo-call-media = { path = "../../crates/zalo-call-media" }
+zalor-audio.workspace = true
 base64.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
 log.workspace = true

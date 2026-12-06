@@ -1,0 +1,201 @@
+//! The "Forward message" dialog: pick any number of conversations, add an optional note, send.
+
+use egui::{Align, Context, Layout, RichText, Ui, vec2};
+use zalor_model::text::matches_search;
+use zalor_model::{ConvId, ConversationKind, State};
+
+use crate::picker::{self, PickAvatar, PickRow};
+use crate::{modal, msg_strings, theme};
+
+/// What the dialog asks for when Forward is clicked.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ForwardRequest {
+    /// The conversation of the message and its row id.
+    pub conv: ConvId,
+    pub uid: u64,
+    pub targets: Vec<ConvId>,
+    pub note: String,
+}
+
+/// The dialog's state while it is open.
+pub struct ForwardDialog {
+    conv: ConvId,
+    uid: u64,
+    search: String,
+    picked: Vec<String>,
+    note: String,
+}
+
+/// The conversations the dialog offers, most recent first, narrowed by `search` (ignoring case
+/// and accents).
+pub fn candidates(state: &State, search: &str) -> Vec<PickRow> {
+    let mut chats: Vec<_> = state
+        .conversations()
+        .filter(|c| search.trim().is_empty() || matches_search(&c.name, search))
+        .collect();
+    chats.sort_by_key(|c| std::cmp::Reverse(c.last_activity));
+    chats
+        .into_iter()
+        .map(|c| PickRow {
+            key: c.id.as_str().to_owned(),
+            name: c.name.clone(),
+            avatar: PickAvatar::Chat(c.id.clone()),
+            detail: match c.kind {
+                ConversationKind::Group { member_count } => format!("{member_count} members"),
+                ConversationKind::Direct { .. } => String::new(),
+            },
+        })
+        .collect()
+}
+
+impl ForwardDialog {
+    pub fn new(conv: ConvId, uid: u64) -> Self {
+        Self {
+            conv,
+            uid,
+            search: String::new(),
+            picked: Vec::new(),
+            note: String::new(),
+        }
+    }
+
+    /// The request the dialog makes now.
+    pub fn request(&self) -> ForwardRequest {
+        ForwardRequest {
+            conv: self.conv.clone(),
+            uid: self.uid,
+            targets: self.picked.iter().map(ConvId::new).collect(),
+            note: self.note.trim().to_owned(),
+        }
+    }
+
+    /// Whether the dialog is for the message `uid` of `conv`.
+    pub fn is_for(&self, conv: &ConvId) -> bool {
+        &self.conv == conv
+    }
+
+    /// Shows the dialog. Returns the request when Forward was clicked, and whether the dialog
+    /// is done.
+    pub fn show(&mut self, ctx: &Context, state: &State) -> (Option<ForwardRequest>, bool) {
+        let (send, closed) = modal::show(
+            ctx,
+            "zalor-forward",
+            msg_strings::FORWARD_TITLE,
+            420.0,
+            true,
+            |ui| self.body(ui, state),
+        );
+        if send {
+            (Some(self.request()), true)
+        } else {
+            (None, closed)
+        }
+    }
+
+    fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
+        let p = theme::palette(ui);
+        let mut send = false;
+        ui.add_space(12.0);
+        if let Some(m) = state
+            .messages(&self.conv)
+            .and_then(|w| w.by_uid(self.uid))
+        {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(
+                    RichText::new(m.body.preview_text())
+                        .color(p.text_secondary)
+                        .italics(),
+                );
+            });
+            ui.add_space(6.0);
+        }
+        picker::search_field(ui, &mut self.search, msg_strings::FORWARD_SEARCH_HINT);
+        ui.add_space(6.0);
+        ui.separator();
+        let rows = candidates(state, &self.search);
+        picker::list(ui, state, &rows, &mut self.picked, "zalor-forward-list", 300.0);
+        ui.separator();
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.add(
+                egui::TextEdit::singleline(&mut self.note)
+                    .hint_text(msg_strings::FORWARD_NOTE_HINT)
+                    .desired_width(ui.available_width() - 16.0),
+            );
+        });
+        ui.allocate_ui_with_layout(
+            vec2(ui.available_width(), 44.0),
+            Layout::right_to_left(Align::Center),
+            |ui| {
+                ui.add_space(16.0);
+                let button = egui::Button::new(
+                    RichText::new(msg_strings::FORWARD_SEND).color(p.on_primary),
+                )
+                .fill(p.primary);
+                if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
+                    send = true;
+                }
+                ui.label(
+                    RichText::new(msg_strings::selected(self.picked.len()))
+                        .color(p.text_secondary),
+                );
+            },
+        );
+        send
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_model::{ClientEvent, Conversation, Timestamp, UserId};
+
+    fn state() -> State {
+        let mut s = State::new();
+        let mut a = Conversation::new(
+            ConvId::new("u:1"),
+            ConversationKind::Direct {
+                peer: UserId::new("1"),
+            },
+            "Bình",
+        );
+        a.last_activity = Timestamp(5);
+        let mut g = Conversation::new(
+            ConvId::new("g:9"),
+            ConversationKind::Group { member_count: 3 },
+            "Nhóm Đà Nẵng",
+        );
+        g.last_activity = Timestamp(9);
+        s.apply(ClientEvent::ConversationsLoaded(vec![a, g]));
+        s
+    }
+
+    #[test]
+    fn offers_every_chat_newest_first_and_filters_ignoring_accents() {
+        let s = state();
+        let names: Vec<String> = candidates(&s, "").into_iter().map(|r| r.name).collect();
+        assert_eq!(names, ["Nhóm Đà Nẵng", "Bình"]);
+        let found = candidates(&s, "da nang");
+        assert_eq!(found.len(), 1);
+        assert_eq!(found[0].detail, "3 members");
+        assert!(candidates(&s, "zzz").is_empty());
+    }
+
+    #[test]
+    fn the_request_carries_the_picks_and_a_trimmed_note() {
+        let mut d = ForwardDialog::new(ConvId::new("u:1"), 7);
+        picker::toggle(&mut d.picked, "g:9");
+        picker::toggle(&mut d.picked, "u:1");
+        d.note = "  hi  ".into();
+        assert_eq!(
+            d.request(),
+            ForwardRequest {
+                conv: ConvId::new("u:1"),
+                uid: 7,
+                targets: vec![ConvId::new("g:9"), ConvId::new("u:1")],
+                note: "hi".into(),
+            }
+        );
+    }
+}

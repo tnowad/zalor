@@ -52,7 +52,7 @@ pub use state::presence::{
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    SearchHit, forwardable, CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
+    ReceiptRoster, SearchHit, forwardable, CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
     Snapshot, State,
 };
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};

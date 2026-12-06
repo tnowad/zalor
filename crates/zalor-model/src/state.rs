@@ -3,7 +3,7 @@
 mod attach;
 mod msg_actions;
 mod snapshot;
-pub use msg_actions::{SearchHit, forwardable};
+pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
 
 use std::collections::{BTreeMap, HashMap, HashSet};

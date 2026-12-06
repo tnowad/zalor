@@ -1,12 +1,16 @@
 //! The conversation screen: header, [`MessageLog`] and composer.
 
 use egui::Ui;
-use zalor_model::{ConvId, Conversation, ConversationKind, MsgId, PinnedMessage, State};
+use zalor_model::{ConvId, Conversation, ConversationKind, MsgId, PinnedMessage, State, UserId};
 
 use crate::composer::{Composer, ComposerOutput};
+use crate::forward_dialog::{ForwardDialog, ForwardRequest};
+use crate::member_dialog::AddMemberDialog;
 use crate::message_log::{LogAction, MessageLog};
 use crate::pin_banner::{PinAction, PinBanner};
 use crate::reactions::WhoReacted;
+use crate::search_bar::{Move, SearchBar};
+use crate::seen_dialog::SeenDialog;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConversationAction {
@@ -27,6 +31,18 @@ pub enum ConversationAction {
     Back,
     /// The user edited the composer (the model throttles the typing call).
     Typing,
+    /// Forward a message to the chosen conversations (the forward dialog's Forward).
+    Forward(ForwardRequest),
+    /// Delete the message with this row id for this account only.
+    DeleteForMe(u64),
+    /// Add people to the group (the add-members dialog's Add).
+    AddMembers(Vec<UserId>),
+    /// Load the open group's members (the "seen by" dialog lists them).
+    LoadMembers,
+    /// The header's search button.
+    ToggleSearch,
+    /// The header's add-member button (groups).
+    AddMember,
 }
 
 /// How the conversation fits the window's layout.
@@ -38,6 +54,8 @@ pub struct Chrome {
     pub back: bool,
     /// Narrow window: the header leaves out the buttons that do nothing yet.
     pub compact: bool,
+    /// The in-chat search bar is open (the header's search button is lit).
+    pub search_open: bool,
 }
 
 const HEADER_HEIGHT: f32 = 68.0;
@@ -154,15 +172,18 @@ fn header_buttons(
         {
             actions.push(ConversationAction::ToggleInfoPanel);
         }
-        if !chrome.compact {
-            icon_button(
+        if !chrome.compact
+            && icon_button(
                 ui,
                 crate::icons::MAGNIFYING_GLASS,
                 32.0,
-                "Search in this conversation: coming soon",
-                false,
-                false,
-            );
+                crate::msg_strings::SEARCH_BUTTON_HINT,
+                true,
+                chrome.search_open,
+            )
+            .clicked()
+        {
+            actions.push(ConversationAction::ToggleSearch);
         }
         if direct {
             let idle = state.call().is_none();
@@ -182,15 +203,18 @@ fn header_buttons(
             if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
                 actions.push(ConversationAction::VideoCall);
             }
-        } else if !chrome.compact {
-            icon_button(
+        } else if !chrome.compact
+            && icon_button(
                 ui,
                 crate::icons::USER_PLUS,
                 32.0,
-                "Add members: coming soon",
+                crate::msg_strings::ADD_MEMBERS_HINT,
+                true,
                 false,
-                false,
-            );
+            )
+            .clicked()
+        {
+            actions.push(ConversationAction::AddMember);
         }
     });
     actions
@@ -205,6 +229,11 @@ pub struct ConversationView {
     who: Option<WhoReacted>,
     /// A pinned message that is not loaded, shown from the pin's own copy.
     pin_preview: Option<(ConvId, PinnedMessage)>,
+    /// The in-chat search bar.
+    search: SearchBar,
+    forward: Option<ForwardDialog>,
+    add_members: Option<AddMemberDialog>,
+    seen: Option<SeenDialog>,
 }
 
 impl ConversationView {
@@ -225,6 +254,10 @@ impl ConversationView {
         let Some(c) = state.conversation(conv) else {
             return actions;
         };
+        let chrome = Chrome {
+            search_open: self.search.is_open(),
+            ..chrome
+        };
 
         egui::Panel::top("zalor-conv-header")
             .exact_size(HEADER_HEIGHT)
@@ -237,6 +270,27 @@ impl ConversationView {
                     )),
             )
             .show(ui, |ui| actions.extend(header(ui, state, c, chrome)));
+
+        let mut search_moves = Vec::new();
+        if self.search.is_open() {
+            search_moves = egui::Panel::top("zalor-search-bar")
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::theme::palette(ui).surface)
+                        .inner_margin(egui::Margin::symmetric(0, 6)),
+                )
+                .show(ui, |ui| self.search.show(ui, state, conv))
+                .inner;
+        } else {
+            self.search.show(ui, state, conv);
+        }
+        for step in search_moves {
+            match step {
+                Move::Jump(uid) => self.log.jump_to(uid),
+                Move::LoadOlder => actions.push(ConversationAction::Log(LogAction::LoadOlder)),
+            }
+        }
+        self.log.set_highlight(self.search.highlight());
 
         if PinBanner::has_pins(state, conv) {
             let pin_actions = egui::Panel::top("zalor-pin-banner")
@@ -305,6 +359,16 @@ impl ConversationView {
                         LogAction::ShowReactions(uid) => {
                             self.who = Some(WhoReacted::new(conv.clone(), uid));
                         }
+                        LogAction::Forward(uid) => {
+                            self.forward = Some(ForwardDialog::new(conv.clone(), uid));
+                        }
+                        LogAction::DeleteForMe(uid) => {
+                            actions.push(ConversationAction::DeleteForMe(uid));
+                        }
+                        LogAction::ShowSeen(uid) => {
+                            self.seen = Some(SeenDialog::new(conv.clone(), uid));
+                            actions.push(ConversationAction::LoadMembers);
+                        }
                         LogAction::Reply(uid) => {
                             if let Some(q) = state
                                 .messages(conv)
@@ -318,8 +382,18 @@ impl ConversationView {
                     }
                 }
             });
-        self.dialogs(ui.ctx(), state, conv);
+        actions.extend(self.dialogs(ui.ctx(), state, conv));
         actions
+    }
+
+    /// Opens the add-members dialog for `conv`.
+    pub fn open_add_members(&mut self, conv: &ConvId) {
+        self.add_members = Some(AddMemberDialog::new(conv.clone()));
+    }
+
+    /// Opens or closes the in-chat search bar.
+    pub fn toggle_search(&mut self) {
+        self.search.toggle();
     }
 
     /// Goes to a pinned message: scrolls to it when it is loaded, else shows the pin's copy.
@@ -334,8 +408,46 @@ impl ConversationView {
         }
     }
 
-    /// The "who reacted" dialog and the pinned-message preview, for `conv`.
-    fn dialogs(&mut self, ctx: &egui::Context, state: &State, conv: &ConvId) {
+    /// The "who reacted" dialog and the pinned-message preview, for `conv`. Returns what the
+    /// forward, add-members and "seen by" dialogs ask for.
+    fn dialogs(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        conv: &ConvId,
+    ) -> Vec<ConversationAction> {
+        let mut actions = Vec::new();
+        if let Some(dialog) = &mut self.forward {
+            if !dialog.is_for(conv) {
+                self.forward = None;
+            } else {
+                let (request, closed) = dialog.show(ctx, state);
+                if let Some(request) = request {
+                    actions.push(ConversationAction::Forward(request));
+                }
+                if closed {
+                    self.forward = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.add_members {
+            if !dialog.is_for(conv) {
+                self.add_members = None;
+            } else {
+                let (users, closed) = dialog.show(ctx, state);
+                if let Some(users) = users {
+                    actions.push(ConversationAction::AddMembers(users));
+                }
+                if closed {
+                    self.add_members = None;
+                }
+            }
+        }
+        if let Some(dialog) = &mut self.seen
+            && (!dialog.is_for(conv) || dialog.show(ctx, state))
+        {
+            self.seen = None;
+        }
         if let Some(who) = &mut self.who
             && (&who.conv != conv || who.show(ctx, state))
         {
@@ -346,5 +458,6 @@ impl ConversationView {
         {
             self.pin_preview = None;
         }
+        actions
     }
 }

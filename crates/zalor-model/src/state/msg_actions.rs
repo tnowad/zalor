@@ -64,7 +64,47 @@ pub struct SearchHit {
     pub ranges: Vec<Range<usize>>,
 }
 
+/// Who has read an own message in a group and who has only received it ("Seen by" dialog).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ReceiptRoster {
+    /// Members who have read it.
+    pub seen: Vec<UserId>,
+    /// The other members: they have received it (or at least it was delivered to the group).
+    pub received: Vec<UserId>,
+    /// The member list of the group is loaded; without it `received` cannot be known.
+    pub members_known: bool,
+}
+
+impl ReceiptRoster {
+    /// Everyone: the readers first, then the others.
+    pub fn all(&self) -> impl Iterator<Item = &UserId> {
+        self.seen.iter().chain(&self.received)
+    }
+}
+
 impl State {
+    /// The members of `conv` split by whether they have read `message` (never the account).
+    pub fn receipt_roster(&self, conv: &ConvId, message: &crate::domain::Message) -> ReceiptRoster {
+        let seen: Vec<UserId> = self.seen_by(conv, message).into_iter().cloned().collect();
+        let Some(members) = self.composer().members(conv) else {
+            return ReceiptRoster {
+                seen,
+                ..ReceiptRoster::default()
+            };
+        };
+        let received = members
+            .members
+            .iter()
+            .filter(|u| self.my_id() != Some(*u) && !seen.contains(u))
+            .cloned()
+            .collect();
+        ReceiptRoster {
+            seen,
+            received,
+            members_known: true,
+        }
+    }
+
     /// The command to forward message `uid` of `conv` to `targets` with an optional `note`.
     /// `None` when the message is not on the server yet or cannot be forwarded, or there is
     /// nobody to forward to.

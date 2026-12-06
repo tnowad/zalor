@@ -25,6 +25,7 @@ mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
 pub mod fonts;
+mod forward_dialog;
 mod frame_stats;
 mod group_tools;
 pub mod icons;
@@ -32,16 +33,20 @@ mod image_viewer;
 mod info_panel;
 mod layout;
 mod lifecycle;
+mod log_extras;
 mod log_geometry;
 mod login;
 mod media;
+mod member_dialog;
 mod message_log;
 mod message_parts;
 mod modal;
+mod msg_strings;
 mod model;
 mod new_group;
 #[cfg(test)]
 mod perf_tests;
+mod picker;
 mod pin_banner;
 mod presence;
 mod qr;
@@ -49,6 +54,8 @@ mod rail;
 mod reactions;
 #[cfg(test)]
 mod responsive_tests;
+mod search_bar;
+mod seen_dialog;
 mod shell;
 #[cfg(test)]
 mod snapshot_tests;
@@ -60,6 +67,8 @@ mod time_fmt;
 #[cfg(test)]
 mod video_tests;
 mod video_view;
+mod voice;
+mod widget_card;
 mod widgets;
 mod wiring;
 

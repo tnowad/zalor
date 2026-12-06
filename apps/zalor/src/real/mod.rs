@@ -31,6 +31,7 @@
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
+mod actions;
 mod attach;
 mod call;
 mod composer;
@@ -1681,6 +1682,12 @@ impl<P: Platform> Runner<P> {
                 }),
             },
             Command::Shutdown => {}
+            c @ (Command::Forward { .. }
+            | Command::DeleteMessage { .. }
+            | Command::AddMembers { .. }) => match live {
+                Some(live) => actions::command(live, c),
+                None => self.emit(actions::signed_out(c)),
+            },
             c @ (Command::SendRich { .. }
             | Command::SendSticker { .. }
             | Command::LoadGroupMembers { .. }

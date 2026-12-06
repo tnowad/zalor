@@ -322,3 +322,40 @@ fn search_is_accent_insensitive_and_chronological() {
     assert!(s.search(&a, "hà nội").is_empty());
     assert!(s.search(&ConvId::new("zzz"), "da").is_empty());
 }
+
+#[test]
+fn receipt_roster_splits_seen_and_received() {
+    let mut s = state(vec![group("g", 4)]);
+    let g = ConvId::new("g");
+    s.open_conversation(&g);
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: g.clone(),
+        messages: vec![msg("1", "me", 10, MessageBody::Text("hi".into()))],
+        has_older: false,
+    });
+    let m = s.messages(&g).unwrap().last().unwrap().clone();
+    // Without the member list only the readers are known.
+    s.apply(ClientEvent::SeenBy {
+        conv: g.clone(),
+        msg: MsgId::new("1"),
+        users: vec![user("u2")],
+    });
+    let r = s.receipt_roster(&g, &m);
+    assert_eq!(r.seen, vec![user("u2")]);
+    assert!(!r.members_known);
+    assert!(r.received.is_empty());
+    s.apply(ClientEvent::GroupMembersLoaded {
+        conv: g.clone(),
+        members: GroupMembers {
+            members: vec![me(), user("u1"), user("u2"), user("u3")],
+            admins: vec![],
+            owner: None,
+        },
+        profiles: vec![],
+    });
+    let r = s.receipt_roster(&g, &m);
+    assert!(r.members_known);
+    assert_eq!(r.seen, vec![user("u2")]);
+    assert_eq!(r.received, vec![user("u1"), user("u3")]);
+    assert_eq!(r.all().count(), 3);
+}

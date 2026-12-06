@@ -1,0 +1,391 @@
+//! The player: position, play/pause, seeking, and the [`Feed`] an [`Output`] pulls samples from.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use crate::decode::Pcm;
+
+/// Why an output could not start.
+#[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
+pub enum OutputError {
+    #[error("no sound output is available")]
+    NoDevice,
+    #[error("the sound output failed: {0}")]
+    Device(String),
+}
+
+#[derive(Debug)]
+struct Playing {
+    /// Position in source frames (fractional while resampling).
+    pos: f64,
+    playing: bool,
+}
+
+/// What an [`Output`] pulls from: the decoded audio and where playback is.
+#[derive(Debug)]
+pub struct Feed {
+    pcm: Pcm,
+    state: Mutex<Playing>,
+}
+
+impl Feed {
+    fn new(pcm: Pcm) -> Self {
+        Self {
+            pcm,
+            state: Mutex::new(Playing {
+                pos: 0.0,
+                playing: false,
+            }),
+        }
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Playing> {
+        // A panic in an audio callback must not silence the app for good.
+        self.state.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// Fills `out` (interleaved, `out_channels` wide, at `out_rate`) with the next samples,
+    /// resampled linearly and mixed to the output's channels; silence while paused. At the end
+    /// of the audio playback stops and goes back to the start.
+    #[expect(clippy::cast_precision_loss, reason = "frame counts are far below 2^52")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the position is never negative"
+    )]
+    pub fn fill(&self, out: &mut [f32], out_rate: u32, out_channels: usize) {
+        out.fill(0.0);
+        let mut st = self.lock();
+        let src_ch = usize::from(self.pcm.channels.max(1));
+        let frames = self.pcm.frames();
+        if !st.playing || out_channels == 0 || out_rate == 0 || frames == 0 {
+            return;
+        }
+        let step = f64::from(self.pcm.rate) / f64::from(out_rate);
+        let sample = |frame: usize, c: usize| -> f32 {
+            let frame = frame.min(frames - 1);
+            if out_channels == 1 && src_ch > 1 {
+                let sum: f32 = (0..src_ch).map(|k| self.pcm.samples[frame * src_ch + k]).sum();
+                sum / src_ch as f32
+            } else {
+                self.pcm.samples[frame * src_ch + c % src_ch]
+            }
+        };
+        for chunk in out.chunks_exact_mut(out_channels) {
+            let i = st.pos as usize;
+            if i >= frames {
+                st.playing = false;
+                st.pos = 0.0;
+                return;
+            }
+            let frac = (st.pos - i as f64) as f32;
+            for (c, slot) in chunk.iter_mut().enumerate() {
+                let a = sample(i, c);
+                let b = sample(i + 1, c);
+                *slot = a + (b - a) * frac;
+            }
+            st.pos += step;
+        }
+    }
+}
+
+/// Somewhere to play a [`Feed`]: the sound card, or a fake in tests.
+pub trait Output {
+    /// Starts pulling from `feed` (silence while it is paused).
+    fn open(&mut self, feed: Arc<Feed>) -> Result<(), OutputError>;
+    /// Stops pulling.
+    fn close(&mut self);
+}
+
+/// No sound output: [`Output::open`] always fails.
+#[derive(Debug, Default)]
+#[cfg_attr(
+    feature = "cpal",
+    expect(dead_code, reason = "the app plays through cpal instead")
+)]
+pub struct NullOutput;
+
+impl Output for NullOutput {
+    fn open(&mut self, _: Arc<Feed>) -> Result<(), OutputError> {
+        Err(OutputError::NoDevice)
+    }
+
+    fn close(&mut self) {}
+}
+
+/// An [`Output`] for tests: nothing plays until the test calls [`FakeOutput::pull`], standing in
+/// for the device's callback. Clones share their state.
+#[derive(Clone, Debug, Default)]
+pub struct FakeOutput {
+    feed: Arc<Mutex<Option<Arc<Feed>>>>,
+    opens: Arc<AtomicUsize>,
+    fail: bool,
+}
+
+impl FakeOutput {
+    /// An output that cannot open (no sound card).
+    pub fn failing() -> Self {
+        Self {
+            fail: true,
+            ..Self::default()
+        }
+    }
+
+    /// What a device at `rate` with `channels` would get for its next `frames` frames.
+    pub fn pull(&self, frames: usize, rate: u32, channels: usize) -> Vec<f32> {
+        let mut out = vec![0.0; frames * channels];
+        let feed = self.feed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        if let Some(feed) = feed {
+            feed.fill(&mut out, rate, channels);
+        }
+        out
+    }
+
+    /// How many times the player opened this output.
+    pub fn opens(&self) -> usize {
+        self.opens.load(Ordering::SeqCst)
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.feed.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+    }
+}
+
+impl Output for FakeOutput {
+    fn open(&mut self, feed: Arc<Feed>) -> Result<(), OutputError> {
+        if self.fail {
+            return Err(OutputError::NoDevice);
+        }
+        self.opens.fetch_add(1, Ordering::SeqCst);
+        *self.feed.lock().unwrap_or_else(|e| e.into_inner()) = Some(feed);
+        Ok(())
+    }
+
+    fn close(&mut self) {
+        *self.feed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    }
+}
+
+/// Plays one decoded voice message at a time.
+pub struct Player {
+    out: Box<dyn Output>,
+    feed: Option<Arc<Feed>>,
+    open: bool,
+}
+
+impl Player {
+    pub fn new(out: Box<dyn Output>) -> Self {
+        Self {
+            out,
+            feed: None,
+            open: false,
+        }
+    }
+
+    /// Makes `pcm` the audio to play, stopped at the start.
+    pub fn load(&mut self, pcm: Pcm) {
+        self.out.close();
+        self.open = false;
+        self.feed = Some(Arc::new(Feed::new(pcm)));
+    }
+
+    /// Whether any audio is loaded.
+    pub fn is_loaded(&self) -> bool {
+        self.feed.is_some()
+    }
+
+    /// Starts or resumes playback (from the start after it ended).
+    pub fn play(&mut self) -> Result<(), OutputError> {
+        let Some(feed) = &self.feed else {
+            return Ok(());
+        };
+        if !self.open {
+            self.out.open(feed.clone())?;
+            self.open = true;
+        }
+        feed.lock().playing = true;
+        Ok(())
+    }
+
+    pub fn pause(&mut self) {
+        if let Some(feed) = &self.feed {
+            feed.lock().playing = false;
+        }
+    }
+
+    /// Plays when paused, pauses when playing.
+    pub fn toggle(&mut self) -> Result<(), OutputError> {
+        if self.is_playing() {
+            self.pause();
+            Ok(())
+        } else {
+            self.play()
+        }
+    }
+
+    /// Stops and goes back to the start.
+    pub fn stop(&mut self) {
+        if let Some(feed) = &self.feed {
+            let mut st = feed.lock();
+            st.playing = false;
+            st.pos = 0.0;
+        }
+    }
+
+    /// Moves to `fraction` (0.0..=1.0) of the audio.
+    #[expect(clippy::cast_precision_loss, reason = "frame counts are far below 2^52")]
+    pub fn seek(&mut self, fraction: f32) {
+        if let Some(feed) = &self.feed {
+            let frames = feed.pcm.frames() as f64;
+            feed.lock().pos = (f64::from(fraction.clamp(0.0, 1.0)) * frames).min(frames - 1.0).max(0.0);
+        }
+    }
+
+    pub fn is_playing(&self) -> bool {
+        self.feed.as_ref().is_some_and(|f| f.lock().playing)
+    }
+
+    /// How far playback is, 0.0..=1.0.
+    #[expect(clippy::cast_precision_loss, reason = "frame counts are far below 2^52")]
+    pub fn progress(&self) -> f32 {
+        let Some(feed) = &self.feed else { return 0.0 };
+        let frames = feed.pcm.frames();
+        if frames == 0 {
+            return 0.0;
+        }
+        (feed.lock().pos / frames as f64) as f32
+    }
+
+    /// The position in milliseconds.
+    pub fn position_ms(&self) -> u64 {
+        self.feed.as_ref().map_or(0, |f| {
+            let pos = f.lock().pos;
+            if f.pcm.rate == 0 {
+                0
+            } else {
+                (pos * 1000.0 / f64::from(f.pcm.rate)) as u64
+            }
+        })
+    }
+
+    /// The length of the loaded audio in milliseconds.
+    pub fn duration_ms(&self) -> u64 {
+        self.feed.as_ref().map_or(0, |f| f.pcm.duration_ms())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ramp(rate: u32, channels: u16, frames: usize) -> Pcm {
+        let mut samples = Vec::new();
+        for f in 0..frames {
+            for c in 0..channels {
+                samples.push((f as f32 + f32::from(c) * 0.5) / 1000.0);
+            }
+        }
+        Pcm {
+            rate,
+            channels,
+            samples,
+        }
+    }
+
+    #[test]
+    fn nothing_plays_until_play_and_pausing_goes_silent() {
+        let out = FakeOutput::default();
+        let mut p = Player::new(Box::new(out.clone()));
+        p.load(ramp(1000, 1, 100));
+        assert!(!out.is_open(), "the device opens on first play");
+        p.play().unwrap();
+        assert_eq!(out.opens(), 1);
+        assert!(p.is_playing());
+        let first = out.pull(10, 1000, 1);
+        assert!((first[3] - 0.003).abs() < 1e-6);
+        assert_eq!(p.position_ms(), 10);
+        p.pause();
+        assert!(!p.is_playing());
+        assert!(out.pull(10, 1000, 1).iter().all(|s| *s == 0.0));
+        // Resumes where it stopped, without opening the device again.
+        p.play().unwrap();
+        assert_eq!(out.opens(), 1);
+        let next = out.pull(2, 1000, 1);
+        assert!((next[0] - 0.010).abs() < 1e-6);
+    }
+
+    #[test]
+    fn it_stops_at_the_end_and_starts_over() {
+        let out = FakeOutput::default();
+        let mut p = Player::new(Box::new(out.clone()));
+        p.load(ramp(1000, 1, 5));
+        p.play().unwrap();
+        let all = out.pull(8, 1000, 1);
+        assert!((all[4] - 0.004).abs() < 1e-6);
+        assert!(all[5..].iter().all(|s| *s == 0.0));
+        assert!(!p.is_playing());
+        assert_eq!(p.position_ms(), 0);
+        p.play().unwrap();
+        assert!((out.pull(1, 1000, 1)[0]).abs() < 1e-6);
+    }
+
+    #[test]
+    fn seeking_moves_the_position_and_progress_follows() {
+        let out = FakeOutput::default();
+        let mut p = Player::new(Box::new(out.clone()));
+        p.load(ramp(1000, 1, 1000));
+        assert_eq!(p.duration_ms(), 1000);
+        p.seek(0.5);
+        assert!((p.progress() - 0.5).abs() < 1e-3);
+        assert_eq!(p.position_ms(), 500);
+        p.play().unwrap();
+        let s = out.pull(1, 1000, 1);
+        assert!((s[0] - 0.5).abs() < 1e-3);
+        p.seek(2.0);
+        assert!(p.progress() <= 1.0);
+        p.stop();
+        assert_eq!(p.position_ms(), 0);
+        assert!(!p.is_playing());
+    }
+
+    #[test]
+    fn output_is_resampled_and_mixed_to_the_device() {
+        let out = FakeOutput::default();
+        let mut p = Player::new(Box::new(out.clone()));
+        // 1 kHz stereo into a 2 kHz mono device: twice the frames, channels averaged.
+        p.load(ramp(1000, 2, 100));
+        p.play().unwrap();
+        let mono = out.pull(8, 2000, 1);
+        // Frame 0 averages 0.0 and 0.0005; frame 1 is half way between frames 0 and 1.
+        assert!((mono[0] - 0.00025).abs() < 1e-6);
+        assert!((mono[2] - 0.00125).abs() < 1e-6);
+        // A mono file on a stereo device plays on both channels.
+        let mut q = Player::new(Box::new(out.clone()));
+        q.load(ramp(1000, 1, 100));
+        q.play().unwrap();
+        let st = out.pull(2, 1000, 2);
+        assert_eq!(st[0], st[1]);
+        assert_eq!(st[2], st[3]);
+    }
+
+    #[test]
+    fn loading_again_closes_the_old_output_and_failures_are_reported() {
+        let out = FakeOutput::default();
+        let mut p = Player::new(Box::new(out.clone()));
+        p.load(ramp(1000, 1, 10));
+        p.play().unwrap();
+        p.load(ramp(1000, 1, 10));
+        assert!(!out.is_open());
+        assert!(!p.is_playing());
+        p.play().unwrap();
+        assert_eq!(out.opens(), 2);
+        let mut broken = Player::new(Box::new(FakeOutput::failing()));
+        broken.load(ramp(1000, 1, 10));
+        assert_eq!(broken.play(), Err(OutputError::NoDevice));
+        assert!(!broken.is_playing());
+        // Nothing loaded: playing is a no-op.
+        let mut empty = Player::new(Box::new(NullOutput));
+        assert!(empty.play().is_ok());
+        assert!(!empty.is_loaded());
+    }
+}
