@@ -39,9 +39,14 @@ also left out of the unread count on the tray badge.
 
 ### Muting a conversation
 
-Right-click a conversation in the chat list: 1 hour, 4 hours, until 8:00 AM, or until turned on
-(the official menu's four choices). A muted row gets the grey badge and a bell-slash; Settings
-lists the muted conversations with a "Turn notifications on" button.
+Right-click a conversation in the chat list, Mute: 1 hour, 4 hours, until 8:00 AM, or until
+turned on (the official menu's four choices), in the one row menu with pin, labels and the rest
+(docs/re/chat-list-actions.md §1). The info panel's Mute button offers the same choices. A muted
+row gets the grey badge and a bell-slash; Settings lists the muted conversations with a "Turn
+notifications on" button.
+
+Calls: a muted group's group calls raise no notification (`notify::call_allowed`); a 1-1 call
+still rings in a muted chat. "Incoming call notifications" covers 1-1 and group calls.
 
 Mutes are **local**. The official client also stores them on the server, found in the PC bundle
 (`compact-app-pc.*.js`):
@@ -98,6 +103,7 @@ A test fails if two shortcuts that can be active together share a key. `Ctrl` is
 | `Ctrl+/` | This list |
 | `Ctrl +`, `Ctrl -`, `Ctrl 0` | Zoom |
 | `Esc` | Close a dialog or the picture viewer |
+| `Enter` / `Shift+Enter` | In a conversation's search box: older / newer match (the official client has no key that opens it; the header button does) |
 | `Ctrl+B`, `Ctrl+I`, `Ctrl+U`, `Ctrl+Z`, `Ctrl+Shift+Z` / `Ctrl+Y`, `Enter`, `Shift+Enter` | Message box |
 | `Ctrl+Alt+S`, `Ctrl+Alt+A` | Screenshot, screenshot with zalor hidden |
 

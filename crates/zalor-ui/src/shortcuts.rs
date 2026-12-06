@@ -5,7 +5,10 @@
 //! the global ones, and a test ([`conflicts`]) fails when two bindings that can be active at the
 //! same time share a key. The composer's bold, italic and undo keys are listed here for the help
 //! dialog and for that test, but the composer handles them itself, because they depend on the
-//! text field's focus; Ctrl+B is bold there, so the sidebar toggle is Ctrl+Shift+B.
+//! text field's focus; Ctrl+B is bold there, so the sidebar toggle is Ctrl+Shift+B. The in-chat
+//! search box's Enter / Shift+Enter are listed the same way. The official client has no key for
+//! the in-chat search (only the header button), so neither has zalor; Ctrl+F is the global
+//! search ([`crate::UiApp::focus_search`]).
 //!
 //! The official client's list (Zalo PC "Hotkeys") is mostly composer keys and the screenshot
 //! chord; the global ones (search, new group, switching conversations) follow the same
@@ -25,6 +28,8 @@ pub enum Scope {
     Composer,
     /// While a picture is open full screen.
     Viewer,
+    /// While the in-chat search box (the conversation header's search button) has the focus.
+    InChatSearch,
 }
 
 impl Scope {
@@ -38,6 +43,7 @@ impl Scope {
             Self::Global => "shortcuts.scope_global",
             Self::Composer => "shortcuts.scope_composer",
             Self::Viewer => "shortcuts.scope_viewer",
+            Self::InChatSearch => "shortcuts.scope_in_chat_search",
         }
     }
 }
@@ -69,6 +75,9 @@ pub enum Action {
     ScreenshotHidden,
     ViewerNext,
     ViewerPrevious,
+    /// The in-chat search's older / newer match.
+    SearchOlder,
+    SearchNewer,
 }
 
 impl Action {
@@ -98,6 +107,8 @@ impl Action {
             Self::ScreenshotHidden => "shortcuts.screenshot_hidden",
             Self::ViewerNext => "shortcuts.viewer_next",
             Self::ViewerPrevious => "shortcuts.viewer_previous",
+            Self::SearchOlder => "shortcuts.search_older",
+            Self::SearchNewer => "shortcuts.search_newer",
         }
     }
 
@@ -121,6 +132,8 @@ impl Action {
                 | Self::ScreenshotHidden
                 | Self::ViewerNext
                 | Self::ViewerPrevious
+                | Self::SearchOlder
+                | Self::SearchNewer
         )
     }
 }
@@ -202,6 +215,13 @@ pub const BINDINGS: &[Binding] = &[
     bind(Action::ScreenshotHidden, CMD_ALT, Key::A, Scope::Global),
     bind(Action::ViewerNext, NONE, Key::ArrowRight, Scope::Viewer),
     bind(Action::ViewerPrevious, NONE, Key::ArrowLeft, Scope::Viewer),
+    bind(Action::SearchOlder, NONE, Key::Enter, Scope::InChatSearch),
+    bind(
+        Action::SearchNewer,
+        Modifiers::SHIFT,
+        Key::Enter,
+        Scope::InChatSearch,
+    ),
 ];
 
 /// Pairs of bindings for different actions that share a key while both can be active. The list
@@ -303,6 +323,50 @@ mod tests {
         assert!(Scope::Global.overlaps(Scope::Composer));
         assert!(Scope::Composer.overlaps(Scope::Composer));
         assert!(!Scope::Composer.overlaps(Scope::Viewer));
+        assert!(!Scope::Composer.overlaps(Scope::InChatSearch));
+        assert!(Scope::InChatSearch.overlaps(Scope::Global));
+    }
+
+    /// The keys every part of the window added are in the registry and do not clash: Ctrl+F is
+    /// the global search, Ctrl+Shift+B the sidebar, Ctrl+B bold, and zoom keeps Ctrl +/-/0.
+    #[test]
+    fn the_merged_bindings_are_registered() {
+        let find = |action| {
+            BINDINGS
+                .iter()
+                .filter(|b| b.action == action)
+                .map(|b| (b.shortcut, b.scope))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            find(Action::FocusSearch),
+            [(KeyboardShortcut::new(CMD, Key::F), Scope::Global)]
+        );
+        assert_eq!(
+            find(Action::ToggleSidebar),
+            [(KeyboardShortcut::new(CMD_SHIFT, Key::B), Scope::Global)]
+        );
+        assert_eq!(
+            find(Action::Bold),
+            [(KeyboardShortcut::new(CMD, Key::B), Scope::Composer)]
+        );
+        assert_eq!(find(Action::ZoomIn).len(), 2);
+        assert_eq!(
+            find(Action::ZoomReset),
+            [(KeyboardShortcut::new(CMD, Key::Num0), Scope::Global)]
+        );
+        assert_eq!(
+            find(Action::SearchNewer),
+            [(
+                KeyboardShortcut::new(Modifiers::SHIFT, Key::Enter),
+                Scope::InChatSearch
+            )]
+        );
+        // No global key opens the in-chat search.
+        assert!(BINDINGS.iter().all(|b| b.scope != Scope::Global
+            || b.shortcut.logical_key != Key::F
+            || b.action == Action::FocusSearch));
+        assert_eq!(conflicts(), Vec::new());
     }
 
     #[test]

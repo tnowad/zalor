@@ -315,7 +315,12 @@ fn time_field(ui: &mut Ui, text: &mut Option<String>, minute: &mut u16) {
 pub(crate) fn shortcut_list(ui: &mut Ui) {
     let p = theme::palette(ui);
     let ctx = ui.ctx().clone();
-    for scope in [Scope::Global, Scope::Composer, Scope::Viewer] {
+    for scope in [
+        Scope::Global,
+        Scope::Composer,
+        Scope::InChatSearch,
+        Scope::Viewer,
+    ] {
         let mut rows: Vec<(String, String)> = Vec::new();
         let mut seen = Vec::new();
         for binding in BINDINGS.iter().filter(|b| b.scope == scope) {
