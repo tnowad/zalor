@@ -23,12 +23,14 @@
 //! | `React` | none: an error notice |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
+//! | `GroupTools` | polls, reminders and notes ([`group_tools`]) |
 //!
 //! Realtime controls with `act_type` `"voip"` go to the call task as well.
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
 mod call;
+mod group_tools;
 mod map;
 mod platform;
 #[cfg(test)]
@@ -129,6 +131,8 @@ struct Live<T> {
     names: Mutex<Names>,
     recent: Mutex<VecDeque<GroupMsg>>,
     receipts: UnboundedSender<GroupMsg>,
+    /// Reminders watched for the local "due" notice.
+    tools: group_tools::Tools,
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -996,7 +1000,9 @@ impl<P: Platform> Runner<P> {
             names: Mutex::new(Names::new()),
             recent: Mutex::new(VecDeque::new()),
             receipts,
+            tools: group_tools::Tools::default(),
         });
+        group_tools::spawn_timer(&live);
         live.names()
             .insert_user(&session.uid, &account.display_name);
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));
@@ -1239,6 +1245,12 @@ impl<P: Platform> Runner<P> {
             | Command::DeclineCall
             | Command::HangUpCall
             | Command::SetCallMuted { .. }) => self.call_command(c),
+            Command::GroupTools(c) => match live {
+                Some(live) => group_tools::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::Shutdown => {}
         }
     }
@@ -1335,6 +1347,7 @@ impl<P: Platform> Runner<P> {
                 }
             }
             RealtimeEvent::Message(m) => {
+                group_tools::on_message(&live, &m);
                 let g = map::group_msg(&m);
                 live.message(m.thread, &m.thread_id, g);
             }
@@ -1399,6 +1412,9 @@ impl<P: Platform> Runner<P> {
                 }) {
                     log::info!("a voip control arrived with no call task running");
                 }
+            }
+            RealtimeEvent::Control(c) if group_tools::handles(&c) => {
+                group_tools::control(&live, &c);
             }
             RealtimeEvent::FrameError { cmd, error, .. } => {
                 log::warn!("realtime frame error (cmd {cmd:?}): {error}");

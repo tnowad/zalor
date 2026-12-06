@@ -246,6 +246,7 @@ impl Backend for FakeBackend {
                 | Command::DeclineCall
                 | Command::HangUpCall
                 | Command::SetCallMuted { .. }) => fake_call_command(&shared, &call, c),
+                Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
                 Command::Shutdown => break,
             }
         }
@@ -253,6 +254,23 @@ impl Backend for FakeBackend {
         abort(&mut login);
         abort(&mut pinger);
         abort(&mut sync);
+    }
+}
+
+/// The demo has no boards: empty lists, and changes are refused.
+fn group_tools_reply(command: zalor_model::ToolCommand) -> ClientEvent {
+    match command {
+        zalor_model::ToolCommand::Load { conv } => {
+            ClientEvent::GroupTools(zalor_model::ToolEvent::Loaded {
+                conv,
+                polls: Some(Vec::new()),
+                reminders: Some(Vec::new()),
+                notes: Some(Vec::new()),
+            })
+        }
+        _ => ClientEvent::Error {
+            message: "Polls, reminders and notes need a Zalo account (not the demo).".into(),
+        },
     }
 }
 
