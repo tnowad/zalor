@@ -70,6 +70,7 @@ fn start_cache(model: &SharedModel) -> Option<cache::CacheSaver> {
         .ok()
 }
 
+#[expect(clippy::too_many_lines, reason = "the bootstrap, step by step")]
 fn main() -> ExitCode {
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
     zalo_client::install_crypto_provider();

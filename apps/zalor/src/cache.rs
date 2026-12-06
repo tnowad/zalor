@@ -207,7 +207,7 @@ mod tests {
                         sender: UserId::new("an"),
                         ts: Timestamp(i),
                         body: MessageBody::Text(format!("hello {i}")),
-                        reactions: Default::default(),
+                        reactions: zalor_model::Reactions::default(),
                     })
                     .collect(),
                 has_older: true,

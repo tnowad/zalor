@@ -2314,7 +2314,7 @@ mod tests {
             sender: UserId::new(if i % 3 == 0 { "me" } else { "lan" }),
             ts: Timestamp(ts_base + i * 60_000),
             body: MessageBody::Text(format!("message number {i} with some text to wrap around")),
-            reactions: Default::default(),
+            reactions: zalor_model::Reactions::default(),
         }
     }
 

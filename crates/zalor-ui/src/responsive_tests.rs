@@ -274,6 +274,8 @@ fn prefs_are_applied_and_reported() {
     let saved = UiPrefs {
         zoom: 1.0,
         chat_list_width: 400.0,
+        sidebar_collapsed: true,
+        info_open: false,
     };
     bench.app = crate::UiApp::new(bench.app.model().clone()).with_prefs(saved);
     frames(&mut bench, 2);
@@ -289,6 +291,28 @@ fn prefs_are_applied_and_reported() {
     frames(&mut bench, 1);
     assert!((bench.app.prefs().zoom - 1.1).abs() < 1e-4);
     assert!((bench.ctx.zoom_factor() - 1.1).abs() < 1e-4);
+}
+
+/// Ctrl+B folds the chat list away and back; the choice is part of the saved prefs.
+#[test]
+fn ctrl_b_toggles_the_sidebar_and_updates_the_prefs() {
+    let (model, _commands) = model(3, 5);
+    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+    frames(&mut bench, 2);
+    assert!(!bench.app.prefs().sidebar_collapsed);
+    let ctrl_b = || Event::Key {
+        key: egui::Key::B,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    bench.run(vec![ctrl_b()]);
+    frames(&mut bench, 2);
+    assert!(bench.app.prefs().sidebar_collapsed);
+    bench.run(vec![ctrl_b()]);
+    frames(&mut bench, 2);
+    assert!(!bench.app.prefs().sidebar_collapsed);
 }
 
 /// Older history arriving above keeps the message the user is reading where it was.

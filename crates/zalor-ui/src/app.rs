@@ -178,6 +178,7 @@ impl UiApp {
     pub fn with_prefs(mut self, prefs: UiPrefs) -> Self {
         self.prefs = prefs.sanitized();
         self.reported_prefs = self.prefs;
+        self.info_open = self.prefs.info_open;
         self
     }
 
@@ -403,6 +404,7 @@ impl UiApp {
         core.dispatch_all(fetches);
         drop(core);
         self.prefs.zoom = ui.ctx().zoom_factor();
+        self.prefs.info_open = self.info_open;
         let time = ui.input(|i| i.time);
         self.stats.record(time, started.elapsed(), lock_wait);
         self.stats.show(ui.ctx());
@@ -488,6 +490,9 @@ impl UiApp {
         let p = theme::palette(ui);
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;
+        if ui.input_mut(|i| i.consume_shortcut(&layout::SIDEBAR_SHORTCUT)) {
+            self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
+        }
         let in_conversation = self.section == Section::Messages && core.state().active().is_some();
         let rail_action = if !mode.single_pane() {
             egui::Panel::left("zalor-rail")
@@ -495,7 +500,9 @@ impl UiApp {
                 .resizable(false)
                 .show_separator_line(false)
                 .frame(egui::Frame::new().fill(p.rail_bg))
-                .show(ui, |ui| rail::show(ui, core.state(), self.section))
+                .show(ui, |ui| {
+                    rail::show(ui, core.state(), self.section, self.prefs.sidebar_collapsed)
+                })
                 .inner
         } else if !in_conversation {
             // Single pane: the rail becomes a bottom bar under the lists; an open
@@ -514,6 +521,9 @@ impl UiApp {
             Some(RailAction::Section(section)) => self.section = section,
             Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
             Some(RailAction::Settings) => self.dialog = Some(Dialog::Settings(Page::default())),
+            Some(RailAction::ToggleSidebar) => {
+                self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
+            }
             None => {}
         }
         Self::call_bar(ui, core);
@@ -579,13 +589,28 @@ impl UiApp {
                 Some(conv) => self.conversation_pane(ui, core, &conv, mode),
             }
         } else {
-            let width = self
-                .left_column(ui, "zalor-left-column", mode)
-                .show(ui, |ui| self.chat_list_pane(ui, core))
-                .response
-                .rect
-                .width();
-            self.note_column_width(ui, width);
+            if self.prefs.sidebar_collapsed {
+                // The banners live in the sidebar; without it they go above the conversation.
+                let gone = core.client_gone();
+                if banners::any(core.state(), gone) {
+                    egui::Panel::top("zalor-collapsed-banners")
+                        .show_separator_line(false)
+                        .frame(Self::list_frame(ui))
+                        .show(ui, |ui| {
+                            if let Some(action) = banners::show(ui, core.state(), gone) {
+                                Self::banner_action(core, action);
+                            }
+                        });
+                }
+            } else {
+                let width = self
+                    .left_column(ui, "zalor-left-column", mode)
+                    .show(ui, |ui| self.chat_list_pane(ui, core))
+                    .response
+                    .rect
+                    .width();
+                self.note_column_width(ui, width);
+            }
             match active {
                 None => {
                     egui::CentralPanel::default()
@@ -715,7 +740,7 @@ impl UiApp {
 
     fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
         // The nav column has one working entry so far; narrow windows go straight to it.
-        if !mode.single_pane() {
+        if !mode.single_pane() && !self.prefs.sidebar_collapsed {
             let width = self
                 .left_column(ui, "zalor-left-column", mode)
                 .show(ui, ContactsView::nav)

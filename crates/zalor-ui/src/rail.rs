@@ -23,6 +23,8 @@ pub enum RailAction {
     Section(Section),
     Account,
     Settings,
+    /// Collapse or expand the chat-list sidebar.
+    ToggleSidebar,
 }
 
 /// The rail badge: the count, capped at "5+" like the reference.
@@ -35,7 +37,12 @@ pub fn badge_label(unread: u32) -> Option<String> {
 }
 
 /// Draws the rail into `ui` (the whole rail panel).
-pub fn show(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> {
+pub fn show(
+    ui: &mut Ui,
+    state: &State,
+    section: Section,
+    sidebar_collapsed: bool,
+) -> Option<RailAction> {
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
@@ -92,6 +99,23 @@ pub fn show(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> 
     );
     if tile(ui, settings, icons::GEAR_SIX, "Settings", false, None) {
         action = Some(RailAction::Settings);
+    }
+    // Above Settings: the sidebar toggle, lit while the sidebar is shown.
+    let toggle = settings.translate(vec2(0.0, -(TILE.y + 8.0)));
+    let hint = if sidebar_collapsed {
+        "Show the sidebar (Ctrl+B)"
+    } else {
+        "Hide the sidebar (Ctrl+B)"
+    };
+    if tile(
+        ui,
+        toggle,
+        icons::SIDEBAR_SIMPLE,
+        hint,
+        !sidebar_collapsed,
+        None,
+    ) {
+        action = Some(RailAction::ToggleSidebar);
     }
     action
 }
