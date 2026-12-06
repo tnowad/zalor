@@ -10,6 +10,7 @@
 //!
 //! Zalo counts every tap, so one person can react many times and with several icons.
 
+use crate::i18n::{t, tf};
 use egui::{
     Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Stroke,
     Ui, Vec2, vec2,
@@ -77,14 +78,17 @@ pub fn chip_hover(state: &State, r: &Reactions) -> String {
         .map(|(u, _)| state.display_name(u))
         .collect();
     if people.len() > NAMES {
-        let more = format!("and {} more", people.len() - NAMES);
+        let more = tf(
+            "common.and_more",
+            &[("n", &(people.len() - NAMES).to_string())],
+        );
         return format!("{}, {more}", names.join(", "));
     }
     let last = names.pop().unwrap_or_default();
     if names.is_empty() {
         last.to_owned()
     } else {
-        format!("{} and {last}", names.join(", "))
+        tf("react.and", &[("names", &names.join(", ")), ("last", last)])
     }
 }
 
@@ -98,7 +102,7 @@ pub fn palette(ui: &mut Ui, has_mine: bool) -> Option<Pick> {
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 2.0;
         for emoji in PALETTE {
-            if emoji_cell(ui, emoji, "React").clicked() {
+            if emoji_cell(ui, emoji, t("react.react")).clicked() {
                 pick = Some(Pick::Icon(emoji.to_owned()));
             }
         }
@@ -115,7 +119,7 @@ pub fn palette(ui: &mut Ui, has_mine: bool) -> Option<Pick> {
                     .frame_when_inactive(false),
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text("Remove my reactions");
+                .on_hover_text(t("react.remove_mine"));
             if x.clicked() {
                 pick = Some(Pick::Remove);
             }
@@ -214,8 +218,8 @@ pub fn react_button(
         ui.data_mut(|d| d.remove::<Rect>(palette_id));
     }
     let _ = button.on_hover_text(match current {
-        Some(_) => "React again (hover for more)",
-        None => "Like (hover for more)",
+        Some(_) => t("react.again"),
+        None => t("react.like"),
     });
     pick
 }
@@ -272,7 +276,7 @@ impl WhoReacted {
         ui.add_space(8.0);
         ui.horizontal_wrapped(|ui| {
             ui.add_space(12.0);
-            let all = format!("All {}", count_text(r.total()));
+            let all = tf("react.all", &[("n", &count_text(r.total()))]);
             if ui.selectable_label(self.tab.is_none(), all).clicked() {
                 self.tab = None;
             }
@@ -367,7 +371,7 @@ fn person_row(ui: &mut Ui, state: &State, row: &PersonRow) {
             .layout(Layout::left_to_right(Align::Center)),
     );
     let label = if state.account().is_some_and(|a| a.user_id == row.user) {
-        format!("{name} (you)")
+        tf("react.you", &[("name", name)])
     } else {
         name.to_owned()
     };

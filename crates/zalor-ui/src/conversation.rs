@@ -1,5 +1,6 @@
 //! The conversation screen: header, [`MessageLog`] and composer.
 
+use crate::i18n::{t, tf};
 use egui::Ui;
 use zalor_model::{ConvId, Conversation, ConversationKind, MsgId, PinnedMessage, State};
 
@@ -61,7 +62,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
             &mut child,
             crate::icons::CARET_LEFT,
             32.0,
-            "Back to the chat list",
+            t("conv.back"),
             true,
             false,
         )
@@ -119,7 +120,11 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
             ),
         ))),
         (None, ConversationKind::Group { member_count }) => Some(ui.painter().layout_no_wrap(
-            format!("{} {member_count} members", crate::icons::USER),
+            format!(
+                "{} {}",
+                crate::icons::USER,
+                tf("conv.members", &[("n", &member_count.to_string())])
+            ),
             crate::theme::regular(13.0),
             p.text_secondary,
         )),
@@ -158,9 +163,9 @@ fn header_buttons(
         use crate::widgets::icon_button;
         ui.spacing_mut().item_spacing.x = 8.0;
         let hint = if info_open {
-            "Hide conversation info"
+            t("conv.hide_info")
         } else {
-            "Show conversation info"
+            t("conv.show_info")
         };
         if icon_button(
             ui,
@@ -179,7 +184,7 @@ fn header_buttons(
                 ui,
                 crate::icons::MAGNIFYING_GLASS,
                 32.0,
-                "Search in this conversation: coming soon",
+                t("conv.search_soon"),
                 false,
                 false,
             );
@@ -187,17 +192,17 @@ fn header_buttons(
         if direct {
             let idle = state.call().is_none();
             let hint = if idle {
-                "Voice call"
+                t("conv.voice_call")
             } else {
-                "A call is already running"
+                t("conv.call_running")
             };
             if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
                 actions.push(ConversationAction::Call);
             }
             let hint = if idle {
-                "Video call"
+                t("conv.video_call")
             } else {
-                "A call is already running"
+                t("conv.call_running")
             };
             if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
                 actions.push(ConversationAction::VideoCall);
@@ -207,7 +212,7 @@ fn header_buttons(
                 ui,
                 crate::icons::USER_PLUS,
                 32.0,
-                "Add members: coming soon",
+                t("conv.add_members_soon"),
                 false,
                 false,
             );
@@ -301,12 +306,12 @@ impl ConversationView {
             egui::Panel::top("zalor-sync-notice").show(ui, |ui| {
                 ui.add_space(4.0);
                 ui.horizontal_wrapped(|ui| {
-                    ui.weak("Earlier messages are on your phone.");
+                    ui.weak(t("conv.earlier_on_phone"));
                     if running {
                         ui.spinner();
-                        ui.weak("Syncing…");
+                        ui.weak(t("conv.syncing"));
                     } else if ui
-                        .link("Sync messages from phone")
+                        .link(t("conv.sync_phone"))
                         .on_hover_text(
                             "Copies your message history from the Zalo app on your phone. \
                              The phone asks you to confirm.",

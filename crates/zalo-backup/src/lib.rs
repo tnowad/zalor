@@ -9,6 +9,8 @@
 //! The decompressed payload is the concatenation of all files in TOC order.
 
 mod crypto;
+pub mod messages;
+pub mod sqlite;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -87,6 +89,40 @@ pub fn decrypt_to_dir(
         written.push(path);
     }
     Ok(written)
+}
+
+/// Packs `entries` into a ZDB4.0 container encrypted with `private_key`, the way Zalo PC writes
+/// them (single-stream CBC). For tests and tools: the app only reads backups.
+pub fn build(entries: &[Entry], private_key: &str) -> Vec<u8> {
+    use aes::Aes256;
+    use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
+
+    let mut payload = Vec::new();
+    for e in entries {
+        payload.extend_from_slice(&e.data);
+    }
+    let mut xz = Vec::new();
+    // Compressing an in-memory slice into a Vec cannot fail.
+    lzma_rs::xz_compress(&mut &payload[..], &mut xz).expect("xz compress to memory");
+    let be = |n: usize| u32::try_from(n).unwrap_or(u32::MAX).to_be_bytes();
+    let mut pt = MAGIC.to_vec();
+    pt.extend_from_slice(&[0u8; 8]);
+    pt.extend_from_slice(&be(entries.len()));
+    for e in entries {
+        pt.extend_from_slice(&be(e.name.len()));
+        pt.extend_from_slice(e.name.as_bytes());
+        pt.extend_from_slice(&be(e.data.len()));
+    }
+    pt.extend_from_slice(&xz);
+    while pt.len() < 32 || !pt.len().is_multiple_of(16) {
+        pt.push(0xAB);
+    }
+    let key = derive_key_v2(private_key);
+    let mut enc = cbc::Encryptor::<Aes256>::new((&key).into(), (&[0u8; 16]).into());
+    for b in pt.as_chunks_mut::<16>().0 {
+        enc.encrypt_block(b.into());
+    }
+    pt
 }
 
 fn has_db_ext(name: &str) -> bool {

@@ -33,6 +33,10 @@ zalo-realtime.workspace = true
 zalo-call.workspace = true
 zalo-call-media = { path = "../../crates/zalo-call-media" }
 base64.workspace = true
+# In-app backup: reading Zalo PC backups (src/backup.rs), and zalor's own archive.
+zalo-backup.workspace = true
+flate2.workspace = true
+thiserror.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
 log.workspace = true
 qrcode.workspace = true

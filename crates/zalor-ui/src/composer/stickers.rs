@@ -1,6 +1,7 @@
 //! The sticker panel: a keyword search, a tab per sticker pack of the user (recently used
 //! first) and a grid of sticker pictures. Pictures load through [`crate::media`].
 
+use crate::i18n::t;
 use egui::{Sense, Ui, vec2};
 use zalor_model::{State, StickerInfo};
 
@@ -49,8 +50,9 @@ impl StickerPanel {
         let edit = ui.add(
             egui::TextEdit::singleline(&mut self.search)
                 .hint_text(format!(
-                    "{} Search stickers",
-                    crate::icons::MAGNIFYING_GLASS
+                    "{} {}",
+                    crate::icons::MAGNIFYING_GLASS,
+                    t("composer.search_stickers")
                 ))
                 .desired_width(f32::INFINITY),
         );
@@ -106,14 +108,14 @@ impl StickerPanel {
                 None => {
                     ui.horizontal(|ui| {
                         ui.spinner();
-                        ui.weak("Loading stickers…");
+                        ui.weak(t("composer.stickers_loading"));
                     });
                 }
                 Some(list) if list.is_empty() => {
                     ui.weak(if searching {
-                        "No stickers found"
+                        t("composer.stickers_none_found")
                     } else {
-                        "No stickers here yet"
+                        t("composer.stickers_none")
                     });
                 }
                 Some(list) => {
@@ -145,7 +147,7 @@ impl StickerPanel {
                             ui,
                             super::icons::CLOCK_COUNTER_CLOCKWISE,
                             32.0,
-                            "Recently used",
+                            t("common.recent"),
                             true,
                             self.tab == Tab::Recent,
                         )

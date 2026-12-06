@@ -70,6 +70,9 @@ zalor react --user ID --msg MSG_ID --icon heart   # type from the stored message
 zalor recall --user ID --msg MSG_ID        # your own message; error 211 = refused/too old
 ```
 
+Settings (language, theme, notifications, start at login, keyboard shortcuts, backup and
+restore): see [docs/settings.md](docs/settings.md).
+
 Packages and releases (AppImage, Flatpak, Arch, Windows, macOS): see
 [docs/packaging.md](docs/packaging.md).
 

@@ -1,6 +1,7 @@
 //! QR login screen (docs/ui-reference.md §2 S1, §5 step 13): the zalor icon and wordmark above
 //! a card with the QR code in a frame and the login state under it.
 
+use crate::i18n::{t, tf};
 use std::time::Duration;
 
 use egui::{
@@ -61,7 +62,7 @@ impl LoginScreen {
                     });
                     ui.add_space(8.0);
                     ui.label(
-                        RichText::new("Sign in with your Zalo account")
+                        RichText::new(t("login.title"))
                             .size(15.0)
                             .color(p.text_secondary),
                     );
@@ -79,7 +80,7 @@ impl LoginScreen {
                         ui.painter().text(
                             header.center(),
                             egui::Align2::CENTER_CENTER,
-                            "Sign in with QR code",
+                            t("login.qr_button"),
                             theme::semibold(16.0),
                             p.text,
                         );
@@ -89,26 +90,27 @@ impl LoginScreen {
                         ui.add_space(24.0);
                         match state.session() {
                             Session::SignedOut => {
-                                ui.label("Scan a QR code with the Zalo app on your phone.");
+                                ui.label(t("login.scan_hint"));
                                 ui.add_space(12.0);
-                                if ui.add(primary_button("Show QR code")).clicked() {
+                                if ui.add(primary_button(t("login.show_qr"))).clicked() {
                                     action = Some(LoginAction::StartQr);
                                 }
                             }
                             Session::QrLogin(login) => action = self.qr(ui, login, now),
                             Session::SignedIn(account) => {
-                                ui.label(format!("Signed in as {}", account.display_name));
+                                ui.label(tf(
+                                    "login.signed_in_as",
+                                    &[("name", &account.display_name)],
+                                ));
                             }
                         }
                         ui.add_space(24.0);
                     });
                     ui.add_space(16.0);
                     ui.label(
-                        RichText::new(
-                            "zalor is an unofficial client, not affiliated with Zalo or VNG.",
-                        )
-                        .size(12.0)
-                        .color(p.text_secondary),
+                        RichText::new(t("login.unofficial"))
+                            .size(12.0)
+                            .color(p.text_secondary),
                     );
                 });
             });
@@ -162,29 +164,31 @@ impl LoginScreen {
         ui.add_space(12.0);
         match &login.phase {
             QrPhase::Requesting => {
-                ui.label("Requesting a QR code…");
+                ui.label(t("login.requesting"));
             }
             QrPhase::Waiting { expires_at } => {
-                ui.label("Open Zalo on your phone, tap the QR icon and scan this code.");
+                ui.label(t("login.open_zalo"));
                 if let Some(expires_at) = expires_at {
                     let left = (expires_at.millis() - now.millis()).max(0) / 1000;
-                    ui.label(RichText::new(format!("Expires in {left} s")).weak());
+                    ui.label(
+                        RichText::new(tf("login.expires", &[("n", &left.to_string())])).weak(),
+                    );
                     ui.ctx().request_repaint_after(Duration::from_secs(1));
                 }
             }
             QrPhase::Scanned { display_name, .. } => {
-                ui.label(RichText::new(format!("Scanned by {display_name}")).strong());
-                ui.label("Confirm the login on your phone.");
+                ui.label(RichText::new(tf("login.scanned_by", &[("name", display_name)])).strong());
+                ui.label(t("login.confirm_phone"));
             }
             QrPhase::Expired => {
-                ui.label("This QR code has expired.");
-                if ui.add(primary_button("Get a new code")).clicked() {
+                ui.label(t("login.expired"));
+                if ui.add(primary_button(t("login.new_code"))).clicked() {
                     action = Some(LoginAction::StartQr);
                 }
             }
             QrPhase::Failed { reason } => {
                 ui.colored_label(ui.visuals().error_fg_color, reason);
-                if ui.add(primary_button("Try again")).clicked() {
+                if ui.add(primary_button(t("login.try_again"))).clicked() {
                     action = Some(LoginAction::StartQr);
                 }
             }

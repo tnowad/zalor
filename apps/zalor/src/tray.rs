@@ -12,6 +12,7 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use zalor_ui::i18n::{t, tf};
 use zalor_ui::{ShellRequest, ShellSender, ShellStatus};
 
 use crate::settings::SharedSettings;
@@ -35,18 +36,18 @@ impl TrayModel {
 
     pub fn toggle_label(&self) -> &'static str {
         if self.visible {
-            "Hide zalor"
+            t("tray.hide")
         } else {
-            "Show zalor"
+            t("tray.show")
         }
     }
 
     pub fn unread_label(&self) -> String {
         match (self.signed_in, self.unread) {
-            (false, _) => "Not signed in".to_owned(),
-            (true, 0) => "No unread messages".to_owned(),
-            (true, 1) => "1 unread message".to_owned(),
-            (true, n) => format!("{n} unread messages"),
+            (false, _) => t("tray.not_signed_in").to_owned(),
+            (true, 0) => t("tray.no_unread").to_owned(),
+            (true, 1) => t("tray.one_unread").to_owned(),
+            (true, n) => tf("tray.n_unread", &[("n", &n.to_string())]),
         }
     }
 
@@ -66,6 +67,7 @@ pub enum TrayAction {
     ToggleCloseToTray,
     ToggleNotifications,
     TogglePreview,
+    ToggleSound,
     Quit,
 }
 
@@ -93,6 +95,9 @@ impl TrayActions {
             }
             TrayAction::TogglePreview => {
                 self.settings.update(|s| s.show_preview = !s.show_preview);
+            }
+            TrayAction::ToggleSound => {
+                self.settings.update(|s| s.notify_sound = !s.notify_sound);
             }
         }
     }
@@ -189,7 +194,7 @@ mod platform {
     use ksni::menu::{CheckmarkItem, StandardItem};
     use ksni::{MenuItem, OfflineReason, ToolTip};
 
-    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba};
+    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t};
 
     struct Sni {
         model: TrayModel,
@@ -268,22 +273,27 @@ mod platform {
                 .into(),
                 MenuItem::Separator,
                 check(
-                    "Close to tray",
+                    t("tray.close_to_tray"),
                     settings.close_to_tray,
                     TrayAction::ToggleCloseToTray,
                 ),
                 check(
-                    "Notifications",
+                    t("tray.notifications"),
                     settings.notifications,
                     TrayAction::ToggleNotifications,
                 ),
                 check(
-                    "Show message preview",
+                    t("tray.preview"),
                     settings.show_preview,
                     TrayAction::TogglePreview,
                 ),
+                check(
+                    t("tray.sound"),
+                    settings.notify_sound,
+                    TrayAction::ToggleSound,
+                ),
                 MenuItem::Separator,
-                item("Quit", TrayAction::Quit),
+                item(t("tray.quit"), TrayAction::Quit),
             ]
         }
 
@@ -372,7 +382,8 @@ mod platform {
         Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
     };
 
-    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba};
+    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t};
+    use crate::settings::SharedSettings;
 
     const ICON_SIZE: u32 = 32;
 
@@ -380,6 +391,12 @@ mod platform {
         icon: TrayIcon,
         toggle: MenuItem,
         unread: MenuItem,
+        close: CheckMenuItem,
+        notify: CheckMenuItem,
+        preview: CheckMenuItem,
+        sound: CheckMenuItem,
+        quit: MenuItem,
+        settings: SharedSettings,
         badge: bool,
     }
 
@@ -393,6 +410,17 @@ mod platform {
         fn update(&mut self, model: &TrayModel) {
             self.toggle.set_text(model.toggle_label());
             self.unread.set_text(model.unread_label());
+            // The labels follow the language, the ticks the settings (changed in Settings too).
+            let settings = self.settings.get();
+            self.close.set_text(t("tray.close_to_tray"));
+            self.close.set_checked(settings.close_to_tray);
+            self.notify.set_text(t("tray.notifications"));
+            self.notify.set_checked(settings.notifications);
+            self.preview.set_text(t("tray.preview"));
+            self.preview.set_checked(settings.show_preview);
+            self.sound.set_text(t("tray.sound"));
+            self.sound.set_checked(settings.notify_sound);
+            self.quit.set_text(t("tray.quit"));
             if let Err(e) = self.icon.set_tooltip(Some(model.tooltip())) {
                 log::debug!("cannot set the tray tooltip: {e}");
             }
@@ -422,12 +450,14 @@ mod platform {
 
     fn build(actions: TrayActions) -> Result<NativeTray, Box<dyn std::error::Error>> {
         let settings = actions.settings.get();
-        let toggle = MenuItem::new("Hide zalor", true, None);
-        let unread = MenuItem::new("Not signed in", false, None);
-        let close = CheckMenuItem::new("Close to tray", true, settings.close_to_tray, None);
-        let notify = CheckMenuItem::new("Notifications", true, settings.notifications, None);
-        let preview = CheckMenuItem::new("Show message preview", true, settings.show_preview, None);
-        let quit = MenuItem::new("Quit", true, None);
+        let toggle = MenuItem::new(t("tray.hide"), true, None);
+        let unread = MenuItem::new(t("tray.not_signed_in"), false, None);
+        let close = CheckMenuItem::new(t("tray.close_to_tray"), true, settings.close_to_tray, None);
+        let notify =
+            CheckMenuItem::new(t("tray.notifications"), true, settings.notifications, None);
+        let preview = CheckMenuItem::new(t("tray.preview"), true, settings.show_preview, None);
+        let sound = CheckMenuItem::new(t("tray.sound"), true, settings.notify_sound, None);
+        let quit = MenuItem::new(t("tray.quit"), true, None);
         let menu = Menu::new();
         menu.append(&toggle)?;
         menu.append(&unread)?;
@@ -435,6 +465,7 @@ mod platform {
         menu.append(&close)?;
         menu.append(&notify)?;
         menu.append(&preview)?;
+        menu.append(&sound)?;
         menu.append(&PredefinedMenuItem::separator())?;
         menu.append(&quit)?;
 
@@ -443,9 +474,11 @@ mod platform {
             (close.id().clone(), TrayAction::ToggleCloseToTray),
             (notify.id().clone(), TrayAction::ToggleNotifications),
             (preview.id().clone(), TrayAction::TogglePreview),
+            (sound.id().clone(), TrayAction::ToggleSound),
             (quit.id().clone(), TrayAction::Quit),
         ];
         let menu_actions = actions.clone();
+        let shared_settings = actions.settings.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             if let Some((_, action)) = ids.iter().find(|(id, _)| *id == event.id) {
                 menu_actions.run(*action);
@@ -473,6 +506,12 @@ mod platform {
             icon: builder.build()?,
             toggle,
             unread,
+            close,
+            notify,
+            preview,
+            sound,
+            quit,
+            settings: shared_settings,
             badge: false,
         })
     }
@@ -491,6 +530,40 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn labels_follow_the_language() {
+        use zalor_ui::Lang;
+        let model = TrayModel {
+            signed_in: true,
+            unread: 3,
+            visible: true,
+        };
+        zalor_ui::i18n::with_lang(Lang::Vi, || {
+            assert_eq!(model.toggle_label(), "Ẩn zalor");
+            assert_eq!(model.unread_label(), "3 tin nhắn chưa đọc");
+            assert_eq!(model.tooltip(), "zalor: 3 tin nhắn chưa đọc");
+            assert_eq!(t("tray.quit"), "Thoát");
+        });
+        zalor_ui::i18n::with_lang(Lang::En, || {
+            assert_eq!(model.unread_label(), "3 unread messages");
+        });
+    }
+
+    #[test]
+    fn the_sound_switch_toggles_the_setting() {
+        let settings = SharedSettings::new(crate::settings::Settings::default(), None);
+        let (shell, _rx) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+        let actions = TrayActions {
+            shell,
+            settings: settings.clone(),
+        };
+        assert!(settings.get().notify_sound);
+        actions.run(TrayAction::ToggleSound);
+        assert!(!settings.get().notify_sound);
+        actions.run(TrayAction::ToggleSound);
+        assert!(settings.get().notify_sound);
+    }
 
     #[test]
     fn labels_follow_the_status() {

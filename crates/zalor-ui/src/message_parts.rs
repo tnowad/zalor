@@ -6,6 +6,7 @@
 // Album cells and rows are counted in single digits; their `f32` conversions are exact.
 #![allow(clippy::cast_precision_loss)]
 
+use crate::i18n::{t, tf};
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
@@ -108,7 +109,7 @@ pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect
     let name = quote
         .sender
         .as_ref()
-        .map_or("Reply", |s| state.display_name(s));
+        .map_or(t("common.reply"), |s| state.display_name(s));
     let line = |text: String, font: FontId, color: Color32| {
         let mut job = LayoutJob::simple_singleline(text, font, color);
         for section in &mut job.sections {
@@ -376,13 +377,14 @@ pub(crate) fn paint_video(
 /// The secondary line of a file or voice card.
 pub(crate) fn file_detail(a: &Attachment) -> String {
     match a.kind {
-        AttachmentKind::Voice if a.duration_ms > 0 => {
-            format!("Voice message · {}", format_duration(a.duration_ms / 1000))
-        }
-        AttachmentKind::Voice => "Voice message".to_owned(),
-        AttachmentKind::Video { .. } => format!("{} · Video", human_size(a.size)),
+        AttachmentKind::Voice if a.duration_ms > 0 => tf(
+            "parts.voice_dur",
+            &[("t", &format_duration(a.duration_ms / 1000))],
+        ),
+        AttachmentKind::Voice => t("parts.voice_message").to_owned(),
+        AttachmentKind::Video { .. } => tf("parts.video_size", &[("size", &human_size(a.size))]),
         _ if a.size > 0 => human_size(a.size),
-        _ => "File".to_owned(),
+        _ => t("parts.file").to_owned(),
     }
 }
 
@@ -478,7 +480,7 @@ pub(crate) fn card_layout(
             }),
             c.name.clone(),
             c.detail.clone(),
-            "Contact card".to_owned(),
+            t("parts.contact_card").to_owned(),
             None,
         ),
         MessageBody::Location(l) => (
@@ -488,7 +490,7 @@ pub(crate) fn card_layout(
                 Color32::from_rgb(0xdc, 0x26, 0x26),
             )),
             if l.label.is_empty() {
-                "Location".to_owned()
+                t("parts.location").to_owned()
             } else {
                 l.label.clone()
             },
@@ -497,22 +499,22 @@ pub(crate) fn card_layout(
             } else {
                 format!("{}, {}", l.lat, l.lng)
             },
-            "Open map".to_owned(),
+            t("parts.open_map").to_owned(),
             (!l.lat.is_empty()).then(|| l.map_url()),
         ),
         MessageBody::Poll(poll) if poll.event.is_none() => (
             None,
             Some(Lead::Icon(icons::CHART_BAR, p.teal)),
-            "Poll".to_owned(),
+            t("parts.poll").to_owned(),
             poll.question.clone(),
-            "Vote on your phone".to_owned(),
+            t("parts.vote_phone").to_owned(),
             None,
         ),
         MessageBody::BankAccount(b) => (
             None,
             Some(Lead::Icon(icons::BANK, Color32::from_rgb(0x0e, 0x7c, 0x66))),
             if b.bank_name.is_empty() {
-                "Bank account".to_owned()
+                t("parts.bank_account").to_owned()
             } else {
                 b.bank_name.clone()
             },
@@ -522,17 +524,17 @@ pub(crate) fn card_layout(
                 .copied()
                 .collect::<Vec<_>>()
                 .join(" · "),
-            "Bank account".to_owned(),
+            t("parts.bank_account").to_owned(),
             None,
         ),
-        MessageBody::Todo(t) => (
+        MessageBody::Todo(task) => (
             None,
             Some(Lead::Icon(
                 icons::LIST_CHECKS,
                 Color32::from_rgb(0x16, 0xa3, 0x4a),
             )),
-            "To-do".to_owned(),
-            t.clone(),
+            t("preview.todo").to_owned(),
+            task.clone(),
             String::new(),
             None,
         ),

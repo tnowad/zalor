@@ -1,6 +1,7 @@
 //! Native file dialogs (rfd, run on a background thread so the frame never blocks), dropped
 //! files and pasted images, turned into what the model's send intents take.
 
+use crate::i18n::t;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -30,10 +31,10 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
             let dialog = rfd::FileDialog::new();
             let picked = match kind {
                 PickKind::Photos => dialog
-                    .set_title("Send photos")
-                    .add_filter("Images", PHOTO_EXTENSIONS)
+                    .set_title(t("attach.send_photos"))
+                    .add_filter(t("attach.pick_images"), PHOTO_EXTENSIONS)
                     .pick_files(),
-                PickKind::Files => dialog.set_title("Send files").pick_files(),
+                PickKind::Files => dialog.set_title(t("attach.pick_files")).pick_files(),
             };
             let _ = tx.send(picked.unwrap_or_default());
         });

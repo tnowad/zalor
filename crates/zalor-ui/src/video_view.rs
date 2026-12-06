@@ -7,6 +7,7 @@
 //! only uploads a texture when a picture's generation changed. While the peer's camera is off (or
 //! nothing arrived yet) its avatar and name show instead.
 
+use crate::i18n::t;
 use egui::{
     Color32, ColorImage, CornerRadius, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2, pos2,
     vec2,
@@ -220,40 +221,44 @@ impl VideoView {
         let total = count * (min_width + 8.0) + (count - 1.0) * gap;
         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
         let camera = if call.camera_on {
-            "Camera off"
+            t("call.camera_off")
         } else {
-            "Camera on"
+            t("call.camera_on")
         };
         if ui
             .add(button(camera, grey))
-            .on_hover_text("Turn your camera on or off")
+            .on_hover_text(t("call.camera_tip"))
             .clicked()
         {
             action = Some(CallAction::Camera(!call.camera_on));
         }
-        let mute = if call.muted { "Unmute" } else { "Mute" };
+        let mute = if call.muted {
+            t("call.unmute")
+        } else {
+            t("call.mute")
+        };
         if ui
             .add(button(mute, grey))
-            .on_hover_text("Mute or unmute your microphone")
+            .on_hover_text(t("call.mute_tip"))
             .clicked()
         {
             action = Some(CallAction::Mute(!call.muted));
         }
-        if call.phase != CallPhase::Ending && ui.add(button("Hang up", RED)).clicked() {
+        if call.phase != CallPhase::Ending && ui.add(button(t("call.hang_up"), RED)).clicked() {
             action = Some(CallAction::HangUp);
         }
         if ui
-            .add(button("Chats", grey))
-            .on_hover_text("Back to the chats; the call goes on in a small window")
+            .add(button(t("call.chats"), grey))
+            .on_hover_text(t("call.back_tip"))
             .clicked()
         {
             self.minimized = true;
         }
         if !narrow {
             let label = if self.fullscreen {
-                "Exit full screen"
+                t("call.exit_full")
             } else {
-                "Full screen"
+                t("call.full_screen")
             };
             if ui.add(button(label, grey)).clicked() {
                 self.fullscreen = !self.fullscreen;
@@ -301,7 +306,7 @@ impl VideoView {
                         );
                     }
                 }
-                if response.on_hover_text("Open the video call").clicked() {
+                if response.on_hover_text(t("call.open_video")).clicked() {
                     self.minimized = false;
                 }
             });
@@ -318,7 +323,7 @@ fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Cal
         .paint(ui, model, center, size);
     let mut line = call_bar::status_text(call, now);
     if call.phase == CallPhase::Connected && !call.peer_camera_on {
-        line = format!("{line} · camera off");
+        line = format!("{line} · {}", t("call.peer_camera_off"));
     }
     let painter = ui.painter();
     painter.text(

@@ -2,6 +2,7 @@
 //! bold, italic, underline, strikethrough | colour, size, clear | bullets, numbering, indent,
 //! outdent | undo, redo.
 
+use crate::i18n::t;
 use std::ops::Range;
 
 use egui::{Color32, Ui, vec2};
@@ -16,10 +17,10 @@ const BUTTON: f32 = 28.0;
 
 /// The official sizes, largest first, as the size menu lists them.
 pub const SIZES: [(u8, &str); 4] = [
-    (SIZE_XLARGE, "Extra large"),
-    (SIZE_LARGE, "Large"),
-    (SIZE_DEFAULT, "Medium"),
-    (SIZE_SMALL, "Small"),
+    (SIZE_XLARGE, "composer.fmt_xl"),
+    (SIZE_LARGE, "composer.fmt_l"),
+    (SIZE_DEFAULT, "composer.fmt_m"),
+    (SIZE_SMALL, "composer.fmt_s"),
 ];
 
 /// Draws the bar for `sel` (characters) of `draft`. Returns whether the draft changed (the
@@ -30,14 +31,18 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     ui.horizontal_wrapped(|ui| {
         ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
         for (what, icon, hint) in [
-            (Toggle::Bold, icons::TEXT_B, "Bold (Ctrl+B)"),
-            (Toggle::Italic, icons::TEXT_ITALIC, "Italic (Ctrl+I)"),
+            (Toggle::Bold, icons::TEXT_B, t("composer.fmt_bold")),
+            (Toggle::Italic, icons::TEXT_ITALIC, t("composer.fmt_italic")),
             (
                 Toggle::Underline,
                 icons::TEXT_UNDERLINE,
-                "Underline (Ctrl+U)",
+                t("composer.fmt_underline"),
             ),
-            (Toggle::Strike, icons::TEXT_STRIKETHROUGH, "Strikethrough"),
+            (
+                Toggle::Strike,
+                icons::TEXT_STRIKETHROUGH,
+                t("composer.fmt_strike"),
+            ),
         ] {
             let on = draft.is_on(sel.clone(), what);
             if icon_button(ui, icon, BUTTON, hint, true, on).clicked() {
@@ -51,7 +56,7 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             ui,
             icons::TEXT_A_UNDERLINE,
             BUTTON,
-            "Text colour",
+            t("composer.fmt_colour"),
             true,
             current.color.is_some(),
         );
@@ -60,12 +65,13 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             .show(|ui| {
                 ui.horizontal(|ui| {
                     for (rgb, name) in COLORS {
-                        if swatch(ui, Some(rgb), name, current.color == Some(rgb)).clicked() {
+                        if swatch(ui, Some(rgb), t(name), current.color == Some(rgb)).clicked() {
                             draft.set_color(sel.clone(), Some(rgb));
                             changed = true;
                         }
                     }
-                    if swatch(ui, None, "Black (default)", current.color.is_none()).clicked() {
+                    if swatch(ui, None, t("composer.fmt_black"), current.color.is_none()).clicked()
+                    {
                         draft.set_color(sel.clone(), None);
                         changed = true;
                     }
@@ -75,7 +81,7 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             ui,
             icons::TEXT_T,
             BUTTON,
-            "Font size",
+            t("composer.fmt_size"),
             true,
             current.size.is_some(),
         );
@@ -84,22 +90,39 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             .show(|ui| {
                 let now = current.size.unwrap_or(SIZE_DEFAULT);
                 for (px, name) in SIZES {
-                    let text = egui::RichText::new(name).size(f32::from(px));
+                    let text = egui::RichText::new(t(name)).size(f32::from(px));
                     if ui.selectable_label(now == px, text).clicked() {
                         draft.set_size(sel.clone(), px);
                         changed = true;
                     }
                 }
             });
-        if icon_button(ui, icons::ERASER, BUTTON, "Clear formatting", true, false).clicked() {
+        if icon_button(
+            ui,
+            icons::ERASER,
+            BUTTON,
+            t("composer.fmt_clear"),
+            true,
+            false,
+        )
+        .clicked()
+        {
             draft.clear_format(sel.clone());
             changed = true;
         }
         separator(ui);
         let list = draft.list_of(sel);
         for (kind, icon, hint) in [
-            (ListKind::Bullet, icons::LIST_BULLETS, "Bulleted list"),
-            (ListKind::Numbered, icons::LIST_NUMBERS, "Numbered list"),
+            (
+                ListKind::Bullet,
+                icons::LIST_BULLETS,
+                t("composer.fmt_bullets"),
+            ),
+            (
+                ListKind::Numbered,
+                icons::LIST_NUMBERS,
+                t("composer.fmt_numbers"),
+            ),
         ] {
             if icon_button(ui, icon, BUTTON, hint, true, list == Some(kind)).clicked() {
                 draft.toggle_list(sel, kind);
@@ -110,7 +133,7 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             ui,
             icons::TEXT_INDENT,
             BUTTON,
-            "Increase indent (Tab)",
+            t("composer.fmt_indent"),
             true,
             false,
         )
@@ -123,7 +146,7 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             ui,
             icons::TEXT_OUTDENT,
             BUTTON,
-            "Decrease indent (Shift+Tab)",
+            t("composer.fmt_outdent"),
             true,
             false,
         )
@@ -137,7 +160,7 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             ui,
             icons::ARROW_U_UP_LEFT,
             BUTTON,
-            "Undo (Ctrl+Z)",
+            t("composer.fmt_undo"),
             draft.can_undo(),
             false,
         )
@@ -149,7 +172,7 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
             ui,
             icons::ARROW_U_UP_RIGHT,
             BUTTON,
-            "Redo (Ctrl+Y)",
+            t("composer.fmt_redo"),
             draft.can_redo(),
             false,
         )

@@ -9,6 +9,7 @@
 //! Lock order: the UI thread may call egui while holding the model lock; the model thread never
 //! holds the lock while it wakes the UI or calls the [`NoticeSink`].
 
+use crate::i18n::{t, tf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -194,9 +195,9 @@ impl ModelCore {
         MessageNotice {
             conv: conv.clone(),
             sender_name: if group {
-                "Reminder".to_owned()
+                t("model.reminder").to_owned()
             } else {
-                format!("Reminder · {conv_name}")
+                tf("model.reminder_in", &[("conv", &conv_name)])
             },
             conv_name,
             group,
@@ -251,9 +252,9 @@ impl ModelCore {
                 ..
             } if ringing == Some(*id) || ringing.is_none() => {
                 let text = match outcome {
-                    zalor_model::CallOutcome::Missed => "Missed call",
-                    zalor_model::CallOutcome::Declined => "Call declined",
-                    _ => "Call ended",
+                    zalor_model::CallOutcome::Missed => t("call.missed"),
+                    zalor_model::CallOutcome::Declined => t("call.declined"),
+                    _ => t("call.ended"),
                 };
                 CallNotice::Over {
                     call_id: *id,
@@ -265,7 +266,7 @@ impl ModelCore {
             {
                 CallNotice::Over {
                     call_id: *call_id,
-                    text: "Call answered".to_owned(),
+                    text: t("call.answered").to_owned(),
                 }
             }
             _ => return,

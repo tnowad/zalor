@@ -34,6 +34,22 @@ pub struct Settings {
     pub sidebar_collapsed: bool,
     /// The conversation info panel is open.
     pub info_panel_open: bool,
+    /// Light, dark or follow the system. Applied at startup.
+    pub theme: zalor_ui::ThemeChoice,
+    /// The interface language's code (`en`, `vi`); empty follows the system locale.
+    pub language: String,
+    /// A short sound with each notification.
+    pub notify_sound: bool,
+    /// Announce incoming calls.
+    pub notify_calls: bool,
+    /// No notifications during these hours.
+    pub dnd: zalor_ui::DoNotDisturb,
+    /// Start zalor at login (the autostart entry is written by [`crate::autostart`]).
+    pub autostart: bool,
+    /// ... with the window closed to the tray.
+    pub start_minimized: bool,
+    /// Muted conversations and when each mute ends.
+    pub mutes: zalor_ui::MuteList,
 }
 
 impl Settings {
@@ -46,6 +62,43 @@ impl Settings {
             info_open: self.info_panel_open,
         }
         .sanitized()
+    }
+
+    /// The preferences the Settings dialog edits.
+    pub fn app_prefs(&self) -> zalor_ui::AppPrefs {
+        zalor_ui::AppPrefs {
+            theme: self.theme,
+            language: zalor_ui::Lang::from_code(&self.language),
+            notify: zalor_ui::NotifyPrefs {
+                enabled: self.notifications,
+                sound: self.notify_sound,
+                preview: self.show_preview,
+                calls: self.notify_calls,
+                dnd: self.dnd,
+            },
+            close_to_tray: self.close_to_tray,
+            autostart: self.autostart,
+            start_minimized: self.start_minimized,
+            mutes: std::sync::Arc::new(self.mutes.clone()),
+        }
+    }
+
+    /// Takes what the Settings dialog edited.
+    pub fn set_app_prefs(&mut self, prefs: &zalor_ui::AppPrefs) {
+        self.theme = prefs.theme;
+        self.language = prefs
+            .language
+            .map(|l| l.code().to_owned())
+            .unwrap_or_default();
+        self.notifications = prefs.notify.enabled;
+        self.notify_sound = prefs.notify.sound;
+        self.show_preview = prefs.notify.preview;
+        self.notify_calls = prefs.notify.calls;
+        self.dnd = prefs.notify.dnd;
+        self.close_to_tray = prefs.close_to_tray;
+        self.autostart = prefs.autostart;
+        self.start_minimized = prefs.start_minimized;
+        self.mutes = (*prefs.mutes).clone();
     }
 
     /// Takes the window's layout preferences.
@@ -72,6 +125,14 @@ impl Default for Settings {
             chat_list_width: 320,
             sidebar_collapsed: false,
             info_panel_open: true,
+            theme: zalor_ui::ThemeChoice::System,
+            language: String::new(),
+            notify_sound: true,
+            notify_calls: true,
+            dnd: zalor_ui::DoNotDisturb::default(),
+            autostart: false,
+            start_minimized: false,
+            mutes: zalor_ui::MuteList::default(),
         }
     }
 }
@@ -214,10 +275,56 @@ mod tests {
             chat_list_width: 360,
             sidebar_collapsed: true,
             info_panel_open: false,
+            theme: zalor_ui::ThemeChoice::Dark,
+            language: "vi".into(),
+            notify_sound: false,
+            notify_calls: false,
+            dnd: zalor_ui::DoNotDisturb {
+                enabled: true,
+                start_minute: 23 * 60,
+                end_minute: 6 * 60 + 30,
+            },
+            autostart: true,
+            start_minimized: true,
+            mutes: {
+                let mut mutes = zalor_ui::MuteList::default();
+                mutes.mute("g1", 1_900_000_000_000);
+                mutes.mute("u2", zalor_ui::mute::FOREVER);
+                mutes
+            },
         };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);
         assert!(!dir.join("settings.json.tmp").exists());
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// The Settings dialog's view and the stored settings convert both ways without loss, and
+    /// the theme and language survive a restart (a save and a load).
+    #[test]
+    fn app_prefs_round_trip() {
+        let dir = temp_dir("app-prefs");
+        let mut settings = Settings::default();
+        let mut prefs = settings.app_prefs();
+        assert_eq!(prefs.theme, zalor_ui::ThemeChoice::System);
+        assert_eq!(prefs.language, None);
+        assert!(prefs.notify.enabled && prefs.notify.sound && prefs.close_to_tray);
+        prefs.theme = zalor_ui::ThemeChoice::Light;
+        prefs.language = Some(zalor_ui::Lang::Vi);
+        prefs.notify.sound = false;
+        prefs.notify.dnd.enabled = true;
+        prefs.autostart = true;
+        std::sync::Arc::make_mut(&mut prefs.mutes).mute("c", 5);
+        settings.set_app_prefs(&prefs);
+        assert_eq!(settings.app_prefs(), prefs);
+        save(&dir, &settings).unwrap();
+        let again = load(&dir);
+        assert_eq!(again.app_prefs(), prefs);
+        assert_eq!(again.language, "vi");
+        // An unknown language code falls back to the system's.
+        let mut odd = again;
+        odd.language = "tlh".into();
+        assert_eq!(odd.app_prefs().language, None);
         fs::remove_dir_all(&dir).unwrap();
     }
 

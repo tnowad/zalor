@@ -119,6 +119,25 @@ pub trait DesktopHooks {
     /// ([`crate::LaunchOptions::prefs`]). Not called while a splitter is being dragged.
     fn prefs_changed(&mut self, _prefs: &crate::UiPrefs) {}
 
+    /// The stored app preferences (theme, language, notifications, start-up, mutes). Read when
+    /// the window starts and again on every root pass, so a change made elsewhere (the tray
+    /// menu) shows up in Settings. `None` keeps the window's own defaults.
+    fn app_prefs(&mut self) -> Option<crate::AppPrefs> {
+        None
+    }
+
+    /// The Settings dialog changed the app preferences; store and apply them.
+    fn app_prefs_changed(&mut self, _prefs: &crate::AppPrefs) {}
+
+    /// The user asked for a backup job (Settings, Sync & backup). Must not block: run it on a
+    /// thread and report through [`Self::backup_status`].
+    fn backup_request(&mut self, _request: crate::BackupRequest) {}
+
+    /// How the backup job is doing.
+    fn backup_status(&mut self) -> crate::BackupStatus {
+        crate::BackupStatus::default()
+    }
+
     /// The user closed the window. Return `true` to close it to the tray (the process, tray,
     /// notifier and client keep running) instead of quitting.
     fn close_to_tray(&mut self) -> bool {

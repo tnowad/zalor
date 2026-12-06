@@ -9,6 +9,7 @@
 //!
 //! An empty name lets the client name the group after its members.
 
+use crate::i18n::{t, tf};
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
@@ -94,10 +95,14 @@ impl NewGroupDialog {
                 self.photo = Some(path);
             }
         }
-        let (create, closed) =
-            modal::show(ctx, "zalor-new-group", "Create group", 420.0, true, |ui| {
-                self.body(ui, state)
-            });
+        let (create, closed) = modal::show(
+            ctx,
+            "zalor-new-group",
+            t("chats.create_group"),
+            420.0,
+            true,
+            |ui| self.body(ui, state),
+        );
         if !create {
             return (None, closed);
         }
@@ -106,7 +111,7 @@ impl NewGroupDialog {
             match std::fs::read(path) {
                 Ok(bytes) => group.avatar = Some(bytes),
                 Err(e) => {
-                    self.error = Some(format!("Cannot read the photo: {e}"));
+                    self.error = Some(tf("newgroup.err_photo", &[("e", &e.to_string())]));
                     return (None, false);
                 }
             }
@@ -127,16 +132,16 @@ impl NewGroupDialog {
                 icons::IMAGE
             };
             let hint = if self.photo.is_some() {
-                "Photo chosen (click to change)"
+                t("newgroup.photo_chosen")
             } else {
-                "Choose a group photo"
+                t("newgroup.choose_photo")
             };
             if widgets::icon_button(ui, label, 40.0, hint, self.pick.is_none(), false).clicked() {
                 self.pick = Some(pick::spawn_dialog(PickKind::Photos));
             }
             ui.add(
                 egui::TextEdit::singleline(&mut self.name)
-                    .hint_text("Enter group name...")
+                    .hint_text(t("newgroup.name_hint"))
                     .char_limit(MAX_NAME_CHARS)
                     .desired_width(ui.available_width() - 16.0),
             );
@@ -147,8 +152,9 @@ impl NewGroupDialog {
             ui.add(
                 egui::TextEdit::singleline(&mut self.search)
                     .hint_text(format!(
-                        "{} Search friends and recent chats",
-                        icons::MAGNIFYING_GLASS
+                        "{} {}",
+                        icons::MAGNIFYING_GLASS,
+                        t("newgroup.search")
                     ))
                     .desired_width(ui.available_width() - 16.0),
             );
@@ -165,7 +171,7 @@ impl NewGroupDialog {
                             .corner_radius(12.0)
                             .fill(p.row_selected),
                     );
-                    if chip.on_hover_text("Remove").clicked() {
+                    if chip.on_hover_text(t("common.remove")).clicked() {
                         remove = Some(id.clone());
                     }
                 }
@@ -185,7 +191,7 @@ impl NewGroupDialog {
             .show(ui, |ui| {
                 if people.is_empty() {
                     ui.add_space(12.0);
-                    ui.vertical_centered(|ui| ui.weak("Nobody found"));
+                    ui.vertical_centered(|ui| ui.weak(t("newgroup.nobody_found")));
                 }
                 for (id, name) in &people {
                     let picked = self.picked.iter().any(|(p, _)| p == id);
@@ -247,14 +253,18 @@ impl NewGroupDialog {
             Layout::right_to_left(Align::Center),
             |ui| {
                 ui.add_space(16.0);
-                let button = egui::Button::new(RichText::new("Create group").color(p.on_primary))
-                    .fill(p.primary);
+                let button =
+                    egui::Button::new(RichText::new(t("chats.create_group")).color(p.on_primary))
+                        .fill(p.primary);
                 if ui.add_enabled(problem.is_none(), button).clicked() {
                     create = true;
                 }
                 ui.label(
-                    RichText::new(format!("{} selected", self.picked.len()))
-                        .color(p.text_secondary),
+                    RichText::new(tf(
+                        "newgroup.selected",
+                        &[("n", &self.picked.len().to_string())],
+                    ))
+                    .color(p.text_secondary),
                 );
             },
         );

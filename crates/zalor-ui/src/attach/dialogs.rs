@@ -1,5 +1,6 @@
 //! The attachment dialogs: contact picker, bank accounts and the screenshot region selection.
 
+use crate::i18n::{t, tf};
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
 use zalor_model::{BankCard, State, UserId};
 
@@ -35,7 +36,7 @@ impl ContactPicker {
         let (send, closed) = modal::show(
             ctx,
             "zalor-share-contact",
-            "Share contact",
+            t("attach.share_contact_title"),
             420.0,
             true,
             |ui| {
@@ -44,7 +45,7 @@ impl ContactPicker {
                     ui.add_space(16.0);
                     ui.add(
                         egui::TextEdit::singleline(&mut self.query)
-                            .hint_text("Search friends")
+                            .hint_text(t("common.search_friends"))
                             .desired_width(380.0),
                     );
                 });
@@ -75,11 +76,11 @@ impl ContactPicker {
                             });
                         }
                         if people.is_empty() {
-                            ui.label("No friends loaded yet.");
+                            ui.label(t("attach.no_friends"));
                         }
                     });
                 footer(ui, |ui| {
-                    let label = format!("Send ({})", self.selected.len());
+                    let label = tf("attach.send_n", &[("n", &self.selected.len().to_string())]);
                     ui.add_enabled(!self.selected.is_empty(), egui::Button::new(label))
                         .clicked()
                 })
@@ -129,15 +130,15 @@ pub enum BankOutcome {
 /// The official form's rules: number `[A-Za-z0-9]{1,19}`, holder 5-50 of `[A-Z0-9 ]`.
 pub fn check_account(a: &SavedAccount) -> Result<(), &'static str> {
     if a.bin.trim().is_empty() {
-        return Err("Choose a bank.");
+        return Err(t("attach.err_bank"));
     }
     let n = &a.account_number;
     if n.is_empty() || n.len() > 19 || !n.chars().all(|c| c.is_ascii_alphanumeric()) {
-        return Err("The account number is 1-19 letters or digits.");
+        return Err(t("attach.err_account_number"));
     }
     let h = a.holder.trim();
     if !(5..=50).contains(&h.chars().count()) {
-        return Err("The account holder is 5-50 characters.");
+        return Err(t("attach.err_holder"));
     }
     Ok(())
 }
@@ -148,62 +149,67 @@ impl BankDialog {
         let ((), closed) = modal::show(
             ctx,
             "zalor-bank-card",
-            "Send bank account",
+            t("attach.send_bank_title"),
             440.0,
             true,
             |ui| {
                 let p = theme::palette(ui);
                 ui.add_space(8.0);
-                egui::Frame::new().inner_margin(egui::Margin::symmetric(16, 0)).show(ui, |ui| {
-                if saved.is_empty() {
-                    ui.label("No saved accounts yet. Add one below; it is kept on this computer only.");
-                }
-                for (i, a) in saved.iter().enumerate() {
-                    ui.horizontal(|ui| {
-                        let text = format!("{} · {} · {}", a.bank_name, a.account_number, a.holder);
-                        if ui.radio(self.chosen == Some(i), text).clicked() {
-                            self.chosen = Some(i);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(16, 0))
+                    .show(ui, |ui| {
+                        if saved.is_empty() {
+                            ui.label(t("attach.no_accounts"));
                         }
-                        if ui.small_button("Delete").clicked() {
-                            outcome = Some(BankOutcome::Delete(i));
-                            self.chosen = None;
+                        for (i, a) in saved.iter().enumerate() {
+                            ui.horizontal(|ui| {
+                                let text = format!(
+                                    "{} · {} · {}",
+                                    a.bank_name, a.account_number, a.holder
+                                );
+                                if ui.radio(self.chosen == Some(i), text).clicked() {
+                                    self.chosen = Some(i);
+                                }
+                                if ui.small_button(t("common.delete")).clicked() {
+                                    outcome = Some(BankOutcome::Delete(i));
+                                    self.chosen = None;
+                                }
+                            });
+                        }
+                        ui.separator();
+                        ui.label(egui::RichText::new(t("attach.add_account")).strong());
+                        self.bank_picker(ui, state);
+                        ui.horizontal(|ui| {
+                            ui.label(t("attach.account_number"));
+                            ui.text_edit_singleline(&mut self.form.account_number);
+                        });
+                        ui.horizontal(|ui| {
+                            ui.label(t("attach.account_holder"));
+                            if ui.text_edit_singleline(&mut self.form.holder).changed() {
+                                // The official form upper-cases as you type.
+                                self.form.holder = self.form.holder.to_uppercase();
+                            }
+                        });
+                        if let Some(e) = &self.error {
+                            ui.colored_label(p.error, e);
+                        }
+                        if ui.button(t("attach.save_account")).clicked() {
+                            match check_account(&self.form) {
+                                Ok(()) => {
+                                    let mut a = std::mem::take(&mut self.form);
+                                    let holder = a.holder.trim().to_owned();
+                                    a.holder = holder;
+                                    outcome = Some(BankOutcome::Save(a));
+                                    self.error = None;
+                                }
+                                Err(e) => self.error = Some(e.into()),
+                            }
                         }
                     });
-                }
-                ui.separator();
-                ui.label(egui::RichText::new("Add an account").strong());
-                self.bank_picker(ui, state);
-                ui.horizontal(|ui| {
-                    ui.label("Account number");
-                    ui.text_edit_singleline(&mut self.form.account_number);
-                });
-                ui.horizontal(|ui| {
-                    ui.label("Account holder");
-                    if ui.text_edit_singleline(&mut self.form.holder).changed() {
-                        // The official form upper-cases as you type.
-                        self.form.holder = self.form.holder.to_uppercase();
-                    }
-                });
-                if let Some(e) = &self.error {
-                    ui.colored_label(p.error, e);
-                }
-                if ui.button("Save account").clicked() {
-                    match check_account(&self.form) {
-                        Ok(()) => {
-                            let mut a = std::mem::take(&mut self.form);
-                            let holder = a.holder.trim().to_owned();
-                            a.holder = holder;
-                            outcome = Some(BankOutcome::Save(a));
-                            self.error = None;
-                        }
-                        Err(e) => self.error = Some(e.into()),
-                    }
-                }
-            });
                 let send = footer(ui, |ui| {
                     ui.add_enabled(
                         self.chosen.is_some_and(|i| i < saved.len()),
-                        egui::Button::new("Send"),
+                        egui::Button::new(t("common.send")),
                     )
                     .clicked()
                 });
@@ -223,18 +229,18 @@ impl BankDialog {
         let banks = state.banks();
         if banks.is_empty() {
             ui.horizontal(|ui| {
-                ui.label("Bank BIN");
+                ui.label(t("attach.bank_bin"));
                 ui.text_edit_singleline(&mut self.form.bin)
-                    .on_hover_text("The bank list is loading; you can type the 6-digit BIN.");
+                    .on_hover_text(t("attach.bank_loading"));
             });
             ui.horizontal(|ui| {
-                ui.label("Bank name");
+                ui.label(t("attach.bank_name"));
                 ui.text_edit_singleline(&mut self.form.bank_name);
             });
             return;
         }
         let current = if self.form.bank_name.is_empty() {
-            "Choose a bank".to_owned()
+            t("attach.choose_bank").to_owned()
         } else {
             self.form.bank_name.clone()
         };
@@ -331,85 +337,99 @@ impl CropDialog {
         };
         let (w, h) = self.image.dimensions();
         let mut outcome = CropOutcome::Open;
-        let ((), closed) = modal::show(ctx, "zalor-screenshot", "Screenshot", width, true, |ui| {
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                ui.label("Drag to select a region, or send the whole screen.");
-            });
-            // Pixel sizes are far below f32's exact-integer range.
-            #[expect(clippy::cast_precision_loss)]
-            let aspect = h as f32 / w.max(1) as f32;
-            let max = vec2(width - 32.0, (screen.y * 0.7).max(200.0));
-            let mut size = vec2(max.x, max.x * aspect);
-            if size.y > max.y {
-                size = vec2(max.y / aspect.max(f32::EPSILON), max.y);
-            }
-            let (rect, response) = ui
-                .horizontal(|ui| {
+        let ((), closed) = modal::show(
+            ctx,
+            "zalor-screenshot",
+            t("composer.screenshot"),
+            width,
+            true,
+            |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
                     ui.add_space(16.0);
-                    ui.allocate_exact_size(size, Sense::drag())
-                })
-                .inner;
-            ui.painter().image(
-                texture_id,
-                rect,
-                Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-                Color32::WHITE,
-            );
-            let frac = |p: Pos2| {
-                (
-                    (p.x - rect.min.x) / rect.width(),
-                    (p.y - rect.min.y) / rect.height(),
-                )
-            };
-            if response.drag_started()
-                && let Some(p) = response.interact_pointer_pos()
-            {
-                self.drag = Some((frac(p), frac(p)));
-            }
-            if response.dragged()
-                && let (Some(p), Some((a, _))) = (response.interact_pointer_pos(), self.drag)
-            {
-                self.drag = Some((a, frac(p)));
-            }
-            if let Some(sel) = self.drag.filter(|_| self.selection().is_some()) {
-                let at =
-                    |f: (f32, f32)| rect.min + Vec2::new(f.0 * rect.width(), f.1 * rect.height());
-                let r = Rect::from_two_pos(at(sel.0), at(sel.1)).intersect(rect);
-                let shade = Color32::from_black_alpha(120);
-                for part in [
-                    Rect::from_min_max(rect.min, Pos2::new(rect.max.x, r.min.y)),
-                    Rect::from_min_max(Pos2::new(rect.min.x, r.max.y), rect.max),
-                    Rect::from_min_max(Pos2::new(rect.min.x, r.min.y), Pos2::new(r.min.x, r.max.y)),
-                    Rect::from_min_max(Pos2::new(r.max.x, r.min.y), Pos2::new(rect.max.x, r.max.y)),
-                ] {
-                    ui.painter().rect_filled(part, 0.0, shade);
+                    ui.label(t("attach.drag_region"));
+                });
+                // Pixel sizes are far below f32's exact-integer range.
+                #[expect(clippy::cast_precision_loss)]
+                let aspect = h as f32 / w.max(1) as f32;
+                let max = vec2(width - 32.0, (screen.y * 0.7).max(200.0));
+                let mut size = vec2(max.x, max.x * aspect);
+                if size.y > max.y {
+                    size = vec2(max.y / aspect.max(f32::EPSILON), max.y);
                 }
-                ui.painter().rect_stroke(
-                    r,
-                    0.0,
-                    Stroke::new(2.0, theme::palette(ui).primary),
-                    egui::StrokeKind::Outside,
+                let (rect, response) = ui
+                    .horizontal(|ui| {
+                        ui.add_space(16.0);
+                        ui.allocate_exact_size(size, Sense::drag())
+                    })
+                    .inner;
+                ui.painter().image(
+                    texture_id,
+                    rect,
+                    Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
+                    Color32::WHITE,
                 );
-            }
-            footer(ui, |ui| {
-                let sel = self.selection();
-                if ui
-                    .add_enabled(sel.is_some(), egui::Button::new("Send selection"))
-                    .clicked()
+                let frac = |p: Pos2| {
+                    (
+                        (p.x - rect.min.x) / rect.width(),
+                        (p.y - rect.min.y) / rect.height(),
+                    )
+                };
+                if response.drag_started()
+                    && let Some(p) = response.interact_pointer_pos()
                 {
-                    outcome = encode(&self.image, sel);
+                    self.drag = Some((frac(p), frac(p)));
                 }
-                if ui.button("Send whole screen").clicked() {
-                    outcome = encode(&self.image, None);
+                if response.dragged()
+                    && let (Some(p), Some((a, _))) = (response.interact_pointer_pos(), self.drag)
+                {
+                    self.drag = Some((a, frac(p)));
                 }
-                if ui.button("Retake").clicked() {
-                    outcome = CropOutcome::Retake;
+                if let Some(sel) = self.drag.filter(|_| self.selection().is_some()) {
+                    let at = |f: (f32, f32)| {
+                        rect.min + Vec2::new(f.0 * rect.width(), f.1 * rect.height())
+                    };
+                    let r = Rect::from_two_pos(at(sel.0), at(sel.1)).intersect(rect);
+                    let shade = Color32::from_black_alpha(120);
+                    for part in [
+                        Rect::from_min_max(rect.min, Pos2::new(rect.max.x, r.min.y)),
+                        Rect::from_min_max(Pos2::new(rect.min.x, r.max.y), rect.max),
+                        Rect::from_min_max(
+                            Pos2::new(rect.min.x, r.min.y),
+                            Pos2::new(r.min.x, r.max.y),
+                        ),
+                        Rect::from_min_max(
+                            Pos2::new(r.max.x, r.min.y),
+                            Pos2::new(rect.max.x, r.max.y),
+                        ),
+                    ] {
+                        ui.painter().rect_filled(part, 0.0, shade);
+                    }
+                    ui.painter().rect_stroke(
+                        r,
+                        0.0,
+                        Stroke::new(2.0, theme::palette(ui).primary),
+                        egui::StrokeKind::Outside,
+                    );
                 }
-                ui.checkbox(hide_window, "Hide zalor while capturing");
-            });
-        });
+                footer(ui, |ui| {
+                    let sel = self.selection();
+                    if ui
+                        .add_enabled(sel.is_some(), egui::Button::new(t("attach.send_selection")))
+                        .clicked()
+                    {
+                        outcome = encode(&self.image, sel);
+                    }
+                    if ui.button(t("attach.send_whole")).clicked() {
+                        outcome = encode(&self.image, None);
+                    }
+                    if ui.button(t("attach.retake")).clicked() {
+                        outcome = CropOutcome::Retake;
+                    }
+                    ui.checkbox(hide_window, t("attach.hide_while_capturing"));
+                });
+            },
+        );
         if closed && matches!(outcome, CropOutcome::Open) {
             CropOutcome::Cancel
         } else {

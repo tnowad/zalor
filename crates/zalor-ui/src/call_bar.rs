@@ -3,6 +3,7 @@
 //! camera (video calls), mute and hang up. Drawn while [`zalor_model::State::call`] is set; the
 //! pictures of a video call are [`crate::video_view`].
 
+use crate::i18n::t;
 use egui::{Button, Color32, RichText, Ui, vec2};
 use zalor_model::{Call, CallPhase, State, Timestamp, format_duration};
 
@@ -33,14 +34,18 @@ pub(crate) fn peer_picture<'a>(state: &'a State, call: &Call) -> Option<&'a str>
 
 /// The state line: "Calling…", "Ringing…", "1:05", ...
 pub fn status_text(call: &Call, now: Timestamp) -> String {
-    let kind = if call.video { "video call" } else { "call" };
     match call.phase {
-        CallPhase::Dialing => "Calling…".to_owned(),
-        CallPhase::Ringing => "Ringing…".to_owned(),
-        CallPhase::Incoming => format!("Incoming {kind}"),
-        CallPhase::Connecting => "Connecting…".to_owned(),
+        CallPhase::Dialing => t("call.calling").to_owned(),
+        CallPhase::Ringing => t("call.ringing").to_owned(),
+        CallPhase::Incoming => t(if call.video {
+            "call.incoming_video"
+        } else {
+            "call.incoming_voice"
+        })
+        .to_owned(),
+        CallPhase::Connecting => t("common.connecting").to_owned(),
         CallPhase::Connected => format_duration(call.elapsed_secs(now)),
-        CallPhase::Ending => "Ending…".to_owned(),
+        CallPhase::Ending => t("call.ending").to_owned(),
     }
 }
 
@@ -97,40 +102,40 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 ui.label(RichText::new(status_text(call, now)).color(on));
                 if call.peer_muted && call.phase == CallPhase::Connected {
                     ui.label(
-                        RichText::new(format!("{} muted", icons::MICROPHONE_SLASH))
+                        RichText::new(format!("{} {}", icons::MICROPHONE_SLASH, t("call.muted")))
                             .color(on.gamma_multiply(0.8)),
                     )
-                    .on_hover_text("They muted their microphone");
+                    .on_hover_text(t("call.peer_muted_tip"));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if call.phase == CallPhase::Ending {
                         ui.spinner();
                         return;
                     }
-                    if ui.add(filled("Hang up", RED)).clicked() {
+                    if ui.add(filled(t("call.hang_up"), RED)).clicked() {
                         action = Some(CallAction::HangUp);
                     }
                     let (label, fill) = if call.muted {
-                        ("Unmute", Color32::from_black_alpha(90))
+                        (t("call.unmute"), Color32::from_black_alpha(90))
                     } else {
-                        ("Mute", Color32::from_white_alpha(40))
+                        (t("call.mute"), Color32::from_white_alpha(40))
                     };
                     if ui
                         .add(filled(label, fill))
-                        .on_hover_text("Mute or unmute your microphone")
+                        .on_hover_text(t("call.mute_tip"))
                         .clicked()
                     {
                         action = Some(CallAction::Mute(!call.muted));
                     }
                     if call.video {
                         let (label, fill) = if call.camera_on {
-                            ("Camera off", Color32::from_white_alpha(40))
+                            (t("call.camera_off"), Color32::from_white_alpha(40))
                         } else {
-                            ("Camera on", Color32::from_black_alpha(90))
+                            (t("call.camera_on"), Color32::from_black_alpha(90))
                         };
                         if ui
                             .add(filled(label, fill))
-                            .on_hover_text("Turn your camera on or off")
+                            .on_hover_text(t("call.camera_tip"))
                             .clicked()
                         {
                             action = Some(CallAction::Camera(!call.camera_on));
@@ -146,9 +151,9 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
 fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> Option<CallAction> {
     let mut action = None;
     let title = if call.video {
-        "Incoming video call"
+        t("call.incoming_video")
     } else {
-        "Incoming call"
+        t("call.incoming_voice")
     };
     modal::show(
         ctx,
@@ -178,18 +183,21 @@ fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> 
                     let width = buttons * 96.0 + (buttons - 1.0) * 16.0;
                     ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
                     ui.spacing_mut().item_spacing.x = 16.0;
-                    if ui.add(filled("Decline", RED)).clicked() {
+                    if ui.add(filled(t("call.decline"), RED)).clicked() {
                         action = Some(CallAction::Decline);
                     }
                     if call.video
                         && ui
-                            .add(filled("Voice only", Color32::from_rgb(0x47, 0x55, 0x69)))
-                            .on_hover_text("Answer with your camera off")
+                            .add(filled(
+                                t("call.voice_only"),
+                                Color32::from_rgb(0x47, 0x55, 0x69),
+                            ))
+                            .on_hover_text(t("call.voice_only_tip"))
                             .clicked()
                     {
                         action = Some(CallAction::AnswerVoiceOnly);
                     }
-                    if ui.add(filled("Accept", GREEN)).clicked() {
+                    if ui.add(filled(t("call.accept"), GREEN)).clicked() {
                         action = Some(CallAction::Answer);
                     }
                 });

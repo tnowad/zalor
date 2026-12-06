@@ -15,6 +15,7 @@ pub mod cards;
 pub mod forms;
 pub mod time;
 
+use crate::i18n::t;
 use egui::{Align2, Context, RichText, vec2};
 use zalor_model::group_tools::{Note, PollId, Reminder};
 use zalor_model::{ConvId, Timestamp, ToolCommand};
@@ -311,7 +312,7 @@ fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {
                         ui.set_width(280.0);
                         ui.horizontal(|ui| {
                             ui.label(
-                                RichText::new(format!("{} Reminder", icons::BELL))
+                                RichText::new(format!("{} {}", icons::BELL, t("model.reminder")))
                                     .font(theme::semibold(14.0))
                                     .color(p.primary),
                             );

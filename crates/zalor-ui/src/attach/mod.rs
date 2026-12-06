@@ -15,6 +15,7 @@ mod dialogs;
 pub mod pick;
 pub mod store;
 
+use crate::i18n::{t, tf};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -154,7 +155,7 @@ impl AttachUi {
             });
         match spawned {
             Ok(_) => self.shot = (Some(conv.clone()), Shot::Capturing(rx)),
-            Err(e) => self.notice = Some(format!("Cannot take a screenshot: {e}")),
+            Err(e) => self.notice = Some(tf("attach.err_screenshot", &[("e", &e.to_string())])),
         }
     }
 
@@ -211,7 +212,7 @@ impl AttachUi {
                             .send_photos(conv, vec![photo], false, time_fmt::now());
                     core.dispatch_all(cmd);
                 }
-                Err(e) => self.notice = Some(format!("Cannot paste the image: {e}")),
+                Err(e) => self.notice = Some(tf("attach.err_paste", &[("e", e.as_str())])),
             }
         }
         if shot {
@@ -288,7 +289,7 @@ impl AttachUi {
             }
             Err(e) => {
                 log::debug!("screenshot failed: {e}");
-                self.notice = Some(format!("Screenshot failed: {e}"));
+                self.notice = Some(tf("attach.err_screenshot_failed", &[("e", e.as_str())]));
                 self.shot = (None, Shot::Idle);
             }
         }
@@ -328,16 +329,24 @@ impl AttachUi {
                     let mut request = None;
                     ui.horizontal(|ui| {
                         for (icon, hint, r) in [
-                            (icons::IMAGE, "Send photos", AttachRequest::PickPhotos),
-                            (icons::PAPERCLIP, "Attach a file", AttachRequest::AttachFile),
+                            (
+                                icons::IMAGE,
+                                t("attach.send_photos"),
+                                AttachRequest::PickPhotos,
+                            ),
+                            (
+                                icons::PAPERCLIP,
+                                t("attach.attach_file"),
+                                AttachRequest::AttachFile,
+                            ),
                             (
                                 icons::IDENTIFICATION_CARD,
-                                "Share a contact",
+                                t("attach.share_contact"),
                                 AttachRequest::ShareContact,
                             ),
                             (
                                 icons::SELECTION,
-                                "Screenshot (Ctrl+Alt+S; Ctrl+Alt+A hides zalor)",
+                                t("attach.screenshot_tip"),
                                 AttachRequest::Screenshot,
                             ),
                         ] {
@@ -347,7 +356,7 @@ impl AttachUi {
                         }
                         if ui
                             .small_button("STK")
-                            .on_hover_text("Send a bank account")
+                            .on_hover_text(t("attach.send_bank"))
                             .clicked()
                         {
                             request = Some(AttachRequest::BankAccount);
@@ -428,7 +437,7 @@ impl AttachUi {
                 }
                 CropOutcome::Failed(e) => {
                     self.shot = (None, Shot::Idle);
-                    self.notice = Some(format!("The screenshot failed: {e}"));
+                    self.notice = Some(tf("attach.err_screenshot_failed", &[("e", e.as_str())]));
                 }
             }
         }
@@ -436,7 +445,7 @@ impl AttachUi {
 
     fn save_prefs(&mut self) {
         if let Err(e) = self.store.save(&self.prefs) {
-            self.notice = Some(format!("Could not save: {e}"));
+            self.notice = Some(tf("attach.err_save", &[("e", e.as_str())]));
         }
     }
 }
@@ -469,7 +478,8 @@ pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
                                 .desired_width(80.0)
                                 .show_percentage(),
                         );
-                        if widgets::icon_button(ui, icons::X, 20.0, "Cancel", true, false).clicked()
+                        if widgets::icon_button(ui, icons::X, 20.0, t("common.cancel"), true, false)
+                            .clicked()
                         {
                             cancel = state.cancel_upload(u.local_id);
                         }
@@ -493,7 +503,7 @@ fn drop_overlay(ctx: &Context) {
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
-        "Drop to send",
+        t("attach.drop_to_send"),
         theme::semibold(20.0),
         egui::Color32::WHITE,
     );

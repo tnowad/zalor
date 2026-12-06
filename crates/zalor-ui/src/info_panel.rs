@@ -2,6 +2,7 @@
 //! avatar and name, quick actions, then collapsible sections for members, reminders, polls and
 //! notes (`group_tools`), photos and videos, files and links found in the loaded messages.
 
+use crate::i18n::{t, tf};
 use std::collections::{HashMap, HashSet};
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, Vec2, vec2};
@@ -105,9 +106,15 @@ impl InfoPanel {
                 intents = self.show(ui, state, conv);
                 let button = Rect::from_min_size(top + vec2(-44.0, 18.0), Vec2::splat(32.0));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
-                close =
-                    crate::widgets::icon_button(&mut child, icons::X, 32.0, "Close", true, false)
-                        .clicked();
+                close = crate::widgets::icon_button(
+                    &mut child,
+                    icons::X,
+                    32.0,
+                    t("common.close"),
+                    true,
+                    false,
+                )
+                .clicked();
             });
         (close || response.should_close(), intents)
     }
@@ -126,9 +133,9 @@ impl InfoPanel {
             header.center(),
             Align2::CENTER_CENTER,
             if group {
-                "Group info"
+                t("info.group_info")
             } else {
-                "Conversation info"
+                t("info.conversation_info")
             },
             theme::semibold(17.0),
             p.text,
@@ -167,37 +174,41 @@ impl InfoPanel {
                 return;
             };
             if let ConversationKind::Group { member_count } = c.kind {
-                self.section(ui, "Members", |ui| {
+                self.section(ui, t("info.members"), |ui| {
                     ui.horizontal(|ui| {
                         ui.add_space(16.0);
                         ui.label(
-                            egui::RichText::new(format!("{} {member_count} members", icons::USERS))
-                                .color(p.text),
+                            egui::RichText::new(format!(
+                                "{} {}",
+                                icons::USERS,
+                                tf("conv.members", &[("n", &member_count.to_string())])
+                            ))
+                            .color(p.text),
                         );
                     });
                 });
             }
             intents.extend(self.tool_sections(ui, state, conv, group));
-            self.section(ui, "Photos/Videos", |ui| {
+            self.section(ui, t("info.photos_videos"), |ui| {
                 media_grid(ui, state, &shared.media);
             });
-            self.section(ui, "Files", |ui| {
+            self.section(ui, t("info.files"), |ui| {
                 list(
                     ui,
                     shared.files.iter().map(|(name, size)| {
                         (icons::FILE, format!("{name} · {}", human_size(*size)), None)
                     }),
-                    "No files shared in the loaded messages",
+                    t("info.no_files"),
                 );
             });
-            self.section(ui, "Links", |ui| {
+            self.section(ui, t("info.links"), |ui| {
                 list(
                     ui,
                     shared
                         .links
                         .iter()
                         .map(|url| (icons::LINK, url.clone(), Some(url.as_str()))),
-                    "No links shared in the loaded messages",
+                    t("info.no_links"),
                 );
             });
             ui.add_space(16.0);
@@ -216,14 +227,14 @@ impl InfoPanel {
     ) -> Vec<Intent> {
         let mut intents = Vec::new();
         let now = group_tools::now();
-        self.section(ui, "Reminders", |ui| {
+        self.section(ui, t("composer.reminders"), |ui| {
             intents.extend(cards::reminders_section(ui, state, conv, group, now));
         });
         if group {
-            self.section(ui, "Polls", |ui| {
+            self.section(ui, t("composer.polls"), |ui| {
                 intents.extend(cards::polls_section(ui, state, conv, now));
             });
-            self.section(ui, "Notes", |ui| {
+            self.section(ui, t("composer.notes"), |ui| {
                 intents.extend(cards::notes_section(ui, state, conv));
             });
         }
@@ -274,13 +285,20 @@ impl InfoPanel {
 fn quick_actions(ui: &mut Ui, group: bool, pinned: bool) {
     let p = theme::palette(ui);
     let mut actions = vec![
-        (icons::BELL_SLASH, "Mute"),
-        (icons::PUSH_PIN, if pinned { "Unpin" } else { "Pin" }),
+        (icons::BELL_SLASH, t("info.mute")),
+        (
+            icons::PUSH_PIN,
+            if pinned {
+                t("info.unpin")
+            } else {
+                t("info.pin")
+            },
+        ),
     ];
     if group {
-        actions.push((icons::USER_PLUS, "Add members"));
+        actions.push((icons::USER_PLUS, t("info.add_members")));
     }
-    actions.push((icons::GEAR_SIX, "Settings"));
+    actions.push((icons::GEAR_SIX, t("info.settings")));
     let width = ui.available_width();
     let cell = 72.0;
     let (rect, _) = ui.allocate_exact_size(vec2(width, 64.0), Sense::hover());
@@ -305,7 +323,7 @@ fn quick_actions(ui: &mut Ui, group: bool, pinned: bool) {
         );
         let hit = Rect::from_center_size(Pos2::new(x, rect.center().y), vec2(cell, 64.0));
         ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::hover())
-            .on_hover_text(format!("{label}: coming soon"));
+            .on_hover_text(tf("info.coming_soon", &[("label", label)]));
     }
 }
 
@@ -313,7 +331,7 @@ fn quick_actions(ui: &mut Ui, group: bool, pinned: bool) {
 fn media_grid(ui: &mut Ui, state: &State, media: &[(String, Option<String>, bool)]) {
     let p = theme::palette(ui);
     if media.is_empty() {
-        empty(ui, "No photos or videos in the loaded messages");
+        empty(ui, t("info.no_photos"));
         return;
     }
     let gap = 4.0;
@@ -421,7 +439,12 @@ fn list<'a>(
 fn more(ui: &mut Ui, total: usize) {
     if total > SHOWN {
         ui.add_space(6.0);
-        ui.vertical_centered(|ui| ui.weak(format!("and {} more", total - SHOWN)));
+        ui.vertical_centered(|ui| {
+            ui.weak(tf(
+                "common.and_more",
+                &[("n", &(total - SHOWN).to_string())],
+            ))
+        });
     }
 }
 

@@ -6,6 +6,7 @@
 //! - Clicking a pin asks to jump to the message ([`PinAction::Open`]); the log scrolls to it, or
 //!   shows the pin's own copy when the message is not loaded.
 
+use crate::i18n::{t, tf};
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, MsgId, PinnedMessage, State};
 
@@ -57,14 +58,14 @@ impl PinBanner {
                 ui.set_height(32.0);
                 ui.add_space(12.0);
                 ui.label(
-                    egui::RichText::new(format!("Pinned messages ({})", pins.len()))
+                    egui::RichText::new(tf("pin.pinned_n", &[("n", &pins.len().to_string())]))
                         .font(theme::semibold(14.0))
                         .color(p.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                     ui.add_space(12.0);
                     if ui
-                        .link("Collapse")
+                        .link(t("pin.collapse"))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)
                         .clicked()
                     {
@@ -115,7 +116,7 @@ fn pin_row(
     let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
     let response = response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Go to the message");
+        .on_hover_text(t("pin.go_to"));
     let painter = ui.painter_at(rect);
     painter.rect_filled(
         rect,
@@ -150,12 +151,22 @@ fn pin_row(
     if busy {
         child.add(egui::Spinner::new().size(16.0));
     } else {
-        let menu = widgets::icon_button(&mut child, icons::DOTS_THREE, 32.0, "More", true, false);
+        let menu = widgets::icon_button(
+            &mut child,
+            icons::DOTS_THREE,
+            32.0,
+            t("common.more"),
+            true,
+            false,
+        );
         over_buttons |= menu.hovered();
         egui::Popup::menu(&menu)
             .align(egui::RectAlign::BOTTOM_END)
             .show(|ui| {
-                if ui.button(format!("{} Unpin", icons::PUSH_PIN)).clicked() {
+                if ui
+                    .button(format!("{} {}", icons::PUSH_PIN, t("info.unpin")))
+                    .clicked()
+                {
                     actions.push(RowAction::Pin(PinAction::Unpin(pin.msg.clone())));
                     ui.close();
                 }
@@ -172,7 +183,7 @@ fn pin_row(
                 .frame_when_inactive(false),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Show all pinned messages");
+            .on_hover_text(t("pin.show_all"));
         over_buttons |= toggle.hovered();
         if toggle.clicked() {
             actions.push(RowAction::Expand);
@@ -208,7 +219,8 @@ fn paint_pin_text(
     );
     let text_left = tile.max.x + 10.0;
     let text_width = (rect.max.x - buttons - text_left).max(40.0);
-    let heading = painter.layout_no_wrap("Message".to_owned(), theme::semibold(13.0), p.text);
+    let heading =
+        painter.layout_no_wrap(t("pin.message").to_owned(), theme::semibold(13.0), p.text);
     let sender = sender_name(state, pin);
     let mut job = egui::text::LayoutJob::default();
     if !sender.is_empty() {
@@ -250,7 +262,7 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
     let ((), closed) = crate::modal::show(
         ctx,
         "zalor-pin-preview",
-        "Pinned message",
+        t("pin.pinned_message"),
         400.0,
         true,
         |ui| {
@@ -274,10 +286,13 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
                     );
                     let mut when = Vec::new();
                     if pin.ts.millis() > 0 {
-                        when.push(format!("Sent {}", crate::time_fmt::clock(pin.ts)));
+                        when.push(tf("pin.sent", &[("time", &crate::time_fmt::clock(pin.ts))]));
                     }
                     if pin.pinned_at.millis() > 0 {
-                        when.push(format!("pinned {}", crate::time_fmt::clock(pin.pinned_at)));
+                        when.push(tf(
+                            "pin.pinned_at",
+                            &[("time", &crate::time_fmt::clock(pin.pinned_at))],
+                        ));
                     }
                     if !when.is_empty() {
                         ui.label(

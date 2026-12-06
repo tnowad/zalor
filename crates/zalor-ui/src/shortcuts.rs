@@ -1,0 +1,411 @@
+//! The keyboard shortcut registry.
+//!
+//! Every shortcut zalor reacts to is listed once in [`BINDINGS`], with the part of the window it
+//! works in ([`Scope`]). The help dialog (Ctrl+/) prints this list, the window asks [`poll`] for
+//! the global ones, and a test ([`conflicts`]) fails when two bindings that can be active at the
+//! same time share a key. The composer's bold, italic and undo keys are listed here for the help
+//! dialog and for that test, but the composer handles them itself, because they depend on the
+//! text field's focus; Ctrl+B is bold there, so the sidebar toggle is Ctrl+Shift+B.
+//!
+//! The official client's list (Zalo PC "Hotkeys") is mostly composer keys and the screenshot
+//! chord; the global ones (search, new group, switching conversations) follow the same
+//! conventions as other chat clients.
+
+use egui::{Context, Key, KeyboardShortcut, Modifiers};
+
+use crate::i18n::t;
+use crate::layout::SIDEBAR_SHORTCUT;
+
+/// Where a shortcut works.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Scope {
+    /// Anywhere in the main window.
+    Global,
+    /// While the message box has the keyboard focus.
+    Composer,
+    /// While a picture is open full screen.
+    Viewer,
+}
+
+impl Scope {
+    /// Two scopes can be active in the same moment (and so must not share keys).
+    fn overlaps(self, other: Self) -> bool {
+        self == other || self == Self::Global || other == Self::Global
+    }
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Global => "shortcuts.scope_global",
+            Self::Composer => "shortcuts.scope_composer",
+            Self::Viewer => "shortcuts.scope_viewer",
+        }
+    }
+}
+
+/// Something a shortcut does.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Action {
+    FocusSearch,
+    NewGroup,
+    NextConversation,
+    PreviousConversation,
+    /// Conversation `n` (1 to 9) of the chat list.
+    GoTo(u8),
+    ToggleSidebar,
+    OpenSettings,
+    ShowShortcuts,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    CloseDialog,
+    Bold,
+    Italic,
+    Underline,
+    Undo,
+    Redo,
+    Send,
+    NewLine,
+    Screenshot,
+    ScreenshotHidden,
+    ViewerNext,
+    ViewerPrevious,
+}
+
+impl Action {
+    /// The language key of what it does.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::FocusSearch => "shortcuts.search",
+            Self::NewGroup => "shortcuts.new_group",
+            Self::NextConversation => "shortcuts.next_chat",
+            Self::PreviousConversation => "shortcuts.previous_chat",
+            Self::GoTo(_) => "shortcuts.go_to",
+            Self::ToggleSidebar => "shortcuts.sidebar",
+            Self::OpenSettings => "shortcuts.settings",
+            Self::ShowShortcuts => "shortcuts.help",
+            Self::ZoomIn => "shortcuts.zoom_in",
+            Self::ZoomOut => "shortcuts.zoom_out",
+            Self::ZoomReset => "shortcuts.zoom_reset",
+            Self::CloseDialog => "shortcuts.close",
+            Self::Bold => "shortcuts.bold",
+            Self::Italic => "shortcuts.italic",
+            Self::Underline => "shortcuts.underline",
+            Self::Undo => "shortcuts.undo",
+            Self::Redo => "shortcuts.redo",
+            Self::Send => "shortcuts.send",
+            Self::NewLine => "shortcuts.newline",
+            Self::Screenshot => "shortcuts.screenshot",
+            Self::ScreenshotHidden => "shortcuts.screenshot_hidden",
+            Self::ViewerNext => "shortcuts.viewer_next",
+            Self::ViewerPrevious => "shortcuts.viewer_previous",
+        }
+    }
+
+    /// Handled somewhere else than [`poll`] (its own code consumes the key).
+    fn external(self) -> bool {
+        matches!(
+            self,
+            Self::ToggleSidebar
+                | Self::ZoomIn
+                | Self::ZoomOut
+                | Self::ZoomReset
+                | Self::CloseDialog
+                | Self::Bold
+                | Self::Italic
+                | Self::Underline
+                | Self::Undo
+                | Self::Redo
+                | Self::Send
+                | Self::NewLine
+                | Self::Screenshot
+                | Self::ScreenshotHidden
+                | Self::ViewerNext
+                | Self::ViewerPrevious
+        )
+    }
+}
+
+/// One key for one action.
+#[derive(Clone, Copy, Debug)]
+pub struct Binding {
+    pub action: Action,
+    pub shortcut: KeyboardShortcut,
+    pub scope: Scope,
+}
+
+const fn bind(action: Action, modifiers: Modifiers, key: Key, scope: Scope) -> Binding {
+    Binding {
+        action,
+        shortcut: KeyboardShortcut::new(modifiers, key),
+        scope,
+    }
+}
+
+const CMD: Modifiers = Modifiers::COMMAND;
+const CMD_SHIFT: Modifiers = Modifiers::COMMAND.plus(Modifiers::SHIFT);
+const CMD_ALT: Modifiers = Modifiers::COMMAND.plus(Modifiers::ALT);
+const NONE: Modifiers = Modifiers::NONE;
+
+/// Every shortcut, in the order the help dialog lists them.
+pub const BINDINGS: &[Binding] = &[
+    bind(Action::FocusSearch, CMD, Key::F, Scope::Global),
+    bind(Action::NewGroup, CMD, Key::N, Scope::Global),
+    bind(Action::NextConversation, CMD, Key::Tab, Scope::Global),
+    bind(Action::NextConversation, CMD, Key::PageDown, Scope::Global),
+    bind(
+        Action::PreviousConversation,
+        CMD_SHIFT,
+        Key::Tab,
+        Scope::Global,
+    ),
+    bind(
+        Action::PreviousConversation,
+        CMD,
+        Key::PageUp,
+        Scope::Global,
+    ),
+    bind(Action::GoTo(1), CMD, Key::Num1, Scope::Global),
+    bind(Action::GoTo(2), CMD, Key::Num2, Scope::Global),
+    bind(Action::GoTo(3), CMD, Key::Num3, Scope::Global),
+    bind(Action::GoTo(4), CMD, Key::Num4, Scope::Global),
+    bind(Action::GoTo(5), CMD, Key::Num5, Scope::Global),
+    bind(Action::GoTo(6), CMD, Key::Num6, Scope::Global),
+    bind(Action::GoTo(7), CMD, Key::Num7, Scope::Global),
+    bind(Action::GoTo(8), CMD, Key::Num8, Scope::Global),
+    bind(Action::GoTo(9), CMD, Key::Num9, Scope::Global),
+    Binding {
+        action: Action::ToggleSidebar,
+        shortcut: SIDEBAR_SHORTCUT,
+        scope: Scope::Global,
+    },
+    bind(Action::OpenSettings, CMD, Key::Comma, Scope::Global),
+    bind(Action::ShowShortcuts, CMD, Key::Slash, Scope::Global),
+    bind(Action::ZoomIn, CMD, Key::Plus, Scope::Global),
+    bind(Action::ZoomIn, CMD, Key::Equals, Scope::Global),
+    bind(Action::ZoomOut, CMD, Key::Minus, Scope::Global),
+    bind(Action::ZoomReset, CMD, Key::Num0, Scope::Global),
+    bind(Action::CloseDialog, NONE, Key::Escape, Scope::Global),
+    bind(Action::Bold, CMD, Key::B, Scope::Composer),
+    bind(Action::Italic, CMD, Key::I, Scope::Composer),
+    bind(Action::Underline, CMD, Key::U, Scope::Composer),
+    bind(Action::Undo, CMD, Key::Z, Scope::Composer),
+    bind(Action::Redo, CMD_SHIFT, Key::Z, Scope::Composer),
+    bind(Action::Redo, CMD, Key::Y, Scope::Composer),
+    bind(Action::Send, NONE, Key::Enter, Scope::Composer),
+    bind(
+        Action::NewLine,
+        Modifiers::SHIFT,
+        Key::Enter,
+        Scope::Composer,
+    ),
+    bind(Action::Screenshot, CMD_ALT, Key::S, Scope::Global),
+    bind(Action::ScreenshotHidden, CMD_ALT, Key::A, Scope::Global),
+    bind(Action::ViewerNext, NONE, Key::ArrowRight, Scope::Viewer),
+    bind(Action::ViewerPrevious, NONE, Key::ArrowLeft, Scope::Viewer),
+];
+
+/// Pairs of bindings for different actions that share a key while both can be active. The list
+/// is empty unless two entries of [`BINDINGS`] clash.
+pub fn conflicts() -> Vec<(Action, Action)> {
+    let mut found = Vec::new();
+    for (i, a) in BINDINGS.iter().enumerate() {
+        for b in &BINDINGS[i + 1..] {
+            if a.shortcut == b.shortcut && a.action != b.action && a.scope.overlaps(b.scope) {
+                found.push((a.action, b.action));
+            }
+        }
+    }
+    found
+}
+
+/// `shortcut` for this platform: "Ctrl+F", "⌘F" on macOS. Punctuation keys are written as the
+/// character, not egui's key name ("Ctrl+," not "Ctrl+Comma").
+pub fn format(ctx: &Context, shortcut: &KeyboardShortcut) -> String {
+    let key = match shortcut.logical_key {
+        Key::Comma => ",",
+        Key::Slash => "/",
+        Key::Plus => "+",
+        Key::Equals => "=",
+        Key::Minus => "-",
+        Key::Num0 => "0",
+        Key::Num1 => "1",
+        Key::Num2 => "2",
+        Key::Num3 => "3",
+        Key::Num4 => "4",
+        Key::Num5 => "5",
+        Key::Num6 => "6",
+        Key::Num7 => "7",
+        Key::Num8 => "8",
+        Key::Num9 => "9",
+        Key::Escape => "Esc",
+        Key::PageDown => "PgDn",
+        Key::PageUp => "PgUp",
+        Key::ArrowLeft => "←",
+        Key::ArrowRight => "→",
+        other => return ctx.format_shortcut(&KeyboardShortcut::new(shortcut.modifiers, other)),
+    };
+    // egui knows the platform's modifier names; borrow them by formatting a letter key.
+    let with_letter = ctx.format_shortcut(&KeyboardShortcut::new(shortcut.modifiers, Key::A));
+    match with_letter.strip_suffix('A') {
+        Some(modifiers) => format!("{modifiers}{key}"),
+        None => key.to_owned(),
+    }
+}
+
+/// The keys of `action`, formatted for this platform.
+pub fn keys_text(ctx: &Context, action: Action) -> String {
+    BINDINGS
+        .iter()
+        .filter(|b| b.action == action)
+        .map(|b| format(ctx, &b.shortcut))
+        .collect::<Vec<_>>()
+        .join(" / ")
+}
+
+/// Consumes the global shortcuts pressed this frame and returns what they ask for. Actions whose
+/// keys other code consumes (zoom, sidebar, Escape, the composer's) are not returned.
+pub fn poll(ctx: &Context) -> Vec<Action> {
+    // egui matches a shortcut even when the press holds extra Shift or Alt, and consumes it. The
+    // keys with more modifiers go first, so Ctrl+Shift+Tab is not taken as Ctrl+Tab.
+    let mut live: Vec<&Binding> = BINDINGS
+        .iter()
+        .filter(|b| b.scope == Scope::Global && !b.action.external())
+        .collect();
+    live.sort_by_key(|b| {
+        let m = b.shortcut.modifiers;
+        std::cmp::Reverse(u8::from(m.shift) + u8::from(m.alt))
+    });
+    ctx.input_mut(|i| {
+        live.into_iter()
+            .filter(|b| i.consume_shortcut(&b.shortcut))
+            .map(|b| b.action)
+            .collect()
+    })
+}
+
+/// The label of `action`, with the number for [`Action::GoTo`] left to the caller.
+pub fn label(action: Action) -> &'static str {
+    t(action.label_key())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn no_two_shortcuts_clash() {
+        assert_eq!(conflicts(), Vec::new());
+    }
+
+    #[test]
+    fn the_checker_finds_a_clash() {
+        // The same key in the composer and globally would be reported; check the overlap rule.
+        assert!(Scope::Global.overlaps(Scope::Composer));
+        assert!(Scope::Composer.overlaps(Scope::Composer));
+        assert!(!Scope::Composer.overlaps(Scope::Viewer));
+    }
+
+    #[test]
+    fn keys_are_written_for_people() {
+        let ctx = Context::default();
+        let text = |action| keys_text(&ctx, action);
+        assert_eq!(text(Action::FocusSearch), "Ctrl+F");
+        assert_eq!(text(Action::OpenSettings), "Ctrl+,");
+        assert_eq!(text(Action::ShowShortcuts), "Ctrl+/");
+        assert_eq!(text(Action::ZoomIn), "Ctrl++ / Ctrl+=");
+        assert_eq!(text(Action::GoTo(9)), "Ctrl+9");
+        assert_eq!(text(Action::ToggleSidebar), "Ctrl+Shift+B");
+        assert_eq!(text(Action::CloseDialog), "Esc");
+        assert_eq!(text(Action::NewLine), "Shift+Enter");
+        assert_eq!(
+            text(Action::PreviousConversation),
+            "Ctrl+Shift+Tab / Ctrl+PgUp"
+        );
+    }
+
+    #[test]
+    fn bold_stays_on_ctrl_b() {
+        let bold = BINDINGS
+            .iter()
+            .find(|b| b.action == Action::Bold)
+            .expect("bold is listed");
+        assert_eq!(bold.shortcut, KeyboardShortcut::new(CMD, Key::B));
+        assert_eq!(bold.scope, Scope::Composer);
+        let sidebar = BINDINGS
+            .iter()
+            .find(|b| b.action == Action::ToggleSidebar)
+            .expect("the sidebar toggle is listed");
+        assert_ne!(sidebar.shortcut, bold.shortcut);
+        assert!(sidebar.shortcut.modifiers.shift);
+    }
+
+    #[test]
+    fn every_action_has_a_label_in_both_languages() {
+        use crate::i18n::{Lang, with_lang};
+        for b in BINDINGS {
+            for lang in Lang::ALL {
+                with_lang(lang, || {
+                    let key = b.action.label_key();
+                    assert_ne!(t(key), key, "{key} is missing in {lang:?}");
+                });
+            }
+        }
+    }
+
+    #[test]
+    fn poll_consumes_global_shortcuts() {
+        let ctx = Context::default();
+        let press = |key, modifiers| egui::Event::Key {
+            key,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let events = vec![
+            press(Key::F, Modifiers::COMMAND),
+            press(Key::Num3, Modifiers::COMMAND),
+            // Not ours: the composer's bold, and a plain letter.
+            press(Key::B, Modifiers::COMMAND),
+            press(Key::A, Modifiers::NONE),
+        ];
+        let mut got = Vec::new();
+        ctx.run_ui(
+            egui::RawInput {
+                events,
+                ..Default::default()
+            },
+            |ui| got = poll(ui.ctx()),
+        )
+        .textures_delta
+        .clear();
+        assert_eq!(got, [Action::FocusSearch, Action::GoTo(3)]);
+    }
+
+    #[test]
+    fn ctrl_tab_and_ctrl_shift_tab_are_told_apart() {
+        let ctx = Context::default();
+        let tab = |modifiers| egui::Event::Key {
+            key: Key::Tab,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers,
+        };
+        let mut got = Vec::new();
+        ctx.run_ui(
+            egui::RawInput {
+                events: vec![tab(Modifiers::COMMAND), tab(CMD_SHIFT)],
+                ..Default::default()
+            },
+            |ui| got = poll(ui.ctx()),
+        )
+        .textures_delta
+        .clear();
+        got.sort_by_key(|a| format!("{a:?}"));
+        assert_eq!(
+            got,
+            [Action::NextConversation, Action::PreviousConversation]
+        );
+    }
+}

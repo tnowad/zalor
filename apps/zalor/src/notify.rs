@@ -16,13 +16,43 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use zalor_model::ConvId;
+use zalor_ui::i18n::{t, tf};
 use zalor_ui::{CallNotice, MessageNotice, NoticeSink, ShellSender, ShellStatus};
 
 use crate::settings::{Settings, SharedSettings};
 
-/// Whether a notice should become a notification at all.
+/// Whether a notice should become a notification at all: notifications are on and nobody is
+/// looking at the window.
 pub fn should_notify(settings: &Settings, status: &ShellStatus) -> bool {
     settings.notifications && !status.attended()
+}
+
+/// The time of day the per-message decisions need.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Clock {
+    /// Milliseconds since the epoch.
+    pub now_ms: i64,
+    /// Minutes since local midnight.
+    pub minute_of_day: u16,
+}
+
+impl Clock {
+    pub fn now() -> Self {
+        use chrono::Timelike;
+        let now = chrono::Local::now();
+        Self {
+            now_ms: now.timestamp_millis(),
+            // At most 23 * 60 + 59.
+            minute_of_day: u16::try_from(now.hour() * 60 + now.minute()).unwrap_or(0),
+        }
+    }
+}
+
+/// Whether this particular message may notify: its conversation is not muted and it is not in
+/// the do-not-disturb hours. Combine with [`should_notify`].
+pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
+    !settings.mutes.is_muted(notice.conv.as_str(), clock.now_ms)
+        && !settings.dnd.active_at(clock.minute_of_day)
 }
 
 /// Limits for [`Coalescer`].
@@ -77,7 +107,7 @@ impl Toast {
                 let text = if show_preview {
                     latest.preview.clone()
                 } else {
-                    "New message".to_owned()
+                    t("notify.new_message").to_owned()
                 };
                 let text = if latest.group && show_preview {
                     format!("{}: {text}", latest.sender_name)
@@ -86,8 +116,10 @@ impl Toast {
                 };
                 let body = match (*count, show_preview) {
                     (1, _) => text,
-                    (n, true) => format!("{n} new messages\n{text}"),
-                    (n, false) => format!("{n} new messages"),
+                    (n, true) => {
+                        format!("{}\n{text}", tf("notify.n_new", &[("n", &n.to_string())]))
+                    }
+                    (n, false) => tf("notify.n_new", &[("n", &n.to_string())]),
                 };
                 (title, body)
             }
@@ -96,7 +128,13 @@ impl Toast {
                 conversations,
             } => (
                 "zalor".to_owned(),
-                format!("{messages} new messages in {conversations} conversations"),
+                tf(
+                    "notify.summary",
+                    &[
+                        ("messages", &messages.to_string()),
+                        ("conversations", &conversations.to_string()),
+                    ],
+                ),
             ),
         }
     }
@@ -244,6 +282,9 @@ impl Coalescer {
 pub trait Toaster: Send + 'static {
     fn show(&mut self, toast: &Toast, show_preview: bool);
 
+    /// Plays the notification sound, once for a batch of toasts.
+    fn sound(&mut self) {}
+
     /// A call rings (with accept and decline) or stopped ringing.
     fn call(&mut self, notice: &CallNotice);
 }
@@ -255,9 +296,9 @@ pub fn call_content(notice: &CallNotice) -> (String, String) {
             peer_name, video, ..
         } => {
             let what = if *video {
-                "Incoming video call"
+                t("notify.incoming_video")
             } else {
-                "Incoming call"
+                t("notify.incoming_call")
             };
             (peer_name.clone(), format!("{what} · zalor"))
         }
@@ -337,7 +378,10 @@ fn run(
         let settings = settings.get();
         let now = Instant::now();
         let toasts = match msg {
-            Some(Msg::Notice(notice, status)) if should_notify(&settings, &status) => {
+            Some(Msg::Notice(notice, status))
+                if should_notify(&settings, &status)
+                    && notice_allowed(&settings, &notice, Clock::now()) =>
+            {
                 coalescer.push(notice, now)
             }
             Some(Msg::Attended) => {
@@ -345,7 +389,7 @@ fn run(
                 Vec::new()
             }
             Some(Msg::Call(notice)) => {
-                if settings.notifications {
+                if settings.notifications && settings.notify_calls {
                     toaster.call(&notice);
                 }
                 coalescer.poll(now)
@@ -355,6 +399,9 @@ fn run(
         if !settings.notifications {
             coalescer.clear();
             continue;
+        }
+        if !toasts.is_empty() && settings.notify_sound {
+            toaster.sound();
         }
         for toast in &toasts {
             toaster.show(toast, settings.show_preview);
@@ -375,6 +422,8 @@ pub struct SystemToaster {
     calls: HashMap<u32, u32>,
     /// Log a missing notification daemon once, not for every message.
     warned: bool,
+    /// The notification sound, if its file could be written.
+    chime: Option<crate::sound::Chime>,
 }
 
 impl SystemToaster {
@@ -389,11 +438,26 @@ impl SystemToaster {
             #[cfg(all(unix, not(target_os = "macos")))]
             calls: HashMap::new(),
             warned: false,
+            chime: None,
         }
+    }
+
+    /// Plays the notification sound ourselves (the daemon's own is switched off, so there is
+    /// one sound, and none when the setting is off).
+    #[must_use]
+    pub fn with_chime(mut self, chime: Option<crate::sound::Chime>) -> Self {
+        self.chime = chime;
+        self
     }
 }
 
 impl Toaster for SystemToaster {
+    fn sound(&mut self) {
+        if let Some(chime) = &self.chime {
+            chime.play();
+        }
+    }
+
     fn show(&mut self, toast: &Toast, show_preview: bool) {
         let (summary, body) = toast.content(show_preview);
         let mut n = notify_rust::Notification::new();
@@ -403,7 +467,9 @@ impl Toaster for SystemToaster {
             n.icon("mail-message-new")
                 .hint(notify_rust::Hint::DesktopEntry(DESKTOP_ENTRY.into()))
                 .hint(notify_rust::Hint::Category("im.received".into()))
-                .action("default", "Open");
+                // zalor plays (or withholds) the sound itself.
+                .hint(notify_rust::Hint::SuppressSound(true))
+                .action("default", t("notify.open"));
             if let Some(id) = toast.conv().and_then(|c| self.ids.get(c)) {
                 n.id(*id);
             }
@@ -439,9 +505,9 @@ impl Toaster for SystemToaster {
                     n.urgency(notify_rust::Urgency::Critical)
                         .hint(notify_rust::Hint::Resident(true))
                         .timeout(notify_rust::Timeout::Never)
-                        .action("default", "Open")
-                        .action("accept", "Accept")
-                        .action("decline", "Decline");
+                        .action("default", t("notify.open"))
+                        .action("accept", t("call.accept"))
+                        .action("decline", t("call.decline"));
                 }
                 CallNotice::Over { call_id, .. } => {
                     // Only replaces the ringing notification; no new one for an ended call.
@@ -777,5 +843,184 @@ mod tests {
                 ("Nhóm g1".to_owned(), "2 new messages".to_owned()),
             ]
         );
+    }
+
+    fn at(hour: u16, minute: u16) -> Clock {
+        Clock {
+            now_ms: 1_000_000,
+            minute_of_day: hour * 60 + minute,
+        }
+    }
+
+    #[test]
+    fn a_muted_conversation_does_not_notify_until_the_mute_ends() {
+        let mut settings = Settings::default();
+        let n = notice("g1", "hi");
+        assert!(notice_allowed(&settings, &n, at(12, 0)));
+        settings.mutes.mute("g1", 1_000_001);
+        assert!(!notice_allowed(&settings, &n, at(12, 0)));
+        // Only that conversation.
+        assert!(notice_allowed(&settings, &notice("g2", "hi"), at(12, 0)));
+        // After the end time it notifies again.
+        let later = Clock {
+            now_ms: 1_000_001,
+            ..at(12, 0)
+        };
+        assert!(notice_allowed(&settings, &n, later));
+        settings.mutes.mute("g1", zalor_ui::mute::FOREVER);
+        assert!(!notice_allowed(&settings, &n, later));
+    }
+
+    #[test]
+    fn do_not_disturb_hours_silence_messages() {
+        let mut settings = Settings::default();
+        let n = notice("d1", "hi");
+        settings.dnd = zalor_ui::DoNotDisturb {
+            enabled: true,
+            start_minute: 22 * 60,
+            end_minute: 7 * 60,
+        };
+        assert!(!notice_allowed(&settings, &n, at(23, 30)));
+        assert!(!notice_allowed(&settings, &n, at(3, 0)));
+        assert!(notice_allowed(&settings, &n, at(7, 0)));
+        assert!(notice_allowed(&settings, &n, at(15, 0)));
+        settings.dnd.enabled = false;
+        assert!(notice_allowed(&settings, &n, at(23, 30)));
+    }
+
+    #[test]
+    fn hidden_previews_keep_the_text_out_of_the_notification() {
+        let toast = Toast::Conversation {
+            latest: notice("d1", "mật khẩu là 1234"),
+            count: 1,
+        };
+        let (title, body) = toast.content(false);
+        assert_eq!(title, "Lan");
+        assert_eq!(body, "New message");
+        assert!(!format!("{title}{body}").contains("1234"));
+        let (_, shown) = toast.content(true);
+        assert!(shown.contains("1234"));
+    }
+
+    #[test]
+    fn notification_texts_follow_the_language() {
+        use zalor_ui::Lang;
+        let toast = Toast::Conversation {
+            latest: notice("d1", "chào"),
+            count: 3,
+        };
+        zalor_ui::i18n::with_lang(Lang::Vi, || {
+            assert_eq!(
+                toast.content(false),
+                ("Lan".into(), "3 tin nhắn mới".into())
+            );
+            let one = Toast::Conversation {
+                latest: notice("d1", "chào"),
+                count: 1,
+            };
+            assert_eq!(one.content(false).1, "Tin nhắn mới");
+            assert_eq!(
+                Toast::Summary {
+                    messages: 5,
+                    conversations: 2
+                }
+                .content(true)
+                .1,
+                "5 tin nhắn mới trong 2 cuộc trò chuyện"
+            );
+            let call = CallNotice::Incoming {
+                call_id: 1,
+                conv: ConvId::new("u:1"),
+                peer_name: "Lan".into(),
+                video: true,
+            };
+            assert_eq!(call_content(&call).1, "Cuộc gọi video đến · zalor");
+        });
+    }
+
+    #[derive(Clone, Default)]
+    struct Counter {
+        shown: Arc<Mutex<usize>>,
+        sounds: Arc<Mutex<usize>>,
+        calls: Arc<Mutex<usize>>,
+    }
+
+    impl Toaster for Counter {
+        fn show(&mut self, _toast: &Toast, _show_preview: bool) {
+            *self.shown.lock().unwrap() += 1;
+        }
+
+        fn sound(&mut self) {
+            *self.sounds.lock().unwrap() += 1;
+        }
+
+        fn call(&mut self, _notice: &CallNotice) {
+            *self.calls.lock().unwrap() += 1;
+        }
+    }
+
+    fn wait_for(what: impl Fn() -> bool) {
+        let deadline = Instant::now() + Duration::from_secs(5);
+        while !what() && Instant::now() < deadline {
+            thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn the_notifier_obeys_sound_calls_and_mutes() {
+        let mut stored = Settings::default();
+        stored.mutes.mute("muted", zalor_ui::mute::FOREVER);
+        let settings = SharedSettings::new(stored, None);
+        let counter = Counter::default();
+        let notifier = Notifier::spawn(settings.clone(), limits(), counter.clone()).unwrap();
+        let away = ShellStatus::default();
+
+        // A muted conversation: nothing.
+        notifier.notice(notice("muted", "x"), &away);
+        // Another: a toast with a sound.
+        notifier.notice(notice("open", "x"), &away);
+        wait_for(|| *counter.shown.lock().unwrap() == 1);
+        assert_eq!(*counter.shown.lock().unwrap(), 1);
+        assert_eq!(*counter.sounds.lock().unwrap(), 1);
+
+        // Sound off: a toast without one.
+        settings.update(|s| s.notify_sound = false);
+        notifier.notice(notice("other", "x"), &away);
+        wait_for(|| *counter.shown.lock().unwrap() == 2);
+        assert_eq!(*counter.shown.lock().unwrap(), 2);
+        assert_eq!(*counter.sounds.lock().unwrap(), 1);
+
+        // Calls have their own switch. (Settings are read when a message is handled, so each
+        // step waits for the notifier to get to it before the next change.)
+        let settle = || thread::sleep(Duration::from_millis(150));
+        let ring = CallNotice::Incoming {
+            call_id: 7,
+            conv: ConvId::new("u:1"),
+            peer_name: "Lan".into(),
+            video: false,
+        };
+        let mut sink = notifier.clone();
+        NoticeSink::call(&mut sink, ring.clone(), &away);
+        wait_for(|| *counter.calls.lock().unwrap() == 1);
+        assert_eq!(*counter.calls.lock().unwrap(), 1);
+        settings.update(|s| s.notify_calls = false);
+        NoticeSink::call(&mut sink, ring.clone(), &away);
+        settle();
+        assert_eq!(*counter.calls.lock().unwrap(), 1, "calls switched off");
+        settings.update(|s| {
+            s.notify_calls = true;
+            s.notifications = false;
+        });
+        NoticeSink::call(&mut sink, ring.clone(), &away);
+        settle();
+        assert_eq!(
+            *counter.calls.lock().unwrap(),
+            1,
+            "notifications switched off"
+        );
+        settings.update(|s| s.notifications = true);
+        NoticeSink::call(&mut sink, ring, &away);
+        wait_for(|| *counter.calls.lock().unwrap() == 2);
+        assert_eq!(*counter.calls.lock().unwrap(), 2);
     }
 }

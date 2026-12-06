@@ -28,6 +28,7 @@
 //! - Links in text are clickable.
 //! - Asks for older history when the viewport nears the top.
 
+use crate::i18n::{t, tf};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -1272,7 +1273,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
     }
     let meta = if let DeliveryStatus::Failed { .. } = m.status {
         let mut job = line_job(
-            format!("{} Not sent · Retry", icons::WARNING_CIRCLE),
+            format!("{} {}", icons::WARNING_CIRCLE, t("msg.not_sent_retry")),
             theme::regular(TIME_SIZE),
             p.error,
             TIME_LINE,
@@ -1370,11 +1371,11 @@ fn paint_header(ui: &Ui, window: &MessageWindow, rect: Rect) {
     let text = if let Some(notice) = window.notice() {
         notice
     } else if window.is_loading_older() {
-        "Loading older messages…"
+        t("conv.loading_older")
     } else if window.has_older() {
         ""
     } else {
-        "Beginning of conversation"
+        t("conv.beginning")
     };
     if !text.is_empty() {
         ui.painter().text(
@@ -1682,7 +1683,7 @@ fn retry_target(ui: &Ui, m: &Message, rect: Rect) -> Option<LogAction> {
     let retry = ui
         .interact(rect, ui.scope_id().with(("retry", m.uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(format!("Not sent: {reason}. Click to send again."));
+        .on_hover_text(tf("msg.not_sent_tip", &[("reason", reason)]));
     retry.clicked().then_some(LogAction::Retry(local_id))
 }
 
@@ -1845,7 +1846,7 @@ fn paint_file_card(
     let text_left = tile.max.x + 8.0;
     let text_width = (rect.max.x - 32.0 - text_left).max(20.0);
     let heading = if voice {
-        format!("{} Voice message", icons::WAVEFORM)
+        format!("{} {}", icons::WAVEFORM, t("parts.voice_message"))
     } else {
         a.name.clone()
     };
@@ -1872,7 +1873,7 @@ fn paint_file_card(
     let save = ui
         .interact(button, ui.scope_id().with(("save", m.uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Save to Downloads");
+        .on_hover_text(t("common.save_downloads"));
     painter.rect(
         button,
         CornerRadius::same(6),
@@ -2088,13 +2089,13 @@ fn hover_actions(
                 ui.scope_id().with(("reply", m.uid)),
                 buttons[0],
                 icons::ARROW_BEND_UP_LEFT,
-                "Reply",
+                t("common.reply"),
             )
             .clicked()
         {
             actions.push(LogAction::Reply(m.uid));
         }
-        let more = menu_button(ui, more_id, buttons[1], icons::DOTS_THREE, "More");
+        let more = menu_button(ui, more_id, buttons[1], icons::DOTS_THREE, t("common.more"));
         egui::Popup::menu(&more)
             .align(egui::RectAlign::TOP_START)
             .show(|ui| menu_items(ui, state, conv, m, has_mine, &mut actions));
@@ -2128,9 +2129,9 @@ fn menu_items(
         }
         ui.separator();
         let label = if pinned {
-            format!("{} Unpin message", icons::PUSH_PIN)
+            format!("{} {}", icons::PUSH_PIN, t("msg.unpin"))
         } else {
-            format!("{} Pin message", icons::PUSH_PIN)
+            format!("{} {}", icons::PUSH_PIN, t("msg.pin"))
         };
         if ui.button(label).clicked() {
             actions.push(LogAction::SetPinned {
@@ -2140,12 +2141,12 @@ fn menu_items(
             ui.close();
         }
     }
-    if reactable && ui.button("Reply").clicked() {
+    if reactable && ui.button(t("common.reply")).clicked() {
         actions.push(LogAction::Reply(m.uid));
         ui.close();
     }
     if let Some(text) = m.body.text()
-        && ui.button("Copy text").clicked()
+        && ui.button(t("parts.copy_text")).clicked()
     {
         ui.ctx().copy_text(text.to_owned());
         ui.close();
@@ -2163,14 +2164,14 @@ fn menu_items(
         } else {
             a.name.clone()
         };
-        if ui.button("Save to Downloads").clicked() {
+        if ui.button(t("common.save_downloads")).clicked() {
             actions.push(LogAction::SaveFile {
                 url: url.to_owned(),
                 name,
             });
             ui.close();
         }
-        if ui.button("Open in the browser").clicked() {
+        if ui.button(t("common.open_browser")).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();
         }

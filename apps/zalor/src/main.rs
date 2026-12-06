@@ -10,10 +10,14 @@
 //! X11, unmaps it) while the tray, the notifier, the model thread and the client keep running.
 //! `launch` returns only when the app quits (docs/stage2-ui.md §5).
 //!
-//! Not done yet (docs/stage2-ui.md §4.4): window placement, keyring session, start guard, start on
-//! login.
+//! Not done yet (docs/stage2-ui.md §4.4): window placement, keyring session, start guard.
+//!
+//! Start on login ([`autostart`]), the notification sound ([`sound`]) and the in-app backup
+//! ([`backup`]) are described in docs/settings.md.
 
+mod autostart;
 mod backend;
+mod backup;
 mod cache;
 mod desktop;
 mod fake;
@@ -21,6 +25,7 @@ mod notify;
 mod real;
 mod settings;
 mod single_instance;
+mod sound;
 mod tray;
 mod video;
 
@@ -40,6 +45,13 @@ use zalor_ui::{
     Desktop, LaunchOptions, ModelOptions, ModelThread, NoticeSink, SharedModel, ShellRequest,
     Waker, event_channel, shell_channel,
 };
+
+/// `--minimized`: start with the window closed to the tray (what the autostart entry passes).
+fn start_minimized() -> bool {
+    std::env::args()
+        .skip(1)
+        .any(|a| a == autostart::MINIMIZED_FLAG)
+}
 
 /// `--fake` or `ZALOR_FAKE=1`: run on the scripted fake backend.
 fn use_fake_backend() -> bool {
@@ -142,20 +154,26 @@ fn main() -> ExitCode {
         .unwrap_or_default();
     log::info!("settings: {loaded:?}");
     let ui_prefs = loaded.ui_prefs();
-    let settings = SharedSettings::new(loaded, config_dir);
+    // The saved language, or the system's, before any text is made.
+    zalor_ui::i18n::set_language(loaded.app_prefs().effective_language());
+    if loaded.autostart
+        && let Err(e) = autostart::set(true, loaded.start_minimized)
+    {
+        // Keeps the entry's program path current; a failure only means it may point elsewhere.
+        log::warn!("cannot refresh the start-at-login entry: {e}");
+    }
+    let settings = SharedSettings::new(loaded, config_dir.clone());
 
+    let chime = dirs
+        .as_ref()
+        .and_then(|d| sound::Chime::new(&d.runtime).ok());
     let notifier = Notifier::spawn(
         settings.clone(),
         CoalesceLimits::default(),
-        SystemToaster::new(shell.clone()),
+        SystemToaster::new(shell.clone()).with_chime(chime),
     )
     .map_err(|e| log::warn!("notifications are off: cannot start their thread: {e}"))
     .ok();
-    let desktop = Desktop {
-        hooks: Box::new(DesktopIntegration::new(settings, shell, notifier.clone())),
-        requests: shell_requests,
-    };
-
     let (events_tx, events_rx) = event_channel();
     let (client, commands) = match spawn_client(fake, events_tx, &video) {
         Ok(pair) => pair,
@@ -167,6 +185,27 @@ fn main() -> ExitCode {
     let model = SharedModel::new(Box::new(commands), &model_options(fake, &video));
     // Before the model thread starts: nothing the backend reports can come first.
     let cache_saver = if fake { None } else { start_cache(&model) };
+    let data_dir = zalo_client::session::data_dir().ok();
+    if !fake && let Some(data_dir) = &data_dir {
+        backup::restore_history(&model, data_dir);
+    }
+    let backups = backup::BackupRunner::new(
+        model.clone(),
+        backup::Dirs {
+            data: data_dir,
+            config: config_dir,
+        },
+        settings.clone(),
+        waker.clone(),
+    );
+    let desktop = Desktop {
+        hooks: Box::new(
+            DesktopIntegration::new(settings, shell, notifier.clone())
+                .with_backups(backups)
+                .start_hidden(start_minimized()),
+        ),
+        requests: shell_requests,
+    };
     let model_thread = match ModelThread::spawn(
         model.clone(),
         events_rx,

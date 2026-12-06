@@ -7,6 +7,7 @@
 //!   other), repeat.
 //! - "Create note" / "Edit note": content (3000 characters) and "Pin to the top of the chat".
 
+use crate::i18n::{t, tf};
 use egui::{Context, RichText, Ui};
 use zalor_model::group_tools::{
     POLL_MAX_OPTIONS, POLL_MAX_QUESTION, PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT,
@@ -48,11 +49,7 @@ impl PollForm {
     pub fn submit(&self, conv: &ConvId, now: Timestamp) -> Result<Command, String> {
         let mut draft = self.draft.clone();
         draft.deadline = if self.has_deadline {
-            Some(
-                self.deadline
-                    .resolve(now)
-                    .ok_or("Enter the deadline as dd/mm/yyyy HH:MM.")?,
-            )
+            Some(self.deadline.resolve(now).ok_or(t("tools.err_deadline"))?)
         } else {
             None
         };
@@ -92,10 +89,7 @@ impl Default for ReminderForm {
 
 impl ReminderForm {
     pub fn submit(&self, conv: &ConvId, now: Timestamp) -> Result<Command, String> {
-        let at = self
-            .time
-            .resolve(now)
-            .ok_or("Enter the time as dd/mm/yyyy HH:MM.")?;
+        let at = self.time.resolve(now).ok_or(t("tools.err_time"))?;
         let draft = ReminderDraft {
             title: self.title.clone(),
             emoji: self.emoji.clone(),
@@ -173,7 +167,7 @@ fn footer(ui: &mut Ui, submit: &str) -> (bool, bool) {
         out.1 = ui
             .add(egui::Button::new(RichText::new(submit).color(p.on_primary)).fill(p.primary))
             .clicked();
-        out.0 = ui.button("Cancel").clicked();
+        out.0 = ui.button(t("common.cancel")).clicked();
     });
     out
 }
@@ -200,11 +194,11 @@ pub enum Outcome {
 
 fn poll_form(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) -> Outcome {
     body(ui, |ui| {
-        heading(ui, "Poll question");
+        heading(ui, t("tools.poll_question"));
         ui.add(
             egui::TextEdit::multiline(&mut form.draft.question)
                 .id_salt("poll-question")
-                .hint_text("Enter your question")
+                .hint_text(t("tools.enter_question"))
                 .char_limit(POLL_MAX_QUESTION)
                 .desired_rows(2)
                 .desired_width(f32::INFINITY),
@@ -217,7 +211,7 @@ fn poll_form(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) ->
             .size(11.0)
             .weak(),
         );
-        heading(ui, "Options");
+        heading(ui, t("tools.options"));
         let mut remove = None;
         let count = form.draft.options.len();
         egui::ScrollArea::vertical()
@@ -229,10 +223,15 @@ fn poll_form(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) ->
                         ui.add(
                             egui::TextEdit::singleline(option)
                                 .id_salt(("poll-option", i))
-                                .hint_text(format!("Option {}", i + 1))
+                                .hint_text(tf("tools.option_n", &[("n", &(i + 1).to_string())]))
                                 .desired_width(ui.available_width() - 32.0),
                         );
-                        if count > 2 && ui.small_button("✕").on_hover_text("Remove").clicked() {
+                        if count > 2
+                            && ui
+                                .small_button("✕")
+                                .on_hover_text(t("common.remove"))
+                                .clicked()
+                        {
                             remove = Some(i);
                         }
                     });
@@ -241,30 +240,32 @@ fn poll_form(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) ->
         if let Some(i) = remove {
             form.draft.options.remove(i);
         }
-        if form.draft.options.len() < POLL_MAX_OPTIONS && ui.link("+ Add option").clicked() {
+        if form.draft.options.len() < POLL_MAX_OPTIONS
+            && ui.link(t("tools.add_option_plus")).clicked()
+        {
             form.draft.options.push(String::new());
         }
         ui.separator();
-        ui.checkbox(&mut form.has_deadline, "Set deadline");
+        ui.checkbox(&mut form.has_deadline, t("tools.set_deadline"));
         if form.has_deadline {
             form.deadline.show(ui, "poll-deadline");
         } else {
-            ui.weak("No due date");
+            ui.weak(t("tools.no_due"));
         }
-        heading(ui, "Advanced settings");
-        ui.checkbox(&mut form.draft.pin, "Pin to the top of the chat");
-        ui.checkbox(&mut form.draft.multi, "Multiple select");
+        heading(ui, t("tools.advanced"));
+        ui.checkbox(&mut form.draft.pin, t("tools.pin_top"));
+        ui.checkbox(&mut form.draft.multi, t("tools.multi_select"));
         ui.add_enabled_ui(!form.draft.hide_results, |ui| {
             let mut allow = form.draft.allow_add && !form.draft.hide_results;
-            if ui.checkbox(&mut allow, "Members can add options").changed() {
+            if ui.checkbox(&mut allow, t("tools.members_add")).changed() {
                 form.draft.allow_add = allow;
             }
         });
-        heading(ui, "Anonymous voting");
-        ui.checkbox(&mut form.draft.hide_results, "Hide results until voted");
-        ui.checkbox(&mut form.draft.anonymous, "Hide voters");
+        heading(ui, t("tools.anonymous"));
+        ui.checkbox(&mut form.draft.hide_results, t("tools.hide_until"));
+        ui.checkbox(&mut form.draft.anonymous, t("tools.hide_voters"));
         error(ui, form.error.as_ref());
-        match footer(ui, "Create poll") {
+        match footer(ui, t("tools.create_poll")) {
             (true, _) => Outcome::Close,
             (_, true) => match form.submit(conv, now) {
                 Ok(c) => Outcome::Send(c),
@@ -280,21 +281,21 @@ fn poll_form(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) ->
 
 fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, conv: &ConvId, now: Timestamp) -> Outcome {
     body(ui, |ui| {
-        heading(ui, "Content");
+        heading(ui, t("tools.content"));
         ui.add(
             egui::TextEdit::multiline(&mut form.title)
                 .id_salt("reminder-title")
-                .hint_text("Enter new content or a link")
+                .hint_text(t("tools.enter_content_link"))
                 .char_limit(TOPIC_MAX_TEXT)
                 .desired_rows(3)
                 .desired_width(f32::INFINITY),
         );
-        heading(ui, "Select time");
+        heading(ui, t("tools.select_time"));
         form.time.show(ui, "reminder-time");
         if let Some(at) = form.time.resolve(now) {
             ui.weak(super::time::when(at));
         }
-        heading(ui, "Repeat");
+        heading(ui, t("tools.repeat"));
         egui::ComboBox::from_id_salt("reminder-repeat")
             .selected_text(form.repeat.label())
             .show_ui(ui, |ui| {
@@ -304,9 +305,9 @@ fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, conv: &ConvId, now: Times
             });
         error(ui, form.error.as_ref());
         let label = if form.editing.is_some() {
-            "Save changes"
+            t("tools.save_changes")
         } else {
-            "Create reminder"
+            t("tools.create_reminder")
         };
         match footer(ui, label) {
             (true, _) => Outcome::Close,
@@ -324,21 +325,21 @@ fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, conv: &ConvId, now: Times
 
 fn note_form(ui: &mut Ui, form: &mut NoteForm, conv: &ConvId) -> Outcome {
     body(ui, |ui| {
-        heading(ui, "Content");
+        heading(ui, t("tools.content"));
         ui.add(
             egui::TextEdit::multiline(&mut form.text)
                 .id_salt("note-text")
-                .hint_text("Enter content or paste a link")
+                .hint_text(t("tools.enter_content"))
                 .char_limit(TOPIC_MAX_TEXT)
                 .desired_rows(6)
                 .desired_width(f32::INFINITY),
         );
-        ui.checkbox(&mut form.pin, "Pin to the top of the chat");
+        ui.checkbox(&mut form.pin, t("tools.pin_top"));
         error(ui, form.error.as_ref());
         let label = if form.editing.is_some() {
-            "Save"
+            t("common.save")
         } else {
-            "Create note"
+            t("tools.create_note")
         };
         match footer(ui, label) {
             (true, _) => Outcome::Close,
@@ -365,7 +366,7 @@ fn poll_details(
 ) -> Outcome {
     body(ui, |ui| {
         let Some(p) = state.group_tools().board(conv).and_then(|b| b.poll(poll)) else {
-            ui.weak("This poll is not loaded.");
+            ui.weak(t("tools.poll_not_loaded"));
             return Outcome::Open;
         };
         let mut outcome = Outcome::Open;
@@ -380,7 +381,7 @@ fn poll_details(
                 }
                 ui.separator();
                 if p.anonymous {
-                    ui.weak("Voters are hidden in this poll.");
+                    ui.weak(t("tools.voters_hidden"));
                 } else if p.results().visible {
                     for o in &p.options {
                         ui.label(
@@ -388,14 +389,14 @@ fn poll_details(
                                 .font(theme::semibold(13.0)),
                         );
                         if o.voters.is_empty() {
-                            ui.weak("Nobody");
+                            ui.weak(t("common.nobody"));
                         }
                         for v in &o.voters {
                             ui.label(format!("   {}", state.display_name(v)));
                         }
                     }
                 } else {
-                    ui.weak("Vote to see the results.");
+                    ui.weak(t("tools.vote_to_see"));
                 }
             });
         if p.allow_add && p.is_open(now) {
@@ -403,10 +404,10 @@ fn poll_details(
                 ui.add(
                     egui::TextEdit::singleline(new_option)
                         .id_salt("poll-new-option")
-                        .hint_text("Add option")
+                        .hint_text(t("tools.add_option"))
                         .desired_width(ui.available_width() - 60.0),
                 );
-                if ui.button("Add").clicked() && !new_option.trim().is_empty() {
+                if ui.button(t("common.add")).clicked() && !new_option.trim().is_empty() {
                     outcome = Outcome::Then(Intent::AddOption {
                         conv: conv.clone(),
                         poll,
@@ -417,7 +418,7 @@ fn poll_details(
         }
         let me = state.account().map(|a| &a.user_id);
         ui.horizontal(|ui| {
-            if ui.button("Refresh").clicked() {
+            if ui.button(t("common.refresh")).clicked() {
                 outcome = Outcome::Then(Intent::Refresh {
                     conv: conv.clone(),
                     poll,
@@ -426,7 +427,10 @@ fn poll_details(
             // The server checks who may lock (creator or admin); zalor offers it to the creator.
             if !p.closed
                 && me == Some(&p.creator)
-                && ui.button("Lock poll").on_hover_text("End voting").clicked()
+                && ui
+                    .button(t("tools.lock_poll"))
+                    .on_hover_text(t("tools.end_voting"))
+                    .clicked()
             {
                 outcome = Outcome::Then(Intent::Lock {
                     conv: conv.clone(),
@@ -446,10 +450,13 @@ fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) -> Outcome
         }
         match board.and_then(|b| b.responses.get(id)) {
             None => {
-                ui.weak("Loading…");
+                ui.weak(t("common.loading"));
             }
             Some((accepted, declined)) => {
-                for (title, list) in [("Joined", accepted), ("Declined", declined)] {
+                for (title, list) in [
+                    (t("tools.joined"), accepted),
+                    (t("tools.declined"), declined),
+                ] {
                     heading(ui, &format!("{title} ({})", list.len()));
                     for u in list {
                         ui.label(format!("   {}", state.display_name(u)));
@@ -457,7 +464,7 @@ fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) -> Outcome
                 }
             }
         }
-        if footer(ui, "Close") == (false, false) {
+        if footer(ui, t("common.close")) == (false, false) {
             Outcome::Open
         } else {
             Outcome::Close
@@ -467,8 +474,8 @@ fn reminder_info(ui: &mut Ui, state: &State, conv: &ConvId, id: &str) -> Outcome
 
 fn confirm_delete(ui: &mut Ui, conv: &ConvId, id: &str) -> Outcome {
     body(ui, |ui| {
-        ui.label("Delete this reminder for everyone in the conversation?");
-        match footer(ui, "Delete") {
+        ui.label(t("tools.delete_reminder_q"));
+        match footer(ui, t("common.delete")) {
             (true, _) => Outcome::Close,
             (_, true) => Outcome::Then(Intent::RemoveReminder {
                 conv: conv.clone(),
@@ -482,46 +489,52 @@ fn confirm_delete(ui: &mut Ui, conv: &ConvId, id: &str) -> Outcome {
 /// Shows `dialog`. Returns what it decided.
 pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestamp) -> Outcome {
     let (outcome, closed) = match dialog {
-        ToolDialog::CreatePoll { conv, form } => {
-            modal::show(ctx, "zalor-create-poll", "Create poll", 440.0, true, |ui| {
-                poll_form(ui, form, conv, now)
-            })
-        }
+        ToolDialog::CreatePoll { conv, form } => modal::show(
+            ctx,
+            "zalor-create-poll",
+            t("tools.create_poll"),
+            440.0,
+            true,
+            |ui| poll_form(ui, form, conv, now),
+        ),
         ToolDialog::Poll {
             conv,
             poll,
             new_option,
-        } => modal::show(ctx, "zalor-poll", "Poll", 440.0, true, |ui| {
+        } => modal::show(ctx, "zalor-poll", t("parts.poll"), 440.0, true, |ui| {
             poll_details(ui, state, conv, *poll, new_option, now)
         }),
         ToolDialog::Reminder { conv, form } => {
             let title = if form.editing.is_some() {
-                "Edit reminder"
+                t("tools.edit_reminder")
             } else {
-                "Create reminder"
+                t("tools.create_reminder")
             };
             modal::show(ctx, "zalor-reminder", title, 440.0, true, |ui| {
                 reminder_form(ui, form, conv, now)
             })
         }
-        ToolDialog::ReminderInfo { conv, id } => {
-            modal::show(ctx, "zalor-reminder-info", "Reminder", 380.0, true, |ui| {
-                reminder_info(ui, state, conv, id)
-            })
-        }
+        ToolDialog::ReminderInfo { conv, id } => modal::show(
+            ctx,
+            "zalor-reminder-info",
+            t("model.reminder"),
+            380.0,
+            true,
+            |ui| reminder_info(ui, state, conv, id),
+        ),
         ToolDialog::ConfirmDelete { conv, id } => modal::show(
             ctx,
             "zalor-reminder-delete",
-            "Delete reminder",
+            t("tools.delete_reminder"),
             380.0,
             true,
             |ui| confirm_delete(ui, conv, id),
         ),
         ToolDialog::Note { conv, form } => {
             let title = if form.editing.is_some() {
-                "Edit note"
+                t("tools.edit_note")
             } else {
-                "Create note"
+                t("tools.create_note")
             };
             modal::show(ctx, "zalor-note", title, 440.0, true, |ui| {
                 note_form(ui, form, conv)

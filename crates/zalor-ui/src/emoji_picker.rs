@@ -10,6 +10,7 @@
 //! step 2). The lists avoid variation selectors (U+FE0F) and ZWJ
 //! sequences, which those fonts cannot shape; a test checks that every one has glyphs.
 
+use crate::i18n::t;
 use egui::{Response, RichText, Ui, vec2};
 
 const COLUMNS: usize = 8;
@@ -92,7 +93,11 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
     ui.set_width(8.0 * (CELL + 2.0) + 16.0);
     ui.add(
         egui::TextEdit::singleline(&mut state.search)
-            .hint_text(format!("{} Search emoji", crate::icons::MAGNIFYING_GLASS))
+            .hint_text(format!(
+                "{} {}",
+                crate::icons::MAGNIFYING_GLASS,
+                t("emoji.search")
+            ))
             .desired_width(f32::INFINITY),
     );
     let categories = crate::emoji_data::CATEGORIES;
@@ -105,7 +110,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                 ui,
                 crate::composer::icons::CLOCK_COUNTER_CLOCKWISE,
                 26.0,
-                "Recently used",
+                t("common.recent"),
                 true,
                 false,
             )
@@ -147,7 +152,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
             if !state.search.trim().is_empty() {
                 let found = search(&state.search);
                 if found.is_empty() {
-                    ui.weak("No emoji found");
+                    ui.weak(t("emoji.search_none"));
                 }
                 for row in found.chunks(COLUMNS) {
                     ui.horizontal(|ui| {
@@ -165,7 +170,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                 }
             };
             if has_recent {
-                heading(ui, "Recently used", jump == Some(0));
+                heading(ui, t("common.recent"), jump == Some(0));
                 let recent = state.recent.clone();
                 for row in recent.chunks(COLUMNS) {
                     ui.horizontal(|ui| {
