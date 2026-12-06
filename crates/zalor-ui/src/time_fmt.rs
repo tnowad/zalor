@@ -3,7 +3,7 @@
 //! The pure formatting rules take naive local date-times, so the tests do not depend on the
 //! machine's time zone; the wrappers convert [`Timestamp`]s with [`Local`].
 
-use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, TimeZone, Weekday};
+use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Offset, TimeZone, Weekday};
 use zalor_model::Timestamp;
 
 pub fn now() -> Timestamp {
@@ -20,6 +20,39 @@ pub fn local_date(ts: Timestamp) -> Option<NaiveDate> {
 
 pub fn local_naive(ts: Timestamp) -> Option<NaiveDateTime> {
     local(ts).map(|t| t.naive_local())
+}
+
+/// Local dates and times for many timestamps in a row (a conversation's messages): asks the
+/// time zone once per quarter hour of time instead of once per timestamp, which made laying out a
+/// long history slow. Offsets only change on quarter-hour boundaries.
+#[derive(Debug, Default)]
+pub struct LocalClock {
+    last: Option<(i64, Option<chrono::FixedOffset>)>,
+}
+
+impl LocalClock {
+    const BUCKET_MS: i64 = 15 * 60 * 1000;
+
+    fn offset(&mut self, ts: Timestamp) -> Option<chrono::FixedOffset> {
+        let bucket = ts.millis().div_euclid(Self::BUCKET_MS);
+        if let Some((b, offset)) = self.last
+            && b == bucket
+        {
+            return offset;
+        }
+        let offset = local(Timestamp(bucket * Self::BUCKET_MS)).map(|t| t.offset().fix());
+        self.last = Some((bucket, offset));
+        offset
+    }
+
+    pub fn naive(&mut self, ts: Timestamp) -> Option<NaiveDateTime> {
+        let offset = self.offset(ts)?;
+        DateTime::from_timestamp_millis(ts.millis()).map(|t| t.with_timezone(&offset).naive_local())
+    }
+
+    pub fn date(&mut self, ts: Timestamp) -> Option<NaiveDate> {
+        self.naive(ts).map(|t| t.date())
+    }
 }
 
 /// `14:05`.
@@ -125,6 +158,19 @@ mod tests {
             time_separator(at(2026, 1, 2, 9, 2), today),
             "09:02 02/01/2026"
         );
+    }
+
+    /// The cached conversion agrees with asking the time zone each time, over a year of
+    /// timestamps (so across any DST change of the machine's zone).
+    #[test]
+    fn local_clock_matches_the_time_zone() {
+        let mut clock = LocalClock::default();
+        let start = 1_767_225_600_000_i64; // 2026-01-01 UTC
+        for i in 0..20_000_i64 {
+            let ts = Timestamp(start + i * 1_571_000);
+            assert_eq!(clock.naive(ts), local_naive(ts), "{ts:?}");
+            assert_eq!(clock.date(ts), local_date(ts));
+        }
     }
 
     #[test]

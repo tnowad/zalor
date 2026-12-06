@@ -2,10 +2,15 @@
 //! docs/ui-reference.md §2 S3/S4.
 //!
 //! - Built on `ScrollArea::vertical().stick_to_bottom(true).show_viewport(..)`; only rows that
-//!   intersect the viewport are laid out and painted.
+//!   intersect the viewport are laid out and painted. The view follows new messages only while it
+//!   is at the bottom (or the new message is the user's own).
 //! - Row heights are cached by [`HeightKey`] and summed into a [`Geometry`]. Each row's height
 //!   includes the space above it (6 px inside a sender run, 16 px at a new run), so the geometry
-//!   gap is zero.
+//!   gap is zero. The per-row data ([`Rows`]) is rebuilt only when the conversation's messages or
+//!   the log's width change, so an idle frame does no work per message.
+//! - Rows are measured lazily: newest first, within a time budget per frame, and always the
+//!   visible ones; the rest use an estimate until then. Opening a long history or resizing the
+//!   window therefore never lays out thousands of rows in one frame.
 //! - When older history is prepended, the row at the top of the viewport is kept in place
 //!   ([`Anchor`]), so the view does not jump.
 //! - Day separators, and time separators after a long pause, as pills.
@@ -20,6 +25,7 @@
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use egui::text::LayoutJob;
@@ -75,6 +81,12 @@ const RUN_BREAK_MS: i64 = 5 * 60 * 1000;
 /// A time separator is drawn after this much silence within a day.
 const TIME_SEPARATOR_MS: i64 = 60 * 60 * 1000;
 const MAX_CACHED_HEIGHTS: usize = 20_000;
+/// Time spent per frame measuring rows that are not visible yet.
+const MEASURE_BUDGET: Duration = Duration::from_millis(3);
+/// The widest a bubble gets, for a comfortable line length on wide windows.
+const MAX_BUBBLE: f32 = 680.0;
+/// Below this much room, bubbles may take a larger share of it.
+const NARROW_ROOM: f32 = 480.0;
 
 /// Everything a row's height depends on besides its content (`uid`, `rev`).
 #[expect(clippy::struct_excessive_bools, reason = "a flat, hashable cache key")]
@@ -232,10 +244,104 @@ impl RowLayout {
     }
 }
 
+/// The open conversation's rows: what a frame needs per message, kept between frames.
+struct Rows {
+    conv: ConvId,
+    /// [`MessageWindow::rev`] these rows were built from.
+    rev: u64,
+    group: bool,
+    width_bits: u32,
+    specs: Vec<RowSpec>,
+    uids: Vec<u64>,
+    keys: Vec<HeightKey>,
+    /// Measured heights, or estimates where `measured` is false.
+    heights: Vec<f32>,
+    measured: Vec<bool>,
+    /// Rows below this index have not been looked at by the background measuring yet; it
+    /// counts down from the newest row.
+    unscanned: usize,
+    geometry: Geometry,
+}
+
+impl Rows {
+    fn build(
+        conv: &ConvId,
+        window: &MessageWindow,
+        messages: &[&Message],
+        group: bool,
+        width: f32,
+        cache: &HashMap<HeightKey, f32>,
+    ) -> Self {
+        let specs = row_specs(messages, group);
+        let uids: Vec<u64> = messages.iter().map(|m| m.uid).collect();
+        let keys: Vec<HeightKey> = messages
+            .iter()
+            .zip(&specs)
+            .map(|(m, spec)| spec.key(m, width))
+            .collect();
+        let mut measured = Vec::with_capacity(keys.len());
+        let heights: Vec<f32> = keys
+            .iter()
+            .zip(messages.iter().zip(&specs))
+            .map(|(key, (m, spec))| {
+                let cached = cache.get(key).copied();
+                measured.push(cached.is_some());
+                cached.unwrap_or_else(|| estimate_height(m, *spec, width))
+            })
+            .collect();
+        let geometry = Geometry::new(HEADER, heights.iter().copied(), 0.0);
+        Self {
+            conv: conv.clone(),
+            rev: window.rev(),
+            group,
+            width_bits: width.round().to_bits(),
+            unscanned: specs.len(),
+            specs,
+            uids,
+            keys,
+            heights,
+            measured,
+            geometry,
+        }
+    }
+
+    fn is_for(&self, conv: &ConvId, window: &MessageWindow, group: bool, width: f32) -> bool {
+        self.conv == *conv
+            && self.rev == window.rev()
+            && self.group == group
+            && self.width_bits == width.round().to_bits()
+    }
+
+    /// Records the measured height of `row`. Returns whether it differs from what the geometry
+    /// used.
+    fn set_measured(
+        &mut self,
+        row: usize,
+        height: f32,
+        cache: &mut HashMap<HeightKey, f32>,
+    ) -> bool {
+        cache.insert(self.keys[row], height);
+        self.measured[row] = true;
+        let changed = (self.heights[row] - height).abs() > 0.01;
+        self.heights[row] = height;
+        changed
+    }
+
+    fn all_measured(&self) -> bool {
+        self.unscanned == 0
+    }
+}
+
 #[derive(Default)]
 pub struct MessageLog {
     heights: HashMap<HeightKey, f32>,
+    rows: Option<Rows>,
     anchor: Option<(ConvId, Anchor)>,
+    /// The view was at the bottom last frame: it stays there (`stick_to_bottom`) instead of
+    /// following the anchor, as rows under the anchor may change height too.
+    at_bottom: bool,
+    /// The newest row's uid when the log was last shown, to notice a message just sent.
+    newest: Option<(ConvId, u64)>,
 }
 
 impl MessageLog {
@@ -250,35 +356,66 @@ impl MessageLog {
             .is_some_and(zalor_model::Conversation::is_group);
         let width = ui.available_width();
         let messages: Vec<&Message> = window.iter().collect();
-        let specs = row_specs(&messages, is_group);
-        let uids: Vec<u64> = messages.iter().map(|m| m.uid).collect();
 
         if self.heights.len() > MAX_CACHED_HEIGHTS {
             self.heights.clear();
         }
-        let heights: Vec<f32> = messages
-            .iter()
-            .zip(&specs)
-            .map(|(m, spec)| {
-                *self
-                    .heights
-                    .entry(spec.key(m, width))
-                    .or_insert_with(|| layout_row(ui, state, m, *spec, width).height())
-            })
-            .collect();
-        let geometry = Geometry::new(HEADER, heights, 0.0);
+        if !self
+            .rows
+            .as_ref()
+            .is_some_and(|r| r.is_for(conv, window, is_group, width))
+        {
+            self.rows = Some(Rows::build(
+                conv,
+                window,
+                &messages,
+                is_group,
+                width,
+                &self.heights,
+            ));
+        }
+        let Some(rows) = self.rows.as_mut() else {
+            return actions;
+        };
+        if measure_some(ui, state, &messages, rows, &mut self.heights, width) {
+            rows.geometry = Geometry::new(HEADER, rows.heights.iter().copied(), 0.0);
+        }
+        if !rows.all_measured() {
+            // Keep measuring in the following frames.
+            ui.ctx().request_repaint();
+        }
+        let geometry = &rows.geometry;
+
+        // A message the user just sent scrolls the log to the bottom even when it was
+        // scrolled up; other new messages leave the view where it is.
+        let newest = messages.last().map(|m| (m.uid, m.outgoing));
+        let sent = newest.is_some_and(|(uid, outgoing)| {
+            outgoing
+                && self
+                    .newest
+                    .as_ref()
+                    .is_some_and(|(c, before)| c == conv && *before != uid)
+        });
+        self.newest = newest.map(|(uid, _)| (conv.clone(), uid));
 
         let mut area = ScrollArea::vertical()
             .id_salt(("zalor-log", conv.as_str()))
             .stick_to_bottom(true)
             .auto_shrink(false);
-        if let Some((anchor_conv, anchor)) = &self.anchor
+        if sent {
+            let bottom = (geometry.total_height() - ui.available_height()).max(0.0);
+            area = area.vertical_scroll_offset(bottom);
+        } else if let Some((anchor_conv, anchor)) = &self.anchor
             && anchor_conv == conv
-            && let Some(offset) = anchor.correction(&geometry, &uids)
+            && !self.at_bottom
+            && let Some(offset) = anchor.correction(geometry, &rows.uids)
         {
             area = area.vertical_scroll_offset(offset);
         }
 
+        // Visible rows measured while painting; applied after the anchor is taken from the
+        // geometry this frame was painted with.
+        let mut measured_now = Vec::new();
         let output = area.show_viewport(ui, |ui, viewport| {
             ui.set_min_size(vec2(width, geometry.total_height()));
             let origin = ui.max_rect().min;
@@ -289,16 +426,29 @@ impl MessageLog {
                     vec2(width, geometry.height(row)),
                 );
                 let m = messages[row];
-                let layout = layout_row(ui, state, m, specs[row], width);
-                actions.extend(paint_row(ui, state, m, specs[row], &layout, rect));
+                let layout = layout_row(ui, state, m, rows.specs[row], width);
+                if !rows.measured[row] {
+                    measured_now.push((row, layout.height()));
+                }
+                actions.extend(paint_row(ui, state, m, rows.specs[row], &layout, rect));
             }
         });
 
         let offset = output.state.clamped_offset().y;
+        let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
+        self.at_bottom = offset >= max_offset - 1.0;
         // Do not page before this conversation has been shown for a frame: the area may not
         // have settled at the bottom yet.
         let settled = self.anchor.as_ref().is_some_and(|(c, _)| c == conv);
-        self.anchor = Anchor::take(&geometry, &uids, offset).map(|a| (conv.clone(), a));
+        self.anchor = Anchor::take(geometry, &rows.uids, offset).map(|a| (conv.clone(), a));
+        let mut changed = false;
+        for (row, height) in measured_now {
+            changed |= rows.set_measured(row, height, &mut self.heights);
+        }
+        if changed {
+            rows.geometry = Geometry::new(HEADER, rows.heights.iter().copied(), 0.0);
+            ui.ctx().request_repaint();
+        }
         if settled && offset < LOAD_OLDER_WITHIN && window.has_older() && !window.is_loading_older()
         {
             actions.push(LogAction::LoadOlder);
@@ -307,17 +457,100 @@ impl MessageLog {
     }
 }
 
+/// Measures rows that still have an estimated height, newest first, until the frame's budget
+/// is spent. Returns whether any height changed.
+fn measure_some(
+    ui: &Ui,
+    state: &State,
+    messages: &[&Message],
+    rows: &mut Rows,
+    cache: &mut HashMap<HeightKey, f32>,
+    width: f32,
+) -> bool {
+    let start = Instant::now();
+    let mut changed = false;
+    while rows.unscanned > 0 {
+        let row = rows.unscanned - 1;
+        if !rows.measured[row] {
+            if start.elapsed() > MEASURE_BUDGET {
+                break;
+            }
+            let height = layout_row(ui, state, messages[row], rows.specs[row], width).height();
+            changed |= rows.set_measured(row, height, cache);
+        }
+        rows.unscanned = row;
+    }
+    changed
+}
+
+/// The widest a bubble gets in a log `width` wide, with `column` taken by the avatar: three
+/// quarters of the room (more on a phone-sized window), at most [`MAX_BUBBLE`].
+fn max_bubble_width(width: f32, column: f32) -> f32 {
+    let room = width - 2.0 * EDGE - column;
+    let share = if room < NARROW_ROOM { 0.88 } else { 0.75 };
+    (room * share).clamp(120.0, MAX_BUBBLE)
+}
+
+/// A height for a row that has not been laid out yet: close enough that measuring it later
+/// moves things little. Pictures and files have their exact size already.
+#[expect(clippy::cast_precision_loss, reason = "character counts are small")]
+fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
+    let column = if m.outgoing { 0.0 } else { AVATAR_COLUMN };
+    let max_bubble = max_bubble_width(width, column);
+    let visual = Visual::of(&m.body, max_bubble);
+    let pad = visual.pad();
+    let mut inner = match visual {
+        Visual::Text => {
+            let (chars, breaks) = match &m.body {
+                MessageBody::Text(t) => (t.chars().count(), t.matches('\n').count()),
+                _ => (32, 0),
+            };
+            let per_line = ((max_bubble - 2.0 * PAD.x) / 7.5).max(1.0);
+            let lines = (chars as f32 / per_line).ceil().max(1.0) + breaks as f32;
+            lines * 20.0
+        }
+        Visual::Picture { size, .. } | Visual::File { size } => size.y,
+    };
+    if spec.sender {
+        inner += 17.0 + 4.0;
+    }
+    if spec.time || matches!(m.status, DeliveryStatus::Failed { .. }) {
+        inner += 15.0 + 4.0;
+    }
+    let mut bubble = inner + 2.0 * pad.y;
+    if spec.avatar {
+        bubble = bubble.max(AVATAR);
+    }
+    let mut h = bubble
+        + if spec.new_run {
+            GAP_NEW_RUN
+        } else {
+            GAP_IN_RUN
+        };
+    if spec.separator.is_some() {
+        h += SEPARATOR;
+    }
+    if !m.reactions.is_empty() {
+        h += CHIP_HEIGHT / 2.0 + 2.0;
+    }
+    if spec.status {
+        h += 4.0 + STATUS_HEIGHT;
+    }
+    h
+}
+
 fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
     let mut specs: Vec<RowSpec> = Vec::with_capacity(messages.len());
     let mut prev: Option<(&Message, Option<NaiveDate>)> = None;
+    let mut clock = time_fmt::LocalClock::default();
     for m in messages {
-        let date = time_fmt::local_date(m.ts);
+        let date = clock.date(m.ts);
         let new_day = prev.is_none_or(|(_, d)| d != date);
         let pause = prev.map_or(0, |(p, _)| m.ts.millis() - p.ts.millis());
         let separator = if new_day {
             date.map(Separator::Day)
         } else if pause > TIME_SEPARATOR_MS {
-            time_fmt::local_naive(m.ts).map(Separator::Time)
+            clock.naive(m.ts).map(Separator::Time)
         } else {
             None
         };
@@ -381,6 +614,15 @@ pub(crate) fn human_size(bytes: u64) -> String {
 /// Byte ranges of the links in `text`: `http://`, `https://` and `www.` up to whitespace, without
 /// trailing punctuation.
 pub(crate) fn find_links(text: &str) -> Vec<Range<usize>> {
+    // Most messages have no link: skip the per-word scan for them.
+    let marker = text.contains("://")
+        || text
+            .as_bytes()
+            .windows(4)
+            .any(|w| w.eq_ignore_ascii_case(b"www."));
+    if !marker {
+        return Vec::new();
+    }
     let mut links = Vec::new();
     let mut start = 0;
     for word in text.split_inclusive(char::is_whitespace) {
@@ -513,7 +755,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
     let painter = ui.painter();
     let p = theme::palette(ui);
     let column = if m.outgoing { 0.0 } else { AVATAR_COLUMN };
-    let max_bubble = ((width - 2.0 * EDGE - column) * 0.75).max(120.0);
+    let max_bubble = max_bubble_width(width, column);
     let inner_max = max_bubble - 2.0 * PAD.x;
 
     let separator = spec.separator.map(|sep| {

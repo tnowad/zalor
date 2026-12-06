@@ -3,11 +3,13 @@
 //! The UI does no network I/O (docs/ui-reference.md §5 step 10). Drawing code asks
 //! [`texture`] for a URL; if the model has no bytes for it yet, the URL is noted, and after the
 //! frame [`after_frame`] turns the noted URLs into [`zalor_model::Command::FetchMedia`]. When the
-//! bytes arrive ([`zalor_model::ClientEvent::MediaLoaded`]), the next [`texture`] decodes them
-//! (a few per frame), uploads the texture and notes the URL so [`after_frame`] drops the bytes
-//! from the model. Textures are kept in a bounded least-recently-used cache in the egui context.
+//! bytes arrive ([`zalor_model::ClientEvent::MediaLoaded`]), the next [`texture`] hands them to a
+//! decoder thread (a few at a time) and notes the URL so [`after_frame`] drops the bytes from the
+//! model. Decoding a large JPEG takes tens of milliseconds, so it never runs on the UI thread; the
+//! decoder wakes the UI when it is done and the next [`texture`] uploads the result. Textures are
+//! kept in a bounded least-recently-used cache in the egui context.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, Ui};
@@ -15,8 +17,8 @@ use zalor_model::{Command, Media, State};
 
 /// Textures kept at most; the least recently used go first.
 const MAX_TEXTURES: usize = 300;
-/// Pictures decoded per frame, so a screen full of new avatars does not stall one frame.
-const DECODES_PER_FRAME: usize = 4;
+/// Pictures being decoded at once, each on its own short-lived thread.
+const MAX_DECODING: usize = 2;
 /// Pictures are scaled down to fit this many pixels on their longer side.
 const MAX_SIDE: u32 = 1024;
 
@@ -29,11 +31,16 @@ enum Entry {
     Broken,
 }
 
+/// Decoded pictures waiting for upload, filled by the decoder threads.
+type Done = Arc<Mutex<Vec<(String, Result<ColorImage, String>)>>>;
+
 #[derive(Default)]
 struct Cache {
     entries: HashMap<String, Entry>,
     frame: u64,
-    decoded: usize,
+    /// URLs on a decoder thread.
+    decoding: HashSet<String>,
+    done: Done,
     /// URLs to fetch.
     wanted: Vec<String>,
     /// URLs whose bytes were decoded and can leave the model.
@@ -62,13 +69,15 @@ pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
     Ok(ColorImage::from_rgba_unmultiplied(size, rgba.as_raw()))
 }
 
-/// The texture for `url`, if it is loaded. Otherwise notes that it is wanted.
+/// The texture for `url`, if it is loaded. Otherwise notes that it is wanted, or starts decoding
+/// it once the model has its bytes.
 pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
     if url.is_empty() {
         return None;
     }
     let shared = shared(ui.ctx());
     let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    upload_decoded(ui.ctx(), &mut cache);
     let frame = cache.frame;
     match cache.entries.get_mut(url) {
         Some(Entry::Ready { texture, used }) => {
@@ -77,6 +86,9 @@ pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
         }
         Some(Entry::Broken) => return None,
         None => {}
+    }
+    if cache.decoding.contains(url) {
+        return None;
     }
     match state.media(url) {
         None => {
@@ -87,35 +99,59 @@ pub fn texture(ui: &Ui, state: &State, url: &str) -> Option<TextureHandle> {
         }
         Some(Media::Pending | Media::Failed) => None,
         Some(Media::Loaded(bytes)) => {
-            if cache.decoded >= DECODES_PER_FRAME {
-                ui.ctx().request_repaint();
-                return None;
+            // A finishing decode wakes the UI, and that frame starts the next one.
+            if cache.decoding.len() < MAX_DECODING {
+                cache.decoding.insert(url.to_owned());
+                cache.taken.push(url.to_owned());
+                spawn_decode(ui.ctx(), &cache.done, url.to_owned(), bytes.clone());
             }
-            cache.decoded += 1;
-            cache.taken.push(url.to_owned());
-            match decode(bytes) {
-                Ok(image) => {
-                    let texture = ui.ctx().load_texture(
-                        format!("media:{url}"),
-                        image,
-                        TextureOptions::LINEAR,
-                    );
-                    cache.entries.insert(
-                        url.to_owned(),
-                        Entry::Ready {
-                            texture: texture.clone(),
-                            used: frame,
-                        },
-                    );
-                    Some(texture)
-                }
-                Err(e) => {
-                    log::debug!("cannot decode {url}: {e}");
-                    cache.entries.insert(url.to_owned(), Entry::Broken);
-                    None
-                }
-            }
+            None
         }
+    }
+}
+
+/// Decodes `bytes` on a thread of its own, then wakes the UI.
+fn spawn_decode(ctx: &Context, done: &Done, url: String, bytes: Arc<[u8]>) {
+    let job = {
+        let (ctx, done) = (ctx.clone(), done.clone());
+        move |url: String| {
+            let image = decode(&bytes);
+            done.lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .push((url, image));
+            ctx.request_repaint();
+        }
+    };
+    let spawned = std::thread::Builder::new()
+        .name("zalor-decode".into())
+        .spawn({
+            let job = job.clone();
+            let url = url.clone();
+            move || job(url)
+        });
+    if let Err(e) = spawned {
+        log::warn!("cannot start a decoder thread ({e}); decoding on the UI thread");
+        job(url);
+    }
+}
+
+/// Uploads what the decoder threads finished.
+fn upload_decoded(ctx: &Context, cache: &mut Cache) {
+    let done = std::mem::take(&mut *cache.done.lock().unwrap_or_else(PoisonError::into_inner));
+    let frame = cache.frame;
+    for (url, image) in done {
+        cache.decoding.remove(&url);
+        let entry = match image {
+            Ok(image) => Entry::Ready {
+                texture: ctx.load_texture(format!("media:{url}"), image, TextureOptions::LINEAR),
+                used: frame,
+            },
+            Err(e) => {
+                log::debug!("cannot decode {url}: {e}");
+                Entry::Broken
+            }
+        };
+        cache.entries.insert(url, entry);
     }
 }
 
@@ -133,7 +169,6 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
         state.take_media(&url);
     }
     cache.frame += 1;
-    cache.decoded = 0;
     if cache.entries.len() > MAX_TEXTURES {
         let mut ready: Vec<(u64, String)> = cache
             .entries
@@ -201,10 +236,24 @@ mod tests {
             url: url.into(),
             bytes: png(8, 4),
         });
+        // The first frame hands the bytes to a decoder thread; a later one uploads the result.
         let (got, commands) = frame(&mut state);
-        assert_eq!(got, Some([8, 4]));
+        assert_eq!(got, None);
         assert!(commands.is_empty());
         assert_eq!(state.media(url), None, "the bytes left the model");
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        let got = loop {
+            let (got, commands) = frame(&mut state);
+            assert!(
+                commands.is_empty(),
+                "decoding pictures are not fetched again"
+            );
+            if got.is_some() || std::time::Instant::now() > deadline {
+                break got;
+            }
+            std::thread::yield_now();
+        };
+        assert_eq!(got, Some([8, 4]));
         assert_eq!(frame(&mut state).0, Some([8, 4]), "served from the cache");
     }
 }
