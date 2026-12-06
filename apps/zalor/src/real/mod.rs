@@ -35,6 +35,7 @@ mod attach;
 mod call;
 mod composer;
 mod connection;
+mod emoji;
 mod files;
 mod group_tools;
 mod known;
@@ -1058,6 +1059,7 @@ impl<P: Platform> Runner<P> {
     }
 
     async fn startup(&mut self) {
+        emoji::spawn_load(&*self.platform, &self.events);
         let p = self.platform.clone();
         match blocking(move || p.load_session()).await {
             Ok(Some(session)) => {

@@ -124,7 +124,11 @@ pub fn decode(rich: &RichText) -> (Vec<CharStyle>, Vec<LineStyle>, Vec<Range<usi
 /// A laid-out body and its links' character ranges with their URLs.
 pub type BodyJob = (LayoutJob, Vec<(Range<usize>, String)>);
 
-#[allow(clippy::many_single_char_names, clippy::similar_names)] // indices over one text
+#[allow(
+    clippy::many_single_char_names,
+    clippy::similar_names,
+    clippy::too_many_lines
+)] // indices over one text, one pass
 pub fn message_job(body: &MessageBody, p: &Palette, dark: bool, max_width: f32) -> Option<BodyJob> {
     let rich = match body {
         MessageBody::Text(t) => RichText::plain(t.clone()),
@@ -181,8 +185,14 @@ pub fn message_job(body: &MessageBody, p: &Palette, dark: bool, max_width: f32) 
             if !inside(&mentions) && !inside(&link_chars) {
                 let mut f = format_for(&styles[i], 15.0, p.text);
                 f.font_id.family = egui::FontFamily::Proportional;
-                job.append(emoji, 0.0, f);
-                out_chars += emoji.chars().count();
+                let key = &text[range.clone()];
+                // `find` only returns keys of the table.
+                let index = super::shortcuts::EMOTICONS
+                    .iter()
+                    .position(|(k, _)| *k == key)
+                    .unwrap_or_default();
+                crate::emoji_art::append_emoticon(&mut job, index, emoji, &f);
+                out_chars += crate::emoji_art::emoticon_chars(emoji);
                 i = end;
                 continue;
             }
@@ -216,7 +226,11 @@ pub fn message_job(body: &MessageBody, p: &Palette, dark: bool, max_width: f32) 
                 _ => out_links.push((out_chars..out_chars + len, url)),
             }
         }
-        job.append(piece, 0.0, f);
+        if link.is_some() {
+            job.append(piece, 0.0, f);
+        } else {
+            crate::emoji_art::append(&mut job, piece, 0.0, &f);
+        }
         out_chars += j - i;
         if piece.ends_with('\n') {
             line += 1;
@@ -277,7 +291,7 @@ pub fn editor_job(
         if in_mention {
             f.color = mention;
         }
-        job.append(&text[byte..end], lead, f);
+        crate::emoji_art::append(&mut job, &text[byte..end], lead, &f);
         if c == '\n' {
             line += 1;
             at_line_start = true;
@@ -393,11 +407,27 @@ mod tests {
         assert_eq!(lines[1].list, Some(ListKind::Bullet));
     }
 
+    fn emoticon_index(key: &str) -> u32 {
+        super::super::shortcuts::EMOTICONS
+            .iter()
+            .position(|(k, _)| *k == key)
+            .unwrap() as u32
+    }
+
     #[test]
     fn message_job_renders_styles_mentions_links_and_emoticons() {
         let p = crate::theme::palette_of(false);
         let (job, links) = message_job(&MessageBody::RichText(rich()), p, false, 300.0).unwrap();
-        assert_eq!(job.text, "😀 Chào @An ơi 😊\n•  hai https://zalo.me");
+        // The emoticon `:)` is a zero-width marker (its own sprite cell) and its fallback emoji.
+        assert_eq!(
+            job.text,
+            "😀 Chào @An ơi \u{f0000}😊\n•  hai https://zalo.me".replace(
+                '\u{f0000}',
+                &char::from_u32(0xF_0000 + emoticon_index(":)"))
+                    .unwrap()
+                    .to_string(),
+            )
+        );
         let bold = job
             .sections
             .iter()
@@ -427,7 +457,8 @@ mod tests {
             300.0,
         )
         .unwrap();
-        assert_eq!(job.text, "xem https://zalo.me ❤");
+        let marker = char::from_u32(0xF_0000 + emoticon_index("/-heart")).unwrap();
+        assert_eq!(job.text, format!("xem https://zalo.me {marker}❤"));
         assert_eq!(links, vec![(4..19, "https://zalo.me".to_owned())]);
         assert!(
             message_job(

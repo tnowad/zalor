@@ -21,6 +21,7 @@ mod composer;
 mod contacts;
 mod conversation;
 mod dialogs;
+mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
 pub mod fonts;

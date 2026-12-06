@@ -13,6 +13,7 @@ pub mod attach;
 pub mod compose;
 mod content;
 mod domain;
+pub mod emoji;
 mod event;
 pub mod group_tools;
 mod ids;
@@ -34,6 +35,7 @@ pub use domain::{
     Message, MessageBody, Preview, Profile, QrImage, Sticker, SyncPhase, SyncStatus,
 };
 pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
+pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};

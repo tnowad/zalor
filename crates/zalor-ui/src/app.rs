@@ -401,6 +401,9 @@ impl UiApp {
         }
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
+        if let Some(sheet) = core.state_mut().take_emoji_sheet() {
+            crate::emoji_art::install(ui.ctx(), sheet);
+        }
         drop(core);
         self.prefs.zoom = ui.ctx().zoom_factor();
         let time = ui.input(|i| i.time);

@@ -1,0 +1,113 @@
+//! Loads Zalo's emoji sheet (docs/re/emoji.md) in the background at startup: from the cache, or
+//! else from the web client's CDN with a cookie-less transport (no session data is sent), then
+//! decodes it and hands it to the model as [`ClientEvent::EmojiSheetLoaded`]. Any failure is only
+//! logged; the UI keeps drawing emoji with its fonts.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use zalo_client::CookieJar;
+use zalo_client::emoji_sheet::{self, SHEET_COLUMNS, Sheet};
+use zalor_model::{ClientEvent, EmojiSheet};
+use zalor_ui::EventSink;
+
+use super::platform::Platform;
+
+/// Starts loading the sheet if the platform has a cache for it.
+pub(super) fn spawn_load<P: Platform>(platform: &P, events: &EventSink) {
+    let Some(cache) = platform.emoji_cache() else {
+        return;
+    };
+    let agent = zalo_client::imei::default_user_agent(zalo_client::http::native_zpw_type());
+    let transport = match platform.transport(&agent, CookieJar::new()) {
+        Ok(t) => t,
+        Err(e) => {
+            log::warn!("no transport for the emoji sheet: {e}");
+            return;
+        }
+    };
+    let events = events.clone();
+    tokio::spawn(async move {
+        let sheet = match emoji_sheet::load(&transport, Some(&cache)).await {
+            Ok(sheet) => sheet,
+            Err(e) => {
+                log::info!("Zalo's emoji sheet is not available, emoji use fonts: {e}");
+                return;
+            }
+        };
+        match tokio::task::spawn_blocking(move || decode(&sheet)).await {
+            Ok(Ok(sheet)) => super::emit_to(&events, ClientEvent::EmojiSheetLoaded(sheet)),
+            Ok(Err(e)) => log::warn!("cannot decode the emoji sheet: {e}"),
+            Err(e) => log::warn!("emoji sheet task failed: {e}"),
+        }
+    });
+}
+
+/// Decodes the PNG into the model's [`EmojiSheet`].
+pub(super) fn decode(sheet: &Sheet) -> Result<EmojiSheet, String> {
+    let image = image::load_from_memory_with_format(&sheet.png, image::ImageFormat::Png)
+        .map_err(|e| e.to_string())?
+        .to_rgba8();
+    let (width, height) = image.dimensions();
+    let cell = width / SHEET_COLUMNS;
+    if cell == 0 || height < cell {
+        return Err(format!("unexpected sheet size {width}x{height}"));
+    }
+    let rows = height / cell;
+    let cells: HashMap<String, (u16, u16)> = sheet
+        .index
+        .cells
+        .iter()
+        .filter(|(_, (c, r))| u32::from(*c) <= SHEET_COLUMNS && u32::from(*r) <= rows)
+        .map(|(k, v)| (k.clone(), *v))
+        .collect();
+    Ok(EmojiSheet {
+        width,
+        height,
+        rgba: image.into_raw().into(),
+        columns: SHEET_COLUMNS,
+        cells: Arc::new(cells),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::collections::BTreeMap;
+    use zalo_client::emoji_sheet::SheetIndex;
+
+    #[test]
+    fn decodes_a_sheet_and_drops_cells_outside_it() {
+        // A 51 x 2 grid of 2 px cells.
+        let img = image::RgbaImage::from_pixel(102, 4, image::Rgba([1, 2, 3, 255]));
+        let mut png = Vec::new();
+        image::DynamicImage::ImageRgba8(img)
+            .write_to(&mut std::io::Cursor::new(&mut png), image::ImageFormat::Png)
+            .unwrap();
+        let mut cells = BTreeMap::new();
+        cells.insert(":)".to_owned(), (42, 2));
+        cells.insert("far".to_owned(), (1, 9));
+        let sheet = Sheet {
+            index: SheetIndex {
+                sheet_url: "https://chat.zalo.me/assets/emoji.x.png".into(),
+                cells,
+            },
+            png,
+        };
+        let decoded = decode(&sheet).unwrap();
+        assert_eq!(
+            (decoded.width, decoded.height, decoded.cell_px()),
+            (102, 4, 2)
+        );
+        assert_eq!(decoded.rgba.len(), 102 * 4 * 4);
+        assert_eq!(decoded.cell(":)"), Some((42, 2)));
+        assert_eq!(decoded.cell("far"), None);
+        assert!(
+            decode(&Sheet {
+                png: b"nope".to_vec(),
+                ..sheet
+            })
+            .is_err()
+        );
+    }
+}

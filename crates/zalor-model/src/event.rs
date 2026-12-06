@@ -8,6 +8,7 @@ use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus,
 };
+use crate::emoji::EmojiSheet;
 use crate::group_tools::{ToolCommand, ToolEvent};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::pins::PinnedMessage;
@@ -227,6 +228,9 @@ pub enum ClientEvent {
     Attach(AttachEvent),
     /// Polls, reminders and notes ([`crate::group_tools`]).
     GroupTools(ToolEvent),
+    /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
+    /// until then, or if it never comes, emoji are drawn with fonts.
+    EmojiSheetLoaded(EmojiSheet),
 }
 
 /// Something the UI asks the client to do.

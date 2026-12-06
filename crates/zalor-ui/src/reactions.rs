@@ -89,13 +89,7 @@ pub fn chip_hover(state: &State, r: &Reactions) -> String {
 }
 
 fn emoji_cell(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
-    ui.add_sized(
-        [CELL, CELL],
-        egui::Button::new(RichText::new(text).font(FontId::proportional(22.0)))
-            .frame_when_inactive(false),
-    )
-    .on_hover_cursor(egui::CursorIcon::PointingHand)
-    .on_hover_text(hint)
+    crate::emoji_art::button(ui, text, 22.0, CELL).on_hover_text(hint)
 }
 
 /// The palette row: the six icons, then × when the account has reactions to take back.
@@ -414,10 +408,11 @@ pub fn paint_chip(
     let p = theme::palette(ui);
     let painter = ui.painter();
     let mut job = egui::text::LayoutJob::default();
-    job.append(
+    crate::emoji_art::append(
+        &mut job,
         &icons,
         0.0,
-        egui::TextFormat::simple(FontId::proportional(13.0), p.text),
+        &egui::TextFormat::simple(FontId::proportional(13.0), p.text),
     );
     job.append(
         &format!(" {count}"),
@@ -442,11 +437,9 @@ pub fn paint_chip(
         Stroke::new(1.0, border),
         egui::StrokeKind::Inside,
     );
-    painter.galley(
-        chip.center() - galley.size() / 2.0,
-        galley,
-        Color32::PLACEHOLDER,
-    );
+    let at = chip.center() - galley.size() / 2.0;
+    painter.galley(at, galley.clone(), Color32::PLACEHOLDER);
+    crate::emoji_art::paint(painter, &galley, at, p.text);
     Some(response.on_hover_text(chip_hover(state, r)))
 }
 

@@ -101,6 +101,8 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
+    /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
+    emoji_sheet: Option<crate::emoji::EmojiSheet>,
 }
 
 impl State {
@@ -292,6 +294,11 @@ impl State {
             },
             _ => None,
         }
+    }
+
+    /// Takes the emoji sheet the client delivered, once (the UI keeps it as a texture).
+    pub fn take_emoji_sheet(&mut self) -> Option<crate::emoji::EmojiSheet> {
+        self.emoji_sheet.take()
     }
 
     /// Starts (or restarts, after expiry) QR login.
@@ -915,6 +922,7 @@ impl State {
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
+            ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
         }
         follow_ups
     }
