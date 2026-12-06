@@ -90,11 +90,14 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let name = ui.painter().layout_job(name);
     let live = crate::presence::header_line(state, c, crate::time_fmt::now());
     let subtitle = match (&live, &c.kind) {
-        (Some((text, typing)), _) => Some(ui.painter().layout_no_wrap(
-            text.clone(),
-            crate::theme::regular(13.0),
-            if *typing { p.primary } else { p.text_secondary },
-        )),
+        // A group's typing line names people, maybe with emoji.
+        (Some((text, typing)), _) => Some(ui.painter().layout_job(crate::presence::text_job(
+            text,
+            &egui::TextFormat::simple(
+                crate::theme::regular(13.0),
+                if *typing { p.primary } else { p.text_secondary },
+            ),
+        ))),
         (None, ConversationKind::Group { member_count }) => Some(ui.painter().layout_no_wrap(
             format!("{} {member_count} members", crate::icons::USER),
             crate::theme::regular(13.0),
@@ -114,11 +117,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     );
     y += name.size().y + 2.0;
     if let Some(subtitle) = subtitle {
-        ui.painter().galley(
-            egui::pos2(text_left, y),
-            subtitle,
-            egui::Color32::PLACEHOLDER,
-        );
+        crate::presence::paint_text(ui.painter(), egui::pos2(text_left, y), subtitle);
     }
 
     actions.extend(header_buttons(ui, state, direct, chrome));

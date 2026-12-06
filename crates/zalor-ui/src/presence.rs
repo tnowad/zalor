@@ -187,19 +187,41 @@ pub fn dot_for(ui: &Ui, state: &State, conv: &Conversation, center: Pos2, diamet
     }
 }
 
+/// `text` laid out on one line with its emoji (names can have some) drawn from Zalo's sheet by
+/// [`paint_text`]. Only for the short presence lines, which are rare and small.
+pub fn text_job(text: &str, format: &egui::TextFormat) -> egui::text::LayoutJob {
+    let mut job = egui::text::LayoutJob::default();
+    crate::emoji_art::append(&mut job, text, 0.0, format);
+    job
+}
+
+/// Paints a galley made from [`text_job`] at `pos`, then its emoji.
+pub fn paint_text(painter: &egui::Painter, pos: Pos2, galley: std::sync::Arc<egui::Galley>) {
+    let color = galley
+        .job
+        .sections
+        .first()
+        .map_or(Color32::PLACEHOLDER, |s| s.format.color);
+    painter.galley(pos, galley.clone(), Color32::PLACEHOLDER);
+    crate::emoji_art::paint(painter, &galley, pos, color);
+}
+
 /// The "X is typing…" line above the composer (nothing, and no space, when nobody is).
 pub fn typing_bar(ui: &mut Ui, state: &State, conv: &ConvId) {
     let Some(text) = typing_text(state, conv, time_fmt::now(), true) else {
         return;
     };
+    let format = egui::TextFormat {
+        font_id: theme::regular(12.0),
+        color: theme::palette(ui).primary,
+        italics: true,
+        ..egui::TextFormat::default()
+    };
     ui.horizontal(|ui| {
         ui.add_space(12.0);
-        ui.label(
-            egui::RichText::new(text)
-                .font(theme::regular(12.0))
-                .italics()
-                .color(theme::palette(ui).primary),
-        );
+        let galley = ui.painter().layout_job(text_job(&text, &format));
+        let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
+        paint_text(ui.painter(), rect.min, galley);
     });
 }
 
@@ -393,6 +415,27 @@ mod tests {
         // A group keeps its member count unless someone types.
         let g = s.conversation(&ConvId::new("g:t")).unwrap().clone();
         assert_eq!(header_line(&s, &g, now), None);
+    }
+
+    /// A typer's name with an emoji: the emoji goes in hidden sections the sprite sheet paints
+    /// over, like message text.
+    #[test]
+    fn typing_names_draw_emoji_from_the_sheet() {
+        let mut s = state();
+        s.apply(ClientEvent::ProfilesLoaded(vec![profile("bo", "Bob 😀")]));
+        typing(&mut s, "g:t", "bo", Activity::Typing);
+        let text = typing_text(&s, &ConvId::new("g:t"), t(2_000), true).unwrap();
+        assert_eq!(text, "Bob 😀 is typing…");
+        let job = text_job(&text, &egui::TextFormat::default());
+        assert_eq!(job.text, text, "characters stay one to one");
+        assert!(
+            job.sections
+                .iter()
+                .any(|sec| sec.format.color == Color32::TRANSPARENT),
+            "the emoji is left to the sheet"
+        );
+        let plain = text_job("Typing…", &egui::TextFormat::default());
+        assert_eq!(plain.sections.len(), 1, "no emoji, no extra sections");
     }
 
     /// Official Accounts and My Cloud: no "Active …" line (their own subtitle stays), as the

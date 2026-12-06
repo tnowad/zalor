@@ -444,14 +444,11 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     if let Some(typing) = crate::presence::list_typing(state, conv, now) {
         let galley = elided(
             ui,
-            LayoutJob::single_section(typing, format(theme::regular(14.0), p.primary)),
+            crate::presence::text_job(&typing, &format(theme::regular(14.0), p.primary)),
             (preview_right - text_left).max(20.0),
         );
-        painter.galley(
-            Pos2::new(text_left, line2 - galley.size().y / 2.0),
-            galley,
-            Color32::PLACEHOLDER,
-        );
+        let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
+        crate::presence::paint_text(painter, at, galley);
     } else if let Some(preview) = &conv.last_message {
         let prefix = if state.account().is_some_and(|a| a.user_id == preview.sender) {
             "You: ".to_owned()
