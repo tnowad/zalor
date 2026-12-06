@@ -494,7 +494,7 @@ mod tests {
         let mut me = LocalIdentity::generate(&mut OsRng, 2, 0);
         me.registered = true;
         let ik = me.identity_public().to_vec();
-        let (old_reg, old_spk, old_opk) =
+        let (old_reg, old_spk, first_prekey) =
             (me.registration_id, me.signed_prekey.id, me.prekeys[0].id);
         me.renew(&mut OsRng, 10).unwrap();
         assert_eq!(me.identity_public(), ik.as_slice());
@@ -505,9 +505,9 @@ mod tests {
         assert!(me.bundle().unwrap().verify());
         // A prekey message for the old bundle still finds its keys.
         assert!(me.signed_prekey(old_spk).is_some());
-        assert!(me.prekey_for(old_spk, old_opk).is_some());
-        me.remove_prekey_for(old_spk, old_opk);
-        assert!(me.prekey_for(old_spk, old_opk).is_none());
+        assert!(me.prekey_for(old_spk, first_prekey).is_some());
+        me.remove_prekey_for(old_spk, first_prekey);
+        assert!(me.prekey_for(old_spk, first_prekey).is_none());
         for i in 0..5 {
             me.renew(&mut OsRng, 20 + i).unwrap();
         }

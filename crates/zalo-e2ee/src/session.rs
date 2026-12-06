@@ -437,6 +437,9 @@ fn fill(chain: &mut Chain, target: u32, max_keys: u32) -> Result<()> {
     Ok(())
 }
 
+/// `(signed prekey id, one-time prekey id)` a prekey message used.
+pub type UsedPrekey = (u32, u32);
+
 /// All sessions with one device (`SessionRecord`): at most one open.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 pub struct SessionRecord {
@@ -553,7 +556,7 @@ impl SessionRecord {
         body: &[u8],
         max_keys: u32,
         now_ms: i64,
-    ) -> Result<(Vec<u8>, Option<(u32, u32)>)> {
+    ) -> Result<(Vec<u8>, Option<UsedPrekey>)> {
         let m = PreKeyMessage::parse(body)?;
         let our_identity = local.identity_public().to_vec();
         let existing = self.theirs_by_base_key(&m.base_key);

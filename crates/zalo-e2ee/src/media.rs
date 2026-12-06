@@ -6,7 +6,7 @@
 //! - **LINEAR** (photos, files, thumbnails, voice; the default): AES-256-GCM, a random 32-byte
 //!   key and 12-byte IV, no associated data. The upload is the ciphertext **without** the tag;
 //!   the 16-byte tag goes into the key. Key string = `base64(key ‖ iv ‖ tag)`.
-//! - **BLOCK_BY_BLOCK** (video, only with the server flag `enable_video_version_2`): each full
+//! - **`BLOCK_BY_BLOCK`** (video, only with the server flag `enable_video_version_2`): each full
 //!   4096-byte block is AES-256-CTR from the **same** key and IV (the counter restarts every
 //!   block); a last partial block stays **in the clear**. Key string = `base64(key ‖ iv16)`, and
 //!   the URL also gets `&version=2`. zalor can read these (as PC does) but never makes them:
@@ -27,7 +27,7 @@ use crate::{Error, Result, b64};
 
 /// The URL parameter that carries the key (`E2EE_SESSION`).
 pub const KEY_PARAM: &str = "e2esession";
-/// Block size of the BLOCK_BY_BLOCK mode.
+/// Block size of the `BLOCK_BY_BLOCK` mode.
 pub const BLOCK_SIZE: usize = 4096;
 
 const KEY_LEN: usize = 32;
@@ -79,7 +79,7 @@ impl MediaKey {
     }
 
     /// The parameter value as it goes in a URL and, encrypted, in a message: the key string,
-    /// plus `&version=2` for BLOCK_BY_BLOCK (`createE2eeUrlFromAesKey`).
+    /// plus `&version=2` for `BLOCK_BY_BLOCK` (`createE2eeUrlFromAesKey`).
     pub fn param_value(&self) -> String {
         match self.mode {
             MediaMode::Linear => self.to_base64(),
