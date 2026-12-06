@@ -143,11 +143,14 @@ pub fn chunk_range(size: usize, chunk_size: usize, chunk_id: u32) -> (usize, usi
 /// One chunk of an upload: `POST {file}/api/{message|group}/{photo_original|asyncfile}/upload`
 /// (11772 / 11820 / 11776 / 13000), query `params=<AES>&type=<2|11>`, body
 /// `chunkContent`. Params (PC): `totalChunk, fileName, clientId, totalSize,
-/// imei, chunkId, toid|grid`.
+/// imei, chunkId, toid|grid`. An E2EE upload (the chunks are ciphertext, `docs/re/e2ee.md`
+/// §5.4; PC `E2EEFile`, `PC@4068648`) adds `isE2EE: 1` before the destination and
+/// `eeType: "normal"` after it (the default config `e2ee.force_upload_normal`).
 #[derive(Debug, Clone)]
 pub struct UploadChunk {
     pub kind: UploadKind,
     pub dest: Dest,
+    pub e2ee: bool,
     pub file_name: String,
     pub client_id: i64,
     pub total_size: u64,
@@ -165,7 +168,11 @@ impl UploadChunk {
             .with("totalSize", self.total_size)
             .with("imei", info.imei.as_str())
             .with("chunkId", self.chunk_id);
-        with_dest(p, &self.dest, "toid")
+        if self.e2ee {
+            with_dest(p.with("isE2EE", 1), &self.dest, "toid").with("eeType", "normal")
+        } else {
+            with_dest(p, &self.dest, "toid")
+        }
     }
 
     /// The request, with a fresh multipart boundary.
@@ -422,6 +429,8 @@ impl Default for CancelToken {
 pub struct UploadJob {
     pub kind: UploadKind,
     pub dest: Dest,
+    /// The data is already encrypted for an E2EE chat ([`UploadChunk::e2ee`]).
+    pub e2ee: bool,
     pub file_name: String,
     pub client_id: i64,
     pub data: Arc<[u8]>,
@@ -464,6 +473,7 @@ pub async fn upload<T: Transport>(
         UploadChunk {
             kind: job.kind,
             dest: job.dest.clone(),
+            e2ee: job.e2ee,
             file_name: job.file_name.clone(),
             client_id: job.client_id,
             total_size: total,

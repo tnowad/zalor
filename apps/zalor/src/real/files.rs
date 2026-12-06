@@ -62,6 +62,13 @@ pub(super) fn unique_path(dir: &Path, name: &str) -> PathBuf {
 }
 
 async fn fetch<T: Transport + 'static>(live: &Live<T>, url: &str) -> Result<Vec<u8>, String> {
+    // An E2EE file (`?e2esession=<key>`) is fetched without its key and decrypted.
+    let (target, key) = super::e2ee::media_target(url)?;
+    let body = fetch_plain(live, &target).await?;
+    super::e2ee::media_plain(key.as_ref(), body)
+}
+
+async fn fetch_plain<T: Transport + 'static>(live: &Live<T>, url: &str) -> Result<Vec<u8>, String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("bad URL: {e}"))?;
     if !matches!(parsed.scheme(), "https" | "http") {
         return Err(format!("unsupported scheme {}", parsed.scheme()));

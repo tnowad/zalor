@@ -385,7 +385,11 @@ pub struct ClearUnreadEvent {
 /// reqServerTs, forwardTs, data, deviceId, msgId, type}}` (verified).
 #[derive(Debug, Clone, PartialEq)]
 pub struct E2eeSessionEvent {
+    /// The item's `cmd`; pushes that do not carry one get the frame's cmd.
     pub cmd: Option<i64>,
+    /// The cmd of the frame the item came in (516/517 for the offline queues,
+    /// the pushed cmd otherwise).
+    pub frame_cmd: u16,
     pub sub_cmd: Option<i64>,
     pub msg_id: Option<String>,
     pub uid_from: Option<String>,
@@ -778,7 +782,7 @@ fn container(cmd: u16, sub_cmd: u8, b: &Value) -> Option<Vec<RealtimeEvent>> {
     out.extend(objects(b, "seens").map(|s| seen(ThreadKind::User, s)));
     out.extend(objects(b, "groupSeens").map(|s| seen(ThreadKind::Group, s)));
     out.extend(objects(b, "clearUnreads").map(clear_unread));
-    out.extend(objects(b, "eesession").map(e2ee_session));
+    out.extend(objects(b, "eesession").map(|e| e2ee_session(cmd, e)));
     out.extend(objects(b, "controls").map(control));
     out.extend(objects(b, "reacts").map(|r| reaction(ThreadKind::User, r)));
     out.extend(objects(b, "reactGroups").map(|r| reaction(ThreadKind::Group, r)));
@@ -906,10 +910,11 @@ fn clear_unread(it: &Value) -> RealtimeEvent {
     }))
 }
 
-fn e2ee_session(it: &Value) -> RealtimeEvent {
+fn e2ee_session(frame_cmd: u16, it: &Value) -> RealtimeEvent {
     let sd = it.get("sessionData").unwrap_or(&Value::Null);
     RealtimeEvent::E2eeSession(Box::new(E2eeSessionEvent {
-        cmd: int(it.get("cmd")),
+        cmd: int(it.get("cmd")).or(Some(i64::from(frame_cmd))),
+        frame_cmd,
         sub_cmd: int(it.get("subCmd")),
         msg_id: id(it.get("msgId")).or_else(|| id(sd.get("msgId"))),
         uid_from: id(sd.get("uidFrom")),

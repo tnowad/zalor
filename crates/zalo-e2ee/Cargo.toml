@@ -11,6 +11,9 @@ publish = false
 # Curve25519 keys (0x05 || u), X25519 and XEdDSA, already checked against Zalo's wasm.
 zalo-sync.workspace = true
 aes.workspace = true
+# Attachments: AES-256-GCM (and reading AES-256-CTR "version 2" videos), src/media.rs.
+aes-gcm.workspace = true
+ctr = "0.10.1"
 base64.workspace = true
 cbc.workspace = true
 hkdf = "0.12.4"

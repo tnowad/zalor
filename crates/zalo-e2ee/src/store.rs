@@ -1,14 +1,18 @@
 //! What one device keeps (`docs/re/e2ee.md` §10): its identity and prekeys,
-//! a session record per peer device, the E2EE thread list and its own other
-//! devices. Saved as JSON in a file only the user can read (0600, written to a
-//! temporary file and renamed).
+//! a session record per peer device, sender keys, the E2EE thread and group
+//! lists and its own other devices. Saved as JSON in a file only the user can
+//! read (0600, written to a temporary file and renamed), sealed with
+//! AES-256-GCM under a 32-byte wrapping key when the caller has one (zalor
+//! keeps it in the OS keyring): `{"sealed":1,"nonce":<b64>,"data":<b64>}`.
 
 use std::collections::BTreeMap;
 use std::path::Path;
 
+use aes_gcm::aead::{AeadInOut, KeyInit};
 use rand_core::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
 
+use crate::group::{GroupInfo, SenderKeyRecord};
 use crate::identity::{LocalIdentity, PreKeyBundle};
 use crate::session::{MAX_MESSAGE_KEYS, SessionRecord, SessionState};
 use crate::wire::{Envelope, TYPE_PREKEY, TYPE_WHISPER};
@@ -72,6 +76,12 @@ pub struct E2eeStore {
     /// `max_message_keys` from the server config, if raised.
     #[serde(default)]
     pub max_message_keys: Option<u32>,
+    /// Group sender keys by [`crate::group::sender_key_name`] (ours and the members').
+    #[serde(default)]
+    pub(crate) sender_keys: BTreeMap<String, SenderKeyRecord>,
+    /// E2EE groups by raw group id.
+    #[serde(default)]
+    pub(crate) groups: BTreeMap<String, GroupInfo>,
 }
 
 impl std::fmt::Debug for E2eeStore {
@@ -178,8 +188,8 @@ impl E2eeStore {
                 let mut record = self.sessions.get(&addr.key()).cloned().unwrap_or_default();
                 let (plain, used) = record.decrypt_prekey(rng, local, &env.body, max, now_ms)?;
                 self.sessions.insert(addr.key(), record);
-                if let (Some(id), Some(local)) = (used, self.local.as_mut()) {
-                    local.remove_prekey(id);
+                if let (Some((spk, id)), Some(local)) = (used, self.local.as_mut()) {
+                    local.remove_prekey_for(spk, id);
                 }
                 Ok(plain)
             }
@@ -195,29 +205,131 @@ impl E2eeStore {
         }
     }
 
+    /// Marks the session with `addr` stale (548 `NOTIFY_DELETE_KEY`, 550): the open session
+    /// is archived, so it still decrypts messages already sent with it, and the next send
+    /// builds a new one (541/543). Returns whether there was an open session.
+    pub fn mark_stale(&mut self, addr: &Address, now_ms: i64) -> bool {
+        match self.sessions.get_mut(&addr.key()) {
+            Some(r) if r.open().is_some() => {
+                r.archive_current(now_ms);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 580 `DISABLE_E2EE`: `uid` is no longer an E2EE peer. Sessions are kept (an enable
+    /// later re-inits them anyway). Returns whether it was one.
+    pub fn disable_peer(&mut self, uid: &str) -> bool {
+        self.peers.remove(uid).is_some()
+    }
+
     /// Forgets every session with `uid` (after 548 `NOTIFY_DELETE_KEY` or a disable).
     pub fn forget_peer_sessions(&mut self, uid: &str) {
         let prefix = format!("{uid}_");
         self.sessions.retain(|k, _| !k.starts_with(&prefix));
     }
 
-    /// Reads a store; a missing file is an empty store.
+    /// Reads a plain store; a missing file is an empty store, a sealed one an error.
     pub fn load(path: &Path) -> Result<Self> {
-        match std::fs::read(path) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| Error::Store(e.to_string())),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
-            Err(e) => Err(Error::Store(e.to_string())),
-        }
+        Self::load_with(path, None)
     }
 
-    /// Writes the store, readable by the user only.
+    /// Whether the file at `path` is sealed (needs a wrapping key).
+    pub fn is_sealed(path: &Path) -> bool {
+        std::fs::read(path)
+            .ok()
+            .and_then(|b| serde_json::from_slice::<serde_json::Value>(&b).ok())
+            .is_some_and(|v| v.get(SEALED).is_some())
+    }
+
+    /// Reads a store, sealed (with `key`) or plain; a missing file is an empty store.
+    pub fn load_with(path: &Path, key: Option<&[u8; 32]>) -> Result<Self> {
+        let bytes = match std::fs::read(path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Self::default()),
+            Err(e) => return Err(Error::Store(e.to_string())),
+        };
+        let value: serde_json::Value =
+            serde_json::from_slice(&bytes).map_err(|e| Error::Store(e.to_string()))?;
+        if value.get(SEALED).is_none() {
+            return serde_json::from_value(value).map_err(|e| Error::Store(e.to_string()));
+        }
+        let key =
+            key.ok_or_else(|| Error::Store("the store is sealed and no key is available".into()))?;
+        let field = |k: &str| {
+            value[k]
+                .as_str()
+                .and_then(crate::b64::decode)
+                .ok_or_else(|| Error::Store(format!("sealed store without {k}")))
+        };
+        let nonce: [u8; 12] = field("nonce")?
+            .try_into()
+            .map_err(|_| Error::Store("bad nonce".into()))?;
+        let mut data = field("data")?;
+        if data.len() < 16 {
+            return Err(Error::Store("sealed store too short".into()));
+        }
+        let tag_at = data.len() - 16;
+        let tag: [u8; 16] = data[tag_at..].try_into().expect("16 bytes");
+        data.truncate(tag_at);
+        aes_gcm::Aes256Gcm::new(key.into())
+            .decrypt_inout_detached(
+                &aes_gcm::Nonce::from(nonce),
+                SEAL_AAD,
+                data.as_mut_slice().into(),
+                &aes_gcm::Tag::from(tag),
+            )
+            .map_err(|_| Error::Store("the store does not open with this key".into()))?;
+        let store = serde_json::from_slice(&data).map_err(|e| Error::Store(e.to_string()));
+        zeroize::Zeroize::zeroize(&mut data);
+        store
+    }
+
+    /// Writes the store sealed with `key`, readable by the user only.
+    pub fn save_sealed<R: RngCore + CryptoRng>(
+        &self,
+        rng: &mut R,
+        path: &Path,
+        key: &[u8; 32],
+    ) -> Result<()> {
+        let mut data = serde_json::to_vec(self).map_err(|e| Error::Store(e.to_string()))?;
+        let mut nonce = [0u8; 12];
+        rng.fill_bytes(&mut nonce);
+        let tag = aes_gcm::Aes256Gcm::new(key.into())
+            .encrypt_inout_detached(
+                &aes_gcm::Nonce::from(nonce),
+                SEAL_AAD,
+                data.as_mut_slice().into(),
+            )
+            .map_err(|_| Error::Store("cannot seal the store".into()))?;
+        data.extend_from_slice(&tag);
+        let json = serde_json::json!({
+            SEALED: 1,
+            "nonce": crate::b64::encode(&nonce),
+            "data": crate::b64::encode(&data),
+        });
+        write_atomic(path, json.to_string().as_bytes())
+    }
+
+    /// Writes the store in the clear, readable by the user only.
     pub fn save(&self, path: &Path) -> Result<()> {
         let json = serde_json::to_vec(self).map_err(|e| Error::Store(e.to_string()))?;
+        write_atomic(path, &json)
+    }
+}
+
+const SEALED: &str = "sealed";
+/// Associated data of the sealed store.
+const SEAL_AAD: &[u8] = b"zalor-e2ee-store-v1";
+
+fn write_atomic(path: &Path, json: &[u8]) -> Result<()> {
+    {
         if let Some(dir) = path.parent() {
             std::fs::create_dir_all(dir).map_err(|e| Error::Store(e.to_string()))?;
         }
         let tmp = path.with_extension("tmp");
-        write_private(&tmp, &json).map_err(|e| Error::Store(e.to_string()))?;
+        write_private(&tmp, json).map_err(|e| Error::Store(e.to_string()))?;
         std::fs::rename(&tmp, path).map_err(|e| Error::Store(e.to_string()))
     }
 }
@@ -249,6 +361,35 @@ mod tests {
     use rand_core::OsRng;
 
     #[test]
+    fn stale_session_is_archived_not_dropped() {
+        let mut a = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 2, 0));
+        let mut b = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+        let (to_b, to_a) = (Address::new("b", 0), Address::new("a", 2));
+        let bundle = b.local.as_ref().unwrap().bundle().unwrap();
+        a.build_session(&mut OsRng, &to_b, &bundle, 1).unwrap();
+        let m1 = a.encrypt(&to_b, b"one").unwrap();
+        assert!(a.mark_stale(&to_b, 2));
+        assert!(!a.has_session(&to_b));
+        assert!(!a.mark_stale(&to_b, 3));
+        // The peer still reads what was sent before.
+        assert_eq!(
+            b.decrypt(&mut OsRng, &to_a, &m1.envelope, 4).unwrap(),
+            b"one"
+        );
+        // And replies still reach the archived session on our side.
+        let reply = b.encrypt(&to_a, b"two").unwrap();
+        assert_eq!(
+            a.decrypt(&mut OsRng, &to_b, &reply.envelope, 5).unwrap(),
+            b"two"
+        );
+
+        a.peers.insert("b".into(), Peer::default());
+        assert!(a.disable_peer("b"));
+        assert!(!a.is_peer("b"));
+        assert!(!a.disable_peer("b"));
+    }
+
+    #[test]
     fn address_key_is_libsignals() {
         assert_eq!(Address::new("123", 2).key(), "123_2.2");
     }
@@ -272,5 +413,40 @@ mod tests {
         );
         std::fs::remove_dir_all(&dir).unwrap();
         assert!(E2eeStore::load(&path).unwrap().local.is_none());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn sealed_store_needs_its_key() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let dir = std::env::temp_dir().join(format!("zalo-e2ee-sealed-{}", std::process::id()));
+        let path = dir.join("e2ee.json");
+        let store = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 2, 0));
+        let key = [7u8; 32];
+        store.save_sealed(&mut OsRng, &path, &key).unwrap();
+        assert_eq!(
+            std::fs::metadata(&path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+        let raw = std::fs::read_to_string(&path).unwrap();
+        assert!(raw.contains("\"sealed\"") && !raw.contains("registration_id"));
+        assert!(E2eeStore::is_sealed(&path));
+        assert!(E2eeStore::load(&path).is_err());
+        assert!(E2eeStore::load_with(&path, Some(&[8u8; 32])).is_err());
+        let back = E2eeStore::load_with(&path, Some(&key)).unwrap();
+        assert_eq!(
+            back.local.unwrap().registration_id,
+            store.local.as_ref().unwrap().registration_id
+        );
+        // A plain store opens with or without a key (it gets sealed on the next save).
+        store.save(&path).unwrap();
+        assert!(!E2eeStore::is_sealed(&path));
+        assert!(
+            E2eeStore::load_with(&path, Some(&key))
+                .unwrap()
+                .local
+                .is_some()
+        );
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

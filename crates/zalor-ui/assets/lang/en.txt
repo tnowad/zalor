@@ -630,6 +630,11 @@ chat.voice_download_failed = download failed
 chat.view_profile = View profile
 chat.sync_phone_tip = Copies your message history from the Zalo app on your phone. The phone asks you to confirm.
 e2ee.ready_hint = End-to-end encrypted. Messages are encrypted on this computer and on your contact's devices; Zalo's servers cannot read them.
+e2ee.not_set_up = End-to-end encrypted chat. This computer is not set up for encrypted chats, so zalor cannot read or send messages here: read and reply on your phone. To set this computer up, restart zalor with ZALOR_E2EE=register, then open Zalo on your phone and keep it online until it has accepted this computer.
+e2ee.waiting_for_phone = End-to-end encrypted chat. Your phone has not accepted this computer yet: open Zalo on your phone, keep it online for a minute, then try again. Messages from before this computer was set up stay on the phone (Sync messages from phone copies them).
+e2ee.replaced = End-to-end encrypted chat. Another Zalo PC has registered encryption keys since zalor did, so this computer cannot read new encrypted messages. Restart zalor with ZALOR_E2EE=register to register again.
+e2ee.trusted_device = This chat needs a trusted device (Zalo error 10002). Open Zalo on your phone and confirm this computer, or read and reply on the phone.
+e2ee.store_locked = End-to-end encrypted chat. zalor cannot open its encryption keys on this computer: the system keyring is locked or no longer has the key. Unlock the keyring and restart zalor; the keys file is left untouched.
 call.camera = Camera
 call.no_video_switch = A voice call cannot switch to video; start a video call instead
 call.screen_n = Screen {n}

@@ -230,3 +230,350 @@ fn session_init_and_message_from_the_phone_are_decrypted() {
             .is_some_and(|p| p.text == "tin nhắn mã hoá")
     });
 }
+
+// ---- lifecycle, media, stickers, replies, groups -------------------------------------------
+
+/// A store with this computer registered and ready, its 563/564 answered.
+fn ready(mine: &E2eeStore, phone: &E2eeStore) -> (Harness, ServerConn) {
+    let (mut h, mut conn) = restored_with(Some(mine));
+    answer(&h, &mut conn, 563, &list_answer(reg(phone)));
+    answer(
+        &h,
+        &mut conn,
+        564,
+        &json!({"err": 0, "keyId": reg(mine), "submitTs": 1}),
+    );
+    h.run_until("ready", |s, _| {
+        s.e2ee(&u3()).is_some_and(E2eeStatus::is_ready)
+    });
+    (h, conn)
+}
+
+fn session_push(cmd: u16, msg_id: &str, uid_from: &str, device: u32, extra: &Value) -> Value {
+    let mut sd = json!({"uidFrom": uid_from, "uidTo": UID, "deviceId": device,
+        "reqServerTs": "1800000000000", "msgId": msg_id});
+    for (k, v) in extra.as_object().unwrap() {
+        sd[k] = v.clone();
+    }
+    json!({"eesession": [{"cmd": cmd, "subCmd": 0, "msgId": msg_id, "sessionData": sd}]})
+}
+
+/// The phone's 541 answer item for `store`.
+fn bundle_item(store: &E2eeStore) -> Value {
+    protocol::submit_bundle_body(store.local.as_ref().unwrap(), false)["key"].clone()
+}
+
+#[test]
+fn prekey_requests_deletions_and_e2ee_switches_are_handled() {
+    let (phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, mut conn) = ready(&mine, &phone);
+
+    // 549 type 1: twenty more one-time prekeys (542), then 545 for cmd 549.
+    conn.push(549, 0, &session_push(549, "1", UID, 0, &json!({"type": 1})));
+    let sub = answer(&h, &mut conn, 542, &json!({"err": 0}));
+    assert_eq!(sub["deviceId"], 2);
+    assert_eq!(sub["id"], reg(&mine));
+    assert_eq!(sub["opKeys"].as_array().unwrap().len(), 20);
+    let first = reg(&mine) + 23;
+    assert_eq!(
+        sub["opKeys"][0]["id"], first,
+        "ids go on after the first batch"
+    );
+    let done = answer(&h, &mut conn, 545, &json!({}));
+    assert_eq!(done["info"][0]["cmd"], 549);
+
+    // 548 deleteType 0 from the contact's phone: acked as 547; the next send rebuilds the
+    // session (541, 543) before it goes out.
+    conn.push(
+        548,
+        0,
+        &session_push(548, "2", PEER, 0, &json!({"deleteType": 0})),
+    );
+    let done = answer(&h, &mut conn, 545, &json!({}));
+    assert_eq!(done["info"][0]["cmd"], 547);
+    assert_eq!(done["info"][0]["sid"], PEER);
+    h.http
+        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "903"})));
+    let command = h
+        .state
+        .send_text(&u3(), "sau khi đổi khoá", Timestamp(1_800_000_000_000))
+        .unwrap();
+    h.send(command);
+    let asked = answer(
+        &h,
+        &mut conn,
+        541,
+        &json!({"err": 0, "keys": [{"uid": PEER, "err": 0, "keys": [bundle_item(&phone)]}]}),
+    );
+    assert_eq!(asked["uids"][0]["uid"], PEER);
+    answer(&h, &mut conn, 543, &json!({"err": 0}));
+    h.requests_to(&url::<SendE2eeText>(), 1);
+
+    // 580: E2EE turned off with the contact; the lock goes.
+    conn.push(
+        580,
+        0,
+        &session_push(580, "3", PEER, 0, &json!({"threadId": PEER})),
+    );
+    h.run_until("no lock", |s, _| s.e2ee(&u3()).is_none());
+    let done = answer(&h, &mut conn, 545, &json!({}));
+    assert_eq!(done["info"][0]["cmd"], 580);
+
+    // 581: turned on again; the lock is back and sessions are set up.
+    conn.push(
+        581,
+        0,
+        &session_push(581, "4", PEER, 0, &json!({"data": PEER})),
+    );
+    h.run_until("the lock again", |s, _| s.e2ee(&u3()).is_some());
+    answer(
+        &h,
+        &mut conn,
+        541,
+        &json!({"err": 0, "keys": [{"uid": PEER, "err": 0, "keys": [bundle_item(&phone)]}]}),
+    );
+    let done = answer(&h, &mut conn, 545, &json!({}));
+    assert_eq!(done["info"][0]["cmd"], 581);
+}
+
+#[test]
+fn photo_sticker_and_reply_from_the_phone_are_decrypted() {
+    use zalo_e2ee::content::number_bytes;
+    use zalo_e2ee::media;
+    let (mut phone, mine) = devices();
+    let bundle = mine.local.as_ref().unwrap().bundle().unwrap();
+    let to_pc = Address::new(UID, 2);
+    phone.build_session(&mut OsRng, &to_pc, &bundle, 1).unwrap();
+    let (mut h, conn) = ready(&mine, &phone);
+
+    // A photo: the bytes on the server are AES-GCM ciphertext; the key travels encrypted.
+    let jpeg = vec![0xff, 0xd8, 0xff, 0xe0, 1, 2, 3];
+    let (stored, key) = media::encrypt(&mut OsRng, &jpeg);
+    let bare = "https://photo.test/e2ee/p.jpg";
+    h.http.serve_bytes(bare, 200, stored);
+    let mut enc = |p: &[u8]| phone.encrypt(&to_pc, p).unwrap().envelope;
+    let keyed = media::url_with_key(bare, &key);
+    let href = media::with_key_param(&keyed, &enc(key.param_value().as_bytes()));
+    let thumb = media::with_key_param(&keyed, &enc(key.param_value().as_bytes()));
+    let photo = json!({"msgId": "71", "cliMsgId": "71", "uidFrom": PEER, "idTo": UID,
+        "msgType": "chat.photo", "ts": "1800000000100", "cmd": 551, "paramsExt": {"platformType": 0},
+        "content": {"href": href, "thumb": thumb, "title": "",
+            "params": enc(br#"{"width":2,"height":1}"#), "description": ""}});
+    let sticker = json!({"msgId": "72", "cliMsgId": "72", "uidFrom": PEER, "idTo": UID,
+        "msgType": "chat.sticker", "ts": "1800000000200", "cmd": 551, "paramsExt": {"platformType": 0},
+        "content": {"id": enc(&number_bytes(5)), "catId": enc(&number_bytes(6)), "type": enc(&number_bytes(7))}});
+    let reply = json!({"msgId": "73", "cliMsgId": "73", "uidFrom": PEER, "idTo": UID,
+        "msgType": "webchat", "ts": "1800000000300", "cmd": 551, "paramsExt": {"platformType": 0},
+        "content": enc("đồng ý".as_bytes()),
+        "quote": {"msg": enc("câu hỏi".as_bytes()), "fromD": enc(b"Me"), "globalMsgId": 70,
+            "cliMsgId": 70, "ownerId": UID, "cliMsgType": 1, "ts": 1}});
+    conn.push(551, 0, &json!({"msgs": [photo, sticker, reply]}));
+    h.run_until("three messages", |s, _| {
+        s.messages(&u3()).is_some_and(|w| w.len() >= 3)
+    });
+    let w = h.state.messages(&u3()).unwrap();
+    let bodies: Vec<_> = w.iter().map(|m| m.body.clone()).collect();
+    let zalor_model::MessageBody::Attachment(a) = &bodies[bodies.len() - 3] else {
+        panic!("the photo: {:?}", bodies[bodies.len() - 3])
+    };
+    let preview = a.preview_url().unwrap().to_owned();
+    assert!(preview.starts_with(bare) && preview.contains("e2esession="));
+    assert!(matches!(
+        &bodies[bodies.len() - 2],
+        zalor_model::MessageBody::Sticker(s) if s.id == 5 && s.category == 6
+    ));
+    let zalor_model::MessageBody::RichText(r) = &bodies[bodies.len() - 1] else {
+        panic!("the reply: {:?}", bodies[bodies.len() - 1])
+    };
+    assert_eq!(r.text, "đồng ý");
+    assert_eq!(r.quote.as_ref().unwrap().text, "câu hỏi");
+    // The picture is fetched without its key and decrypted.
+    let command = h.state.request_media(&preview).expect("a fetch command");
+    h.send(command);
+    h.run_until("photo loaded", |s, _| {
+        matches!(s.media(&preview), Some(zalor_model::Media::Loaded(_)))
+    });
+    assert!(h.http.downloads().iter().all(|u| !u.contains("e2esession")));
+}
+
+#[test]
+fn stickers_and_replies_to_an_e2ee_peer_are_encrypted() {
+    use zalo_client::api::e2ee::EncryptUserIds;
+    let (mut phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, _conn) = ready(&mine, &phone);
+    let sticker_url = url::<SendE2eeText>().replace("message/sms", "message/sticker");
+    let quote_url = url::<SendE2eeText>().replace("message/sms", "message/quote");
+    h.http
+        .push_ok(&sticker_url, 200, &ok(&json!({"msgId": "910"})));
+    // The scripted transport answers in order: the owner's global id before the reply.
+    h.http
+        .push_ok(&url::<EncryptUserIds>(), 200, &ok(&json!({PEER: "g-peer"})));
+    h.http
+        .push_ok(&quote_url, 200, &ok(&json!({"minGlobalMsgId": "911"})));
+
+    let sticker = zalor_model::StickerInfo {
+        id: 46_990,
+        cate_id: 10_420,
+        kind: 7,
+        url: None,
+        sprite_url: None,
+        text: String::new(),
+    };
+    let command = h
+        .state
+        .send_sticker(&u3(), sticker, Timestamp(1_800_000_000_000))
+        .unwrap();
+    h.send(command);
+    let sent = h.requests_to(&sticker_url, 1);
+    let list: Value =
+        serde_json::from_str(params(&sent[0])["listParams"].as_str().unwrap()).unwrap();
+    let e = &list[0];
+    let from = Address::new(UID, 2);
+    let num = |phone: &mut E2eeStore, k: &str| {
+        let b = phone
+            .decrypt(&mut OsRng, &from, e[k].as_str().unwrap(), 2)
+            .unwrap();
+        zalo_e2ee::content::number_from(&b).unwrap()
+    };
+    assert_eq!(num(&mut phone, "stickerId"), 46_990);
+    assert_eq!(num(&mut phone, "cateId"), 10_420);
+    assert_eq!(num(&mut phone, "type"), 7);
+
+    let quote = zalor_model::Quote {
+        msg: MsgId::new("60"),
+        cli_msg_id: 2,
+        owner: zalor_model::UserId::new(PEER),
+        ts: Timestamp(1_700_000_000_060),
+        msg_type: 1,
+        text: "hi".into(),
+        preview: "hi".into(),
+    };
+    h.send(Command::SendRich {
+        conv: u3(),
+        local_id: zalor_model::LocalId(1_800_000_000_500),
+        text: zalor_model::RichText {
+            text: "trả lời".into(),
+            ..zalor_model::RichText::default()
+        },
+        quote: Some(quote),
+    });
+    let sent = h.requests_to(&quote_url, 1);
+    let list: Value =
+        serde_json::from_str(params(&sent[0])["listParams"].as_str().unwrap()).unwrap();
+    let e = &list[0];
+    let text = |phone: &mut E2eeStore, k: &str| {
+        String::from_utf8(
+            phone
+                .decrypt(&mut OsRng, &from, e[k].as_str().unwrap(), 3)
+                .unwrap(),
+        )
+        .unwrap()
+    };
+    assert_eq!(text(&mut phone, "message"), "trả lời");
+    assert_eq!(text(&mut phone, "qmsg"), "hi");
+    assert_eq!(text(&mut phone, "qmsgOwner"), "g-peer");
+    assert_eq!(e["qmsgId"], "60");
+}
+
+#[test]
+fn group_sender_keys_messages_and_sends() {
+    use zalo_client::api::GetGroupInfo;
+    use zalo_client::api::e2ee::SendE2eeGroup;
+    const MEMBER: &str = "u2";
+    let (_, mine) = devices();
+    let mut member = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+    let bundle = mine.local.as_ref().unwrap().bundle().unwrap();
+    let to_pc = Address::new(UID, 2);
+    member
+        .build_session(&mut OsRng, &to_pc, &bundle, 1)
+        .unwrap();
+    let (mut h, mut conn) = ready(&mine, &member);
+
+    // The member's sender key (561, pairwise encrypted), then a message with it (552).
+    let dist = member.own_distribution(&mut OsRng, "g1", MEMBER, 0);
+    let env = member.encrypt(&to_pc, &dist).unwrap().envelope;
+    conn.push(
+        561,
+        0,
+        &session_push(
+            561,
+            "5",
+            MEMBER,
+            0,
+            &json!({"tId": "g1", "type": 2, "data": env}),
+        ),
+    );
+    let done = answer(&h, &mut conn, 545, &json!({}));
+    assert_eq!(done["info"][0]["cmd"], 561);
+    h.run_until("the group's lock", |s, _| s.e2ee(&g1()).is_some());
+    let text = member
+        .group_encrypt(&mut OsRng, "g1", MEMBER, 0, "chào nhóm".as_bytes())
+        .unwrap();
+    conn.push(
+        552,
+        0,
+        &json!({"groupMsgs": [{"msgId": "81", "cliMsgId": "81", "uidFrom": MEMBER, "idTo": "g1",
+            "msgType": "webchat", "content": text, "ts": "1800000000400", "cmd": 552,
+            "e2ee": "{\"version\":0,\"compat_version\":0}", "paramsExt": {"platformType": 0}}]}),
+    );
+    h.run_until("the group message", |s, _| {
+        s.conversation(&g1())
+            .and_then(|c| c.last_message.as_ref())
+            .is_some_and(|p| p.text.contains("chào nhóm"))
+    });
+
+    // Our send: the member's device gets our key first (561), then one entry for the group.
+    h.http.push_ok(
+        &url::<GetGroupInfo>(),
+        200,
+        &ok(&json!({"gridInfoMap": {"g1": {"groupId": "g1", "memVerList": [format!("{UID}_0"), format!("{MEMBER}_0")]}}})),
+    );
+    let group_url = format!("{}/api/e2ee/pc/group/sms", host(DomainType::ChatE2eeGroup));
+    h.http
+        .push_ok(&group_url, 200, &ok(&json!({"msgId": "990"})));
+    let command = h
+        .state
+        .send_text(&g1(), "trả lời nhóm", Timestamp(1_800_000_000_600))
+        .unwrap();
+    h.send(command);
+    // Our own devices (none), then the member's.
+    answer(&h, &mut conn, 541, &json!({"err": 0, "keys": []}));
+    answer(
+        &h,
+        &mut conn,
+        541,
+        &json!({"err": 0, "keys": [{"uid": MEMBER, "err": 0, "keys": [bundle_item(&member)]}]}),
+    );
+    let key = answer(&h, &mut conn, 561, &json!({"err": 0}));
+    assert_eq!(
+        (key["tId"].as_str(), key["uidTo"].as_str()),
+        (Some("g1"), Some(MEMBER))
+    );
+    assert_eq!(key["type"], 2, "the member already sent us theirs");
+    let ours = member
+        .decrypt(
+            &mut OsRng,
+            &to_pc,
+            key["data"][0]["data"].as_str().unwrap(),
+            3,
+        )
+        .unwrap();
+    member.process_distribution("g1", UID, 2, &ours).unwrap();
+    let sent = h.requests_to(&group_url, 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["grid"], "g1");
+    let plain = member
+        .group_decrypt("g1", UID, 2, p["message"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(plain, "trả lời nhóm".as_bytes());
+    let _ = SendE2eeGroup {
+        kind: zalo_client::api::e2ee::E2eeKind::Sms,
+        entry_json: String::new(),
+    };
+}
