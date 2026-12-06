@@ -1,0 +1,386 @@
+//! Headless tests of the chat list's markers, label filter, search results and actions.
+
+use std::sync::mpsc;
+
+use zalor_model::{
+    Account, ClientEvent, Command, ConvId, Conversation, ConversationKind, IncomingMessage, Label,
+    ListCommand, ListEvent, Mention, MentionKind, MessageBody, MsgId, Preview, Reactions, RichText,
+    Timestamp, UserId,
+};
+
+use super::*;
+use crate::model::{ModelCore, ModelOptions, SharedModel};
+
+fn conv(c: &str) -> ConvId {
+    ConvId::new(c)
+}
+
+fn texts(out: &egui::FullOutput) -> Vec<String> {
+    fn walk(shape: &egui::Shape, into: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => into.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, into)),
+            _ => {}
+        }
+    }
+    let mut all = Vec::new();
+    for clipped in &out.shapes {
+        walk(&clipped.shape, &mut all);
+    }
+    all
+}
+
+struct Rig {
+    model: SharedModel,
+    commands: mpsc::Receiver<Command>,
+    ctx: egui::Context,
+    list: ChatList,
+    time: f64,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let (tx, commands) = mpsc::channel();
+        let model = SharedModel::new(Box::new(tx), &ModelOptions::default());
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let rig = Self {
+            model,
+            commands,
+            ctx,
+            list: ChatList::default(),
+            time: 0.0,
+        };
+        rig.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        rig
+    }
+
+    fn apply(&self, event: ClientEvent) {
+        self.model.lock().apply(event);
+    }
+
+    fn frame(&mut self, events: Vec<egui::Event>) -> (egui::FullOutput, Option<ConvId>) {
+        self.time += 0.05;
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(344.0, 700.0))),
+            time: Some(self.time),
+            ..Default::default()
+        };
+        let mut clicked = None;
+        let model = self.model.clone();
+        let list = &mut self.list;
+        let mut out = self.ctx.run_ui(input, |ui| {
+            let core = model.lock();
+            clicked = list.show(ui, core.state());
+        });
+        out.textures_delta.clear();
+        (out, clicked)
+    }
+}
+
+fn group(id: &str, name: &str, ts: i64, text: &str) -> Conversation {
+    let mut c = Conversation::new(
+        ConvId::new(id),
+        ConversationKind::Group { member_count: 5 },
+        name,
+    );
+    c.last_activity = Timestamp(ts);
+    c.last_message = Some(Preview {
+        sender: UserId::new("lan"),
+        text: text.into(),
+        ts: Timestamp(ts),
+    });
+    c
+}
+
+fn direct(id: &str, name: &str, ts: i64) -> Conversation {
+    let mut c = Conversation::new(
+        ConvId::new(id),
+        ConversationKind::Direct {
+            peer: UserId::new(id),
+        },
+        name,
+    );
+    c.last_activity = Timestamp(ts);
+    c.last_message = Some(Preview {
+        sender: UserId::new(id),
+        text: "xin chào".into(),
+        ts: Timestamp(ts),
+    });
+    c
+}
+
+fn mention_of(uid: &str, server: &str) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new(server),
+        local_id: None,
+        sender: UserId::new("lan"),
+        ts: Timestamp(time_fmt::now().millis()),
+        body: MessageBody::RichText(RichText {
+            text: "@Tôi đi họp chưa".into(),
+            mentions: vec![Mention {
+                uid: uid.into(),
+                pos: 0,
+                len: 4,
+                kind: MentionKind::User,
+            }],
+            ..RichText::default()
+        }),
+        reactions: Reactions::default(),
+    }
+}
+
+fn load(rig: &Rig) {
+    rig.apply(ClientEvent::ConversationsLoaded(vec![
+        group("g", "Nhóm Gia Đình", 3_000, "hello"),
+        direct("a", "Trần Văn An", 2_000),
+        direct("b", "Bình", 1_000),
+    ]));
+}
+
+#[test]
+fn rows_show_mention_sending_and_failed_markers() {
+    let mut rig = Rig::new();
+    load(&rig);
+    let (out, _) = rig.frame(vec![]);
+    let plain = texts(&out);
+    assert!(!plain.iter().any(|t| t == "@"), "no marker yet: {plain:?}");
+
+    rig.apply(ClientEvent::MessageReceived {
+        conv: conv("g"),
+        message: mention_of("me", "m1"),
+    });
+    let (out, _) = rig.frame(vec![]);
+    assert!(texts(&out).iter().any(|t| t == "@"), "the @ marker");
+
+    // Mentioning somebody else adds no marker to a second group.
+    let local = {
+        let mut core = rig.model.lock();
+        let Some(Command::SendText { local_id, .. }) =
+            core.state_mut()
+                .send_text(&conv("a"), "hẹn mai nhé", time_fmt::now())
+        else {
+            panic!("send");
+        };
+        local_id
+    };
+    let (out, _) = rig.frame(vec![]);
+    assert!(
+        texts(&out).iter().any(|t| t == icons::CLOCK),
+        "sending clock"
+    );
+
+    rig.apply(ClientEvent::SendFailed {
+        conv: conv("a"),
+        local_id: local,
+        reason: "offline".into(),
+    });
+    let (out, _) = rig.frame(vec![]);
+    let all = texts(&out);
+    assert!(
+        all.iter().any(|t| t == icons::WARNING_CIRCLE),
+        "failed mark"
+    );
+    assert!(!all.iter().any(|t| t == icons::CLOCK));
+
+    // Opening the group reads the mention.
+    rig.model.lock().state_mut().open_conversation(&conv("g"));
+    let (out, _) = rig.frame(vec![]);
+    assert!(!texts(&out).iter().any(|t| t == "@"));
+}
+
+fn with_labels(rig: &Rig) {
+    rig.apply(ClientEvent::List(ListEvent::LabelsLoaded {
+        labels: vec![
+            Label {
+                id: 1,
+                text: "Công việc".into(),
+                color: "#E55039".into(),
+                conversations: vec![conv("a")],
+                ..Label::default()
+            },
+            Label {
+                id: 2,
+                text: "Gia đình".into(),
+                color: "#27AE60".into(),
+                offset: 1,
+                conversations: vec![conv("g")],
+                ..Label::default()
+            },
+        ],
+        version: 3,
+    }));
+}
+
+#[test]
+fn the_label_filter_limits_the_rows() {
+    let mut rig = Rig::new();
+    load(&rig);
+    with_labels(&rig);
+    let (out, _) = rig.frame(vec![]);
+    let all = texts(&out);
+    for name in ["Nhóm Gia Đình", "Trần Văn An", "Bình"] {
+        assert!(all.iter().any(|t| t == name), "{name} in {all:?}");
+    }
+    assert!(
+        all.iter().any(|t| t.starts_with("Labels")),
+        "the filter dropdown is there: {all:?}"
+    );
+
+    rig.list.filter = Some(1);
+    let (out, _) = rig.frame(vec![]);
+    let all = texts(&out);
+    assert!(all.iter().any(|t| t == "Trần Văn An"));
+    assert!(!all.iter().any(|t| t == "Bình" || t == "Nhóm Gia Đình"));
+    assert!(all.iter().any(|t| t.starts_with("Công việc")));
+
+    // A label nobody has: the empty notice.
+    rig.list.filter = Some(99);
+    let (out, _) = rig.frame(vec![]);
+    assert!(
+        texts(&out)
+            .iter()
+            .any(|t| t == "No conversations with this label")
+    );
+}
+
+#[test]
+fn search_groups_results_and_a_click_jumps_to_the_message() {
+    let mut rig = Rig::new();
+    load(&rig);
+    rig.apply(ClientEvent::HistoryLoaded {
+        conv: conv("g"),
+        messages: vec![IncomingMessage {
+            server_id: MsgId::new("m7"),
+            local_id: None,
+            sender: UserId::new("lan"),
+            ts: Timestamp(time_fmt::now().millis()),
+            body: MessageBody::Text("Cuối tuần về quê Nội".into()),
+            reactions: Reactions::default(),
+        }],
+        has_older: false,
+    });
+    rig.list.search = "NOI".into();
+    let (out, _) = rig.frame(vec![]);
+    let all = texts(&out);
+    assert!(all.iter().any(|t| t == "Messages (1)"), "{all:?}");
+    assert!(
+        all.iter().any(|t| t.contains("về quê Nội")),
+        "the snippet: {all:?}"
+    );
+    // The search asked for the synced history too.
+    let asked: Vec<Command> = rig.commands.try_iter().skip(2).collect();
+    assert!(asked.is_empty(), "commands go out with `drive`: {asked:?}");
+    assert!(matches!(
+        rig.list.out.commands.as_slice(),
+        [Command::List(ListCommand::SearchStored { query })] if query == "NOI"
+    ));
+
+    // Click the first result row: scan down the panel for the message row.
+    let mut picked = None;
+    for y in (80..400u16).step_by(8) {
+        let at = Pos2::new(120.0, f32::from(y));
+        rig.frame(vec![egui::Event::PointerMoved(at)]);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let (_, clicked) = rig.frame(vec![press(true), press(false)]);
+        if clicked.is_some() {
+            picked = clicked;
+            break;
+        }
+        rig.list.search = "NOI".into();
+    }
+    assert_eq!(picked, Some(conv("g")));
+    assert_eq!(
+        rig.list.out.jump,
+        Some((conv("g"), MsgId::new("m7"))),
+        "the click remembers the message"
+    );
+    assert!(rig.list.search.is_empty(), "the search closes");
+}
+
+#[test]
+fn drive_applies_intents_and_dispatches_their_commands() {
+    let mut rig = Rig::new();
+    load(&rig);
+    rig.list.out.intents.push(ListIntent::Pin(conv("b"), true));
+    rig.list
+        .out
+        .intents
+        .push(ListIntent::Archive(conv("a"), true));
+    rig.list.out.jump = Some((conv("g"), MsgId::new("m1")));
+    rig.commands.try_iter().for_each(drop);
+    let ctx = rig.ctx.clone();
+    let jump = {
+        let mut core: std::sync::MutexGuard<'_, ModelCore> = rig.model.lock();
+        rig.list.drive(&ctx, &mut core)
+    };
+    assert_eq!(jump, Some((conv("g"), MsgId::new("m1"))));
+    let sent: Vec<Command> = rig.commands.try_iter().collect();
+    assert!(matches!(
+        sent.as_slice(),
+        [
+            Command::List(ListCommand::Pin { pinned: true, .. }),
+            Command::List(ListCommand::Archive { archive: true, .. })
+        ]
+    ));
+    let core = rig.model.lock();
+    assert!(core.state().conversation(&conv("b")).unwrap().is_pinned());
+    assert_eq!(
+        core.state().conversation(&conv("a")).unwrap().tab,
+        zalor_model::ChatTab::Other
+    );
+}
+
+#[test]
+fn deleting_the_filtered_label_clears_the_filter() {
+    let mut rig = Rig::new();
+    load(&rig);
+    with_labels(&rig);
+    rig.list.filter = Some(2);
+    rig.list.out.intents.push(ListIntent::DeleteLabel(2));
+    let ctx = rig.ctx.clone();
+    {
+        let mut core = rig.model.lock();
+        rig.list.drive(&ctx, &mut core);
+    }
+    assert_eq!(rig.list.filter, None);
+    assert_eq!(rig.model.lock().state().labels().len(), 1);
+}
+
+#[test]
+fn the_row_menu_draws_its_items() {
+    let rig = Rig::new();
+    load(&rig);
+    with_labels(&rig);
+    let model = rig.model.clone();
+    let mut menu = MenuOutput::default();
+    let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
+        let core = model.lock();
+        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("a"), &mut menu);
+    });
+    out.textures_delta.clear();
+    let all = texts(&out);
+    for want in [
+        "Pin conversation",
+        "Label",
+        "Mark as unread",
+        "Move to Other",
+        "Hide conversation",
+        "Delete conversation",
+    ] {
+        assert!(all.iter().any(|t| t == want), "{want} in {all:?}");
+    }
+    assert!(menu.intents.is_empty());
+}

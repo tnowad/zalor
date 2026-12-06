@@ -322,6 +322,17 @@ impl ConversationView {
         actions
     }
 
+    /// Scrolls to the message with server id `msg` of `conv` and highlights it, once it is
+    /// loaded. Returns whether it was (a search result's jump: the app asks again each frame
+    /// until the history has loaded).
+    pub fn jump_to_message(&mut self, state: &State, conv: &ConvId, msg: &MsgId) -> bool {
+        let Some(m) = state.messages(conv).and_then(|w| w.by_server_id(msg)) else {
+            return false;
+        };
+        self.log.jump_to(m.uid);
+        true
+    }
+
     /// Goes to a pinned message: scrolls to it when it is loaded, else shows the pin's copy.
     fn open_pin(&mut self, state: &State, conv: &ConvId, msg: &MsgId) {
         if let Some(m) = state.messages(conv).and_then(|w| w.by_server_id(msg)) {

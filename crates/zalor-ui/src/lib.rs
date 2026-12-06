@@ -17,6 +17,7 @@ mod banners;
 mod brand;
 mod call_bar;
 mod chat_list;
+mod chat_list_menu;
 mod composer;
 mod contacts;
 mod conversation;
@@ -49,6 +50,7 @@ mod rail;
 mod reactions;
 #[cfg(test)]
 mod responsive_tests;
+mod search_panel;
 mod shell;
 #[cfg(test)]
 mod snapshot_tests;
