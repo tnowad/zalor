@@ -30,7 +30,7 @@ dialog edits).
 | Show message previews | `show_preview` | Off: the notification names who wrote, not what. |
 | Incoming call notifications | `notify_calls` | Calls ring even in do-not-disturb hours. |
 | Do not disturb | `dnd` (`enabled`, `start_minute`, `end_minute`) | Minutes after local midnight; a range may cross midnight (22:00 to 07:00). |
-| Muted conversations | `mutes` (conversation id to end time, ms) | See Muting. |
+| Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced` | See Muting. |
 
 The decision for one message is `notify::should_notify` (switch on and window not looked at) and
 `notify::notice_allowed` (conversation not muted, not in do-not-disturb hours); the notifier
@@ -48,17 +48,20 @@ notifications on" button.
 Calls: a muted group's group calls raise no notification (`notify::call_allowed`); a 1-1 call
 still rings in a muted chat. "Incoming call notifications" covers 1-1 and group calls.
 
-Mutes are **local**. The official client also stores them on the server, found in the PC bundle
-(`compact-app-pc.*.js`):
+Mutes are mirrored on the account's server list, as the official client does (found in the PC
+bundle, `compact-app-pc.*.js`; details in docs/re/chat-list-actions.md §10):
 
+- `GET {profile domain}/api/social/profile/getmute` with `{imei}` returns the muted list; zalor reads
+  it after the chat list loads and applies it.
 - `POST {profile domain}/api/social/profile/setmute` with the encrypted params
-  `{toid, duration, action, startTime, muteType, imei}`: `toid` is the user or group id,
-  `duration` is -1 for "until turned on" (otherwise seconds), `muteType` is 1 for a user and 2 for a
-  group, `startTime` is Unix seconds and `action` is the mute or unmute flag.
-- `GET {profile domain}/api/social/profile/getmute` with `{imei}` returns the muted list.
+  `{toid, duration, action, startTime, muteType, imei}`: `toid` is the user or group id, `duration`
+  seconds (-1 for "until turned on"), `muteType` 1 for a user and 2 for a group, `startTime` Unix
+  seconds, `action` 1 to mute and 3 to unmute. zalor sends it when a mute is made or taken off.
+- A `mute` control from another device changes the list at once.
 
-zalor does not call either yet. Reading `getmute` to fill the local list is the natural next step
-(read-only); writing `setmute` changes the account's real settings, so it waits for an explicit go.
+The first server list read after this was added is merged with the local mutes, and the local ones
+the server lacks are pushed once (`mutes_synced` in the file records it); from then on the server's
+list replaces the local one at each sign-in.
 
 ## Language
 

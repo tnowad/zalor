@@ -220,6 +220,66 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
     });
 }
 
+/// The group invitations page: who invited the account where, with Decline and Join.
+pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let title = t("contacts.invitations");
+    page(ui, icons::IDENTIFICATION_CARD, title, |ui, p| {
+        let contacts = state.contacts();
+        ui.label(
+            RichText::new(tf(
+                "contacts.invites_n",
+                &[("count", &contacts.invites().len().to_string())],
+            ))
+            .font(theme::semibold(14.0))
+            .color(p.text),
+        );
+        ui.add_space(12.0);
+        card(ui, |ui| {
+            if contacts.invites().is_empty() {
+                empty(
+                    ui,
+                    if contacts.invites_loaded() {
+                        t("contacts.no_invites")
+                    } else {
+                        t("common.loading")
+                    },
+                );
+                return;
+            }
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for i in contacts.invites() {
+                    let busy = contacts.is_invite_busy(&i.group);
+                    let by = if i.inviter.is_empty() {
+                        t("contacts.invited").to_owned()
+                    } else {
+                        tf("contacts.invited_by", &[("name", &i.inviter)])
+                    };
+                    let event = Row {
+                        id: &i.group,
+                        name: &i.name,
+                        avatar_url: i.avatar_url.as_deref(),
+                        subtitle: Some(format!("{by} - {}", members_text(i.members))),
+                        buttons: &[
+                            Button::new(t("contacts.decline"), false).enabled(!busy),
+                            Button::new(t("contacts.join"), true).enabled(!busy),
+                        ],
+                    }
+                    .show(ui, state);
+                    match event {
+                        RowEvent::Button(0) => {
+                            actions.push(ContactsAction::DeclineInvite(i.group.clone()));
+                        }
+                        RowEvent::Button(1) => {
+                            actions.push(ContactsAction::AcceptInvite(i.group.clone()));
+                        }
+                        _ => {}
+                    }
+                }
+            });
+        });
+    });
+}
+
 /// Today's date on this computer.
 pub fn today() -> Date {
     let d = chrono::Local::now().date_naive();

@@ -19,16 +19,19 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use zalo_client::Transport;
+use zalo_client::api::contact_tab::{
+    DeleteGroupInvites, JoinFromInvites, ListGroupInvites, ReadContactTab, ReadRequests,
+};
 use zalo_client::api::contacts::{
     AcceptFriend, BlockFeed, BlockUser, FindUser, FoundUser, GetRequestStatus, ListBlocked,
-    ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups, SRC_GLOBAL_PHONE,
-    SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
+    ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend,
+    SRC_GLOBAL_PHONE, SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
 };
 use zalo_client::api::{GetFriends, GetProfilesV2, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    Gender, PersonCard, Relation, Resolution, Timestamp, UserId,
+    Gender, GroupInvitation, PersonCard, Relation, Resolution, Timestamp, UserId,
 };
 
 use super::{Live, map};
@@ -149,6 +152,49 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
             load_requests(&live, None).await;
             load_blocked(&live).await;
             reload_friends(&live).await;
+            load_invites(&live).await;
+        }
+        ContactsCommand::LoadInvites => load_invites(&live).await,
+        ContactsCommand::Unfriend { user } => {
+            let call = RemoveFriend {
+                uid: user.to_string(),
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => {
+                    live.contact(ContactsEvent::FriendshipChanged {
+                        user,
+                        friends: false,
+                    });
+                    reload_friends(&live).await;
+                }
+                Err(e) => call_err(user.as_str(), "remove this friend", &e),
+            }
+        }
+        ContactsCommand::MarkRequestsSeen { users } => mark_requests_seen(&live, &users).await,
+        ContactsCommand::AcceptInvite { group } => {
+            let call = JoinFromInvites {
+                grid: group.clone(),
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::InviteResolved {
+                    group,
+                    accepted: true,
+                }),
+                Err(e) => invite_failed(&live, group, "join the group", &e),
+            }
+        }
+        ContactsCommand::DeclineInvite { group, block } => {
+            let call = DeleteGroupInvites {
+                grids: vec![group.clone()],
+                block,
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::InviteResolved {
+                    group,
+                    accepted: false,
+                }),
+                Err(e) => invite_failed(&live, group, "decline the invitation", &e),
+            }
         }
         ContactsCommand::LoadBlocked => load_blocked(&live).await,
         ContactsCommand::FindByPhone { phone } => find(&live, phone).await,
@@ -361,9 +407,87 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
         received: received_for_list,
         sent,
     });
+    if let Some(recs) = &recs {
+        live.contact(ContactsEvent::UnseenRequests(unseen_requests(recs)));
+    }
     if let Some(request) = new {
         live.contact(ContactsEvent::RequestReceived(request));
     }
+}
+
+/// The people whose request received the server still counts as not looked at.
+pub(super) fn unseen_requests(recs: &zalo_client::api::contacts::Recommendations) -> Vec<UserId> {
+    recs.received()
+        .into_iter()
+        .filter(|d| d.is_seen_friend_req.as_i64().unwrap_or(0) == 0)
+        .map(|d| UserId::new(d.user_id.as_str()))
+        .collect()
+}
+
+/// Tells the server the requests of `users` were looked at, and that the contact tab was opened
+/// (the PC does both when its "Friend requests" tab opens).
+async fn mark_requests_seen<T: Transport + 'static>(live: &Arc<Live<T>>, users: &[UserId]) {
+    let seen = ReadRequests {
+        uids_seen: users.iter().map(ToString::to_string).collect(),
+    };
+    if let Err(e) = live.api.call_api_raw(&seen, &live.codec).await {
+        log::warn!("cannot mark the friend requests as seen: {e}");
+    }
+    let tab = ReadContactTab {
+        ts: map::now().millis(),
+    };
+    if let Err(e) = live.api.call_api_raw(&tab, &live.codec).await {
+        log::warn!("cannot mark the contact tab as read: {e}");
+    }
+}
+
+/// The group invitations of the account's box, as the model lists them.
+pub(super) fn group_invitations(
+    invites: &zalo_client::api::contact_tab::GroupInvites,
+    now_ms: i64,
+) -> Vec<GroupInvitation> {
+    invites
+        .invitations
+        .iter()
+        .filter(|i| !i.group_info.group_id.as_str().is_empty())
+        .filter(|i| i.expired_ts.as_i64().is_none_or(|e| e <= 0 || e > now_ms))
+        .map(|i| GroupInvitation {
+            group: i.group_info.group_id.to_string(),
+            name: i.group_info.name.clone(),
+            avatar_url: non_empty(&i.group_info.avt),
+            inviter: i.inviter_info.name().to_owned(),
+            members: u32::try_from(i.group_info.total_member).unwrap_or(0),
+            expires: i.expired_ts.as_i64().filter(|e| *e > 0).map(Timestamp),
+        })
+        .collect()
+}
+
+async fn load_invites<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    match live
+        .api
+        .call_api(&ListGroupInvites::default(), &live.codec)
+        .await
+    {
+        Ok(invites) => {
+            let list = group_invitations(&invites, map::now().millis());
+            log::info!("group invitations: {}", list.len());
+            live.contact(ContactsEvent::InvitesLoaded(list));
+        }
+        Err(e) => log::warn!("cannot load the group invitations: {e}"),
+    }
+}
+
+fn invite_failed<T: Transport + 'static>(
+    live: &Live<T>,
+    group: String,
+    what: &str,
+    e: &zalo_client::Error,
+) {
+    log::warn!("could not {what}: {e}");
+    live.contact(ContactsEvent::InviteFailed {
+        group,
+        reason: format!("Could not {what}: {e}"),
+    });
 }
 
 async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
@@ -510,7 +634,7 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
 
 /// Whether [`control`] handles `c`.
 pub(super) fn handles(c: &ControlEvent) -> bool {
-    c.act_type == "fr"
+    c.act_type == "fr" || c.act_type == "contact_tab"
 }
 
 /// The two ends of a request control (`fromUid`, `toUid`; PC `_preFormatData`).
@@ -527,6 +651,11 @@ fn ends(d: &Value) -> (Option<String>, Option<String>) {
 
 /// An `fr` control: friend events (shapes from the PC bundle and zca-js; unverified).
 pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
+    if c.act_type == "contact_tab" {
+        // Another device opened the contact tab: its requests were looked at there.
+        live.contact(ContactsEvent::UnseenRequests(Vec::new()));
+        return;
+    }
     let live = live.clone();
     let (from, to) = ends(&c.data);
     let me = live.uid.clone();

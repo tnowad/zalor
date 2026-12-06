@@ -17,6 +17,7 @@
 pub mod chat_actions;
 #[cfg(feature = "unverified-api")]
 pub mod composer;
+pub mod contact_tab;
 pub mod contacts;
 mod conversation;
 // End-to-end encrypted sends (`docs/re/e2ee.md`): shapes from the PC bundle, not captured.
@@ -41,6 +42,8 @@ mod presence;
 mod profile;
 #[cfg(feature = "unverified-api")]
 pub mod reaction_icons;
+#[cfg(feature = "unverified-api")]
+pub mod row_actions;
 mod types;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;

@@ -35,11 +35,15 @@ Official order (items hidden by role/feature flag are omitted):
 12. separator
 13. Unfriend (1-1), Leave group (groups), Report
 
-zalor shows, in that order: Pin/Unpin | Label (submenu), Mark as read/unread | Mute (submenu:
-1 hour, 4 hours, until 8 AM, until turned on) or Turn notifications on, Move to Other / Focused,
-Hide | Delete. Mute is local (docs/settings.md, Muting); a muted row shows the grey unread badge,
-or a bell-slash when it has nothing unread. The info panel's Mute button offers the same
-choices. Add to group, alias, unfriend, leave and report are not in the list menu yet.
+zalor shows, in that order: Pin/Unpin | Label (submenu), Mark as read/unread, Set nickname (people)
+| Add to group (people), Mute (submenu: 1 hour, 4 hours, until 8 AM, until turned on) or Turn
+notifications on, Move to Other / Focused, Hide / Unhide, Delete | Unfriend (people) or Leave
+group (groups), Report.
+"People" is a 1-1 chat with someone who is not a stranger, "My Cloud" or an Official Account;
+Report is offered for everything but "My Cloud". Mute is kept in the settings and mirrored on the
+server (§10); a muted row shows the grey unread badge, or a bell-slash when it has nothing unread.
+The info panel's Mute button offers the same choices. Leave group opens the group tools'
+confirmation (`docs/re/group-admin.md`). Add to group, nickname, unfriend and report: §12, §13.
 
 ## 2. Pin: `POST {conversation}/api/pinconvers/updatev2` (12122)
 
@@ -87,9 +91,10 @@ V. Params `{del_threads, add_threads, imei}` (this order); each is a JSON *strin
 `hiddenconvers/get-all` returns `{pin, threads}` (read at login). In the official client a
 first hide opens the "create PIN" dialog.
 
-zalor: Hide checks `get-all`; with no PIN set it refuses ("set a PIN in the official app")
-and rolls back. Viewing the hidden section needs the PIN and is not built. At login zalor takes
-`get-all` threads as the hidden set and keeps them out of the list and search.
+zalor: Hide checks `get-all`; with no PIN set the UI first asks for one (§11) and hides once the
+server has it; the backend still refuses (and rolls back) if it finds none. At login zalor takes
+`get-all` threads as the hidden set and keeps them out of the list and search; the hidden chats
+are viewed and unhidden by typing the PIN into the search box (§11).
 
 Realtime (V): control `hidden_chat`, `act` `add_remove` (`data.add_items`/`del_items`; I: the
 items are `{thread_id, is_group}` like `get-all`), `reset`, `change_pin`.
@@ -104,8 +109,11 @@ globalMsgId}` of the newest message (`_initObjDel`; `ownerId` is the sender, own
 `group/deleteConv` (16010 / 16110); not implemented (E2EE is another area).
 
 I: the server removes the history up to `conver` for this account only. zalor needs the
-real `cliMsgId` of the newest message, which it has only for messages it handled; otherwise
-it refuses ("open the chat once, then delete it") and rolls the row back.
+real `cliMsgId` of the newest message. It takes it from the messages it handled; for a chat it
+never opened it asks: a group's `getrecentv2` newest page of one message, a person's
+`get-last-msgs` preload (the 1-1 message with the highest `msgId`; there is no 1-1 history
+call). Only when the server names no message at all does the delete stop and the row come
+back, with `list.delete_no_message`.
 
 ## 7. Labels ("Phân loại")
 
@@ -141,8 +149,10 @@ Host: `label` (`label-wpa.chat.zalo.me`). V.
   `{uid, pos, len, type}`, `type` 1 / uid `-1` is `@All`. zalor already decodes it into
   `RichText.mentions`. The row shows an "@" badge when an unread live message of a group has a
   mention with `uid == me` or `@All`; it clears when the conversation is read (opened, read
-  elsewhere, `UnreadCleared`). Not persisted across restarts. I: the official client also marks
-  replies to your message the same way; zalor does not.
+  elsewhere, `UnreadCleared`). Persisted: the chat cache snapshot carries `mentions` (a list of
+  conversation ids, `#[serde(default)]`, so caches written before it still load); a restored
+  marker goes when the conversation list next says nothing is unread. I: the official client also
+  marks replies to your message the same way; zalor does not.
 - **Sending / failed (I for the look)**: the model's pending / failed status of the account's
   newest message in a row gives a clock (sending) or a red exclamation (failed) before the
   preview, in place of nothing.
@@ -171,3 +181,86 @@ locally too:
 
 Ctrl+F: the shortcut registry's `FocusSearch` calls `UiApp::focus_search`, which shows the chat
 list (Messages section, sidebar unfolded) and puts the cursor in the search box.
+
+## 10. Mute on the server (V for the code, I where marked)
+
+Read at sign-in: `GET {profile}/api/social/profile/getmute` (11280) `{imei}` ->
+`{chatEntries: [M], groupChatEntries: [M]}`; `M = {id, duration, startTime, systemTime,
+currentTime, muteMode, advanced}`. Live (2026-12-07, read-only, `zalor rowstate`): 1 person and 3
+groups, `id` a string, the numbers numbers, `advanced` null, every one with `duration` -1 (no end);
+the answer has no `currentTime` in the sample (the code reads it only for its timer). A mute ends
+`startTime + duration` seconds (I: server clock, `systemTime` stands in for a missing start); -1 is
+"until turned on". The PC keeps group ids as `g<id>` locally; the answer has them bare.
+
+Write: `POST {profile}/api/social/profile/setmute` (11288) `{toid, duration, action, startTime,
+muteType, imei}` (this key order, `setMuteConversation`). `action` is the bundle's `SET_MUTE` 1 or
+`UNSET_MUTE` 3 (constants of the bundle's `1pet` module); `muteType` 1 person, 2 group; `duration`
+seconds, -1 for no end (the PC's "until 8 AM" is the seconds to the next 8:00); an unmute sends
+`duration` -1 and `startTime` now (`unlock` has the defaults). Not sent live (rule: no state
+changes).
+
+Realtime (V in `_processMuteConversations`): control `act_type` `mute`, `act` `set` or `unset`,
+`data {toId, duration, systemTime, startTime, muteType, ...}`; a `set` whose
+`now - systemTime > duration` is dropped. zalor turns the control into a mute change
+(`ListEvent::MuteChanged`).
+
+How zalor keeps them: the settings file stays the list the window shows (`mutes`). Every pass of
+the window (`UiApp::sync_mutes`) (1) sends what the user changed since the last pass (a new or
+longer mute, an unmute of one that was still on; one that merely ran out is not sent) as
+`ListCommand::SetMute`, then (2) applies the server's news from the model (`State::take_mute_updates`):
+the whole list replaces the settings' list, a control changes one conversation. The first list ever
+read (`mutes_synced` false) instead *joins* the local list and pushes the local mutes the server
+lacks, once; after that the server's list is the truth. A failed write shows `mute.sync_failed` and
+the local mute stays.
+
+## 11. Hidden chats: the PIN and the viewer
+
+`hiddenconvers/get-all` (10048, read with the chat list) answers `{pin, threads}`. Live: `pin`
+null, no threads (no PIN set on the sample account), so the shape of a set PIN is I: from the
+bundle, `HiddenChatManager.updatePin(e)` sends `md5(e)` (`GET hiddenconvers/update-pin`, 10050,
+`{new_pin, imei}`) and the server's `pin` is that hash (the PC stores it as the credential and
+compares `md5(typed)`). The PIN is exactly 4 characters (`verifyPIN` rejects other lengths); zalor
+takes 4 digits. `hiddenconvers/reset` (10051) deletes the PIN **and all hidden chats**; zalor does
+not offer it.
+
+Create or change: the PIN dialog (`row_dialogs`) asks twice; `State::set_hidden_pin` sends
+`ListCommand::SetHiddenPin {hash}`; the model shows the PIN as set when the backend answers
+`ListEvent::HiddenPin`. Hiding with no PIN opens the dialog first and hides once the server's copy
+equals the new hash (20 s at most). Changing the PIN is in the viewer (the PC asks for the old
+one first; zalor's viewer is already behind it).
+
+Viewer: the official client's "Show hidden chats" is a PIN popup (`STR_RESMGMT_POPUP_HIDDEN`); the
+search finds the same way in: typing the PIN into the chat list's search box (`State::is_hidden_pin`,
+a case-insensitive hash compare, nothing sent) replaces the results with the hidden chats, newest
+first, each with Open and Unhide (`hiddenconvers/add-remove`). I: the PC's search-box shortcut was
+not found in the bundle by name (`isKeyPIN` is defined, its caller is not in the readable
+modules); the behaviour is the task's reading of it.
+
+## 12. Nickname ("alias")
+
+PC: `GET {alias}/api/alias/list` (12200, `{page, count, imei}`) or `list/v2` (12205, `{page, count,
+src, imei}`, the one zalor reads: `{items: [{userId, alias}], updateTime, hasMore}`, live 5 items),
+`GET alias/update` (12201) `{friendId, alias, imei}`, `GET alias/remove` (12202) `{friendId}`.
+Realtime: control `act_type` `alias` (grouped with `profile`) -> the PC re-reads the list; zalor
+too. zalor reads the nicknames after the chat list; the model keeps them (`State::nickname`) and
+applies them where a name is made: the profile (`display_name`), every 1-1 conversation with the
+person, in both orders (a profile or chat list loaded after the nicknames keeps them), so message
+senders, the contacts pages, search, the info panel and notifications show it. The real name is
+kept under it (`State::real_name`, shown in the dialog); a refused write puts the old name back.
+Empty text removes the nickname.
+
+## 13. Add to group, unfriend, report
+
+- Add to group: a picker of the groups; for each ticked group `State::add_members(group, [person])`,
+  the add-member API of the chat area (`Command::AddMembers`).
+- Unfriend: `POST friend/remove` (11423, `{fid, imei}`), after a confirmation; on success
+  `FriendshipChanged {friends: false}` and the friend list is read again.
+- Report: the PC has two dialogs. The older posts `POST {profile}/api/social/profile/reportabuse`
+  (31582) `{uidTo, type, reason, content, imei}`: `type` 2 person, 14 group (the bundle's `y`, `S`),
+  `reason` the chosen id (`STATUS_REPORT`: 1 sensitive, 2 annoying, 3 scam, 0 other with a
+  `content` of up to 1000 characters). The newer (`report_v2`) posts a multipart form to
+  `report/abuse-v2` (15295) with `idTo, objId "person.profile", reason, content, imgList, msgList`
+  (attachments) and takes its reason list from the server's `abuseConfig` (not seen); zalor sends
+  the first form, with the four fixed reasons. I: the server still takes it. Not sent live. The
+  dialog shows sending, sent or the refusal; blocking and deleting after a report (the PC's
+  checkbox) are not offered.

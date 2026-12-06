@@ -1,6 +1,7 @@
 //! The chat list's row menu and the dialogs behind it: what the right-click menu offers for a
-//! conversation (pin, labels, mark unread, mute, "Other", hide, delete), the delete confirmation and
-//! the label manager (`docs/re/chat-list-actions.md` §1, §7).
+//! conversation (pin, labels, mark unread, nickname, add to group, mute, "Other", hide, delete,
+//! unfriend or leave group, report), the delete confirmation and the label manager
+//! (`docs/re/chat-list-actions.md` §1, §7). The extras' dialogs are in [`crate::row_dialogs`].
 //!
 //! Mute is in the same menu, kept by the settings ([`crate::mute`]).
 
@@ -10,6 +11,7 @@ use zalor_model::{ChatTab, Command, ConvId, Label, State, Timestamp};
 
 use crate::i18n::t;
 use crate::mute::{MuteChoice, MuteRequest};
+use crate::row_dialogs::Extra;
 use crate::{modal, theme};
 
 /// What the user asked of the chat list. [`apply`] turns it into model changes and commands.
@@ -66,13 +68,16 @@ pub enum MenuItem {
     Mute {
         muted: bool,
     },
+    /// An entry that opens a dialog: nickname, add to group, unfriend, report.
+    Extra(Extra),
     /// Leave a group: opens the confirmation of `group_admin`.
     LeaveGroup(ConvId),
     Separator,
 }
 
 /// What the menu offers for `conv`, in the official order (`docs/re/chat-list-actions.md` §1):
-/// pin; label, read mark; mute, the tab, hide; delete. `muted` is whether `conv` is muted now.
+/// pin | label, read mark, nickname | add to group, mute, the tab, hide, delete | unfriend or
+/// leave group, report. `muted` is whether `conv` is muted now.
 pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     let Some(c) = state.conversation(conv) else {
         return Vec::new();
@@ -101,7 +106,16 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
             ListIntent::MarkUnread(conv.clone(), true),
         ));
     }
+    // People you can name, add to a group or unfriend: a 1-1 chat with someone who is not a
+    // stranger, "My Cloud" or an Official Account.
+    let person = !c.is_group() && !c.stranger && c.special == zalor_model::SpecialChat::None;
+    if person {
+        items.push(MenuItem::Extra(Extra::Nickname));
+    }
     items.push(MenuItem::Separator);
+    if person {
+        items.push(MenuItem::Extra(Extra::AddToGroup));
+    }
     items.push(MenuItem::Mute { muted });
     items.push(match c.tab {
         ChatTab::Focused => action(
@@ -121,15 +135,23 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     } else {
         items.push(action(t("list.hide"), ListIntent::Hide(conv.clone(), true)));
     }
-    if c.is_group() {
+    if c.last_message.is_some() {
+        items.push(MenuItem::ConfirmDelete(conv.clone()));
+    }
+    // The last group, as the official menu: Unfriend (people) or Leave group (groups), Report.
+    let group = c.is_group();
+    let reportable = c.special != zalor_model::SpecialChat::MyCloud;
+    if person || group || reportable {
         items.push(MenuItem::Separator);
+    }
+    if person {
+        items.push(MenuItem::Extra(Extra::Unfriend));
+    }
+    if group {
         items.push(MenuItem::LeaveGroup(conv.clone()));
     }
-    if c.last_message.is_some() {
-        if !c.is_group() {
-            items.push(MenuItem::Separator);
-        }
-        items.push(MenuItem::ConfirmDelete(conv.clone()));
+    if reportable {
+        items.push(MenuItem::Extra(Extra::Report));
     }
     items
 }
@@ -142,6 +164,8 @@ pub struct MenuOutput {
     pub mutes: Vec<MuteRequest>,
     pub confirm_delete: Option<ConvId>,
     pub manage_labels: bool,
+    /// A dialog entry that was clicked, with its conversation.
+    pub extra: Option<(Extra, ConvId)>,
 }
 
 /// Draws the row menu into the context-menu `ui`.
@@ -163,6 +187,12 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
                 let label = egui::RichText::new(t("list.delete")).color(red);
                 if ui.button(label).clicked() {
                     out.confirm_delete = Some(c);
+                    ui.close();
+                }
+            }
+            MenuItem::Extra(extra) => {
+                if ui.button(t(extra.label_key())).clicked() {
+                    out.extra = Some((extra, conv.clone()));
                     ui.close();
                 }
             }
@@ -496,7 +526,14 @@ mod tests {
             },
             "Empty",
         );
-        s.apply(ClientEvent::ConversationsLoaded(vec![a, empty]));
+        let mut g = Conversation::new(
+            ConvId::new("g1"),
+            ConversationKind::Group { member_count: 3 },
+            "Group",
+        );
+        g.last_message = a.last_message.clone();
+        g.last_activity = Timestamp(4);
+        s.apply(ClientEvent::ConversationsLoaded(vec![a, empty, g]));
         s
     }
 
@@ -509,6 +546,7 @@ mod tests {
                 MenuItem::Labels => Some(t("list.label")),
                 MenuItem::Mute { muted: false } => Some(t("mute.mute")),
                 MenuItem::Mute { muted: true } => Some(t("mute.turn_on")),
+                MenuItem::Extra(extra) => Some(t(extra.label_key())),
                 MenuItem::Separator => None,
             })
             .collect()
@@ -524,10 +562,14 @@ mod tests {
                 t("list.pin"),
                 t("list.label"),
                 t("list.mark_unread"),
+                t("row.nickname"),
+                t("row.add_to_group"),
                 t("mute.mute"),
                 t("list.move_other"),
                 t("list.hide"),
-                t("list.delete")
+                t("list.delete"),
+                t("row.unfriend"),
+                t("row.report")
             ]
         );
         s.pin_conversation(&a, true, Timestamp(9));
@@ -543,9 +585,28 @@ mod tests {
             [
                 t("list.label"),
                 t("list.mark_unread"),
+                t("row.nickname"),
+                t("row.add_to_group"),
                 t("mute.mute"),
                 t("list.move_other"),
-                t("list.hide")
+                t("list.hide"),
+                t("row.unfriend"),
+                t("row.report")
+            ]
+        );
+        // A group: no nickname, add to group or unfriend; Leave group sits with Report at the end.
+        assert_eq!(
+            labels(&menu_items(&s, &ConvId::new("g1"), false)),
+            [
+                t("list.pin"),
+                t("list.label"),
+                t("list.mark_unread"),
+                t("mute.mute"),
+                t("list.move_other"),
+                t("list.hide"),
+                t("list.delete"),
+                t("gadmin.row_leave"),
+                t("row.report")
             ]
         );
         assert!(menu_items(&s, &ConvId::new("nope"), false).is_empty());

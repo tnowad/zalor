@@ -255,6 +255,14 @@ impl Harness {
             Ok(reply(encrypted(&json!({"data": [], "version": 0}))))
         });
         script(&http);
+        // The reads that follow the chat list (the server's mutes and nicknames) are answered
+        // by route, after the script's own, so they never take a reply the script queued.
+        http.route(&url::<zalo_client::api::GetMute>(), |_| {
+            Ok(reply(encrypted(&json!({}))))
+        });
+        http.route(&url::<zalo_client::api::ListAliases>(), |_| {
+            Ok(reply(encrypted(&json!({"items": []}))))
+        });
         let (connector, server) = fake_connector();
         let store = Arc::new(Mutex::new(stored));
         let dir = TempDir::new("zalor-desktop");
@@ -2156,6 +2164,7 @@ mod chat_list;
 mod e2ee;
 mod group_create;
 mod message_actions;
+mod row_sync;
 
 // --- an expired session --------------------------------------------------------------------
 

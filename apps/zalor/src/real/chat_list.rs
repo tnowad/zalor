@@ -25,14 +25,16 @@ use zalo_client::api::chat_actions::{
     GetLabels, LabelItem, RemoveUnreadMark, RemovedMark, UnreadMarkRef, UpdateArchived,
     UpdateHidden, UpdateLabels, UpdatePinned, hidden_change, pin_change, prefixed,
 };
-use zalo_client::api::{ListArchived, ListHidden};
+use zalo_client::api::{GetLastMsgs, ListArchived, ListHidden};
+use zalo_client::compose::{fetch_group_history, is_self};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     ClientEvent, ConvId, Label, LastRef, ListCommand, ListEvent, StoredHit, Timestamp,
     search::{Query, searchable_text},
 };
+use zalor_ui::i18n::t;
 
-use super::{Live, map};
+use super::{Live, map, row_sync};
 
 /// The control `act_type`s of changes made on another device.
 const CONTROLS: [&str; 5] = [
@@ -48,7 +50,7 @@ const STORED_LIMIT: usize = 100;
 
 /// Whether `c` is one of this module's controls.
 pub(super) fn handles(c: &ControlEvent) -> bool {
-    CONTROLS.contains(&c.act_type.as_str())
+    CONTROLS.contains(&c.act_type.as_str()) || row_sync::CONTROLS.contains(&c.act_type.as_str())
 }
 
 pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, c: ListCommand) {
@@ -118,6 +120,32 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
             }
         },
         ListCommand::SearchStored { query } => search_stored(&live, query).await,
+        ListCommand::SetMute {
+            conv,
+            until_ms,
+            now_ms,
+        } => row_sync::set_mute(&live, &conv, until_ms, now_ms).await,
+        ListCommand::SetNickname {
+            ticket,
+            user,
+            nickname,
+        } => {
+            let r = row_sync::set_nickname(&live, &user, &nickname).await;
+            settle(&live, ticket, r);
+        }
+        ListCommand::SetHiddenPin { ticket, hash } => {
+            let r = row_sync::set_hidden_pin(&live, hash).await;
+            settle(&live, ticket, r);
+        }
+        ListCommand::Report {
+            ticket,
+            conv,
+            reason,
+            text,
+        } => match row_sync::report(&live, &conv, reason, text).await {
+            Ok(()) => live.emit(ClientEvent::List(ListEvent::Reported { ticket })),
+            Err(e) => settle(&live, ticket, Err(e)),
+        },
     }
 }
 
@@ -272,10 +300,7 @@ async fn hide_conv<T: Transport + 'static>(
             .as_ref()
             .is_some_and(|p| !p.is_null() && p.as_str() != Some(""));
         if !has_pin {
-            return Err(
-                "Hidden chats need a PIN, and zalor cannot set one yet. Set it in the official app."
-                    .to_owned(),
-            );
+            return Err(t("hidden.need_pin").to_owned());
         }
     }
     let call = if hide {
@@ -316,6 +341,44 @@ fn remembered_last<T: Transport + 'static>(
     Some(marker(live, &m.uid_from, &m.cli_msg_id, &m.msg_id))
 }
 
+/// The newest message of a conversation nobody opened in zalor, asked of the server: the newest
+/// group page of one message, or (a person has no history call) the `get-last-msgs` preload the
+/// chat list is made of.
+async fn fetched_last<T: Transport + 'static>(
+    live: &Live<T>,
+    kind: ThreadKind,
+    id: &str,
+) -> Result<DeleteMarker, String> {
+    let none = || t("list.delete_no_message").to_owned();
+    match kind {
+        ThreadKind::Group => {
+            let page = fetch_group_history(&live.api, &live.codec, id, None, 1)
+                .await
+                .map_err(|e| e.to_string())?;
+            let m = page.group_msgs.last().ok_or_else(none)?;
+            Ok(marker(live, &m.uid_from, &m.cli_msg_id, &m.msg_id))
+        }
+        ThreadKind::User => {
+            let last = live
+                .api
+                .call_api(&GetLastMsgs::default(), &live.codec)
+                .await
+                .map_err(|e| e.to_string())?;
+            let me = live.uid.as_str();
+            let m = last
+                .msgs
+                .iter()
+                .filter(|m| {
+                    (m.uid_from.as_str() == id && m.id_to.as_str() == me)
+                        || (m.id_to.as_str() == id && is_self(m.uid_from.as_str(), me))
+                })
+                .max_by_key(|m| m.msg_id.as_u64())
+                .ok_or_else(none)?;
+            Ok(marker(live, &m.uid_from, &m.cli_msg_id, &m.msg_id))
+        }
+    }
+}
+
 fn marker<T: Transport + 'static>(
     live: &Live<T>,
     owner: &impl ToString,
@@ -353,10 +416,10 @@ async fn delete_conv<T: Transport + 'static>(
                 },
             }
         }
-        None => remembered_last(live, kind, id).ok_or_else(|| {
-            "The last message of this chat is not loaded yet. Open the chat once, then delete it."
-                .to_owned()
-        })?,
+        None => match remembered_last(live, kind, id) {
+            Some(m) => m,
+            None => fetched_last(live, kind, id).await?,
+        },
     };
     let cli_msg_id = map::now().millis().to_string();
     match kind {
@@ -532,6 +595,7 @@ pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEv
             tokio::spawn(async move { load_labels(&live).await });
         }
         "hidden_chat" => hidden_control(live, c),
+        "mute" | "alias" => row_sync::control(live, c),
         other => log::debug!("chat list control not handled: {other}/{}", c.act),
     }
 }
@@ -614,7 +678,9 @@ async fn reload_unread_marks<T: Transport + 'static>(live: Arc<Live<T>>) {
 pub(super) fn after_load<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     hidden: &std::collections::HashSet<(bool, String)>,
+    hidden_raw: &serde_json::Value,
 ) {
+    row_sync::after_load(live, hidden_raw);
     live.emit(ClientEvent::List(ListEvent::HiddenSet(
         hidden
             .iter()

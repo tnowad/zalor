@@ -49,8 +49,11 @@ mod group_tools;
 mod known;
 mod map;
 mod photo;
+mod phrases;
 mod platform;
 mod presence;
+mod remote_delete;
+mod row_sync;
 mod social;
 #[cfg(test)]
 mod tests;
@@ -60,7 +63,7 @@ use std::fmt::Write as _;
 use std::path::PathBuf;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
-use zalor_ui::i18n::t;
+use zalor_ui::i18n::{t, tf};
 
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
@@ -509,9 +512,13 @@ fn text_now_for<T: Transport + 'static>(
     c: &zalo_realtime::ControlEvent,
 ) -> Option<String> {
     let names = live.names();
-    zalo_client::content::group_event_text(&c.act, &c.data, &live.uid, |uid| {
-        names.user(uid).map(str::to_owned)
-    })
+    zalo_client::content::group_event_text_with(
+        &c.act,
+        &c.data,
+        &live.uid,
+        |uid| names.user(uid).map(str::to_owned),
+        &tf,
+    )
 }
 
 /// Looks up user names the cache does not have and emits them as profiles.
@@ -650,7 +657,7 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
     ));
-    chat_list::after_load(&live, &list.state.hidden);
+    chat_list::after_load(&live, &list.state.hidden, &list.hidden);
     group_avatars::spawn(&live, &list.groups);
 }
 
@@ -883,9 +890,8 @@ fn sync_status_for(event: &SyncEvent) -> (SyncPhase, String) {
         _ => SyncPhase::Running,
     };
     let text = match event {
-        SyncEvent::ApprovalNeeded => t("sync.approve").to_owned(),
         SyncEvent::Requested { .. } => t("sync.waiting").to_owned(),
-        other => other.describe(),
+        other => phrases::sync_event_text(other),
     };
     (phase, text)
 }
@@ -900,17 +906,17 @@ async fn phone_sync<T: Transport + 'static>(
     temp_key: Option<String>,
 ) {
     let Some(root) = live.sync_root.clone() else {
-        live.sync_progress(
-            SyncPhase::Failed,
-            "Cannot sync: there is no data directory to keep the messages in.",
-        );
+        live.sync_progress(SyncPhase::Failed, t("sync.no_data_dir"));
         return;
     };
     let (path, uid) = (root.join(IDENTITY_FILE), live.uid.clone());
     let mut identity = match blocking(move || SyncIdentity::load_or_create(path, &uid)).await {
         Ok(i) => i,
         Err(e) => {
-            live.sync_progress(SyncPhase::Failed, format!("Cannot load the sync key: {e}"));
+            live.sync_progress(
+                SyncPhase::Failed,
+                tf("sync.key_failed", &[("error", &e.clone())]),
+            );
             return;
         }
     };
@@ -943,16 +949,19 @@ async fn phone_sync<T: Transport + 'static>(
     let result = match result {
         Ok(r) => r,
         Err(sync2::SyncError::Cancelled) => {
-            live.sync_progress(SyncPhase::Failed, "The sync was cancelled.");
+            live.sync_progress(SyncPhase::Failed, t("sync.cancelled"));
             return;
         }
         Err(e) => {
             log::warn!("sync from phone failed: {e}");
-            live.sync_progress(SyncPhase::Failed, format!("Sync failed: {e}"));
+            live.sync_progress(
+                SyncPhase::Failed,
+                tf("sync.failed", &[("error", &e.to_string())]),
+            );
             return;
         }
     };
-    live.sync_progress(SyncPhase::Running, "Saving the synced messages…");
+    live.sync_progress(SyncPhase::Running, t("sync.saving"));
     let saved = match live.history_store() {
         Some(store) => {
             let r = result.clone();
@@ -965,23 +974,29 @@ async fn phone_sync<T: Transport + 'static>(
         log::warn!("cannot save the synced history: {e}");
     }
     apply_synced(&live, &result).await;
-    let mut text = format!(
-        "Synced {} message(s) in {} conversation(s) from the phone.",
-        result.message_count(),
-        result.conversations.len() - result.unresolved()
+    let mut text = tf(
+        "sync.done",
+        &[
+            ("messages", &result.message_count().to_string()),
+            (
+                "conversations",
+                &(result.conversations.len() - result.unresolved()).to_string(),
+            ),
+        ],
     );
     if !result.failures.is_empty() {
-        let _ = write!(
-            text,
-            " {} part(s) failed on the phone.",
-            result.failures.len()
-        );
+        let n = result.failures.len().to_string();
+        let _ = write!(text, " {}", tf("sync.part_failed", &[("n", &n)]));
     }
     if let Some(why) = &result.incomplete {
-        let _ = write!(text, " Stopped early: {why}.");
+        let _ = write!(
+            text,
+            " {}",
+            tf("sync.stopped_early", &[("why", &why.clone())])
+        );
     }
     if let Err(e) = saved {
-        let _ = write!(text, " Not saved on this computer: {e}.");
+        let _ = write!(text, " {}", tf("sync.not_saved", &[("error", &e)]));
     }
     live.sync_progress(SyncPhase::Done, text);
 }
@@ -1886,6 +1901,11 @@ impl<P: Platform> Runner<P> {
             return;
         }
         match event {
+            RealtimeEvent::Message(m) if remote_delete::is_delete(&m) => {
+                for event in remote_delete::events(&m, &live.uid) {
+                    self.emit(event);
+                }
+            }
             RealtimeEvent::Message(mut m) => {
                 if !e2ee::incoming(&live, &mut m) {
                     return;

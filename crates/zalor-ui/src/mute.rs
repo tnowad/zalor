@@ -1,10 +1,11 @@
 //! Per-conversation mute: how long, and who is muted.
 //!
-//! Mutes are zalor's own, kept in the settings file. The official client also keeps them on the
-//! server (`POST /api/social/profile/setmute`, read back with `GET /api/social/profile/getmute`;
-//! docs/settings.md), but zalor does not write that: changing the server's mute list is not
-//! something to do without the account owner asking for it. A muted conversation shows the grey
-//! badge and a bell in the chat list, raises no notification and stays out of the tray's count.
+//! The settings file keeps the list, and the app mirrors it on the server like the official
+//! client does: the account's mutes are read at sign-in (`GET /api/social/profile/getmute`), a
+//! mute or unmute made here is written (`POST /api/social/profile/setmute`) and the ones other
+//! devices make arrive as `mute` controls (`docs/re/chat-list-actions.md` §10). The list the
+//! window shows is this one. A muted conversation shows the grey badge and a bell in the chat
+//! list, raises no notification and stays out of the tray's count.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -88,6 +89,16 @@ impl MuteList {
 
     pub fn mute(&mut self, conv: &str, until_ms: i64) {
         self.0.insert(conv.to_owned(), until_ms);
+    }
+
+    /// When the mute of `conv` ends, ended or not.
+    pub fn end_of(&self, conv: &str) -> Option<i64> {
+        self.0.get(conv).copied()
+    }
+
+    /// The mutes that are still on at `now_ms`.
+    pub fn active(&self, now_ms: i64) -> impl Iterator<Item = (&String, &i64)> {
+        self.0.iter().filter(move |(_, until)| **until > now_ms)
     }
 
     pub fn unmute(&mut self, conv: &str) {

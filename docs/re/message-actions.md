@@ -84,12 +84,22 @@ the message for everyone and leaves a notice. A delete with `onlyMe` 0 is the of
 cached message to a deleted type (`MSG_DEL_EVERYONE`, `uidSenderDel`). zalor only sends
 `onlyMe` 1.
 
-Realtime: **[N]** no realtime event for "deleted for me on another device" was found in the
-bundle (no `delete_msg`-like control `act`, only recalls with `content.deleteMsg`). The phone
-sync has a `chat.delete` type (33, `sync2/convert.rs`) which suggests deletions travel with the
-message sync. zalor's model applies `ClientEvent::MessageDeleted` whatever its source (the
-confirmation of its own delete, or a future mapping); the wire mapping for other devices is
-open.
+Realtime (other devices): the delete arrives as a **chat message** with `msgType` `chat.delete`
+(command 521/522 in the message list, not a control `act`; the phone sync carries the same type as
+33). Its `content` is an array of `{uidTo, uidFrom, destId, globalDelMsgId, clientDelMsgId, type,
+actionType, msgDelTime}` [B: the PC's message reducer reads exactly these in the `chat.delete` case and
+hands them to `_processDeleteMessages`, with the conversation as the group `uidTo` or, for a person,
+the end of `uidTo`/`uidFrom` that is not the account]. `type` 1 or 3 deletes the message
+`globalDelMsgId`; 2 or 4 deletes the conversation up to it; `actionType` 1 is "delete for everyone"
+(the PC keeps a "message deleted" line when its `enable_keep_msg_info_DFE` flag is on). I: the wire
+form was not captured (no other device deleted anything while a frame log was open), so the shapes
+are the bundle's.
+
+zalor (`apps/zalor/src/real/remote_delete.rs`) intercepts these messages before they reach the log
+and maps them: `type` 1 or 3 -> `ClientEvent::MessageDeleted`, with `actionType` 1 ->
+`ClientEvent::MessageRecalled`; `type` 2 or 4 is logged and left alone (the list reloads at the next
+sign-in). `content` may be an array, a single object, or a JSON string of either. Before this, such a
+message would have shown as an empty "recalled" row.
 
 ## 3. Edit
 

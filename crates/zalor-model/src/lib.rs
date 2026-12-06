@@ -42,7 +42,7 @@ pub use compose::{
 };
 pub use contacts::{
     Birthday, BirthdayEntry, BlockedUser, Contacts, ContactsCommand, ContactsEvent, Date, Details,
-    FriendRequest, Gender, Lookup, PersonCard, Relation, Resolution,
+    FriendRequest, Gender, GroupInvitation, Lookup, PersonCard, Relation, Resolution,
 };
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
@@ -51,7 +51,7 @@ pub use domain::{
     Message, MessageBody, Preview, Profile, QrImage, SpecialChat, Sticker, SyncPhase, SyncStatus,
     TopMember,
 };
-pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
+pub use domain::{CALL_MARKER, RECALLED_TEXT, format_duration, unsupported_text};
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
@@ -59,7 +59,10 @@ pub use group_admin::{AdminCommand, AdminEvent};
 pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
-pub use list_actions::{Label, LastRef, ListCommand, ListEvent, StoredHit};
+pub use list_actions::{
+    HiddenPin, Label, LastRef, ListCommand, ListEvent, MUTE_FOREVER, MuteEntry, MuteUpdate,
+    ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,
+};
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;
 pub use state::contacts::direct_conv_id;
@@ -81,6 +84,8 @@ mod group_admin_tests;
 mod list_tests;
 #[cfg(test)]
 mod msg_actions_tests;
+#[cfg(test)]
+mod row_extras_tests;
 #[cfg(test)]
 mod tests;
 #[cfg(test)]

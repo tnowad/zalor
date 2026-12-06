@@ -5,7 +5,8 @@
 //! |---|---|
 //! | Friends | the friends list, grouped by first letter, with a search field |
 //! | Groups and communities | every group with its member count, sorted and searchable |
-//! | Friend requests | requests received (decline / accept) and sent (cancel), with a badge |
+//! | Friend requests | requests received (decline / accept) and sent (cancel), with a badge of the unseen ones |
+//! | Group invitations | the invitations received with Decline / Join, with a badge |
 //! | Birthdays | today's and the coming month's |
 //! | Blocked | the block list with Unblock |
 //! | Add friend | find a person by phone number, then Message / Add friend |
@@ -36,16 +37,18 @@ pub enum ContactsTab {
     Friends,
     Groups,
     Requests,
+    Invitations,
     Birthdays,
     Blocked,
     Find,
 }
 
 impl ContactsTab {
-    const ALL: [Self; 6] = [
+    const ALL: [Self; 7] = [
         Self::Friends,
         Self::Groups,
         Self::Requests,
+        Self::Invitations,
         Self::Birthdays,
         Self::Blocked,
         Self::Find,
@@ -56,6 +59,7 @@ impl ContactsTab {
             Self::Friends => t("contacts.friends"),
             Self::Groups => t("contacts.groups"),
             Self::Requests => t("contacts.requests"),
+            Self::Invitations => t("contacts.invitations"),
             Self::Birthdays => t("contacts.birthdays"),
             Self::Blocked => t("contacts.blocked"),
             Self::Find => t("contacts.find"),
@@ -67,6 +71,7 @@ impl ContactsTab {
             Self::Friends => icons::USER,
             Self::Groups => icons::USERS_THREE,
             Self::Requests => icons::USER_PLUS,
+            Self::Invitations => icons::IDENTIFICATION_CARD,
             Self::Birthdays => icons::BELL,
             Self::Blocked => icons::PHONE_X,
             Self::Find => icons::MAGNIFYING_GLASS,
@@ -103,6 +108,10 @@ pub enum ContactsAction {
         user: UserId,
         blocked: bool,
     },
+    /// The requests page was shown: its requests count as seen.
+    MarkSeen,
+    AcceptInvite(String),
+    DeclineInvite(String),
 }
 
 #[derive(Default)]
@@ -144,35 +153,17 @@ pub fn grouped<'a>(state: &'a State, search: &str) -> Vec<(char, Vec<&'a Profile
 impl ContactsView {
     /// The nav column (drawn in the chat-list panel's place).
     pub fn nav(&mut self, ui: &mut Ui, state: &State) {
-        let p = theme::palette(ui);
         ui.add_space(8.0);
         for tab in ContactsTab::ALL {
             let badge = match tab {
-                ContactsTab::Requests => state.contacts().received_count(),
+                ContactsTab::Requests => state.contacts().unseen_count(),
+                ContactsTab::Invitations => state.contacts().invites_count(),
                 _ => 0,
             };
             if nav_row(ui, tab.icon(), tab.label(), tab == self.tab, badge).clicked() {
                 self.tab = tab;
             }
         }
-        // Not in the contacts API: kept as a placeholder, as the official client lists it.
-        let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::hover());
-        response.on_hover_text(t("contacts.coming_soon"));
-        ui.painter().text(
-            Pos2::new(rect.min.x + 22.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            icons::IDENTIFICATION_CARD,
-            FontId::proportional(18.0),
-            p.text_secondary,
-        );
-        ui.painter().text(
-            Pos2::new(rect.min.x + 42.0, rect.center().y),
-            Align2::LEFT_CENTER,
-            t("contacts.invitations"),
-            theme::regular(14.0),
-            p.text_secondary,
-        );
     }
 
     /// The page of the chosen entry.
@@ -193,7 +184,13 @@ impl ContactsView {
                     &mut actions,
                 );
             }
-            ContactsTab::Requests => pages::requests(ui, state, &mut actions),
+            ContactsTab::Requests => {
+                if state.contacts().unseen_count() > 0 {
+                    actions.push(ContactsAction::MarkSeen);
+                }
+                pages::requests(ui, state, &mut actions);
+            }
+            ContactsTab::Invitations => pages::invitations(ui, state, &mut actions),
             ContactsTab::Birthdays => pages::birthdays(ui, state, &mut actions),
             ContactsTab::Blocked => pages::blocked(ui, state, &mut actions),
             ContactsTab::Find => {
@@ -318,6 +315,9 @@ impl ContactsView {
                 ContactsAction::FeedBlock { user, blocked } => {
                     state.set_feed_blocked(&user, blocked)
                 }
+                ContactsAction::MarkSeen => state.mark_requests_seen(),
+                ContactsAction::AcceptInvite(group) => state.accept_invite(&group),
+                ContactsAction::DeclineInvite(group) => state.decline_invite(&group, false),
             };
             core.dispatch_all(command);
         }

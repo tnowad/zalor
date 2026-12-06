@@ -2,8 +2,8 @@
 //! labels, and the controls of the account's other devices (`docs/re/chat-list-actions.md`).
 
 use zalo_client::api::chat_actions::{
-    AddUnreadMark, DeleteGroupConversation, GetLabels, RemoveUnreadMark, UpdateArchived,
-    UpdateHidden, UpdateLabels, UpdatePinned,
+    AddUnreadMark, DeleteGroupConversation, DeleteUserConversation, GetLabels, RemoveUnreadMark,
+    UpdateArchived, UpdateHidden, UpdateLabels, UpdatePinned,
 };
 use zalor_model::{ListCommand, ListEvent};
 
@@ -174,14 +174,80 @@ fn delete_names_the_last_message_it_knows() {
     );
 }
 
+/// A chat nobody opened in zalor: the newest message comes from `get-last-msgs`.
 #[test]
-fn delete_without_a_known_last_message_is_refused_and_restored() {
+fn delete_of_an_unopened_chat_asks_the_server_for_its_newest_message() {
     let (mut h, _conn) = restored();
+    h.http.push_ok(
+        &url::<GetLastMsgs>(),
+        200,
+        &ok(&json!({"msgs": [
+            {"msgId": "55", "cliMsgId": "4", "uidFrom": "u3", "idTo": UID, "msgType": "webchat",
+             "content": "older", "ts": "1700000000055"},
+            {"msgId": "60", "cliMsgId": "2", "uidFrom": "u3", "idTo": UID, "msgType": "webchat",
+             "content": "hi", "ts": "1700000000060"}]})),
+    );
+    h.http
+        .push_ok(&url::<DeleteUserConversation>(), 200, &empty());
+    let command = h.state.delete_conversation(&u3()).unwrap();
+    h.send(command);
+    h.run_until("deleted", |_, seen| settled(seen) == 1);
+    assert!(h.state.conversation(&u3()).is_none());
+    let sent = h.requests_to(&url::<DeleteUserConversation>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["toid"], "u3");
+    assert_eq!(p["onlyMe"], 1);
+    assert_eq!(
+        p["conver"],
+        json!({"ownerId": "u3", "cliMsgId": "2", "globalMsgId": "60"})
+    );
+}
+
+/// An unopened group (no message of it came with the chat list): a one-message history page
+/// names the newest message.
+#[test]
+fn delete_of_an_unopened_group_fetches_a_one_message_page() {
+    let (mut h, _conn) = restored();
+    let g2 = ConvId::new("g:g2");
+    h.state.apply(ClientEvent::ConversationsLoaded(vec![
+        zalor_model::Conversation::new(
+            g2.clone(),
+            zalor_model::ConversationKind::Group { member_count: 4 },
+            "Nhóm hai",
+        ),
+    ]));
+    h.http.push_ok(
+        &url::<GetGroupRecent>(),
+        200,
+        &ok(&json!({"groupMsgs": [
+            {"msgId": "77", "cliMsgId": "8", "uidFrom": "u2", "idTo": "g2", "msgType": "webchat",
+             "content": "newest", "ts": "1700000000077"}], "more": 0})),
+    );
+    h.http
+        .push_ok(&url::<DeleteGroupConversation>(), 200, &empty());
+    let command = h.state.delete_conversation(&g2).unwrap();
+    h.send(command);
+    h.run_until("deleted", |_, seen| settled(seen) == 1);
+    let page = h.requests_to(&url::<GetGroupRecent>(), 1);
+    assert_eq!(params(&page[0])["count"], 1);
+    let sent = h.requests_to(&url::<DeleteGroupConversation>(), 1);
+    assert_eq!(
+        params(&sent[0])["conver"],
+        json!({"ownerId": "u2", "cliMsgId": "8", "globalMsgId": "77"})
+    );
+}
+
+/// Nothing to name: the row comes back with the reason.
+#[test]
+fn delete_without_any_message_is_refused_and_restored() {
+    let (mut h, _conn) = restored();
+    h.http
+        .push_ok(&url::<GetLastMsgs>(), 200, &ok(&json!({"msgs": []})));
     let command = h.state.delete_conversation(&u3()).unwrap();
     h.send(command);
     h.run_until("refused", |_, seen| settled(seen) == 1);
     assert!(h.state.conversation(&u3()).is_some());
-    assert!(h.state.last_error().unwrap().contains("not loaded"));
+    assert!(h.state.last_error().is_some());
 }
 
 fn label_data(conversations: &Value) -> Value {

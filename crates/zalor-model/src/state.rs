@@ -6,6 +6,7 @@ pub(crate) mod contacts;
 mod group_admin;
 mod list_actions;
 mod msg_actions;
+mod row_extras;
 mod snapshot;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
@@ -855,7 +856,7 @@ impl State {
                 profiles,
             } => {
                 for p in profiles {
-                    self.profiles.entry(p.user_id.clone()).or_insert(p);
+                    self.put_profile(p, false);
                 }
                 self.composer.members_loaded(conv, members);
             }
@@ -1094,7 +1095,7 @@ impl State {
             }
             ClientEvent::ProfilesLoaded(profiles) => {
                 for p in profiles {
-                    self.profiles.insert(p.user_id.clone(), p);
+                    self.put_profile(p, true);
                 }
             }
             ClientEvent::ConversationsLoaded(list) => self.merge_conversations(list),
@@ -1641,6 +1642,10 @@ impl State {
                     existing.top_members = incoming.top_members;
                 }
                 if !reading {
+                    // Nothing unread any more (read on another device): no "@" marker either.
+                    if incoming.unread == 0 {
+                        self.list.mentions.remove(&incoming.id);
+                    }
                     existing.unread = incoming.unread;
                     existing.marked_unread = incoming.marked_unread;
                 }
@@ -1655,6 +1660,7 @@ impl State {
                 self.conversations.insert(c.id.clone(), c);
             }
         }
+        self.reapply_nicknames();
         self.resort();
     }
 

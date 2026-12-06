@@ -105,6 +105,127 @@ pub enum ListCommand {
     SearchStored {
         query: String,
     },
+    /// Mute (`until_ms` is the end, [`MUTE_FOREVER`] for none) or unmute (`None`) on the
+    /// account's server-side list. `now_ms` is the start of the mute.
+    SetMute {
+        conv: ConvId,
+        until_ms: Option<i64>,
+        now_ms: i64,
+    },
+    /// Give a friend a nickname; an empty one takes it away.
+    SetNickname {
+        ticket: u64,
+        user: UserId,
+        nickname: String,
+    },
+    /// Set or change the PIN of the hidden chats; `hash` is the MD5 hex of the 4 digits
+    /// ([`pin_hash`]).
+    SetHiddenPin {
+        ticket: u64,
+        hash: String,
+    },
+    /// Report a person or a group (`reason` is [`ReportReason::code`]).
+    Report {
+        ticket: u64,
+        conv: ConvId,
+        reason: i64,
+        text: String,
+    },
+}
+
+/// `until_ms` of a mute that has no end.
+pub const MUTE_FOREVER: i64 = i64::MAX;
+
+/// A mute as the server lists it: the conversation and when it ends ([`MUTE_FOREVER`] for
+/// never).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MuteEntry {
+    pub conv: ConvId,
+    pub until_ms: i64,
+}
+
+/// What a mute change from the server means for the settings' mute list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MuteUpdate {
+    /// The server's whole list (at sign-in).
+    Replace(Vec<MuteEntry>),
+    /// Another device muted (`Some(end)`) or unmuted (`None`) one conversation.
+    One { conv: ConvId, until_ms: Option<i64> },
+}
+
+/// The reasons the official report dialog offers for a person or group (`STATUS_REPORT`), and
+/// "Other", which needs a text.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ReportReason {
+    Sensitive,
+    Annoying,
+    Scam,
+    Other,
+}
+
+impl ReportReason {
+    pub const ALL: [Self; 4] = [Self::Sensitive, Self::Annoying, Self::Scam, Self::Other];
+
+    /// The `reason` the server takes.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Other => 0,
+            Self::Sensitive => 1,
+            Self::Annoying => 2,
+            Self::Scam => 3,
+        }
+    }
+
+    pub fn from_code(code: i64) -> Option<Self> {
+        Self::ALL.into_iter().find(|r| r.code() == code)
+    }
+
+    /// The language key of its label.
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::Sensitive => "report.sensitive",
+            Self::Annoying => "report.annoying",
+            Self::Scam => "report.scam",
+            Self::Other => "report.other",
+        }
+    }
+}
+
+/// How a report stands.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ReportState {
+    Sending(u64),
+    Sent,
+    Failed(String),
+}
+
+/// What the account knows about the PIN of its hidden chats.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum HiddenPin {
+    /// Not asked yet (or the server could not say).
+    #[default]
+    Unknown,
+    /// No PIN is set: hiding a chat starts by making one.
+    NotSet,
+    /// A PIN is set; this is the server's copy, the MD5 hex of the digits.
+    Set(String),
+}
+
+/// The MD5 hex of a hidden-chat PIN, as the official client keeps and sends it.
+pub fn pin_hash(pin: &str) -> String {
+    use md5::{Digest, Md5};
+    Md5::digest(pin.as_bytes())
+        .iter()
+        .fold(String::with_capacity(32), |mut out, b| {
+            use std::fmt::Write;
+            let _ = write!(out, "{b:02x}");
+            out
+        })
+}
+
+/// Whether `pin` is a well-formed hidden-chat PIN: exactly four digits.
+pub fn is_valid_pin(pin: &str) -> bool {
+    pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit())
 }
 
 /// The client's news for the chat list.
@@ -136,6 +257,16 @@ pub enum ListEvent {
     HiddenSet(Vec<ConvId>),
     /// Messages of the synced history that match `query`.
     StoredHits { query: String, hits: Vec<StoredHit> },
+    /// The account's mutes on the server (at sign-in).
+    MutesLoaded(Vec<MuteEntry>),
+    /// Another device muted or unmuted one conversation.
+    MuteChanged { conv: ConvId, until_ms: Option<i64> },
+    /// The nicknames the account gave its friends (the whole set).
+    NicknamesLoaded(Vec<(UserId, String)>),
+    /// The hidden-chat PIN as the server has it (`None`: no PIN).
+    HiddenPin(Option<String>),
+    /// The report of `ticket` went through.
+    Reported { ticket: u64 },
 }
 
 /// A message found in the synced history on disk.
@@ -174,6 +305,12 @@ pub(crate) enum Undo {
         labels: Vec<Label>,
         version: i64,
     },
+    Nickname {
+        user: UserId,
+        prev: Option<String>,
+    },
+    HiddenPin,
+    Report,
 }
 
 /// The chat list's side data, kept next to (not inside) each [`Conversation`].
@@ -189,4 +326,11 @@ pub(crate) struct ListMeta {
     pub undo: HashMap<u64, Undo>,
     /// The last synced-history search: its query and what it found.
     pub stored: Option<(String, Vec<StoredHit>)>,
+    /// Mute changes from the server, until the window's settings take them.
+    pub mute_inbox: Vec<MuteUpdate>,
+    /// Nicknames by friend, and the real names they cover while one is set.
+    pub nicknames: HashMap<UserId, String>,
+    pub real_names: HashMap<UserId, String>,
+    pub hidden_pin: HiddenPin,
+    pub report: Option<ReportState>,
 }

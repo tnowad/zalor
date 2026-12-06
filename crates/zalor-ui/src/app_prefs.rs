@@ -120,6 +120,7 @@ impl Default for NotifyPrefs {
 
 /// Everything the Settings dialog edits besides the layout ([`crate::UiPrefs`]).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
 pub struct AppPrefs {
     pub theme: ThemeChoice,
     /// `None` follows the system locale.
@@ -132,6 +133,9 @@ pub struct AppPrefs {
     /// ... and keep the window hidden (in the tray) until asked.
     pub start_minimized: bool,
     pub mutes: Arc<MuteList>,
+    /// The local mutes were reconciled with the server's list once (mutes made before the
+    /// server list was read are pushed up at that point).
+    pub mutes_synced: bool,
 }
 
 impl AppPrefs {

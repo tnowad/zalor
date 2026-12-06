@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    PersonCard, Relation, Resolution, UserId,
+    GroupInvitation, PersonCard, Relation, Resolution, UserId,
 };
 
 use super::{Shared, now};
@@ -20,6 +20,7 @@ fn request(id: &str, name: &str, message: &str) -> FriendRequest {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one arm per command
 pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
     let emit = |e| shared.emit(ClientEvent::Contacts(e));
     match command {
@@ -31,6 +32,7 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
                 ],
                 sent: vec![request("sent-1", "Thu Hà", "Kết bạn nhé!")],
             });
+            emit(ContactsEvent::UnseenRequests(vec![UserId::new("req-2")]));
             emit(ContactsEvent::BlockedLoaded(Vec::new()));
             emit(ContactsEvent::BirthdaysLoaded(
                 Birthday::parse("15/06/1992", 0)
@@ -95,6 +97,28 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
         ContactsCommand::SetFeedBlocked { user, blocked } => {
             emit(ContactsEvent::FeedBlockChanged { user, blocked });
         }
+        ContactsCommand::Unfriend { user } => emit(ContactsEvent::FriendshipChanged {
+            user,
+            friends: false,
+        }),
+        // The demo has no server to tell.
+        ContactsCommand::MarkRequestsSeen { .. } => {}
+        ContactsCommand::LoadInvites => emit(ContactsEvent::InvitesLoaded(vec![GroupInvitation {
+            group: "inv-1".into(),
+            name: "Nhóm bạn học".into(),
+            avatar_url: None,
+            inviter: "Minh Châu".into(),
+            members: 24,
+            expires: None,
+        }])),
+        ContactsCommand::AcceptInvite { group } => emit(ContactsEvent::InviteResolved {
+            group,
+            accepted: true,
+        }),
+        ContactsCommand::DeclineInvite { group, .. } => emit(ContactsEvent::InviteResolved {
+            group,
+            accepted: false,
+        }),
         ContactsCommand::LoadDetails { user } => emit(ContactsEvent::DetailsLoaded {
             user,
             details: Details {

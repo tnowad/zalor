@@ -50,7 +50,7 @@ into a `zalor_model::MessageBody`. Every message goes through that one path:
 | `chat.webcontent`, `chat.webcontent.v2` (zinstant) | 52, 53 / 52, 61 | `zinstant_data`, `params.customMsg.msg{vi, en}` | `Notice` (the `customMsg` line), else `Unsupported` |
 | `webchat` with `action` `msginfo.actionlist` | -1909 | `params{msg{vi, en}, highLightsV2, actions, iconUrl}`; reminders and calendar events | `Notice` |
 | `chat.undo` | 20 / 45 | `{globalMsgId, cliMsgId, deleteMsg}`; realtime turns it into `UndoEvent` | the target becomes `Recalled` (`ClientEvent::MessageRecalled`) |
-| `chat.delete` | control | an array `{globalDelMsgId, clientDelMsgId, actionType}`; synced: `params.custom_message` | `Notice` (synced line) or `Recalled` |
+| `chat.delete` | 33 (phone sync) | live: an array `{uidTo, uidFrom, globalDelMsgId, clientDelMsgId, type, actionType}`, a delete made on another device (docs/re/message-actions.md §2); synced: `params.custom_message` | live: `MessageDeleted` / `MessageRecalled`; synced: `Notice` (line) or `Recalled` |
 | anything else | -3 | – | `Unsupported{msg_type}` row: "Unsupported message (type X)". Content that is a plain string is shown as text. |
 
 **Seen in the bundle, but no rendering in zalor:**

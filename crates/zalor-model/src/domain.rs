@@ -299,7 +299,7 @@ impl MessageBody {
                 AttachmentKind::File => format!("[File] {}", a.name),
             },
             Self::Sticker(_) => "[Sticker]".to_owned(),
-            Self::Call(c) => c.describe(),
+            Self::Call(c) => c.marker(),
             Self::Link(l) => tagged("Link", if l.title.is_empty() { &l.url } else { &l.title }),
             Self::Contact(c) => tagged("Contact", &c.name),
             Self::Location(l) => tagged("Location", &l.label),
@@ -532,8 +532,70 @@ pub fn format_duration(secs: u32) -> String {
     }
 }
 
+/// Opens the compact form of a call record kept in preview text ([`CallRecord::marker`]).
+pub const CALL_MARKER: &str = "[Call] ";
+
 impl CallRecord {
-    /// One line: "Outgoing call · 1:05", "Missed call", ...
+    /// The record as one token run, kept where the chat list keeps its preview text, so the
+    /// window can put the line in its own language: `[Call] out|in video|voice <outcome>
+    /// <seconds>`, the outcome being `completed`, `missed`, `declined`, `peer_declined`,
+    /// `no_answer`, `cancelled`, `busy` or `failed:<why>`. [`Self::from_marker`] reads it back.
+    pub fn marker(&self) -> String {
+        let outcome = match &self.outcome {
+            CallOutcome::Completed => "completed".to_owned(),
+            CallOutcome::Missed => "missed".to_owned(),
+            CallOutcome::Declined => "declined".to_owned(),
+            CallOutcome::PeerDeclined => "peer_declined".to_owned(),
+            CallOutcome::NoAnswer => "no_answer".to_owned(),
+            CallOutcome::Cancelled => "cancelled".to_owned(),
+            CallOutcome::Busy => "busy".to_owned(),
+            // One line: the reason may not hold a line break.
+            CallOutcome::Failed(why) => format!("failed:{}", why.replace('\n', " ")),
+        };
+        format!(
+            "{CALL_MARKER}{} {} {} {}",
+            if self.outgoing { "out" } else { "in" },
+            if self.video { "video" } else { "voice" },
+            self.duration_s,
+            outcome
+        )
+    }
+
+    /// Reads a [`Self::marker`] back.
+    pub fn from_marker(text: &str) -> Option<Self> {
+        let rest = text.lines().next()?.strip_prefix(CALL_MARKER)?;
+        let mut parts = rest.splitn(4, ' ');
+        let outgoing = match parts.next()? {
+            "out" => true,
+            "in" => false,
+            _ => return None,
+        };
+        let video = match parts.next()? {
+            "video" => true,
+            "voice" => false,
+            _ => return None,
+        };
+        let duration_s = parts.next()?.parse().ok()?;
+        let outcome = match parts.next()? {
+            "completed" => CallOutcome::Completed,
+            "missed" => CallOutcome::Missed,
+            "declined" => CallOutcome::Declined,
+            "peer_declined" => CallOutcome::PeerDeclined,
+            "no_answer" => CallOutcome::NoAnswer,
+            "cancelled" => CallOutcome::Cancelled,
+            "busy" => CallOutcome::Busy,
+            other => CallOutcome::Failed(other.strip_prefix("failed:")?.to_owned()),
+        };
+        Some(Self {
+            outgoing,
+            video,
+            outcome,
+            duration_s,
+        })
+    }
+
+    /// One line in English: "Outgoing call · 1:05", "Missed call", ... The window builds its own
+    /// (translated) from the record; this is for tools without a language.
     pub fn describe(&self) -> String {
         let what = if self.video { "video call" } else { "call" };
         let dir = if self.outgoing {

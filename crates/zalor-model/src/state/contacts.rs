@@ -102,6 +102,49 @@ impl State {
         })
     }
 
+    /// Removes `user` from the friends. `None` when an action on them is running.
+    pub fn unfriend(&mut self, user: &UserId) -> Option<Command> {
+        if self.my_id() == Some(user) {
+            return None;
+        }
+        self.contacts
+            .begin(user)
+            .then(|| Command::Contacts(ContactsCommand::Unfriend { user: user.clone() }))
+    }
+
+    /// The "Friend requests" page was shown: its requests count as seen. The badge clears at
+    /// once; the server learns of it. `None` when nothing was unseen.
+    pub fn mark_requests_seen(&mut self) -> Option<Command> {
+        let users = self.contacts.unseen_users();
+        self.contacts.mark_seen();
+        (!users.is_empty()).then_some(Command::Contacts(ContactsCommand::MarkRequestsSeen {
+            users,
+        }))
+    }
+
+    /// Asks for the group invitations received.
+    pub fn request_invites(&mut self) -> Option<Command> {
+        self.account()?;
+        Some(Command::Contacts(ContactsCommand::LoadInvites))
+    }
+
+    pub fn accept_invite(&mut self, group: &str) -> Option<Command> {
+        self.contacts.begin_invite(group).then(|| {
+            Command::Contacts(ContactsCommand::AcceptInvite {
+                group: group.to_owned(),
+            })
+        })
+    }
+
+    pub fn decline_invite(&mut self, group: &str, block: bool) -> Option<Command> {
+        self.contacts.begin_invite(group).then(|| {
+            Command::Contacts(ContactsCommand::DeclineInvite {
+                group: group.to_owned(),
+                block,
+            })
+        })
+    }
+
     /// Asks once for what the profile dialog of `user` shows.
     pub fn request_details(&mut self, user: &UserId) -> Option<Command> {
         self.account()?;

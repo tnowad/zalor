@@ -114,6 +114,17 @@ impl Toast {
     /// `(summary, body)` of the notification.
     pub fn content(&self, show_preview: bool) -> (String, String) {
         match self {
+            Self::Conversation { latest, count } if latest.request => {
+                // A friend request: who asked, and the greeting when previews are on.
+                let body = if show_preview && !latest.preview.is_empty() {
+                    format!("{}: {}", latest.sender_name, latest.preview)
+                } else if *count > 1 {
+                    tf("notify.n_new", &[("n", &count.to_string())])
+                } else {
+                    latest.sender_name.clone()
+                };
+                (t("notify.friend_request").to_owned(), body)
+            }
             Self::Conversation { latest, count } => {
                 let title = if latest.group {
                     latest.conv_name.clone()
@@ -630,6 +641,7 @@ mod tests {
             sender_name: "Lan".into(),
             preview: text.into(),
             ts: Timestamp(0),
+            request: false,
         }
     }
 
@@ -757,6 +769,49 @@ mod tests {
             direct.content(false),
             ("Lan".into(), "3 new messages".into())
         );
+    }
+
+    #[test]
+    fn a_friend_request_toast_names_who_and_follows_the_settings() {
+        let mut request = notice("u:7", "Chào bạn");
+        request.sender_name = "Châu".into();
+        request.request = true;
+        let toast = Toast::Conversation {
+            latest: request.clone(),
+            count: 1,
+        };
+        assert_eq!(
+            toast.content(true),
+            ("New friend request".into(), "Châu: Chào bạn".into())
+        );
+        // Previews off: who, not what they wrote.
+        assert_eq!(
+            toast.content(false),
+            ("New friend request".into(), "Châu".into())
+        );
+        // The same switches as a message: notifications on, window not looked at, not in the
+        // do-not-disturb hours, chat not muted.
+        let away = ShellStatus::default();
+        let off = Settings {
+            notifications: false,
+            ..Settings::default()
+        };
+        assert!(should_notify(&Settings::default(), &away));
+        assert!(!should_notify(&off, &away));
+        let quiet = Settings {
+            dnd: zalor_ui::DoNotDisturb {
+                enabled: true,
+                start_minute: 9 * 60,
+                end_minute: 11 * 60,
+            },
+            ..Settings::default()
+        };
+        let at = |minute_of_day| Clock {
+            now_ms: 0,
+            minute_of_day,
+        };
+        assert!(!notice_allowed(&quiet, &request, at(10 * 60)));
+        assert!(notice_allowed(&quiet, &request, at(12 * 60)));
     }
 
     #[test]
