@@ -299,6 +299,23 @@ async fn get_profiles_v2() {
 }
 
 #[tokio::test]
+async fn get_last_online() {
+    let (r, sent) = typed(
+        &GetLastOnline::user("9"),
+        json!({"lastOnline": "1700000000000", "settings": {"show_online_status": 1}}),
+    )
+    .await;
+    expect::<GetLastOnline>(&sent, GET_Q, &["uid", "conv_type", "imei"]);
+    let plain = sent.plain.unwrap();
+    assert_eq!(plain.get("uid"), Some(&json!("9")));
+    assert_eq!(plain.get("conv_type"), Some(&json!(LAST_ONLINE_USER)));
+    assert_eq!(r.millis(), Some(1_700_000_000_000));
+    // Hidden: no positive time.
+    let (r, _) = typed(&GetLastOnline::user("9"), json!({"lastOnline": 0})).await;
+    assert_eq!(r.millis(), None);
+}
+
+#[tokio::test]
 async fn get_mini_profiles() {
     let data = json!({"9": {"userId": 9, "avatar": "", "globalId": "G9", "type": 1,
                             "bizPkg": {"label": null, "pkgId": 0}, "oaInfo": null,
@@ -576,6 +593,7 @@ fn command_ids_match_the_endpoint_table() {
         );
     }
     check::<GetMe>();
+    check::<GetLastOnline>();
     check::<GetFriends>();
     check::<GetGroupList>();
     check::<GetGroupInfo>();

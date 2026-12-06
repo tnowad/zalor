@@ -41,10 +41,10 @@ pub use client::{
 pub use config::{DEFAULT_ORIGIN, DEFAULT_PING_INTERVAL, RealtimeConfig};
 pub use event::{
     AuthInfo, ChatMessage, ClearUnreadEvent, CloudEvent, ControlEvent, ControlKind, DeliveredEvent,
-    DisconnectReason, E2eeSessionEvent, InteractiveFileEvent, ParamsExt, QueueBatch, QueueStatus,
-    ReactionEvent, ReactionTarget, RealtimeEvent, SeenEvent, Sync2Control, SyncScope,
-    TerminalReason, ThreadKind, TransferMsg, TransferStatus, TypingEvent, UndoEvent, UploadBatch,
-    classify, decode_events,
+    DisconnectReason, E2eeSessionEvent, InteractiveFileEvent, OnlineStatusEvent, ParamsExt,
+    QueueBatch, QueueStatus, ReactionEvent, ReactionTarget, RealtimeEvent, SeenEvent, Sync2Control,
+    SyncScope, TerminalReason, ThreadKind, TransferMsg, TransferStatus, TypingActivity,
+    TypingEvent, UndoEvent, UploadBatch, classify, decode_events,
 };
 pub use queue::{MemoryQueueStore, QueueStore};
 pub use socket::{CloseFrame, ConnectRequest, Connector, Socket, SocketError, WsMessage};

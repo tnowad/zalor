@@ -84,8 +84,14 @@ pub enum RealtimeEvent {
     /// `controls[]` of 601 pushes and 603/610/611 answers. Verified shape;
     /// see [`ControlKind`] for routing.
     Control(Box<ControlEvent>),
-    /// 602 `actions[]` with `act_type == "typing"`. Unverified.
+    /// 602 `actions[]` with `act_type == "typing"` (`typing`/`gtyping`) or
+    /// `"fsending"` (`sending`/`gsending`: a file or folder being sent). The
+    /// act names and the 10 s / 20 s display timeouts come from the official
+    /// bundle; no typing frame was captured.
     Typing(Box<TypingEvent>),
+    /// `act == "online_status"`, `act_type == "profile"` (a 602 action or a
+    /// control): `{uid, lastOnline}`. Bundle only, not captured.
+    OnlineStatus(Box<OnlineStatusEvent>),
     /// 602 `actions[]` of any other `act_type`. Unverified.
     Action(Box<ControlEvent>),
     /// `reacts[]` / `reactGroups[]` (612, also the 610/611 lists). Unverified.
@@ -468,7 +474,27 @@ pub struct TransferMsg {
     pub pc: Option<i64>,
 }
 
-/// 602 typing action. Unverified.
+/// What a [`TypingEvent`] says the user is doing. The strings are the
+/// official bundle's (`act_type` `typing` / `fsending`, `fdata.act`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum TypingActivity {
+    /// `typing` / `gtyping`: composing a message.
+    Typing,
+    /// `fsending` with `fdata.act == 1`: sending a file or folder.
+    SendingFile {
+        folder: bool,
+        client_id: Option<String>,
+    },
+    /// `fsending` with `fdata.act == 2`: that send was cancelled or finished.
+    FileCancelled { client_id: Option<String> },
+    /// `fsending` with another `fdata.act` (3 group photo skeleton, 4 clear
+    /// it): the official app draws a placeholder in the log, not an
+    /// indicator.
+    Other,
+}
+
+/// 602 typing action (`typing`, `gtyping`, `sending`, `gsending`). Shape from
+/// the official bundle; not captured.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TypingEvent {
     pub thread: ThreadKind,
@@ -477,7 +503,17 @@ pub struct TypingEvent {
     pub uid: String,
     pub ts: Option<i64>,
     pub is_pc: bool,
+    pub activity: TypingActivity,
     /// The parsed `data` object.
+    pub raw: Value,
+}
+
+/// `online_status` (bundle: `{uid, lastOnline}`, `lastOnline` in ms). Not
+/// captured.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct OnlineStatusEvent {
+    pub uid: String,
+    pub last_online: i64,
     pub raw: Value,
 }
 
@@ -801,9 +837,10 @@ fn delivered(default: ThreadKind, it: &Value) -> RealtimeEvent {
     } else {
         default
     };
+    // The bundle: `groupId`, else `threadId`, else `deliveredUids[0]`.
     let thread_id = match thread {
         ThreadKind::Group => group_id,
-        ThreadKind::User => delivered_uids.first().cloned(),
+        ThreadKind::User => id(it.get("threadId")).or_else(|| delivered_uids.first().cloned()),
     };
     RealtimeEvent::Delivered(Box::new(DeliveredEvent {
         thread,
@@ -869,6 +906,9 @@ fn control(c: &Value) -> RealtimeEvent {
     let act_type = str_field(content, "act_type");
     let act = str_field(content, "act");
     let data = content.get("data").map_or(Value::Null, parse_json_string);
+    if let Some(online) = online_status(&act_type, &act, &data) {
+        return RealtimeEvent::OnlineStatus(Box::new(online));
+    }
     RealtimeEvent::Control(Box::new(ControlEvent {
         kind: control_kind(&act_type, &act, &data),
         act_type,
@@ -943,10 +983,13 @@ fn actions(b: &Value) -> Option<Vec<RealtimeEvent>> {
                 let act_type = str_field(a, "act_type");
                 let act = str_field(a, "act");
                 let data = a.get("data").map_or(Value::Null, action_data);
-                if act_type == "typing"
-                    && let Some(t) = typing(&act, &data)
+                if matches!(act_type.as_str(), "typing" | "fsending")
+                    && let Some(t) = typing(&act_type, &act, &data)
                 {
                     return RealtimeEvent::Typing(Box::new(t));
+                }
+                if let Some(online) = online_status(&act_type, &act, &data) {
+                    return RealtimeEvent::OnlineStatus(Box::new(online));
                 }
                 RealtimeEvent::Action(Box::new(ControlEvent {
                     kind: control_kind(&act_type, &act, &data),
@@ -975,10 +1018,10 @@ fn action_data(v: &Value) -> Value {
     }
 }
 
-fn typing(act: &str, data: &Value) -> Option<TypingEvent> {
-    let thread = match act {
-        "typing" => ThreadKind::User,
-        "gtyping" => ThreadKind::Group,
+fn typing(act_type: &str, act: &str, data: &Value) -> Option<TypingEvent> {
+    let thread = match (act_type, act) {
+        ("typing", "typing") | ("fsending", "sending") => ThreadKind::User,
+        ("typing", "gtyping") | ("fsending", "gsending") => ThreadKind::Group,
         _ => return None,
     };
     let uid = id(data.get("uid"))?;
@@ -986,13 +1029,49 @@ fn typing(act: &str, data: &Value) -> Option<TypingEvent> {
         ThreadKind::User => uid.clone(),
         ThreadKind::Group => id(data.get("gid"))?,
     };
+    let activity = if act_type == "typing" {
+        TypingActivity::Typing
+    } else {
+        file_activity(data)
+    };
     Some(TypingEvent {
         thread,
         thread_id,
         uid,
         ts: int(data.get("ts")),
         is_pc: flag(data.get("isPC")),
+        activity,
         raw: data.clone(),
+    })
+}
+
+/// `fsending` data: `fdata` is a JSON string `{act, fType, clientId}` with
+/// `act` 1 send, 2 cancel, 3 group photo, 4 clear group photo; `fType` 1 file,
+/// 2 folder (bundle `qe.b` / `qe.c` constants).
+fn file_activity(data: &Value) -> TypingActivity {
+    let fdata = data.get("fdata").map_or(Value::Null, parse_json_string);
+    let client_id = id(fdata.get("clientId"));
+    match int(fdata.get("act")) {
+        Some(1) => TypingActivity::SendingFile {
+            folder: int(fdata.get("fType")) == Some(2),
+            client_id,
+        },
+        Some(2) => TypingActivity::FileCancelled { client_id },
+        _ => TypingActivity::Other,
+    }
+}
+
+fn online_status(act_type: &str, act: &str, data: &Value) -> Option<OnlineStatusEvent> {
+    if act_type != "profile" || act != "online_status" {
+        return None;
+    }
+    // The bundle JSON-parses `data` from the 602 action and uses it as an
+    // object from a control.
+    let data = parse_json_string(data);
+    Some(OnlineStatusEvent {
+        uid: id(data.get("uid"))?,
+        last_online: int(data.get("lastOnline")).filter(|t| *t > 0)?,
+        raw: data,
     })
 }
 
@@ -1314,6 +1393,77 @@ mod tests {
         );
         assert_eq!((u.thread_id.as_str(), u.ts, u.is_pc), ("2", Some(6), false));
         assert_eq!(a.act_type, "other");
+    }
+
+    #[test]
+    fn file_sending_and_online_status_actions() {
+        let fdata = |act: i64, ftype: i64| {
+            json!({"act": act, "fType": ftype, "clientId": "c1"}).to_string()
+        };
+        let ev = classify(
+            602,
+            0,
+            json!({"actions": [
+                {"act_type": "fsending", "act": "gsending",
+                 "data": format!("\"uid\":\"1\",\"gid\":\"g\",\"ts\":\"5\",\"fdata\":{}",
+                                 serde_json::to_string(&fdata(1, 2)).unwrap())},
+                {"act_type": "fsending", "act": "sending",
+                 "data": {"uid": "2", "ts": 6, "fdata": fdata(2, 1)}},
+                {"act_type": "fsending", "act": "sending",
+                 "data": {"uid": "2", "ts": 6, "fdata": fdata(3, 1)}},
+                {"act_type": "profile", "act": "online_status",
+                 "data": "{\"uid\":\"3\",\"lastOnline\":1700000000000}"},
+                {"act_type": "profile", "act": "online_status", "data": "{\"uid\":\"4\"}"}
+            ]}),
+        );
+        let [
+            RealtimeEvent::Typing(g),
+            RealtimeEvent::Typing(u),
+            RealtimeEvent::Typing(o),
+            RealtimeEvent::OnlineStatus(s),
+            RealtimeEvent::Action(bad),
+        ] = ev.as_slice()
+        else {
+            panic!("{ev:?}")
+        };
+        assert_eq!(g.thread, ThreadKind::Group);
+        assert_eq!(
+            g.activity,
+            TypingActivity::SendingFile {
+                folder: true,
+                client_id: Some("c1".into())
+            }
+        );
+        assert_eq!(
+            u.activity,
+            TypingActivity::FileCancelled {
+                client_id: Some("c1".into())
+            }
+        );
+        assert_eq!(o.activity, TypingActivity::Other);
+        assert_eq!((s.uid.as_str(), s.last_online), ("3", 1_700_000_000_000));
+        // No `lastOnline`: the bundle ignores it too.
+        assert_eq!(bad.act, "online_status");
+    }
+
+    #[test]
+    fn online_status_control_and_1_1_delivered_thread_id() {
+        let ev = classify(
+            601,
+            0,
+            json!({"controls": [{"content": {"act_type": "profile", "act": "online_status",
+                                 "data": {"uid": "9", "lastOnline": 5}}}]}),
+        );
+        assert!(matches!(&ev[..], [RealtimeEvent::OnlineStatus(s)] if s.uid == "9"));
+        let ev = classify(
+            502,
+            0,
+            json!({"delivereds": [{"msgId": "1", "seen": 1, "threadId": "77",
+                                   "deliveredUids": ["88"], "seenUids": ["77"]}]}),
+        );
+        assert!(
+            matches!(&ev[..], [RealtimeEvent::Delivered(d)] if d.thread_id.as_deref() == Some("77") && d.seen)
+        );
     }
 
     #[test]
