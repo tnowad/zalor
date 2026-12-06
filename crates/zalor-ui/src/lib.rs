@@ -36,8 +36,10 @@ mod modal;
 mod model;
 #[cfg(test)]
 mod perf_tests;
+mod pin_banner;
 mod qr;
 mod rail;
+mod reactions;
 #[cfg(test)]
 mod responsive_tests;
 mod shell;

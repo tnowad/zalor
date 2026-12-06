@@ -2,6 +2,7 @@
 
 use crate::content::{Album, ContactCard, LinkPreview, Location, Poll, RichText};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+use crate::reactions::Reactions;
 
 /// The signed-in account.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -304,12 +305,6 @@ impl DeliveryStatus {
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Reaction {
-    pub user: UserId,
-    pub emoji: String,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Message {
     /// Stable row id, assigned by the model. Unlike the server id it exists from the first
     /// optimistic insert, and unlike the order key it survives reconciliation.
@@ -324,7 +319,7 @@ pub struct Message {
     pub ts: Timestamp,
     pub body: MessageBody,
     pub status: DeliveryStatus,
-    pub reactions: Vec<Reaction>,
+    pub reactions: Reactions,
     /// Bumped on every change to this message.
     pub rev: u64,
 }
@@ -338,7 +333,7 @@ pub struct IncomingMessage {
     pub sender: UserId,
     pub ts: Timestamp,
     pub body: MessageBody,
-    pub reactions: Vec<Reaction>,
+    pub reactions: Reactions,
 }
 
 /// Bytes of a login QR code.

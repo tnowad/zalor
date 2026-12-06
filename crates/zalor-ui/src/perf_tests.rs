@@ -62,7 +62,7 @@ fn message(i: usize) -> IncomingMessage {
         // Two minutes apart: runs, time separators and day separators all occur.
         ts: Timestamp(1_700_000_000_000 + i * 120_000),
         body,
-        reactions: Vec::new(),
+        reactions: zalor_model::Reactions::default(),
     }
 }
 

@@ -598,6 +598,7 @@ fn command_ids_match_the_endpoint_table() {
     assert!(crate::endpoints::by_command(SubtabSeen::COMMAND_ID).is_none());
     #[cfg(feature = "unverified-api")]
     {
+        use super::pins::*;
         use super::unverified::*;
         check::<SendText>();
         check::<UserTyping>();
@@ -609,6 +610,13 @@ fn command_ids_match_the_endpoint_table() {
         check::<GroupUndo>();
         check::<SeenV2>();
         check::<UserDelivered>();
+
+        check::<GetGroupPins>();
+        check::<PinGroupMessage>();
+        check::<UnpinGroupTopic>();
+        check::<GetFriendPins>();
+        check::<PinFriendMessage>();
+        check::<UnpinFriendTopics>();
     }
 }
 
@@ -821,6 +829,9 @@ fn captured_constants_match() {
 }
 
 // --- Unverified calls (request shapes from the PC bundle, not captured) ---
+
+#[cfg(feature = "unverified-api")]
+mod pin_shapes;
 
 #[cfg(feature = "unverified-api")]
 mod unverified_shapes {

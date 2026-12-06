@@ -32,7 +32,7 @@ fn incoming(server: &str, sender: &str, ts: i64, text: &str) -> IncomingMessage 
         sender: UserId::new(sender),
         ts: Timestamp(ts),
         body: MessageBody::Text(text.into()),
-        reactions: Vec::new(),
+        reactions: Reactions::default(),
     }
 }
 
@@ -393,15 +393,18 @@ fn unread_counts_and_read_receipts() {
     assert_eq!(s.conversation(&conv("a")).unwrap().unread, 2);
     assert_eq!(s.total_unread(), 2);
 
-    // First open asks for history; the unread badge clears.
+    // First open asks for history and the pinned messages; the unread badge clears.
     let cmds = s.open_conversation(&conv("a"));
     assert_eq!(
         cmds,
-        vec![Command::LoadHistory {
-            conv: conv("a"),
-            before: None,
-            limit: HISTORY_PAGE
-        }]
+        vec![
+            Command::LoadHistory {
+                conv: conv("a"),
+                before: None,
+                limit: HISTORY_PAGE
+            },
+            Command::LoadPins { conv: conv("a") }
+        ]
     );
     assert_eq!(s.conversation(&conv("a")).unwrap().unread, 0);
 
@@ -514,16 +517,16 @@ fn message_for_unknown_conversation_creates_placeholder() {
 }
 
 #[test]
-fn reactions_set_replace_and_clear() {
+fn reactions_count_every_tap_and_clear_per_user() {
     let mut s = signed_in();
     s.apply(ClientEvent::MessageReceived {
         conv: conv("a"),
         message: incoming("m1", "alice", 300, "hi"),
     });
-    let react = |emoji: Option<&str>| ClientEvent::ReactionChanged {
+    let react = |user: &str, emoji: Option<&str>| ClientEvent::ReactionChanged {
         conv: conv("a"),
         msg: MsgId::new("m1"),
-        user: UserId::new("bob"),
+        user: UserId::new(user),
         emoji: emoji.map(str::to_owned),
     };
     let reactions = |s: &State| {
@@ -535,48 +538,216 @@ fn reactions_set_replace_and_clear() {
             .clone()
     };
 
-    s.apply(react(Some("❤️")));
-    s.apply(react(Some("😆")));
+    s.apply(react("bob", Some("❤")));
+    s.apply(react("bob", Some("❤")));
+    s.apply(react("bob", Some("😆")));
+    s.apply(react("alice", Some("😆")));
+    s.apply(react("alice", Some("😆")));
+    let r = reactions(&s);
+    assert_eq!(r.total(), 5);
+    assert_eq!(r.summary(), vec![("😆", 3), ("❤", 2)]);
     assert_eq!(
-        reactions(&s),
-        vec![Reaction {
-            user: UserId::new("bob"),
-            emoji: "😆".into()
-        }]
+        r.users("😆").collect::<Vec<_>>(),
+        vec![(&UserId::new("alice"), 2), (&UserId::new("bob"), 1)]
     );
-    s.apply(react(None));
+    assert_eq!(r.of_user(&UserId::new("bob")), vec![("❤", 2), ("😆", 1)]);
+    assert_eq!(r.last_of(&UserId::new("bob")), Some("😆"));
+    assert_eq!(r.people()[0].1, 3);
+
+    // Taking back removes all of that user's reactions, nobody else's.
+    s.apply(react("bob", None));
+    let r = reactions(&s);
+    assert_eq!(r.summary(), vec![("😆", 2)]);
+    assert!(r.of_user(&UserId::new("bob")).is_empty());
+    s.apply(react("alice", None));
     assert!(reactions(&s).is_empty());
+    // A reaction to an unknown message is ignored.
+    s.apply(ClientEvent::ReactionChanged {
+        conv: conv("a"),
+        msg: MsgId::new("nope"),
+        user: UserId::new("bob"),
+        emoji: Some("❤".into()),
+    });
 }
 
 #[test]
-fn react_toggles_the_own_reaction() {
+fn own_reactions_are_optimistic_and_settled_by_the_echo() {
     let mut s = signed_in();
     s.apply(ClientEvent::MessageReceived {
         conv: conv("a"),
         message: incoming("m1", "alice", 300, "hi"),
     });
     let uid = s.messages(&conv("a")).unwrap().last().unwrap().uid;
+    let mine = |s: &State| {
+        s.messages(&conv("a"))
+            .unwrap()
+            .last()
+            .unwrap()
+            .reactions
+            .of_user(&me())
+            .into_iter()
+            .map(|(i, n)| (i.to_owned(), n))
+            .collect::<Vec<_>>()
+    };
     let command = |emoji: Option<&str>| Command::React {
         conv: conv("a"),
         msg: MsgId::new("m1"),
         emoji: emoji.map(str::to_owned),
     };
-    assert_eq!(s.react(&conv("a"), uid, "👍"), Some(command(Some("👍"))));
-    s.apply(ClientEvent::ReactionChanged {
+    // Nothing to take back yet.
+    assert_eq!(s.react(&conv("a"), uid, None), None);
+    assert_eq!(
+        s.react(&conv("a"), uid, Some("👍")),
+        Some(command(Some("👍")))
+    );
+    assert_eq!(mine(&s), vec![("👍".to_owned(), 1)]);
+    // The echo settles the pending reaction instead of counting it twice.
+    let echo = |emoji: Option<&str>| ClientEvent::ReactionChanged {
         conv: conv("a"),
         msg: MsgId::new("m1"),
         user: me(),
-        emoji: Some("👍".into()),
-    });
-    // The same emoji again takes it back; another one replaces it.
-    assert_eq!(s.react(&conv("a"), uid, "👍"), Some(command(None)));
-    assert_eq!(s.react(&conv("a"), uid, "❤"), Some(command(Some("❤"))));
+        emoji: emoji.map(str::to_owned),
+    };
+    s.apply(echo(Some("👍")));
+    assert_eq!(mine(&s), vec![("👍".to_owned(), 1)]);
+    // The same icon again counts once more; an echo from another device of ours counts too.
+    s.react(&conv("a"), uid, Some("👍"));
+    s.apply(echo(Some("👍")));
+    s.apply(echo(Some("❤")));
+    assert_eq!(mine(&s), vec![("👍".to_owned(), 2), ("❤".to_owned(), 1)]);
     // Unknown message, unknown conversation, an unsent message.
-    assert_eq!(s.react(&conv("a"), uid + 100, "👍"), None);
-    assert_eq!(s.react(&conv("zz"), uid, "👍"), None);
+    assert_eq!(s.react(&conv("a"), uid + 100, Some("👍")), None);
+    assert_eq!(s.react(&conv("zz"), uid, Some("👍")), None);
     send(&mut s, "a", "pending", 1_000);
     let pending = s.messages(&conv("a")).unwrap().last().unwrap().uid;
-    assert_eq!(s.react(&conv("a"), pending, "👍"), None);
+    assert_eq!(s.react(&conv("a"), pending, Some("👍")), None);
+}
+
+#[test]
+fn failed_reactions_roll_back_and_show_the_error() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "hi"),
+    });
+    let uid = s.messages(&conv("a")).unwrap().last().unwrap().uid;
+    let total = |s: &State| {
+        s.messages(&conv("a"))
+            .unwrap()
+            .last()
+            .unwrap()
+            .reactions
+            .of_user(&me())
+            .iter()
+            .map(|(_, n)| n)
+            .sum::<u32>()
+    };
+    s.react(&conv("a"), uid, Some("😮"));
+    s.react(&conv("a"), uid, Some("😮"));
+    assert_eq!(total(&s), 2);
+    s.apply(ClientEvent::ReactionFailed {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        emoji: Some("😮".into()),
+        reason: "error 112".into(),
+    });
+    assert_eq!(total(&s), 1);
+    assert!(s.last_error().unwrap().contains("error 112"));
+
+    // A failed removal puts the reactions back.
+    assert!(s.react(&conv("a"), uid, None).is_some());
+    assert_eq!(total(&s), 0);
+    s.apply(ClientEvent::ReactionFailed {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        emoji: None,
+        reason: "offline".into(),
+    });
+    assert_eq!(total(&s), 1);
+}
+
+#[test]
+fn pins_load_once_and_follow_changes() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "hi"),
+    });
+    let uid = s.messages(&conv("a")).unwrap().last().unwrap().uid;
+    let pin = |id: &str| PinnedMessage {
+        msg: MsgId::new(id),
+        sender: UserId::new("alice"),
+        sender_name: "Alice".into(),
+        preview: "hi".into(),
+        ts: Timestamp(300),
+        pinned_at: Timestamp(400),
+        pinned_by: Some(UserId::new("alice")),
+    };
+    assert!(
+        s.open_conversation(&conv("a"))
+            .contains(&Command::LoadPins { conv: conv("a") })
+    );
+    s.close_conversation();
+    assert!(
+        !s.open_conversation(&conv("a"))
+            .contains(&Command::LoadPins { conv: conv("a") })
+    );
+    s.apply(ClientEvent::PinsLoaded {
+        conv: conv("a"),
+        pins: vec![pin("old")],
+    });
+    assert!(s.pins(&conv("a")).unwrap().is_loaded());
+
+    // Pinning waits for the client; asking twice sends one command.
+    assert_eq!(
+        s.set_pinned(&conv("a"), uid, true),
+        Some(Command::Pin {
+            conv: conv("a"),
+            msg: MsgId::new("m1")
+        })
+    );
+    assert_eq!(s.set_pinned(&conv("a"), uid, true), None);
+    assert!(s.pins(&conv("a")).unwrap().is_busy(&MsgId::new("m1")));
+    s.apply(ClientEvent::PinAdded {
+        conv: conv("a"),
+        pin: pin("m1"),
+    });
+    let ids = |s: &State| {
+        s.pins(&conv("a"))
+            .unwrap()
+            .items()
+            .iter()
+            .map(|p| p.msg.as_str().to_owned())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&s), vec!["m1", "old"]);
+    assert!(s.is_pinned(&conv("a"), &MsgId::new("m1")));
+    // Already pinned: nothing to do. Unpin, then a failure keeps the board and shows why.
+    assert_eq!(s.set_pinned(&conv("a"), uid, true), None);
+    assert!(s.set_pinned(&conv("a"), uid, false).is_some());
+    s.apply(ClientEvent::PinFailed {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        reason: "Could not unpin: error 316".into(),
+    });
+    assert_eq!(ids(&s), vec!["m1", "old"]);
+    assert!(!s.pins(&conv("a")).unwrap().is_busy(&MsgId::new("m1")));
+    assert!(s.last_error().unwrap().contains("316"));
+    s.apply(ClientEvent::PinRemoved {
+        conv: conv("a"),
+        msg: MsgId::new("old"),
+    });
+    assert_eq!(ids(&s), vec!["m1"]);
+    // A pin pushed again moves to the top without a duplicate.
+    s.apply(ClientEvent::PinAdded {
+        conv: conv("a"),
+        pin: pin("x"),
+    });
+    s.apply(ClientEvent::PinAdded {
+        conv: conv("a"),
+        pin: pin("m1"),
+    });
+    assert_eq!(ids(&s), vec!["m1", "x"]);
 }
 
 #[test]
@@ -910,7 +1081,10 @@ fn unread_cleared_elsewhere() {
 fn history_unavailable_is_a_notice() {
     let mut s = signed_in();
     let cmds = s.open_conversation(&conv("a"));
-    assert!(matches!(cmds.as_slice(), [Command::LoadHistory { .. }]));
+    assert!(matches!(
+        cmds.as_slice(),
+        [Command::LoadHistory { .. }, Command::LoadPins { .. }]
+    ));
     s.apply(ClientEvent::HistoryUnavailable {
         conv: conv("a"),
         reason: "needs Sync V2".into(),

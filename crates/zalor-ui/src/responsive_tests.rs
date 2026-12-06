@@ -88,7 +88,7 @@ fn message(i: i64, sender: &str) -> IncomingMessage {
         sender: UserId::new(sender),
         ts: Timestamp(1_700_000_000_000 + i * 60_000),
         body: MessageBody::Text(format!("tin nhắn số {i}")),
-        reactions: Vec::new(),
+        reactions: zalor_model::Reactions::default(),
     }
 }
 

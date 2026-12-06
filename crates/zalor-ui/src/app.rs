@@ -631,7 +631,15 @@ impl UiApp {
                             core.state_mut().retry_send(conv, local_id)
                         }
                         ConversationAction::Log(LogAction::React { uid, emoji }) => {
-                            core.state().react(conv, uid, &emoji)
+                            core.state_mut().react(conv, uid, emoji.as_deref())
+                        }
+                        ConversationAction::Log(LogAction::SetPinned { uid, pin }) => {
+                            core.state_mut().set_pinned(conv, uid, pin)
+                        }
+                        // The conversation view opens the dialog itself.
+                        ConversationAction::Log(LogAction::ShowReactions(_)) => None,
+                        ConversationAction::Unpin(msg) => {
+                            core.state_mut().set_pinned_id(conv, &msg, false)
                         }
                         ConversationAction::Log(LogAction::OpenFile { url, name }) => {
                             core.state_mut().open_file(&url, &name)
@@ -889,7 +897,7 @@ mod tests {
                     sender: UserId::new(if i % 2 == 0 { "me" } else { "lan" }),
                     ts: Timestamp(1_700_000_000_000 + i * 600_000),
                     body: MessageBody::Text(format!("Tiếng Việt ổ ạ ữ #{i}")),
-                    reactions: Vec::new(),
+                    reactions: zalor_model::Reactions::default(),
                 })
                 .collect(),
             has_older: true,
@@ -975,7 +983,7 @@ mod tests {
             sender: UserId::new("lan"),
             ts: Timestamp(ts),
             body: MessageBody::Text(text.into()),
-            reactions: Vec::new(),
+            reactions: zalor_model::Reactions::default(),
         };
         rig.events.send(ClientEvent::HistoryLoaded {
             conv: conv.clone(),
@@ -1120,7 +1128,7 @@ mod tests {
                 sender: UserId::new("b"),
                 ts: Timestamp(1_700_000_000_000),
                 body: MessageBody::Text("alo".into()),
-                reactions: Vec::new(),
+                reactions: zalor_model::Reactions::default(),
             },
         });
         rig.pump();

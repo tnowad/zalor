@@ -17,8 +17,10 @@
 //! - Incoming runs get the sender's avatar beside the first bubble and, in groups, the sender's
 //!   name inside it. The time shows once per cluster, on its last bubble; the newest outgoing
 //!   message gets a delivery-status pill.
-//! - Reactions are a chip on the bubble's bottom-right corner; hovering a bubble shows a like
-//!   button, and right-clicking it offers the quick reactions.
+//! - Reactions ([`crate::reactions`]) are a chip on the bubble's bottom-right corner (a click
+//!   lists who reacted); hovering a bubble shows the react button with its palette, and the
+//!   right-click menu offers the palette, Pin/Unpin and Copy.
+//! - [`MessageLog::jump_to`] scrolls to a message and highlights it (pinned messages).
 //! - Links in text are clickable.
 //! - Asks for older history when the viewport nears the top.
 
@@ -34,24 +36,32 @@ use egui::{
     TextFormat, Ui, Vec2, vec2,
 };
 use zalor_model::{
-    AttachmentKind, ConvId, DeliveryStatus, LocalId, Message, MessageBody, MessageWindow, Reaction,
-    State,
+    AttachmentKind, ConvId, DeliveryStatus, LocalId, Message, MessageBody, MessageWindow, State,
 };
 
 use crate::log_geometry::{Anchor, Geometry};
 use crate::message_parts::{self as parts, CardLayout, QUOTE_GAP, QUOTE_HEIGHT};
+use crate::reactions::{self, Pick};
 use crate::theme::{self, Palette};
-use crate::{avatar, emoji_picker, icons, media, time_fmt};
+use crate::{avatar, icons, media, time_fmt};
 
 /// What the user asked for while the log was shown.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum LogAction {
     LoadOlder,
     Retry(LocalId),
-    /// React to the message with this row id (or take the own reaction back if it is the same).
+    /// React to the message with this row id once more with `emoji`, or (`None`) take all the
+    /// own reactions on it back.
     React {
         uid: u64,
-        emoji: String,
+        emoji: Option<String>,
+    },
+    /// Show who reacted to the message with this row id.
+    ShowReactions(u64),
+    /// Pin (`true`) or unpin the message with this row id.
+    SetPinned {
+        uid: u64,
+        pin: bool,
     },
     /// Download a video, voice message or file and open it with the system's app.
     OpenFile {
@@ -287,7 +297,8 @@ struct RowLayout {
     /// Character ranges of links in `body`, with their URLs.
     links: Vec<(Range<usize>, String)>,
     meta: Option<Arc<Galley>>,
-    reactions: Option<Arc<Galley>>,
+    /// The reaction chip's width.
+    reactions: Option<f32>,
     status: Option<Arc<Galley>>,
     /// The card of a [`Visual::Card`] body.
     card: Option<CardLayout>,
@@ -413,9 +424,21 @@ pub struct MessageLog {
     at_bottom: bool,
     /// The newest row's uid when the log was last shown, to notice a message just sent.
     newest: Option<(ConvId, u64)>,
+    /// A row to scroll to on the next frame ([`MessageLog::jump_to`]).
+    jump: Option<u64>,
+    /// The row jumped to and when (seconds, egui time), highlighted for [`FLASH_SECS`].
+    flash: Option<(u64, f64)>,
 }
 
+/// How long a row jumped to stays highlighted.
+const FLASH_SECS: f64 = 2.0;
+
 impl MessageLog {
+    /// Scrolls to the message with row id `uid` on the next frame and highlights it briefly.
+    pub fn jump_to(&mut self, uid: u64) {
+        self.jump = Some(uid);
+    }
+
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<LogAction> {
         let mut actions = Vec::new();
         let Some(window) = state.messages(conv) else {
@@ -473,7 +496,16 @@ impl MessageLog {
             .id_salt(("zalor-log", conv.as_str()))
             .stick_to_bottom(true)
             .auto_shrink(false);
-        if sent {
+        if let Some(uid) = self.jump.take()
+            && let Some(row) = rows.uids.iter().position(|u| *u == uid)
+        {
+            // A third of the way down the viewport, like the official client's jump.
+            let offset = geometry.top(row) - ui.available_height() / 3.0;
+            area = area
+                .vertical_scroll_offset(offset.max(0.0))
+                .stick_to_bottom(false);
+            self.flash = Some((uid, ui.input(|i| i.time)));
+        } else if sent {
             let bottom = (geometry.total_height() - ui.available_height()).max(0.0);
             area = area.vertical_scroll_offset(bottom);
         } else if let Some((anchor_conv, anchor)) = &self.anchor
@@ -482,6 +514,16 @@ impl MessageLog {
             && let Some(offset) = anchor.correction(geometry, &rows.uids)
         {
             area = area.vertical_scroll_offset(offset);
+        }
+        let now = ui.input(|i| i.time);
+        let flash = self
+            .flash
+            .filter(|(_, at)| now - at < FLASH_SECS)
+            .map(|(uid, at)| (uid, 1.0 - ((now - at) / FLASH_SECS) as f32));
+        if flash.is_some() {
+            ui.ctx().request_repaint();
+        } else {
+            self.flash = None;
         }
 
         // Visible rows measured while painting; applied after the anchor is taken from the
@@ -500,13 +542,29 @@ impl MessageLog {
                     continue;
                 }
                 let m = messages[row];
+                if let Some((_, strength)) = flash.filter(|(uid, _)| *uid == m.uid) {
+                    let p = theme::palette(ui);
+                    ui.painter().rect_filled(
+                        rect,
+                        CornerRadius::ZERO,
+                        p.primary.gamma_multiply(0.18 * strength),
+                    );
+                }
                 let layout = layout_row(ui, state, m, rows.specs[row], width);
                 if !rows.measured[row] {
                     measured_now.push((row, layout.height()));
                 }
                 let album = usize::from(rows.specs[row].album).max(1);
                 let group = &messages[row..(row + album).min(messages.len())];
-                actions.extend(paint_row(ui, state, group, rows.specs[row], &layout, rect));
+                actions.extend(paint_row(
+                    ui,
+                    state,
+                    conv,
+                    group,
+                    rows.specs[row],
+                    &layout,
+                    rect,
+                ));
             }
         });
 
@@ -790,30 +848,6 @@ pub(crate) fn link_url(link: &str) -> String {
     }
 }
 
-/// Reactions grouped by emoji: most used first, ties in first-seen order.
-fn reaction_summary(reactions: &[Reaction]) -> Vec<(&str, usize)> {
-    let mut counts: Vec<(&str, usize)> = Vec::new();
-    for r in reactions {
-        match counts.iter_mut().find(|(e, _)| *e == r.emoji) {
-            Some((_, n)) => *n += 1,
-            None => counts.push((&r.emoji, 1)),
-        }
-    }
-    counts.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
-    counts
-}
-
-/// The chip text: up to three emoji, then the total when more than one person reacted.
-fn reaction_chip_text(reactions: &[Reaction]) -> Option<(String, Option<usize>)> {
-    let summary = reaction_summary(reactions);
-    if summary.is_empty() {
-        return None;
-    }
-    let emoji: String = summary.iter().take(3).map(|(e, _)| *e).collect();
-    let total = reactions.len();
-    Some((emoji, (total > 1).then_some(total)))
-}
-
 fn status_text(status: &DeliveryStatus) -> Option<String> {
     Some(match status {
         DeliveryStatus::Pending => format!("{} Sending", icons::CLOCK),
@@ -858,26 +892,6 @@ fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<u
     job.append(&text[at..], 0.0, normal);
     job.wrap.max_width = max_width;
     (job, links)
-}
-
-/// The reaction chip's text: the top emoji and the total.
-fn reaction_chip(
-    painter: &egui::Painter,
-    p: &Palette,
-    reactions: &[Reaction],
-) -> Option<Arc<Galley>> {
-    reaction_chip_text(reactions).map(|(emoji, total)| {
-        let mut job = LayoutJob::default();
-        job.append(&emoji, 0.0, text_format(FontId::proportional(13.0), p.text));
-        if let Some(total) = total {
-            job.append(
-                &format!(" {total}"),
-                0.0,
-                text_format(theme::regular(12.0), p.text_secondary),
-            );
-        }
-        painter.layout_job(job)
-    })
 }
 
 #[expect(
@@ -990,7 +1004,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
             )
         })
     };
-    let reactions = reaction_chip(painter, p, &m.reactions);
+    let reactions = reactions::chip_width(ui, &m.reactions);
     let status = if spec.status {
         status_text(&m.status)
             .map(|text| painter.layout_no_wrap(text, theme::regular(11.0), p.day_pill_text))
@@ -1019,9 +1033,9 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         inner.x = inner.x.max(meta.size().x);
         inner.y += meta.size().y + 4.0;
     }
-    if let Some(r) = &reactions {
+    if let Some(chip) = reactions {
         // Leave room for the chip under the text's right end.
-        inner.x = inner.x.max(r.size().x + 12.0);
+        inner.x = inner.x.max(chip);
     }
     let mut bubble = inner + 2.0 * pad;
     if spec.avatar {
@@ -1088,6 +1102,7 @@ fn paint_pill(ui: &Ui, galley: &Arc<Galley>, center: Pos2, height: f32, fill: Co
 fn paint_row(
     ui: &Ui,
     state: &State,
+    conv: &ConvId,
     group: &[&Message],
     spec: RowSpec,
     layout: &RowLayout,
@@ -1166,8 +1181,8 @@ fn paint_row(
         Sense::click(),
     );
     let mut actions = paint_bubble_text(ui, state, group, layout, bubble, &response);
-    paint_below(ui, m, layout, bubble);
-    actions.extend(hover_actions(ui, m, bubble, &response));
+    actions.extend(paint_below(ui, state, m, layout, bubble));
+    actions.extend(hover_actions(ui, state, conv, m, bubble, &response));
     actions
 }
 
@@ -1468,47 +1483,36 @@ fn paint_file_card(
 }
 
 /// The reaction chip on the bubble's bottom-right corner and the delivery-status pill under it.
-fn paint_below(ui: &Ui, m: &Message, layout: &RowLayout, bubble: Rect) {
+fn paint_below(
+    ui: &Ui,
+    state: &State,
+    m: &Message,
+    layout: &RowLayout,
+    bubble: Rect,
+) -> Option<LogAction> {
     let p = theme::palette(ui);
-    let painter = ui.painter();
     let mut below = bubble.max.y;
-    if let Some(chip) = &layout.reactions {
-        let size = vec2(chip.size().x + 12.0, CHIP_HEIGHT);
-        let chip_rect = Rect::from_min_size(
-            Pos2::new(
-                bubble.max.x - 8.0 - size.x,
-                bubble.max.y - CHIP_HEIGHT / 2.0,
-            ),
-            size,
-        );
-        painter.rect(
-            chip_rect,
-            CornerRadius::same(10),
-            p.surface,
-            Stroke::new(1.0, p.divider),
-            egui::StrokeKind::Inside,
-        );
-        painter.galley(
-            chip_rect.center() - chip.size() / 2.0,
-            chip.clone(),
-            Color32::PLACEHOLDER,
-        );
-        let hover = reaction_summary(&m.reactions)
-            .iter()
-            .map(|(e, n)| format!("{e} {n}"))
-            .collect::<Vec<_>>()
-            .join("   ");
-        ui.interact(
-            chip_rect,
+    let mut action = None;
+    if layout.reactions.is_some()
+        && let Some(chip) = reactions::paint_chip(
+            ui,
+            state,
             ui.scope_id().with(("reactions", m.uid)),
-            Sense::hover(),
+            &m.reactions,
+            bubble.max.x - 8.0,
+            bubble.max.y,
+            CHIP_HEIGHT,
         )
-        .on_hover_text(hover);
-        below = chip_rect.max.y;
+    {
+        if chip.clicked() {
+            action = Some(LogAction::ShowReactions(m.uid));
+        }
+        below = chip.rect.max.y;
     }
     if let Some(status) = &layout.status {
         let size = vec2(status.size().x + 16.0, STATUS_HEIGHT);
         let pill = Rect::from_min_size(Pos2::new(bubble.max.x - size.x, below + 4.0), size);
+        let painter = ui.painter();
         painter.rect_filled(pill, CornerRadius::same(9), p.day_pill);
         painter.galley(
             pill.center() - status.size() / 2.0,
@@ -1516,15 +1520,25 @@ fn paint_below(ui: &Ui, m: &Message, layout: &RowLayout, bubble: Rect) {
             Color32::PLACEHOLDER,
         );
     }
+    action
 }
 
-/// The like button beside a hovered bubble, and the bubble's context menu (quick reactions,
-/// copy).
-fn hover_actions(ui: &Ui, m: &Message, bubble: Rect, response: &egui::Response) -> Vec<LogAction> {
-    let p = theme::palette(ui);
+/// The react button beside a hovered bubble (a click reacts, hovering opens the palette), and
+/// the bubble's context menu (the palette, Pin/Unpin, Copy text).
+fn hover_actions(
+    ui: &Ui,
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    bubble: Rect,
+    response: &egui::Response,
+) -> Vec<LogAction> {
     let mut actions = Vec::new();
-    // Reacting needs the server id: pending and failed sends cannot be reacted to.
+    // Reacting and pinning need the server id: pending and failed sends have none.
     let reactable = m.server_id.is_some();
+    let me = state.account().map(|a| a.user_id.clone());
+    let current = me.as_ref().and_then(|me| m.reactions.last_of(me));
+    let has_mine = current.is_some();
     let like = Rect::from_min_size(
         Pos2::new(
             if m.outgoing {
@@ -1536,45 +1550,41 @@ fn hover_actions(ui: &Ui, m: &Message, bubble: Rect, response: &egui::Response) 
         ),
         vec2(LIKE_SIZE, LIKE_SIZE),
     );
-    if reactable && (ui.rect_contains_pointer(bubble.union(like)) || response.context_menu_opened())
+    let react = |pick: Pick| LogAction::React {
+        uid: m.uid,
+        emoji: pick.icon().map(str::to_owned),
+    };
+    if reactable
+        && (ui.rect_contains_pointer(bubble.union(like))
+            || response.context_menu_opened()
+            || reactions::palette_open(ui, m.uid))
+        && let Some(pick) = reactions::react_button(ui, m.uid, like, current, has_mine)
     {
-        let button = ui
-            .interact(like, ui.scope_id().with(("like", m.uid)), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Like (right-click the message for more)");
-        let (ring, icon) = if button.hovered() {
-            (p.primary, p.primary)
-        } else {
-            (p.divider, p.text_secondary)
-        };
-        let painter = ui.painter();
-        painter.circle(
-            like.center(),
-            LIKE_SIZE / 2.0,
-            p.surface,
-            Stroke::new(1.0, ring),
-        );
-        painter.text(
-            like.center(),
-            Align2::CENTER_CENTER,
-            icons::THUMBS_UP,
-            FontId::proportional(14.0),
-            icon,
-        );
-        if button.clicked() {
-            actions.push(LogAction::React {
-                uid: m.uid,
-                emoji: "👍".to_owned(),
-            });
-        }
+        actions.push(react(pick));
     }
+    let pinned = m
+        .server_id
+        .as_ref()
+        .is_some_and(|id| state.is_pinned(conv, id));
     response.context_menu(|ui| {
-        if reactable && let Some(emoji) = emoji_picker::reaction_strip(ui) {
-            actions.push(LogAction::React {
-                uid: m.uid,
-                emoji: emoji.to_owned(),
-            });
-            ui.close();
+        if reactable {
+            if let Some(pick) = reactions::palette(ui, has_mine) {
+                actions.push(react(pick));
+                ui.close();
+            }
+            ui.separator();
+            let label = if pinned {
+                format!("{} Unpin message", icons::PUSH_PIN)
+            } else {
+                format!("{} Pin message", icons::PUSH_PIN)
+            };
+            if ui.button(label).clicked() {
+                actions.push(LogAction::SetPinned {
+                    uid: m.uid,
+                    pin: !pinned,
+                });
+                ui.close();
+            }
         }
         if let Some(text) = m.body.text()
             && ui.button("Copy text").clicked()
@@ -1614,7 +1624,7 @@ fn hover_actions(ui: &Ui, m: &Message, bubble: Rect, response: &egui::Response) 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zalor_model::{Timestamp, UserId};
+    use zalor_model::{Reactions, Timestamp, UserId};
 
     #[test]
     fn sizes() {
@@ -1642,7 +1652,7 @@ mod tests {
             ts: Timestamp(base + minutes * 60_000),
             body: MessageBody::Text(format!("message {uid}")),
             status: DeliveryStatus::Sent,
-            reactions: Vec::new(),
+            reactions: Reactions::default(),
             rev: 0,
         }
     }
@@ -1716,34 +1726,6 @@ mod tests {
         }
         .key(&messages[0], 500.0);
         assert_ne!(a, b);
-    }
-
-    #[test]
-    fn reaction_chips_group_and_count() {
-        let r = |user: &str, emoji: &str| Reaction {
-            user: UserId::new(user),
-            emoji: emoji.into(),
-        };
-        assert_eq!(reaction_chip_text(&[]), None);
-        assert_eq!(
-            reaction_chip_text(&[r("a", "👍")]),
-            Some(("👍".to_owned(), None))
-        );
-        let many = [
-            r("a", "❤"),
-            r("b", "👍"),
-            r("c", "👍"),
-            r("d", "😆"),
-            r("e", "😮"),
-        ];
-        assert_eq!(
-            reaction_summary(&many),
-            vec![("👍", 2), ("❤", 1), ("😆", 1), ("😮", 1)]
-        );
-        assert_eq!(
-            reaction_chip_text(&many),
-            Some(("👍❤😆".to_owned(), Some(5)))
-        );
     }
 
     #[test]
@@ -1925,6 +1907,7 @@ mod tests {
         assert!(!specs[notice].avatar && !specs[notice].sender);
         assert!(specs[notice + 1].new_run);
         let state = State::new();
+        let conv = ConvId::new("g");
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         theme::apply(&ctx);
@@ -1978,7 +1961,7 @@ mod tests {
                         .iter()
                         .collect();
                     assert_eq!(group[0].uid, m.uid);
-                    assert!(paint_row(ui, &state, &group, *spec, layout, rect).is_empty());
+                    assert!(paint_row(ui, &state, &conv, &group, *spec, layout, rect).is_empty());
                     y += layout.height();
                 }
             });
@@ -2033,22 +2016,15 @@ mod tests {
             msg(3, "me", 2, true),
             msg(4, "me", 70, true),
         ];
-        messages[1].reactions = vec![
-            Reaction {
-                user: UserId::new("me"),
-                emoji: "👍".into(),
-            },
-            Reaction {
-                user: UserId::new("an"),
-                emoji: "❤".into(),
-            },
-        ];
+        messages[1].reactions.add("👍", &UserId::new("me"), 1);
+        messages[1].reactions.add("❤", &UserId::new("an"), 2);
         messages[1].body = MessageBody::Text("see https://example.com".into());
         messages[2].status = DeliveryStatus::Failed {
             reason: "offline".into(),
         };
         let specs = specs(&messages, true);
         let state = State::new();
+        let conv = ConvId::new("g");
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         theme::apply(&ctx);
@@ -2061,7 +2037,7 @@ mod tests {
                     let height = layout.height();
                     assert!(height >= layout.bubble.y + layout.top_gap);
                     let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(600.0, height));
-                    assert!(paint_row(ui, &state, &[m], *spec, &layout, rect).is_empty());
+                    assert!(paint_row(ui, &state, &conv, &[m], *spec, &layout, rect).is_empty());
                     y += height;
                 }
                 // The reaction chip and the status pill add room under their bubbles.

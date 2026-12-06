@@ -6,10 +6,11 @@ use std::sync::Arc;
 use crate::domain::{
     Account, Call, CallOutcome, CallPhase, CallRecord, ChatTab, ConnectionState, Conversation,
     ConversationKind, DeliveryStatus, IncomingMessage, ListEntry, Message, MessageBody, Preview,
-    Profile, QrImage, Reaction, SyncPhase, SyncStatus,
+    Profile, QrImage, SyncPhase, SyncStatus,
 };
 use crate::event::{ClientEvent, Command};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+use crate::reactions::Reactions;
 use crate::window::MessageWindow;
 
 /// Messages requested per history page.
@@ -66,7 +67,7 @@ pub struct State {
     connection: ConnectionState,
     conversations: HashMap<ConvId, Conversation>,
     order: Vec<ConvId>,
-    windows: HashMap<ConvId, MessageWindow>,
+    pub(crate) windows: HashMap<ConvId, MessageWindow>,
     profiles: HashMap<UserId, Profile>,
     active: Option<ConvId>,
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
@@ -81,6 +82,8 @@ pub struct State {
     downloads: HashSet<String>,
     /// A one-off message for the user (a file was saved).
     info: Option<String>,
+    pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
+    pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
     next_uid: u64,
     last_local_id: u64,
@@ -345,7 +348,7 @@ impl State {
         let updated = window
             .update(uid, |m| {
                 m.body = MessageBody::Recalled;
-                m.reactions.clear();
+                m.reactions = Reactions::default();
             })
             .cloned();
         if let Some(m) = updated
@@ -417,6 +420,7 @@ impl State {
                 up_to: up_to.clone(),
             });
         }
+        commands.extend(self.request_pins(conv));
         commands
     }
 
@@ -490,7 +494,7 @@ impl State {
             ts: now,
             body: MessageBody::Text(text.to_owned()),
             status: DeliveryStatus::Pending,
-            reactions: Vec::new(),
+            reactions: Reactions::default(),
             rev: 0,
         };
         self.touch_preview(conv, &message);
@@ -502,22 +506,6 @@ impl State {
             conv: conv.clone(),
             local_id,
             text: text.to_owned(),
-        })
-    }
-
-    /// Reacts to the message `uid` of `conv` with `emoji`, or takes the own reaction back when it
-    /// already is `emoji`. The change shows once the server confirms it (`ReactionChanged`).
-    /// `None` when signed out or the message is unknown or not on the server yet.
-    pub fn react(&self, conv: &ConvId, uid: u64, emoji: &str) -> Option<Command> {
-        let me = &self.account()?.user_id;
-        let message = self.windows.get(conv)?.by_uid(uid)?;
-        let msg = message.server_id.clone()?;
-        let mine = message.reactions.iter().find(|r| &r.user == me);
-        let emoji = (mine.is_none_or(|r| r.emoji != emoji)).then(|| emoji.to_owned());
-        Some(Command::React {
-            conv: conv.clone(),
-            msg,
-            emoji,
         })
     }
 
@@ -699,19 +687,19 @@ impl State {
                 local_id,
                 reason,
             } => self.send_failed(&conv, local_id, reason),
-            ClientEvent::ReactionChanged {
-                conv,
-                msg,
-                user,
-                emoji,
-            } => self.reaction_changed(&conv, &msg, user, emoji),
+            event @ (ClientEvent::ReactionChanged { .. }
+            | ClientEvent::ReactionFailed { .. }
+            | ClientEvent::PinsLoaded { .. }
+            | ClientEvent::PinAdded { .. }
+            | ClientEvent::PinRemoved { .. }
+            | ClientEvent::PinFailed { .. }) => self.apply_social(event),
             ClientEvent::Receipt { conv, msg, seen } => self.receipt(&conv, &msg, seen),
             ClientEvent::UnreadCleared { conv } => self.unread_cleared(&conv),
             ClientEvent::HistoryUnavailable { conv, reason } => {
                 self.history_unavailable(conv, reason);
             }
             ClientEvent::Terminated { reason } => self.set_terminated(reason),
-            ClientEvent::Error { message } => self.last_error = Some(message),
+            ClientEvent::Error { message } => self.set_error(message),
             event @ (ClientEvent::MediaLoaded { .. }
             | ClientEvent::MediaFailed { .. }
             | ClientEvent::FileDownloaded { .. }
@@ -898,7 +886,7 @@ impl State {
             ts,
             body: MessageBody::Call(record),
             status: DeliveryStatus::Sent,
-            reactions: Vec::new(),
+            reactions: Reactions::default(),
             rev: 0,
         };
         self.touch_preview(conv, &message);
@@ -1021,25 +1009,6 @@ impl State {
         }
     }
 
-    fn reaction_changed(
-        &mut self,
-        conv: &ConvId,
-        msg: &MsgId,
-        user: UserId,
-        emoji: Option<String>,
-    ) {
-        if let Some(window) = self.windows.get_mut(conv)
-            && let Some(uid) = window.uid_for_server(msg)
-        {
-            window.update(uid, |m| {
-                m.reactions.retain(|r| r.user != user);
-                if let Some(emoji) = emoji {
-                    m.reactions.push(Reaction { user, emoji });
-                }
-            });
-        }
-    }
-
     // ---- internals ---------------------------------------------------------------------------
 
     fn next_uid(&mut self) -> u64 {
@@ -1054,11 +1023,18 @@ impl State {
         LocalId(self.last_local_id)
     }
 
-    fn my_id(&self) -> Option<&UserId> {
+    pub(crate) fn my_id(&self) -> Option<&UserId> {
         self.account().map(|a| &a.user_id)
     }
 
+    /// Shows `message` as the current error.
+    pub(crate) fn set_error(&mut self, message: String) {
+        self.last_error = Some(message);
+    }
+
     fn clear_account_data(&mut self) {
+        self.pins.clear();
+        self.pending_reactions.clear();
         self.conversations.clear();
         self.order.clear();
         self.windows.clear();

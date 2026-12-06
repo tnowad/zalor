@@ -6,6 +6,9 @@
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
+use zalo_client::api::pins::{Topic, TopicParams};
+use zalo_client::api::reaction_icons;
+use zalo_client::api::unverified::Reaction;
 use zalo_client::api::{GroupMsg, MeResp, Profile as ApiProfile, from_value_lenient};
 use zalo_client::compose::{ChatRow, is_self};
 use zalo_client::content::{self, Content, SpanStyle};
@@ -14,8 +17,8 @@ use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
-    MessageBody, MsgId, Poll, Preview, Profile, QrImage, Quote, RichText, Sticker, TextSpan,
-    TextStyle, Timestamp, UserId,
+    MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Quote, Reactions, RichText,
+    Sticker, TextSpan, TextStyle, Timestamp, UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -89,7 +92,7 @@ pub fn incoming(m: &GroupMsg, self_uid: &str) -> IncomingMessage {
             .and_then(|t| i64::try_from(t).ok())
             .map_or_else(now, Timestamp),
         body: body(m, mine),
-        reactions: Vec::new(),
+        reactions: Reactions::default(),
     }
 }
 
@@ -355,22 +358,136 @@ fn disconnect_text(reason: &DisconnectReason) -> String {
     }
 }
 
-/// A Zalo reaction icon as an emoji. The icon strings are zca-js's `Reactions` (unverified on the
-/// wire); others are shown as they are. Empty means the reaction was removed.
-pub fn reaction_emoji(icon: &str) -> Option<String> {
-    let emoji = match icon {
-        "" => return None,
-        "/-heart" => "❤",
-        "/-strong" => "👍",
-        ":>" => "😆",
-        ":o" => "😮",
-        ":-((" => "😢",
-        ":-h" => "😡",
-        "/-ok" => "👌",
-        "/-rose" => "🌹",
-        other => other,
+/// Zalo reaction icons (`rIcon`) and the emoji zalor shows for them. Single code points without
+/// variation selectors, so egui's emoji fonts draw them; a test checks the glyphs. The first six
+/// are the official palette (`zalo_client::api::reaction_icons::PALETTE`); icons not listed are
+/// shown as their text.
+pub const REACTION_EMOJI: &[(&str, &str)] = &[
+    (":>", "😆"),
+    (":-h", "😡"),
+    (":-((", "😢"),
+    ("/-strong", "👍"),
+    (":o", "😮"),
+    ("/-heart", "❤"),
+    ("/-weak", "👎"),
+    ("--b", "😓"),
+    (":d", "😄"),
+    (":')", "😂"),
+    (":-*", "😘"),
+    (":3", "😊"),
+    (":b", "😛"),
+    (";d", "😁"),
+    (":~", "😍"),
+    (";p", "😜"),
+    (":*", "😗"),
+    (";o", "😲"),
+    (":((", "😭"),
+    (":p", "😋"),
+    (":$", "😳"),
+    ("x-)", "😵"),
+    ("8-)", "😎"),
+    (":(", "😞"),
+    (":|", "😐"),
+    (":z", "😴"),
+    (":-o", "😱"),
+    (":-bye", "👋"),
+    (":handclap", "👏"),
+    ("/-break", "💔"),
+    ("/-ok", "👌"),
+    ("/-v", "✌"),
+    ("/-thanks", "🙏"),
+    ("/-punch", "💪"),
+    ("/-rose", "🌹"),
+    ("/-bd", "🎂"),
+    ("\u{1F381}", "🎁"),
+];
+
+/// A reaction (`rIcon`, with its `rType` for icons sent as a number only) as the model's emoji.
+/// `None` means the reactions were taken back (`rType` -1 or an empty icon).
+pub fn reaction_emoji(icon: &str, r_type: Option<i64>) -> Option<String> {
+    let icon = match icon {
+        _ if r_type == Some(reaction_icons::REMOVE_TYPE) => return None,
+        "" => reaction_icons::icon(r_type?)?,
+        icon => icon,
     };
+    let emoji = REACTION_EMOJI
+        .iter()
+        .find(|(i, _)| *i == icon)
+        .map_or(icon, |(_, e)| *e);
     Some(emoji.to_owned())
+}
+
+/// The reaction to send for a model emoji (or a raw icon text the model shows as it is).
+pub fn reaction_for(emoji: &str) -> Option<Reaction> {
+    let icon = REACTION_EMOJI
+        .iter()
+        .find(|(_, e)| *e == emoji)
+        .map_or(emoji, |(i, _)| *i);
+    Reaction::from_icon(icon)
+}
+
+/// One line for a pinned topic's message: its text, or the kind of content.
+fn pin_preview(p: &TopicParams) -> String {
+    use zalo_client::api::pins::cli_msg_type as t;
+    let title = p.title.lines().next().unwrap_or_default().trim();
+    let with = |kind: &str| {
+        if title.is_empty() {
+            kind.to_owned()
+        } else {
+            format!("{kind} {title}")
+        }
+    };
+    match p.msg_type.as_i64() {
+        Some(t::PHOTO | t::DOODLE) => with("[Photo]"),
+        Some(t::GIF) => "[GIF]".to_owned(),
+        Some(t::STICKER) => "[Sticker]".to_owned(),
+        Some(t::VIDEO) => with("[Video]"),
+        Some(t::VOICE) => "[Voice message]".to_owned(),
+        Some(t::FILE) => with("[File]"),
+        Some(t::LOCATION) => with("[Location]"),
+        Some(t::LINK | t::CONTACT) => with("[Link]"),
+        _ if title.is_empty() => "[Message]".to_owned(),
+        _ => title.to_owned(),
+    }
+}
+
+/// A board topic as a pinned message; `None` for notes, polls and reminders.
+pub fn pinned(topic: &Topic, self_uid: &str) -> Option<PinnedMessage> {
+    if !topic.is_message() {
+        return None;
+    }
+    let p = topic.params.as_ref()?;
+    let creator = topic.creator_id.as_str();
+    Some(PinnedMessage {
+        msg: MsgId::new(p.global_msg_id.as_str()),
+        sender: if p.sender_uid.is_empty() {
+            UserId::new("")
+        } else {
+            sender(p.sender_uid.as_str(), self_uid)
+        },
+        sender_name: p.sender_name.clone(),
+        preview: pin_preview(p),
+        ts: Timestamp(0),
+        pinned_at: Timestamp(topic.create_time.as_i64().unwrap_or(0)),
+        pinned_by: (!creator.is_empty() && creator != "0").then(|| sender(creator, self_uid)),
+    })
+}
+
+/// The pinned message for `m` when the server's answer does not describe it.
+pub fn pinned_from_message(m: &GroupMsg, self_uid: &str) -> PinnedMessage {
+    let (params, _) = TopicParams::for_message(m, self_uid);
+    PinnedMessage {
+        msg: MsgId::new(m.msg_id.as_str()),
+        sender: sender(m.uid_from.as_str(), self_uid),
+        sender_name: m.d_name.clone(),
+        preview: pin_preview(&params),
+        ts: m
+            .ts_ms()
+            .and_then(|t| i64::try_from(t).ok())
+            .map_or(Timestamp(0), Timestamp),
+        pinned_at: now(),
+        pinned_by: Some(UserId::new(self_uid)),
+    }
 }
 
 #[cfg(test)]
@@ -595,13 +712,64 @@ mod tests {
     }
 
     #[test]
+    fn reaction_table_matches_zalo() {
+        // The palette comes first, in Zalo's order, and every icon is one Zalo knows.
+        let palette: Vec<&str> = REACTION_EMOJI.iter().take(6).map(|(i, _)| *i).collect();
+        let official: Vec<&str> = reaction_icons::PALETTE.iter().map(|(i, _)| *i).collect();
+        assert_eq!(palette, official);
+        for (icon, emoji) in REACTION_EMOJI {
+            assert!(reaction_icons::r_type(icon).is_some(), "{icon}");
+            assert_eq!(emoji.chars().count(), 1, "{emoji:?}");
+            // Each emoji sends back the icon it came from.
+            assert_eq!(reaction_for(emoji).unwrap().icon, *icon, "{emoji}");
+        }
+        assert_eq!(reaction_for("👍").unwrap().r_type, 3);
+        // An icon with no emoji is shown, and sent back, as its text.
+        assert_eq!(reaction_emoji(":-dig", Some(42)).as_deref(), Some(":-dig"));
+        assert_eq!(reaction_for(":-dig").unwrap().r_type, 42);
+        assert!(reaction_for("🦀").is_none());
+        // An icon sent as its number only.
+        assert_eq!(reaction_emoji("", Some(3)).as_deref(), Some("👍"));
+        assert_eq!(reaction_emoji("/-strong", Some(-1)), None);
+    }
+
+    #[test]
+    fn pinned_topics_become_pins() {
+        let topic: Topic = from_value_lenient(json!({
+            "id": "t1", "type": 2, "creatorId": "0", "createTime": 5,
+            "params": "{\"global_msg_id\":\"9\",\"senderUid\":\"0\",\"senderName\":\"Me\",\"title\":\"cap\",\"msg_type\":32}"
+        }))
+        .unwrap();
+        let pin = pinned(&topic, "me").unwrap();
+        assert_eq!(pin.msg, MsgId::new("9"));
+        assert_eq!(pin.sender, UserId::new("me"));
+        assert_eq!(pin.preview, "[Photo] cap");
+        assert_eq!(pin.pinned_at, Timestamp(5));
+        assert_eq!(pin.pinned_by, None);
+        let note: Topic =
+            from_value_lenient(json!({"id": "n", "type": 0, "params": "{\"title\":\"x\"}"}))
+                .unwrap();
+        assert!(pinned(&note, "me").is_none());
+        let m: GroupMsg = from_value_lenient(json!({
+            "msgId": "77", "cliMsgId": "1", "uidFrom": "42", "dName": "An",
+            "msgType": "chat.sticker", "content": {"id": 1}, "ts": "1700000000200"
+        }))
+        .unwrap();
+        let pin = pinned_from_message(&m, "me");
+        assert_eq!(
+            (pin.preview.as_str(), pin.ts),
+            ("[Sticker]", Timestamp(1_700_000_000_200))
+        );
+    }
+
+    #[test]
     fn terminal_texts() {
         assert_eq!(
             terminal_text(&TerminalReason::SessionTakenOver).as_deref(),
             Some(TAKEN_OVER)
         );
         assert_eq!(terminal_text(&TerminalReason::Shutdown), None);
-        assert_eq!(reaction_emoji("/-heart").as_deref(), Some("❤"));
-        assert_eq!(reaction_emoji(""), None);
+        assert_eq!(reaction_emoji("/-heart", Some(5)).as_deref(), Some("❤"));
+        assert_eq!(reaction_emoji("", Some(-1)), None);
     }
 }

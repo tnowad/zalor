@@ -1,0 +1,399 @@
+//! The pinned-messages banner under the conversation header, after Zalo PC's pin board.
+//!
+//! - Collapsed: a push-pin tile, "Message" with the sender and one line of the newest pin, and on
+//!   the right a "+N" toggle when more are pinned and a menu with Unpin.
+//! - Expanded: every pin as a row (sender, one line, Unpin); a "Collapse" link closes it.
+//! - Clicking a pin asks to jump to the message ([`PinAction::Open`]); the log scrolls to it, or
+//!   shows the pin's own copy when the message is not loaded.
+
+use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, Sense, Ui, vec2};
+use zalor_model::{ConvId, MsgId, PinnedMessage, State};
+
+use crate::{icons, theme, widgets};
+
+/// What the user asked for in the banner.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum PinAction {
+    /// Go to this pinned message.
+    Open(MsgId),
+    Unpin(MsgId),
+}
+
+/// The height of one pin row.
+pub const ROW_HEIGHT: f32 = 52.0;
+/// The expanded list's height before it scrolls (five rows).
+const MAX_LIST_HEIGHT: f32 = ROW_HEIGHT * 5.0;
+
+/// The banner's state: whether the list is expanded.
+#[derive(Default)]
+pub struct PinBanner {
+    expanded: Option<ConvId>,
+}
+
+impl PinBanner {
+    /// Whether `conv` has a banner to show.
+    pub fn has_pins(state: &State, conv: &ConvId) -> bool {
+        state.pins(conv).is_some_and(|b| !b.items().is_empty())
+    }
+
+    /// Shows the banner for `conv` (nothing when it has no pins).
+    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<PinAction> {
+        let Some(board) = state.pins(conv) else {
+            return Vec::new();
+        };
+        let pins = board.items();
+        if pins.is_empty() {
+            if self.expanded.as_ref() == Some(conv) {
+                self.expanded = None;
+            }
+            return Vec::new();
+        }
+        let expanded = self.expanded.as_ref() == Some(conv) && pins.len() > 1;
+        let p = theme::palette(ui);
+        ui.spacing_mut().item_spacing.y = 0.0;
+        let mut rows = Vec::new();
+        if expanded {
+            ui.horizontal(|ui| {
+                ui.set_height(32.0);
+                ui.add_space(12.0);
+                ui.label(
+                    egui::RichText::new(format!("Pinned messages ({})", pins.len()))
+                        .font(theme::semibold(14.0))
+                        .color(p.text),
+                );
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    ui.add_space(12.0);
+                    if ui
+                        .link("Collapse")
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        self.expanded = None;
+                    }
+                });
+            });
+            egui::ScrollArea::vertical()
+                .id_salt(("zalor-pins", conv.as_str()))
+                .max_height(MAX_LIST_HEIGHT)
+                .auto_shrink([false, true])
+                .show(ui, |ui| {
+                    for pin in pins {
+                        rows.extend(pin_row(ui, state, conv, pin, None));
+                    }
+                });
+        } else {
+            rows = pin_row(ui, state, conv, &pins[0], Some(pins.len() - 1));
+        }
+        let mut actions = Vec::new();
+        for row in rows {
+            match row {
+                RowAction::Pin(a) => actions.push(a),
+                RowAction::Expand => self.expanded = Some(conv.clone()),
+            }
+        }
+        actions
+    }
+}
+
+enum RowAction {
+    Pin(PinAction),
+    Expand,
+}
+
+/// One pin: the tile, "Message", the sender and preview line, then (collapsed) the "+N"
+/// toggle, and the unpin menu. `more` is `Some(n)` for the collapsed banner.
+fn pin_row(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    pin: &PinnedMessage,
+    more: Option<usize>,
+) -> Vec<RowAction> {
+    let p = theme::palette(ui);
+    let mut actions = Vec::new();
+    let width = ui.available_width();
+    let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Go to the message");
+    let painter = ui.painter_at(rect);
+    painter.rect_filled(
+        rect,
+        CornerRadius::ZERO,
+        if response.hovered() {
+            p.row_hover
+        } else {
+            p.surface
+        },
+    );
+    painter.hline(rect.x_range(), rect.max.y - 0.5, (1.0, p.divider));
+
+    let buttons = if more.is_some_and(|n| n > 0) {
+        96.0
+    } else {
+        44.0
+    };
+    paint_pin_text(&painter, p, state, pin, rect, buttons);
+
+    // The buttons on the right, right to left: the menu, then the "+N" toggle.
+    let busy = state.pins(conv).is_some_and(|b| b.is_busy(&pin.msg));
+    let area = Rect::from_min_max(
+        egui::pos2(rect.max.x - buttons, rect.min.y),
+        egui::pos2(rect.max.x - 8.0, rect.max.y),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(area)
+            .layout(Layout::right_to_left(Align::Center)),
+    );
+    let mut over_buttons = false;
+    if busy {
+        child.add(egui::Spinner::new().size(16.0));
+    } else {
+        let menu = widgets::icon_button(&mut child, icons::DOTS_THREE, 32.0, "More", true, false);
+        over_buttons |= menu.hovered();
+        egui::Popup::menu(&menu)
+            .align(egui::RectAlign::BOTTOM_END)
+            .show(|ui| {
+                if ui.button(format!("{} Unpin", icons::PUSH_PIN)).clicked() {
+                    actions.push(RowAction::Pin(PinAction::Unpin(pin.msg.clone())));
+                    ui.close();
+                }
+            });
+    }
+    if let Some(n) = more.filter(|n| *n > 0) {
+        let toggle = child
+            .add(
+                egui::Button::new(
+                    egui::RichText::new(format!("+{n} {}", icons::CARET_DOWN))
+                        .font(theme::regular(13.0))
+                        .color(p.primary),
+                )
+                .frame_when_inactive(false),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Show all pinned messages");
+        over_buttons |= toggle.hovered();
+        if toggle.clicked() {
+            actions.push(RowAction::Expand);
+        }
+    }
+    if response.clicked() && !over_buttons {
+        actions.push(RowAction::Pin(PinAction::Open(pin.msg.clone())));
+    }
+    actions
+}
+
+/// The push-pin tile, "Message" and the sender and preview line of a pin row at `rect`, leaving
+/// `buttons` points on the right.
+fn paint_pin_text(
+    painter: &egui::Painter,
+    p: &theme::Palette,
+    state: &State,
+    pin: &PinnedMessage,
+    rect: Rect,
+    buttons: f32,
+) {
+    let tile = Rect::from_center_size(
+        egui::pos2(rect.min.x + 12.0 + 16.0, rect.center().y),
+        vec2(32.0, 32.0),
+    );
+    painter.rect_filled(tile, CornerRadius::same(6), p.row_selected);
+    painter.text(
+        tile.center(),
+        Align2::CENTER_CENTER,
+        icons::PUSH_PIN,
+        theme::regular(16.0),
+        p.primary,
+    );
+    let text_left = tile.max.x + 10.0;
+    let text_width = (rect.max.x - buttons - text_left).max(40.0);
+    let heading = painter.layout_no_wrap("Message".to_owned(), theme::semibold(13.0), p.text);
+    let sender = sender_name(state, pin);
+    let mut job = egui::text::LayoutJob::default();
+    if !sender.is_empty() {
+        job.append(
+            &format!("{sender}: "),
+            0.0,
+            egui::TextFormat::simple(theme::regular(13.0), p.text_secondary),
+        );
+    }
+    job.append(
+        &pin.preview,
+        0.0,
+        egui::TextFormat::simple(theme::regular(13.0), p.text_secondary),
+    );
+    job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+    let line = painter.layout_job(job);
+    let top = rect.center().y - (heading.size().y + line.size().y + 2.0) / 2.0;
+    let below = top + heading.size().y + 2.0;
+    painter.galley(egui::pos2(text_left, top), heading, Color32::PLACEHOLDER);
+    painter.galley(egui::pos2(text_left, below), line, Color32::PLACEHOLDER);
+}
+
+/// The pin's sender as the model knows them, else as the pin names them.
+fn sender_name<'a>(state: &'a State, pin: &'a PinnedMessage) -> &'a str {
+    if pin.sender.as_str().is_empty() {
+        return &pin.sender_name;
+    }
+    let known = state.display_name(&pin.sender);
+    if known == pin.sender.as_str() && !pin.sender_name.is_empty() {
+        &pin.sender_name
+    } else {
+        known
+    }
+}
+
+/// The pinned message as the pin describes it, for a message that is not loaded (older than the
+/// loaded history). Returns `true` when closed.
+pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> bool {
+    let ((), closed) = crate::modal::show(
+        ctx,
+        "zalor-pin-preview",
+        "Pinned message",
+        400.0,
+        true,
+        |ui| {
+            let p = theme::palette(ui);
+            egui::Frame::new()
+                .inner_margin(egui::Margin::same(16))
+                .show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 6.0;
+                    let sender = sender_name(state, pin);
+                    if !sender.is_empty() {
+                        ui.label(
+                            egui::RichText::new(sender)
+                                .font(theme::semibold(14.0))
+                                .color(p.text),
+                        );
+                    }
+                    ui.label(
+                        egui::RichText::new(&pin.preview)
+                            .font(theme::regular(15.0))
+                            .color(p.text),
+                    );
+                    let mut when = Vec::new();
+                    if pin.ts.millis() > 0 {
+                        when.push(format!("Sent {}", crate::time_fmt::clock(pin.ts)));
+                    }
+                    if pin.pinned_at.millis() > 0 {
+                        when.push(format!("pinned {}", crate::time_fmt::clock(pin.pinned_at)));
+                    }
+                    if !when.is_empty() {
+                        ui.label(
+                            egui::RichText::new(when.join(" · "))
+                                .font(theme::regular(12.0))
+                                .color(p.text_secondary),
+                        );
+                    }
+                    ui.label(
+                        egui::RichText::new(
+                            "This message is not in the loaded history, so it is shown as the \
+                             pin describes it.",
+                        )
+                        .font(theme::regular(12.0))
+                        .color(p.text_secondary),
+                    );
+                });
+        },
+    );
+    closed
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_model::{Account, ClientEvent, Conversation, ConversationKind, Timestamp, UserId};
+
+    fn pin(id: &str, text: &str) -> PinnedMessage {
+        PinnedMessage {
+            msg: MsgId::new(id),
+            sender: UserId::new("an"),
+            sender_name: "An".into(),
+            preview: text.into(),
+            ts: Timestamp(1_700_000_000_000),
+            pinned_at: Timestamp(1_700_000_100_000),
+            pinned_by: None,
+        }
+    }
+
+    fn state(pins: Vec<PinnedMessage>) -> (State, ConvId) {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let conv = ConvId::new("g:1");
+        s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            conv.clone(),
+            ConversationKind::Group { member_count: 3 },
+            "G",
+        )]));
+        s.apply(ClientEvent::PinsLoaded {
+            conv: conv.clone(),
+            pins,
+        });
+        (s, conv)
+    }
+
+    #[test]
+    fn banner_draws_collapsed_and_expanded_headless() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let (s, conv) = state(vec![pin("2", "newest"), pin("1", "older")]);
+        let (empty, other) = state(Vec::new());
+        assert!(PinBanner::has_pins(&s, &conv));
+        assert!(!PinBanner::has_pins(&empty, &other));
+        let mut banner = PinBanner::default();
+        for t in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(t);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert!(banner.show(ui, &s, &conv).is_empty());
+                assert!(banner.show(ui, &empty, &other).is_empty());
+                banner.expanded = Some(conv.clone());
+                assert!(banner.show(ui, &s, &conv).is_empty());
+                banner.expanded = None;
+                assert!(!show_preview(ui.ctx(), &s, &pin("1", "older")));
+            });
+            out.textures_delta.clear();
+        }
+        // The model does not know "an": the pin's own name is shown.
+        assert_eq!(sender_name(&s, &pin("1", "x")), "An");
+    }
+
+    #[test]
+    fn clicking_the_banner_opens_the_newest_pin() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let (s, conv) = state(vec![pin("2", "newest"), pin("1", "older")]);
+        let mut banner = PinBanner::default();
+        let mut run = |events: Vec<egui::Event>| {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(egui::Pos2::ZERO, vec2(600.0, 400.0))),
+                events,
+                ..Default::default()
+            };
+            let mut actions = Vec::new();
+            let mut out = ctx.run_ui(input, |ui| actions = banner.show(ui, &s, &conv));
+            out.textures_delta.clear();
+            actions
+        };
+        let at = egui::pos2(120.0, ROW_HEIGHT / 2.0);
+        let press = |pressed| egui::Event::PointerButton {
+            pos: at,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        run(vec![egui::Event::PointerMoved(at)]);
+        run(vec![press(true)]);
+        assert_eq!(
+            run(vec![press(false)]),
+            vec![PinAction::Open(MsgId::new("2"))]
+        );
+    }
+}

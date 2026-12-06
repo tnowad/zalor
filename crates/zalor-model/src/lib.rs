@@ -13,6 +13,8 @@ mod content;
 mod domain;
 mod event;
 mod ids;
+mod pins;
+mod reactions;
 mod state;
 pub mod text;
 mod window;
@@ -23,11 +25,13 @@ pub use content::{
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
     ConnectionState, Conversation, ConversationKind, DeliveryStatus, IncomingMessage, ListEntry,
-    Message, MessageBody, Preview, Profile, QrImage, Reaction, Sticker, SyncPhase, SyncStatus,
+    Message, MessageBody, Preview, Profile, QrImage, Sticker, SyncPhase, SyncStatus,
 };
 pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
 pub use event::{ClientEvent, Command};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+pub use pins::{PinBoard, PinnedMessage};
+pub use reactions::Reactions;
 pub use state::{HISTORY_PAGE, Media, QrLogin, QrPhase, Session, State};
 pub use window::MessageWindow;
 

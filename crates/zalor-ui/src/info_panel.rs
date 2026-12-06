@@ -419,7 +419,7 @@ mod tests {
             ts: Timestamp(i64::try_from(uid).unwrap()),
             body,
             status: DeliveryStatus::Sent,
-            reactions: Vec::new(),
+            reactions: zalor_model::Reactions::default(),
             rev: 0,
         }
     }

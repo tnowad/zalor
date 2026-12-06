@@ -5,6 +5,7 @@ use crate::domain::{
     QrImage, SyncStatus,
 };
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+use crate::pins::PinnedMessage;
 
 /// Something the client (network side) reports. Applied with [`crate::State::apply`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -58,12 +59,41 @@ pub enum ClientEvent {
         local_id: LocalId,
         reason: String,
     },
-    /// `user` set (`Some`) or removed (`None`) their reaction to `msg`.
+    /// `user` reacted to `msg` once more with `emoji` (`Some`), or took all their reactions on
+    /// it back (`None`). Zalo counts every tap, so the same icon can come many times.
     ReactionChanged {
         conv: ConvId,
         msg: MsgId,
         user: UserId,
         emoji: Option<String>,
+    },
+    /// A [`Command::React`] failed: the optimistic change is rolled back and `reason` shown.
+    ReactionFailed {
+        conv: ConvId,
+        msg: MsgId,
+        emoji: Option<String>,
+        reason: String,
+    },
+    /// The pinned messages of `conv`, newest pin first (the whole list).
+    PinsLoaded {
+        conv: ConvId,
+        pins: Vec<PinnedMessage>,
+    },
+    /// A message of `conv` was pinned (here or elsewhere). It goes to the top of the list.
+    PinAdded {
+        conv: ConvId,
+        pin: PinnedMessage,
+    },
+    /// The message `msg` of `conv` was unpinned.
+    PinRemoved {
+        conv: ConvId,
+        msg: MsgId,
+    },
+    /// A [`Command::Pin`] or [`Command::Unpin`] failed; `reason` is shown to the user.
+    PinFailed {
+        conv: ConvId,
+        msg: MsgId,
+        reason: String,
     },
     /// A delivery (`seen == false`) or read (`seen == true`) receipt for `msg`. Only own
     /// messages change; a receipt never moves a message back from seen to delivered.
@@ -187,10 +217,26 @@ pub enum Command {
         conv: ConvId,
         up_to: MsgId,
     },
+    /// React to `msg` once more with `emoji`, or take all the own reactions back (`None`).
+    /// The model already shows the change; a failure answers with `ReactionFailed`.
     React {
         conv: ConvId,
         msg: MsgId,
         emoji: Option<String>,
+    },
+    /// Load the pinned messages of `conv` ([`ClientEvent::PinsLoaded`]).
+    LoadPins {
+        conv: ConvId,
+    },
+    /// Pin the message `msg` of `conv` (answered with `PinAdded` or `PinFailed`).
+    Pin {
+        conv: ConvId,
+        msg: MsgId,
+    },
+    /// Unpin the message `msg` of `conv` (answered with `PinRemoved` or `PinFailed`).
+    Unpin {
+        conv: ConvId,
+        msg: MsgId,
     },
     /// Copy the message history from the phone (Zalo's "sync messages"). The phone asks the user
     /// to confirm.

@@ -1,4 +1,4 @@
-//! The emoji picker (composer) and the quick-reaction strip (message log).
+//! The emoji picker (composer). The reaction palette is in [`crate::reactions`].
 //!
 //! Emoji render with egui's bundled monochrome emoji fonts (`NotoEmoji` and `emoji-icon-font`, the
 //! `monochrome_emoji_fonts` feature) until colour emoji are enabled (docs/ui-reference.md §5
@@ -16,9 +16,6 @@ pub const EMOJI: &[&str] = &[
     "👀", "❤", "💔", "💯", "🔥", "✨", "🎉", "🎂", "🎁", "🌹", "☕", "🍻", "👻", "💀", "😺", "😹",
     "😻", "🌸", "🌞", "⭐", "🌈", "🍀", "🍕", "🍰", "🎵", "💤", "💡", "📌", "✅", "❌",
 ];
-
-/// The quick reactions offered on a message, in the usual order.
-pub const REACTIONS: [&str; 6] = ["👍", "❤", "😆", "😮", "😢", "😡"];
 
 const COLUMNS: usize = 8;
 const CELL: f32 = 34.0;
@@ -47,20 +44,6 @@ pub fn grid(ui: &mut Ui) -> Option<&'static str> {
     picked
 }
 
-/// Shows the quick-reaction strip in a row. Returns the emoji the user clicked.
-pub fn reaction_strip(ui: &mut Ui) -> Option<&'static str> {
-    let mut picked = None;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 2.0;
-        for emoji in REACTIONS {
-            if emoji_button(ui, emoji, 22.0).clicked() {
-                picked = Some(emoji);
-            }
-        }
-    });
-    picked
-}
-
 fn emoji_button(ui: &mut Ui, emoji: &str, size: f32) -> Response {
     ui.add_sized(
         [CELL, CELL],
@@ -78,7 +61,7 @@ mod tests {
     #[test]
     fn every_emoji_has_glyphs() {
         let mut fonts = Fonts::new(TextOptions::default(), crate::fonts::definitions());
-        for emoji in EMOJI.iter().chain(&REACTIONS) {
+        for emoji in EMOJI {
             assert!(
                 fonts.has_glyphs(&FontId::proportional(20.0), emoji),
                 "no glyph for {emoji:?}"
@@ -88,13 +71,12 @@ mod tests {
     }
 
     #[test]
-    fn grid_and_strip_draw_headless() {
+    fn grid_draws_headless() {
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             assert_eq!(grid(ui), None);
-            assert_eq!(reaction_strip(ui), None);
         });
         out.textures_delta.clear();
     }
