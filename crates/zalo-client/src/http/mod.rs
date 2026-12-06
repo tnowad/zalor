@@ -16,6 +16,7 @@
 //! The envelope rules live in [`zalo_proto::session`] ([`parse_envelope`]).
 
 mod cookies;
+mod multipart;
 mod reqwest_transport;
 
 use std::future::Future;
@@ -27,6 +28,7 @@ use thiserror::Error;
 use url::Url;
 
 pub use cookies::{APP_COOKIE_DOMAINS, APP_COOKIE_TTL_SECS, CookieJar, StoredCookie};
+pub use multipart::{Multipart, Part};
 pub use reqwest_transport::ReqwestTransport;
 
 use zalo_proto::session as envelope;
@@ -102,6 +104,8 @@ pub struct HttpRequest {
     pub headers: Vec<(String, String)>,
     /// `application/x-www-form-urlencoded` body fields (POST).
     pub form: Option<Vec<(String, String)>>,
+    /// A `multipart/form-data` body (POST uploads). Takes the place of `form`.
+    pub multipart: Option<Multipart>,
     pub timeout: Option<Duration>,
 }
 
@@ -225,6 +229,10 @@ pub struct ApiRequest {
     /// have been processed is never sent twice.
     pub retry_on_status: bool,
     pub timeout: Option<Duration>,
+    /// A `multipart/form-data` body. When set (POST), the codec's fields go
+    /// in the query string, as the official uploads send them
+    /// (`docs/re/attachments.md` §2), and the body is this.
+    pub multipart: Option<Multipart>,
 }
 
 impl ApiRequest {
@@ -239,6 +247,7 @@ impl ApiRequest {
             encrypted_response: true,
             retry_on_status: method == Method::Get,
             timeout: None,
+            multipart: None,
         }
     }
 
@@ -310,6 +319,18 @@ impl ApiRequest {
     pub fn timeout(mut self, timeout: Duration) -> Self {
         self.timeout = Some(timeout);
         self
+    }
+
+    /// Sends `body` as `multipart/form-data`, with `params` in the query.
+    #[must_use]
+    pub fn multipart(mut self, body: Multipart) -> Self {
+        self.multipart = Some(body);
+        self
+    }
+
+    /// Whether the codec's fields go in the query string.
+    fn params_in_query(&self) -> bool {
+        self.method == Method::Get || self.multipart.is_some()
     }
 }
 
@@ -429,7 +450,7 @@ impl<T: Transport> ApiClient<T> {
         if req.common_query == CommonQuery::VersionAndImei {
             pairs.push(("imei".into(), self.info.imei.clone()));
         }
-        if req.method == Method::Get {
+        if req.params_in_query() {
             pairs.extend(encoded.fields.iter().cloned());
         }
         pairs.extend(req.query.iter().cloned());
@@ -443,12 +464,14 @@ impl<T: Transport> ApiClient<T> {
     }
 
     fn http_request(req: &ApiRequest, url: Url, encoded: &EncodedParams) -> HttpRequest {
-        let form = (req.method == Method::Post).then(|| encoded.fields.clone());
+        let form =
+            (req.method == Method::Post && !req.params_in_query()).then(|| encoded.fields.clone());
         HttpRequest {
             method: req.method,
             url,
             headers: Vec::new(),
             form,
+            multipart: req.multipart.clone(),
             timeout: req.timeout,
         }
     }
@@ -547,6 +570,35 @@ mod tests {
                 r#"s:{"message":"hi"}"#.to_owned()
             )])
         );
+    }
+
+    #[tokio::test]
+    async fn multipart_post_puts_params_in_query_and_parts_in_body() {
+        let t = ScriptedTransport::new();
+        t.push_ok(
+            "https://a.chat/api/up",
+            200,
+            r#"{"error_code":0,"data":{"ok":1}}"#,
+        );
+        let c = client(t, chat_hosts());
+        let body = Multipart::with_boundary("B").part(Part::file(
+            "chunkContent",
+            "a.jpg",
+            "application/octet-stream",
+            b"xy".to_vec(),
+        ));
+        let req = ApiRequest::post(DomainType::Chat, "/api/up")
+            .params(Params::new().with("chunkId", 1))
+            .query("type", "2")
+            .multipart(body.clone());
+        assert_eq!(c.call(&req, &FakeSession).await.unwrap(), json!({"ok": 1}));
+        let sent = c.transport().requests();
+        assert_eq!(
+            sent[0].url.as_str(),
+            "https://a.chat/api/up?zpw_ver=698&zpw_type=25&params=s%3A%7B%22chunkId%22%3A1%7D&type=2"
+        );
+        assert!(sent[0].form.is_none());
+        assert_eq!(sent[0].multipart, Some(body));
     }
 
     #[tokio::test]

@@ -49,8 +49,8 @@ pub use codec::{
 pub use error::{ApiCode, Error, Result};
 pub use hosts::{DomainType, HostMap};
 pub use http::{
-    ApiClient, ApiRequest, ClientInfo, CookieJar, HttpRequest, HttpResponse, ReqwestTransport,
-    Transport, TransportError,
+    ApiClient, ApiRequest, ClientInfo, CookieJar, HttpRequest, HttpResponse, Multipart, Part,
+    ReqwestTransport, Transport, TransportError,
 };
 pub use imei::DeviceId;
 pub use session::{FileSessionStore, Session, SessionStore};
