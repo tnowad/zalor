@@ -26,6 +26,9 @@
 //! | [`call`]   | the 1-1 call state machine (`engine-core.js`), [`call::CallIo`] boundary |
 //! | [`relay`]  | the relay media session: `InitZRTP`, ping, SRTP audio and video, RTCP feedback (`backends/zrtc-media.js`) |
 //! | [`video`]  | 1-1 H.264 payloads: packetizer and frame assembler (`native-engine/video.js`) |
+//! | [`group`]  | typed `/api/voicecall/group/*` requests and `group_*` controls |
+//! | [`group_call`] | the group call state machine: members, ringing, joining later |
+//! | [`group_media`] | the group (SFU) media session: group `InitZRTP`, `ZaviPing`, per-member audio and video |
 //! | [`bwe`]    | 1-1 video send-side rate control on the `zrtc_config` ladder (`native-engine/send-rate.js`) |
 //!
 //! These are reimplementations from the behaviour of the JS engine and of the
@@ -39,6 +42,9 @@
 pub mod bwe;
 pub mod call;
 pub mod callv2;
+pub mod group;
+pub mod group_call;
+pub mod group_media;
 pub mod relay;
 pub mod rtcp;
 pub mod rtp;

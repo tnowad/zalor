@@ -634,7 +634,7 @@ pub struct RelayServer {
 }
 
 impl RelayServer {
-    fn from_map(m: &Map<String, Value>) -> Self {
+    pub(crate) fn from_map(m: &Map<String, Value>) -> Self {
         let pick = |keys: &[&str]| {
             keys.iter()
                 .find_map(|k| json::string(m.get(*k)))
