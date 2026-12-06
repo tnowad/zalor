@@ -9,6 +9,7 @@ use std::path::Path;
 use rand_core::{CryptoRng, RngCore};
 use serde::{Deserialize, Serialize};
 
+use crate::group::{GroupInfo, SenderKeyRecord};
 use crate::identity::{LocalIdentity, PreKeyBundle};
 use crate::session::{MAX_MESSAGE_KEYS, SessionRecord, SessionState};
 use crate::wire::{Envelope, TYPE_PREKEY, TYPE_WHISPER};
@@ -72,6 +73,12 @@ pub struct E2eeStore {
     /// `max_message_keys` from the server config, if raised.
     #[serde(default)]
     pub max_message_keys: Option<u32>,
+    /// Group sender keys by [`crate::group::sender_key_name`] (ours and the members').
+    #[serde(default)]
+    pub(crate) sender_keys: BTreeMap<String, SenderKeyRecord>,
+    /// E2EE groups by raw group id.
+    #[serde(default)]
+    pub(crate) groups: BTreeMap<String, GroupInfo>,
 }
 
 impl std::fmt::Debug for E2eeStore {

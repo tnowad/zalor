@@ -35,6 +35,9 @@ pub enum Error {
     /// (`INVALID_REQUEST_TO_EXTEND_CLOSED_CHAIN`).
     #[error("chain already closed")]
     ClosedChain,
+    /// A group message's signature did not verify (zalor checks it; PC does not).
+    #[error("bad sender key signature")]
+    BadSignature,
     /// The MAC did not match (`BAD_MAC`).
     #[error("bad MAC")]
     BadMac,

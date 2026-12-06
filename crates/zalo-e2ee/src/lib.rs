@@ -32,6 +32,7 @@
 pub mod group;
 pub mod identity;
 pub mod kdf;
+pub mod media;
 pub mod protocol;
 pub mod session;
 pub mod store;
