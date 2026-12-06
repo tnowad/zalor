@@ -33,7 +33,7 @@ fn row(id: &str, name: &str, members: usize, avatar: &str) -> ChatRow {
     r
 }
 
-fn notice<T: Transport + 'static>(
+pub(super) fn notice<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     key: &str,
@@ -129,7 +129,7 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
     refresh(&live, &id, false).await;
 }
 
-async fn upload_avatar<T: Transport + 'static>(
+pub(super) async fn upload_avatar<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     bytes: &[u8],
