@@ -145,6 +145,12 @@ USE OF THIS SOFTWARE. (Full text: `upstream/LICENSE` in the `openh264-sys2` crat
 covered by patents; Cisco's royalty-free licence covers only the binaries Cisco itself
 distributes, not this source build (see docs/packaging.md).
 
+With its default `audio-processing` feature, `crates/zalo-call-media` also compiles in the
+[nnnoiseless](https://github.com/jneem/nnnoiseless) port of RNNoise (noise suppression in calls),
+with its trained model. BSD-3-Clause. Copyright (c) 2017 Mozilla, 2007-2017 Jean-Marc Valin,
+2005-2017 Xiph.Org Foundation, Skype Limited, and the nnnoiseless authors. The same conditions
+and disclaimer as above apply (full text: `LICENSE` in the `nnnoiseless` crate).
+
 `crates/zalor-ui` bundles these fonts:
 
 - [Inter](https://github.com/rsms/inter) Regular and SemiBold

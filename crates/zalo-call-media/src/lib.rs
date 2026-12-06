@@ -27,6 +27,7 @@
 //! relay -> FrameAssembler -> VideoReceiver (H.264 decode, key frame requests) -> I420Frame -> RGBA
 //! ```
 
+pub mod apm;
 pub mod codec;
 pub mod device;
 pub mod jitter;
@@ -38,6 +39,7 @@ pub mod video;
 #[cfg(feature = "cpal")]
 pub mod cpal_io;
 
+pub use apm::{ApmConfig, ApmStats, AudioProcessor};
 pub use codec::{AudioError, CHANNELS, FRAME_MS, FRAME_SAMPLES, Frame, SAMPLE_RATE};
 pub use pipeline::{AudioReceiver, AudioSender};
 pub use queue::PcmQueue;
