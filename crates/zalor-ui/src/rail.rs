@@ -103,9 +103,9 @@ pub fn show(
     // Above Settings: the sidebar toggle, lit while the sidebar is shown.
     let toggle = settings.translate(vec2(0.0, -(TILE.y + 8.0)));
     let hint = if sidebar_collapsed {
-        "Show the sidebar (Ctrl+B)"
+        "Show the sidebar (Ctrl+Shift+B)"
     } else {
-        "Hide the sidebar (Ctrl+B)"
+        "Hide the sidebar (Ctrl+Shift+B)"
     };
     if tile(
         ui,

@@ -313,26 +313,64 @@ fn prefs_are_applied_and_reported() {
     assert!((bench.ctx.zoom_factor() - 1.1).abs() < 1e-4);
 }
 
-/// Ctrl+B folds the chat list away and back; the choice is part of the saved prefs.
+fn key_event(key: egui::Key, modifiers: egui::Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+/// Ctrl+Shift+B folds the chat list away and back; the choice is part of the saved prefs.
 #[test]
-fn ctrl_b_toggles_the_sidebar_and_updates_the_prefs() {
+fn ctrl_shift_b_toggles_the_sidebar_and_updates_the_prefs() {
     let (model, _commands) = model(3, 5);
     let mut bench = Bench::new(model, vec2(1000.0, 700.0));
     frames(&mut bench, 2);
     assert!(!bench.app.prefs().sidebar_collapsed);
-    let ctrl_b = || Event::Key {
-        key: egui::Key::B,
-        physical_key: None,
-        pressed: true,
-        repeat: false,
-        modifiers: egui::Modifiers::COMMAND,
+    let shortcut = || {
+        key_event(
+            egui::Key::B,
+            egui::Modifiers::COMMAND | egui::Modifiers::SHIFT,
+        )
     };
-    bench.run(vec![ctrl_b()]);
+    bench.run(vec![shortcut()]);
     frames(&mut bench, 2);
     assert!(bench.app.prefs().sidebar_collapsed);
-    bench.run(vec![ctrl_b()]);
+    bench.run(vec![shortcut()]);
     frames(&mut bench, 2);
     assert!(!bench.app.prefs().sidebar_collapsed);
+}
+
+/// Plain Ctrl+B in the focused composer makes the text bold and leaves the sidebar alone.
+#[test]
+fn ctrl_b_in_the_composer_is_bold_not_the_sidebar() {
+    let (model, commands) = model(3, 5);
+    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+    open(&bench, "g:1");
+    frames(&mut bench, 2);
+    bench
+        .ctx
+        .memory_mut(|m| m.request_focus(crate::composer::input_id()));
+    frames(&mut bench, 1);
+    bench.run(vec![Event::Text("a ".into())]);
+    bench.run(vec![key_event(egui::Key::B, egui::Modifiers::COMMAND)]);
+    bench.run(vec![Event::Text("bold".into())]);
+    bench.run(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]);
+    frames(&mut bench, 2);
+    assert!(!bench.app.prefs().sidebar_collapsed, "Ctrl+B is not the sidebar");
+    let styles = commands
+        .try_iter()
+        .find_map(|c| match c {
+            Command::SendRich { text, .. } => Some(text.styles),
+            _ => None,
+        })
+        .expect("a styled send");
+    assert_eq!(styles.len(), 1);
+    assert_eq!(styles[0].kind, zalor_model::StyleKind::Bold);
+    assert_eq!((styles[0].start, styles[0].len), (2, 4));
 }
 
 /// Older history arriving above keeps the message the user is reading where it was.

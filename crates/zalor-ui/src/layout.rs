@@ -128,8 +128,12 @@ pub fn zoom_step(zoom: f32, steps: i8) -> f32 {
     ((z / ZOOM_STEP).round() * ZOOM_STEP).clamp(ZOOM_MIN, ZOOM_MAX)
 }
 
-/// Ctrl/Cmd `B` folds and unfolds the chat-list sidebar.
-pub const SIDEBAR_SHORTCUT: KeyboardShortcut = KeyboardShortcut::new(Modifiers::COMMAND, Key::B);
+/// Ctrl/Cmd+Shift+`B` folds and unfolds the chat-list sidebar. Plain Ctrl+B stays the
+/// composer's bold (the official client has no sidebar shortcut to copy). The shift is required,
+/// so a plain Ctrl+B never reaches this, and the composer matches its keys exactly, so this
+/// never makes text bold.
+pub const SIDEBAR_SHORTCUT: KeyboardShortcut =
+    KeyboardShortcut::new(Modifiers::COMMAND.plus(Modifiers::SHIFT), Key::B);
 
 /// Ctrl/Cmd `+`, `-` and `0` change the zoom (egui's own handling is turned off in
 /// [`crate::launch`] so these run once per key, in the window that has focus).

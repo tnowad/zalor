@@ -30,7 +30,7 @@ pub struct Settings {
     pub ui_zoom_percent: u16,
     /// The chat list's width in points.
     pub chat_list_width: u16,
-    /// The chat-list sidebar is collapsed (Ctrl+B or the rail's toggle).
+    /// The chat-list sidebar is collapsed (Ctrl+Shift+B or the rail's toggle).
     pub sidebar_collapsed: bool,
     /// The conversation info panel is open.
     pub info_panel_open: bool,
