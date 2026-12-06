@@ -16,7 +16,11 @@
 mod conversation;
 mod group;
 mod models;
+#[cfg(feature = "unverified-api")]
+pub mod pins;
 mod profile;
+#[cfg(feature = "unverified-api")]
+pub mod reaction_icons;
 mod types;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;
