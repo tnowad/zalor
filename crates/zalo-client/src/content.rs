@@ -408,6 +408,21 @@ fn quote(m: &GroupMsg) -> Option<Quote> {
 
 // ---- attachments ---------------------------------------------------------------------------------
 
+/// The caption of a photo or video: its `title`, else what follows the tag in the phone's
+/// one-line rendering (`label`, "[Photo] caption").
+fn caption(c: &Value) -> String {
+    let title = s(c, "title");
+    if !title.is_empty() {
+        return title;
+    }
+    let label = s(c, "label");
+    ["[Photo]", "[Video]", "[Ảnh]", "[Hình ảnh]"]
+        .iter()
+        .find_map(|tag| label.strip_prefix(tag))
+        .map(|rest| rest.trim().to_owned())
+        .unwrap_or_default()
+}
+
 fn photo(c: &Value, p: &Value) -> Media {
     let url = pic(first(c, &["href", "oriUrl", "normalUrl", "hdUrl"]));
     let hd = pic(or(first(p, &["hd"]), first(c, &["hdUrl"])));
@@ -425,7 +440,7 @@ fn photo(c: &Value, p: &Value) -> Media {
         width: u32_any(p, &["width"]),
         height: u32_any(p, &["height"]),
         size: n_any(p, &["fileSize", "hdSize"]).unwrap_or(0),
-        caption: s(c, "title"),
+        caption: caption(c),
         album,
         ..Media::default()
     }
@@ -446,7 +461,7 @@ fn video(c: &Value, p: &Value) -> Media {
         height,
         duration_ms: u32_any(p, &["duration", "duration_raw"]),
         size: n_any(p, &["fileSize", "video_file_size"]).unwrap_or(0),
-        caption: s(c, "title"),
+        caption: caption(c),
         ..Media::default()
     }
 }
@@ -523,9 +538,24 @@ fn link(c: &Value, p: &Value) -> Link {
     if site.is_empty() {
         site = host(&url);
     }
+    // Music and media links (`recommened.link` with `params.mediaTitle` / `artist`) carry the
+    // title in `params`, not in the content.
+    let title = first(c, &["title"]);
+    let description = first(c, &["description"]);
+    let (title, description) = if title.is_empty() {
+        let media = first(p, &["mediaTitle"]);
+        let artist = first(p, &["artist"]);
+        if media.is_empty() {
+            (or(site.clone(), url.clone()), description)
+        } else {
+            (media, or(description, artist))
+        }
+    } else {
+        (title, description)
+    };
     Link {
-        title: s(c, "title"),
-        description: s(c, "description"),
+        title,
+        description,
         thumb: pic(first(c, &["thumb"])),
         site,
         url,
@@ -747,10 +777,12 @@ fn parse_content(m: &GroupMsg) -> Content {
     if kind == "chat.delete" {
         // A message removed by an admin: the phone keeps a line saying so.
         let params = object(m.content.get("params"));
-        let line = localised(
-            object(params.get("custom_message"))
-                .get("msg")
-                .unwrap_or(&Value::Null),
+        let custom = object(params.get("custom_message"));
+        // "%1$s removed this message": the highlights name who.
+        let line = template::substitute(
+            &localised(custom.get("msg").unwrap_or(&Value::Null)),
+            custom.get("highLightsV2"),
+            &|_| "Someone".to_owned(),
         );
         return if line.is_empty() {
             Content::Recalled

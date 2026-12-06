@@ -59,6 +59,13 @@ into a `zalor_model::MessageBody`. Every message goes through that one path:
 
 **Searched for in the bundle and not found as `msgType` strings:** `chat.link`, `chat.forward`, `chat.call`, `chat.calendar`, `chat.bankcard`, `chat.qr.transfer`. Bank cards and templates appear to be zinstant cards (inferred). zalor still parses `chat.link` like `recommened.link`.
 
+**Bodies that used to render badly, found by surveying the account's synced store (counts only):**
+- Photo and video captions were parsed but never drawn. The bubble now shows `Attachment::caption()` under the picture (`message_log.rs`); synced captions come from the attachment `title`, else from the phone's `[Photo] caption` line.
+- `chat.delete` (phone type 33): `params.custom_message.msg` has a `%1$s` placeholder; it is now filled from `highLightsV2` ("An removed this message").
+- `recommened.link` without `title` (music links): `params.mediaTitle` and `artist` give the title and text, else the site.
+- A finished call is logged twice: by the client when the call ends, and by the server as `recommened.calltime` / `.misscall`. The model merges them into one line (same direction, within two minutes; `State::ingest`, `State::call_ended`).
+- Still plain: `chat.sticker` rows the phone synced without an id or URL (4 of 111; nothing to fetch) and `chat.webcontent` zinstant cards (shown as their fallback line; the layout needs `data_url`).
+
 **Forwarded messages:** the bundle has no forwarded flag on received messages [B], so zalor shows no "forwarded" label.
 
 ### Group system notices

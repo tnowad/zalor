@@ -584,3 +584,90 @@ fn unknown_types_are_unsupported() {
 }
 
 mod templates;
+
+/// A message removed by an admin (phone type 33): a line naming who, no `%1$s`.
+#[test]
+fn admin_deleted_message_names_who_removed_it() {
+    let custom = json!({
+        "msg": {"vi": "%1$s đã xóa tin nhắn", "en": "%1$s removed this message"},
+        "highLightsV2": [{"uid": 5, "dpn": "An"}]
+    });
+    let m = synced(
+        33,
+        "",
+        json!({"params": json!({
+            "original_type": 12, "is_deleted": true, "custom_message": custom.to_string()
+        }).to_string()}),
+        json!({}),
+    );
+    assert_eq!(
+        content(&m),
+        Content::Notice("An removed this message".into())
+    );
+}
+
+/// A link without a `title` is titled from `params.mediaTitle` (music links) or its site.
+#[test]
+fn untitled_links_use_the_media_title_or_the_site() {
+    let music = web(
+        "chat.recommended",
+        json!({"action": "recommened.link", "href": "https://music.test/s/1", "thumb": "https://t.test/a.jpg",
+               "params": json!({"mediaTitle": "Song", "artist": "Band", "src": "music.test"}).to_string()}),
+    );
+    let Content::Link(l) = content(&music) else {
+        panic!("a link")
+    };
+    assert_eq!((l.title.as_str(), l.description.as_str()), ("Song", "Band"));
+    let bare = web(
+        "chat.recommended",
+        json!({"action": "recommened.link", "href": "https://www.site.test/p?x=1",
+               "params": json!({"tType": 1}).to_string()}),
+    );
+    let Content::Link(l) = content(&bare) else {
+        panic!("a link")
+    };
+    assert_eq!(l.title, "site.test");
+}
+
+/// A photo or video caption comes from `title`, or from the phone's "[Photo] caption" line.
+#[test]
+fn photo_and_video_captions() {
+    let photo = web(
+        "chat.photo",
+        json!({"href": "https://p.test/jpg/a.jpg", "title": "from title"}),
+    );
+    let Content::Photo(p) = content(&photo) else {
+        panic!("a photo")
+    };
+    assert_eq!(p.caption, "from title");
+    let synced_photo = synced(
+        3,
+        "[Photo] from label",
+        json!({"href": "https://p.test/jpg/a.jpg", "params": "{}"}),
+        json!({}),
+    );
+    let Content::Photo(p) = content(&synced_photo) else {
+        panic!("a photo")
+    };
+    assert_eq!(p.caption, "from label");
+    let bare = synced(
+        3,
+        "[Photo]",
+        json!({"href": "https://p.test/jpg/a.jpg", "params": "{}"}),
+        json!({}),
+    );
+    let Content::Photo(p) = content(&bare) else {
+        panic!("a photo")
+    };
+    assert_eq!(p.caption, "");
+    let video = synced(
+        19,
+        "[Video] clip",
+        json!({"href": "https://v.test/a", "params": "{}"}),
+        json!({}),
+    );
+    let Content::Video(v) = content(&video) else {
+        panic!("a video")
+    };
+    assert_eq!(v.caption, "clip");
+}
