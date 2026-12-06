@@ -18,6 +18,9 @@ use crate::reactions::Reactions;
 use crate::window::MessageWindow;
 
 pub use attach::PickedPhoto;
+#[path = "presence.rs"]
+pub(crate) mod presence;
+use presence::Presence;
 
 /// Messages requested per history page.
 pub const HISTORY_PAGE: u32 = 30;
@@ -101,6 +104,7 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
+    presence: Presence,
 }
 
 impl State {
@@ -891,6 +895,20 @@ impl State {
             | ClientEvent::PinRemoved { .. }
             | ClientEvent::PinFailed { .. }) => self.apply_social(event),
             ClientEvent::Receipt { conv, msg, seen } => self.receipt(&conv, &msg, seen),
+            ClientEvent::Typing {
+                conv,
+                user,
+                activity,
+                client_id,
+                at,
+            } => self.typing_started(&conv, user, activity, client_id, at),
+            ClientEvent::TypingStopped {
+                conv,
+                user,
+                client_id,
+            } => self.typing_stopped(&conv, &user, client_id.as_deref()),
+            ClientEvent::SeenBy { conv, msg, users } => self.seen_recorded(&conv, &msg, &users),
+            ClientEvent::LastOnline { users } => self.last_online_loaded(&users),
             ClientEvent::UnreadCleared { conv } => self.unread_cleared(&conv),
             ClientEvent::HistoryUnavailable { conv, reason } => {
                 self.history_unavailable(conv, reason);
@@ -1149,7 +1167,12 @@ impl State {
             follow_ups.push(Command::LoadConversations);
         }
         let server_id = message.server_id.clone();
-        if self.ingest(&conv, message, true) == Ingest::NewIncoming && self.reading(&conv) {
+        let (sender, ts) = (message.sender.clone(), message.ts);
+        let ingested = self.ingest(&conv, message, true);
+        if ingested != Ingest::Duplicate && self.my_id() != Some(&sender) {
+            self.message_from(&conv, &sender, ts);
+        }
+        if ingested == Ingest::NewIncoming && self.reading(&conv) {
             follow_ups.push(Command::MarkRead {
                 conv,
                 up_to: server_id,
@@ -1253,6 +1276,7 @@ impl State {
         self.uploads.clear();
         self.group_tools.clear();
         self.active = None;
+        self.presence = Presence::default();
     }
 
     fn resort(&mut self) {

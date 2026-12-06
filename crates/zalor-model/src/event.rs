@@ -11,6 +11,7 @@ use crate::domain::{
 use crate::group_tools::{ToolCommand, ToolEvent};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::pins::PinnedMessage;
+use crate::state::presence::Activity;
 
 /// Something the client (network side) reports. Applied with [`crate::State::apply`].
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -106,6 +107,32 @@ pub enum ClientEvent {
         conv: ConvId,
         msg: MsgId,
         seen: bool,
+    },
+    /// `user` started or kept going with `activity` in `conv`. `at` is when the news arrived
+    /// (the indicator runs out [`crate::TYPING_TTL_MS`] or [`crate::FILE_TTL_MS`] after it).
+    Typing {
+        conv: ConvId,
+        user: UserId,
+        activity: Activity,
+        /// The `clientId` of a file send, to match [`ClientEvent::TypingStopped`].
+        client_id: Option<String>,
+        at: Timestamp,
+    },
+    /// `user` cancelled the file send `client_id` (any send when `None`) in `conv`.
+    TypingStopped {
+        conv: ConvId,
+        user: UserId,
+        client_id: Option<String>,
+    },
+    /// `users` have read `conv` up to and including `msg`. The 1-1 peer or the group members.
+    SeenBy {
+        conv: ConvId,
+        msg: MsgId,
+        users: Vec<UserId>,
+    },
+    /// When users were last active (a friend list, a lookup or a realtime `online_status`).
+    LastOnline {
+        users: Vec<(UserId, Timestamp)>,
     },
     /// The conversation was read elsewhere (another device of the account): its unread count
     /// goes to zero.
@@ -326,6 +353,15 @@ pub enum Command {
     /// Reconnect to Zalo now: skip the wait before the next retry, or take the realtime
     /// connection back after it stopped (another Zalo Web/PC session took it over).
     Reconnect,
+    /// Tell the others that the account is typing in `conv` (already throttled by
+    /// [`crate::State::typing_input`]).
+    SendTyping {
+        conv: ConvId,
+    },
+    /// Look up when `user` was last active; the answer is [`ClientEvent::LastOnline`].
+    LoadLastOnline {
+        user: UserId,
+    },
     /// Download the picture at `url` (with the session's cookies) and answer with
     /// [`ClientEvent::MediaLoaded`] or [`ClientEvent::MediaFailed`].
     FetchMedia {
