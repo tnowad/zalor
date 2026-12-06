@@ -28,6 +28,15 @@ pub mod cmd {
     pub const RECEIVE_ONEONE: u16 = 551;
     pub const RECEIVE_GROUP: u16 = 552;
     pub const DELIVER_SEEN_ONEONE: u16 = 553;
+    pub const DELIVER_SEEN_GROUP: u16 = 554;
+    /// Group sender-key stale notice (`ACK_GROUP_SESSIONS_STALE`).
+    pub const ACK_GROUP_SESSIONS_STALE: u16 = 546;
+    /// A member could not process our 561 (`ACK_PROCESS_INIT_GROUP_FAILED`).
+    pub const ACK_PROCESS_INIT_GROUP_FAILED: u16 = 559;
+    /// A sender key, pairwise encrypted.
+    pub const INIT_SESSION_GROUP: u16 = 561;
+    pub const CHECK_COMPATIBLE_GROUP: u16 = 562;
+    pub const DOWNGRADE_E2EE_GROUP: u16 = 582;
     pub const PUSH_MISS: u16 = 535;
     pub const GET_LIST_USER_E2EE: u16 = 563;
     pub const GET_KEY_ID: u16 = 564;
@@ -281,30 +290,39 @@ pub fn ack_session_body(
 }
 
 /// 545 body: `{queueName: "", info: [{gid, cmd, subCmd: 0, sid, deviceId}]}`
-/// for processed `eesession` items.
+/// for processed `eesession` items ([`SessionItem::done_cmd`]).
 pub fn done_process_body(items: &[SessionItem]) -> Value {
     json!({
         "queueName": "",
         "info": items.iter().map(|s| json!({
-            "gid": s.msg_id, "cmd": s.cmd, "subCmd": 0, "sid": s.uid_from, "deviceId": s.device,
+            "gid": s.msg_id, "cmd": s.done_cmd(), "subCmd": 0, "sid": s.uid_from, "deviceId": s.device,
         })).collect::<Vec<_>>(),
     })
 }
 
-/// One `eesession[]` item (517/516 pulls, 543/544 pushes):
+/// One `eesession[]` item (517/516 pulls; 543/544/548/549/580/581 pushes):
 /// `{cmd, subCmd, msgId, sessionData: {uidFrom, uidTo, reqServerTs, forwardTs,
-/// data, deviceId, msgId, type}}`.
+/// data, deviceId, msgId, type, deleteType?, threadId?, ignore?}}`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionItem {
+    /// The item's `cmd` (offline pulls carry it), else the cmd of the frame.
     pub cmd: i64,
     pub msg_id: String,
     pub uid_from: String,
     pub uid_to: String,
     pub device: u32,
-    /// The envelope (a `PreKeyWhisperMessage` for an init).
+    /// The envelope of an init or ack (543/544); the peer's uid for 581
+    /// `ENABLE_E2EE`; empty when absent.
     pub data: String,
     pub ts: i64,
+    /// `type`: the init type (543), the ack type (544), the request (549).
     pub kind: i64,
+    /// 548 `deleteType`: 0 stale device, 1 downgrade, 3 force re-init.
+    pub delete_type: Option<i64>,
+    /// 580 `threadId`: the peer E2EE was turned off with.
+    pub thread_id: Option<String>,
+    /// `ignore`: acknowledge without processing (580/581).
+    pub ignore: bool,
 }
 
 impl SessionItem {
@@ -316,13 +334,115 @@ impl SessionItem {
             uid_from: string(&s["uidFrom"])?,
             uid_to: string(&s["uidTo"]).unwrap_or_default(),
             device: uint(&s["deviceId"])?,
-            data: s["data"].as_str()?.to_owned(),
+            data: string(&s["data"]).unwrap_or_default(),
             ts: int(&s["reqServerTs"])
                 .or_else(|| int(&s["ts"]))
                 .unwrap_or(0),
             kind: int(&s["type"]).unwrap_or(0),
+            delete_type: int(&s["deleteType"]),
+            thread_id: string(&s["threadId"]).filter(|t| !t.is_empty()),
+            ignore: s["ignore"].as_bool().unwrap_or(false)
+                || int(&s["ignore"]).is_some_and(|i| i != 0),
         })
     }
+
+    /// What the item asks for (`handleOfflineSession` / the push subscriptions).
+    pub fn control(&self) -> SessionControl {
+        let cmd = u16::try_from(self.cmd).unwrap_or(0);
+        match cmd {
+            cmd::INIT_SESSION | cmd::DONE_PROCESS_SESSION => SessionControl::Init,
+            cmd::ACK_INIT_SESSION => SessionControl::Ack,
+            cmd::REQUEST_PREKEYS => SessionControl::RequestPrekeys(self.kind),
+            cmd::NOTIFY_DELETE_KEY | cmd::DELETE_KEY => {
+                SessionControl::DeleteKey(DeleteKind::from_type(self.delete_type))
+            }
+            cmd::DISABLE_E2EE => SessionControl::Disable,
+            cmd::ENABLE_E2EE => SessionControl::Enable,
+            cmd::INIT_SESSION_GROUP => SessionControl::GroupInit,
+            _ => SessionControl::Other,
+        }
+    }
+
+    /// The 545 `cmd` PC acknowledges this item with: 547 `DELETE_KEY` for a
+    /// 548 (`handleDeleteKey`), else the item's own cmd.
+    pub fn done_cmd(&self) -> i64 {
+        if self.cmd == i64::from(cmd::NOTIFY_DELETE_KEY) {
+            i64::from(cmd::DELETE_KEY)
+        } else {
+            self.cmd
+        }
+    }
+}
+
+/// What an `eesession` item is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SessionControl {
+    /// 543 (or 545 `INIT_SESSION_MOBILE`): a session init to decrypt and ack.
+    Init,
+    /// 544: an ack of our init.
+    Ack,
+    /// 549 with its `type` (1 one-time prekeys, 2 a new bundle).
+    RequestPrekeys(i64),
+    /// 548.
+    DeleteKey(DeleteKind),
+    /// 580: E2EE turned off with `threadId`.
+    Disable,
+    /// 581: E2EE turned on with the uid in `data`.
+    Enable,
+    /// 561: a group sender key.
+    GroupInit,
+    Other,
+}
+
+/// 548 `NOTIFY_DELETE_KEY` `deleteType` (`handleDeleteKey`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DeleteKind {
+    /// 0: the device's keys changed; mark its session stale (re-init before the next send).
+    Stale,
+    /// 1: the device downgraded (no E2EE any more); PC marks it stale unless the server
+    /// config says to turn E2EE off with the peer.
+    Downgrade,
+    /// 3: re-init the session with the device now.
+    ForceReinit,
+    Unknown,
+}
+
+impl DeleteKind {
+    pub fn from_type(t: Option<i64>) -> Self {
+        match t {
+            Some(0) => Self::Stale,
+            Some(1) => Self::Downgrade,
+            Some(3) => Self::ForceReinit,
+            _ => Self::Unknown,
+        }
+    }
+}
+
+/// A 550 `SUBDEVICE_UNSUPPORT` ack `{uid, err: -1, ts, unsupports: [{uid, deviceId}]}`
+/// (`handleAckMessage`): devices that could not take the message we sent `uid`.
+/// Returns the devices of the first owner other than `me` (PC warns about that one).
+pub fn parse_unsupported(answer: &Value, me: &str) -> Option<(String, Vec<u32>, i64)> {
+    let data = if answer.get("unsupports").is_some() {
+        answer
+    } else {
+        &answer["data"]
+    };
+    if int(&data["err"]) != Some(-1) {
+        return None;
+    }
+    string(&data["uid"])?;
+    let items: Vec<(String, u32)> = data["unsupports"]
+        .as_array()?
+        .iter()
+        .filter_map(|u| Some((string(&u["uid"])?, uint(&u["deviceId"])?)))
+        .collect();
+    let owner = items.iter().map(|(u, _)| u).find(|u| *u != me)?.clone();
+    let devices = items
+        .iter()
+        .filter(|(u, _)| *u == owner)
+        .map(|(_, d)| *d)
+        .collect();
+    Some((owner, devices, int(&data["ts"]).unwrap_or(0)))
 }
 
 // ---- 563 GET_LIST_USER_E2EE ------------------------------------------------------------------
@@ -499,6 +619,45 @@ mod tests {
     }
 
     #[test]
+    fn control_items() {
+        let item = |cmd: i64, sd: Value| {
+            let mut sd = sd;
+            sd["uidFrom"] = json!("7");
+            sd["deviceId"] = json!(0);
+            SessionItem::parse(&json!({"cmd": cmd, "msgId": "9", "sessionData": sd})).unwrap()
+        };
+        let req = item(549, json!({"type": 1}));
+        assert_eq!(req.control(), SessionControl::RequestPrekeys(1));
+        assert_eq!(req.data, "");
+        let del = item(548, json!({"deleteType": 0, "ts": 5}));
+        assert_eq!(del.control(), SessionControl::DeleteKey(DeleteKind::Stale));
+        // PC acknowledges a 548 as 547.
+        assert_eq!(done_process_body(&[del])["info"][0]["cmd"], 547);
+        assert_eq!(
+            item(548, json!({"deleteType": 3})).control(),
+            SessionControl::DeleteKey(DeleteKind::ForceReinit)
+        );
+        let off = item(580, json!({"threadId": "42", "ignore": false}));
+        assert_eq!(off.control(), SessionControl::Disable);
+        assert_eq!(off.thread_id.as_deref(), Some("42"));
+        assert!(item(580, json!({"ignore": true})).ignore);
+        let on = item(581, json!({"data": "42"}));
+        assert_eq!(
+            (on.control(), on.data.as_str()),
+            (SessionControl::Enable, "42")
+        );
+        assert_eq!(done_process_body(&[on])["info"][0]["cmd"], 581);
+
+        let un = json!({"data": {"uid": "42", "err": -1, "ts": 3,
+            "unsupports": [{"uid": "1", "deviceId": 1}, {"uid": "42", "deviceId": 0}, {"uid": "42", "deviceId": 1}]}});
+        assert_eq!(
+            parse_unsupported(&un, "1"),
+            Some(("42".to_owned(), vec![0, 1], 3))
+        );
+        assert_eq!(parse_unsupported(&json!({"data": {"err": 0}}), "1"), None);
+    }
+
+    #[test]
     fn list_params_key_order() {
         let p = DeviceParams::text("42", 0, "AzM=".into(), 77, Some(9));
         assert_eq!(
@@ -542,6 +701,10 @@ mod tests {
         assert_eq!(done["info"][0]["gid"], "123");
         assert_eq!(done["info"][0]["sid"], "7");
         assert_eq!(parse_init_plaintext(br#"{"subDevice":[0,1]}"#), vec![0, 1]);
+        assert_eq!(
+            SessionItem::parse(&item).unwrap().control(),
+            SessionControl::Ack
+        );
         assert_eq!(init_plaintext(&[0]), r#"{"subDevice":[0]}"#);
     }
 }

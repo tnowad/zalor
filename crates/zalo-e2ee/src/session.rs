@@ -545,7 +545,7 @@ impl SessionRecord {
     /// Decrypts a `PreKeyWhisperMessage` (`decryptPreKeyWhisperMessage` +
     /// `processV3`): builds the responder session unless one with this base
     /// key exists, then decrypts the inner message with it. Returns the
-    /// plaintext and the one-time prekey id to delete.
+    /// plaintext and the `(signed prekey id, one-time prekey id)` to delete.
     pub fn decrypt_prekey<R: RngCore + CryptoRng>(
         &mut self,
         rng: &mut R,
@@ -553,7 +553,7 @@ impl SessionRecord {
         body: &[u8],
         max_keys: u32,
         now_ms: i64,
-    ) -> Result<(Vec<u8>, Option<u32>)> {
+    ) -> Result<(Vec<u8>, Option<(u32, u32)>)> {
         let m = PreKeyMessage::parse(body)?;
         let our_identity = local.identity_public().to_vec();
         let existing = self.theirs_by_base_key(&m.base_key);
@@ -568,7 +568,7 @@ impl SessionRecord {
             // libsignal goes on without the one-time key when it is gone; the MAC then fails.
             let opk = m
                 .pre_key_id
-                .and_then(|id| local.prekey(id))
+                .and_then(|id| local.prekey_for(m.signed_pre_key_id, id))
                 .map(|k| k.pair.pair())
                 .transpose()?;
             let s = SessionState::respond(
@@ -579,7 +579,7 @@ impl SessionRecord {
                 &m.base_key,
                 m.registration_id,
             )?;
-            (s, opk.and(m.pre_key_id))
+            (s, opk.and(m.pre_key_id).map(|id| (m.signed_pre_key_id, id)))
         };
         let plain = session.decrypt(rng, &our_identity, &m.message, max_keys)?;
         // A known base key keeps its session as it is (open or archived); a new one

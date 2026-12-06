@@ -178,8 +178,8 @@ impl E2eeStore {
                 let mut record = self.sessions.get(&addr.key()).cloned().unwrap_or_default();
                 let (plain, used) = record.decrypt_prekey(rng, local, &env.body, max, now_ms)?;
                 self.sessions.insert(addr.key(), record);
-                if let (Some(id), Some(local)) = (used, self.local.as_mut()) {
-                    local.remove_prekey(id);
+                if let (Some((spk, id)), Some(local)) = (used, self.local.as_mut()) {
+                    local.remove_prekey_for(spk, id);
                 }
                 Ok(plain)
             }
@@ -193,6 +193,25 @@ impl E2eeStore {
             }
             other => Err(Error::UnknownType(other)),
         }
+    }
+
+    /// Marks the session with `addr` stale (548 `NOTIFY_DELETE_KEY`, 550): the open session
+    /// is archived, so it still decrypts messages already sent with it, and the next send
+    /// builds a new one (541/543). Returns whether there was an open session.
+    pub fn mark_stale(&mut self, addr: &Address, now_ms: i64) -> bool {
+        match self.sessions.get_mut(&addr.key()) {
+            Some(r) if r.open().is_some() => {
+                r.archive_current(now_ms);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// 580 `DISABLE_E2EE`: `uid` is no longer an E2EE peer. Sessions are kept (an enable
+    /// later re-inits them anyway). Returns whether it was one.
+    pub fn disable_peer(&mut self, uid: &str) -> bool {
+        self.peers.remove(uid).is_some()
     }
 
     /// Forgets every session with `uid` (after 548 `NOTIFY_DELETE_KEY` or a disable).
@@ -247,6 +266,35 @@ fn write_private(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
 mod tests {
     use super::*;
     use rand_core::OsRng;
+
+    #[test]
+    fn stale_session_is_archived_not_dropped() {
+        let mut a = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 2, 0));
+        let mut b = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
+        let (to_b, to_a) = (Address::new("b", 0), Address::new("a", 2));
+        let bundle = b.local.as_ref().unwrap().bundle().unwrap();
+        a.build_session(&mut OsRng, &to_b, &bundle, 1).unwrap();
+        let m1 = a.encrypt(&to_b, b"one").unwrap();
+        assert!(a.mark_stale(&to_b, 2));
+        assert!(!a.has_session(&to_b));
+        assert!(!a.mark_stale(&to_b, 3));
+        // The peer still reads what was sent before.
+        assert_eq!(
+            b.decrypt(&mut OsRng, &to_a, &m1.envelope, 4).unwrap(),
+            b"one"
+        );
+        // And replies still reach the archived session on our side.
+        let reply = b.encrypt(&to_a, b"two").unwrap();
+        assert_eq!(
+            a.decrypt(&mut OsRng, &to_b, &reply.envelope, 5).unwrap(),
+            b"two"
+        );
+
+        a.peers.insert("b".into(), Peer::default());
+        assert!(a.disable_peer("b"));
+        assert!(!a.is_peer("b"));
+        assert!(!a.disable_peer("b"));
+    }
 
     #[test]
     fn address_key_is_libsignals() {
