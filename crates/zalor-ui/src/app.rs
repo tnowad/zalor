@@ -18,6 +18,7 @@ use crate::contacts::ContactsView;
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
 use crate::dialogs::{self, Dialog, DialogAction, Page};
 use crate::frame_stats::FrameStats;
+use crate::group_tools::GroupToolsUi;
 use crate::info_panel::{self, InfoPanel};
 use crate::layout::{self, LayoutMode, UiPrefs};
 use crate::lifecycle::{Effect, Lifecycle, Surface};
@@ -87,6 +88,8 @@ pub struct UiApp {
     info: InfoPanel,
     /// Photos, files, cards and screenshots for the open conversation.
     attach: AttachUi,
+    /// Poll, reminder and note dialogs.
+    tools: GroupToolsUi,
     /// The docked info panel's toggle (wide layout).
     info_open: bool,
     /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
@@ -137,6 +140,7 @@ impl UiApp {
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
             attach: AttachUi::default(),
+            tools: GroupToolsUi::default(),
             info_open: true,
             info_drawer: false,
             mode: LayoutMode::Wide,
@@ -515,6 +519,8 @@ impl UiApp {
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state()) {
             Self::dialog_action(core, action);
         }
+        let ctx = ui.ctx().clone();
+        self.tools.show(&ctx, core);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -589,9 +595,14 @@ impl UiApp {
         }
         if self.info_drawer
             && let Some(conv) = core.state().active().cloned()
-            && self.info.drawer(ui.ctx(), core.state(), &conv)
         {
-            self.info_drawer = false;
+            let (close, intents) = self.info.drawer(ui.ctx(), core.state(), &conv);
+            if close {
+                self.info_drawer = false;
+            }
+            for intent in intents {
+                self.tools.handle(core, intent);
+            }
         }
     }
 
@@ -605,11 +616,15 @@ impl UiApp {
     ) {
         let docked = mode.info_docked() && self.info_open;
         if docked {
-            egui::Panel::right("zalor-info")
+            let intents = egui::Panel::right("zalor-info")
                 .exact_size(info_panel::WIDTH)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::palette(ui).surface))
-                .show(ui, |ui| self.info.show(ui, core.state(), conv));
+                .show(ui, |ui| self.info.show(ui, core.state(), conv))
+                .inner;
+            for intent in intents {
+                self.tools.handle(core, intent);
+            }
         }
         let chrome = Chrome {
             info_open: if mode.info_docked() {
@@ -1290,7 +1305,11 @@ mod tests {
         // The header's call button.
         let shapes = click(&ctx, &mut rig, &mut time, crate::icons::PHONE);
         assert_eq!(
-            rig.commands.try_iter().collect::<Vec<_>>(),
+            // The open chat's board loads too (group tools).
+            rig.commands
+                .try_iter()
+                .filter(|c| !matches!(c, Command::GroupTools(_)))
+                .collect::<Vec<_>>(),
             [Command::StartCall {
                 conv: lan.clone(),
                 peer: UserId::new("lan"),

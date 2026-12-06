@@ -12,6 +12,7 @@ use crate::domain::{
     Profile, QrImage, Sticker, SyncPhase, SyncStatus,
 };
 use crate::event::{ClientEvent, Command};
+use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
 use crate::window::MessageWindow;
@@ -99,6 +100,7 @@ pub struct State {
     /// Photo and file uploads in flight (`crate::attach`).
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
+    group_tools: GroupTools,
 }
 
 impl State {
@@ -219,6 +221,15 @@ impl State {
     }
 
     /// The running call, if any.
+    /// Polls, reminders and notes.
+    pub fn group_tools(&self) -> &GroupTools {
+        &self.group_tools
+    }
+
+    pub fn group_tools_mut(&mut self) -> &mut GroupTools {
+        &mut self.group_tools
+    }
+
     pub fn call(&self) -> Option<&Call> {
         self.call.as_ref()
     }
@@ -903,6 +914,7 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
+            ClientEvent::GroupTools(event) => self.group_tools.apply(event),
         }
         follow_ups
     }
@@ -1239,6 +1251,7 @@ impl State {
         self.pending_quotes.clear();
         self.pending_stickers.clear();
         self.uploads.clear();
+        self.group_tools.clear();
         self.active = None;
     }
 

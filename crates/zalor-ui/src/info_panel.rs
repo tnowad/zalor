@@ -1,6 +1,6 @@
 //! The conversation info panel on the right (docs/ui-reference.md §2 S3/S4, §5 step 9): title,
-//! avatar and name, quick actions, then collapsible sections for members, photos and videos,
-//! files and links found in the loaded messages.
+//! avatar and name, quick actions, then collapsible sections for members, reminders, polls and
+//! notes (`group_tools`), photos and videos, files and links found in the loaded messages.
 
 use std::collections::{HashMap, HashSet};
 
@@ -9,6 +9,7 @@ use zalor_model::{
     AttachmentKind, ConvId, ConversationKind, Message, MessageBody, MessageWindow, State,
 };
 
+use crate::group_tools::{self, Intent, cards};
 use crate::message_log::{find_links, human_size, link_url};
 use crate::{avatar, icons, media, theme};
 
@@ -73,9 +74,14 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
 
 impl InfoPanel {
     /// The panel as a drawer over the window's right edge, above a scrim (medium and narrow
-    /// layouts). Returns whether the user closed it: its close button, a click on the scrim or
-    /// Escape.
-    pub fn drawer(&mut self, ctx: &egui::Context, state: &State, conv: &ConvId) -> bool {
+    /// layouts). Returns whether the user closed it (its close button, a click on the scrim or
+    /// Escape) and what the user did in the poll, reminder and note sections.
+    pub fn drawer(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        conv: &ConvId,
+    ) -> (bool, Vec<Intent>) {
         let screen = ctx.content_rect();
         let size = vec2(WIDTH.min(screen.width()), screen.height());
         let style = ctx.style_of(ctx.theme());
@@ -83,6 +89,7 @@ impl InfoPanel {
         let id = egui::Id::unique("zalor-info-drawer");
         let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, Vec2::ZERO);
         let mut close = false;
+        let mut intents = Vec::new();
         let response = egui::Modal::new(id)
             .area(area)
             .backdrop_color(p.scrim)
@@ -95,20 +102,22 @@ impl InfoPanel {
                 ui.set_min_size(size);
                 ui.set_max_size(size);
                 let top = ui.max_rect().right_top();
-                self.show(ui, state, conv);
+                intents = self.show(ui, state, conv);
                 let button = Rect::from_min_size(top + vec2(-44.0, 18.0), Vec2::splat(32.0));
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
                 close =
                     crate::widgets::icon_button(&mut child, icons::X, 32.0, "Close", true, false)
                         .clicked();
             });
-        close || response.should_close()
+        (close || response.should_close(), intents)
     }
 
-    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) {
+    /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
+    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
         let p = theme::palette(ui);
+        let mut intents = Vec::new();
         let Some(c) = state.conversation(conv) else {
-            return;
+            return intents;
         };
         let group = c.is_group();
         let (header, _) =
@@ -175,6 +184,7 @@ impl InfoPanel {
                     });
                 });
             }
+            intents.extend(self.tool_sections(ui, state, conv, group));
             self.section(ui, "Photos/Videos", |ui| {
                 media_grid(ui, state, &shared.media);
             });
@@ -200,6 +210,31 @@ impl InfoPanel {
             ui.add_space(16.0);
             self.shared = Some((conv.clone(), rev, shared));
         });
+        intents
+    }
+
+    /// The reminder section, and for groups the poll and note sections (`group_tools`).
+    fn tool_sections(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        conv: &ConvId,
+        group: bool,
+    ) -> Vec<Intent> {
+        let mut intents = Vec::new();
+        let now = group_tools::now();
+        self.section(ui, "Reminders", |ui| {
+            intents.extend(cards::reminders_section(ui, state, conv, group, now));
+        });
+        if group {
+            self.section(ui, "Polls", |ui| {
+                intents.extend(cards::polls_section(ui, state, conv, now));
+            });
+            self.section(ui, "Notes", |ui| {
+                intents.extend(cards::notes_section(ui, state, conv));
+            });
+        }
+        intents
     }
 
     /// An 8 px band, then a section header with a caret that collapses `body`.

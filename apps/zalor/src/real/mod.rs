@@ -25,6 +25,7 @@
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
 //! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
+//! | `GroupTools` | polls, reminders and notes ([`group_tools`]) |
 //!
 //! Realtime controls with `act_type` `"voip"` go to the call task as well.
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
@@ -35,6 +36,7 @@ mod call;
 mod composer;
 mod connection;
 mod files;
+mod group_tools;
 mod known;
 mod map;
 mod photo;
@@ -149,6 +151,8 @@ struct Live<T> {
     social: Mutex<social::Social>,
     /// Photo and file uploads in flight ([`attach`]).
     attachments: attach::Attachments,
+    /// Reminders watched for the local "due" notice.
+    tools: group_tools::Tools,
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -1110,7 +1114,9 @@ impl<P: Platform> Runner<P> {
             known: Mutex::default(),
             social: Mutex::default(),
             attachments: attach::Attachments::default(),
+            tools: group_tools::Tools::default(),
         });
+        group_tools::spawn_timer(&live);
         live.names()
             .insert_user(&session.uid, &account.display_name);
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));
@@ -1356,6 +1362,12 @@ impl<P: Platform> Runner<P> {
                 Some(live) => attach::command(&live, c),
                 None => attach::refuse(&self.events, c, "not signed in"),
             },
+            Command::GroupTools(c) => match live {
+                Some(live) => group_tools::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::Shutdown => {}
             c @ (Command::SendRich { .. }
             | Command::SendSticker { .. }
@@ -1469,6 +1481,7 @@ impl<P: Platform> Runner<P> {
         }
         match event {
             RealtimeEvent::Message(m) => {
+                group_tools::on_message(&live, &m);
                 let g = map::group_msg(&m);
                 live.message(m.thread, &m.thread_id, g);
             }
@@ -1541,6 +1554,9 @@ impl<P: Platform> Runner<P> {
                 }) {
                     log::info!("a voip control arrived with no call task running");
                 }
+            }
+            RealtimeEvent::Control(c) if group_tools::handles(&c) => {
+                group_tools::control(&live, &c);
             }
             RealtimeEvent::FrameError { cmd, error, .. } => {
                 log::warn!("realtime frame error (cmd {cmd:?}): {error}");

@@ -14,6 +14,7 @@ pub mod compose;
 mod content;
 mod domain;
 mod event;
+pub mod group_tools;
 mod ids;
 mod pins;
 mod reactions;
@@ -34,6 +35,7 @@ pub use domain::{
 };
 pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
 pub use event::{ClientEvent, Command};
+pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;

@@ -17,6 +17,9 @@
 pub mod composer;
 mod conversation;
 mod group;
+/// Polls, reminders and board notes (`docs/re/group-tools.md`); unverified
+/// except the two list calls marked so.
+pub mod group_tools;
 mod models;
 #[cfg(feature = "unverified-api")]
 pub mod pins;

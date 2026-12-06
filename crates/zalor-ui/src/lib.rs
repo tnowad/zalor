@@ -25,6 +25,7 @@ mod emoji_data;
 mod emoji_picker;
 pub mod fonts;
 mod frame_stats;
+mod group_tools;
 pub mod icons;
 mod image_viewer;
 mod info_panel;
