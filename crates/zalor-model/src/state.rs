@@ -1,6 +1,8 @@
 //! The app state and its reducer.
 
-use std::collections::HashMap;
+mod attach;
+
+use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 
 use crate::domain::{
@@ -11,6 +13,8 @@ use crate::domain::{
 use crate::event::{ClientEvent, Command};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::window::MessageWindow;
+
+pub use attach::PickedPhoto;
 
 /// Messages requested per history page.
 pub const HISTORY_PAGE: u32 = 30;
@@ -80,6 +84,9 @@ pub struct State {
     qr_generation: u64,
     next_uid: u64,
     last_local_id: u64,
+    /// Photo and file uploads in flight (`crate::attach`).
+    uploads: BTreeMap<LocalId, crate::attach::Upload>,
+    banks: Vec<crate::attach::Bank>,
 }
 
 impl State {
@@ -495,6 +502,7 @@ impl State {
     /// conversation).
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
+        self.end_upload(&event);
         match event {
             ClientEvent::QrReady { image, expires_at } => {
                 self.qr_generation += 1;
@@ -590,6 +598,7 @@ impl State {
             | ClientEvent::CallPhase { .. }
             | ClientEvent::CallPeerMuted { .. }
             | ClientEvent::CallEnded { .. }) => self.apply_call(event),
+            ClientEvent::Attach(event) => self.apply_attach(event),
         }
         follow_ups
     }
@@ -931,6 +940,7 @@ impl State {
         self.windows.clear();
         self.profiles.clear();
         self.media.clear();
+        self.uploads.clear();
         self.active = None;
     }
 

@@ -1,5 +1,6 @@
 //! What flows between the client and the UI.
 
+use crate::attach::{AttachCommand, AttachEvent};
 use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus,
@@ -145,6 +146,8 @@ pub enum ClientEvent {
         duration_s: u32,
         ts: Timestamp,
     },
+    /// Upload progress and the bank list (`crate::attach`).
+    Attach(AttachEvent),
 }
 
 /// Something the UI asks the client to do.
@@ -200,6 +203,8 @@ pub enum Command {
     FetchMedia {
         url: String,
     },
+    /// Photos, files, contact and bank cards (`crate::attach`).
+    Attach(AttachCommand),
     /// The app is closing.
     Shutdown,
 }
