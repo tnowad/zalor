@@ -162,9 +162,10 @@ fn model(first: i64, history: i64) -> (SharedModel, mpsc::Receiver<Command>) {
     (model, commands)
 }
 
-/// The group's chat-list row text: the group icon, then the name.
+/// The group's chat-list row text: a group without its own picture shows the avatar cluster
+/// instead of the people glyph, so the name stands alone.
 fn group_row() -> String {
-    format!("{} Nhóm", icons::USERS)
+    "Nhóm".to_owned()
 }
 
 fn open(bench: &Bench, conv: &str) {
