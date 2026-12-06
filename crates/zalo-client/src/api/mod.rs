@@ -16,6 +16,9 @@
 #[cfg(feature = "unverified-api")]
 pub mod composer;
 mod conversation;
+// End-to-end encrypted sends (`docs/re/e2ee.md`): shapes from the PC bundle, not captured.
+#[cfg(feature = "unverified-api")]
+pub mod e2ee;
 mod group;
 #[cfg(feature = "unverified-api")]
 pub mod group_create;

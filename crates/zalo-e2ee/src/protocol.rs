@@ -38,8 +38,9 @@ pub mod cmd {
     pub const E2EE_QUEUES: [u16; 5] = [513, 514, 515, 713, 715];
 }
 
-/// `sessionData.type` / 543 `type`: 1 when the sender turns E2EE on with us
-/// (`initType "enable"`), 0 for a re-init.
+/// 543 `type` (`sessionData.type` on the receiving side): 1 when the
+/// sender turns E2EE on with the peer (`initType "enable"`) or forwards its
+/// other devices (`sendInitMsg(…, forwardSubdevice)`), else 0 (a re-init).
 pub const INIT_TYPE_ENABLE: i64 = 1;
 /// 544 `type`: `ACK_TYPE.SUCCESS`.
 pub const ACK_SUCCESS: i64 = 1;
@@ -229,10 +230,11 @@ pub fn parse_get_bundle(
 
 // ---- 543 INIT_SESSION / 544 ACK / 545 DONE ---------------------------------------------------
 
-/// 543 body: `{type, uidTo, data: [{deviceId, data: <envelope>}]}`.
-pub fn init_session_body(uid_to: &str, enable: bool, items: &[(u32, String)]) -> Value {
+/// 543 body: `{type, uidTo, data: [{deviceId, data: <envelope>}]}`; `kind_one`
+/// gives `type` 1 ([`INIT_TYPE_ENABLE`]).
+pub fn init_session_body(uid_to: &str, kind_one: bool, items: &[(u32, String)]) -> Value {
     json!({
-        "type": if enable { INIT_TYPE_ENABLE } else { 0 },
+        "type": if kind_one { INIT_TYPE_ENABLE } else { 0 },
         "uidTo": uid_to,
         "data": items.iter().map(|(d, e)| json!({"deviceId": d, "data": e})).collect::<Vec<_>>(),
     })
