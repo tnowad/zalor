@@ -1,6 +1,7 @@
 //! Picking a time for reminders and poll deadlines, the way PC's chips work: "In 15 minutes",
 //! "In 30 minutes" (the default), "9:00 tomorrow" or "Other" (a typed date and time).
 
+use crate::i18n::t;
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use egui::{RichText, Ui};
 use zalor_model::Timestamp;
@@ -22,10 +23,10 @@ impl Quick {
 
     fn label(self) -> &'static str {
         match self {
-            Self::In15 => "In 15 minutes",
-            Self::In30 => "In 30 minutes",
-            Self::TomorrowNine => "9:00 tomorrow",
-            Self::Other => "Other",
+            Self::In15 => t("tools.in_15"),
+            Self::In30 => t("tools.in_30"),
+            Self::TomorrowNine => t("tools.tomorrow_9"),
+            Self::Other => t("tools.other"),
         }
     }
 }

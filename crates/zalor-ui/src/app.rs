@@ -5,20 +5,25 @@
 //! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
 //! status to the desktop hooks on every pass, with or without a window.
 
+use crate::i18n::t;
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use zalor_model::{Command, ConvId, Session, State};
 
+use crate::app_prefs::{AppPrefs, ThemeChoice};
 use crate::attach::AttachUi;
+use crate::backup_ui::BackupStatus;
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
 use crate::chat_list::ChatList;
 use crate::contacts::ContactsView;
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
-use crate::dialogs::{self, Dialog, DialogAction, Page};
+use crate::dialogs::{self, Dialog, DialogAction, DialogContext, Page};
 use crate::frame_stats::FrameStats;
 use crate::group_tools::GroupToolsUi;
+use crate::i18n::Lang;
 use crate::info_panel::{self, InfoPanel};
 use crate::layout::{self, LayoutMode, UiPrefs};
 use crate::lifecycle::{Effect, Lifecycle, Surface};
@@ -26,7 +31,9 @@ use crate::login::{LoginAction, LoginScreen};
 use crate::message_log::LogAction;
 use crate::model::{ModelCore, SharedModel};
 use crate::rail::{self, RailAction, Section};
+use crate::settings_ui::SettingsState;
 use crate::shell::{Desktop, ShellRequest, ShellStatus};
+use crate::shortcuts::Action;
 use crate::video_view::VideoView;
 use crate::{brand, image_viewer, media, theme, time_fmt};
 
@@ -48,15 +55,12 @@ fn empty_state(ui: &mut Ui) {
         }
         ui.add_space(16.0);
         ui.label(
-            egui::RichText::new("Welcome to zalor")
+            egui::RichText::new(t("app.welcome"))
                 .font(theme::semibold(22.0))
                 .color(p.text),
         );
         ui.add_space(6.0);
-        ui.label(
-            egui::RichText::new("Pick a conversation on the left to start chatting.")
-                .color(p.text_secondary),
-        );
+        ui.label(egui::RichText::new(t("app.pick_conversation")).color(p.text_secondary));
     });
 }
 
@@ -101,6 +105,18 @@ pub struct UiApp {
     /// hooks when they change (`reported_prefs`).
     prefs: UiPrefs,
     reported_prefs: UiPrefs,
+    /// Theme, language, notifications, start-up and mutes: edited in Settings, stored by the app
+    /// (`reported_app_prefs` is what the app last had).
+    app_prefs: AppPrefs,
+    reported_app_prefs: AppPrefs,
+    /// What of the preferences the egui context shows now, so a change is applied once.
+    applied_theme: Option<ThemeChoice>,
+    /// The app supplied preferences (or the user changed them): apply them to the process.
+    prefs_live: bool,
+    applied_language: Option<Lang>,
+    /// The Settings pages' own state, and the backup job's status as the app last reported it.
+    settings_page: SettingsState,
+    backup_status: BackupStatus,
     stats: FrameStats,
     section: Section,
     dialog: Option<Dialog>,
@@ -154,6 +170,13 @@ impl UiApp {
             mode: LayoutMode::Wide,
             prefs: UiPrefs::default(),
             reported_prefs: UiPrefs::default(),
+            app_prefs: AppPrefs::default(),
+            reported_app_prefs: AppPrefs::default(),
+            applied_theme: None,
+            prefs_live: false,
+            applied_language: None,
+            settings_page: SettingsState::default(),
+            backup_status: BackupStatus::default(),
             stats: FrameStats::from_env(),
             section: Section::default(),
             dialog: None,
@@ -183,6 +206,18 @@ impl UiApp {
         self.prefs = prefs.sanitized();
         self.reported_prefs = self.prefs;
         self.info_open = self.prefs.info_open;
+        self
+    }
+
+    /// Starts with the app preferences the app stored (the theme and language are already in
+    /// effect, see [`crate::launch`]).
+    #[must_use]
+    pub fn with_app_prefs(mut self, prefs: AppPrefs) -> Self {
+        self.prefs_live = true;
+        self.applied_theme = Some(prefs.theme);
+        self.applied_language = Some(prefs.effective_language());
+        self.reported_app_prefs = prefs.clone();
+        self.app_prefs = prefs;
         self
     }
 
@@ -230,12 +265,58 @@ impl UiApp {
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
+    /// Puts the app preferences into effect: the theme and the language of the whole process.
+    fn apply_app_prefs(&mut self, ctx: &egui::Context) {
+        if self.applied_theme != Some(self.app_prefs.theme) {
+            self.applied_theme = Some(self.app_prefs.theme);
+            ctx.set_theme(self.app_prefs.theme.preference());
+        }
+        let lang = self.app_prefs.effective_language();
+        if self.applied_language != Some(lang) {
+            self.applied_language = Some(lang);
+            crate::i18n::set_language(lang);
+            ctx.request_repaint();
+        }
+    }
+
+    /// Hands changed preferences to the app, and takes changes the app made (the tray menu).
+    /// Without desktop hooks nothing is stored or applied: the window keeps its defaults.
+    fn sync_app_prefs(&mut self, ctx: &egui::Context) {
+        let Some(desktop) = &mut self.desktop else {
+            return;
+        };
+        if self.app_prefs != self.reported_app_prefs {
+            desktop.hooks.app_prefs_changed(&self.app_prefs);
+            self.reported_app_prefs = self.app_prefs.clone();
+            self.prefs_live = true;
+        } else if let Some(stored) = desktop.hooks.app_prefs() {
+            self.prefs_live = true;
+            if stored != self.reported_app_prefs {
+                self.app_prefs = stored.clone();
+                self.reported_app_prefs = stored;
+            }
+        }
+        if self.prefs_live {
+            self.apply_app_prefs(ctx);
+        }
+    }
+
     /// Tells the model whether anyone is looking, and the hooks the status if it changed.
     fn sync(&mut self) {
         let status = {
             let mut core = self.model.lock();
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
-            core.status()
+            let mut status = core.status();
+            // Muted conversations stay out of the count the tray shows.
+            let now = time_fmt::now().millis();
+            let muted_unread: u32 = core
+                .state()
+                .conversations()
+                .filter(|c| self.app_prefs.mutes.is_muted(c.id.as_str(), now))
+                .map(|c| c.unread)
+                .sum();
+            status.unread = status.unread.saturating_sub(muted_unread);
+            status
         };
         if let Some(desktop) = &mut self.desktop
             && self.last_status.as_ref() != Some(&status)
@@ -307,6 +388,7 @@ impl UiApp {
             self.apply_effects(ctx, effects);
         }
         self.sync();
+        self.sync_app_prefs(ctx);
     }
 
     /// A notification button for a call: answer or decline it, if it still rings.
@@ -379,6 +461,7 @@ impl UiApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
+        crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
@@ -415,6 +498,12 @@ impl UiApp {
             crate::emoji_art::install(ui.ctx(), sheet);
         }
         drop(core);
+        if self.app_prefs != self.reported_app_prefs && self.desktop.is_some() {
+            // An edit in Settings: show it now, and have the root pass hand it to the app.
+            self.prefs_live = true;
+            self.apply_app_prefs(ui.ctx());
+            ui.ctx().request_repaint_of(ViewportId::ROOT);
+        }
         self.prefs.zoom = ui.ctx().zoom_factor();
         self.prefs.info_open = self.info_open;
         let time = ui.input(|i| i.time);
@@ -477,6 +566,8 @@ impl UiApp {
                 core.state_mut().dismiss_sync();
                 None
             }
+            // Handled by the caller, which owns the desktop hooks.
+            DialogAction::Backup(_) => None,
         };
         core.dispatch_all(command);
     }
@@ -525,10 +616,64 @@ impl UiApp {
         true
     }
 
+    /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
+    fn run_shortcut(&mut self, ctx: &egui::Context, core: &mut ModelCore, action: Action) {
+        // Behind a modal dialog only the help and the settings keys are live.
+        if self.dialog.is_some() && !matches!(action, Action::ShowShortcuts | Action::OpenSettings)
+        {
+            return;
+        }
+        match action {
+            Action::ShowShortcuts => {
+                self.dialog = if self.dialog == Some(Dialog::Shortcuts) {
+                    None
+                } else {
+                    Some(Dialog::Shortcuts)
+                };
+            }
+            Action::OpenSettings => self.dialog = Some(Dialog::Settings(Page::default())),
+            Action::FocusSearch => {
+                self.section = Section::Messages;
+                self.prefs.sidebar_collapsed = false;
+                if self.mode.single_pane() {
+                    // The list is the pane that has the search field.
+                    core.state_mut().close_conversation();
+                }
+                self.chat_list.focus_search();
+            }
+            Action::NewGroup => {
+                self.section = Section::Messages;
+                self.chat_list.open_new_group();
+            }
+            Action::NextConversation | Action::PreviousConversation | Action::GoTo(_) => {
+                let step = match action {
+                    Action::NextConversation => Some(1),
+                    Action::PreviousConversation => Some(-1),
+                    _ => None,
+                };
+                let target = match action {
+                    Action::GoTo(n) => self.chat_list.nth(core.state(), usize::from(n)),
+                    _ => self.chat_list.neighbour(core.state(), step.unwrap_or(1)),
+                };
+                if let Some(conv) = target {
+                    self.section = Section::Messages;
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                    ctx.request_repaint();
+                }
+            }
+            // Consumed where they are handled (zoom, sidebar, the composer, the viewer).
+            _ => {}
+        }
+    }
+
     fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let p = theme::palette(ui);
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;
+        for action in crate::shortcuts::poll(ui.ctx()) {
+            self.run_shortcut(&ui.ctx().clone(), core, action);
+        }
         if ui.input_mut(|i| i.consume_shortcut(&layout::SIDEBAR_SHORTCUT)) {
             self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
         }
@@ -580,8 +725,26 @@ impl UiApp {
                 self.video.show_mini(ui.ctx(), &call, time_fmt::now());
             }
         }
-        for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state()) {
-            Self::dialog_action(core, action);
+        if self.dialog.is_some()
+            && let Some(desktop) = &mut self.desktop
+        {
+            self.backup_status = desktop.hooks.backup_status();
+        }
+        let mut extra = DialogContext {
+            prefs: &mut self.app_prefs,
+            backup: &self.backup_status,
+            page: &mut self.settings_page,
+        };
+        for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
+            if let DialogAction::Backup(request) = action {
+                if let Some(desktop) = &mut self.desktop {
+                    desktop.hooks.backup_request(request);
+                    self.backup_status.busy = true;
+                    self.backup_status.outcome = None;
+                }
+            } else {
+                Self::dialog_action(core, action);
+            }
         }
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
@@ -603,6 +766,13 @@ impl UiApp {
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
+        }
+        for request in self.chat_list.take_mutes() {
+            let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
+            match request.choice {
+                Some(choice) => mutes.mute(&request.conv, choice.until(chrono::Local::now())),
+                None => mutes.unmute(&request.conv),
+            }
         }
         if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
             match core.state_mut().create_group(group) {
@@ -1601,7 +1771,7 @@ mod tests {
         for want in ["Settings", "Appearance", "Theme"] {
             assert!(texts.iter().any(|t| t == want), "{want:?}: {texts:?}");
         }
-        click(&ctx, &mut rig, &mut time, "Sync");
+        click(&ctx, &mut rig, &mut time, "Sync & backup");
         assert_eq!(rig.app.dialog, Some(Dialog::Settings(Page::Sync)));
     }
 

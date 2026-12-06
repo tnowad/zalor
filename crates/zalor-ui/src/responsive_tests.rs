@@ -246,7 +246,14 @@ fn narrow_single_pane_navigation() {
     // The bar's settings tile opens the settings modal, which fits the window.
     let output = click(&mut bench, icons::GEAR_SIX);
     assert_eq!(bench.app.dialog(), Some(Dialog::Settings(Page::General)));
-    for tab in ["General", "Sync", "About", "Zoom"] {
+    for tab in [
+        "General",
+        "Notifications",
+        "Shortcuts",
+        "Sync & backup",
+        "About",
+        "Zoom",
+    ] {
         let at = text_at(&output, tab).unwrap_or_else(|| panic!("{tab:?}: {:?}", texts(&output)));
         assert!(
             at.x > 0.0 && at.x < 480.0,

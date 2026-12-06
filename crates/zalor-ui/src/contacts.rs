@@ -2,6 +2,7 @@
 //! other lists need model data first) and the friends list, grouped by first letter, with a
 //! search field. Clicking a friend opens the 1-1 conversation when there is one.
 
+use crate::i18n::{t, tf};
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, ScrollArea, Sense, Ui, vec2};
 use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{ConvId, Profile, State};
@@ -46,10 +47,10 @@ impl ContactsView {
         let p = theme::palette(ui);
         ui.add_space(8.0);
         for (icon, label, enabled) in [
-            (icons::USER, "Friends", true),
-            (icons::USERS_THREE, "Groups and communities", false),
-            (icons::USER_PLUS, "Friend requests", false),
-            (icons::IDENTIFICATION_CARD, "Group invitations", false),
+            (icons::USER, t("contacts.friends"), true),
+            (icons::USERS_THREE, t("contacts.groups"), false),
+            (icons::USER_PLUS, t("contacts.requests"), false),
+            (icons::IDENTIFICATION_CARD, t("contacts.invitations"), false),
         ] {
             let (rect, response) =
                 ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::hover());
@@ -60,7 +61,7 @@ impl ContactsView {
                     p.row_selected,
                 );
             } else {
-                response.on_hover_text("Coming soon");
+                response.on_hover_text(t("contacts.coming_soon"));
             }
             let color = if enabled { p.text } else { p.text_secondary };
             ui.painter().text(
@@ -103,7 +104,7 @@ impl ContactsView {
                             .color(p.text),
                     );
                     ui.label(
-                        egui::RichText::new("Friends list")
+                        egui::RichText::new(t("contacts.friends_list"))
                             .font(theme::semibold(16.0))
                             .color(p.text),
                     );
@@ -116,7 +117,7 @@ impl ContactsView {
             let groups = grouped(state, &self.search);
             let count: usize = groups.iter().map(|(_, g)| g.len()).sum();
             ui.label(
-                egui::RichText::new(format!("Friends ({count})"))
+                egui::RichText::new(tf("contacts.friends_n", &[("count", &count.to_string())]))
                     .font(theme::semibold(14.0))
                     .color(p.text),
             );
@@ -134,9 +135,9 @@ impl ContactsView {
                         ui.add_space(24.0);
                         ui.vertical_centered(|ui| {
                             ui.weak(if self.search.is_empty() {
-                                "No friends loaded yet"
+                                t("contacts.none_loaded")
                             } else {
-                                "No matches"
+                                t("common.no_matches")
                             });
                         });
                         return;
@@ -202,9 +203,9 @@ fn row(ui: &mut Ui, state: &State, person: &Profile) -> Option<ConvId> {
     let response = if conv.is_some() {
         response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Open the conversation")
+            .on_hover_text(t("contacts.open_conversation"))
     } else {
-        response.on_hover_text("No conversation with this person yet")
+        response.on_hover_text(t("contacts.no_conversation"))
     };
     if response.clicked() { conv } else { None }
 }

@@ -4,6 +4,7 @@
 //! filter; [`popup`] draws the list. Keys (Up, Down, Enter, Tab, Escape) are taken by the
 //! composer before the text edit sees them.
 
+use crate::i18n::t;
 use std::ops::Range;
 
 use egui::{Sense, Ui, vec2};
@@ -114,8 +115,8 @@ pub fn mention_candidates(state: &State, conv: &ConvId, query: &str) -> Vec<Cand
     {
         out.push(Candidate {
             id: Mention::ALL_UID.to_owned(),
-            name: "All".to_owned(),
-            detail: "Mention everyone in the group".to_owned(),
+            name: t("composer.mention_all").to_owned(),
+            detail: t("composer.mention_all_tip").to_owned(),
             kind: MentionKind::All,
             avatar: None,
         });
@@ -205,7 +206,7 @@ pub fn popup(
                 ui.set_width(width);
                 ui.label(egui::RichText::new(title).small().color(p.text_secondary));
                 if candidates.is_empty() {
-                    ui.weak("No matches");
+                    ui.weak(t("common.no_matches"));
                     return;
                 }
                 egui::ScrollArea::vertical()

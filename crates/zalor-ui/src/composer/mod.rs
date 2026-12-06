@@ -24,6 +24,7 @@ mod stickers;
 pub mod styled;
 mod suggest;
 
+use crate::i18n::{t, tf};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -344,9 +345,9 @@ impl Composer {
             let mentions = draft.mentions().to_vec();
             let dark = ui.visuals().dark_mode;
             let hint = if group {
-                "Type @ to mention, / for quick messages"
+                t("composer.hint_mention")
             } else {
-                "Type a message, / for quick messages"
+                t("composer.hint")
             };
             let output = egui::ScrollArea::vertical()
                 .id_salt("zalor-composer-scroll")
@@ -399,11 +400,11 @@ impl Composer {
                 ui.spacing_mut().item_spacing.x = 2.0;
                 let empty = draft.is_empty();
                 let (icon, hint, color) = if empty {
-                    (crate::icons::THUMBS_UP, "Send a like", None)
+                    (crate::icons::THUMBS_UP, t("composer.like"), None)
                 } else {
                     (
                         crate::icons::PAPER_PLANE_RIGHT,
-                        "Send (Enter)",
+                        t("composer.send_tip"),
                         Some(p.primary),
                     )
                 };
@@ -421,7 +422,7 @@ impl Composer {
                     ui,
                     crate::icons::SMILEY,
                     34.0,
-                    "Emoji",
+                    t("composer.emoji"),
                     true,
                     false,
                 );
@@ -462,12 +463,12 @@ impl Composer {
             });
 
         // The suggestion popup above the input.
-        if let Some(t) = &trig
+        if let Some(trigger) = &trig
             && accept.is_none()
         {
-            let title = match t.kind {
-                TriggerKind::Mention => "Mention",
-                TriggerKind::Quick => "Quick messages",
+            let title = match trigger.kind {
+                TriggerKind::Mention => t("composer.mention"),
+                TriggerKind::Quick => t("composer.quick_messages"),
             };
             let width = input_rect.width().clamp(220.0, 360.0);
             if let Some(k) = suggest::popup(
@@ -480,11 +481,11 @@ impl Composer {
                 &mut self.suggestion,
             ) && let Some(c) = candidates.get(k)
             {
-                let caret = match t.kind {
+                let caret = match trigger.kind {
                     TriggerKind::Mention => {
-                        draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
+                        draft.insert_mention(trigger.range.clone(), &c.name, &c.id, c.kind)
                     }
-                    TriggerKind::Quick => draft.replace(t.range.clone(), &c.detail),
+                    TriggerKind::Quick => draft.replace(trigger.range.clone(), &c.detail),
                 };
                 let mut s = TextEditState::load(&ctx, id).unwrap_or_default();
                 s.cursor
@@ -566,9 +567,12 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
                 );
                 ui.vertical(|ui| {
                     ui.label(
-                        egui::RichText::new(format!("Reply to {}", state.display_name(&q.owner)))
-                            .small()
-                            .strong(),
+                        egui::RichText::new(tf(
+                            "composer.reply_to",
+                            &[("name", state.display_name(&q.owner))],
+                        ))
+                        .small()
+                        .strong(),
                     );
                     let mut job = egui::text::LayoutJob::simple_singleline(
                         q.preview.clone(),
@@ -585,7 +589,7 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
                         ui,
                         crate::icons::X,
                         24.0,
-                        "Cancel reply",
+                        t("composer.cancel_reply"),
                         true,
                         false,
                     )
@@ -610,12 +614,19 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
     ui.horizontal_wrapped(|ui| {
         for a in &draft.attachments {
             let [w, h] = a.image.size;
-            let label = format!("{} Pasted image {w}×{h}", crate::icons::IMAGE);
+            let label = format!(
+                "{} {}",
+                crate::icons::IMAGE,
+                tf(
+                    "composer.pasted_image",
+                    &[("w", &w.to_string()), ("h", &h.to_string())]
+                )
+            );
             ui.group(|ui| {
                 ui.label(label);
                 if ui
                     .small_button(crate::icons::X)
-                    .on_hover_text("Remove")
+                    .on_hover_text(t("common.remove"))
                     .clicked()
                 {
                     remove = Some(a.id);
@@ -646,7 +657,14 @@ fn toolbar(
     let p = crate::theme::palette(ui);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 4.0;
-        let button = icon_button(ui, crate::icons::STICKER, B, "Stickers", true, false);
+        let button = icon_button(
+            ui,
+            crate::icons::STICKER,
+            B,
+            t("composer.stickers"),
+            true,
+            false,
+        );
         egui::Popup::menu(&button)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
             .align(egui::RectAlign::TOP_START)
@@ -658,17 +676,26 @@ fn toolbar(
                     ui.close();
                 }
             });
-        if icon_button(ui, crate::icons::IMAGE, B, "Send photos", true, false).clicked() {
+        if icon_button(
+            ui,
+            crate::icons::IMAGE,
+            B,
+            t("attach.send_photos"),
+            true,
+            false,
+        )
+        .clicked()
+        {
             actions.push(ComposerAction::PickPhotos);
         }
-        if icon_button(ui, crate::icons::PAPERCLIP, B, "Attach file", true, false).clicked() {
+        if icon_button(ui, crate::icons::PAPERCLIP, B, t("composer.attach_file"), true, false).clicked() {
             actions.push(ComposerAction::AttachFile);
         }
         if icon_button(
             ui,
             crate::icons::IDENTIFICATION_CARD,
             B,
-            "Send a name card",
+            t("composer.name_card"),
             true,
             false,
         )
@@ -676,15 +703,19 @@ fn toolbar(
         {
             actions.push(ComposerAction::ShareContact);
         }
-        let shot = icon_button(ui, crate::icons::SELECTION, B, "Screenshot", true, false);
+        let shot = icon_button(
+            ui,
+            crate::icons::SELECTION,
+            B,
+            t("composer.screenshot"),
+            true,
+            false,
+        );
         if shot.clicked() {
             actions.push(ComposerAction::Screenshot { hide_window: false });
         }
         shot.context_menu(|ui| {
-            if ui
-                .button("Screenshot with the Zalo window hidden")
-                .clicked()
-            {
+            if ui.button(t("composer.screenshot_hidden")).clicked() {
                 actions.push(ComposerAction::Screenshot { hide_window: true });
                 ui.close();
             }
@@ -693,7 +724,7 @@ fn toolbar(
             ui,
             crate::icons::TEXT_AA,
             B,
-            "Format text",
+            t("composer.format_text"),
             true,
             *format_open,
         )
@@ -705,7 +736,7 @@ fn toolbar(
             ui,
             crate::icons::LIGHTNING,
             B,
-            "Quick messages",
+            t("composer.quick_messages"),
             true,
             false,
         );
@@ -717,9 +748,9 @@ fn toolbar(
             .align(egui::RectAlign::TOP_START)
             .show(|ui| {
                 ui.set_width(280.0);
-                ui.label(egui::RichText::new("Quick messages").strong());
+                ui.label(egui::RichText::new(t("composer.quick_messages")).strong());
                 ui.label(
-                    egui::RichText::new("Type / and a keyword in the message box.")
+                    egui::RichText::new(t("composer.quick_hint"))
                         .small()
                         .color(p.text_secondary),
                 );
@@ -729,7 +760,7 @@ fn toolbar(
                         ui.spinner();
                     }
                     Some([]) => {
-                        ui.weak("No quick messages. Create them in Zalo on your phone.");
+                        ui.weak(t("composer.no_quick"));
                     }
                     Some(list) => {
                         egui::ScrollArea::vertical()
@@ -754,30 +785,41 @@ fn toolbar(
                     }
                 }
             });
-        if icon_button(ui, icons::BANK, B, "Send a bank account", true, false).clicked() {
+        if icon_button(ui, icons::BANK, B, t("attach.send_bank"), true, false).clicked() {
             actions.push(ComposerAction::BankAccount);
         }
-        let more = icon_button(ui, crate::icons::DOTS_THREE, B, "More", true, false);
+        let more = icon_button(
+            ui,
+            crate::icons::DOTS_THREE,
+            B,
+            t("common.more"),
+            true,
+            false,
+        );
         egui::Popup::menu(&more)
             .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
             .align(egui::RectAlign::TOP_START)
             .show(|ui| {
                 if group
                     && ui
-                        .button(format!("{}  Create poll", icons::CHART_BAR))
+                        .button(format!("{}  {}", icons::CHART_BAR, t("tools.create_poll")))
                         .clicked()
                 {
                     actions.push(ComposerAction::CreatePoll);
                 }
                 if ui
-                    .button(format!("{}  Create reminder", icons::ALARM))
+                    .button(format!("{}  {}", icons::ALARM, t("tools.create_reminder")))
                     .clicked()
                 {
                     actions.push(ComposerAction::CreateReminder);
                 }
                 if group
                     && ui
-                        .button(format!("{}  Create note", icons::NOTE_PENCIL))
+                        .button(format!(
+                            "{}  {}",
+                            icons::NOTE_PENCIL,
+                            t("tools.create_note")
+                        ))
                         .clicked()
                 {
                     actions.push(ComposerAction::CreateNote);

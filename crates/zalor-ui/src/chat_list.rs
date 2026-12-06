@@ -1,6 +1,7 @@
 //! The chat list: search, avatar, name, last message, time and unread badge
 //! (docs/ui-reference.md §3).
 
+use crate::i18n::{t, tf};
 use std::sync::Arc;
 
 use egui::text::{LayoutJob, TextWrapping};
@@ -60,6 +61,10 @@ pub struct ChatList {
     strangers: bool,
     /// The "Create group" dialog, while open.
     new_group: Option<crate::new_group::NewGroupDialog>,
+    /// Ctrl+F: the search field takes the keyboard focus on the next frame.
+    focus_search: bool,
+    /// Mute choices made in a row's right-click menu, until the window takes them.
+    mute_requests: Vec<crate::mute::MuteRequest>,
 }
 
 /// What a list line is: a conversation, or the folded strangers.
@@ -80,13 +85,14 @@ impl ChatList {
             ui.spacing_mut().item_spacing.x = 4.0;
             let width = (ui.available_width() - SEARCH_HEIGHT - 4.0).max(80.0);
             ui.allocate_ui(vec2(width, SEARCH_HEIGHT), |ui| {
-                search_field(ui, "zalor-chat-search", &mut self.search);
+                let focus = std::mem::take(&mut self.focus_search);
+                search_field_focus(ui, "zalor-chat-search", &mut self.search, focus);
             });
             if crate::widgets::icon_button(
                 ui,
                 icons::USERS_THREE,
                 SEARCH_HEIGHT,
-                "Create group",
+                t("chats.create_group"),
                 true,
                 self.new_group.is_some(),
             )
@@ -138,9 +144,9 @@ impl ChatList {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
                 ui.weak(if searching {
-                    "No matches"
+                    t("common.no_matches")
                 } else {
-                    "No conversations yet"
+                    t("chats.no_conversations")
                 });
             });
             return None;
@@ -174,9 +180,81 @@ impl ChatList {
                 }
             },
         );
+        self.mute_requests.extend(
+            ui.ctx()
+                .data_mut(|d| d.remove_temp::<Vec<crate::mute::MuteRequest>>(MUTE_REQUESTS))
+                .unwrap_or_default(),
+        );
         clicked
     }
+
+    /// Ctrl+F: puts the keyboard in the search field.
+    pub fn focus_search(&mut self) {
+        self.focus_search = true;
+    }
+
+    /// Ctrl+N: opens the "Create group" dialog.
+    pub fn open_new_group(&mut self) {
+        if self.new_group.is_none() {
+            self.new_group = Some(crate::new_group::NewGroupDialog::default());
+        }
+    }
+
+    /// The mute choices made since the last call.
+    pub(crate) fn take_mutes(&mut self) -> Vec<crate::mute::MuteRequest> {
+        std::mem::take(&mut self.mute_requests)
+    }
+
+    /// The conversations as listed now, top to bottom (the folded strangers line has none).
+    fn listed(&self, state: &State) -> Vec<ConvId> {
+        if !self.search.is_empty() {
+            return state
+                .conversations()
+                .filter(|c| matches_search(&c.name, &self.search))
+                .map(|c| c.id.clone())
+                .collect();
+        }
+        if self.strangers {
+            return state.strangers(self.tab).map(|c| c.id.clone()).collect();
+        }
+        state
+            .chat_list(self.tab)
+            .into_iter()
+            .filter_map(|e| match e {
+                ListEntry::Conversation(c) => Some(c.id.clone()),
+                ListEntry::Strangers { .. } => None,
+            })
+            .collect()
+    }
+
+    /// Conversation number `n` (1 is the top one) of the list. Ctrl+1 to Ctrl+9.
+    pub fn nth(&self, state: &State, n: usize) -> Option<ConvId> {
+        self.listed(state).into_iter().nth(n.checked_sub(1)?)
+    }
+
+    /// The conversation `step` places below (or above, when negative) the open one, wrapping
+    /// round. Ctrl+Tab and Ctrl+Shift+Tab.
+    pub fn neighbour(&self, state: &State, step: i32) -> Option<ConvId> {
+        let list = self.listed(state);
+        if list.is_empty() {
+            return None;
+        }
+        let len = i64::try_from(list.len()).ok()?;
+        let at = state
+            .active()
+            .and_then(|a| list.iter().position(|c| c == a))
+            .and_then(|i| i64::try_from(i).ok());
+        let next = match at {
+            Some(i) => (i + i64::from(step)).rem_euclid(len),
+            None if step < 0 => len - 1,
+            None => 0,
+        };
+        list.into_iter().nth(usize::try_from(next).ok()?)
+    }
 }
+
+/// Where the rows leave their mute choices for [`ChatList::show`].
+const MUTE_REQUESTS: egui::Id = egui::Id::NULL;
 
 impl ChatList {
     /// The "Create group" dialog, when open. Returns the group to create once it is confirmed.
@@ -200,7 +278,10 @@ fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> Option<ChatTab> {
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
     let mut clicked = None;
     let mut x = rect.min.x + 12.0;
-    for (tab, label) in [(ChatTab::Focused, "Focused"), (ChatTab::Other, "Other")] {
+    for (tab, label) in [
+        (ChatTab::Focused, t("chats.focused")),
+        (ChatTab::Other, t("chats.other")),
+    ] {
         let active = tab == current;
         let font = if active {
             theme::semibold(14.0)
@@ -262,7 +343,11 @@ fn strangers_header(ui: &mut Ui) -> bool {
         0.0,
         format(FontId::proportional(14.0), p.text),
     );
-    job.append("  Strangers", 0.0, format(theme::semibold(14.0), p.text));
+    job.append(
+        &format!("  {}", t("chats.strangers")),
+        0.0,
+        format(theme::semibold(14.0), p.text),
+    );
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(
         Pos2::new(rect.min.x + 12.0, rect.center().y - galley.size().y / 2.0),
@@ -274,6 +359,11 @@ fn strangers_header(ui: &mut Ui) -> bool {
 
 /// A filled, frameless search field with a magnifier and a clear button.
 pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) {
+    search_field_focus(ui, id, search, false);
+}
+
+/// [`search_field`], taking the keyboard focus when `focus` is set.
+pub(crate) fn search_field_focus(ui: &mut Ui, id: &str, search: &mut String, focus: bool) {
     let p = theme::palette(ui);
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_HEIGHT), Sense::hover());
@@ -292,11 +382,11 @@ pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) {
         Pos2::new(rect.min.x + 32.0, rect.min.y),
         Pos2::new(rect.max.x - right_room, rect.max.y),
     );
-    ui.put(
+    let edit = ui.put(
         edit_rect,
         egui::TextEdit::singleline(search)
             .id_salt(id)
-            .hint_text("Search")
+            .hint_text(t("chats.search"))
             .frame(Frame::NONE)
             .margin(egui::Margin::ZERO)
             .min_size(edit_rect.size())
@@ -304,6 +394,9 @@ pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) {
             .font(theme::regular(14.0))
             .desired_width(edit_rect.width()),
     );
+    if focus {
+        edit.request_focus();
+    }
     if clear {
         let x_rect = Rect::from_center_size(
             Pos2::new(rect.max.x - 16.0, rect.center().y),
@@ -312,7 +405,7 @@ pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) {
         let response = ui
             .interact(x_rect, ui.scope_id().with((id, "clear")), Sense::click())
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Clear");
+            .on_hover_text(t("chats.clear"));
         ui.painter().text(
             x_rect.center(),
             Align2::CENTER_CENTER,
@@ -365,27 +458,27 @@ pub(crate) fn badge_label(unread: u32) -> String {
 /// lines get a phone.
 pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
     if text == "[Image]" {
-        (Some(icons::IMAGE), "Photo".to_owned())
+        (Some(icons::IMAGE), t("common.photo").to_owned())
     } else if text == "[Video]" {
-        (Some(icons::VIDEO), "Video".to_owned())
+        (Some(icons::VIDEO), t("preview.video").to_owned())
     } else if text == "[Sticker]" {
-        (Some(icons::STICKER), "Sticker".to_owned())
+        (Some(icons::STICKER), t("preview.sticker").to_owned())
     } else if text == "[GIF]" {
-        (Some(icons::IMAGE), "GIF".to_owned())
+        (Some(icons::IMAGE), t("preview.gif").to_owned())
     } else if text == "[Voice]" {
-        (Some(icons::MICROPHONE), "Voice message".to_owned())
+        (Some(icons::MICROPHONE), t("parts.voice_message").to_owned())
     } else if let Some(name) = text.strip_prefix("[File] ") {
         (Some(icons::FILE), name.to_owned())
     } else if let Some(rest) = text.strip_prefix("[Link]") {
         (Some(icons::LINK), rest.trim_start().to_owned())
     } else if let Some(rest) = text.strip_prefix("[Location]") {
-        (Some(icons::MAP_PIN), or_label(rest, "Location"))
+        (Some(icons::MAP_PIN), or_label(rest, t("parts.location")))
     } else if let Some(rest) = text.strip_prefix("[Contact]") {
-        (Some(icons::USER), or_label(rest, "Contact"))
+        (Some(icons::USER), or_label(rest, t("preview.contact")))
     } else if let Some(rest) = text.strip_prefix("[Poll]") {
-        (Some(icons::CHART_BAR), or_label(rest, "Poll"))
+        (Some(icons::CHART_BAR), or_label(rest, t("parts.poll")))
     } else if let Some(rest) = text.strip_prefix("[To-do]") {
-        (Some(icons::LIST_CHECKS), or_label(rest, "To-do"))
+        (Some(icons::LIST_CHECKS), or_label(rest, t("preview.todo")))
     } else if is_call_line(text) {
         (Some(icons::PHONE), text.to_owned())
     } else {
@@ -435,6 +528,7 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
 
     crate::presence::dot_for(ui, state, conv, center, AVATAR);
     let unread = conv.has_unread();
+    let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
 
     // Line 1, right: [pin] time.
     let x = paint_time_and_pin(painter, p, conv, unread, now, right, line1);
@@ -466,11 +560,20 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     // Line 2, right: unread badge (a dot for a conversation marked unread by hand).
     let mut preview_right = right;
     if conv.unread > 0 {
-        let badge_rect = paint_badge(painter, p, conv.unread, Pos2::new(right, line2), false);
+        let badge_rect = paint_badge(painter, p, conv.unread, Pos2::new(right, line2), muted);
         preview_right = badge_rect.min.x - 8.0;
     } else if conv.marked_unread {
         painter.circle_filled(Pos2::new(right - 5.0, line2), 5.0, p.badge);
         preview_right = right - 18.0;
+    } else if muted {
+        painter.text(
+            Pos2::new(right - 7.0, line2),
+            Align2::CENTER_CENTER,
+            icons::BELL_SLASH,
+            FontId::proportional(14.0),
+            p.text_secondary,
+        );
+        preview_right = right - 22.0;
     }
 
     // Line 2, left: [type icon] sender: preview, or who is typing.
@@ -484,7 +587,7 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
         crate::presence::paint_text(painter, at, &galley);
     } else if let Some(preview) = &conv.last_message {
         let prefix = if state.account().is_some_and(|a| a.user_id == preview.sender) {
-            "You: ".to_owned()
+            format!("{}: ", t("chats.you"))
         } else if conv.is_group() {
             format!("{}: ", state.display_name(&preview.sender))
         } else {
@@ -506,7 +609,37 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
             Color32::PLACEHOLDER,
         );
     }
+    mute_menu(&response, conv, muted);
     response.clicked()
+}
+
+/// The right-click menu of a row: mute for a while, or turn notifications back on.
+fn mute_menu(response: &egui::Response, conv: &Conversation, muted: bool) {
+    response.context_menu(|ui| {
+        let mut choice = None;
+        if muted {
+            if ui.button(t("mute.turn_on")).clicked() {
+                choice = Some(None);
+            }
+        } else {
+            ui.label(egui::RichText::new(t("mute.mute")).weak());
+            for option in crate::mute::MuteChoice::ALL {
+                if ui.button(t(option.label_key())).clicked() {
+                    choice = Some(Some(option));
+                }
+            }
+        }
+        if let Some(choice) = choice {
+            ui.data_mut(|d| {
+                d.get_temp_mut_or_default::<Vec<crate::mute::MuteRequest>>(MUTE_REQUESTS)
+                    .push(crate::mute::MuteRequest {
+                        conv: conv.id.as_str().to_owned(),
+                        choice,
+                    });
+            });
+            ui.close();
+        }
+    });
 }
 
 /// The line that stands for the folded stranger conversations: "Strangers (n)", the newest
@@ -555,7 +688,7 @@ fn strangers_row(
     };
     let mut job = LayoutJob::default();
     job.append(
-        &format!("Strangers ({count})"),
+        &tf("chats.strangers_n", &[("count", &count.to_string())]),
         0.0,
         format(name_font, p.text),
     );

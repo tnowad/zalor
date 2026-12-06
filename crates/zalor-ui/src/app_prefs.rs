@@ -1,0 +1,189 @@
+//! The preferences the Settings dialog edits and the app stores in `settings.json`: theme,
+//! language, notifications, start-up and per-conversation mutes.
+//!
+//! The UI holds a copy ([`crate::UiApp`]); the app hands the stored one out through
+//! [`crate::DesktopHooks::app_prefs`] and takes changes back through
+//! [`crate::DesktopHooks::app_prefs_changed`]. This module has no egui types besides the theme
+//! conversion, so the app's notification logic can use the same types.
+
+use std::sync::Arc;
+
+use serde::{Deserialize, Serialize};
+
+use crate::i18n::Lang;
+use crate::mute::MuteList;
+
+/// Light, dark, or follow the operating system.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ThemeChoice {
+    #[default]
+    System,
+    Light,
+    Dark,
+}
+
+impl ThemeChoice {
+    pub const ALL: [Self; 3] = [Self::System, Self::Light, Self::Dark];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Self::System => "settings.theme_system",
+            Self::Light => "settings.theme_light",
+            Self::Dark => "settings.theme_dark",
+        }
+    }
+
+    pub fn preference(self) -> egui::ThemePreference {
+        match self {
+            Self::System => egui::ThemePreference::System,
+            Self::Light => egui::ThemePreference::Light,
+            Self::Dark => egui::ThemePreference::Dark,
+        }
+    }
+}
+
+/// Do-not-disturb hours: no notifications from `start` to `end` (minutes after local midnight).
+/// The range may cross midnight (22:00 to 07:00).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct DoNotDisturb {
+    pub enabled: bool,
+    pub start_minute: u16,
+    pub end_minute: u16,
+}
+
+impl Default for DoNotDisturb {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            start_minute: 22 * 60,
+            end_minute: 7 * 60,
+        }
+    }
+}
+
+impl DoNotDisturb {
+    /// Whether `minute` (after local midnight) falls in the quiet hours. Equal start and end
+    /// mean no quiet hours at all.
+    pub fn active_at(&self, minute: u16) -> bool {
+        if !self.enabled || self.start_minute == self.end_minute {
+            return false;
+        }
+        if self.start_minute < self.end_minute {
+            (self.start_minute..self.end_minute).contains(&minute)
+        } else {
+            minute >= self.start_minute || minute < self.end_minute
+        }
+    }
+}
+
+/// `HH:MM` for a minute of the day.
+pub fn format_minute(minute: u16) -> String {
+    format!("{:02}:{:02}", (minute / 60) % 24, minute % 60)
+}
+
+/// Parses `H:MM` or `HH:MM`.
+pub fn parse_minute(text: &str) -> Option<u16> {
+    let (h, m) = text.trim().split_once(':')?;
+    let (h, m): (u16, u16) = (h.trim().parse().ok()?, m.trim().parse().ok()?);
+    (h < 24 && m < 60).then_some(h * 60 + m)
+}
+
+/// What to notify about.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
+pub struct NotifyPrefs {
+    /// Desktop notifications for new messages at all.
+    pub enabled: bool,
+    /// Play a short sound with each notification.
+    pub sound: bool,
+    /// Put the message text in the notification (off: only who wrote).
+    pub preview: bool,
+    /// Notify about incoming calls (`STR_VIDEO_CALL_NOTIFY_CONTENT`).
+    pub calls: bool,
+    pub dnd: DoNotDisturb,
+}
+
+impl Default for NotifyPrefs {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            sound: true,
+            preview: true,
+            calls: true,
+            dnd: DoNotDisturb::default(),
+        }
+    }
+}
+
+/// Everything the Settings dialog edits besides the layout ([`crate::UiPrefs`]).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AppPrefs {
+    pub theme: ThemeChoice,
+    /// `None` follows the system locale.
+    pub language: Option<Lang>,
+    pub notify: NotifyPrefs,
+    /// Closing the window hides it to the tray.
+    pub close_to_tray: bool,
+    /// Start zalor when the user logs in.
+    pub autostart: bool,
+    /// ... and keep the window hidden (in the tray) until asked.
+    pub start_minimized: bool,
+    pub mutes: Arc<MuteList>,
+}
+
+impl AppPrefs {
+    /// The language to show: the chosen one, else the system's.
+    pub fn effective_language(&self) -> Lang {
+        self.language.unwrap_or_else(crate::i18n::detect_system)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dnd_ranges() {
+        let dnd = |start: u16, end: u16| DoNotDisturb {
+            enabled: true,
+            start_minute: start,
+            end_minute: end,
+        };
+        // Across midnight.
+        let night = dnd(22 * 60, 7 * 60);
+        assert!(night.active_at(23 * 60));
+        assert!(night.active_at(0));
+        assert!(night.active_at(6 * 60 + 59));
+        assert!(!night.active_at(7 * 60));
+        assert!(!night.active_at(12 * 60));
+        assert!(night.active_at(22 * 60));
+        // Within a day.
+        let lunch = dnd(12 * 60, 13 * 60);
+        assert!(lunch.active_at(12 * 60 + 30));
+        assert!(!lunch.active_at(13 * 60));
+        // Disabled and empty ranges.
+        assert!(!DoNotDisturb::default().active_at(23 * 60));
+        assert!(!dnd(60, 60).active_at(60));
+    }
+
+    #[test]
+    fn minutes_parse_and_format() {
+        assert_eq!(format_minute(22 * 60 + 5), "22:05");
+        assert_eq!(parse_minute("7:30"), Some(450));
+        assert_eq!(parse_minute(" 07:30 "), Some(450));
+        assert_eq!(parse_minute("24:00"), None);
+        assert_eq!(parse_minute("12:60"), None);
+        assert_eq!(parse_minute("noon"), None);
+    }
+
+    #[test]
+    fn notify_prefs_tolerate_partial_json() {
+        let p: NotifyPrefs = serde_json::from_str(r#"{"sound": false}"#).unwrap();
+        assert!(!p.sound && p.enabled && p.preview && p.calls);
+        let t: ThemeChoice = serde_json::from_str("\"dark\"").unwrap();
+        assert_eq!(t, ThemeChoice::Dark);
+    }
+}

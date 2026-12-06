@@ -5,6 +5,7 @@
 //! - Official Accounts: the avatar with a verified badge in its corner when verified, and the
 //!   subtitle "Official account".
 
+use crate::i18n::t;
 use egui::{Pos2, Ui};
 use zalor_model::{Conversation, SpecialChat, State};
 
@@ -13,8 +14,8 @@ use crate::avatar;
 /// The header subtitle of a special conversation.
 pub(crate) fn subtitle(c: &Conversation) -> Option<&'static str> {
     match c.special {
-        SpecialChat::MyCloud => Some("Save and sync data across devices"),
-        SpecialChat::Official { .. } => Some("Official account"),
+        SpecialChat::MyCloud => Some(t("special.cloud")),
+        SpecialChat::Official { .. } => Some(t("special.oa")),
         SpecialChat::None => None,
     }
 }

@@ -1,6 +1,7 @@
 //! The shared modal frame (docs/ui-reference.md §5 step 11): a centred card with an 8 px radius
 //! and a soft shadow over a dark scrim, a 48 px header with the title and a close button.
 
+use crate::i18n::t;
 use egui::{Align, Align2, Context, CornerRadius, Frame, Id, Layout, Margin, Sense, Ui, vec2};
 
 use crate::{icons, theme, widgets};
@@ -33,6 +34,9 @@ pub fn show<T>(
         .frame(frame)
         .show(ctx, |ui| {
             ui.set_width(width);
+            // The area offers only what its last size was, so a tall body never got the room it
+            // asked for and scrolled inside a short card. Say how much there is.
+            ui.set_max_height(max_body + HEADER);
             ui.spacing_mut().item_spacing.y = 0.0;
             let (header, _) = ui.allocate_exact_size(vec2(width, 48.0), Sense::hover());
             ui.painter().text(
@@ -49,9 +53,15 @@ pub fn show<T>(
                         .max_rect(button)
                         .layout(Layout::right_to_left(Align::Center)),
                 );
-                close_button =
-                    widgets::icon_button(&mut child, icons::X, 32.0, "Close", true, false)
-                        .clicked();
+                close_button = widgets::icon_button(
+                    &mut child,
+                    icons::X,
+                    32.0,
+                    t("common.close"),
+                    true,
+                    false,
+                )
+                .clicked();
             }
             ui.painter()
                 .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));

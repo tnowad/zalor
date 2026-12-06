@@ -8,6 +8,7 @@
 //! model and the [`Features`] (attachments, group tools). Keep the variants stable, and add new
 //! ones at the end.
 
+use crate::i18n::{t, tf};
 use std::sync::Arc;
 
 use zalor_model::ConvId;
@@ -53,15 +54,15 @@ impl ComposerAction {
     /// The feature's name, for a "not available yet" notice.
     pub fn label(&self) -> &'static str {
         match self {
-            Self::PickPhotos => "Sending photos",
-            Self::AttachFile => "Sending files",
-            Self::ShareContact => "Sharing a name card",
-            Self::Screenshot { .. } => "Screenshots",
-            Self::BankAccount => "Sending a bank account",
-            Self::CreatePoll => "Polls",
-            Self::CreateReminder => "Reminders",
-            Self::CreateNote => "Notes",
-            Self::SendImages(_) => "Sending pasted images",
+            Self::PickPhotos => t("composer.sending_photos"),
+            Self::AttachFile => t("composer.sending_files"),
+            Self::ShareContact => t("composer.sharing_card"),
+            Self::Screenshot { .. } => t("composer.screenshots"),
+            Self::BankAccount => t("composer.sending_bank"),
+            Self::CreatePoll => t("composer.polls"),
+            Self::CreateReminder => t("composer.reminders"),
+            Self::CreateNote => t("composer.notes"),
+            Self::SendImages(_) => t("composer.sending_pasted"),
         }
     }
 }
@@ -99,7 +100,7 @@ pub fn handle(
                 _ => ToolKind::Reminder,
             };
             return (!features.tools.open(core, kind, conv))
-                .then(|| format!("{} are for group chats.", action.label()));
+                .then(|| tf("composer.group_only", &[("what", action.label())]));
         }
     };
     let command = features
@@ -124,7 +125,7 @@ fn send_images(core: &mut ModelCore, conv: &ConvId, images: &[PastedImage]) -> O
                 };
                 photos.push(pick::photo_from_png(&name, png, dims));
             }
-            Err(e) => failed = Some(format!("Cannot send a pasted image: {e}")),
+            Err(e) => failed = Some(tf("composer.err_paste", &[("e", &e.to_string())])),
         }
     }
     let now = crate::time_fmt::now();

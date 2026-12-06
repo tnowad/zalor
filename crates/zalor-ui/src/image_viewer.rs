@@ -5,6 +5,7 @@
 //! The viewer keeps its state in the egui context, so any widget can [`open`] it; the app calls
 //! [`show`] once per frame and turns [`ViewerAction`]s into commands.
 
+use crate::i18n::t;
 use egui::{
     Align2, Color32, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Ui, Vec2,
     vec2,
@@ -199,7 +200,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     ui.painter().text(
                         area.center(),
                         Align2::CENTER_CENTER,
-                        format!("{} The picture could not be loaded", icons::WARNING_CIRCLE),
+                        format!("{} {}", icons::WARNING_CIRCLE, t("viewer.load_failed")),
                         theme::regular(15.0),
                         Color32::WHITE,
                     );
@@ -232,22 +233,26 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 x -= BUTTON + 8.0;
                 button(ui, rect, icon, hint, salt)
             };
-            if next_button(icons::X, "Close (Esc)", "close") {
+            if next_button(icons::X, t("viewer.close"), "close") {
                 closed = true;
             }
-            if next_button(icons::FLOPPY_DISK, "Save to Downloads", "save") {
+            if next_button(icons::FLOPPY_DISK, t("common.save_downloads"), "save") {
                 action = Some(ViewerAction::Save {
                     url: item.url.clone(),
                     name: item.name.clone(),
                 });
             }
-            if next_button(icons::ARROW_SQUARE_OUT, "Open in the browser", "browser") {
+            if next_button(icons::ARROW_SQUARE_OUT, t("common.open_browser"), "browser") {
                 ctx.open_url(egui::OpenUrl::new_tab(&item.url));
             }
-            if next_button(icons::MAGNIFYING_GLASS_PLUS, "Zoom in (+)", "zoom-in") {
+            if next_button(icons::MAGNIFYING_GLASS_PLUS, t("viewer.zoom_in"), "zoom-in") {
                 v.zoom_by(1.25);
             }
-            if next_button(icons::MAGNIFYING_GLASS_MINUS, "Zoom out (-)", "zoom-out") {
+            if next_button(
+                icons::MAGNIFYING_GLASS_MINUS,
+                t("viewer.zoom_out"),
+                "zoom-out",
+            ) {
                 v.zoom_by(0.8);
             }
 
@@ -261,10 +266,10 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     Pos2::new(screen.max.x - 36.0, mid),
                     Vec2::splat(BUTTON),
                 );
-                if button(ui, prev, icons::CARET_LEFT, "Previous (←)", "prev") {
+                if button(ui, prev, icons::CARET_LEFT, t("viewer.prev"), "prev") {
                     v.step(-1);
                 }
-                if button(ui, next, icons::CARET_RIGHT, "Next (→)", "next") {
+                if button(ui, next, icons::CARET_RIGHT, t("viewer.next"), "next") {
                     v.step(1);
                 }
             }

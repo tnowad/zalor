@@ -4,6 +4,7 @@
 //! clock passed in, so the texts are testable without a window. The painting pieces are called
 //! from the header, the chat list, the message log and the composer panel.
 
+use crate::i18n::{t, tf};
 use egui::{Color32, Context, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{
     Activity, ConvId, Conversation, DeliveryStatus, Message, OnlineStatus, ReceiptLabel, State,
@@ -26,21 +27,21 @@ pub fn typing_text(state: &State, conv: &ConvId, now: Timestamp, names: bool) ->
     let typers = state.typers(conv, now);
     let first = typers.first()?;
     let what = |activity: Activity, plural: bool| match (activity, plural) {
-        (Activity::Typing, false) => "is typing…",
-        (Activity::Typing, true) => "are typing…",
-        (Activity::SendingFile, false) => "is sending a file…",
-        (Activity::SendingFile, true) => "are sending files…",
-        (Activity::SendingFolder, false) => "is sending a folder…",
-        (Activity::SendingFolder, true) => "are sending folders…",
+        (Activity::Typing, false) => t("typing.is_typing"),
+        (Activity::Typing, true) => t("typing.are_typing"),
+        (Activity::SendingFile, false) => t("typing.is_file"),
+        (Activity::SendingFile, true) => t("typing.are_files"),
+        (Activity::SendingFolder, false) => t("typing.is_folder"),
+        (Activity::SendingFolder, true) => t("typing.are_folders"),
     };
     // Mixed activities: say what the first one does.
     let activity = first.activity;
     if !names {
         return Some(
             match activity {
-                Activity::Typing => "Typing…",
-                Activity::SendingFile => "Sending a file…",
-                Activity::SendingFolder => "Sending a folder…",
+                Activity::Typing => t("typing.typing"),
+                Activity::SendingFile => t("typing.sending_file"),
+                Activity::SendingFolder => t("typing.sending_folder"),
             }
             .to_owned(),
         );
@@ -48,8 +49,14 @@ pub fn typing_text(state: &State, conv: &ConvId, now: Timestamp, names: bool) ->
     let name = |u: &UserId| state.display_name(u).to_owned();
     let who = match typers.len() {
         1 => name(&first.user),
-        2 => format!("{} and {}", name(&first.user), name(&typers[1].user)),
-        n => format!("{} and {} others", name(&first.user), n - 1),
+        2 => tf(
+            "typing.and",
+            &[("a", &name(&first.user)), ("b", &name(&typers[1].user))],
+        ),
+        n => tf(
+            "typing.and_others",
+            &[("a", &name(&first.user)), ("n", &(n - 1).to_string())],
+        ),
     };
     Some(format!("{who} {}", what(activity, typers.len() > 1)))
 }
@@ -59,27 +66,34 @@ pub fn typing_text(state: &State, conv: &ConvId, now: Timestamp, names: bool) ->
 pub fn active_text(status: OnlineStatus, now: Timestamp) -> Option<String> {
     match status {
         OnlineStatus::Unknown => None,
-        OnlineStatus::Active => Some("Active now".to_owned()),
+        OnlineStatus::Active => Some(t("presence.active_now").to_owned()),
         OnlineStatus::LastSeen(at) => {
             let secs = (now.millis() - at.millis()) / 1000;
             Some(if secs < 3600 {
                 let m = (secs / 60).max(1);
-                format!("Active {m} minute{} ago", plural(m))
+                if m == 1 {
+                    t("presence.minute_ago").to_owned()
+                } else {
+                    tf("presence.minutes_ago", &[("n", &m.to_string())])
+                }
             } else if secs < 86_400 {
                 let h = secs / 3600;
-                format!("Active {h} hour{} ago", plural(h))
+                if h == 1 {
+                    t("presence.hour_ago").to_owned()
+                } else {
+                    tf("presence.hours_ago", &[("n", &h.to_string())])
+                }
             } else if now.secs().div_euclid(86_400) - at.secs().div_euclid(86_400) <= 1 {
-                "Active yesterday".to_owned()
+                t("presence.active_yesterday").to_owned()
             } else {
                 let date = time_fmt::local_date(at)?;
-                format!("Active on {}", date.format("%-d/%-m/%Y"))
+                tf(
+                    "presence.on_date",
+                    &[("date", &date.format("%-d/%-m/%Y").to_string())],
+                )
             })
         }
     }
-}
-
-fn plural(n: i64) -> &'static str {
-    if n == 1 { "" } else { "s" }
 }
 
 /// The header line under the name that presence supplies, and whether it is a typing line (in
@@ -111,11 +125,15 @@ pub fn status_label(state: &State, m: &Message) -> Option<String> {
         },
     };
     Some(match label {
-        ReceiptLabel::Sending => format!("{} Sending", icons::CLOCK),
-        ReceiptLabel::Sent => format!("{} Sent", icons::CHECK),
-        ReceiptLabel::Received => format!("{} Received", icons::CHECKS),
-        ReceiptLabel::Seen => format!("{} Seen", icons::CHECKS),
-        ReceiptLabel::SeenBy(n) => format!("{} Seen by {n}", icons::CHECKS),
+        ReceiptLabel::Sending => format!("{} {}", icons::CLOCK, t("receipt.sending")),
+        ReceiptLabel::Sent => format!("{} {}", icons::CHECK, t("receipt.sent")),
+        ReceiptLabel::Received => format!("{} {}", icons::CHECKS, t("receipt.received")),
+        ReceiptLabel::Seen => format!("{} {}", icons::CHECKS, t("receipt.seen")),
+        ReceiptLabel::SeenBy(n) => format!(
+            "{} {}",
+            icons::CHECKS,
+            tf("receipt.seen_by_n", &[("n", &n.to_string())])
+        ),
     })
 }
 
@@ -272,7 +290,7 @@ pub fn paint_seen_avatars(ui: &Ui, state: &State, message: &Message, pill: Rect)
         ui.scope_id().with(("seen-by", message.uid)),
         Sense::hover(),
     )
-    .on_hover_text(format!("Seen by {}", names.join(", ")));
+    .on_hover_text(tf("receipt.seen_by", &[("names", &names.join(", "))]));
 }
 
 #[cfg(test)]

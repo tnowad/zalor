@@ -11,8 +11,10 @@
 //! lets the window close to the tray on Wayland.
 
 mod app;
+pub mod app_prefs;
 pub mod attach;
 mod avatar;
+mod backup_ui;
 mod banners;
 mod brand;
 mod call_bar;
@@ -27,6 +29,7 @@ mod emoji_picker;
 pub mod fonts;
 mod frame_stats;
 mod group_tools;
+pub mod i18n;
 pub mod icons;
 mod image_viewer;
 mod info_panel;
@@ -39,6 +42,7 @@ mod message_log;
 mod message_parts;
 mod modal;
 mod model;
+pub mod mute;
 mod new_group;
 #[cfg(test)]
 mod perf_tests;
@@ -49,7 +53,9 @@ mod rail;
 mod reactions;
 #[cfg(test)]
 mod responsive_tests;
+mod settings_ui;
 mod shell;
+pub mod shortcuts;
 #[cfg(test)]
 mod snapshot_tests;
 mod special_chat;
@@ -64,9 +70,13 @@ mod widgets;
 mod wiring;
 
 pub use app::UiApp;
+pub use app_prefs::{AppPrefs, DoNotDisturb, NotifyPrefs, ThemeChoice};
+pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
+pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
 pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
+pub use mute::{MuteChoice, MuteList};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, MessageNotice, ShellRequest, ShellSender, ShellStatus,
     shell_channel,
@@ -157,8 +167,17 @@ pub fn launch(
                 let prefs = options.prefs.sanitized();
                 cc.egui_ctx.set_zoom_factor(prefs.zoom);
                 waker.attach(&cc.egui_ctx);
-                let (model, desktop) = parts.take().ok_or("the UI was already created")?;
-                let app = UiApp::with_surface(model, surface, window.clone()).with_prefs(prefs);
+                let (model, mut desktop) = parts.take().ok_or("the UI was already created")?;
+                // The saved theme and language are in effect from the first frame.
+                let app_prefs = desktop.as_mut().and_then(|d| d.hooks.app_prefs());
+                if let Some(app_prefs) = &app_prefs {
+                    cc.egui_ctx.set_theme(app_prefs.theme.preference());
+                    i18n::set_language(app_prefs.effective_language());
+                }
+                let mut app = UiApp::with_surface(model, surface, window.clone()).with_prefs(prefs);
+                if let Some(app_prefs) = app_prefs {
+                    app = app.with_app_prefs(app_prefs);
+                }
                 log::info!("window surface: {surface:?}");
                 Ok(Box::new(match desktop {
                     Some(desktop) => app.with_desktop(desktop),

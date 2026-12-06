@@ -22,10 +22,10 @@ pub const SIZE_XLARGE: u8 = 20;
 /// The official text colours, in picker order: red, orange, yellow, green. Black (the default,
 /// `#050a19`) is "no colour".
 pub const COLORS: [(u32, &str); 4] = [
-    (0x00db_342e, "Red"),
-    (0x00f2_7806, "Orange"),
-    (0x00f7_b503, "Yellow"),
-    (0x0015_a85f, "Green"),
+    (0x00db_342e, "color.red"),
+    (0x00f2_7806, "color.orange"),
+    (0x00f7_b503, "color.yellow"),
+    (0x0015_a85f, "color.green"),
 ];
 
 /// Most indent levels (`ind_10` .. `ind_50`).

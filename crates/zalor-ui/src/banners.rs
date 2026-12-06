@@ -3,6 +3,7 @@
 //! next retry), a stopped client, the last error, and the progress of "sync messages from phone".
 //! They replace the old top status bar.
 
+use crate::i18n::{t, tf};
 use std::time::Duration;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
@@ -42,10 +43,13 @@ struct Banner {
 fn reconnecting_text(retry_at: Timestamp, now: Timestamp) -> String {
     let ms = retry_at.millis().saturating_sub(now.millis());
     if ms <= 0 {
-        return "Reconnecting…".into();
+        return t("banners.reconnecting").into();
     }
     // Round up, so the count never shows 0 while waiting.
-    format!("Reconnecting in {}s…", (ms + 999) / 1000)
+    tf(
+        "banners.reconnecting_in",
+        &[("s", &((ms + 999) / 1000).to_string())],
+    )
 }
 
 fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
@@ -53,7 +57,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     if client_gone {
         out.push(Banner {
             icon: Some(icons::WARNING_CIRCLE),
-            text: "The client stopped. Restart zalor.".into(),
+            text: t("banners.client_stopped").into(),
             hover: None,
             tone: Tone::Error,
             button: None,
@@ -62,10 +66,10 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     } else if let Some(reason) = state.terminated() {
         out.push(Banner {
             icon: Some(icons::WIFI_SLASH),
-            text: format!("Disconnected: {reason}"),
+            text: tf("banners.disconnected", &[("reason", &reason)]),
             hover: Some(reason.to_owned()),
             tone: Tone::Error,
-            button: Some((BannerAction::Reconnect, "Reconnect")),
+            button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
             close: None,
         });
     } else if state.account().is_some() {
@@ -73,7 +77,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             ConnectionState::Online => {}
             ConnectionState::Connecting => out.push(Banner {
                 icon: None,
-                text: "Connecting…".into(),
+                text: t("common.connecting").into(),
                 hover: None,
                 tone: Tone::Normal,
                 button: None,
@@ -82,17 +86,20 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             ConnectionState::Reconnecting { attempt, retry_at } => out.push(Banner {
                 icon: Some(icons::WIFI_SLASH),
                 text: reconnecting_text(retry_at, now),
-                hover: Some(format!("Connection lost. Retry {attempt}.")),
+                hover: Some(tf(
+                    "banners.connection_lost",
+                    &[("attempt", &attempt.to_string())],
+                )),
                 tone: Tone::Warn,
-                button: Some((BannerAction::Reconnect, "Reconnect now")),
+                button: Some((BannerAction::Reconnect, t("banners.reconnect_now"))),
                 close: None,
             }),
             ConnectionState::Offline => out.push(Banner {
                 icon: Some(icons::WIFI_SLASH),
-                text: "Offline".into(),
+                text: t("banners.offline").into(),
                 hover: None,
                 tone: Tone::Warn,
-                button: Some((BannerAction::Reconnect, "Reconnect")),
+                button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
                 close: None,
             }),
         }
@@ -106,7 +113,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             hover: Some(error.to_owned()),
             tone: Tone::Warn,
             button: None,
-            close: Some((BannerAction::DismissError, "Dismiss")),
+            close: Some((BannerAction::DismissError, t("common.dismiss"))),
         });
     }
     if let Some(info) = state.info() {
@@ -116,7 +123,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             hover: Some(info.to_owned()),
             tone: Tone::Normal,
             button: None,
-            close: Some((BannerAction::DismissInfo, "Dismiss")),
+            close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
         });
     }
     if let Some(sync) = state.sync_status() {
@@ -137,9 +144,9 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             },
             button: None,
             close: Some(if active {
-                (BannerAction::CancelSync, "Cancel the sync")
+                (BannerAction::CancelSync, t("banners.cancel_sync"))
             } else {
-                (BannerAction::DismissSync, "Dismiss")
+                (BannerAction::DismissSync, t("common.dismiss"))
             }),
         });
     }

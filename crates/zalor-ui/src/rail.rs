@@ -2,6 +2,7 @@
 //! avatar (opens the account dialog), Messages with the unread badge, Contacts, and Settings at
 //! the bottom.
 
+use crate::i18n::{t, tf};
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, Sense, Ui, Vec2, vec2};
 use zalor_model::State;
 
@@ -67,7 +68,8 @@ pub fn show(
             (&account.display_name, account.user_id.as_str()),
             account.avatar_url.as_deref(),
         );
-        let response = response.on_hover_text(format!("{} · account", account.display_name));
+        let response =
+            response.on_hover_text(tf("rail.account", &[("name", &account.display_name)]));
         if response.clicked() {
             action = Some(RailAction::Account);
         }
@@ -79,11 +81,16 @@ pub fn show(
     let tiles = [
         (
             icons::CHAT_CIRCLE_DOTS,
-            "Messages",
+            t("rail.messages"),
             Section::Messages,
             badge_label(state.total_unread()),
         ),
-        (icons::ADDRESS_BOOK, "Contacts", Section::Contacts, None),
+        (
+            icons::ADDRESS_BOOK,
+            t("rail.contacts"),
+            Section::Contacts,
+            None,
+        ),
     ];
     for (icon, hint, target, badge) in tiles {
         let tile = Rect::from_min_size(Pos2::new(x - TILE.x / 2.0, y), TILE);
@@ -97,15 +104,22 @@ pub fn show(
         Pos2::new(x - TILE.x / 2.0, rect.max.y - 12.0 - TILE.y),
         TILE,
     );
-    if tile(ui, settings, icons::GEAR_SIX, "Settings", false, None) {
+    if tile(
+        ui,
+        settings,
+        icons::GEAR_SIX,
+        t("info.settings"),
+        false,
+        None,
+    ) {
         action = Some(RailAction::Settings);
     }
     // Above Settings: the sidebar toggle, lit while the sidebar is shown.
     let toggle = settings.translate(vec2(0.0, -(TILE.y + 8.0)));
     let hint = if sidebar_collapsed {
-        "Show the sidebar (Ctrl+Shift+B)"
+        t("rail.show_sidebar")
     } else {
-        "Hide the sidebar (Ctrl+Shift+B)"
+        t("rail.hide_sidebar")
     };
     if tile(
         ui,
@@ -138,7 +152,7 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
                 Sense::click(),
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(format!("{} · account", account.display_name));
+            .on_hover_text(tf("rail.account", &[("name", &account.display_name)]));
         avatar::show(
             ui,
             state,
@@ -156,17 +170,17 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     let tiles = [
         (
             icons::CHAT_CIRCLE_DOTS,
-            "Messages",
+            t("rail.messages"),
             Some(Section::Messages),
             badge_label(state.total_unread()),
         ),
         (
             icons::ADDRESS_BOOK,
-            "Contacts",
+            t("rail.contacts"),
             Some(Section::Contacts),
             None,
         ),
-        (icons::GEAR_SIX, "Settings", None, None),
+        (icons::GEAR_SIX, t("info.settings"), None, None),
     ];
     for (i, (icon, hint, target, badge)) in tiles.into_iter().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "three tiles")]

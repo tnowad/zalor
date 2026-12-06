@@ -1,0 +1,53 @@
+//! What the Settings dialog and the app say to each other about backups.
+//!
+//! The dialog never reads or decrypts anything: it sends a [`BackupRequest`] through
+//! [`crate::DesktopHooks::backup_request`] and shows the [`BackupStatus`] the app reports through
+//! [`crate::DesktopHooks::backup_status`]. The work runs on the app's own thread, so the window
+//! stays responsive however large the backup is.
+
+use std::path::PathBuf;
+
+/// A backup job the user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackupRequest {
+    /// Import the text messages of a Zalo PC backup (`ZDB4.0`). `key` is the backup's private
+    /// key (the password the official app asks for); it is used once and not kept.
+    ImportZalo { path: PathBuf, key: String },
+    /// Write zalor's own data (chat cache, imported history, settings) to `path`.
+    Export { path: PathBuf },
+    /// Read an archive written by [`Self::Export`] back into zalor's data.
+    Restore { path: PathBuf },
+}
+
+/// What a finished job says, in words the dialog translates.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum BackupOutcome {
+    /// `messages` messages in `conversations` conversations were imported.
+    Imported {
+        messages: usize,
+        conversations: usize,
+    },
+    /// The archive was written.
+    Exported,
+    /// The archive was restored; zalor must restart to use it.
+    Restored,
+    /// The backup is not a ZDB4.0 file, or the key is wrong.
+    WrongKeyOrFile,
+    /// The backup decrypted but holds no messages zalor can read.
+    NothingFound,
+    /// An I/O or format problem, with the technical detail.
+    Failed(String),
+}
+
+/// What the app is doing for the backup page.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct BackupStatus {
+    /// A job is running: the buttons are off and the progress shows.
+    pub busy: bool,
+    /// 0 to 1, when known.
+    pub fraction: Option<f32>,
+    /// The step the running job is in (a language key such as `backup.step_decrypt`).
+    pub step: Option<&'static str>,
+    /// How the last job ended, until the user starts another.
+    pub outcome: Option<BackupOutcome>,
+}

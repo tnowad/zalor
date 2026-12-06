@@ -1,0 +1,943 @@
+//! The pages of the Settings dialog besides Account and About: general (language, appearance,
+//! start-up), notifications, keyboard shortcuts, and sync and backup.
+//!
+//! Sections follow the official Settings: "General settings" (language, theme, startup),
+//! "Notification settings" (turn on, sound, preview, incoming calls), "Hotkeys" and "Export & sync".
+//! Every control edits an [`AppPrefs`] copy in place; the window reports the change to the app
+//! and applies it (theme, language) on its next pass.
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+
+use chrono::{Local, TimeZone};
+use egui::{RichText, Ui};
+use zalor_model::{ConvId, State};
+
+use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice, format_minute, parse_minute};
+use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
+use crate::dialogs::{DialogAction, card, zoom_row};
+use crate::i18n::{Lang, t, tf};
+use crate::shortcuts::{self, Action, BINDINGS, Scope};
+use crate::theme;
+
+/// What the pages remember between frames.
+#[derive(Default)]
+pub(crate) struct SettingsState {
+    /// A Zalo PC backup the user picked.
+    import_path: Option<PathBuf>,
+    /// The key typed for it. Cleared as soon as the import starts.
+    key: String,
+    /// An archive the user picked to restore, until confirmed.
+    restore_path: Option<PathBuf>,
+    /// A file dialog that is open.
+    pending: Option<(Pick, Receiver<Option<PathBuf>>)>,
+    /// The do-not-disturb fields as typed.
+    dnd_start: Option<String>,
+    dnd_end: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Pick {
+    ZaloBackup,
+    ExportTo,
+    RestoreFrom,
+}
+
+/// The extension of zalor's own archives.
+pub const ARCHIVE_EXTENSION: &str = "zalorbak";
+
+impl SettingsState {
+    /// Opens a native file dialog on its own thread; the answer arrives in [`Self::poll`].
+    fn pick(&mut self, ctx: &egui::Context, what: Pick) {
+        if self.pending.is_some() {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let ctx = ctx.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-backup-dialog".into())
+            .spawn(move || {
+                let dialog = rfd::FileDialog::new();
+                let path = match what {
+                    Pick::ZaloBackup => dialog.set_title(t("backup.pick_zalo")).pick_file(),
+                    Pick::RestoreFrom => dialog
+                        .set_title(t("backup.pick_restore"))
+                        .add_filter(t("backup.archive_filter"), &[ARCHIVE_EXTENSION])
+                        .pick_file(),
+                    Pick::ExportTo => dialog
+                        .set_title(t("backup.pick_export"))
+                        .set_file_name(format!(
+                            "zalor-{}.{ARCHIVE_EXTENSION}",
+                            Local::now().format("%Y%m%d")
+                        ))
+                        .add_filter(t("backup.archive_filter"), &[ARCHIVE_EXTENSION])
+                        .save_file(),
+                };
+                let _ = tx.send(path);
+                ctx.request_repaint();
+            });
+        match spawned {
+            Ok(_) => self.pending = Some((what, rx)),
+            Err(e) => log::warn!("cannot open the file dialog: {e}"),
+        }
+    }
+
+    /// Takes a finished file dialog's answer. Returns a request when the pick completes a job.
+    fn poll(&mut self) -> Option<BackupRequest> {
+        let (what, rx) = self.pending.as_ref()?;
+        let what = *what;
+        let answer = match rx.try_recv() {
+            Ok(path) => path,
+            Err(TryRecvError::Empty) => return None,
+            Err(TryRecvError::Disconnected) => None,
+        };
+        self.pending = None;
+        let path = answer?;
+        match what {
+            Pick::ZaloBackup => {
+                self.import_path = Some(path);
+                None
+            }
+            Pick::RestoreFrom => {
+                self.restore_path = Some(path);
+                None
+            }
+            Pick::ExportTo => Some(BackupRequest::Export { path }),
+        }
+    }
+}
+
+// ---- helpers ---------------------------------------------------------------------------------
+
+/// A switch with an explanation under it.
+fn switch(ui: &mut Ui, value: &mut bool, label: &str, hint: Option<&str>, enabled: bool) {
+    let p = theme::palette(ui);
+    ui.add_enabled_ui(enabled, |ui| {
+        ui.checkbox(value, label);
+        if let Some(hint) = hint {
+            ui.label(RichText::new(hint).size(12.0).color(p.text_secondary));
+        }
+    });
+}
+
+fn note(ui: &mut Ui, text: &str) {
+    let p = theme::palette(ui);
+    ui.label(RichText::new(text).size(12.0).color(p.text_secondary));
+}
+
+// ---- general ---------------------------------------------------------------------------------
+
+pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.language"), |ui| {
+        ui.horizontal(|ui| {
+            ui.label(t("settings.language_label"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                let shown = prefs
+                    .language
+                    .map_or(t("settings.language_system"), Lang::native_name);
+                egui::ComboBox::from_id_salt("zalor-language")
+                    .selected_text(shown)
+                    .show_ui(ui, |ui| {
+                        ui.selectable_value(
+                            &mut prefs.language,
+                            None,
+                            t("settings.language_system"),
+                        );
+                        for lang in Lang::ALL {
+                            ui.selectable_value(
+                                &mut prefs.language,
+                                Some(lang),
+                                lang.native_name(),
+                            );
+                        }
+                    });
+            });
+        });
+        note(ui, t("settings.language_note"));
+    });
+    card(ui, t("settings.appearance"), |ui| {
+        zoom_row(ui);
+        ui.horizontal(|ui| {
+            ui.label(t("settings.theme"));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                for choice in ThemeChoice::ALL.into_iter().rev() {
+                    ui.selectable_value(&mut prefs.theme, choice, t(choice.label_key()));
+                }
+            });
+        });
+        note(ui, t("settings.theme_note"));
+    });
+    card(ui, t("settings.startup"), |ui| {
+        switch(
+            ui,
+            &mut prefs.autostart,
+            t("settings.autostart"),
+            Some(t("settings.autostart_hint")),
+            true,
+        );
+        let autostart = prefs.autostart;
+        switch(
+            ui,
+            &mut prefs.start_minimized,
+            t("settings.start_minimized"),
+            None,
+            autostart,
+        );
+        switch(
+            ui,
+            &mut prefs.close_to_tray,
+            t("settings.close_to_tray"),
+            Some(t("settings.close_to_tray_hint")),
+            true,
+        );
+    });
+}
+
+// ---- notifications ---------------------------------------------------------------------------
+
+pub(crate) fn notifications(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    page: &mut SettingsState,
+) {
+    card(ui, t("settings.notifications"), |ui| {
+        let NotifyPrefs {
+            enabled,
+            sound,
+            preview,
+            calls,
+            dnd,
+        } = &mut prefs.notify;
+        switch(
+            ui,
+            enabled,
+            t("settings.notify_enabled"),
+            Some(t("settings.notify_enabled_hint")),
+            true,
+        );
+        let on = *enabled;
+        switch(ui, sound, t("settings.notify_sound"), None, on);
+        switch(
+            ui,
+            preview,
+            t("settings.notify_preview"),
+            Some(t("settings.notify_preview_hint")),
+            on,
+        );
+        switch(
+            ui,
+            calls,
+            t("settings.notify_calls"),
+            Some(t("settings.notify_calls_hint")),
+            true,
+        );
+        ui.separator();
+        switch(
+            ui,
+            &mut dnd.enabled,
+            t("settings.dnd"),
+            Some(t("settings.dnd_hint")),
+            on,
+        );
+        ui.add_enabled_ui(on && dnd.enabled, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(t("settings.dnd_from"));
+                time_field(ui, &mut page.dnd_start, &mut dnd.start_minute);
+                ui.label(t("settings.dnd_to"));
+                time_field(ui, &mut page.dnd_end, &mut dnd.end_minute);
+            });
+        });
+    });
+    card(ui, t("settings.muted"), |ui| {
+        let now = crate::time_fmt::now().millis();
+        let muted: Vec<(String, i64)> = prefs
+            .mutes
+            .iter()
+            .filter(|(_, until)| **until > now)
+            .map(|(id, until)| (id.clone(), *until))
+            .collect();
+        if muted.is_empty() {
+            note(ui, t("settings.muted_none"));
+        }
+        for (id, until) in muted {
+            let name = state
+                .conversation(&ConvId::new(&id))
+                .map_or(id.as_str(), |c| c.name.as_str())
+                .to_owned();
+            ui.horizontal(|ui| {
+                ui.label(name);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button(t("mute.turn_on")).clicked() {
+                        Arc::make_mut(&mut prefs.mutes).unmute(&id);
+                    }
+                    ui.weak(mute_until_text(until));
+                });
+            });
+        }
+        note(ui, t("settings.muted_hint"));
+    });
+}
+
+/// "until 08:00 07/12" or "until turned on".
+pub(crate) fn mute_until_text(until_ms: i64) -> String {
+    if until_ms == crate::mute::FOREVER {
+        return t("mute.until_turned_on").to_owned();
+    }
+    let when = Local
+        .timestamp_millis_opt(until_ms)
+        .single()
+        .map(|d| d.format("%H:%M %d/%m").to_string())
+        .unwrap_or_default();
+    tf("mute.until", &[("when", &when)])
+}
+
+/// A `HH:MM` text field bound to a minute of the day; a text that does not parse is left alone
+/// until it does.
+fn time_field(ui: &mut Ui, text: &mut Option<String>, minute: &mut u16) {
+    let buffer = text.get_or_insert_with(|| format_minute(*minute));
+    let response = ui.add(egui::TextEdit::singleline(buffer).desired_width(52.0));
+    if response.changed()
+        && let Some(parsed) = parse_minute(buffer)
+    {
+        *minute = parsed;
+    }
+    if response.lost_focus() {
+        *text = None;
+    }
+}
+
+// ---- shortcuts -------------------------------------------------------------------------------
+
+/// The list of shortcuts, grouped by where they work. Shown by the Shortcuts page and by the
+/// help dialog (Ctrl+/).
+pub(crate) fn shortcut_list(ui: &mut Ui) {
+    let p = theme::palette(ui);
+    let ctx = ui.ctx().clone();
+    for scope in [Scope::Global, Scope::Composer, Scope::Viewer] {
+        let mut rows: Vec<(String, String)> = Vec::new();
+        let mut seen = Vec::new();
+        for binding in BINDINGS.iter().filter(|b| b.scope == scope) {
+            let action = binding.action;
+            if seen.contains(&action) {
+                continue;
+            }
+            seen.push(action);
+            // Ctrl+1 to Ctrl+9 are one line.
+            let (label, keys) = match action {
+                Action::GoTo(1) => (
+                    t("shortcuts.go_to").to_owned(),
+                    format!(
+                        "{} - {}",
+                        shortcuts::format(&ctx, &binding.shortcut),
+                        shortcuts::keys_text(&ctx, Action::GoTo(9))
+                    ),
+                ),
+                Action::GoTo(_) => continue,
+                other => (
+                    shortcuts::label(other).to_owned(),
+                    shortcuts::keys_text(&ctx, other),
+                ),
+            };
+            rows.push((label, keys));
+        }
+        if rows.is_empty() {
+            continue;
+        }
+        ui.label(
+            RichText::new(t(scope.label_key()))
+                .font(theme::semibold(14.0))
+                .color(p.text),
+        );
+        for (label, keys) in rows {
+            ui.horizontal(|ui| {
+                ui.label(label);
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.label(RichText::new(keys).monospace().color(p.text_secondary));
+                });
+            });
+        }
+        ui.add_space(8.0);
+    }
+}
+
+pub(crate) fn shortcuts_page(ui: &mut Ui) {
+    card(ui, t("settings.shortcuts"), |ui| {
+        shortcut_list(ui);
+        note(ui, t("settings.shortcuts_note"));
+    });
+}
+
+// ---- backup ----------------------------------------------------------------------------------
+
+/// The Zalo PC import and zalor's own export and restore.
+pub(crate) fn backup(
+    ui: &mut Ui,
+    status: &BackupStatus,
+    page: &mut SettingsState,
+    actions: &mut Vec<DialogAction>,
+) {
+    let p = theme::palette(ui);
+    if let Some(request) = page.poll() {
+        actions.push(DialogAction::Backup(request));
+    }
+    if page.pending.is_some() {
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(200));
+    }
+    let idle = !status.busy;
+
+    card(ui, t("backup.import_title"), |ui| {
+        note(ui, t("backup.import_hint"));
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(idle, egui::Button::new(t("backup.choose_file")))
+                .clicked()
+            {
+                page.pick(ui.ctx(), Pick::ZaloBackup);
+            }
+            match &page.import_path {
+                Some(path) => {
+                    ui.label(
+                        path.file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                    );
+                }
+                None => {
+                    ui.weak(t("backup.no_file"));
+                }
+            }
+        });
+        ui.horizontal(|ui| {
+            ui.label(t("backup.key"));
+            ui.add_enabled(
+                idle,
+                egui::TextEdit::singleline(&mut page.key)
+                    .password(true)
+                    .hint_text(t("backup.key_hint"))
+                    .desired_width(220.0),
+            );
+        });
+        let ready = idle && page.import_path.is_some() && !page.key.trim().is_empty();
+        if ui
+            .add_enabled(
+                ready,
+                egui::Button::new(RichText::new(t("backup.import")).color(p.on_primary))
+                    .fill(p.primary)
+                    .min_size(egui::vec2(0.0, 32.0)),
+            )
+            .clicked()
+            && let Some(path) = page.import_path.clone()
+        {
+            let key = std::mem::take(&mut page.key);
+            actions.push(DialogAction::Backup(BackupRequest::ImportZalo {
+                path,
+                key: key.trim().to_owned(),
+            }));
+        }
+        note(ui, t("backup.import_scope"));
+    });
+
+    card(ui, t("backup.own_title"), |ui| {
+        note(ui, t("backup.own_hint"));
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(idle, egui::Button::new(t("backup.export")))
+                .clicked()
+            {
+                page.pick(ui.ctx(), Pick::ExportTo);
+            }
+            if ui
+                .add_enabled(idle, egui::Button::new(t("backup.restore")))
+                .clicked()
+            {
+                page.pick(ui.ctx(), Pick::RestoreFrom);
+            }
+        });
+        if let Some(path) = page.restore_path.clone() {
+            ui.add_space(4.0);
+            ui.label(
+                RichText::new(tf(
+                    "backup.restore_confirm",
+                    &[(
+                        "file",
+                        &path
+                            .file_name()
+                            .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
+                    )],
+                ))
+                .color(p.warn),
+            );
+            ui.horizontal(|ui| {
+                if ui
+                    .add_enabled(idle, egui::Button::new(t("backup.restore_now")))
+                    .clicked()
+                {
+                    page.restore_path = None;
+                    actions.push(DialogAction::Backup(BackupRequest::Restore { path }));
+                }
+                if ui.button(t("common.cancel")).clicked() {
+                    page.restore_path = None;
+                }
+            });
+        }
+    });
+
+    progress(ui, status);
+}
+
+/// The running job's progress, or how the last one ended.
+fn progress(ui: &mut Ui, status: &BackupStatus) {
+    let p = theme::palette(ui);
+    if status.busy {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.label(status.step.map_or("", t));
+        });
+        if let Some(fraction) = status.fraction {
+            ui.add(egui::ProgressBar::new(fraction.clamp(0.0, 1.0)).show_percentage());
+        }
+        // The job reports from its own thread: keep looking.
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(150));
+    } else if let Some(outcome) = &status.outcome {
+        let (text, color) = outcome_text(outcome, &p);
+        ui.colored_label(color, text);
+    }
+}
+
+fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::Color32) {
+    match outcome {
+        BackupOutcome::Imported {
+            messages,
+            conversations,
+        } => (
+            tf(
+                "backup.done_imported",
+                &[
+                    ("messages", &messages.to_string()),
+                    ("conversations", &conversations.to_string()),
+                ],
+            ),
+            p.text,
+        ),
+        BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
+        BackupOutcome::Restored => (t("backup.done_restored").to_owned(), p.text),
+        BackupOutcome::WrongKeyOrFile => (t("backup.err_key").to_owned(), p.error),
+        BackupOutcome::NothingFound => (t("backup.err_nothing").to_owned(), p.warn),
+        BackupOutcome::Failed(detail) => (tf("backup.err_failed", &[("detail", detail)]), p.error),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use egui::epaint::ClippedShape;
+    use egui::{Event, Pos2, Rect, vec2};
+
+    use super::*;
+    use crate::dialogs::{self, Dialog, DialogContext, Page};
+    use crate::i18n::{Lang, with_lang};
+
+    /// Runs the Settings dialog frame by frame without a window.
+    struct Harness {
+        ctx: egui::Context,
+        time: f64,
+        dialog: Option<Dialog>,
+        prefs: AppPrefs,
+        status: BackupStatus,
+        page: SettingsState,
+        state: State,
+        actions: Vec<DialogAction>,
+    }
+
+    impl Harness {
+        fn new(page: Page) -> Self {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            Self {
+                ctx,
+                time: 0.0,
+                dialog: Some(Dialog::Settings(page)),
+                prefs: AppPrefs::default(),
+                status: BackupStatus::default(),
+                page: SettingsState::default(),
+                state: State::new(),
+                actions: Vec::new(),
+            }
+        }
+
+        fn frame(&mut self, events: Vec<Event>) -> Vec<ClippedShape> {
+            self.time += 0.05;
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let ctx = self.ctx.clone();
+            let mut output = ctx.run_ui(input, |ui| {
+                let mut extra = DialogContext {
+                    prefs: &mut self.prefs,
+                    backup: &self.status,
+                    page: &mut self.page,
+                };
+                let actions = dialogs::show(ui.ctx(), &mut self.dialog, &self.state, &mut extra);
+                self.actions.extend(actions);
+            });
+            output.textures_delta.clear();
+            output.shapes
+        }
+
+        /// Two frames: a modal sizes itself on its first.
+        fn settle(&mut self) -> Vec<ClippedShape> {
+            for _ in 0..4 {
+                self.frame(Vec::new());
+            }
+            self.frame(Vec::new())
+        }
+
+        /// Clicks the painted text `label`. Returns the shapes of the frame after.
+        fn click(&mut self, label: &str) -> Vec<ClippedShape> {
+            let shapes = self.settle();
+            let pos = text_center(&shapes, label)
+                .unwrap_or_else(|| panic!("{label:?} is not painted: {:?}", texts(&shapes)));
+            let button = |pressed| Event::PointerButton {
+                pos,
+                button: egui::PointerButton::Primary,
+                pressed,
+                modifiers: egui::Modifiers::NONE,
+            };
+            self.frame(vec![Event::PointerMoved(pos)]);
+            self.frame(vec![button(true)]);
+            self.frame(vec![button(false)]);
+            self.settle()
+        }
+    }
+
+    fn walk<T>(
+        shape: &egui::Shape,
+        f: &mut impl FnMut(&egui::epaint::TextShape) -> Option<T>,
+    ) -> Option<T> {
+        match shape {
+            egui::Shape::Text(t) => f(t),
+            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, f)),
+            _ => None,
+        }
+    }
+
+    fn texts(shapes: &[ClippedShape]) -> Vec<String> {
+        let mut out = Vec::new();
+        for s in shapes {
+            let _: Option<()> = walk(&s.shape, &mut |t| {
+                out.push(t.galley.text().to_owned());
+                None
+            });
+        }
+        out
+    }
+
+    fn text_center(shapes: &[ClippedShape], want: &str) -> Option<Pos2> {
+        shapes.iter().find_map(|s| {
+            walk(&s.shape, &mut |t| {
+                (t.galley.text() == want).then(|| t.pos + t.galley.rect.center().to_vec2())
+            })
+        })
+    }
+
+    fn painted(shapes: &[ClippedShape], want: &str) -> bool {
+        texts(shapes).iter().any(|t| t == want)
+    }
+
+    #[test]
+    fn every_page_draws_in_both_languages() {
+        let pages = [
+            (Page::General, "Appearance", "Giao diện"),
+            (
+                Page::Notifications,
+                "Notify new messages",
+                "Báo tin nhắn mới",
+            ),
+            (Page::Shortcuts, "Keyboard shortcuts", "Phím tắt"),
+            (
+                Page::Sync,
+                "Import a Zalo PC backup",
+                "Nhập bản sao lưu từ Zalo PC",
+            ),
+            (Page::About, "About zalor", "Giới thiệu zalor"),
+        ];
+        for (page, en, vi) in pages {
+            let mut h = Harness::new(page);
+            let shapes = with_lang(Lang::En, || {
+                h.frame(Vec::new());
+                h.frame(Vec::new())
+            });
+            assert!(painted(&shapes, en), "{page:?} (en): {:?}", texts(&shapes));
+            let shapes = with_lang(Lang::Vi, || {
+                h.frame(Vec::new());
+                h.frame(Vec::new())
+            });
+            assert!(painted(&shapes, vi), "{page:?} (vi): {:?}", texts(&shapes));
+        }
+    }
+
+    #[test]
+    fn the_nav_lists_the_sections() {
+        let mut h = Harness::new(Page::General);
+        let shapes = with_lang(Lang::En, || {
+            h.frame(Vec::new());
+            h.frame(Vec::new())
+        });
+        for tab in [
+            "General",
+            "Notifications",
+            "Shortcuts",
+            "Sync & backup",
+            "About",
+        ] {
+            assert!(painted(&shapes, tab), "{tab}: {:?}", texts(&shapes));
+        }
+    }
+
+    #[test]
+    fn the_general_switches_edit_the_preferences() {
+        let mut h = Harness::new(Page::General);
+        with_lang(Lang::En, || {
+            assert!(!h.prefs.autostart);
+            h.click("Start zalor when I log in");
+            assert!(h.prefs.autostart);
+            h.click("Start zalor when I log in");
+            assert!(!h.prefs.autostart);
+
+            // Start minimised needs start-at-login first.
+            h.click("Start minimised to the tray");
+            assert!(!h.prefs.start_minimized);
+            h.click("Start zalor when I log in");
+            h.click("Start minimised to the tray");
+            assert!(h.prefs.autostart && h.prefs.start_minimized);
+
+            assert_eq!(h.prefs.theme, ThemeChoice::System);
+            h.click("Dark");
+            assert_eq!(h.prefs.theme, ThemeChoice::Dark);
+            h.click("Light");
+            assert_eq!(h.prefs.theme, ThemeChoice::Light);
+        });
+    }
+
+    #[test]
+    fn the_language_picker_changes_the_language_preference() {
+        let mut h = Harness::new(Page::General);
+        with_lang(Lang::En, || {
+            assert_eq!(h.prefs.language, None);
+            h.click("System default");
+            h.click("Tiếng Việt");
+            assert_eq!(h.prefs.language, Some(Lang::Vi));
+        });
+    }
+
+    #[test]
+    fn the_notification_switches_edit_the_preferences() {
+        let mut h = Harness::new(Page::Notifications);
+        with_lang(Lang::En, || {
+            assert!(h.prefs.notify.sound && h.prefs.notify.preview);
+            h.click("Play a sound");
+            assert!(!h.prefs.notify.sound);
+            h.click("Show message previews");
+            assert!(!h.prefs.notify.preview);
+            h.click("Incoming call notifications");
+            assert!(!h.prefs.notify.calls);
+            h.click("Do not disturb");
+            assert!(h.prefs.notify.dnd.enabled);
+            // Everything below the master switch greys out with it.
+            h.click("Notify new messages");
+            assert!(!h.prefs.notify.enabled);
+            h.click("Play a sound");
+            assert!(!h.prefs.notify.sound, "a disabled switch must not toggle");
+        });
+    }
+
+    #[test]
+    fn muted_conversations_are_listed_and_can_be_turned_on() {
+        let mut h = Harness::new(Page::Notifications);
+        let now = crate::time_fmt::now().millis();
+        Arc::make_mut(&mut h.prefs.mutes).mute("someone", now + 3_600_000);
+        Arc::make_mut(&mut h.prefs.mutes).mute("expired", now - 1);
+        with_lang(Lang::En, || {
+            let shapes = h.settle();
+            assert!(painted(&shapes, "someone"), "{:?}", texts(&shapes));
+            assert!(!painted(&shapes, "expired"));
+            h.click("Turn notifications on");
+        });
+        assert!(!h.prefs.mutes.is_muted("someone", now));
+    }
+
+    #[test]
+    fn the_shortcuts_page_lists_the_registry() {
+        let mut h = Harness::new(Page::Shortcuts);
+        let shapes = with_lang(Lang::En, || {
+            h.frame(Vec::new());
+            h.frame(Vec::new())
+        });
+        let all = texts(&shapes);
+        for want in [
+            "Search conversations",
+            "Create a group",
+            "Ctrl+F",
+            "Ctrl+Shift+B",
+        ] {
+            assert!(all.iter().any(|t| t == want), "{want}: {all:?}");
+        }
+    }
+
+    /// Everything in the registry is listed, in its group, with its keys.
+    #[test]
+    fn the_shortcut_list_covers_the_registry() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut output = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 2000.0))),
+                ..Default::default()
+            },
+            |ui| {
+                with_lang(Lang::En, || shortcut_list(ui));
+            },
+        );
+        output.textures_delta.clear();
+        let all = texts(&output.shapes);
+        for want in [
+            "Anywhere",
+            "In the message box",
+            "In the picture viewer",
+            "Bold",
+            "Ctrl+B",
+            "Italic",
+            "Ctrl+Shift+B",
+            "Ctrl+,",
+            "Ctrl+/",
+            "Go to conversation 1-9",
+            "Ctrl+1 - Ctrl+9",
+            "Next picture",
+        ] {
+            assert!(all.iter().any(|t| t == want), "{want}: {all:?}");
+        }
+    }
+
+    #[test]
+    fn the_shortcut_help_dialog_draws() {
+        let mut h = Harness::new(Page::General);
+        h.dialog = Some(Dialog::Shortcuts);
+        let shapes = with_lang(Lang::Vi, || {
+            h.frame(Vec::new());
+            h.frame(Vec::new())
+        });
+        assert!(painted(&shapes, "Phím tắt"), "{:?}", texts(&shapes));
+        assert!(painted(&shapes, "Tìm kiếm hội thoại"));
+    }
+
+    #[test]
+    fn backup_buttons_wait_for_a_file_and_a_key() {
+        let mut h = Harness::new(Page::Sync);
+        with_lang(Lang::En, || {
+            // No file, no key: Import does nothing.
+            h.click("Import messages");
+            assert!(h.actions.is_empty());
+            h.page.import_path = Some(PathBuf::from("/tmp/zalo.zdb"));
+            h.click("Import messages");
+            assert!(h.actions.is_empty(), "still no key");
+            h.page.key = " secret ".into();
+            h.click("Import messages");
+        });
+        assert_eq!(
+            h.actions,
+            [DialogAction::Backup(BackupRequest::ImportZalo {
+                path: PathBuf::from("/tmp/zalo.zdb"),
+                key: "secret".into(),
+            })]
+        );
+        // The key is not kept after it was used.
+        assert!(h.page.key.is_empty());
+    }
+
+    #[test]
+    fn restoring_asks_first() {
+        let mut h = Harness::new(Page::Sync);
+        h.page.restore_path = Some(PathBuf::from("/tmp/mine.zalorbak"));
+        with_lang(Lang::En, || {
+            let shapes = h.settle();
+            assert!(
+                texts(&shapes)
+                    .iter()
+                    .any(|t| t.starts_with("Restore from mine.zalorbak?")),
+                "{:?}",
+                texts(&shapes)
+            );
+            assert!(h.actions.is_empty());
+            h.click("Restore");
+        });
+        assert_eq!(
+            h.actions,
+            [DialogAction::Backup(BackupRequest::Restore {
+                path: PathBuf::from("/tmp/mine.zalorbak")
+            })]
+        );
+        assert!(h.page.restore_path.is_none());
+    }
+
+    #[test]
+    fn a_running_job_shows_progress_and_locks_the_buttons() {
+        let mut h = Harness::new(Page::Sync);
+        h.page.import_path = Some(PathBuf::from("/tmp/zalo.zdb"));
+        h.page.key = "k".into();
+        h.status = BackupStatus {
+            busy: true,
+            fraction: Some(0.5),
+            step: Some("backup.step_read"),
+            outcome: None,
+        };
+        with_lang(Lang::En, || {
+            let shapes = h.settle();
+            assert!(
+                painted(&shapes, "Reading messages…"),
+                "{:?}",
+                texts(&shapes)
+            );
+            h.click("Import messages");
+            h.click("Export…");
+        });
+        assert!(h.actions.is_empty());
+        assert!(h.page.pending.is_none(), "no file dialog while busy");
+    }
+
+    #[test]
+    fn outcomes_are_worded_in_the_current_language() {
+        let mut h = Harness::new(Page::Sync);
+        let cases = [
+            (
+                BackupOutcome::Imported {
+                    messages: 401,
+                    conversations: 2,
+                },
+                "Imported 401 messages in 2 conversations.",
+                "Đã nhập 401 tin nhắn trong 2 cuộc trò chuyện.",
+            ),
+            (
+                BackupOutcome::Exported,
+                "Backup saved.",
+                "Đã lưu bản sao lưu.",
+            ),
+            (
+                BackupOutcome::WrongKeyOrFile,
+                "That is not a Zalo PC backup, or the key is wrong.",
+                "Đây không phải bản sao lưu Zalo PC, hoặc khóa không đúng.",
+            ),
+        ];
+        for (outcome, en, vi) in cases {
+            h.status.outcome = Some(outcome);
+            let shapes = with_lang(Lang::En, || h.settle());
+            assert!(painted(&shapes, en), "{:?}", texts(&shapes));
+            let shapes = with_lang(Lang::Vi, || h.settle());
+            assert!(painted(&shapes, vi), "{:?}", texts(&shapes));
+        }
+    }
+}

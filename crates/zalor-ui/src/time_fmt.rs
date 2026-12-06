@@ -3,6 +3,7 @@
 //! The pure formatting rules take naive local date-times, so the tests do not depend on the
 //! machine's time zone; the wrappers convert [`Timestamp`]s with [`Local`].
 
+use crate::i18n::{t, tf};
 use chrono::{DateTime, Datelike, Local, NaiveDate, NaiveDateTime, Offset, TimeZone, Weekday};
 use zalor_model::Timestamp;
 
@@ -62,13 +63,13 @@ pub fn clock(ts: Timestamp) -> String {
 
 fn weekday_short(day: Weekday) -> &'static str {
     match day {
-        Weekday::Mon => "Mon",
-        Weekday::Tue => "Tue",
-        Weekday::Wed => "Wed",
-        Weekday::Thu => "Thu",
-        Weekday::Fri => "Fri",
-        Weekday::Sat => "Sat",
-        Weekday::Sun => "Sun",
+        Weekday::Mon => t("time.mon"),
+        Weekday::Tue => t("time.tue"),
+        Weekday::Wed => t("time.wed"),
+        Weekday::Thu => t("time.thu"),
+        Weekday::Fri => t("time.fri"),
+        Weekday::Sat => t("time.sat"),
+        Weekday::Sun => t("time.sun"),
     }
 }
 
@@ -77,8 +78,8 @@ fn weekday_short(day: Weekday) -> &'static str {
 pub fn day_label(date: NaiveDate, today: NaiveDate) -> String {
     let days = (today - date).num_days();
     match days {
-        0 => "Today".to_owned(),
-        1 => "Yesterday".to_owned(),
+        0 => t("time.today").to_owned(),
+        1 => t("time.yesterday").to_owned(),
         2..=6 => format!(
             "{} {}",
             weekday_short(date.weekday()),
@@ -101,15 +102,15 @@ pub fn relative(at: NaiveDateTime, now: NaiveDateTime) -> String {
     let elapsed = now - at;
     let minutes = elapsed.num_minutes();
     if minutes < 1 {
-        return "now".to_owned();
+        return t("time.now").to_owned();
     }
     if minutes < 60 {
-        return format!("{minutes} min");
+        return tf("time.minutes", &[("n", &minutes.to_string())]);
     }
     let days = (now.date() - at.date()).num_days();
     match days {
-        0 => format!("{} h", elapsed.num_hours()),
-        1 => "Yesterday".to_owned(),
+        0 => tf("time.hours", &[("n", &elapsed.num_hours().to_string())]),
+        1 => t("time.yesterday").to_owned(),
         2..=6 => weekday_short(at.weekday()).to_owned(),
         _ if at.year() == now.year() => at.format("%d/%m").to_string(),
         _ => at.format("%d/%m/%y").to_string(),
@@ -191,5 +192,40 @@ mod tests {
         let early = at(2026, 12, 7, 0, 30);
         assert_eq!(relative(at(2026, 12, 6, 23, 0), early), "Yesterday");
         assert_eq!(relative(at(2026, 12, 7, 0, 10), early), "20 min");
+    }
+
+    /// The Vietnamese forms: "Hôm nay", "Hôm qua", "T6 04/12/2026", "Vừa xong", "5 phút", "3 giờ".
+    #[test]
+    fn vietnamese_formats() {
+        use crate::i18n::{Lang, with_lang};
+        with_lang(Lang::Vi, || {
+            let today = date(2026, 12, 6); // a Sunday
+            assert_eq!(day_label(today, today), "Hôm nay");
+            assert_eq!(day_label(date(2026, 12, 5), today), "Hôm qua");
+            assert_eq!(day_label(date(2026, 12, 4), today), "T6 04/12/2026");
+            assert_eq!(day_label(date(2026, 12, 1), today), "T3 01/12/2026");
+            assert_eq!(day_label(date(2026, 11, 29), today), "29/11/2026");
+            assert_eq!(
+                time_separator(at(2026, 12, 6, 15, 38), today),
+                "15:38 Hôm nay"
+            );
+            let now = at(2026, 12, 6, 18, 30);
+            assert_eq!(relative(at(2026, 12, 6, 18, 30), now), "Vừa xong");
+            assert_eq!(relative(at(2026, 12, 6, 18, 25), now), "5 phút");
+            assert_eq!(relative(at(2026, 12, 6, 15, 30), now), "3 giờ");
+            assert_eq!(relative(at(2026, 12, 5, 23, 0), now), "Hôm qua");
+            assert_eq!(relative(at(2026, 12, 4, 12, 0), now), "T6");
+            // The week starts on Monday and ends on Sunday: CN.
+            assert_eq!(relative(at(2026, 12, 6, 0, 0), at(2026, 12, 8, 9, 0)), "CN");
+            // Dates are the same in both languages.
+            assert_eq!(relative(at(2026, 11, 29, 12, 0), now), "29/11");
+            assert_eq!(relative(at(2025, 12, 29, 12, 0), now), "29/12/25");
+        });
+    }
+
+    /// Every label in the English forms still reads as before.
+    #[test]
+    fn english_is_the_default() {
+        assert_eq!(crate::i18n::language(), crate::i18n::Lang::En);
     }
 }

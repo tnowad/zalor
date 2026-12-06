@@ -2,6 +2,7 @@
 //! cards (join, decline, edit, delete), note rows, and the info-panel section bodies that list
 //! them.
 
+use crate::i18n::{t, tf};
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, vec2};
 use zalor_model::group_tools::{
     Note, Poll, PollId, PollResults, Reminder, ReminderResponse, Repeat,
@@ -26,27 +27,27 @@ pub enum PollAction {
 fn poll_tags(poll: &Poll, results: &PollResults, now: Timestamp) -> String {
     let mut tags = Vec::new();
     if poll.closed {
-        tags.push("Locked".to_owned());
+        tags.push(t("tools.locked").to_owned());
     } else if let Some(d) = poll.deadline {
         if now >= d {
-            tags.push("Ended".to_owned());
+            tags.push(t("tools.ended").to_owned());
         } else {
-            tags.push(format!("Ends {}", when(d)));
+            tags.push(tf("tools.ends", &[("when", &when(d))]));
         }
     }
     tags.push(
         if poll.multi {
-            "Multiple choice"
+            t("tools.multiple")
         } else {
-            "One choice"
+            t("tools.single")
         }
         .to_owned(),
     );
     if poll.anonymous {
-        tags.push("Hidden voters".to_owned());
+        tags.push(t("tools.hidden_voters").to_owned());
     }
     if poll.hide_results && !results.visible {
-        tags.push("Results after voting".to_owned());
+        tags.push(t("tools.results_after").to_owned());
     }
     tags.join(" · ")
 }
@@ -188,14 +189,14 @@ pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollActio
     }
     ui.horizontal(|ui| {
         let voters = match results.voters {
-            0 => "No votes yet".to_owned(),
-            1 => "1 person voted".to_owned(),
-            n => format!("{n} people voted"),
+            0 => t("tools.no_votes").to_owned(),
+            1 => t("tools.one_voted").to_owned(),
+            n => tf("tools.people_voted", &[("n", &n.to_string())]),
         };
-        if ui.link(voters).on_hover_text("Details").clicked() {
+        if ui.link(voters).on_hover_text(t("tools.details")).clicked() {
             action = Some(PollAction::Details);
         }
-        if open && poll.joined && ui.small_button("Unvote").clicked() {
+        if open && poll.joined && ui.small_button(t("tools.unvote")).clicked() {
             action = Some(PollAction::Unvote);
         }
     });
@@ -221,10 +222,10 @@ pub fn schedule_text(r: &Reminder, now: Timestamp) -> String {
         if let Some(next) = r.next(now, utc_offset_s())
             && next != r.start
         {
-            text = format!("{text} · next {}", when(next));
+            text = tf("tools.next", &[("text", &text), ("when", &when(next))]);
         }
     } else if r.start < now {
-        text = format!("{text} · past");
+        text = tf("tools.past", &[("text", &text)]);
     }
     text
 }
@@ -254,28 +255,37 @@ pub fn reminder_card(
             let joined = r.my_response == ReminderResponse::Accepted;
             let declined = r.my_response == ReminderResponse::Declined;
             if ui
-                .selectable_label(joined, format!("Join ({})", r.accepted))
+                .selectable_label(
+                    joined,
+                    tf("tools.join_n", &[("n", &r.accepted.to_string())]),
+                )
                 .clicked()
             {
                 action = Some(ReminderAction::Join);
             }
             if ui
-                .selectable_label(declined, format!("Decline ({})", r.declined))
+                .selectable_label(
+                    declined,
+                    tf("tools.decline_n", &[("n", &r.declined.to_string())]),
+                )
                 .clicked()
             {
                 action = Some(ReminderAction::Decline);
             }
-            if ui.small_button("Who").clicked() {
+            if ui.small_button(t("tools.who")).clicked() {
                 action = Some(ReminderAction::Details);
             }
         }
         if ui
-            .small_button(format!("{} Edit", icons::PENCIL_SIMPLE))
+            .small_button(format!("{} {}", icons::PENCIL_SIMPLE, t("tools.edit")))
             .clicked()
         {
             action = Some(ReminderAction::Edit);
         }
-        if ui.small_button(format!("{} Delete", icons::X)).clicked() {
+        if ui
+            .small_button(format!("{} {}", icons::X, t("common.delete")))
+            .clicked()
+        {
             action = Some(ReminderAction::Delete);
         }
     });
@@ -342,20 +352,20 @@ fn status(
     out: &mut Vec<Intent>,
 ) -> bool {
     let Some(board) = state.group_tools().board(conv) else {
-        ui.weak("Loading…");
+        ui.weak(t("common.loading"));
         return false;
     };
     if let Some(e) = &board.error
         && !has
     {
-        ui.weak(format!("Could not load: {e}"));
-        if ui.link("Retry").clicked() {
+        ui.weak(tf("tools.err_load", &[("e", &e.to_string())]));
+        if ui.link(t("common.retry")).clicked() {
             out.push(Intent::Reload { conv: conv.clone() });
         }
         return false;
     }
     if board.loading && !board.loaded {
-        ui.weak("Loading…");
+        ui.weak(t("common.loading"));
         return false;
     }
     if !has {
@@ -373,14 +383,21 @@ fn create_link(ui: &mut Ui, label: &str) -> bool {
 pub fn polls_section(ui: &mut Ui, state: &State, conv: &ConvId, now: Timestamp) -> Vec<Intent> {
     let mut out = Vec::new();
     padded(ui, |ui| {
-        if create_link(ui, "Create poll") {
+        if create_link(ui, t("tools.create_poll")) {
             out.push(Intent::Open(ToolDialog::create_poll(conv)));
         }
         let polls: &[Poll] = state
             .group_tools()
             .board(conv)
             .map_or(&[], |b| b.polls.as_slice());
-        if status(ui, state, conv, "No polls yet", !polls.is_empty(), &mut out) {
+        if status(
+            ui,
+            state,
+            conv,
+            t("tools.no_polls"),
+            !polls.is_empty(),
+            &mut out,
+        ) {
             for poll in polls {
                 ui.add_space(6.0);
                 ui.push_id(("poll", poll.id), |ui| {
@@ -444,14 +461,21 @@ pub fn reminders_section(
 ) -> Vec<Intent> {
     let mut out = Vec::new();
     padded(ui, |ui| {
-        if create_link(ui, "Create reminder") {
+        if create_link(ui, t("tools.create_reminder")) {
             out.push(Intent::Open(ToolDialog::create_reminder(conv)));
         }
         let list: &[Reminder] = state
             .group_tools()
             .board(conv)
             .map_or(&[], |b| b.reminders.as_slice());
-        if status(ui, state, conv, "No reminders", !list.is_empty(), &mut out) {
+        if status(
+            ui,
+            state,
+            conv,
+            t("tools.no_reminders"),
+            !list.is_empty(),
+            &mut out,
+        ) {
             for r in list {
                 ui.add_space(6.0);
                 ui.push_id(("reminder", &r.id), |ui| {
@@ -469,14 +493,21 @@ pub fn reminders_section(
 pub fn notes_section(ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
     let mut out = Vec::new();
     padded(ui, |ui| {
-        if create_link(ui, "Create note") {
+        if create_link(ui, t("tools.create_note")) {
             out.push(Intent::Open(ToolDialog::create_note(conv)));
         }
         let list: &[Note] = state
             .group_tools()
             .board(conv)
             .map_or(&[], |b| b.notes.as_slice());
-        if status(ui, state, conv, "No notes", !list.is_empty(), &mut out) {
+        if status(
+            ui,
+            state,
+            conv,
+            t("tools.no_notes"),
+            !list.is_empty(),
+            &mut out,
+        ) {
             for n in list {
                 ui.add_space(6.0);
                 ui.push_id(("note", &n.id), |ui| {
