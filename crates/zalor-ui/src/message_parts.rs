@@ -22,9 +22,10 @@ use crate::message_log::{LogAction, human_size};
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, media};
 
-/// Height of a reply quote block inside a bubble, and its gap to the text.
-pub(crate) const QUOTE_HEIGHT: f32 = 44.0;
-pub(crate) const QUOTE_GAP: f32 = 6.0;
+/// Height of a reply quote block inside a bubble (8 px padding around a 13 px title and line,
+/// each on a 19.5 px line, 4 px apart), and its gap to the text.
+pub(crate) const QUOTE_HEIGHT: f32 = 59.0;
+pub(crate) const QUOTE_GAP: f32 = 8.0;
 /// Gap between album cells.
 const ALBUM_GAP: f32 = 2.0;
 const ALBUM_MAX_WIDTH: f32 = 360.0;
@@ -60,21 +61,40 @@ pub(crate) fn quote_of(body: &MessageBody) -> Option<&ReplyQuote> {
     }
 }
 
-/// The quote block: an accent bar, the quoted sender and one line of the quoted text, and a
-/// thumbnail of quoted media. A click scrolls nowhere yet; it is informative.
-pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect) {
+/// The quote block: a 3 px accent bar, the quoted sender and one line of the quoted text, and a
+/// thumbnail of quoted media, on the quote tint of an own (`own`) or another's bubble. A click
+/// scrolls nowhere yet; it is informative.
+pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect, own: bool) {
     let p = theme::palette(ui);
     let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(4), p.input_bg);
+    let fill = if own { p.quote_own } else { p.quote_other };
+    painter.rect_filled(
+        rect,
+        CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: 3,
+            se: 3,
+        },
+        fill,
+    );
     painter.rect_filled(
         Rect::from_min_size(rect.min, vec2(3.0, rect.height())),
-        CornerRadius::same(2),
+        CornerRadius {
+            nw: 2,
+            sw: 2,
+            ne: 0,
+            se: 0,
+        },
         p.primary,
     );
-    let mut text_left = rect.min.x + 10.0;
+    let mut text_left = rect.min.x + 11.0;
     if let Some(url) = &quote.thumb_url {
-        let thumb =
-            Rect::from_min_size(rect.min + vec2(8.0, 4.0), Vec2::splat(rect.height() - 8.0));
+        let side = 40.0_f32.min(rect.height() - 16.0);
+        let thumb = Rect::from_min_size(
+            Pos2::new(text_left, rect.center().y - side / 2.0),
+            Vec2::splat(side),
+        );
         if let Some(texture) = media::texture(ui, state, url) {
             egui::Image::new(&texture)
                 .corner_radius(3.0)
@@ -84,33 +104,32 @@ pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect
         }
         text_left = thumb.max.x + 8.0;
     }
-    let width = (rect.max.x - text_left - 6.0).max(10.0);
+    let width = (rect.max.x - text_left - 8.0).max(10.0);
     let name = quote
         .sender
         .as_ref()
         .map_or("Reply", |s| state.display_name(s));
     let line = |text: String, font: FontId, color: Color32| {
         let mut job = LayoutJob::simple_singleline(text, font, color);
+        for section in &mut job.sections {
+            section.format.line_height = Some(19.5);
+        }
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         painter.layout_job(job)
     };
-    let header = line(
-        format!("{} {name}", icons::ARROW_BEND_UP_LEFT),
-        theme::semibold(12.0),
-        p.text_secondary,
-    );
+    let header = line(name.to_owned(), theme::semibold(13.0), p.text);
     let body = line(
         quote.text.lines().next().unwrap_or_default().to_owned(),
         theme::regular(13.0),
-        p.text,
+        p.text_secondary,
     );
     painter.galley(
-        Pos2::new(text_left, rect.min.y + 4.0),
+        Pos2::new(text_left, rect.min.y + 8.0),
         header,
         Color32::PLACEHOLDER,
     );
     painter.galley(
-        Pos2::new(text_left, rect.max.y - 4.0 - body.size().y),
+        Pos2::new(text_left, rect.max.y - 8.0 - body.size().y),
         body,
         Color32::PLACEHOLDER,
     );
@@ -621,14 +640,17 @@ pub(crate) fn paint_card(
 
 // ---- notices -----------------------------------------------------------------------------------
 
-/// A system line, centred and grey.
+/// A system line: 13 px, grey, centred, on 19.5 px lines.
 pub(crate) fn notice_galley(painter: &Painter, p: &Palette, text: &str, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::simple(
         text.to_owned(),
         theme::regular(13.0),
         p.text_secondary,
-        (width * 0.8).max(120.0),
+        (width * 0.9 - 20.0).max(120.0),
     );
+    for section in &mut job.sections {
+        section.format.line_height = Some(19.5);
+    }
     job.halign = egui::Align::Center;
     painter.layout_job(job)
 }

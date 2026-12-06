@@ -1,25 +1,29 @@
-//! `MessageLog`: the virtualised, bottom-pinned message list (docs/stage2-ui.md §3), styled after
-//! docs/ui-reference.md §2 S3/S4.
+//! `MessageLog`: the virtualised, bottom-pinned message list (docs/stage2-ui.md §3), laid out
+//! after the official client's message view (docs/ui-message-view.md).
 //!
 //! - Built on `ScrollArea::vertical().stick_to_bottom(true).show_viewport(..)`; only rows that
 //!   intersect the viewport are laid out and painted. The view follows new messages only while it
 //!   is at the bottom (or the new message is the user's own).
 //! - Row heights are cached by [`HeightKey`] and summed into a [`Geometry`]. Each row's height
-//!   includes the space above it (6 px inside a sender run, 16 px at a new run), so the geometry
-//!   gap is zero. The per-row data ([`Rows`]) is rebuilt only when the conversation's messages or
-//!   the log's width change, so an idle frame does no work per message.
+//!   includes its separator and the space under it (4 px before the same sender, 8 px before
+//!   another, 16 px around system lines), so the geometry gap is zero. The per-row data
+//!   ([`Rows`]) is rebuilt only when the conversation's messages or the log's width change, so an
+//!   idle frame does no work per message.
 //! - Rows are measured lazily: newest first, within a time budget per frame, and always the
 //!   visible ones; the rest use an estimate until then. Opening a long history or resizing the
 //!   window therefore never lays out thousands of rows in one frame.
 //! - When older history is prepended, the row at the top of the viewport is kept in place
 //!   ([`Anchor`]), so the view does not jump.
-//! - Day separators, and time separators after a long pause, as pills.
-//! - Incoming runs get the sender's avatar beside the first bubble and, in groups, the sender's
-//!   name inside it. The time shows once per cluster, on its last bubble; the newest outgoing
-//!   message gets a delivery-status pill.
-//! - Reactions ([`crate::reactions`]) are a chip on the bubble's bottom-right corner (a click
-//!   lists who reacted); hovering a bubble shows the react button with its palette, and the
-//!   right-click menu offers the palette, Pin/Unpin and Copy.
+//! - Messages form blocks (one sender, no 30-minute pause, one day). The first incoming row of a
+//!   block gets the sender's avatar and, in groups, the name; the last shows the time. Date
+//!   separators and time separators after a long pause are pills; the newest outgoing message
+//!   gets a delivery-status pill.
+//! - Text, files and cards sit in shadowed bubbles; pictures, albums, videos and stickers stand
+//!   alone with their time under them.
+//! - Reactions ([`crate::reactions`]) are a chip on the bubble's bottom edge (a click lists who
+//!   reacted) beside the react button, which shows on hover and on the newest message from
+//!   someone else. Hovering a bubble shows round reply and "more" buttons beside it; the
+//!   right-click menu offers the same palette, Pin/Unpin, Reply and Copy.
 //! - [`MessageLog::jump_to`] scrolls to a message and highlights it (pinned messages).
 //! - Links in text are clickable.
 //! - Asks for older history when the viewport nears the top.
@@ -84,46 +88,79 @@ pub enum LogAction {
     },
 }
 
+// Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
+
 const HEADER: f32 = 32.0;
 /// Space under the newest row, so it does not touch the composer.
 const BOTTOM_PAD: f32 = 20.0;
-const PAD: Vec2 = vec2(12.0, 10.0);
-const RADIUS: u8 = 8;
-/// Space between the log's sides and the bubbles.
-const EDGE: f32 = 12.0;
+/// Inside a framed bubble: 12 px of padding within a 1 px border.
+const PAD: Vec2 = vec2(13.0, 13.0);
+const RADIUS: u8 = 6;
+/// Space between the log's sides and the rows.
+const EDGE: f32 = 16.0;
 const AVATAR: f32 = 40.0;
-/// Avatar plus its gap to the bubble.
-const AVATAR_COLUMN: f32 = AVATAR + 8.0;
-const GAP_IN_RUN: f32 = 6.0;
-const GAP_NEW_RUN: f32 = 16.0;
+/// From a row's left edge to its bubbles, own rows included: the avatar and its gap.
+const AVATAR_COLUMN: f32 = 50.0;
+/// Room the message wrapper always leaves beside the widest bubble.
+const WRAPPER_SLACK: f32 = 88.0;
+/// Space under a row: before the same sender's next row, before another sender's, and around
+/// system lines. None before a separator, which brings its own.
+const GAP_SAME_SENDER: u8 = 4;
+const GAP_OTHER_SENDER: u8 = 8;
+const GAP_BLOCK: u8 = 16;
+/// Text sizes, with the line heights the reference lays them out at.
+const BODY_SIZE: f32 = 15.0;
+const BODY_LINE: f32 = 22.0;
+const NAME_SIZE: f32 = 13.0;
+const NAME_LINE: f32 = 19.5;
+/// Under the sender name.
+const NAME_GAP: f32 = 4.0;
+const TIME_SIZE: f32 = 12.0;
+const TIME_LINE: f32 = 18.0;
+/// Above the send time.
+const TIME_GAP: f32 = 4.0;
+/// Date and time separators: a pill at least this wide, with this much room above and below.
 const PILL_HEIGHT: f32 = 22.0;
-/// A separator pill and the space under it.
-const SEPARATOR: f32 = PILL_HEIGHT + 12.0;
-const CHIP_HEIGHT: f32 = 20.0;
-const STATUS_HEIGHT: f32 = 18.0;
-const LIKE_SIZE: f32 = 24.0;
+const PILL_MIN_WIDTH: f32 = 116.0;
+const PILL_TEXT: f32 = 13.0;
+const SEPARATOR_MARGIN: f32 = 16.0;
+const SEPARATOR: f32 = SEPARATOR_MARGIN + PILL_HEIGHT + SEPARATOR_MARGIN;
+/// The react button and the reaction chip straddle the bubble's bottom edge, this far in from
+/// its right side; this much room under the bubble keeps them off the next row.
+const REACT_SPACE: f32 = 12.0;
+const REACT_SIZE: f32 = 24.0;
+const REACT_INSET: f32 = 4.0;
+const CHIP_HEIGHT: f32 = 22.0;
+/// The delivery-status pill under the newest own message.
+const STATUS_GAP: f32 = 4.0;
+const STATUS_HEIGHT: f32 = 22.0;
+/// The round buttons beside a hovered bubble: their size, spacing, distance from the bubble and
+/// from its bottom edge.
+const MENU_BUTTON: f32 = 24.0;
+const MENU_SPACING: f32 = 4.0;
+const MENU_OFFSET: f32 = 8.0;
+/// The row under a picture that holds its send time.
+const MEDIA_TIME: f32 = 26.0;
 const MAX_PICTURE: f32 = 320.0;
-const MEDIA_PAD: f32 = 4.0;
-/// A caption under a picture: the room left of its text, the gap above it, and the narrowest it
-/// wraps at (a small picture still gets a readable line).
-const CAPTION_INSET: f32 = 6.0;
-const CAPTION_GAP: f32 = 4.0;
+const PICTURE_RADIUS: u8 = 8;
+/// A caption under a picture: its side padding, the space above and below it, and the narrowest
+/// it wraps at (a small picture still gets a readable line).
+const CAPTION_PAD_X: f32 = 12.0;
+const CAPTION_TOP: f32 = 7.0;
+const CAPTION_BOTTOM: f32 = 10.0;
 const CAPTION_MIN_WIDTH: f32 = 160.0;
-const STICKER: f32 = 120.0;
-const FILE_CARD_WIDTH: f32 = 300.0;
-const FILE_CARD_HEIGHT: f32 = 44.0;
+const STICKER: f32 = 130.0;
+const FILE_CARD_WIDTH: f32 = 374.0;
+const FILE_CARD_HEIGHT: f32 = 48.0;
+/// The narrowest text bubble: a 40 px text box in its padding.
+const MIN_TEXT_BUBBLE: f32 = 40.0 + 2.0 * PAD.x;
 const LOAD_OLDER_WITHIN: f32 = 300.0;
-/// A new sender run starts after this many milliseconds of silence.
-const RUN_BREAK_MS: i64 = 5 * 60 * 1000;
-/// A time separator is drawn after this much silence within a day.
-const TIME_SEPARATOR_MS: i64 = 60 * 60 * 1000;
+/// A new block, under a time separator, starts after this much silence (the reference's
+/// `time_to_break_block_messages`).
+const BLOCK_BREAK_MS: i64 = 30 * 60 * 1000;
 const MAX_CACHED_HEIGHTS: usize = 20_000;
 /// Time spent per frame measuring rows that are not visible yet.
 const MEASURE_BUDGET: Duration = Duration::from_millis(3);
-/// The widest a bubble gets, for a comfortable line length on wide windows.
-const MAX_BUBBLE: f32 = 680.0;
-/// Below this much room, bubbles may take a larger share of it.
-const NARROW_ROOM: f32 = 480.0;
 
 /// Everything a row's height depends on besides its content (`uid`, `rev`).
 #[expect(clippy::struct_excessive_bools, reason = "a flat, hashable cache key")]
@@ -140,6 +177,8 @@ struct HeightKey {
     status: bool,
     album: u8,
     hidden: bool,
+    /// The space under the row ([`RowSpec::gap`]).
+    gap: u8,
     /// `f32::to_bits` of the rounded width.
     width: u32,
     /// The group-tools revision for a live poll bubble (its size follows the board), else 0.
@@ -158,13 +197,13 @@ enum Separator {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct RowSpec {
     separator: Option<Separator>,
-    /// First row of a sender run (same sender, same day, < 5 min apart).
+    /// First row of a block: same sender, same day, no pause of [`BLOCK_BREAK_MS`].
     new_run: bool,
-    /// The sender's name inside the bubble (groups, incoming, first of a run).
+    /// The sender's name (groups, incoming, first of a block).
     sender: bool,
-    /// The sender's avatar beside the bubble (incoming, first of a run).
+    /// The sender's avatar beside the row (incoming, first of a block).
     avatar: bool,
-    /// The time inside the bubble: the last row of a run.
+    /// The send time: the last row of a block.
     time: bool,
     /// The delivery-status pill: the newest outgoing message.
     status: bool,
@@ -173,6 +212,9 @@ struct RowSpec {
     album: u8,
     /// A later photo of an album, drawn in the first one's grid: no height of its own.
     hidden: bool,
+    /// Points under the row before the next one: [`GAP_SAME_SENDER`], [`GAP_OTHER_SENDER`],
+    /// [`GAP_BLOCK`], or 0 before a separator and after the newest row.
+    gap: u8,
 }
 
 impl RowSpec {
@@ -192,6 +234,7 @@ impl RowSpec {
             status: self.status,
             album: self.album,
             hidden: self.hidden,
+            gap: self.gap,
             width: width.round().to_bits(),
             board: if live_poll_id(&m.body).is_some() {
                 board
@@ -241,10 +284,10 @@ impl Visual {
         if body.is_notice() {
             return Self::Notice;
         }
-        let media_max = (max_bubble - 2.0 * MEDIA_PAD).min(MAX_PICTURE);
+        let media_max = max_bubble.min(MAX_PICTURE);
         match body {
             MessageBody::Attachment(_) if spec.album > 1 => Self::Album {
-                size: parts::album_size(usize::from(spec.album), max_bubble - 2.0 * MEDIA_PAD),
+                size: parts::album_size(usize::from(spec.album), max_bubble),
             },
             MessageBody::Attachment(a) => match a.kind {
                 AttachmentKind::Image { width, height } | AttachmentKind::Gif { width, height } => {
@@ -287,14 +330,13 @@ impl Visual {
         }
     }
 
-    fn pad(self) -> Vec2 {
-        match self {
-            Self::Text | Self::File { .. } | Self::Card { .. } => PAD,
-            Self::Picture { .. } | Self::Album { .. } | Self::Video { .. } => {
-                Vec2::splat(MEDIA_PAD)
-            }
-            Self::Notice | Self::Hidden => Vec2::ZERO,
-        }
+    /// Pictures, albums, videos and stickers: drawn without a bubble (unless captioned), their
+    /// sender name in a pill above and their time in a row below.
+    fn is_media(self) -> bool {
+        matches!(
+            self,
+            Self::Picture { .. } | Self::Album { .. } | Self::Video { .. }
+        )
     }
 }
 
@@ -312,15 +354,17 @@ fn fit_picture(width: u32, height: u32, max: f32) -> Vec2 {
     (size * scale).max(Vec2::splat(48.0)).round()
 }
 
+#[expect(clippy::struct_excessive_bools, reason = "independent per-row flags")]
 struct RowLayout {
-    top_gap: f32,
     visual: Visual,
-    pad: Vec2,
     separator: Option<Arc<Galley>>,
     sender: Option<Arc<Galley>>,
+    /// The sender name is a pill above the content (media) rather than a line in the bubble.
+    sender_above: bool,
     body: Arc<Galley>,
     /// Character ranges of links in `body`, with their URLs.
     links: Vec<(Range<usize>, String)>,
+    /// The send time, or the failure line with its retry target.
     meta: Option<Arc<Galley>>,
     /// The reaction chip's width.
     reactions: Option<f32>,
@@ -334,25 +378,34 @@ struct RowLayout {
     /// A created poll drawn live from the group board ([`cards::poll_widget`]) in the
     /// [`Visual::Card`] area instead of the static card.
     live_poll: Option<PollId>,
+    /// The bubble has a fill and a shadow: text, files, cards and captioned pictures.
+    framed: bool,
+    /// Padding inside the bubble.
+    pad: Vec2,
     bubble: Vec2,
+    /// Room under the bubble: the react space, the media time row or the status pill.
+    below: f32,
+    gap: f32,
 }
 
 impl RowLayout {
+    /// Room above the bubble: the separator and a sender pill.
+    fn above(&self) -> f32 {
+        let mut h = 0.0;
+        if self.separator.is_some() {
+            h += SEPARATOR;
+        }
+        if self.sender_above && self.sender.is_some() {
+            h += NAME_LINE + NAME_GAP;
+        }
+        h
+    }
+
     fn height(&self) -> f32 {
         if self.visual == Visual::Hidden {
             return 0.0;
         }
-        let mut h = self.top_gap + self.bubble.y;
-        if self.separator.is_some() {
-            h += SEPARATOR;
-        }
-        if self.reactions.is_some() {
-            h += CHIP_HEIGHT / 2.0 + 2.0;
-        }
-        if self.status.is_some() {
-            h += 4.0 + STATUS_HEIGHT;
-        }
-        h
+        self.above() + self.bubble.y + self.below + self.gap
     }
 }
 
@@ -751,25 +804,48 @@ fn measure_some(
     changed
 }
 
-/// The widest a bubble gets in a log `width` wide, with `column` taken by the avatar: three
-/// quarters of the room (more on a phone-sized window), at most [`MAX_BUBBLE`].
-fn max_bubble_width(width: f32, column: f32) -> f32 {
-    let room = width - 2.0 * EDGE - column;
-    let share = if room < NARROW_ROOM { 0.88 } else { 0.75 };
-    (room * share).clamp(120.0, MAX_BUBBLE)
+/// The widest a bubble gets in a log `width` wide: the room right of the avatar column, less
+/// the slack the message wrapper keeps (three quarters of the room on a narrow window).
+fn max_bubble_width(width: f32) -> f32 {
+    let room = width - 2.0 * EDGE - AVATAR_COLUMN;
+    (room - WRAPPER_SLACK).max(room * 0.75).max(120.0)
+}
+
+/// Room under a bubble: the status pill under the newest own message; else room for the react
+/// button (own messages, rows without a time, rows with reactions) and, for media, the row with
+/// the send time or failure line.
+fn below_height(m: &Message, spec: RowSpec, media: bool) -> f32 {
+    if spec.status {
+        return STATUS_GAP + STATUS_HEIGHT;
+    }
+    let failed = matches!(m.status, DeliveryStatus::Failed { .. });
+    let react = if m.outgoing || !spec.time || !m.reactions.is_empty() {
+        REACT_SPACE
+    } else {
+        0.0
+    };
+    let time = if media && (spec.time || failed) {
+        MEDIA_TIME
+    } else {
+        0.0
+    };
+    react + time
 }
 
 /// A height for a row that has not been laid out yet: close enough that measuring it later
 /// moves things little. Pictures and files have their exact size already.
 #[expect(clippy::cast_precision_loss, reason = "character counts are small")]
 fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
-    let column = if m.outgoing { 0.0 } else { AVATAR_COLUMN };
-    let max_bubble = max_bubble_width(width, column);
+    let max_bubble = max_bubble_width(width);
     let visual = Visual::of(&m.body, spec, max_bubble);
-    let pad = visual.pad();
-    let mut inner = match visual {
+    let caption = matches!(
+        visual,
+        Visual::Picture { sticker: false, .. } | Visual::Video { .. }
+    ) && picture_caption(&m.body).is_some();
+    let media = visual.is_media() && !caption;
+    let mut bubble = match visual {
         Visual::Hidden => return 0.0,
-        Visual::Notice => 20.0,
+        Visual::Notice => NAME_LINE + 12.0,
         Visual::Text => {
             let (chars, breaks) = match &m.body {
                 MessageBody::Text(t)
@@ -780,50 +856,39 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
             };
             let per_line = ((max_bubble - 2.0 * PAD.x) / 7.5).max(1.0);
             let lines = (chars as f32 / per_line).ceil().max(1.0) + breaks as f32;
-            lines * 20.0
+            lines * BODY_LINE + 2.0 * PAD.y
         }
         // Cards are sized by their content; a typical link or contact card.
-        Visual::Card { .. } => 72.0,
-        Visual::Picture { size, .. }
-        | Visual::Album { size }
-        | Visual::Video { size }
-        | Visual::File { size } => size.y,
+        Visual::Card { .. } => 72.0 + 2.0 * PAD.y,
+        Visual::File { size } => size.y + 2.0 * PAD.y,
+        Visual::Picture { size, .. } | Visual::Album { size } | Visual::Video { size } => size.y,
     };
-    if matches!(
-        visual,
-        Visual::Picture { sticker: false, .. } | Visual::Video { .. }
-    ) && picture_caption(&m.body).is_some()
-    {
-        inner += 4.0 + 20.0;
+    if caption {
+        bubble += CAPTION_TOP + BODY_LINE + CAPTION_BOTTOM;
     }
     if spec.sender {
-        inner += 17.0 + 4.0;
+        bubble += NAME_LINE + NAME_GAP;
     }
-    if spec.time || matches!(m.status, DeliveryStatus::Failed { .. }) {
-        inner += 15.0 + 4.0;
+    if !media
+        && visual != Visual::Notice
+        && (spec.time || matches!(m.status, DeliveryStatus::Failed { .. }))
+    {
+        bubble += TIME_GAP + TIME_LINE;
     }
-    let mut bubble = inner + 2.0 * pad.y;
-    if spec.avatar {
-        bubble = bubble.max(AVATAR);
+    let mut h = bubble + f32::from(spec.gap);
+    if visual != Visual::Notice {
+        h += below_height(m, spec, media);
     }
-    let mut h = bubble
-        + if spec.new_run {
-            GAP_NEW_RUN
-        } else {
-            GAP_IN_RUN
-        };
     if spec.separator.is_some() {
         h += SEPARATOR;
-    }
-    if !m.reactions.is_empty() {
-        h += CHIP_HEIGHT / 2.0 + 2.0;
-    }
-    if spec.status {
-        h += 4.0 + STATUS_HEIGHT;
     }
     h
 }
 
+/// Blocks, separators, names, avatars, times, the status pill and the spacing of each row, from
+/// the reference's block rules (docs/ui-message-view.md §3): a block is one sender's run, broken
+/// by another sender, a system line, a new day or [`BLOCK_BREAK_MS`] of silence; a new day gets
+/// a date separator and a long pause a time separator.
 fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
     let mut specs: Vec<RowSpec> = Vec::with_capacity(messages.len());
     let mut prev: Option<(&Message, Option<NaiveDate>)> = None;
@@ -834,16 +899,16 @@ fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
         let pause = prev.map_or(0, |(p, _)| m.ts.millis() - p.ts.millis());
         let separator = if new_day {
             date.map(Separator::Day)
-        } else if pause > TIME_SEPARATOR_MS {
+        } else if pause > BLOCK_BREAK_MS {
             clock.naive(m.ts).map(Separator::Time)
         } else {
             None
         };
         let notice = m.body.is_notice();
-        // System lines stand alone: they end the run before them and start a new one after.
+        // System lines stand alone: they end the block before them and start a new one after.
         let new_run = new_day
             || separator.is_some()
-            || pause > RUN_BREAK_MS
+            || pause > BLOCK_BREAK_MS
             || notice
             || prev.is_none_or(|(p, _)| {
                 p.sender != m.sender || p.outgoing != m.outgoing || p.body.is_notice()
@@ -857,14 +922,25 @@ fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
             status: false,
             album: 0,
             hidden: false,
+            gap: 0,
         });
         prev = Some((m, date));
     }
-    // The time shows on the last row of each run.
     for i in 1..specs.len() {
+        // The time shows on the last row of each block.
         if !specs[i].new_run {
             specs[i - 1].time = false;
         }
+        let (a, b) = (messages[i - 1], messages[i]);
+        specs[i - 1].gap = if specs[i].separator.is_some() {
+            0
+        } else if a.body.is_notice() || b.body.is_notice() {
+            GAP_BLOCK
+        } else if a.sender == b.sender && a.outgoing == b.outgoing {
+            GAP_SAME_SENDER
+        } else {
+            GAP_OTHER_SENDER
+        };
     }
     group_albums(messages, &mut specs);
     if let Some(mut i) = messages.iter().rposition(|m| m.outgoing)
@@ -881,7 +957,8 @@ fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
 }
 
 /// Consecutive photos of one album from one sender become one grid: the first row draws it
-/// (`album` = the count), the others are hidden. The grid shows the time if its last photo did.
+/// (`album` = the count), the others are hidden. The grid shows the time, and keeps the space
+/// under it, of its last photo.
 fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
     let mut i = 0;
     while i < messages.len() {
@@ -900,6 +977,7 @@ fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
         if end - i > 1 {
             specs[i].album = u8::try_from(end - i).unwrap_or(u8::MAX);
             specs[i].time = specs[end - 1].time;
+            specs[i].gap = specs[end - 1].gap;
             for spec in &mut specs[i + 1..end] {
                 *spec = RowSpec {
                     separator: None,
@@ -910,6 +988,7 @@ fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
                     status: false,
                     album: 0,
                     hidden: true,
+                    gap: 0,
                 };
             }
         }
@@ -998,13 +1077,16 @@ fn text_format(font: FontId, color: Color32) -> TextFormat {
     }
 }
 
-/// The body as a layout job, with links in the accent colour and underlined. Returns the job and
+/// The body as a layout job (15 px on 22 px lines), with links in the accent colour. Returns the job and
 /// the links' character ranges.
 fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<usize>, String)>) {
-    let normal = text_format(theme::regular(15.0), p.text);
+    let normal = TextFormat {
+        line_height: Some(BODY_LINE),
+        ..text_format(theme::regular(BODY_SIZE), p.text)
+    };
+    // Links in the accent colour; the reference underlines them only on hover.
     let link = TextFormat {
         color: p.primary,
-        underline: Stroke::new(1.0, p.primary),
         ..normal.clone()
     };
     let mut job = LayoutJob::default();
@@ -1026,6 +1108,28 @@ fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<u
     (job, links)
 }
 
+/// Gives every section of `job` the reference's line height for its size (CSS `line-height`:
+/// egui centres the glyphs in it, like CSS half-leading), and drops the underline of links,
+/// which the reference only shows on hover.
+fn css_lines(job: &mut LayoutJob, p: &Palette) {
+    for section in &mut job.sections {
+        let f = &mut section.format;
+        f.line_height = Some(f.font_id.size * BODY_LINE / BODY_SIZE);
+        if f.color == p.primary && f.underline.color == p.primary {
+            f.underline = Stroke::NONE;
+        }
+    }
+}
+
+/// A one-line label with a CSS line height.
+fn line_job(text: String, font: FontId, color: Color32, line: f32) -> LayoutJob {
+    let mut job = LayoutJob::simple_singleline(text, font, color);
+    for section in &mut job.sections {
+        section.format.line_height = Some(line);
+    }
+    job
+}
+
 #[expect(
     clippy::too_many_lines,
     reason = "measures every part of a row in one place"
@@ -1033,8 +1137,7 @@ fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<u
 fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) -> RowLayout {
     let painter = ui.painter();
     let p = theme::palette(ui);
-    let column = if m.outgoing { 0.0 } else { AVATAR_COLUMN };
-    let max_bubble = max_bubble_width(width, column);
+    let max_bubble = max_bubble_width(width);
     let inner_max = max_bubble - 2.0 * PAD.x;
 
     let separator = spec.separator.map(|sep| {
@@ -1045,21 +1148,31 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
             (Separator::Time(at), Some(today)) => time_fmt::time_separator(at, today),
             (Separator::Time(at), None) => at.format("%H:%M %d/%m/%Y").to_string(),
         };
-        painter.layout_no_wrap(label, theme::regular(12.0), p.day_pill_text)
+        painter.layout_no_wrap(label, theme::regular(PILL_TEXT), p.day_pill_text)
     });
+    let mut visual = Visual::of(&m.body, spec, max_bubble);
+    let caption = matches!(
+        visual,
+        Visual::Picture { sticker: false, .. } | Visual::Video { .. }
+    ) && picture_caption(&m.body).is_some();
+    let media = visual.is_media() && !caption;
+    let sender_above = visual.is_media();
     let sender = spec.sender.then(|| {
-        let mut job = LayoutJob::simple_singleline(
+        let mut job = line_job(
             state.display_name(&m.sender).to_owned(),
-            theme::regular(13.0),
+            theme::regular(NAME_SIZE),
             p.text_secondary,
+            NAME_LINE,
         );
-        job.wrap.max_width = inner_max;
+        job.wrap.max_width = if sender_above {
+            max_bubble - 16.0
+        } else {
+            inner_max
+        };
         job.wrap.max_rows = 1;
         job.wrap.break_anywhere = true;
         painter.layout_job(job)
     });
-    let mut visual = Visual::of(&m.body, spec, max_bubble);
-    let pad = visual.pad();
     let (body, links) = match (visual, &m.body) {
         (Visual::Notice, body) => (
             parts::notice_galley(
@@ -1073,49 +1186,38 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
         // composer's renderer (composer::styled) so sent and received text look the same.
         (Visual::Text, body)
-            if let Some((job, links)) = crate::composer::styled::message_job(
+            if let Some((mut job, links)) = crate::composer::styled::message_job(
                 body,
                 p,
                 ui.visuals().dark_mode,
                 inner_max,
             ) =>
         {
+            css_lines(&mut job, p);
             (painter.layout_job(job), links)
         }
         (Visual::Text, body) => {
             let (text, muted) = body_text(body);
             if muted {
-                (
-                    painter.layout_job(parts::muted_job(&text, p, inner_max)),
-                    Vec::new(),
-                )
+                let mut job = parts::muted_job(&text, p, inner_max);
+                css_lines(&mut job, p);
+                (painter.layout_job(job), Vec::new())
             } else {
                 let (job, links) = body_job(&text, p, inner_max);
                 (painter.layout_job(job), links)
             }
         }
         // A photo's or video's caption, under the picture and as wide as it.
-        (
-            Visual::Picture {
-                size,
-                sticker: false,
-            }
-            | Visual::Video { size },
-            body,
-        ) if let Some(text) = picture_caption(body) => {
+        (Visual::Picture { size, .. } | Visual::Video { size }, body) if caption => {
             let (job, links) = body_job(
-                text,
+                picture_caption(body).unwrap_or_default(),
                 p,
-                (size.x.max(CAPTION_MIN_WIDTH) - 2.0 * CAPTION_INSET).min(inner_max),
+                (size.x.max(CAPTION_MIN_WIDTH) - 2.0 * CAPTION_PAD_X).min(inner_max),
             );
             (painter.layout_job(job), links)
         }
         _ => (painter.layout_job(LayoutJob::default()), Vec::new()),
     };
-    let caption = matches!(
-        visual,
-        Visual::Picture { sticker: false, .. } | Visual::Video { .. }
-    ) && picture_caption(&m.body).is_some();
     // A poll the group board has is drawn live (votes, results); otherwise the static card.
     let live = live_poll_id(&m.body).and_then(|id| state.group_tools().find_poll(id));
     let live_poll = live.map(|poll| poll.id);
@@ -1136,16 +1238,16 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
     let quote = visual == Visual::Text && parts::quote_of(&m.body).is_some();
     if matches!(visual, Visual::Notice | Visual::Hidden) {
         let bubble = if visual == Visual::Notice {
-            body.size() + vec2(20.0, 8.0)
+            // 6 px above and below, 8 px left and 12 px right of the text.
+            body.size() + vec2(20.0, 12.0)
         } else {
             Vec2::ZERO
         };
         return RowLayout {
-            top_gap: GAP_NEW_RUN,
             visual,
-            pad,
             separator,
             sender: None,
+            sender_above: false,
             body,
             links,
             meta: None,
@@ -1155,33 +1257,51 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
             quote: false,
             caption: false,
             live_poll: None,
+            framed: false,
+            pad: Vec2::ZERO,
             bubble,
+            below: 0.0,
+            gap: f32::from(spec.gap),
         };
     }
     let meta = if let DeliveryStatus::Failed { .. } = m.status {
-        Some(painter.layout(
+        let mut job = line_job(
             format!("{} Not sent · Retry", icons::WARNING_CIRCLE),
-            theme::regular(12.0),
+            theme::regular(TIME_SIZE),
             p.error,
-            inner_max,
-        ))
+            TIME_LINE,
+        );
+        job.wrap.max_width = inner_max;
+        Some(painter.layout_job(job))
     } else {
         spec.time.then(|| {
-            painter.layout_no_wrap(
+            painter.layout_job(line_job(
                 time_fmt::clock(m.ts),
-                theme::regular(12.0),
-                p.text_secondary,
-            )
+                theme::regular(TIME_SIZE),
+                p.time_text,
+                TIME_LINE,
+            ))
         })
     };
     let reactions = reactions::chip_width(ui, &m.reactions);
     let status = if spec.status {
-        crate::presence::status_label(state, m)
-            .map(|text| painter.layout_no_wrap(text, theme::regular(11.0), p.day_pill_text))
+        crate::presence::status_label(state, m).map(|text| {
+            painter.layout_job(line_job(
+                text,
+                theme::regular(TIME_SIZE),
+                p.day_pill_text,
+                TIME_LINE,
+            ))
+        })
     } else {
         None
     };
 
+    let framed = !media;
+    let pad = match visual {
+        Visual::Text | Visual::File { .. } | Visual::Card { .. } => PAD,
+        _ => Vec2::ZERO,
+    };
     let mut inner = match visual {
         Visual::Text => body.size(),
         Visual::Picture { size, .. }
@@ -1192,39 +1312,37 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         Visual::Notice | Visual::Hidden => Vec2::ZERO,
     };
     if caption {
-        inner.x = inner.x.max(body.size().x + 2.0 * CAPTION_INSET);
-        inner.y += CAPTION_GAP + body.size().y;
+        inner.x = inner.x.max(body.size().x + 2.0 * CAPTION_PAD_X);
+        inner.y += CAPTION_TOP + body.size().y + CAPTION_BOTTOM;
+        if let Some(meta) = &meta {
+            inner.x = inner.x.max(meta.size().x + 2.0 * CAPTION_PAD_X);
+            inner.y += TIME_GAP + meta.size().y;
+        }
     }
     if quote {
         inner.x = inner.x.max(inner_max.min(260.0));
         inner.y += QUOTE_HEIGHT + QUOTE_GAP;
     }
-    if let Some(s) = &sender {
+    if !sender_above && let Some(s) = &sender {
         inner.x = inner.x.max(s.size().x);
-        inner.y += s.size().y + 4.0;
+        inner.y += s.size().y + NAME_GAP;
     }
-    if let Some(meta) = &meta {
+    if framed
+        && !caption
+        && let Some(meta) = &meta
+    {
         inner.x = inner.x.max(meta.size().x);
-        inner.y += meta.size().y + 4.0;
-    }
-    if let Some(chip) = reactions {
-        // Leave room for the chip under the text's right end.
-        inner.x = inner.x.max(chip);
+        inner.y += TIME_GAP + meta.size().y;
     }
     let mut bubble = inner + 2.0 * pad;
-    if spec.avatar {
-        bubble.y = bubble.y.max(AVATAR);
+    if visual == Visual::Text {
+        bubble.x = bubble.x.max(MIN_TEXT_BUBBLE);
     }
     RowLayout {
-        top_gap: if spec.new_run {
-            GAP_NEW_RUN
-        } else {
-            GAP_IN_RUN
-        },
         visual,
-        pad,
         separator,
         sender,
+        sender_above,
         body,
         links,
         meta,
@@ -1234,7 +1352,11 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         quote,
         caption,
         live_poll,
+        framed,
+        pad,
         bubble,
+        below: below_height(m, spec, media),
+        gap: f32::from(spec.gap),
     }
 }
 
@@ -1259,9 +1381,16 @@ fn paint_header(ui: &Ui, window: &MessageWindow, rect: Rect) {
     }
 }
 
-/// A pill of `height` centred on `center`.
-fn paint_pill(ui: &Ui, galley: &Arc<Galley>, center: Pos2, height: f32, fill: Color32) -> Rect {
-    let size = vec2(galley.size().x + 2.0 * 10.0, height);
+/// A pill `height` tall and at least `min_width` wide, centred on `center`.
+fn paint_pill(
+    ui: &Ui,
+    galley: &Arc<Galley>,
+    center: Pos2,
+    height: f32,
+    min_width: f32,
+    fill: Color32,
+) -> Rect {
+    let size = vec2((galley.size().x + 2.0 * 10.0).max(min_width), height);
     let pill = Rect::from_center_size(center, size);
     ui.painter()
         .rect_filled(pill, CornerRadius::from(height / 2.0), fill);
@@ -1271,6 +1400,29 @@ fn paint_pill(ui: &Ui, galley: &Arc<Galley>, center: Pos2, height: f32, fill: Co
         Color32::PLACEHOLDER,
     );
     pill
+}
+
+/// A bubble's fill with the reference's shadow: a faint halo and a 1 px line under it (and the
+/// dark theme's inset ring).
+fn paint_bubble_frame(ui: &Ui, rect: Rect, fill: Color32) {
+    let p = theme::palette(ui);
+    let painter = ui.painter();
+    let radius = CornerRadius::same(RADIUS);
+    painter.rect_filled(
+        rect.expand(1.0),
+        CornerRadius::same(RADIUS + 1),
+        p.bubble_halo,
+    );
+    painter.rect_filled(rect.translate(vec2(0.0, 1.0)), radius, p.bubble_shadow);
+    painter.rect_filled(rect, radius, fill);
+    if let Some(inset) = p.bubble_inset {
+        painter.rect_stroke(
+            rect,
+            radius,
+            Stroke::new(1.0, inset),
+            egui::StrokeKind::Inside,
+        );
+    }
 }
 
 /// Paints the row of `group[0]`; `group` is the row's message and, for an album, the rows its
@@ -1287,13 +1439,14 @@ fn paint_row(
     let m = group[0];
     let p = theme::palette(ui);
     let painter = ui.painter();
-    let mut y = rect.min.y + layout.top_gap;
+    let mut y = rect.min.y;
     if let Some(sep) = &layout.separator {
         paint_pill(
             ui,
             sep,
-            Pos2::new(rect.center().x, y + PILL_HEIGHT / 2.0),
+            Pos2::new(rect.center().x, y + SEPARATOR_MARGIN + PILL_HEIGHT / 2.0),
             PILL_HEIGHT,
+            PILL_MIN_WIDTH,
             p.day_pill,
         );
         y += SEPARATOR;
@@ -1305,7 +1458,7 @@ fn paint_row(
                 Pos2::new(rect.center().x, y + layout.bubble.y / 2.0),
                 layout.bubble,
             );
-            painter.rect_filled(pill, CornerRadius::same(10), p.day_pill);
+            painter.rect_filled(pill, CornerRadius::same(16), p.notice_bg);
             painter.galley(
                 pill.center() - layout.body.size() / 2.0,
                 layout.body.clone(),
@@ -1334,22 +1487,27 @@ fn paint_row(
                 .and_then(|p| p.avatar_url.as_deref()),
         );
     }
+    if layout.sender_above
+        && let Some(sender) = &layout.sender
+    {
+        let pill = Rect::from_min_size(Pos2::new(x, y), vec2(sender.size().x + 16.0, NAME_LINE));
+        painter.rect_filled(pill, CornerRadius::from(NAME_LINE / 2.0), p.notice_bg);
+        painter.galley(
+            Pos2::new(x + 8.0, pill.center().y - sender.size().y / 2.0),
+            sender.clone(),
+            Color32::PLACEHOLDER,
+        );
+        y += NAME_LINE + NAME_GAP;
+    }
 
     let bubble = Rect::from_min_size(Pos2::new(x, y), layout.bubble);
-    let (fill, border) = if m.outgoing {
-        (p.bubble_own, p.bubble_own_border)
-    } else {
-        (p.bubble_other, p.bubble_other_border)
-    };
-    // Stickers float without a bubble.
-    if !matches!(layout.visual, Visual::Picture { sticker: true, .. }) {
-        painter.rect(
-            bubble,
-            CornerRadius::same(RADIUS),
-            fill,
-            border.map_or(Stroke::NONE, |c| Stroke::new(1.0, c)),
-            egui::StrokeKind::Inside,
-        );
+    if layout.framed {
+        let fill = if m.outgoing {
+            p.bubble_own
+        } else {
+            p.bubble_other
+        };
+        paint_bubble_frame(ui, bubble, fill);
     }
     let response = ui.interact(
         bubble,
@@ -1357,7 +1515,7 @@ fn paint_row(
         Sense::click(),
     );
     let mut actions = paint_bubble_text(ui, state, group, layout, bubble, &response);
-    actions.extend(paint_below(ui, state, m, layout, bubble));
+    actions.extend(paint_below(ui, state, m, spec, layout, bubble));
     actions.extend(hover_actions(ui, state, conv, m, bubble, &response));
     actions
 }
@@ -1394,8 +1552,9 @@ fn paint_live_poll(
         .map(|action| LogAction::Poll { poll: id, action })
 }
 
-/// The sender name, body (text with clickable links, a picture or a file card) and time or retry
-/// line inside `bubble`.
+/// The sender name, quote, body (text with clickable links, a picture, a file or a card),
+/// caption and time or retry line inside `bubble`.
+#[expect(clippy::too_many_lines, reason = "one arm per kind of body")]
 fn paint_bubble_text(
     ui: &Ui,
     state: &State,
@@ -1408,47 +1567,58 @@ fn paint_bubble_text(
     let painter = ui.painter();
     let pad = layout.pad;
     let mut actions = Vec::new();
-    let mut text_y = bubble.min.y + pad.y;
-    if let Some(sender) = &layout.sender {
+    let mut y = bubble.min.y + pad.y;
+    if !layout.sender_above
+        && let Some(sender) = &layout.sender
+    {
         painter.galley(
-            Pos2::new(bubble.min.x + pad.x.max(8.0), text_y),
+            Pos2::new(bubble.min.x + pad.x, y),
             sender.clone(),
             Color32::PLACEHOLDER,
         );
-        text_y += sender.size().y + 4.0;
+        y += sender.size().y + NAME_GAP;
     }
     if layout.quote
         && let Some(quote) = parts::quote_of(&m.body)
     {
         let rect = Rect::from_min_size(
-            Pos2::new(bubble.min.x + pad.x, text_y),
+            Pos2::new(bubble.min.x + pad.x, y),
             vec2(bubble.width() - 2.0 * pad.x, QUOTE_HEIGHT),
         );
-        parts::paint_quote(ui, state, quote, rect);
-        text_y += QUOTE_HEIGHT + QUOTE_GAP;
+        parts::paint_quote(ui, state, quote, rect, m.outgoing);
+        y += QUOTE_HEIGHT + QUOTE_GAP;
     }
-    let body_pos = Pos2::new(bubble.min.x + pad.x, text_y);
+    let body_pos = Pos2::new(bubble.min.x + pad.x, y);
     match layout.visual {
         Visual::Text => {
             painter.galley(body_pos, layout.body.clone(), Color32::PLACEHOLDER);
             crate::emoji_art::paint(painter, &layout.body, body_pos, theme::palette(ui).text);
-            text_y += layout.body.size().y + 4.0;
+            y += layout.body.size().y;
             open_links(ui, layout, body_pos, response);
         }
         Visual::Picture { size, .. } => {
-            paint_picture(ui, state, m, Rect::from_min_size(body_pos, size), response);
-            text_y += size.y + 4.0;
-            text_y += paint_caption(ui, layout, body_pos + vec2(0.0, size.y), response);
+            let radius = if layout.caption {
+                CornerRadius {
+                    nw: RADIUS,
+                    ne: RADIUS,
+                    sw: 0,
+                    se: 0,
+                }
+            } else {
+                CornerRadius::same(PICTURE_RADIUS)
+            };
+            let rect = Rect::from_min_size(body_pos, size);
+            paint_picture(ui, state, m, rect, radius, response);
+            y += size.y;
         }
         Visual::Album { size } => {
             parts::paint_album(ui, state, group, Rect::from_min_size(body_pos, size), m.uid);
-            text_y += size.y + 4.0;
+            y += size.y;
         }
         Visual::Video { size } => {
             let rect = Rect::from_min_size(body_pos, size);
             actions.extend(parts::paint_video(ui, state, m, rect, response));
-            text_y += size.y + 4.0;
-            text_y += paint_caption(ui, layout, body_pos + vec2(0.0, size.y), response);
+            y += size.y;
         }
         Visual::File { size } => {
             actions.extend(paint_file_card(
@@ -1458,7 +1628,7 @@ fn paint_bubble_text(
                 Rect::from_min_size(body_pos, size),
                 response,
             ));
-            text_y += size.y + 4.0;
+            y += size.y;
         }
         Visual::Card { size } => {
             let rect = Rect::from_min_size(body_pos, size);
@@ -1469,29 +1639,43 @@ fn paint_bubble_text(
             } else if let Some(card) = &layout.card {
                 parts::paint_card(ui, state, card, rect, response);
             }
-            text_y += size.y + 4.0;
+            y += size.y;
         }
         Visual::Notice | Visual::Hidden => {}
     }
-
-    if let Some(meta) = &layout.meta {
-        let meta_pos = Pos2::new(bubble.min.x + pad.x.max(8.0), text_y);
+    let mut meta_x = bubble.min.x + pad.x;
+    if layout.caption {
+        let pos = Pos2::new(bubble.min.x + CAPTION_PAD_X, y + CAPTION_TOP);
+        painter.galley(pos, layout.body.clone(), Color32::PLACEHOLDER);
+        crate::emoji_art::paint(painter, &layout.body, pos, theme::palette(ui).text);
+        open_links(ui, layout, pos, response);
+        y = pos.y + layout.body.size().y;
+        meta_x = bubble.min.x + CAPTION_PAD_X;
+    }
+    if layout.framed
+        && let Some(meta) = &layout.meta
+    {
+        let meta_pos = Pos2::new(meta_x, y + TIME_GAP);
         painter.galley(meta_pos, meta.clone(), Color32::PLACEHOLDER);
-        if let (DeliveryStatus::Failed { reason }, Some(local_id)) = (&m.status, m.local_id) {
-            let retry = ui
-                .interact(
-                    Rect::from_min_size(meta_pos, meta.size()),
-                    ui.scope_id().with(("retry", m.uid)),
-                    Sense::click(),
-                )
-                .on_hover_cursor(egui::CursorIcon::PointingHand)
-                .on_hover_text(format!("Not sent: {reason}. Click to send again."));
-            if retry.clicked() {
-                actions.push(LogAction::Retry(local_id));
-            }
-        }
+        actions.extend(retry_target(
+            ui,
+            m,
+            Rect::from_min_size(meta_pos, meta.size()),
+        ));
     }
     actions
+}
+
+/// The click target of a failed message's "Not sent · Retry" line at `rect`.
+fn retry_target(ui: &Ui, m: &Message, rect: Rect) -> Option<LogAction> {
+    let (DeliveryStatus::Failed { reason }, Some(local_id)) = (&m.status, m.local_id) else {
+        return None;
+    };
+    let retry = ui
+        .interact(rect, ui.scope_id().with(("retry", m.uid)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(format!("Not sent: {reason}. Click to send again."));
+    retry.clicked().then_some(LogAction::Retry(local_id))
 }
 
 /// The caption of a photo or video body.
@@ -1500,20 +1684,6 @@ fn picture_caption(body: &MessageBody) -> Option<&str> {
         MessageBody::Attachment(a) => a.caption(),
         _ => None,
     }
-}
-
-/// Draws the caption under a picture whose bottom-left corner is `below`; returns the height it
-/// took.
-fn paint_caption(ui: &Ui, layout: &RowLayout, below: Pos2, response: &egui::Response) -> f32 {
-    if !layout.caption {
-        return 0.0;
-    }
-    let pos = below + vec2(CAPTION_INSET, CAPTION_GAP);
-    ui.painter()
-        .galley(pos, layout.body.clone(), Color32::PLACEHOLDER);
-    crate::emoji_art::paint(ui.painter(), &layout.body, pos, theme::palette(ui).text);
-    open_links(ui, layout, pos, response);
-    CAPTION_GAP + layout.body.size().y
 }
 
 /// Links in a text body: pointer cursor on hover, open on click.
@@ -1543,16 +1713,28 @@ fn media_url(body: &MessageBody) -> Option<&str> {
 
 /// An image, GIF or sticker: the picture once loaded, a placeholder until then. A click on a
 /// photo opens the image viewer.
-fn paint_picture(ui: &Ui, state: &State, m: &Message, rect: Rect, response: &egui::Response) {
+fn paint_picture(
+    ui: &Ui,
+    state: &State,
+    m: &Message,
+    rect: Rect,
+    radius: CornerRadius,
+    response: &egui::Response,
+) {
     let p = theme::palette(ui);
     let url = media_url(&m.body);
     if let Some(texture) = url.and_then(|u| media::texture(ui, state, u)) {
         egui::Image::new(&texture)
-            .corner_radius(6.0)
+            .corner_radius(radius)
             .paint_at(ui, rect);
     } else {
-        ui.painter()
-            .rect_filled(rect, CornerRadius::same(6), p.input_bg);
+        // Stickers load on the log's background; pictures get a placeholder card.
+        let fill = if matches!(m.body, MessageBody::Sticker(_)) {
+            Color32::TRANSPARENT
+        } else {
+            p.surface
+        };
+        ui.painter().rect_filled(rect, radius, fill);
         let failed = url.is_some_and(|u| media::failed(ui.ctx(), state, u));
         let icon = if failed {
             icons::WARNING_CIRCLE
@@ -1621,12 +1803,13 @@ fn paint_file_card(
         .map(|(_, e)| e.to_ascii_lowercase())
         .filter(|e| e.len() <= 4)
         .unwrap_or_default();
-    let tile = Rect::from_min_size(rect.min + vec2(0.0, 3.0), Vec2::splat(38.0));
+    // A 38×48 file-type tile, as tall as the card.
+    let tile = Rect::from_min_size(rect.min, vec2(38.0, rect.height()));
     let downloading = a.url.as_deref().is_some_and(|u| state.is_downloading(u));
     if voice {
         painter.circle_filled(tile.center(), tile.width() / 2.0, p.primary);
     } else {
-        painter.rect_filled(tile, CornerRadius::same(8), file_tile_color(&ext));
+        painter.rect_filled(tile, CornerRadius::same(4), file_tile_color(&ext));
     }
     if downloading {
         egui::Spinner::new()
@@ -1640,7 +1823,7 @@ fn paint_file_card(
         } else {
             (
                 ext.to_uppercase(),
-                theme::semibold(if ext.len() > 3 { 10.0 } else { 11.0 }),
+                theme::regular(if ext.len() > 3 { 11.0 } else { 13.0 }),
             )
         };
         painter.text(
@@ -1651,8 +1834,8 @@ fn paint_file_card(
             Color32::WHITE,
         );
     }
-    let text_left = tile.max.x + 10.0;
-    let text_width = (rect.max.x - 34.0 - text_left).max(20.0);
+    let text_left = tile.max.x + 8.0;
+    let text_width = (rect.max.x - 32.0 - text_left).max(20.0);
     let heading = if voice {
         format!("{} Voice message", icons::WAVEFORM)
     } else {
@@ -1667,7 +1850,7 @@ fn paint_file_card(
         Color32::PLACEHOLDER,
     );
     painter.text(
-        Pos2::new(text_left, rect.max.y - 2.0),
+        Pos2::new(text_left, rect.max.y - 4.0),
         Align2::LEFT_BOTTOM,
         parts::file_detail(a),
         theme::regular(13.0),
@@ -1676,23 +1859,29 @@ fn paint_file_card(
     let Some(url) = &a.url else {
         return actions;
     };
-    let button = Rect::from_center_size(
-        Pos2::new(rect.max.x - 14.0, rect.center().y),
-        Vec2::splat(28.0),
-    );
+    // A 24 px framed button at the card's bottom-right corner.
+    let button = Rect::from_min_max(rect.max - Vec2::splat(24.0), rect.max);
     let save = ui
         .interact(button, ui.scope_id().with(("save", m.uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text("Save to Downloads");
-    if save.hovered() {
-        painter.rect_filled(button, CornerRadius::same(6), p.row_hover);
-    }
+    painter.rect(
+        button,
+        CornerRadius::same(6),
+        if save.hovered() {
+            p.row_hover
+        } else {
+            p.surface
+        },
+        Stroke::new(1.0, p.divider),
+        egui::StrokeKind::Inside,
+    );
     painter.text(
         button.center(),
         Align2::CENTER_CENTER,
         icons::DOWNLOAD_SIMPLE,
-        FontId::proportional(18.0),
-        p.text_secondary,
+        FontId::proportional(14.0),
+        if save.hovered() { p.primary } else { p.text },
     );
     if save.clicked() {
         actions.push(LogAction::SaveFile {
@@ -1714,50 +1903,140 @@ fn paint_file_card(
     actions
 }
 
-/// The reaction chip on the bubble's bottom-right corner and the delivery-status pill under it.
+/// Where the react button sits: straddling the bubble's bottom edge, near its right side.
+fn react_rect(bubble: Rect) -> Rect {
+    Rect::from_center_size(
+        Pos2::new(bubble.max.x - REACT_INSET - REACT_SIZE / 2.0, bubble.max.y),
+        Vec2::splat(REACT_SIZE),
+    )
+}
+
+/// The hover menu's buttons, left to right: beside the bubble (right of others' bubbles, left of
+/// own ones), their bottom [`MENU_OFFSET`] above the bubble's.
+fn menu_rects(bubble: Rect, outgoing: bool, count: usize) -> Vec<Rect> {
+    #[expect(clippy::cast_precision_loss, reason = "a handful of buttons")]
+    let width = count as f32 * MENU_BUTTON + (count.saturating_sub(1)) as f32 * MENU_SPACING;
+    let left = if outgoing {
+        bubble.min.x - MENU_OFFSET - width
+    } else {
+        bubble.max.x + MENU_OFFSET
+    };
+    let top = (bubble.max.y - MENU_OFFSET - MENU_BUTTON).max(bubble.min.y);
+    (0..count)
+        .map(|i| {
+            #[expect(clippy::cast_precision_loss, reason = "a handful of buttons")]
+            let x = left + i as f32 * (MENU_BUTTON + MENU_SPACING);
+            Rect::from_min_size(Pos2::new(x, top), Vec2::splat(MENU_BUTTON))
+        })
+        .collect()
+}
+
+/// One round button of the hover menu.
+fn menu_button(ui: &Ui, id: egui::Id, rect: Rect, icon: &str, hint: &str) -> egui::Response {
+    let p = theme::palette(ui);
+    let response = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint);
+    let painter = ui.painter();
+    let r = rect.width() / 2.0;
+    painter.circle_filled(rect.center(), r + 1.0, p.bubble_halo);
+    painter.circle_filled(rect.center() + vec2(0.0, 1.0), r, p.bubble_shadow);
+    painter.circle_filled(rect.center(), r, p.reaction_bg);
+    painter.circle_filled(rect.center(), r, p.floating_menu);
+    let color = if response.hovered() {
+        p.primary
+    } else {
+        p.text_secondary
+    };
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(16.0),
+        color,
+    );
+    response
+}
+
+/// Under the bubble: the reaction chip left of the react button's place on the bottom edge, the
+/// send time row of media, and the delivery-status pill.
 fn paint_below(
     ui: &Ui,
     state: &State,
     m: &Message,
+    spec: RowSpec,
     layout: &RowLayout,
     bubble: Rect,
-) -> Option<LogAction> {
+) -> Vec<LogAction> {
     let p = theme::palette(ui);
-    let mut below = bubble.max.y;
-    let mut action = None;
+    let painter = ui.painter();
+    let mut actions = Vec::new();
     if layout.reactions.is_some()
         && let Some(chip) = reactions::paint_chip(
             ui,
             state,
             ui.scope_id().with(("reactions", m.uid)),
             &m.reactions,
-            bubble.max.x - 8.0,
+            react_rect(bubble).min.x - 4.0,
             bubble.max.y,
             CHIP_HEIGHT,
         )
+        && chip.clicked()
     {
-        if chip.clicked() {
-            action = Some(LogAction::ShowReactions(m.uid));
-        }
-        below = chip.rect.max.y;
+        actions.push(LogAction::ShowReactions(m.uid));
     }
+    let media_meta = layout.meta.as_ref().filter(|_| !layout.framed);
     if let Some(status) = &layout.status {
-        let size = vec2(status.size().x + 16.0, STATUS_HEIGHT);
-        let pill = Rect::from_min_size(Pos2::new(bubble.max.x - size.x, below + 4.0), size);
-        let painter = ui.painter();
-        painter.rect_filled(pill, CornerRadius::same(9), p.day_pill);
+        // 6 px left and 8 px right of the label.
+        let size = vec2(status.size().x + 14.0, STATUS_HEIGHT);
+        let pill = Rect::from_min_size(
+            Pos2::new(bubble.max.x - size.x, bubble.max.y + STATUS_GAP),
+            size,
+        );
+        painter.rect_filled(pill, CornerRadius::from(STATUS_HEIGHT / 2.0), p.day_pill);
         painter.galley(
-            pill.center() - status.size() / 2.0,
+            Pos2::new(pill.min.x + 6.0, pill.center().y - status.size().y / 2.0),
             status.clone(),
             Color32::PLACEHOLDER,
         );
         crate::presence::paint_seen_avatars(ui, state, m, pill);
+        if let Some(meta) = media_meta {
+            let pos = Pos2::new(bubble.min.x, pill.center().y - meta.size().y / 2.0);
+            painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
+        }
+        return actions;
     }
-    action
+    if let Some(meta) = media_meta {
+        let mut top = bubble.max.y;
+        if m.outgoing || !spec.time || !m.reactions.is_empty() {
+            top += REACT_SPACE;
+        }
+        let x = if m.outgoing {
+            bubble.max.x - meta.size().x
+        } else {
+            bubble.min.x
+        };
+        let pos = Pos2::new(x, top + (MEDIA_TIME - meta.size().y) / 2.0);
+        painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
+        actions.extend(retry_target(ui, m, Rect::from_min_size(pos, meta.size())));
+    }
+    actions
 }
 
-/// The react button beside a hovered bubble (a click reacts, hovering opens the palette), and
-/// the bubble's context menu (the palette, Pin/Unpin, Copy text).
+/// The newest message from someone else: its react button always shows.
+fn last_incoming(state: &State, conv: &ConvId) -> Option<u64> {
+    state
+        .messages(conv)?
+        .iter()
+        .rev()
+        .find(|m| !m.outgoing && !m.body.is_notice())
+        .map(|m| m.uid)
+}
+
+/// The react button on the bubble's bottom edge (shown on hover, and always on the newest
+/// message from someone else; a click reacts, hovering opens the palette), the round reply and
+/// "more" buttons beside a hovered bubble, and the context menu.
 fn hover_actions(
     ui: &Ui,
     state: &State,
@@ -1767,95 +2046,127 @@ fn hover_actions(
     response: &egui::Response,
 ) -> Vec<LogAction> {
     let mut actions = Vec::new();
-    // Reacting and pinning need the server id: pending and failed sends have none.
+    // Reacting, replying and pinning need the server id: pending and failed sends have none.
     let reactable = m.server_id.is_some();
     let me = state.account().map(|a| a.user_id.clone());
     let current = me.as_ref().and_then(|me| m.reactions.last_of(me));
     let has_mine = current.is_some();
-    let like = Rect::from_min_size(
-        Pos2::new(
-            if m.outgoing {
-                bubble.min.x - 6.0 - LIKE_SIZE
-            } else {
-                bubble.max.x + 6.0
-            },
-            bubble.max.y - LIKE_SIZE,
-        ),
-        vec2(LIKE_SIZE, LIKE_SIZE),
-    );
+    let like = react_rect(bubble);
+    let buttons = menu_rects(bubble, m.outgoing, 2);
+    let more_id = ui.scope_id().with(("more", m.uid));
+    let more_open = egui::Popup::is_id_open(ui.ctx(), more_id.with("popup"));
+    let mut area = bubble.union(like);
+    for b in &buttons {
+        area = area.union(*b);
+    }
+    let hovered = ui.rect_contains_pointer(area);
     let react = |pick: Pick| LogAction::React {
         uid: m.uid,
         emoji: pick.icon().map(str::to_owned),
     };
     if reactable
-        && (ui.rect_contains_pointer(bubble.union(like))
+        && (hovered
             || response.context_menu_opened()
-            || reactions::palette_open(ui, m.uid))
+            || reactions::palette_open(ui, m.uid)
+            || last_incoming(state, conv) == Some(m.uid))
         && let Some(pick) = reactions::react_button(ui, m.uid, like, current, has_mine)
     {
         actions.push(react(pick));
     }
+    if (hovered || more_open) && !reactions::palette_open(ui, m.uid) {
+        if reactable
+            && menu_button(
+                ui,
+                ui.scope_id().with(("reply", m.uid)),
+                buttons[0],
+                icons::ARROW_BEND_UP_LEFT,
+                "Reply",
+            )
+            .clicked()
+        {
+            actions.push(LogAction::Reply(m.uid));
+        }
+        let more = menu_button(ui, more_id, buttons[1], icons::DOTS_THREE, "More");
+        egui::Popup::menu(&more)
+            .align(egui::RectAlign::TOP_START)
+            .show(|ui| menu_items(ui, state, conv, m, has_mine, &mut actions));
+    }
+    response.context_menu(|ui| menu_items(ui, state, conv, m, has_mine, &mut actions));
+    actions
+}
+
+/// The bubble's menu: the reaction palette, Pin/Unpin, Reply, Copy text, and Save / Open for
+/// attachments.
+fn menu_items(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    has_mine: bool,
+    actions: &mut Vec<LogAction>,
+) {
+    let reactable = m.server_id.is_some();
     let pinned = m
         .server_id
         .as_ref()
         .is_some_and(|id| state.is_pinned(conv, id));
-    response.context_menu(|ui| {
-        if reactable {
-            if let Some(pick) = reactions::palette(ui, has_mine) {
-                actions.push(react(pick));
-                ui.close();
-            }
-            ui.separator();
-            let label = if pinned {
-                format!("{} Unpin message", icons::PUSH_PIN)
-            } else {
-                format!("{} Pin message", icons::PUSH_PIN)
-            };
-            if ui.button(label).clicked() {
-                actions.push(LogAction::SetPinned {
-                    uid: m.uid,
-                    pin: !pinned,
-                });
-                ui.close();
-            }
-        }
-        if m.server_id.is_some() && ui.button("Reply").clicked() {
-            actions.push(LogAction::Reply(m.uid));
+    if reactable {
+        if let Some(pick) = reactions::palette(ui, has_mine) {
+            actions.push(LogAction::React {
+                uid: m.uid,
+                emoji: pick.icon().map(str::to_owned),
+            });
             ui.close();
         }
-        if let Some(text) = m.body.text()
-            && ui.button("Copy text").clicked()
-        {
-            ui.ctx().copy_text(text.to_owned());
+        ui.separator();
+        let label = if pinned {
+            format!("{} Unpin message", icons::PUSH_PIN)
+        } else {
+            format!("{} Pin message", icons::PUSH_PIN)
+        };
+        if ui.button(label).clicked() {
+            actions.push(LogAction::SetPinned {
+                uid: m.uid,
+                pin: !pinned,
+            });
             ui.close();
         }
-        if let MessageBody::Attachment(a) = &m.body
-            && let Some(url) = a.viewer_url()
-        {
-            let name = if a.name.is_empty() || a.kind.picture_size().is_some() {
-                url.split(['?', '#'])
-                    .next()
-                    .and_then(|p| p.rsplit('/').next())
-                    .filter(|n| n.contains('.'))
-                    .unwrap_or("download")
-                    .to_owned()
-            } else {
-                a.name.clone()
-            };
-            if ui.button("Save to Downloads").clicked() {
-                actions.push(LogAction::SaveFile {
-                    url: url.to_owned(),
-                    name,
-                });
-                ui.close();
-            }
-            if ui.button("Open in the browser").clicked() {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                ui.close();
-            }
+    }
+    if reactable && ui.button("Reply").clicked() {
+        actions.push(LogAction::Reply(m.uid));
+        ui.close();
+    }
+    if let Some(text) = m.body.text()
+        && ui.button("Copy text").clicked()
+    {
+        ui.ctx().copy_text(text.to_owned());
+        ui.close();
+    }
+    if let MessageBody::Attachment(a) = &m.body
+        && let Some(url) = a.viewer_url()
+    {
+        let name = if a.name.is_empty() || a.kind.picture_size().is_some() {
+            url.split(['?', '#'])
+                .next()
+                .and_then(|p| p.rsplit('/').next())
+                .filter(|n| n.contains('.'))
+                .unwrap_or("download")
+                .to_owned()
+        } else {
+            a.name.clone()
+        };
+        if ui.button("Save to Downloads").clicked() {
+            actions.push(LogAction::SaveFile {
+                url: url.to_owned(),
+                name,
+            });
+            ui.close();
         }
-    });
-    actions
+        if ui.button("Open in the browser").clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            ui.close();
+        }
+    }
 }
 
 #[cfg(test)]
@@ -1905,21 +2216,21 @@ mod tests {
             msg(1, "lan", 0, false),
             msg(2, "lan", 1, false),
             msg(3, "lan", 3, false),
-            // Another sender: new run.
+            // Another sender: new block.
             msg(4, "an", 4, false),
-            // Same sender after more than five minutes: new run.
-            msg(5, "an", 10, false),
-            msg(6, "me", 11, true),
-            msg(7, "me", 12, true),
+            // The same sender ten minutes later: still the same block (the break is 30 min).
+            msg(5, "an", 14, false),
+            msg(6, "me", 15, true),
+            msg(7, "me", 16, true),
         ];
         let s = specs(&messages, true);
         let time: Vec<bool> = s.iter().map(|s| s.time).collect();
-        assert_eq!(time, [false, false, true, true, true, false, true]);
+        assert_eq!(time, [false, false, true, false, true, false, true]);
         let new_run: Vec<bool> = s.iter().map(|s| s.new_run).collect();
-        assert_eq!(new_run, [true, false, false, true, true, true, false]);
-        // Names (groups) and avatars only on the first incoming row of a run.
+        assert_eq!(new_run, [true, false, false, true, false, true, false]);
+        // Names (groups) and avatars only on the first incoming row of a block.
         let sender: Vec<bool> = s.iter().map(|s| s.sender).collect();
-        assert_eq!(sender, [true, false, false, true, true, false, false]);
+        assert_eq!(sender, [true, false, false, true, false, false, false]);
         let avatar: Vec<bool> = s.iter().map(|s| s.avatar).collect();
         assert_eq!(avatar, sender);
         // No names in 1-1 chats, but avatars all the same.
@@ -1931,13 +2242,48 @@ mod tests {
         assert!(s[1..].iter().all(|s| s.separator.is_none()));
     }
 
+    /// The space under a row: 4 px before the same sender, 8 px before another, 16 px around a
+    /// system line, none before a separator or after the newest row.
+    #[test]
+    fn rows_are_spaced_by_their_neighbours() {
+        let mut messages = vec![
+            msg(1, "lan", 0, false),
+            msg(2, "lan", 1, false),
+            msg(3, "an", 2, false),
+            msg(4, "an", 3, false),
+            msg(5, "me", 4, true),
+            msg(6, "me", 40, true),
+        ];
+        messages[3].body = MessageBody::Notice("An renamed the group".into());
+        let gaps: Vec<u8> = specs(&messages, true).iter().map(|s| s.gap).collect();
+        assert_eq!(
+            gaps,
+            [
+                GAP_SAME_SENDER,
+                GAP_OTHER_SENDER,
+                GAP_BLOCK,
+                GAP_BLOCK,
+                0,
+                0
+            ]
+        );
+    }
+
     #[test]
     fn long_pauses_get_a_time_separator() {
-        let messages = [msg(1, "lan", 0, false), msg(2, "lan", 61, false)];
+        let messages = [
+            msg(1, "lan", 0, false),
+            msg(2, "lan", 29, false),
+            msg(3, "lan", 61, false),
+        ];
         let s = specs(&messages, false);
-        assert!(matches!(s[1].separator, Some(Separator::Time(_))));
-        assert!(s[1].new_run);
-        assert!(s[0].time);
+        assert!(
+            s[1].separator.is_none() && !s[1].new_run,
+            "29 min: same block"
+        );
+        assert!(matches!(s[2].separator, Some(Separator::Time(_))));
+        assert!(s[2].new_run && s[2].avatar);
+        assert!(s[1].time && !s[0].time);
     }
 
     #[test]
@@ -2228,7 +2574,19 @@ mod tests {
                         sticker: false
                     }
                 );
-                assert!(layouts[0].bubble.y >= 240.0 + 2.0 * MEDIA_PAD);
+                // A named photo is captioned: the picture on top of a framed caption box.
+                assert!(layouts[0].caption && layouts[0].framed);
+                assert_eq!(
+                    layouts[0].bubble,
+                    vec2(320.0, 240.0 + CAPTION_TOP + BODY_LINE + CAPTION_BOTTOM)
+                );
+                // A picture without a caption (the GIF) stands without a bubble.
+                assert!(!layouts[7].framed && layouts[7].pad == Vec2::ZERO);
+                assert!(matches!(visual(7), Visual::Picture { size, .. } if size == layouts[7].bubble));
+                assert!(matches!(visual(1), Visual::Picture { size, .. } if size == Vec2::splat(STICKER)));
+                // A file card is framed, 374×48 inside 13 px of padding.
+                assert!((layouts[2].bubble.x - (FILE_CARD_WIDTH + 2.0 * PAD.x)).abs() < 0.01);
+                assert!(layouts[2].framed);
                 assert!(matches!(visual(1), Visual::Picture { sticker: true, .. }));
                 assert!(matches!(visual(2), Visual::File { .. }));
                 assert!(matches!(visual(3), Visual::Album { size } if size.x > size.y));
@@ -2336,7 +2694,7 @@ mod tests {
                 for (m, spec) in messages.iter().zip(&specs) {
                     let layout = layout_row(ui, &state, m, *spec, 600.0);
                     let height = layout.height();
-                    assert!(height >= layout.bubble.y + layout.top_gap);
+                    assert!(height >= layout.above() + layout.bubble.y + layout.gap);
                     let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(600.0, height));
                     assert!(paint_row(ui, &state, &conv, &[m], *spec, &layout, rect).is_empty());
                     y += height;
@@ -2348,6 +2706,22 @@ mod tests {
                 assert_eq!(reacted.links.len(), 1);
                 let last = layout_row(ui, &state, &messages[3], specs[3], 600.0);
                 assert!(last.status.is_some() && last.separator.is_some());
+                // The first bubble: a name and one line of text with its time in 13 px of
+                // padding (the reference's 12 px inside a 1 px border).
+                assert!(plain.framed && plain.sender.is_some() && plain.meta.is_none());
+                assert!(
+                    (plain.bubble.y - (2.0 * PAD.y + NAME_LINE + NAME_GAP + BODY_LINE)).abs()
+                        <= 1.0,
+                    "{:?}",
+                    plain.bubble
+                );
+                // Others' rows without a time keep room for the react button under them.
+                assert!((plain.below - REACT_SPACE).abs() < 0.01);
+                // The reacted row ends its block: time inside, room for its chip below.
+                assert!(reacted.meta.is_some() && (reacted.below - REACT_SPACE).abs() < 0.01);
+                // The newest own row carries the status pill instead.
+                assert!((last.below - (STATUS_GAP + STATUS_HEIGHT)).abs() < 0.01);
+                assert!((last.above() - SEPARATOR).abs() < 0.01);
             });
             out.textures_delta.clear();
         }
