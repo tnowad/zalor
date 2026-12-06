@@ -379,8 +379,104 @@ fn the_row_menu_draws_its_items() {
         "Move to Other",
         "Hide conversation",
         "Delete conversation",
+        "Set nickname",
+        "Add to group",
+        "Unfriend",
+        "Report",
     ] {
         assert!(all.iter().any(|t| t == want), "{want} in {all:?}");
     }
     assert!(menu.intents.is_empty());
+}
+
+#[test]
+fn a_group_row_menu_has_no_person_entries_but_can_report() {
+    let rig = Rig::new();
+    load(&rig);
+    let model = rig.model.clone();
+    let mut menu = MenuOutput::default();
+    let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
+        let core = model.lock();
+        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("g"), false, &mut menu);
+    });
+    out.textures_delta.clear();
+    let all = texts(&out);
+    for gone in ["Set nickname", "Add to group", "Unfriend"] {
+        assert!(!all.iter().any(|t| t == gone), "{gone} in {all:?}");
+    }
+    assert!(all.iter().any(|t| t == "Report"), "{all:?}");
+}
+
+fn with_pin(rig: &Rig, pin: Option<&str>) {
+    rig.apply(ClientEvent::List(ListEvent::HiddenPin(
+        pin.map(zalor_model::pin_hash),
+    )));
+}
+
+#[test]
+fn typing_the_pin_into_the_search_shows_the_hidden_chats() {
+    let mut rig = Rig::new();
+    load(&rig);
+    with_pin(&rig, Some("1234"));
+    rig.apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv("b")])));
+    // The ordinary list leaves the hidden chat out.
+    let (out, _) = rig.frame(vec![]);
+    assert!(
+        !texts(&out).iter().any(|t| t == "Bình"),
+        "{:?}",
+        texts(&out)
+    );
+    // Another word, or a wrong PIN, is an ordinary search.
+    rig.list.search = "1235".into();
+    let (out, _) = rig.frame(vec![]);
+    assert!(!texts(&out).iter().any(|t| t == "Hidden chats"));
+    // The PIN opens the viewer.
+    rig.list.search = "1234".into();
+    let (out, _) = rig.frame(vec![]);
+    let all = texts(&out);
+    assert!(all.iter().any(|t| t == "Hidden chats"), "{all:?}");
+    assert!(all.iter().any(|t| t == "Bình"), "{all:?}");
+    assert!(all.iter().any(|t| t == "Unhide"), "{all:?}");
+    assert!(all.iter().any(|t| t == "Change PIN"), "{all:?}");
+    // With no hidden chat it says so.
+    rig.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+    let (out, _) = rig.frame(vec![]);
+    assert!(texts(&out).iter().any(|t| t == "No hidden chats"));
+}
+
+#[test]
+fn hiding_without_a_pin_asks_for_one_first() {
+    let mut rig = Rig::new();
+    load(&rig);
+    with_pin(&rig, None);
+    rig.list.out.intents.push(ListIntent::Hide(conv("b"), true));
+    rig.commands.try_iter().for_each(drop);
+    let ctx = rig.ctx.clone();
+    {
+        let mut core = rig.model.lock();
+        rig.list.drive(&ctx, &mut core);
+        assert!(!core.state().is_hidden(&conv("b")), "not yet");
+    }
+    assert!(rig.commands.try_iter().next().is_none(), "nothing is sent");
+    assert!(rig.list.dialogs.is_open(), "the PIN dialog is up");
+}
+
+#[test]
+fn hiding_with_a_pin_goes_straight_through() {
+    let mut rig = Rig::new();
+    load(&rig);
+    with_pin(&rig, Some("1234"));
+    rig.list.out.intents.push(ListIntent::Hide(conv("b"), true));
+    rig.commands.try_iter().for_each(drop);
+    let ctx = rig.ctx.clone();
+    {
+        let mut core = rig.model.lock();
+        rig.list.drive(&ctx, &mut core);
+        assert!(core.state().is_hidden(&conv("b")));
+    }
+    assert!(matches!(
+        rig.commands.try_iter().next(),
+        Some(Command::List(ListCommand::Hide { hide: true, .. }))
+    ));
+    assert!(!rig.list.dialogs.is_open());
 }

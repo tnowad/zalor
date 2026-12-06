@@ -103,7 +103,7 @@ impl ForwardDialog {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 ui.label(
-                    RichText::new(m.body.preview_text())
+                    RichText::new(crate::call_text::localize(&m.body.preview_text()))
                         .color(p.text_secondary)
                         .italics(),
                 );

@@ -116,6 +116,9 @@ pub struct UiApp {
     /// (`reported_app_prefs` is what the app last had).
     app_prefs: AppPrefs,
     reported_app_prefs: AppPrefs,
+    /// The mutes as the server last had them (or as this window last sent them), to find what
+    /// the user changed since ([`UiApp::sync_mutes`]).
+    mutes_known: crate::mute::MuteList,
     /// What of the preferences the egui context shows now, so a change is applied once.
     applied_theme: Option<ThemeChoice>,
     /// The app supplied preferences (or the user changed them): apply them to the process.
@@ -189,6 +192,7 @@ impl UiApp {
             reported_prefs: UiPrefs::default(),
             app_prefs: AppPrefs::default(),
             reported_app_prefs: AppPrefs::default(),
+            mutes_known: crate::mute::MuteList::default(),
             applied_theme: None,
             prefs_live: false,
             applied_language: None,
@@ -234,6 +238,7 @@ impl UiApp {
         self.applied_theme = Some(prefs.theme);
         self.applied_language = Some(prefs.effective_language());
         self.reported_app_prefs = prefs.clone();
+        self.mutes_known = (*prefs.mutes).clone();
         self.app_prefs = prefs;
         self
     }
@@ -314,6 +319,8 @@ impl UiApp {
         } else if let Some(stored) = desktop.hooks.app_prefs() {
             self.prefs_live = true;
             if stored != self.reported_app_prefs {
+                // The app changed them (the tray menu): not a mute decision of the user.
+                self.mutes_known = (*stored.mutes).clone();
                 self.app_prefs = stored.clone();
                 self.reported_app_prefs = stored;
             }
@@ -326,11 +333,13 @@ impl UiApp {
     /// Tells the model whether anyone is looking, and the hooks the status if it changed.
     fn sync(&mut self) {
         let status = {
-            let mut core = self.model.lock();
+            let model = self.model.clone();
+            let mut core = model.lock();
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
+            let now = time_fmt::now().millis();
+            self.sync_mutes(&mut core, now);
             let mut status = core.status();
             // Muted conversations stay out of the count the tray shows.
-            let now = time_fmt::now().millis();
             let muted_unread: u32 = core
                 .state()
                 .conversations()
@@ -352,6 +361,77 @@ impl UiApp {
             desktop.hooks.prefs_changed(&self.prefs);
             self.reported_prefs = self.prefs;
         }
+    }
+
+    /// Keeps the mutes of the settings and the server's in step. What the user muted or
+    /// unmuted since the last pass is sent (`SetMute`); then the server's news is applied: its
+    /// whole list at sign-in, or a change another device made. The first list that arrives also
+    /// pushes the local mutes it lacks, once ([`AppPrefs::mutes_synced`]).
+    fn sync_mutes(&mut self, core: &mut ModelCore, now: i64) {
+        use zalor_model::MuteUpdate;
+        // 1. The user's decisions.
+        if *self.app_prefs.mutes != self.mutes_known {
+            let mut commands = Vec::new();
+            let known = std::mem::take(&mut self.mutes_known);
+            for (conv, until) in self.app_prefs.mutes.active(now) {
+                if known.end_of(conv) != Some(*until) {
+                    commands.push(core.state().mute_command(
+                        &zalor_model::ConvId::new(conv.as_str()),
+                        Some(*until),
+                        zalor_model::Timestamp(now),
+                    ));
+                }
+            }
+            for (conv, _) in known.active(now) {
+                if self.app_prefs.mutes.until(conv, now).is_none() {
+                    commands.push(core.state().mute_command(
+                        &zalor_model::ConvId::new(conv.as_str()),
+                        None,
+                        zalor_model::Timestamp(now),
+                    ));
+                }
+            }
+            self.mutes_known = (*self.app_prefs.mutes).clone();
+            core.dispatch_all(commands);
+        }
+        // 2. The server's news.
+        let updates = core.state_mut().take_mute_updates();
+        if updates.is_empty() {
+            return;
+        }
+        let mut pushes = Vec::new();
+        for update in updates {
+            let first = !self.app_prefs.mutes_synced;
+            let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
+            match update {
+                MuteUpdate::Replace(entries) => {
+                    if first {
+                        // Mutes made before the server list was read: send the ones it lacks.
+                        for (conv, until) in mutes.active(now) {
+                            if !entries.iter().any(|e| e.conv.as_str() == conv.as_str()) {
+                                pushes.push(core.state().mute_command(
+                                    &zalor_model::ConvId::new(conv.as_str()),
+                                    Some(*until),
+                                    zalor_model::Timestamp(now),
+                                ));
+                            }
+                        }
+                    } else {
+                        *mutes = crate::mute::MuteList::default();
+                    }
+                    for e in entries {
+                        mutes.mute(e.conv.as_str(), e.until_ms);
+                    }
+                    self.app_prefs.mutes_synced = true;
+                }
+                MuteUpdate::One { conv, until_ms } => match until_ms {
+                    Some(until) => mutes.mute(conv.as_str(), until),
+                    None => mutes.unmute(conv.as_str()),
+                },
+            }
+        }
+        self.mutes_known = (*self.app_prefs.mutes).clone();
+        core.dispatch_all(pushes);
     }
 
     /// Runs the desktop side on every root pass: requests from the tray, notifications and other
@@ -1926,6 +2006,161 @@ mod tests {
         }
         click(&ctx, &mut rig, &mut time, "Sync & backup");
         assert_eq!(rig.app.dialog, Some(Dialog::Settings(Page::Sync)));
+    }
+
+    fn set_commands(rig: &Rig) -> Vec<(String, Option<i64>)> {
+        rig.commands
+            .try_iter()
+            .filter_map(|c| match c {
+                Command::List(zalor_model::ListCommand::SetMute { conv, until_ms, .. }) => {
+                    Some((conv.as_str().to_owned(), until_ms))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// A signed-in app whose settings hold `local` mutes (`synced`: the server list was read).
+    fn mute_rig(local: &[(&str, i64)], synced: bool) -> Rig {
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.pump();
+        let mut mutes = crate::mute::MuteList::default();
+        for (conv, until) in local {
+            mutes.mute(conv, *until);
+        }
+        let model = rig.app.model().clone();
+        rig.app = UiApp::new(model).with_app_prefs(AppPrefs {
+            mutes: Arc::new(mutes),
+            mutes_synced: synced,
+            ..AppPrefs::default()
+        });
+        rig.commands.try_iter().for_each(drop);
+        rig
+    }
+
+    fn server_mutes(rig: &Rig, entries: &[(&str, i64)]) {
+        rig.events
+            .send(ClientEvent::List(zalor_model::ListEvent::MutesLoaded(
+                entries
+                    .iter()
+                    .map(|(conv, until)| zalor_model::MuteEntry {
+                        conv: ConvId::new(*conv),
+                        until_ms: *until,
+                    })
+                    .collect(),
+            )));
+        rig.pump();
+    }
+
+    /// The first server list joins the local mutes and pushes the ones it lacks, once.
+    #[test]
+    fn the_first_server_mute_list_merges_and_pushes_the_local_ones_once() {
+        use crate::mute::FOREVER;
+        let mut rig = mute_rig(&[("u:old", FOREVER), ("g:both", FOREVER)], false);
+        server_mutes(&rig, &[("g:both", FOREVER), ("g:new", FOREVER)]);
+        rig.app.sync();
+        let mutes = &rig.app.app_prefs.mutes;
+        let now = time_fmt::now().millis();
+        for conv in ["u:old", "g:both", "g:new"] {
+            assert!(mutes.is_muted(conv, now), "{conv}");
+        }
+        assert!(rig.app.app_prefs.mutes_synced);
+        assert_eq!(set_commands(&rig), [("u:old".to_owned(), Some(FOREVER))]);
+        // Nothing more on the next pass.
+        rig.app.sync();
+        assert!(set_commands(&rig).is_empty());
+    }
+
+    /// Later lists are the server's word: a mute another device took off goes here too.
+    #[test]
+    fn a_later_server_list_replaces_the_local_mutes() {
+        use crate::mute::FOREVER;
+        let mut rig = mute_rig(&[("u:old", FOREVER)], true);
+        server_mutes(&rig, &[("g:new", FOREVER)]);
+        rig.app.sync();
+        let now = time_fmt::now().millis();
+        assert!(!rig.app.app_prefs.mutes.is_muted("u:old", now));
+        assert!(rig.app.app_prefs.mutes.is_muted("g:new", now));
+        assert!(
+            set_commands(&rig).is_empty(),
+            "the server's list is not echoed back"
+        );
+        // Two conversations changed on another device.
+        rig.events
+            .send(ClientEvent::List(zalor_model::ListEvent::MuteChanged {
+                conv: ConvId::new("g:new"),
+                until_ms: None,
+            }));
+        rig.events
+            .send(ClientEvent::List(zalor_model::ListEvent::MuteChanged {
+                conv: ConvId::new("u:a"),
+                until_ms: Some(now + 60_000),
+            }));
+        rig.pump();
+        rig.app.sync();
+        let mutes = &rig.app.app_prefs.mutes;
+        assert!(!mutes.is_muted("g:new", now) && mutes.is_muted("u:a", now));
+        assert!(set_commands(&rig).is_empty());
+    }
+
+    /// A mute or unmute the user makes (row menu, info panel, Settings) is written once.
+    #[test]
+    fn the_users_mutes_and_unmutes_are_written_to_the_server() {
+        use crate::mute::FOREVER;
+        let mut rig = mute_rig(&[], true);
+        let now = time_fmt::now().millis();
+        {
+            let mutes = Arc::make_mut(&mut rig.app.app_prefs.mutes);
+            mutes.mute("u:a", now + 3_600_000);
+            mutes.mute("g:b", FOREVER);
+            // One that has run out is not worth sending.
+            mutes.mute("u:expired", now - 1);
+        }
+        rig.app.sync();
+        let mut sent = set_commands(&rig);
+        sent.sort();
+        assert_eq!(
+            sent,
+            [
+                ("g:b".to_owned(), Some(FOREVER)),
+                ("u:a".to_owned(), Some(now + 3_600_000))
+            ]
+        );
+        rig.app.sync();
+        assert!(set_commands(&rig).is_empty(), "once");
+        Arc::make_mut(&mut rig.app.app_prefs.mutes).unmute("u:a");
+        rig.app.sync();
+        assert_eq!(set_commands(&rig), [("u:a".to_owned(), None)]);
+    }
+
+    /// A friend request raises a desktop notice of its own kind.
+    #[test]
+    fn a_friend_request_makes_a_request_notice() {
+        let rig = Rig::new();
+        rig.signed_in();
+        rig.pump();
+        let request = zalor_model::FriendRequest {
+            user: UserId::new("x"),
+            name: "Châu".into(),
+            avatar_url: None,
+            message: "Chào bạn".into(),
+            at: Some(Timestamp(5)),
+        };
+        let mut core = rig.app.model().lock();
+        let notice = core
+            .apply(ClientEvent::Contacts(
+                zalor_model::ContactsEvent::RequestReceived(request),
+            ))
+            .map(|(n, _)| n)
+            .expect("a notice");
+        assert!(notice.request);
+        assert_eq!(
+            (notice.sender_name.as_str(), notice.preview.as_str()),
+            ("Châu", "Chào bạn")
+        );
+        assert_eq!(notice.conv, ConvId::new("u:x"));
+        assert_eq!(core.state().contacts().unseen_count(), 1);
     }
 
     /// A notification's Decline reaches the model only for the call that rings.

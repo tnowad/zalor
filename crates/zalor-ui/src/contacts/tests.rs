@@ -354,6 +354,11 @@ fn friend_requests_show_badges_and_act() {
             sent: vec![request("s1", "Hà", "Kết bạn nhé")],
         },
     );
+    // Only the requests the server says were not looked at count for the badge.
+    apply(
+        &bench,
+        ContactsEvent::UnseenRequests(vec![UserId::new("r1"), UserId::new("r2")]),
+    );
     let output = frames(&mut bench, 2);
     assert!(painted(&output, "2"), "badge: {:?}", texts(&output));
     let output = click(&mut bench, "Friend requests");
@@ -369,7 +374,16 @@ fn friend_requests_show_badges_and_act() {
     ] {
         assert!(painted(&output, want), "{want:?} in {:?}", texts(&output));
     }
-    drain(&commands);
+    // Showing the page counted the requests as seen: the badge is gone and the server is told.
+    assert!(
+        drain(&commands).contains(&ContactsCommand::MarkRequestsSeen {
+            users: vec![UserId::new("r1"), UserId::new("r2")]
+        })
+    );
+    assert_eq!(
+        bench.app.model().lock().state().contacts().unseen_count(),
+        0
+    );
     click(&mut bench, "Accept");
     assert_eq!(
         drain(&commands),
@@ -646,4 +660,46 @@ fn lookup_failures_are_shown() {
     );
     let output = frames(&mut bench, 2);
     assert!(painted(&output, "No Zalo account uses 0900000000."));
+}
+
+#[test]
+fn group_invitations_page_lists_and_answers() {
+    let (mut bench, commands) = bench();
+    apply(
+        &bench,
+        ContactsEvent::InvitesLoaded(vec![zalor_model::GroupInvitation {
+            group: "71".into(),
+            name: "Hội bạn học".into(),
+            avatar_url: None,
+            inviter: "Châu".into(),
+            members: 14,
+            expires: None,
+        }]),
+    );
+    let output = frames(&mut bench, 2);
+    assert!(painted(&output, "1"), "badge: {:?}", texts(&output));
+    let output = click(&mut bench, "Group invitations");
+    for want in ["Group invitations (1)", "Hội bạn học", "Join", "Decline"] {
+        assert!(painted(&output, want), "{want:?} in {:?}", texts(&output));
+    }
+    drain(&commands);
+    click(&mut bench, "Join");
+    assert_eq!(
+        drain(&commands),
+        [ContactsCommand::AcceptInvite { group: "71".into() }]
+    );
+    // Answered: the row waits for the server, then goes.
+    apply(
+        &bench,
+        ContactsEvent::InviteResolved {
+            group: "71".into(),
+            accepted: true,
+        },
+    );
+    let output = frames(&mut bench, 2);
+    assert!(
+        painted(&output, "No group invitations yet"),
+        "{:?}",
+        texts(&output)
+    );
 }

@@ -81,6 +81,8 @@ pub struct ChatList {
     focus_search: bool,
     /// Mute choices made in a row's right-click menu, until the window takes them.
     mute_requests: Vec<crate::mute::MuteRequest>,
+    /// The dialogs of the row menu's extras and the hidden-chat PIN.
+    dialogs: crate::row_dialogs::RowDialogs,
     /// What the user did this frame; [`ChatList::drive`] hands it to the model.
     out: ListOutput,
 }
@@ -136,6 +138,9 @@ impl ChatList {
             }
         });
         ui.add_space(4.0);
+        if state.is_hidden_pin(self.search.trim()) {
+            return self.show_hidden(ui, state);
+        }
         if !self.search.trim().is_empty() {
             return self.show_search(ui, state);
         }
@@ -216,6 +221,9 @@ impl ChatList {
                             }
                             if menu.manage_labels {
                                 self.labels.open();
+                            }
+                            if let Some((extra, conv)) = menu.extra.take() {
+                                self.dialogs.open(extra, &conv, state);
                             }
                         }
                         Line::Strangers {
@@ -300,6 +308,24 @@ impl ChatList {
 }
 
 impl ChatList {
+    /// The hidden chats, shown while the search field holds the hidden-chat PIN.
+    fn show_hidden(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        use crate::hidden_chats::{HiddenAction, show};
+        let mut open = None;
+        for action in show(ui, state) {
+            match action {
+                HiddenAction::Open(conv) => {
+                    self.search.clear();
+                    open = Some(conv);
+                }
+                HiddenAction::Unhide(conv) => self.out.intents.push(ListIntent::Hide(conv, false)),
+                HiddenAction::ChangePin => self.dialogs.open_pin(None),
+                HiddenAction::Close => self.search.clear(),
+            }
+        }
+        open
+    }
+
     /// The global search results in place of the list. A click opens the conversation (and
     /// remembers the message to scroll to, see [`ChatList::drive`]).
     fn show_search(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
@@ -340,12 +366,20 @@ impl ChatList {
         if let Some(conv) = chat_list_menu::delete_dialog(ctx, core.state(), &mut self.delete) {
             self.out.intents.push(ListIntent::Delete(conv));
         }
+        self.dialogs.show(ctx, core);
         let now = time_fmt::now();
         for intent in std::mem::take(&mut self.out.intents) {
             if let ListIntent::DeleteLabel(id) = &intent
                 && self.filter == Some(*id)
             {
                 self.filter = None;
+            }
+            // Hiding needs a PIN: make one first, then hide (the dialog does it once saved).
+            if let ListIntent::Hide(conv, true) = &intent
+                && core.state().hidden_pin() == &zalor_model::HiddenPin::NotSet
+            {
+                self.dialogs.open_pin(Some(conv.clone()));
+                continue;
             }
             if let Some(c) = chat_list_menu::apply(core.state_mut(), intent, now) {
                 core.dispatch(c);
@@ -653,7 +687,10 @@ pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
         (Some(icons::CHART_BAR), or_label(rest, t("parts.poll")))
     } else if let Some(rest) = text.strip_prefix("[To-do]") {
         (Some(icons::LIST_CHECKS), or_label(rest, t("preview.todo")))
+    } else if text.starts_with(zalor_model::CALL_MARKER) {
+        (Some(icons::PHONE), crate::call_text::localize(text))
     } else if is_call_line(text) {
+        // A line cached before calls were kept as markers.
         (Some(icons::PHONE), text.to_owned())
     } else {
         (None, text.to_owned())
@@ -1042,6 +1079,11 @@ mod tests {
         assert_eq!(
             preview_parts("[File] báo cáo.pdf"),
             (Some(icons::FILE), "báo cáo.pdf".into())
+        );
+        // A call the model kept as a marker is put in the window's language.
+        assert_eq!(
+            preview_parts("[Call] in video 0 missed"),
+            (Some(icons::PHONE), "Missed video call".into())
         );
         assert_eq!(
             preview_parts("Missed call"),

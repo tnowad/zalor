@@ -90,6 +90,8 @@ pub struct MessageNotice {
     /// One line of text ([`zalor_model::MessageBody::preview_text`]).
     pub preview: String,
     pub ts: Timestamp,
+    /// A friend request, not a message: `preview` is its greeting.
+    pub request: bool,
 }
 
 /// A call event for a desktop notification.
@@ -184,7 +186,7 @@ impl PendingNotice {
         Some(Self {
             conv: conv.clone(),
             sender: message.sender.clone(),
-            preview: message.body.preview_text(),
+            preview: crate::call_text::localize(&message.body.preview_text()),
             ts: message.ts,
         })
     }
@@ -201,6 +203,7 @@ impl PendingNotice {
             preview: self.preview,
             ts: self.ts,
             conv: self.conv,
+            request: false,
         }
     }
 }

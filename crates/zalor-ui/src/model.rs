@@ -163,6 +163,14 @@ impl ModelCore {
             self.state.apply(event);
             return Some((notice, self.status()));
         }
+        if let ClientEvent::Contacts(zalor_model::ContactsEvent::RequestReceived(request)) = &event
+            && self.state.account().is_some()
+        {
+            let notice = Self::request_notice(request);
+            let follow_ups = self.state.apply(event);
+            self.dispatch_all(follow_ups);
+            return Some((notice, self.status()));
+        }
         let ringing = self.ringing_call_id();
         self.collect_call_notice(&event, ringing);
         let follow_ups = self.state.apply(event);
@@ -203,6 +211,25 @@ impl ModelCore {
             group,
             preview: format!("{emoji} {title}"),
             ts: at,
+            request: false,
+        }
+    }
+
+    /// The desktop notice of a friend request that just arrived.
+    fn request_notice(request: &zalor_model::FriendRequest) -> MessageNotice {
+        let name = if request.name.is_empty() {
+            request.user.to_string()
+        } else {
+            request.name.clone()
+        };
+        MessageNotice {
+            conv: zalor_model::direct_conv_id(&request.user),
+            conv_name: name.clone(),
+            group: false,
+            sender_name: name,
+            preview: request.message.clone(),
+            ts: request.at.unwrap_or_else(crate::time_fmt::now),
+            request: true,
         }
     }
 

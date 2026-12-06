@@ -1136,7 +1136,10 @@ fn body_text(body: &MessageBody) -> (String, bool) {
     match body {
         MessageBody::Text(t) => (t.clone(), false),
         MessageBody::RichText(r) => (r.text.clone(), false),
-        MessageBody::Call(c) => (format!("{} {}", icons::PHONE, c.describe()), false),
+        MessageBody::Call(c) => (
+            format!("{} {}", icons::PHONE, crate::call_text::describe(c)),
+            false,
+        ),
         MessageBody::Recalled => (zalor_model::RECALLED_TEXT.to_owned(), true),
         MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
         other => (other.preview_text(), false),
