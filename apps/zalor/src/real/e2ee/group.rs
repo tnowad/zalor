@@ -223,7 +223,7 @@ pub(in crate::real) async fn send_text<T: Transport + 'static>(
     live.emit(event);
 }
 
-async fn send_encrypted<T: Transport + 'static>(
+pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     client_id: i64,

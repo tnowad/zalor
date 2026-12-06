@@ -1028,6 +1028,49 @@ pub(super) async fn send_user_text<T: Transport + 'static>(
     live.emit(event);
 }
 
+/// Whether `conv` is an E2EE chat: a peer on E2EE, or a group with sender keys.
+pub(super) fn is_e2ee_chat<T: Transport + 'static>(live: &Live<T>, conv: &ConvId) -> bool {
+    match map::parse_conv(conv) {
+        Some((ThreadKind::User, peer)) => live.e2ee.is_peer(peer),
+        Some((ThreadKind::Group, group)) => live.e2ee.store().is_group(group),
+        None => false,
+    }
+}
+
+/// A text that is not a composer send (a forward's text, its note) to the E2EE chat `conv`,
+/// encrypted as the composer's would be. On success the row is added as our own message (the
+/// echo of an E2EE send does not come back to the device that sent it).
+pub(super) async fn send_text_to<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    text: &str,
+) -> Result<MsgId, String> {
+    let now = map::now();
+    let client_id = now.millis();
+    let sent = match map::parse_conv(conv) {
+        Some((ThreadKind::User, peer)) => {
+            let local = LocalId(u64::try_from(client_id).unwrap_or_default());
+            send_encrypted(live, peer, local, text).await
+        }
+        Some((ThreadKind::Group, group)) => {
+            group::send_encrypted(live, group, client_id, text).await
+        }
+        None => Err("unknown conversation".to_owned()),
+    }?;
+    live.emit(ClientEvent::MessageReceived {
+        conv: conv.clone(),
+        message: zalor_model::IncomingMessage {
+            server_id: sent.clone(),
+            local_id: None,
+            sender: zalor_model::UserId::new(live.uid.as_str()),
+            ts: now,
+            body: zalor_model::MessageBody::Text(text.to_owned()),
+            reactions: zalor_model::Reactions::default(),
+        },
+    });
+    Ok(sent)
+}
+
 /// A plain send failed: 10002 means the chat needs a trusted device (and is likely E2EE).
 pub(super) fn on_plain_send_error<T: Transport + 'static>(
     live: &Live<T>,

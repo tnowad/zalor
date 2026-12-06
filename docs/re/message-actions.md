@@ -27,6 +27,12 @@ reactions and pins). The backend is `apps/zalor/src/real/actions.rs`. The model 
 | One target (not used by zalor) | `/api/message/forward` 11199, `/api/group/forward` 11818 [V] |
 | E2EE variants | `/api/e2ee/pc/message/forward` 16012, `/api/e2ee/pc/group/forward` 16112 [V], not used |
 
+Into an E2EE chat (a peer on E2EE, a group with sender keys) zalor sends a forwarded **text**, and
+the note, as a new encrypted text (`/api/e2ee/pc/message/sms`, `/api/e2ee/pc/group/sms`) and adds
+the row itself (the echo of an E2EE send does not come back to the sending device); other kinds are
+refused for those targets. An attachment of an E2EE chat (its URL carries `e2esession`) is not
+forwarded to plain chats.
+
 Params of the multi forward [V: `forwardMultiMessage`, `transformForwardMessage`]:
 
 - 1-1: `toIds` (a list of recipients), `imei`, then the common part. Groups: `grids`, no `imei`.
@@ -99,7 +105,10 @@ zalor (`apps/zalor/src/real/remote_delete.rs`) intercepts these messages before 
 and maps them: `type` 1 or 3 -> `ClientEvent::MessageDeleted`, with `actionType` 1 ->
 `ClientEvent::MessageRecalled`; `type` 2 or 4 is logged and left alone (the list reloads at the next
 sign-in). `content` may be an array, a single object, or a JSON string of either. Before this, such a
-message would have shown as an empty "recalled" row.
+message would have shown as an empty "recalled" row. In E2EE chats each device's copy of a message
+has its own `msgId` and shares `realMsgId` and `cliMsgId`, so `globalDelMsgId` is looked up as this
+device's `msgId`, then as a `realMsgId`, then `clientDelMsgId` as a `cliMsgId` (PC's delete falls
+back to `cliMsgId` the same way; `KnownMessages::local_id`).
 
 ## 3. Edit
 

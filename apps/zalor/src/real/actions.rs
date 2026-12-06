@@ -86,14 +86,14 @@ async fn forward<T: Transport + 'static>(
     targets: Vec<ConvId>,
     note: Option<String>,
 ) {
-    let item = live
+    let source = live
         .known()
         .get(&conv, msg.as_str())
         .cloned()
         .ok_or_else(|| {
             "the message's details are not loaded; reload the conversation and try again".to_owned()
-        })
-        .and_then(|m| item_of(&m));
+        });
+    let item = source.as_ref().map_err(Clone::clone).and_then(item_of);
     let item = match item {
         Ok(item) => item,
         Err(reason) => {
@@ -104,8 +104,39 @@ async fn forward<T: Transport + 'static>(
             return;
         }
     };
+    let source = source.unwrap_or_default();
+    // A text is sent again, encrypted, into E2EE chats (PC's E2EE forward calls are not mapped:
+    // `docs/re/message-actions.md`); other kinds are refused there. An attachment of an E2EE
+    // chat carries its key in its URL, so it does not leave for plain chats either.
+    let text = (source.msg_type == "webchat")
+        .then(|| source.content.as_str().map(str::to_owned))
+        .flatten();
+    let keyed = text.is_none()
+        && source
+            .content
+            .to_string()
+            .contains(zalo_e2ee::media::KEY_PARAM);
     let mut sent = Vec::new();
     let mut failed = Vec::new();
+    let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = targets
+        .into_iter()
+        .partition(|t| super::e2ee::is_e2ee_chat(&live, t));
+    for target in e2ee_targets {
+        let Some(text) = &text else {
+            failed.push((target, E2EE_ONLY_TEXT.to_owned()));
+            continue;
+        };
+        match super::e2ee::send_text_to(&live, &target, text).await {
+            Ok(_) => sent.push((target, String::new())),
+            Err(reason) => failed.push((target, reason)),
+        }
+    }
+    let targets = if keyed {
+        failed.extend(targets.into_iter().map(|t| (t, E2EE_ATTACHMENT.to_owned())));
+        Vec::new()
+    } else {
+        targets
+    };
     let base = map::now().millis();
     for kind in [ThreadKind::User, ThreadKind::Group] {
         let group: Vec<(ConvId, String)> = ids_of(&targets, kind);
@@ -149,8 +180,21 @@ async fn forward<T: Transport + 'static>(
     });
 }
 
-/// The note that goes with a forward: a plain text to the same conversation.
+/// Why a forward into an E2EE chat was refused.
+const E2EE_ONLY_TEXT: &str = "only texts can be forwarded into an end-to-end encrypted chat";
+/// Why a forward of an E2EE chat's attachment to a plain chat was refused.
+const E2EE_ATTACHMENT: &str =
+    "attachments of an end-to-end encrypted chat cannot be forwarded to other chats";
+
+/// The note that goes with a forward: a text to the same conversation (encrypted in an E2EE
+/// chat).
 async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: &str) {
+    if super::e2ee::is_e2ee_chat(live, conv) {
+        if let Err(e) = super::e2ee::send_text_to(live, conv, note).await {
+            log::warn!("the note of a forward to {conv} failed: {e}");
+        }
+        return;
+    }
     let result = match map::parse_conv(conv) {
         Some((ThreadKind::Group, group)) => live
             .api

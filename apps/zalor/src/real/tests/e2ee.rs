@@ -636,3 +636,66 @@ fn being_removed_from_an_e2ee_group_forgets_its_keys() {
     );
     h.run_until("the lock is gone", |s, _| s.e2ee(&g1()).is_none());
 }
+
+#[test]
+fn forwards_into_an_e2ee_chat_go_encrypted_with_their_note() {
+    use zalo_client::api::message_actions::{ForwardGroups, ForwardUsers};
+    let (mut phone, mut mine) = devices();
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut OsRng, &Address::new(PEER, 0), &bundle, 1)
+        .unwrap();
+    let (mut h, conn) = ready(&mine, &phone);
+    // A plain group message to forward.
+    conn.push(
+        521,
+        0,
+        &json!({"lastActionId": "10", "groupMsgs": [
+            {"msgId": "70", "cliMsgId": "1700000000001", "uidFrom": "u5", "idTo": "g1",
+             "dName": "Năm", "msgType": "webchat", "content": "chuyển tiếp", "ts": "1800000000070"},
+        ]}),
+    );
+    h.run_until("the message", |s, _| {
+        s.messages(&g1())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("70")).is_some())
+    });
+    h.http
+        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "930"})));
+    h.http
+        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "931"})));
+    h.send(Command::Forward {
+        conv: g1(),
+        msg: MsgId::new("70"),
+        targets: vec![u3()],
+        note: Some("xem nè".into()),
+    });
+    h.run_until("forwarded", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::Forwarded { sent, failed }
+                if *sent == [u3()] && failed.is_empty())
+        })
+    });
+    h.run_until("the rows", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("931")).is_some())
+    });
+    assert!(h.http.requests_to(&url::<ForwardUsers>()).is_empty());
+    assert!(h.http.requests_to(&url::<ForwardGroups>()).is_empty());
+    assert!(h.http.requests_to(&url::<SendText>()).is_empty());
+    let sent = h.requests_to(&url::<SendE2eeText>(), 2);
+    let texts: Vec<Vec<u8>> = sent
+        .iter()
+        .map(|r| {
+            let list: Value =
+                serde_json::from_str(params(r)["listParams"].as_str().unwrap()).unwrap();
+            phone
+                .decrypt(
+                    &mut OsRng,
+                    &Address::new(UID, 2),
+                    list[0]["message"].as_str().unwrap(),
+                    2,
+                )
+                .unwrap()
+        })
+        .collect();
+    assert_eq!(texts, ["chuyển tiếp".as_bytes(), "xem nè".as_bytes()]);
+}
