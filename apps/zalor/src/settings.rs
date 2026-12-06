@@ -50,6 +50,8 @@ pub struct Settings {
     pub start_minimized: bool,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
+    /// The mutes were reconciled with the server's list once.
+    pub mutes_synced: bool,
 }
 
 impl Settings {
@@ -80,6 +82,7 @@ impl Settings {
             autostart: self.autostart,
             start_minimized: self.start_minimized,
             mutes: std::sync::Arc::new(self.mutes.clone()),
+            mutes_synced: self.mutes_synced,
         }
     }
 
@@ -99,6 +102,7 @@ impl Settings {
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
         self.mutes = (*prefs.mutes).clone();
+        self.mutes_synced = prefs.mutes_synced;
     }
 
     /// Takes the window's layout preferences.
@@ -133,6 +137,7 @@ impl Default for Settings {
             autostart: false,
             start_minimized: false,
             mutes: zalor_ui::MuteList::default(),
+            mutes_synced: false,
         }
     }
 }
@@ -292,6 +297,7 @@ mod tests {
                 mutes.mute("u2", zalor_ui::mute::FOREVER);
                 mutes
             },
+            mutes_synced: true,
         };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);

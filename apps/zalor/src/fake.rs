@@ -1120,6 +1120,7 @@ fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
         | ListCommand::MarkUnread { ticket, .. }
         | ListCommand::Archive { ticket, .. }
         | ListCommand::Hide { ticket, .. }
+        | ListCommand::SetNickname { ticket, .. }
         | ListCommand::Delete { ticket, .. } => ListEvent::Settled {
             ticket,
             error: None,
@@ -1128,6 +1129,16 @@ fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
             query,
             hits: Vec::new(),
         },
+        // Mutes live in the settings; the demo has no server list to mirror them on.
+        ListCommand::SetMute { .. } => return,
+        ListCommand::SetHiddenPin { ticket, hash } => {
+            shared.emit(ClientEvent::List(ListEvent::HiddenPin(Some(hash))));
+            ListEvent::Settled {
+                ticket,
+                error: None,
+            }
+        }
+        ListCommand::Report { ticket, .. } => ListEvent::Reported { ticket },
     };
     shared.emit(ClientEvent::List(event));
 }
@@ -1291,7 +1302,11 @@ mod tests {
         send(state.hang_up().unwrap());
         run_until(&mut state, &|s| s.call().is_none());
         let line = state.messages(&lan).unwrap().last().unwrap();
-        assert!(line.body.preview_text().starts_with("Outgoing call · 0:0"));
+        assert!(
+            line.body
+                .preview_text()
+                .starts_with("[Call] out voice 0 completed")
+        );
 
         // Lan calls; answer.
         run_until(&mut state, &|s| {
@@ -1312,7 +1327,7 @@ mod tests {
                 .unwrap()
                 .body
                 .preview_text(),
-            "Incoming call · 0:00"
+            "[Call] in voice 0 completed"
         );
 
         send(Command::Shutdown);
@@ -1390,7 +1405,7 @@ mod tests {
         }));
         let line = state.messages(&lan).unwrap().last().unwrap();
         assert!(
-            line.body.preview_text().starts_with("Outgoing video call"),
+            line.body.preview_text().starts_with("[Call] out video"),
             "{}",
             line.body.preview_text()
         );
