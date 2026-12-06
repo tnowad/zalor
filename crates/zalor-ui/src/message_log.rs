@@ -571,6 +571,10 @@ pub(crate) struct FrameInfo {
     pub max_offset: f32,
     /// Uids of the painted rows, top to bottom.
     pub painted: Vec<u64>,
+    /// The scroll-to-bottom button was drawn, with this unread count.
+    pub button: Option<u32>,
+    /// The day the sticky pill showed.
+    pub sticky: Option<NaiveDate>,
 }
 
 #[derive(Default)]
@@ -746,6 +750,8 @@ impl MessageLog {
         let mut measured_now = Vec::new();
         #[cfg(test)]
         let mut painted = Vec::new();
+        #[cfg(test)]
+        let mut sticky_day = None;
         let output = area.show_viewport(ui, |ui, viewport| {
             ui.set_min_size(vec2(width, content_height));
             let origin = ui.max_rect().min;
@@ -785,7 +791,11 @@ impl MessageLog {
                     rect,
                 ));
             }
-            paint_sticky_day(ui, rows, origin, width, viewport.min.y);
+            let _shown = paint_sticky_day(ui, rows, origin, width, viewport.min.y);
+            #[cfg(test)]
+            {
+                sticky_day = _shown;
+            }
         });
 
         let offset = output.state.clamped_offset().y;
@@ -797,8 +807,14 @@ impl MessageLog {
         if view.at_bottom {
             view.seen_newest = messages.last().map(|m| m.uid);
         }
+        #[cfg(test)]
+        let mut button = None;
         if extras::scroll_button_visible(offset, max_offset) {
             let unread = extras::unread_below(&messages, view.seen_newest);
+            #[cfg(test)]
+            {
+                button = Some(unread);
+            }
             if extras::scroll_button(ui, output.inner_rect, unread) {
                 self.to_bottom = true;
                 ui.ctx().request_repaint();
@@ -810,6 +826,8 @@ impl MessageLog {
                 offset,
                 max_offset,
                 painted,
+                button,
+                sticky: sticky_day,
             };
         }
         // Do not page before this conversation has been shown for a frame: the area may not
@@ -2388,9 +2406,15 @@ fn menu_items(
 }
 
 /// The sticky day pill: the day whose separator has scrolled off the top, drawn over the rows.
-fn paint_sticky_day(ui: &Ui, rows: &Rows, origin: Pos2, width: f32, scroll_top: f32) {
+fn paint_sticky_day(
+    ui: &Ui,
+    rows: &Rows,
+    origin: Pos2,
+    width: f32,
+    scroll_top: f32,
+) -> Option<NaiveDate> {
     if rows.day_starts.is_empty() {
-        return;
+        return None;
     }
     let pills: Vec<DayPill> = rows
         .day_starts
@@ -2400,9 +2424,7 @@ fn paint_sticky_day(ui: &Ui, rows: &Rows, origin: Pos2, width: f32, scroll_top: 
             date: *date,
         })
         .collect();
-    let Some((date, y)) = extras::sticky_day(&pills, scroll_top, PILL_HEIGHT) else {
-        return;
-    };
+    let (date, y) = extras::sticky_day(&pills, scroll_top, PILL_HEIGHT)?;
     let p = theme::palette(ui);
     let label = match time_fmt::local_date(time_fmt::now()) {
         Some(today) => time_fmt::day_label(date, today),
@@ -2419,6 +2441,7 @@ fn paint_sticky_day(ui: &Ui, rows: &Rows, origin: Pos2, width: f32, scroll_top: 
         PILL_MIN_WIDTH,
         p.day_pill,
     );
+    Some(date)
 }
 
 /// Paints the open search's matches behind the text of `galley` drawn at `pos`.
@@ -3350,5 +3373,257 @@ mod tests {
             "not at the bottom"
         );
         assert_eq!(log.frame.painted[0], a_top, "the same row is on top");
+    }
+
+    // ---- divider, scroll button, sticky day, album caption ---------------------------------
+
+    /// A conversation `a` with `unread` unread messages, opened, with messages `range`
+    /// (every third one is the account's own).
+    fn unread_state(range: std::ops::Range<i64>, unread: u32) -> State {
+        use zalor_model::{ClientEvent, ConversationKind};
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(account()));
+        let mut c = zalor_model::Conversation::new(
+            ConvId::new("a"),
+            ConversationKind::Direct {
+                peer: UserId::new("lan"),
+            },
+            "Lan",
+        );
+        c.unread = unread;
+        state.apply(ClientEvent::ConversationsLoaded(vec![c]));
+        state.open_conversation(&ConvId::new("a"));
+        state.apply(ClientEvent::HistoryLoaded {
+            conv: ConvId::new("a"),
+            messages: range.map(|i| incoming(i, 1_700_000_000_000)).collect(),
+            has_older: false,
+        });
+        state
+    }
+
+    fn scroll_up(ctx: &egui::Context, log: &mut MessageLog, state: &State) {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            events: vec![
+                egui::Event::PointerMoved(egui::pos2(400.0, 300.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: vec2(0.0, 1500.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Wheel,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ],
+            ..Default::default()
+        };
+        let conv = ConvId::new("a");
+        let mut out = ctx.run_ui(raw, |ui| {
+            log.show(ui, state, &conv);
+        });
+        out.textures_delta.clear();
+        for _ in 0..60 {
+            frame(ctx, log, state, "a");
+        }
+    }
+
+    #[test]
+    fn the_new_messages_divider_is_above_the_first_unread_row_and_the_view_stays_at_the_bottom() {
+        let ctx = harness();
+        let state = unread_state(0..60, 4);
+        let a = ConvId::new("a");
+        let first = state.first_unread(&a).expect("the divider has a place");
+        let mut log = MessageLog::default();
+        for _ in 0..11 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        let rows = log.rows.as_ref().unwrap();
+        assert_eq!(rows.divider, Some(first));
+        let at = rows.uids.iter().position(|u| *u == first).unwrap();
+        let marked: Vec<usize> = rows
+            .specs
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.divider)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(marked, [at]);
+        // Exactly four incoming messages are at or below it (the account's own do not count).
+        let window = state.messages(&a).unwrap();
+        let below = window
+            .iter()
+            .skip_while(|m| m.uid != first)
+            .filter(|m| !m.outgoing)
+            .count();
+        assert_eq!(below, 4);
+        // Still anchored at the bottom, and the divider adds its height to the row.
+        assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+        let m = window.by_uid(first).unwrap();
+        let with = RowSpec {
+            divider: true,
+            ..rows.specs[at]
+        };
+        let without = RowSpec {
+            divider: false,
+            ..rows.specs[at]
+        };
+        assert!(
+            (estimate_height(m, with, 800.0)
+                - estimate_height(m, without, 800.0)
+                - extras::DIVIDER_HEIGHT)
+                .abs()
+                < 0.01
+        );
+        assert_ne!(with.key(m, 800.0, 0), without.key(m, 800.0, 0));
+    }
+
+    #[test]
+    fn the_scroll_button_counts_new_messages_while_scrolled_up_and_goes_at_the_bottom() {
+        let ctx = harness();
+        let mut state = chat_state(0..120);
+        let mut log = MessageLog::default();
+        frame(&ctx, &mut log, &state, "a");
+        assert_eq!(log.frame.button, None, "at the bottom there is no button");
+        scroll_up(&ctx, &mut log, &state);
+        assert!(log.frame.offset < log.frame.max_offset - 300.0);
+        assert_eq!(log.frame.button, Some(0), "scrolled up, nothing new yet");
+        for i in [500, 501] {
+            state.apply(zalor_model::ClientEvent::MessageReceived {
+                conv: ConvId::new("a"),
+                message: zalor_model::IncomingMessage {
+                    sender: UserId::new("lan"),
+                    ..incoming(i, 1_700_000_000_000)
+                },
+            });
+        }
+        // System lines are not counted.
+        state.apply(zalor_model::ClientEvent::MessageReceived {
+            conv: ConvId::new("a"),
+            message: zalor_model::IncomingMessage {
+                sender: UserId::new("lan"),
+                body: MessageBody::Notice("joined".into()),
+                ..incoming(502, 1_700_000_000_000)
+            },
+        });
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert_eq!(log.frame.button, Some(2));
+        // A click goes to the bottom, where the button leaves.
+        log.to_bottom = true;
+        for _ in 0..3 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert!((log.frame.offset - log.frame.max_offset).abs() < 0.5);
+        assert_eq!(log.frame.button, None);
+    }
+
+    #[test]
+    fn the_sticky_day_pill_shows_once_a_pill_has_scrolled_off_the_top() {
+        let ctx = harness();
+        // One message every 12 hours: a new day roughly every other row.
+        let mut state = chat_state(0..0);
+        state.apply(zalor_model::ClientEvent::HistoryLoaded {
+            conv: ConvId::new("a"),
+            messages: (0..80)
+                .map(|i| zalor_model::IncomingMessage {
+                    ts: Timestamp(1_700_000_000_000 + i * 12 * 3_600_000),
+                    ..incoming(i, 0)
+                })
+                .collect(),
+            has_older: false,
+        });
+        let mut log = MessageLog::default();
+        for _ in 0..4 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        let rows = log.rows.as_ref().unwrap();
+        let starts: Vec<NaiveDate> = rows.day_starts.iter().map(|(_, d)| *d).collect();
+        assert!(starts.len() > 20, "{} days", starts.len());
+        let sticky = log.frame.sticky.expect("a day sticks at the bottom");
+        assert!(starts.contains(&sticky));
+        scroll_up(&ctx, &mut log, &state);
+        assert!(log.frame.sticky.is_some());
+    }
+
+    fn album_photo(uid: u64, caption: &str) -> Message {
+        Message {
+            uid,
+            local_id: None,
+            server_id: Some(zalor_model::MsgId::new(format!("p{uid}"))),
+            sender: UserId::new("lan"),
+            outgoing: false,
+            ts: Timestamp(1_700_000_000_000 + i64::try_from(uid).unwrap()),
+            body: MessageBody::Attachment(zalor_model::Attachment {
+                kind: AttachmentKind::Image {
+                    width: 800,
+                    height: 600,
+                },
+                name: caption.into(),
+                url: Some(format!("https://p.test/{uid}.jpg")),
+                album: Some(zalor_model::Album {
+                    id: "alb".into(),
+                    index: u32::try_from(uid).unwrap(),
+                    total: 3,
+                }),
+                ..zalor_model::Attachment::default()
+            }),
+            status: DeliveryStatus::Sent,
+            reactions: Reactions::default(),
+            rev: 0,
+        }
+    }
+
+    #[test]
+    fn an_albums_caption_is_drawn_under_the_grid() {
+        let ctx = harness();
+        let plain = [album_photo(1, ""), album_photo(2, ""), album_photo(3, "")];
+        let captioned = [
+            album_photo(1, ""),
+            album_photo(2, "Chuyến đi Đà Nẵng rất vui, đi cùng cả nhà"),
+            album_photo(3, ""),
+        ];
+        let state = State::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let measure = |msgs: &[Message]| {
+                let refs: Vec<&Message> = msgs.iter().collect();
+                let specs = row_specs(&refs, false);
+                assert_eq!(specs[0].album, 3);
+                assert!(specs[1].hidden && specs[2].hidden);
+                let layout = layout_group(ui, &state, &refs, specs[0], 800.0);
+                (specs[0], layout)
+            };
+            let (plain_spec, plain_layout) = measure(&plain);
+            let (cap_spec, cap_layout) = measure(&captioned);
+            assert_eq!(plain_spec.album_caption, 0);
+            assert!(!plain_layout.caption);
+            assert_eq!(cap_spec.album_caption, 41);
+            assert!(cap_layout.caption);
+            assert!(cap_layout.framed, "a captioned grid sits in a bubble");
+            assert!(cap_layout.body.text().starts_with("Chuyến đi"));
+            // The caption's lines come under the grid, which keeps its size.
+            let Visual::Album { size: plain_grid } = plain_layout.visual else {
+                panic!("an album");
+            };
+            let Visual::Album { size: cap_grid } = cap_layout.visual else {
+                panic!("an album");
+            };
+            assert_eq!(plain_grid, cap_grid);
+            assert!(
+                cap_layout.bubble.y >= cap_grid.y + CAPTION_TOP + BODY_LINE + CAPTION_BOTTOM,
+                "{:?} {cap_grid:?}",
+                cap_layout.bubble
+            );
+            assert!(cap_layout.height() > plain_layout.height());
+            // The estimate knows about the caption too, and the key tells the two apart.
+            assert!(
+                estimate_height(&captioned[0], cap_spec, 800.0)
+                    > estimate_height(&plain[0], plain_spec, 800.0) + BODY_LINE
+            );
+            assert_ne!(
+                cap_spec.key(&captioned[0], 800.0, 0),
+                plain_spec.key(&plain[0], 800.0, 0)
+            );
+        });
+        out.textures_delta.clear();
     }
 }

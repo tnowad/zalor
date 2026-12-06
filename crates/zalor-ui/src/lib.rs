@@ -60,6 +60,7 @@ mod shell;
 #[cfg(test)]
 mod snapshot_tests;
 mod special_chat;
+mod system_font;
 mod template_card;
 mod texture;
 pub mod theme;
@@ -159,6 +160,8 @@ pub fn launch(
             Box::new(|cc| {
                 created = true;
                 fonts::install(&cc.egui_ctx);
+                // Segoe UI, the official client's face, when the system has it (never bundled).
+                system_font::spawn_discovery(&cc.egui_ctx);
                 theme::apply(&cc.egui_ctx);
                 // The zoom keys are handled by the app (layout::zoom_keys), once per press. The
                 // zoom multiplies the display's own scale factor, which eframe applies.
