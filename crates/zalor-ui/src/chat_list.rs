@@ -397,6 +397,7 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     let center = Pos2::new(fill_rect.min.x + 8.0 + AVATAR / 2.0, rect.center().y);
     crate::special_chat::avatar(ui, state, conv, center, AVATAR);
 
+    crate::presence::dot_for(ui, state, conv, center, AVATAR);
     let unread = conv.has_unread();
     let text_left = center.x + AVATAR / 2.0 + 12.0;
     let right = fill_rect.max.x - 10.0;
@@ -439,8 +440,19 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
         preview_right = right - 18.0;
     }
 
-    // Line 2, left: [type icon] sender: preview.
-    if let Some(preview) = &conv.last_message {
+    // Line 2, left: [type icon] sender: preview, or who is typing.
+    if let Some(typing) = crate::presence::list_typing(state, conv, now) {
+        let galley = elided(
+            ui,
+            LayoutJob::single_section(typing, format(theme::regular(14.0), p.primary)),
+            (preview_right - text_left).max(20.0),
+        );
+        painter.galley(
+            Pos2::new(text_left, line2 - galley.size().y / 2.0),
+            galley,
+            Color32::PLACEHOLDER,
+        );
+    } else if let Some(preview) = &conv.last_message {
         let prefix = if state.account().is_some_and(|a| a.user_id == preview.sender) {
             "You: ".to_owned()
         } else if conv.is_group() {

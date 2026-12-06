@@ -25,6 +25,8 @@ pub enum ConversationAction {
     Unpin(MsgId),
     /// The header's back button (single-pane layout): back to the chat list.
     Back,
+    /// The user edited the composer (the model throttles the typing call).
+    Typing,
 }
 
 /// How the conversation fits the window's layout.
@@ -70,6 +72,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let avatar = if chrome.compact { 40.0 } else { HEADER_AVATAR };
     let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
     crate::special_chat::avatar(ui, state, c, center, avatar);
+    crate::presence::dot_for(ui, state, c, center, avatar);
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
     let buttons = match (chrome.compact, direct) {
         (true, false) => 1.0,
@@ -85,13 +88,19 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     );
     name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let name = ui.painter().layout_job(name);
-    let subtitle = match &c.kind {
-        ConversationKind::Group { member_count } => Some(ui.painter().layout_no_wrap(
+    let live = crate::presence::header_line(state, c, crate::time_fmt::now());
+    let subtitle = match (&live, &c.kind) {
+        (Some((text, typing)), _) => Some(ui.painter().layout_no_wrap(
+            text.clone(),
+            crate::theme::regular(13.0),
+            if *typing { p.primary } else { p.text_secondary },
+        )),
+        (None, ConversationKind::Group { member_count }) => Some(ui.painter().layout_no_wrap(
             format!("{} {member_count} members", crate::icons::USER),
             crate::theme::regular(13.0),
             p.text_secondary,
         )),
-        ConversationKind::Direct { .. } => crate::special_chat::subtitle(c).map(|s| {
+        (None, ConversationKind::Direct { .. }) => crate::special_chat::subtitle(c).map(|s| {
             ui.painter()
                 .layout_no_wrap(s.to_owned(), crate::theme::regular(13.0), p.text_secondary)
         }),
@@ -244,7 +253,11 @@ impl ConversationView {
         }
 
         egui::Panel::bottom("zalor-composer-panel").show(ui, |ui| {
+            crate::presence::typing_bar(ui, state, conv);
             ui.add_space(6.0);
+            if crate::presence::composing(ui) {
+                actions.push(ConversationAction::Typing);
+            }
             actions.extend(
                 self.composer
                     .show(ui, state, conv)

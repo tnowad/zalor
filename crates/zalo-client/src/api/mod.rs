@@ -26,6 +26,7 @@ pub mod group_tools;
 mod models;
 #[cfg(feature = "unverified-api")]
 pub mod pins;
+mod presence;
 mod profile;
 #[cfg(feature = "unverified-api")]
 pub mod reaction_icons;
@@ -53,6 +54,9 @@ pub use group::{
 pub use models::{
     Alias, BizPkg, ClearUnread, GroupInfo, GroupMsg, GroupSetting, MemberProfile, MiniProfile,
     Mute, OaInfo, ParamsExt, Profile, UserMsg,
+};
+pub use presence::{
+    GetLastOnline, LAST_ONLINE_GROUP, LAST_ONLINE_OA, LAST_ONLINE_USER, LastOnline,
 };
 pub use profile::{
     AliasList, DecryptGlobalIds, GetFriends, GetMe, GetMiniProfiles, GetMute, GetProfilesV2,

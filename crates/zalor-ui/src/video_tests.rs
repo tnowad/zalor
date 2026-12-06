@@ -125,11 +125,12 @@ fn setup(size: egui::Vec2) -> (Bench, mpsc::Receiver<Command>, VideoFeed) {
     (bench, commands, feed)
 }
 
-/// The commands sent since the last call, without the open chat's group-tools loading.
+/// The commands sent since the last call, without the open chat's background loading (group
+/// tools, the peer's last-online time).
 fn sent(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
     commands
         .try_iter()
-        .filter(|c| !matches!(c, Command::GroupTools(_)))
+        .filter(|c| !matches!(c, Command::GroupTools(_) | Command::LoadLastOnline { .. }))
         .collect()
 }
 
