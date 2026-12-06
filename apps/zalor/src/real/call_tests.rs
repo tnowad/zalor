@@ -464,6 +464,7 @@ fn incoming(rig: &Rig, call_id: u32) {
             caller_uid: PEER_UID,
             callee_uid: MY_UID,
             session: SESS.into(),
+            params_sess_id: String::new(),
             server: srv.clone(),
             caller_name: "Lan".into(),
             avatar: String::new(),

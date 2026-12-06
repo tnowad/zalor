@@ -277,6 +277,7 @@ fn session(role: Role, local: u32, peer: u32, cfg: RelayConfig) -> RelaySession 
         local_uid: local,
         peer_uid: peer,
         sess_id: SESS.into(),
+        alt_sess_ids: vec![],
         servers: vec![RelayServer {
             rtp_addr: relay_addr().to_string(),
             rtcp_addr: relay_addr().to_string(),

@@ -485,6 +485,7 @@ fn incoming_call() -> IncomingCall {
         caller_uid: CALLER_UID,
         callee_uid: CALLEE_UID,
         session: SESS.into(),
+        params_sess_id: String::new(),
         server: relay_server(4200),
         caller_name: "Caller".into(),
         avatar: String::new(),
@@ -737,6 +738,7 @@ fn params(role: Role, servers: Vec<RelayServer>) -> MediaParams {
         local_uid,
         peer_uid,
         sess_id: SESS.into(),
+        alt_sess_ids: vec![],
         servers,
         zrtc_config: Value::Null,
         peer_p2p: vec![],
@@ -990,6 +992,7 @@ fn end_to_end_caller_and_callee_through_a_fake_relay() {
         caller_id: ME.into(),
         caller_uid: CALLER_UID,
         callee_uid: CALLEE_UID,
+        params_sess_id: session.clone(),
         session,
         server: RelayServer {
             rtp_addr: rtp_address,

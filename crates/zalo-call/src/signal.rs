@@ -860,6 +860,10 @@ pub struct IncomingCall {
     pub callee_uid: u32,
     /// `session`, or `params.sessId`.
     pub session: String,
+    /// `params.sessId` as sent (empty when absent). Normally the same as
+    /// [`Self::session`]; when it differs, the media session also tries it as
+    /// the SRTP key (`docs/re/calls.md` §4.3).
+    pub params_sess_id: String,
     /// The caller's relay (`rtpAddress` / `rtcpAddress`, IPv6 from
     /// `extendData.serverAddr[0]`). The callee uses the caller's server.
     pub server: RelayServer,
@@ -887,6 +891,7 @@ impl IncomingCall {
             session: json::string(d.get("session"))
                 .or_else(|| json::string(params.get("sessId")))
                 .unwrap_or_default(),
+            params_sess_id: json::string_or_empty(params.get("sessId")),
             server: RelayServer {
                 rtp_addr: json::string(d.get("rtpAddress")).unwrap_or(first.rtp_addr),
                 rtcp_addr: json::string(d.get("rtcpAddress")).unwrap_or(first.rtcp_addr),
@@ -905,7 +910,7 @@ impl IncomingCall {
             "Dname": self.caller_name,
             "avatar": self.avatar,
             "extendData": self.extend_data.to_jsoncpp(),
-            "sessId": self.session,
+            "sessId": if self.params_sess_id.is_empty() { &self.session } else { &self.params_sess_id },
             "zrtc_config": self.zrtc_config,
         });
         json!({

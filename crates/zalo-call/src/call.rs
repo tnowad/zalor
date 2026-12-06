@@ -144,6 +144,10 @@ pub struct MediaParams {
     pub peer_uid: u32,
     /// The session id; its first 30 bytes are the SRTP master key || salt.
     pub sess_id: String,
+    /// Other session ids the peer may have keyed its SRTP with (callee: the
+    /// `request` control's `params.sessId` when it differs from `session`).
+    /// The media session tries them on packets that fail with [`Self::sess_id`].
+    pub alt_sess_ids: Vec<String>,
     /// Relays to probe: all of `requestcall`'s for the caller, the caller's one
     /// for the callee.
     pub servers: Vec<RelayServer>,
@@ -245,6 +249,7 @@ struct Call {
     /// [`MediaCommand::Negotiate`] sent.
     negotiated: bool,
     sess_id: String,
+    alt_sess_ids: Vec<String>,
     local_uid: u32,
     peer_uid: u32,
     /// Callee: the caller's relay.
@@ -351,6 +356,7 @@ impl CallEngine {
             offered: false,
             negotiated: false,
             sess_id: String::new(),
+            alt_sess_ids: Vec::new(),
             local_uid: 0,
             peer_uid: 0,
             server: RelayServer::default(),
@@ -676,6 +682,10 @@ impl CallEngine {
             offered: false,
             negotiated: false,
             sess_id: inc.session.clone(),
+            alt_sess_ids: (!inc.params_sess_id.is_empty() && inc.params_sess_id != inc.session)
+                .then(|| inc.params_sess_id.clone())
+                .into_iter()
+                .collect(),
             local_uid: inc.callee_uid,
             peer_uid: inc.caller_uid,
             server: inc.server.clone(),
@@ -864,6 +874,7 @@ fn media_params(c: &Call, servers: Vec<RelayServer>) -> MediaParams {
         local_uid: c.local_uid,
         peer_uid: c.peer_uid,
         sess_id: c.sess_id.clone(),
+        alt_sess_ids: c.alt_sess_ids.clone(),
         servers,
         zrtc_config: c.zrtc_config.clone(),
         peer_p2p: c.peer_p2p.clone(),

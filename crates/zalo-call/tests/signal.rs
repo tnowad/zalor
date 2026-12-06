@@ -343,6 +343,7 @@ fn incoming() -> IncomingCall {
         caller_uid: 111_222_333,
         callee_uid: 444_555_666,
         session: "S".repeat(48),
+        params_sess_id: "S".repeat(48),
         server: RelayServer {
             rtp_ipv6: "[2001:db8::1]:4200".into(),
             ..server()

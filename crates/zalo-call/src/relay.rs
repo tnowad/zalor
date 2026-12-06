@@ -156,7 +156,71 @@ pub struct RelayStats {
     pub key_requests: u64,
     /// Our video packets sent again for the peer's NACKs.
     pub retransmits: u64,
+    /// Of the bad audio / video packets: not RTP, or too short for a tag.
+    pub rx_not_rtp: u64,
+    /// Of the bad audio / video packets: SSRC other than the peer's media UID.
+    pub rx_foreign_ssrc: u64,
+    /// Audio / video packets seen before (dropped, not counted as bad).
+    pub rx_dup: u64,
+    /// Good packets that needed another key candidate or a fallback ROC.
+    pub rx_rescued: u64,
+    /// Datagrams from our relays of a `MsgType` (or control) we do not use.
+    pub rx_other: u64,
+    /// Datagrams from addresses that are not our relays (dropped).
+    pub rx_foreign_addr: u64,
 }
+
+/// Where an SRTP key candidate comes from (the source, never the bytes).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeySource {
+    /// [`MediaParams::sess_id`]: the 401 `sessId` (caller) or the `request`
+    /// control's `session` (callee).
+    Session,
+    /// [`MediaParams::alt_sess_ids`]`[i]` (callee: `request.params.sessId`).
+    AltSession(usize),
+    /// `zrtc_config.srtpKey`.
+    SrtpKey,
+}
+
+impl core::fmt::Display for KeySource {
+    fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
+        match self {
+            Self::Session => f.write_str("the session id"),
+            Self::AltSession(i) => write!(f, "alternate session id #{i}"),
+            Self::SrtpKey => f.write_str("zrtc_config.srtpKey"),
+        }
+    }
+}
+
+/// Every key the peer may use, the primary ([`KeySource::Session`]) first.
+struct KeyRing {
+    candidates: Vec<KeyCandidate>,
+    /// The one we send with ([`RelaySession`]'s `keys`).
+    active: usize,
+    /// A peer packet authenticated with the active key.
+    verified: bool,
+}
+
+struct KeyCandidate {
+    source: KeySource,
+    /// Length of the string the key came from.
+    len: usize,
+    keys: SessionKeys,
+}
+
+/// Why a received audio / video packet was dropped as bad.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RxFail {
+    /// `parse_rtp` refused it (CSRC list / extension past the end).
+    NotRtp,
+    /// No room for the 10-byte tag.
+    TooShort,
+    /// No key candidate and ROC authenticated it.
+    Auth,
+}
+
+/// Bad / duplicate / unknown packets logged in detail (each kind).
+const DIAG_MAX: u32 = 12;
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum RelayError {
@@ -170,6 +234,31 @@ pub enum RelayError {
     NotStarted,
     #[error("SRTP: {0}")]
     Srtp(String),
+}
+
+/// Hex of at most the first `n` bytes.
+fn hex_prefix(b: &[u8], n: usize) -> String {
+    use core::fmt::Write;
+    let mut s = String::new();
+    for x in &b[..b.len().min(n)] {
+        let _ = write!(s, "{x:02x}");
+    }
+    s
+}
+
+/// The ROCs to try for a packet: the guess, then the engine's fallbacks
+/// (`unprotectWithTracker`: 0, guess + 1, guess - 1).
+fn roc_candidates(guess: u32) -> Vec<u32> {
+    let mut v = vec![guess];
+    for r in [Some(0), guess.checked_add(1), guess.checked_sub(1)]
+        .into_iter()
+        .flatten()
+    {
+        if !v.contains(&r) {
+            v.push(r);
+        }
+    }
+    v
 }
 
 #[derive(Debug)]
@@ -259,7 +348,12 @@ pub struct RelaySession {
     local_uid: u32,
     peer_uid: u32,
     sess_id: Vec<u8>,
+    /// The keys we send with: `key_candidates[key_active]`.
     keys: SessionKeys,
+    ring: KeyRing,
+    diag_bad: u32,
+    diag_dup: u32,
+    diag_other: u32,
     servers: Vec<Server>,
     active: Option<usize>,
     state: State,
@@ -326,6 +420,83 @@ impl std::fmt::Debug for RelaySession {
 
 const SEEN_MAX: usize = 256;
 
+/// The primary key (already derived) and the alternates: other session ids,
+/// then `zrtc_config.srtpKey`. Duplicates and strings under 30 bytes are left
+/// out.
+fn key_candidates(params: &MediaParams, primary: &SessionKeys) -> Vec<KeyCandidate> {
+    let mut out = vec![KeyCandidate {
+        source: KeySource::Session,
+        len: params.sess_id.len(),
+        keys: primary.clone(),
+    }];
+    let srtp_key = params
+        .zrtc_config
+        .get("srtpKey")
+        .and_then(serde_json::Value::as_str)
+        .map(|k| (KeySource::SrtpKey, k));
+    let alts = params
+        .alt_sess_ids
+        .iter()
+        .enumerate()
+        .map(|(i, s)| (KeySource::AltSession(i), s.as_str()));
+    for (source, s) in alts.chain(srtp_key) {
+        let Ok(master) = srtp::master_from_sess_id(s.as_bytes()) else {
+            continue;
+        };
+        let Ok(keys) = srtp::session_keys(master) else {
+            continue;
+        };
+        if out.iter().any(|c| c.keys == keys) {
+            continue;
+        }
+        out.push(KeyCandidate {
+            source,
+            len: s.len(),
+            keys,
+        });
+    }
+    out
+}
+
+/// One line on where the keys come from and which SSRCs to expect (no key
+/// bytes), plus the `zrtc_config` switches that would change the SRTP mode.
+fn log_key_setup(params: &MediaParams, candidates: &[KeyCandidate]) {
+    let alts: Vec<String> = candidates[1..]
+        .iter()
+        .map(|c| format!("{} ({} chars)", c.source, c.len))
+        .collect();
+    let cfg = |k: &str| {
+        params
+            .zrtc_config
+            .get(k)
+            .map_or_else(|| "-".to_owned(), ToString::to_string)
+    };
+    let srtp_key = match params.zrtc_config.get("srtpKey") {
+        Some(serde_json::Value::String(k)) if !k.is_empty() => format!("{} chars", k.len()),
+        Some(serde_json::Value::String(_)) => "empty".to_owned(),
+        Some(_) => "not a string".to_owned(),
+        None => "absent".to_owned(),
+    };
+    log::info!(
+        "call {}: SRTP keys from {} ({} chars), {} alternate(s) {alts:?}; we send SSRC {} (our media uid), expect SSRC {} (peer); zrtc_config srtpMode {} srtpNoSeq {} audSrtpNoSeq {} srtpKey {srtp_key}",
+        params.call_id,
+        KeySource::Session,
+        params.sess_id.len(),
+        alts.len(),
+        params.local_uid,
+        params.peer_uid,
+        cfg("srtpMode"),
+        cfg("srtpNoSeq"),
+        cfg("audSrtpNoSeq"),
+    );
+    if params.local_uid == params.peer_uid {
+        log::warn!(
+            "call {}: our media uid and the peer's are the same; SSRCs cannot tell the sides apart",
+            params.call_id
+        );
+    }
+}
+
 impl RelaySession {
     /// Set up from the call's [`MediaParams`]. `seq0` / `ts0` are the random
     /// initial RTP sequence number and timestamp.
@@ -338,6 +509,8 @@ impl RelaySession {
         let sess_id = params.sess_id.as_bytes().to_vec();
         let master = srtp::master_from_sess_id(&sess_id).map_err(|_| RelayError::NoKey)?;
         let keys = srtp::session_keys(master).map_err(|e| RelayError::Srtp(e.to_string()))?;
+        let key_candidates = key_candidates(params, &keys);
+        log_key_setup(params, &key_candidates);
         let servers: Vec<Server> = params
             .servers
             .iter()
@@ -374,6 +547,14 @@ impl RelaySession {
             peer_uid: params.peer_uid,
             sess_id,
             keys,
+            ring: KeyRing {
+                candidates: key_candidates,
+                active: 0,
+                verified: false,
+            },
+            diag_bad: 0,
+            diag_dup: 0,
+            diag_other: 0,
             servers,
             active: None,
             state: State::Idle,
@@ -670,6 +851,14 @@ impl RelaySession {
     /// A datagram from the socket. Only relays of this call are listened to.
     pub fn handle_datagram(&mut self, from: SocketAddr, data: &[u8], now: Instant) {
         let Some(idx) = self.servers.iter().position(|s| s.addr == from) else {
+            self.stats.rx_foreign_addr += 1;
+            if self.stats.rx_foreign_addr <= u64::from(DIAG_MAX) {
+                log::debug!(
+                    "call rx: datagram from an address that is not one of our relays (MsgType {:?}, {} bytes), dropped",
+                    data.first(),
+                    data.len()
+                );
+            }
             return;
         };
         match zrtp::unwrap_packet(data) {
@@ -693,6 +882,13 @@ impl RelaySession {
                     _ => {}
                 }
             }
+            Some(Packet::Control(cp)) => {
+                let what = format!(
+                    "control MsgType {} cmd {} sub {}",
+                    cp.header.msg_type, cp.header.cmd, cp.header.sub_cmd
+                );
+                self.note_other(&what, data.len());
+            }
             Some(Packet::Media {
                 msg_type: msg_type::AUDIO_RTP_DOWN,
                 payload,
@@ -708,7 +904,10 @@ impl RelaySession {
                 payload,
                 ..
             }) => self.on_rtcp(kind == msg_type::VIDEO_FEC, payload, now),
-            _ => {}
+            _ => {
+                let what = format!("MsgType {:?}", data.first());
+                self.note_other(&what, data.len());
+            }
         }
     }
 
@@ -999,6 +1198,131 @@ impl RelaySession {
         }
     }
 
+    /// Authenticate and decrypt a peer packet: the active key at the guessed
+    /// ROC, then the engine's fallback ROCs, then the other key candidates.
+    /// The first packet to authenticate with another candidate, while the
+    /// active key never did, makes that candidate the active key, for what we
+    /// send too: the peer keyed both directions with it.
+    fn unprotect_rx(&mut self, rtp: &[u8], guess: u32) -> Result<(srtp::Unprotected, u32), RxFail> {
+        let p = srtp::parse_rtp(rtp).ok_or(RxFail::NotRtp)?;
+        if p.payload.len() < srtp::AUTH_TAG_LEN {
+            return Err(RxFail::TooShort);
+        }
+        let rocs = roc_candidates(guess);
+        let order = std::iter::once(self.ring.active)
+            .chain((0..self.ring.candidates.len()).filter(|&i| i != self.ring.active));
+        for (n, ki) in order.enumerate() {
+            let tries = if n == 0 {
+                &rocs[..]
+            } else {
+                &rocs[..rocs.len().min(2)]
+            };
+            let found = tries.iter().find_map(|&roc| {
+                srtp::unprotect_rtp(rtp, &self.ring.candidates[ki].keys, roc).map(|u| (u, roc))
+            });
+            let Some((u, roc)) = found else { continue };
+            if n > 0 || roc != guess {
+                self.stats.rx_rescued += 1;
+                if self.stats.rx_rescued <= u64::from(DIAG_MAX) {
+                    log::debug!(
+                        "call {} rx: seq {} authenticated with {} at ROC {roc} (guessed {guess})",
+                        self.call_id,
+                        u.seq,
+                        self.ring.candidates[ki].source
+                    );
+                }
+            }
+            if n == 0 {
+                self.ring.verified = true;
+            } else if !self.ring.verified {
+                log::info!(
+                    "call {}: the peer's packets authenticate with {} and not with {}: using it both ways",
+                    self.call_id,
+                    self.ring.candidates[ki].source,
+                    self.ring.candidates[self.ring.active].source
+                );
+                self.ring.active = ki;
+                self.keys = self.ring.candidates[ki].keys.clone();
+                self.ring.verified = true;
+            }
+            return Ok((u, roc));
+        }
+        Err(RxFail::Auth)
+    }
+
+    /// Where the keys we send with come from.
+    pub fn key_source(&self) -> KeySource {
+        self.ring.candidates[self.ring.active].source
+    }
+
+    fn ssrc_note(&self, rtp: &[u8]) -> &'static str {
+        match rtp
+            .get(8..12)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+        {
+            None => "no SSRC",
+            Some(x) if x == self.peer_uid => "the peer's media uid",
+            Some(x) if x == self.local_uid => "OUR media uid",
+            Some(_) => "neither media uid",
+        }
+    }
+
+    /// Counts and, for the first [`DIAG_MAX`], logs a dropped audio / video
+    /// packet: type, length, the RTP fixed header (never the payload), why.
+    fn note_bad(&mut self, kind: u8, rtp: &[u8], why: RxFail) {
+        if matches!(why, RxFail::NotRtp | RxFail::TooShort) {
+            self.stats.rx_not_rtp += 1;
+        }
+        let ssrc = self.ssrc_note(rtp);
+        if ssrc != "the peer's media uid" {
+            self.stats.rx_foreign_ssrc += 1;
+        }
+        if self.diag_bad >= DIAG_MAX {
+            return;
+        }
+        self.diag_bad += 1;
+        let reason = match why {
+            RxFail::NotRtp => "not RTP (header runs past the end)",
+            RxFail::TooShort => "too short for the SRTP tag",
+            RxFail::Auth => "SRTP authentication failed with every key and ROC",
+        };
+        log::debug!(
+            "call {} rx bad #{}: MsgType {kind}, {} bytes, RTP header {} (PT {}, SSRC is {ssrc}), {reason}; active key {} ({} candidate(s), verified {})",
+            self.call_id,
+            self.diag_bad,
+            rtp.len() + 1,
+            hex_prefix(rtp, 12),
+            rtp.get(1).map_or(0, |b| b & 0x7f),
+            self.ring.candidates[self.ring.active].source,
+            self.ring.candidates.len(),
+            self.ring.verified,
+        );
+    }
+
+    fn note_dup(&mut self, kind: u8, rtp: &[u8]) {
+        self.stats.rx_dup += 1;
+        if self.diag_dup < DIAG_MAX {
+            self.diag_dup += 1;
+            log::debug!(
+                "call {} rx: replayed packet dropped: MsgType {kind}, {} bytes, RTP header {}",
+                self.call_id,
+                rtp.len() + 1,
+                hex_prefix(rtp, 12)
+            );
+        }
+    }
+
+    fn note_other(&mut self, what: &str, len: usize) {
+        self.stats.rx_other += 1;
+        if self.diag_other < DIAG_MAX {
+            self.diag_other += 1;
+            log::debug!(
+                "call {} rx: {what} ({len} bytes) from the relay, not used",
+                self.call_id
+            );
+        }
+    }
+
     fn on_video(&mut self, rtp: &[u8], now: Instant) {
         if rtp.len() < 12 || self.state != State::Started {
             return;
@@ -1011,14 +1335,19 @@ impl RelaySession {
             return;
         }
         let seq = u16::from_be_bytes([rtp[2], rtp[3]]);
-        let roc = self.v_rx_roc.guess(seq);
-        let Some(p) = srtp::unprotect_rtp(rtp, &self.keys, roc) else {
-            self.stats.video_rx_bad += 1;
-            return;
+        let guess = self.v_rx_roc.guess(seq);
+        let (p, roc) = match self.unprotect_rx(rtp, guess) {
+            Ok(ok) => ok,
+            Err(why) => {
+                self.stats.video_rx_bad += 1;
+                self.note_bad(msg_type::VIDEO_DOWN, rtp, why);
+                return;
+            }
         };
         self.v_rx_roc.update(seq, roc);
         let index = (u64::from(roc) << 16) | u64::from(seq);
         if !self.v_seen.insert(index) {
+            self.note_dup(msg_type::VIDEO_DOWN, rtp);
             return;
         }
         self.stats.video_rx += 1;
@@ -1046,15 +1375,20 @@ impl RelaySession {
             return;
         }
         let seq = u16::from_be_bytes([rtp[2], rtp[3]]);
-        let roc = self.rx_roc.guess(seq);
-        let Some(p) = srtp::unprotect_rtp(rtp, &self.keys, roc) else {
-            self.stats.rx_bad += 1;
-            return;
+        let guess = self.rx_roc.guess(seq);
+        let (p, roc) = match self.unprotect_rx(rtp, guess) {
+            Ok(ok) => ok,
+            Err(why) => {
+                self.stats.rx_bad += 1;
+                self.note_bad(msg_type::AUDIO_RTP_DOWN, rtp, why);
+                return;
+            }
         };
         self.rx_roc.update(seq, roc);
         self.last_rx = Some(now);
         let index = (roc << 16) | u32::from(seq);
         if !self.seen.insert(u64::from(index)) {
+            self.note_dup(msg_type::AUDIO_RTP_DOWN, rtp);
             return;
         }
         if self.state == State::Started {
