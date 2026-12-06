@@ -22,14 +22,17 @@
 //! | `MarkRead` (1-1) | none (no seen call was captured) |
 //! | `React` | none: an error notice |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
+//! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
 //!
 //! Realtime controls with `act_type` `"voip"` go to the call task as well.
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
+mod attach;
 mod call;
 mod map;
+mod photo;
 mod platform;
 #[cfg(test)]
 mod tests;
@@ -129,6 +132,8 @@ struct Live<T> {
     names: Mutex<Names>,
     recent: Mutex<VecDeque<GroupMsg>>,
     receipts: UnboundedSender<GroupMsg>,
+    /// Photo and file uploads in flight ([`attach`]).
+    attachments: attach::Attachments,
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -996,6 +1001,7 @@ impl<P: Platform> Runner<P> {
             names: Mutex::new(Names::new()),
             recent: Mutex::new(VecDeque::new()),
             receipts,
+            attachments: attach::Attachments::default(),
         });
         live.names()
             .insert_user(&session.uid, &account.display_name);
@@ -1239,6 +1245,10 @@ impl<P: Platform> Runner<P> {
             | Command::DeclineCall
             | Command::HangUpCall
             | Command::SetCallMuted { .. }) => self.call_command(c),
+            Command::Attach(c) => match live {
+                Some(live) => attach::command(&live, c),
+                None => attach::refuse(&self.events, c, "not signed in"),
+            },
             Command::Shutdown => {}
         }
     }
@@ -1389,6 +1399,11 @@ impl<P: Platform> Runner<P> {
                     "a message was recalled in {}; recalls are not shown yet",
                     u.thread_id
                 );
+            }
+            RealtimeEvent::Control(c) if attach::is_upload_control(&c) => {
+                if !live.attachments.control(&c) {
+                    log::debug!("an upload control without a file id or url: {}", c.act_type);
+                }
             }
             RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {
                 let c = *c;

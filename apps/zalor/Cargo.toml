@@ -24,6 +24,8 @@ base64.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
 log.workspace = true
 qrcode.workspace = true
+# Photos are resized and re-encoded as JPEG before upload (src/real/photo.rs).
+image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
 env_logger.workspace = true
 serde.workspace = true
 serde_json.workspace = true

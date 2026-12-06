@@ -1,0 +1,528 @@
+//! [`Command::Attach`](zalor_model::Command::Attach): photos, files, contact cards and bank cards
+//! (`docs/re/attachments.md`). All of these calls are unverified on the wire.
+//!
+//! | Command | Zalo calls |
+//! |---|---|
+//! | `SendPhotos` | per photo: resize ([`super::photo`]) → `photo_original/upload` chunks → `photo_success` control → `photo_original/send` (album fields when 2+) |
+//! | `SendFiles` | per file: `asyncfile/upload` chunks → `file_done` control → `asyncfile/msg` |
+//! | `SendContactCard` | `friend/mget-qr` → `message/forward` / `group/forward` msgType 6 |
+//! | `SendBankCard` | `transfer/card` |
+//! | `LoadBanks` | `transfer/conf` |
+//! | `Cancel` | stops the upload; it ends with `SendFailed` |
+//!
+//! `photo_success` / `file_done` controls (cmd 601) reach the waiting upload through
+//! [`Attachments::control`].
+
+use std::collections::HashMap;
+use std::path::Path;
+use std::sync::{Arc, Mutex, PoisonError};
+
+use serde_json::Value;
+use zalo_client::Transport;
+use zalo_client::api::upload::{
+    self, CHUNK_SIZE, CancelToken, Dest, DoneHub, FILE_MAX_BYTES, GetQr, SendBankCard,
+    SendContactCard, SendFile, SendPhoto, UploadDone, UploadJob, UploadKind, Uploaded, send_source,
+};
+use zalo_realtime::{ControlEvent, ThreadKind};
+use zalor_model::{
+    AttachCommand, AttachEvent, Bank, BankCard, ClientEvent, ConvId, LocalId, MediaSource, MsgId,
+    OutgoingItem,
+};
+
+use super::{Live, map, photo};
+
+/// The uploads of the signed-in account: the control router and the cancel switches.
+#[derive(Default)]
+pub(super) struct Attachments {
+    hub: DoneHub,
+    cancels: Mutex<HashMap<LocalId, CancelToken>>,
+}
+
+impl Attachments {
+    /// Routes a `photo_success` / `file_done` control. Returns whether it was one.
+    pub(super) fn control(&self, c: &ControlEvent) -> bool {
+        match UploadDone::from_control(&c.act_type, &c.act, &c.data, &c.raw) {
+            Some(done) => {
+                self.hub.deliver(done);
+                true
+            }
+            None => false,
+        }
+    }
+
+    fn start(&self, id: LocalId) -> CancelToken {
+        let token = CancelToken::new();
+        self.lock().insert(id, token.clone());
+        token
+    }
+
+    fn finish(&self, id: LocalId) {
+        self.lock().remove(&id);
+    }
+
+    fn cancel(&self, id: LocalId) -> bool {
+        self.lock().get(&id).map(CancelToken::cancel).is_some()
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<LocalId, CancelToken>> {
+        self.cancels.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// Whether a realtime control is an upload control (handled by [`Attachments::control`]).
+pub(super) fn is_upload_control(c: &ControlEvent) -> bool {
+    matches!(c.act_type.as_str(), "photo_success" | "file_done")
+}
+
+/// Runs one attachment command.
+pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, command: AttachCommand) {
+    match command {
+        AttachCommand::SendPhotos { conv, items, hd } => {
+            tokio::spawn(send_photos(live.clone(), conv, items, hd));
+        }
+        AttachCommand::SendFiles { conv, items } => {
+            tokio::spawn(send_files(live.clone(), conv, items));
+        }
+        AttachCommand::SendContactCard {
+            conv,
+            local_id,
+            contact,
+        } => {
+            tokio::spawn(send_contact(live.clone(), conv, local_id, contact.0));
+        }
+        AttachCommand::SendBankCard {
+            conv,
+            local_id,
+            card,
+        } => {
+            tokio::spawn(send_bank(live.clone(), conv, local_id, card));
+        }
+        AttachCommand::Cancel { local_id } => {
+            if !live.attachments.cancel(local_id) {
+                log::debug!("no upload {local_id} to cancel");
+            }
+        }
+        AttachCommand::LoadBanks => {
+            tokio::spawn(load_banks(live.clone()));
+        }
+    }
+}
+
+/// The failure for every item of a command that cannot run.
+pub(super) fn refuse(events: &zalor_ui::EventSink, command: AttachCommand, reason: &str) {
+    let fail = |conv: ConvId, local_id: LocalId| {
+        super::emit_to(
+            events,
+            ClientEvent::SendFailed {
+                conv,
+                local_id,
+                reason: reason.to_owned(),
+            },
+        );
+    };
+    match command {
+        AttachCommand::SendPhotos { conv, items, .. }
+        | AttachCommand::SendFiles { conv, items } => {
+            for i in items {
+                fail(conv.clone(), i.local_id);
+            }
+        }
+        AttachCommand::SendContactCard { conv, local_id, .. }
+        | AttachCommand::SendBankCard { conv, local_id, .. } => fail(conv, local_id),
+        AttachCommand::Cancel { .. } | AttachCommand::LoadBanks => {}
+    }
+}
+
+fn dest(conv: &ConvId) -> Option<Dest> {
+    match map::parse_conv(conv)? {
+        (ThreadKind::Group, id) => Some(Dest::group(id)),
+        (ThreadKind::User, id) => Some(Dest::user(id)),
+    }
+}
+
+fn client_id(local_id: LocalId) -> i64 {
+    // The model's local ids are millisecond timestamps, the shape of Zalo's clientId.
+    i64::try_from(local_id.0).unwrap_or(i64::MAX)
+}
+
+/// Reads a source's bytes off the runtime.
+async fn read_source(source: &MediaSource) -> Result<Arc<[u8]>, String> {
+    match source {
+        MediaSource::Bytes { data, .. } => Ok(data.clone()),
+        MediaSource::Path(path) => {
+            let path = path.clone();
+            tokio::task::spawn_blocking(move || std::fs::read(&path))
+                .await
+                .map_err(|e| e.to_string())?
+                .map(Into::into)
+                .map_err(|e| e.to_string())
+        }
+    }
+}
+
+/// `jcp.sendSource` for a source: pasted / captured bytes or a picked file.
+fn source_code(source: &MediaSource) -> i64 {
+    match source {
+        MediaSource::Bytes { name, .. } if name.starts_with("screenshot") => {
+            send_source::SEND_FROM_SCREENSHOT
+        }
+        MediaSource::Bytes { .. } => send_source::COPY_PASTE_TEXT_BOX,
+        MediaSource::Path(_) => send_source::CLICK_ICON_SEND_PHOTO,
+    }
+}
+
+struct Outcome {
+    msg_id: Option<String>,
+}
+
+fn msg_id_of(data: &Value) -> Option<String> {
+    match data.get("msgId")? {
+        Value::String(s) if !s.is_empty() => Some(s.clone()),
+        Value::Number(n) => Some(n.to_string()),
+        _ => None,
+    }
+}
+
+/// Emits the ack or the failure of `local_id`.
+fn report<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    local_id: LocalId,
+    result: Result<Outcome, String>,
+) {
+    let event = match result {
+        Ok(Outcome { msg_id: Some(id) }) => ClientEvent::SendAcked {
+            conv: conv.clone(),
+            local_id,
+            server_id: MsgId::new(id),
+            ts: map::now(),
+        },
+        Ok(Outcome { msg_id: None }) => {
+            // Bank cards answer without a message id (unverified); the realtime echo carries the
+            // client id and settles the pending message.
+            log::info!("send of {local_id} accepted without a message id");
+            return;
+        }
+        Err(reason) => ClientEvent::SendFailed {
+            conv: conv.clone(),
+            local_id,
+            reason,
+        },
+    };
+    live.emit(event);
+}
+
+fn progress<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    local_id: LocalId,
+) -> impl FnMut(u64, u64) {
+    let events = live.events.clone();
+    let conv = conv.clone();
+    move |sent, total| {
+        super::emit_to(
+            &events,
+            ClientEvent::Attach(AttachEvent::Progress {
+                conv: conv.clone(),
+                local_id,
+                sent,
+                total,
+            }),
+        );
+    }
+}
+
+fn error_text(e: &zalo_client::Error) -> String {
+    if upload::is_cancelled(e) {
+        "cancelled".to_owned()
+    } else {
+        e.to_string()
+    }
+}
+
+async fn send_photos<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    items: Vec<OutgoingItem>,
+    original: bool,
+) {
+    let Some(dest) = dest(&conv) else {
+        for i in items {
+            report(&live, &conv, i.local_id, Err("unknown conversation".into()));
+        }
+        return;
+    };
+    // Prepare every photo first: the album counts the non-GIF photos (PC `_uploadImg`).
+    let mut prepared = Vec::with_capacity(items.len());
+    for item in &items {
+        let token = live.attachments.start(item.local_id);
+        let result = match read_source(&item.source).await {
+            Ok(bytes) => {
+                let name = item.source.name();
+                tokio::task::spawn_blocking(move || photo::prepare(&bytes, &name, original))
+                    .await
+                    .unwrap_or_else(|e| Err(e.to_string()))
+            }
+            Err(e) => Err(e),
+        };
+        prepared.push((token, result));
+    }
+    let album_len = prepared
+        .iter()
+        .filter(|(_, p)| p.as_ref().is_ok_and(|p| !p.gif))
+        .count();
+    let layout_id = map::now().millis();
+    let mut albums = upload::album(layout_id, album_len).into_iter();
+    for (item, (token, prepared)) in items.into_iter().zip(prepared) {
+        let result = match prepared {
+            Ok(p) => {
+                let album = if p.gif { None } else { albums.next().flatten() };
+                send_one_photo(&live, &conv, &dest, &item, p, album, &token).await
+            }
+            Err(e) => Err(e),
+        };
+        live.attachments.finish(item.local_id);
+        report(&live, &conv, item.local_id, result);
+    }
+}
+
+async fn send_one_photo<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    dest: &Dest,
+    item: &OutgoingItem,
+    p: photo::Prepared,
+    album: Option<upload::AlbumInfo>,
+    cancel: &CancelToken,
+) -> Result<Outcome, String> {
+    let job = UploadJob {
+        kind: UploadKind::Photo,
+        dest: dest.clone(),
+        file_name: p.file_name,
+        client_id: client_id(item.local_id),
+        data: p.data.into(),
+        chunk_size: CHUNK_SIZE,
+    };
+    let uploaded = upload::upload(
+        &live.api,
+        &live.codec,
+        &live.attachments.hub,
+        &job,
+        cancel,
+        progress(live, conv, item.local_id),
+    )
+    .await
+    .map_err(|e| error_text(&e))?;
+    let Uploaded::Photo { photo_id, urls } = uploaded else {
+        return Err("the upload answered with a file".into());
+    };
+    let send = SendPhoto {
+        dest: dest.clone(),
+        photo_id,
+        client_id: job.client_id,
+        desc: String::new(),
+        width: p.width,
+        height: p.height,
+        album,
+        urls,
+        send_source: source_code(&item.source),
+        ttl: 0,
+    };
+    let data = live
+        .api
+        .call(&send.request(live.api.info()), &live.codec)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Outcome {
+        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+    })
+}
+
+async fn send_files<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    items: Vec<OutgoingItem>,
+) {
+    for item in items {
+        let token = live.attachments.start(item.local_id);
+        let result = send_one_file(&live, &conv, &item, &token).await;
+        live.attachments.finish(item.local_id);
+        report(&live, &conv, item.local_id, result);
+    }
+}
+
+/// Why a file cannot be sent before uploading it, per the PC defaults.
+pub(super) fn file_refusal(name: &str, size: u64) -> Option<String> {
+    if upload::is_blocked_file(name) {
+        Some(format!(
+            "Zalo does not allow sending .{} files",
+            upload::extension(name)
+        ))
+    } else if size > FILE_MAX_BYTES {
+        Some(format!(
+            "the file is over {} MB",
+            FILE_MAX_BYTES / 1024 / 1024
+        ))
+    } else {
+        None
+    }
+}
+
+async fn send_one_file<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    item: &OutgoingItem,
+    cancel: &CancelToken,
+) -> Result<Outcome, String> {
+    let dest = dest(conv).ok_or("unknown conversation")?;
+    let name = item.source.name();
+    if let MediaSource::Path(p) = &item.source
+        && let Some(why) = file_refusal(&name, file_len(p))
+    {
+        return Err(why);
+    }
+    let data = read_source(&item.source).await?;
+    if let Some(why) = file_refusal(&name, data.len() as u64) {
+        return Err(why);
+    }
+    let checksum = {
+        let data = data.clone();
+        tokio::task::spawn_blocking(move || upload::md5_hex(&data))
+            .await
+            .map_err(|e| e.to_string())?
+    };
+    // PC normalizes the name to NFC; names from the file system are left as they are here.
+    let job = UploadJob {
+        kind: UploadKind::File,
+        dest: dest.clone(),
+        file_name: name.clone(),
+        client_id: client_id(item.local_id),
+        data,
+        chunk_size: CHUNK_SIZE,
+    };
+    let uploaded = upload::upload(
+        &live.api,
+        &live.codec,
+        &live.attachments.hub,
+        &job,
+        cancel,
+        progress(live, conv, item.local_id),
+    )
+    .await
+    .map_err(|e| error_text(&e))?;
+    let Uploaded::File { file_id, url } = uploaded else {
+        return Err("the upload answered with a photo".into());
+    };
+    let send = SendFile {
+        dest,
+        file_id,
+        checksum,
+        total_size: job.data.len() as u64,
+        file_name: name,
+        client_id: job.client_id,
+        file_url: url,
+        send_source: send_source::DEFAULT,
+        ttl: 0,
+    };
+    let data = live
+        .api
+        .call(&send.request(live.api.info()), &live.codec)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Outcome {
+        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+    })
+}
+
+fn file_len(path: &Path) -> u64 {
+    std::fs::metadata(path).map_or(0, |m| m.len())
+}
+
+async fn send_contact<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    local_id: LocalId,
+    contact: String,
+) {
+    let result = async {
+        let dest = dest(&conv).ok_or("unknown conversation")?;
+        let qr = GetQr {
+            uids: vec![contact.clone()],
+        };
+        let data = live
+            .api
+            .call(&qr.request(live.api.info()), &live.codec)
+            .await
+            .map_err(|e| format!("could not get the contact's QR code: {e}"))?;
+        let qr_code_url = GetQr::url_of(&data, &contact).unwrap_or_default();
+        let send = SendContactCard {
+            dest,
+            contact_uid: contact,
+            qr_code_url,
+            phone: None,
+            client_id: client_id(local_id),
+            ttl: 0,
+        };
+        let data = live
+            .api
+            .call(&send.request(live.api.info()), &live.codec)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(Outcome {
+            msg_id: msg_id_of(&data),
+        })
+    }
+    .await;
+    report(&live, &conv, local_id, result);
+}
+
+async fn send_bank<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    local_id: LocalId,
+    card: BankCard,
+) {
+    let result = async {
+        let dest = dest(&conv).ok_or("unknown conversation")?;
+        let send = SendBankCard {
+            dest,
+            bin: card.bin,
+            account_number: card.account_number,
+            holder: upload::normalize_holder(&card.holder),
+            cli_msg_id: client_id(local_id),
+            ts: map::now().millis(),
+        };
+        let data = live
+            .api
+            .call(&send.request(live.api.info()), &live.codec)
+            .await
+            .map_err(|e| e.to_string())?;
+        Ok::<_, String>(Outcome {
+            msg_id: msg_id_of(&data),
+        })
+    }
+    .await;
+    report(&live, &conv, local_id, result);
+}
+
+async fn load_banks<T: Transport + 'static>(live: Arc<Live<T>>) {
+    match live
+        .api
+        .call(&upload::bank_list_request(), &live.codec)
+        .await
+    {
+        Ok(data) => {
+            let banks = upload::parse_bank_list(&data)
+                .into_iter()
+                .map(|b| Bank {
+                    bin: b.bin,
+                    short_name: b.short_name,
+                    name: b.name,
+                    logo_url: b.logo,
+                })
+                .collect();
+            live.emit(ClientEvent::Attach(AttachEvent::BanksLoaded(banks)));
+        }
+        Err(e) => log::warn!("could not load the bank list: {e}"),
+    }
+}
