@@ -1,0 +1,262 @@
+//! Message actions of the open conversation: forward, delete for me, add members, the "new
+//! messages" mark and search (`docs/re/message-actions.md`).
+
+use std::ops::Range;
+
+use super::State;
+use crate::domain::{Conversation, MessageBody, Preview};
+use crate::event::Command;
+use crate::ids::{ConvId, MsgId, UserId};
+use crate::search;
+use crate::window::MessageWindow;
+
+/// Where the "new messages" divider goes in a conversation that was opened with unread
+/// messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct UnreadMark {
+    /// Unread incoming messages when the conversation was opened.
+    pub count: u32,
+    /// The oldest of them (the divider sits above it), once enough history is loaded to know.
+    pub first: Option<u64>,
+}
+
+/// Whether a message with this body can be forwarded (text, pictures, files, voice, stickers,
+/// links, contacts and locations; not calls, polls, cards, notices or recalled messages).
+pub fn forwardable(body: &MessageBody) -> bool {
+    matches!(
+        body,
+        MessageBody::Text(_)
+            | MessageBody::RichText(_)
+            | MessageBody::Attachment(_)
+            | MessageBody::Sticker(_)
+            | MessageBody::Link(_)
+            | MessageBody::Contact(_)
+            | MessageBody::Location(_)
+    )
+}
+
+/// The row id of the oldest of the `count` newest incoming messages: where the divider goes.
+/// `None` when there are none, or when more are unread than are loaded and older history may
+/// still be missing.
+pub(super) fn first_unread_in(window: &MessageWindow, count: u32) -> Option<u64> {
+    if count == 0 {
+        return None;
+    }
+    let incoming: Vec<u64> = window
+        .iter()
+        .rev()
+        .filter(|m| !m.outgoing && !m.body.is_notice())
+        .take(count as usize)
+        .map(|m| m.uid)
+        .collect();
+    if incoming.len() < count as usize && window.has_older() {
+        return None;
+    }
+    incoming.last().copied()
+}
+
+/// One message that matches a search, with where in its text.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchHit {
+    /// The message's row id.
+    pub uid: u64,
+    /// Byte ranges of the matches in [`search::search_text`].
+    pub ranges: Vec<Range<usize>>,
+}
+
+impl State {
+    /// The command to forward message `uid` of `conv` to `targets` with an optional `note`.
+    /// `None` when the message is not on the server yet or cannot be forwarded, or there is
+    /// nobody to forward to.
+    pub fn forward(
+        &mut self,
+        conv: &ConvId,
+        uid: u64,
+        targets: &[ConvId],
+        note: &str,
+    ) -> Option<Command> {
+        self.account()?;
+        let m = self.windows.get(conv)?.by_uid(uid)?;
+        let msg = m.server_id.clone()?;
+        if !forwardable(&m.body) {
+            return None;
+        }
+        let mut seen = Vec::new();
+        for t in targets {
+            if self.conversations.contains_key(t) && !seen.contains(t) {
+                seen.push(t.clone());
+            }
+        }
+        if seen.is_empty() {
+            return None;
+        }
+        let note = note.trim();
+        Some(Command::Forward {
+            conv: conv.clone(),
+            msg,
+            targets: seen,
+            note: (!note.is_empty()).then(|| note.to_owned()),
+        })
+    }
+
+    /// The command to delete message `uid` of `conv` for this account only. The message leaves
+    /// the log when the server confirms ([`crate::ClientEvent::MessageDeleted`]).
+    pub fn delete_for_me(&mut self, conv: &ConvId, uid: u64) -> Option<Command> {
+        self.account()?;
+        let m = self.windows.get(conv)?.by_uid(uid)?;
+        Some(Command::DeleteMessage {
+            conv: conv.clone(),
+            msg: m.server_id.clone()?,
+            only_me: true,
+        })
+    }
+
+    /// The command to add `users` to group `conv`. People who are already members are left
+    /// out when the member list is loaded. `None` for a 1-1 chat or nobody to add.
+    pub fn add_members(&mut self, conv: &ConvId, users: &[UserId]) -> Option<Command> {
+        self.account()?;
+        if !self.conversations.get(conv).is_some_and(Conversation::is_group) {
+            return None;
+        }
+        let known = self.composer().members(conv);
+        let mut fresh: Vec<UserId> = Vec::new();
+        for u in users {
+            let member = known.is_some_and(|k| k.members.contains(u));
+            if !member && !fresh.contains(u) && self.my_id() != Some(u) {
+                fresh.push(u.clone());
+            }
+        }
+        (!fresh.is_empty()).then(|| Command::AddMembers {
+            conv: conv.clone(),
+            users: fresh,
+        })
+    }
+
+    pub(super) fn message_deleted(&mut self, conv: &ConvId, msg: &MsgId) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_server(msg) else {
+            return;
+        };
+        window.remove(uid);
+        // The chat list's line follows the newest message left.
+        let newest = window.iter().rev().find(|m| !m.body.is_notice()).cloned();
+        if let Some(c) = self.conversations.get_mut(conv) {
+            c.last_message = newest.map(|m| Preview {
+                sender: m.sender,
+                text: m.body.preview_text(),
+                ts: m.ts,
+            });
+            c.rev += 1;
+        }
+    }
+
+    pub(super) fn forwarded(&mut self, sent: &[ConvId], failed: &[(ConvId, String)]) {
+        if let Some((_, reason)) = failed.first() {
+            let lost = failed.len();
+            self.set_error(format!(
+                "Could not forward to {lost} conversation{}: {reason}",
+                if lost == 1 { "" } else { "s" }
+            ));
+        }
+        if !sent.is_empty() {
+            self.info = Some(format!(
+                "Forwarded to {} conversation{}",
+                sent.len(),
+                if sent.len() == 1 { "" } else { "s" }
+            ));
+        }
+    }
+
+    pub(super) fn members_added(&mut self, conv: &ConvId, added: &[UserId], refused: usize) {
+        if !added.is_empty() {
+            self.composer.add_members(conv, added);
+            if let Some(c) = self.conversations.get_mut(conv)
+                && let crate::domain::ConversationKind::Group { member_count } = &mut c.kind
+            {
+                *member_count += u32::try_from(added.len()).unwrap_or(u32::MAX);
+                c.rev += 1;
+            }
+        }
+        let n = added.len();
+        let mut line = format!("Added {n} member{}", if n == 1 { "" } else { "s" });
+        if refused > 0 {
+            line.push_str(&format!(" ({refused} could not be added)"));
+        }
+        if n == 0 && refused > 0 {
+            self.set_error(format!("{refused} could not be added to the group"));
+        } else {
+            self.info = Some(line);
+        }
+    }
+
+    // ---- the "new messages" divider ----------------------------------------------------------
+
+    /// Remembers how many messages were unread when `conv` was opened.
+    pub(super) fn note_unread_on_open(&mut self, conv: &ConvId, count: u32) {
+        self.unread_marks.retain(|c, _| c == conv);
+        if count > 0 {
+            let first = self
+                .windows
+                .get(conv)
+                .and_then(|w| first_unread_in(w, count));
+            self.unread_marks
+                .insert(conv.clone(), UnreadMark { count, first });
+        }
+    }
+
+    /// Looks for the divider's place again after history arrived.
+    pub(super) fn resolve_unread_mark(&mut self, conv: &ConvId) {
+        let Some(mark) = self.unread_marks.get(conv).copied() else {
+            return;
+        };
+        if mark.first.is_none()
+            && let Some(first) = self
+                .windows
+                .get(conv)
+                .and_then(|w| first_unread_in(w, mark.count))
+        {
+            self.unread_marks.insert(
+                conv.clone(),
+                UnreadMark {
+                    first: Some(first),
+                    ..mark
+                },
+            );
+        }
+    }
+
+    /// The row id of the first message that was unread when `conv` was opened: the "new
+    /// messages" divider goes above it. `None` when it had none, or the conversation is not the
+    /// open one.
+    pub fn first_unread(&self, conv: &ConvId) -> Option<u64> {
+        if self.active() != Some(conv) {
+            return None;
+        }
+        self.unread_marks.get(conv)?.first
+    }
+
+    /// How many messages were unread when `conv` was opened (for the divider's label).
+    pub fn unread_at_open(&self, conv: &ConvId) -> u32 {
+        self.unread_marks.get(conv).map_or(0, |m| m.count)
+    }
+
+    // ---- search ------------------------------------------------------------------------------
+
+    /// The loaded messages of `conv` that contain `query` (ignoring case and accents), oldest
+    /// first, with where the matches are.
+    pub fn search(&self, conv: &ConvId, query: &str) -> Vec<SearchHit> {
+        let Some(window) = self.windows.get(conv) else {
+            return Vec::new();
+        };
+        window
+            .iter()
+            .filter_map(|m| {
+                let text = search::search_text(&m.body)?;
+                let ranges = search::find_matches(&text, query);
+                (!ranges.is_empty()).then_some(SearchHit { uid: m.uid, ranges })
+            })
+            .collect()
+    }
+}

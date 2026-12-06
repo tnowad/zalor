@@ -25,6 +25,8 @@ pub mod group_create;
 pub mod group_tools;
 mod models;
 #[cfg(feature = "unverified-api")]
+pub mod message_actions;
+#[cfg(feature = "unverified-api")]
 pub mod pins;
 mod presence;
 mod profile;

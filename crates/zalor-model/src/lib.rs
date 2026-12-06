@@ -20,6 +20,7 @@ pub mod group_tools;
 mod ids;
 mod pins;
 mod reactions;
+pub mod search;
 mod state;
 pub mod template;
 pub mod text;
@@ -51,7 +52,7 @@ pub use state::presence::{
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
+    SearchHit, forwardable, CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
     Snapshot, State,
 };
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
@@ -62,3 +63,5 @@ pub use window::MessageWindow;
 mod tests;
 #[cfg(test)]
 mod top_members_tests;
+#[cfg(test)]
+mod msg_actions_tests;
