@@ -36,6 +36,7 @@ pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
     ConnectionState, Conversation, ConversationKind, DeliveryStatus, IncomingMessage, ListEntry,
     Message, MessageBody, Preview, Profile, QrImage, SpecialChat, Sticker, SyncPhase, SyncStatus,
+    TopMember,
 };
 pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
 pub use emoji::EmojiSheet;
@@ -59,3 +60,5 @@ pub use window::MessageWindow;
 
 #[cfg(test)]
 mod tests;
+#[cfg(test)]
+mod top_members_tests;

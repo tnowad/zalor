@@ -68,6 +68,10 @@ pub struct Conversation {
     /// Pin order, higher first; `None` when not pinned.
     pub pin_ts: Option<i64>,
     pub tab: ChatTab,
+    /// The first members of a group, for the avatar composite of a group without a picture
+    /// (the official client's `topMember`). Empty for 1-1 chats and until the client has them.
+    #[serde(default)] // absent in caches written before member avatars
+    pub top_members: Vec<TopMember>,
     /// A 1-1 chat with a non-friend the account never wrote to: shown behind the one
     /// "Strangers" row of the chat list ([`crate::State::chat_list`]).
     pub stranger: bool,
@@ -76,6 +80,15 @@ pub struct Conversation {
     pub special: SpecialChat,
     /// Bumped by the model on every change, so views can cache by `(id, rev)`.
     pub rev: u64,
+}
+
+/// A member shown in a group's avatar composite: who, and the picture to draw (`id`, `dName`
+/// and `avatar` of the official `topMember` entries).
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct TopMember {
+    pub user_id: UserId,
+    pub name: String,
+    pub avatar_url: Option<String>,
 }
 
 /// A conversation the official client draws differently.
@@ -104,6 +117,7 @@ impl Conversation {
             marked_unread: false,
             pin_ts: None,
             tab: ChatTab::Focused,
+            top_members: Vec::new(),
             stranger: false,
             special: SpecialChat::None,
             rev: 0,

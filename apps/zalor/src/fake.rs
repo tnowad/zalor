@@ -850,6 +850,18 @@ impl FakeConv {
         });
         c.unread = self.unread;
         c.pin_ts = self.pinned.then_some(1);
+        if self.group {
+            c.top_members = self
+                .members
+                .iter()
+                .take(3)
+                .map(|(id, name)| zalor_model::TopMember {
+                    user_id: UserId::new(*id),
+                    name: (*name).to_owned(),
+                    avatar_url: None,
+                })
+                .collect();
+        }
         c
     }
 }
