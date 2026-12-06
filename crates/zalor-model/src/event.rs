@@ -293,6 +293,9 @@ pub enum ClientEvent {
     /// without a picture. Groups the list does not have are ignored; a group's entry replaces
     /// what it had.
     GroupTopMembers(Vec<(ConvId, Vec<TopMember>)>),
+    /// News for the chat list: labels, pins, tabs and marks changed here or elsewhere
+    /// ([`crate::list_actions`]).
+    List(crate::list_actions::ListEvent),
 }
 
 /// Something the UI asks the client to do.
@@ -435,6 +438,9 @@ pub enum Command {
     /// Create a group (the chat list's "New group"). Answered with
     /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
     CreateGroup(NewGroup),
+    /// A chat-list action: pin, mark unread, archive, hide, delete, labels
+    /// ([`crate::list_actions`]).
+    List(crate::list_actions::ListCommand),
     /// The app is closing.
     Shutdown,
 }

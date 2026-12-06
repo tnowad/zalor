@@ -1,0 +1,360 @@
+//! Chat-list actions against the scripted server: pin, mark unread, archive, hide, delete,
+//! labels, and the controls of the account's other devices (`docs/re/chat-list-actions.md`).
+
+use zalo_client::api::chat_actions::{
+    AddUnreadMark, DeleteGroupConversation, GetLabels, RemoveUnreadMark, UpdateArchived,
+    UpdateHidden, UpdateLabels, UpdatePinned,
+};
+use zalor_model::{ListCommand, ListEvent};
+
+use super::*;
+
+fn control(conn: &ServerConn, act_type: &str, act: &str, data: &Value) {
+    assert!(conn.push(
+        601,
+        0,
+        &json!({"lastActionId": "1", "controls": [{"actionId": "1", "controlId": "1",
+            "content": {"act_type": act_type, "act": act, "data": data.to_string()}}]}),
+    ));
+}
+
+fn settled(events: &[ClientEvent]) -> usize {
+    events
+        .iter()
+        .filter(|e| matches!(e, ClientEvent::List(ListEvent::Settled { .. })))
+        .count()
+}
+
+fn empty() -> String {
+    encrypted(&json!({}))
+}
+
+#[test]
+fn pin_sends_the_prefixed_id_and_keeps_the_pin() {
+    let (mut h, _conn) = restored();
+    h.http.push_ok(&url::<UpdatePinned>(), 200, &empty());
+    let command = h
+        .state
+        .pin_conversation(&g1(), true, Timestamp(1_900_000_000_000))
+        .unwrap();
+    assert!(h.state.conversation(&g1()).unwrap().is_pinned());
+    h.send(command);
+    h.run_until("the answer", |_, seen| settled(seen) == 1);
+    let sent = h.requests_to(&url::<UpdatePinned>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["actionType"], 1);
+    assert_eq!(p["conversations"], json!(["gg1"]));
+    assert!(h.state.conversation(&g1()).unwrap().is_pinned());
+    assert_eq!(h.state.last_error(), None);
+}
+
+#[test]
+fn a_refused_pin_is_rolled_back_with_the_error() {
+    let (mut h, _conn) = restored();
+    h.http.push_ok(&url::<UpdatePinned>(), 200, &api_error(160));
+    let command = h
+        .state
+        .pin_conversation(&u3(), true, Timestamp(1_900_000_000_000))
+        .unwrap();
+    h.send(command);
+    h.run_until("the answer", |_, seen| settled(seen) == 1);
+    assert!(!h.state.conversation(&u3()).unwrap().is_pinned());
+    assert!(h.state.last_error().is_some());
+    let sent = h.requests_to(&url::<UpdatePinned>(), 1);
+    assert_eq!(params(&sent[0])["conversations"], json!(["uu3"]));
+}
+
+#[test]
+fn mark_unread_and_read_use_the_nested_param() {
+    let (mut h, _conn) = restored();
+    h.http.push_ok(&url::<AddUnreadMark>(), 200, &empty());
+    h.http.push_ok(&url::<RemoveUnreadMark>(), 200, &empty());
+    // The 1-1 thread is read: mark it unread by hand, then read again.
+    h.state.apply(ClientEvent::UnreadCleared { conv: u3() });
+    let command = h.state.mark_unread(&u3(), true).unwrap();
+    h.send(command);
+    h.run_until("marked", |_, seen| settled(seen) == 1);
+    let sent = h.requests_to(&url::<AddUnreadMark>(), 1);
+    let inner: Value = serde_json::from_str(params(&sent[0])["param"].as_str().unwrap()).unwrap();
+    assert_eq!(inner["convsGroup"], json!([]));
+    assert_eq!(inner["convsUser"][0]["id"], "u3");
+    assert_eq!(inner["convsUser"][0]["fromUid"], "u3");
+    assert_eq!(inner["convsUser"][0]["cliMsgId"], "0");
+    assert!(inner["imei"].is_string());
+
+    let command = h.state.mark_unread(&u3(), false).unwrap();
+    h.send(command);
+    h.run_until("read", |_, seen| settled(seen) == 2);
+    let sent = h.requests_to(&url::<RemoveUnreadMark>(), 1);
+    let inner: Value = serde_json::from_str(params(&sent[0])["param"].as_str().unwrap()).unwrap();
+    assert_eq!(inner["convsUser"], json!(["u3"]));
+    assert_eq!(inner["convsUserData"][0]["id"], "u3");
+}
+
+#[test]
+fn archive_reads_the_version_then_moves_the_chat() {
+    let (mut h, _conn) = restored();
+    h.http.push_ok(
+        &url::<ListArchived>(),
+        200,
+        &encrypted(&json!({"items": [], "version": 5})),
+    );
+    h.http.push_ok(
+        &url::<UpdateArchived>(),
+        200,
+        &encrypted(&json!({"version": 6})),
+    );
+    let command = h.state.archive_conversation(&g1(), true).unwrap();
+    assert_eq!(h.state.conversation(&g1()).unwrap().tab, ChatTab::Other);
+    h.send(command);
+    h.run_until("archived", |_, seen| settled(seen) == 1);
+    let sent = h.requests_to(&url::<UpdateArchived>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["ids"], json!([{"id": "g1", "type": 1}]));
+    assert_eq!(
+        (p["version"].as_i64(), p["actionType"].as_i64()),
+        (Some(5), Some(0))
+    );
+    assert_eq!(h.state.conversation(&g1()).unwrap().tab, ChatTab::Other);
+}
+
+#[test]
+fn hiding_needs_a_pin_and_rolls_back_without_one() {
+    let (mut h, _conn) = restored();
+    h.http.push_ok(
+        &url::<ListHidden>(),
+        200,
+        &encrypted(&json!({"pin": null, "threads": []})),
+    );
+    let command = h.state.hide_conversation(&u3(), true).unwrap();
+    assert!(h.state.is_hidden(&u3()));
+    h.send(command);
+    h.run_until("refused", |_, seen| settled(seen) == 1);
+    assert!(!h.state.is_hidden(&u3()));
+    assert!(h.state.last_error().unwrap().contains("PIN"));
+    assert!(h.http.requests_to(&url::<UpdateHidden>()).is_empty());
+
+    h.state.dismiss_error();
+    h.http.push_ok(
+        &url::<ListHidden>(),
+        200,
+        &encrypted(&json!({"pin": "abc123", "threads": []})),
+    );
+    h.http.push_ok(&url::<UpdateHidden>(), 200, &empty());
+    let command = h.state.hide_conversation(&u3(), true).unwrap();
+    h.send(command);
+    h.run_until("hidden", |_, seen| settled(seen) == 2);
+    assert!(h.state.is_hidden(&u3()));
+    let sent = h.requests_to(&url::<UpdateHidden>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["del_threads"], "[]");
+    assert_eq!(
+        serde_json::from_str::<Value>(p["add_threads"].as_str().unwrap()).unwrap(),
+        json!([{"thread_id": "u3", "is_group": 0}])
+    );
+}
+
+#[test]
+fn delete_names_the_last_message_it_knows() {
+    let (mut h, _conn) = restored();
+    h.http
+        .push_ok(&url::<DeleteGroupConversation>(), 200, &empty());
+    let command = h.state.delete_conversation(&g1()).unwrap();
+    assert!(h.state.conversation(&g1()).is_none());
+    h.send(command);
+    h.run_until("deleted", |_, seen| settled(seen) == 1);
+    assert!(h.state.conversation(&g1()).is_none());
+    let sent = h.requests_to(&url::<DeleteGroupConversation>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["grid"], "g1");
+    assert_eq!(p["onlyMe"], 1);
+    assert_eq!(
+        p["conver"],
+        json!({"ownerId": "u2", "cliMsgId": "1", "globalMsgId": "50"})
+    );
+}
+
+#[test]
+fn delete_without_a_known_last_message_is_refused_and_restored() {
+    let (mut h, _conn) = restored();
+    let command = h.state.delete_conversation(&u3()).unwrap();
+    h.send(command);
+    h.run_until("refused", |_, seen| settled(seen) == 1);
+    assert!(h.state.conversation(&u3()).is_some());
+    assert!(h.state.last_error().unwrap().contains("not loaded"));
+}
+
+fn label_data(conversations: &Value) -> Value {
+    json!({"labelData": json!([
+        {"id": 1, "text": "Công việc", "textKey": "", "conversations": conversations,
+         "color": "#E55039", "offset": 0, "emoji": "", "createTime": 1}
+    ]).to_string(), "version": 4, "lastUpdateTime": 9})
+}
+
+#[test]
+fn labels_load_assign_and_save_the_whole_list() {
+    let (mut h, _conn) = restored();
+    h.http.push_ok(
+        &url::<GetLabels>(),
+        200,
+        &encrypted(&label_data(&json!([]))),
+    );
+    h.send(h.state.load_labels());
+    h.run_until("the labels", |s, _| s.labels().len() == 1);
+    assert_eq!(h.state.labels()[0].display_name(), "Công việc");
+
+    let mut saved = label_data(&json!(["gg1", "u3"]));
+    saved["version"] = json!(5);
+    h.http
+        .push_ok(&url::<UpdateLabels>(), 200, &encrypted(&saved));
+    let command = h.state.assign_label(&g1(), Some(1)).unwrap();
+    assert_eq!(h.state.label_of(&g1()).unwrap().id, 1);
+    h.send(command);
+    h.run_until("saved", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(
+                e,
+                ClientEvent::List(ListEvent::LabelsSaved { version: 5, .. })
+            )
+        })
+    });
+    let sent = h.requests_to(&url::<UpdateLabels>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["version"], 4);
+    let items: Value = serde_json::from_str(p["labelData"].as_str().unwrap()).unwrap();
+    assert_eq!(items[0]["conversations"], json!(["gg1"]));
+    assert_eq!(items[0]["id"], 1);
+    // The next save carries the version the server gave.
+    let Some(Command::List(ListCommand::SaveLabels { version, .. })) =
+        h.state.assign_label(&u3(), Some(1))
+    else {
+        panic!("a save");
+    };
+    assert_eq!(version, 5);
+}
+
+#[test]
+fn a_refused_label_save_rolls_back_and_reloads_the_server_list() {
+    let (mut h, _conn) = restored();
+    h.http.push_ok(
+        &url::<GetLabels>(),
+        200,
+        &encrypted(&label_data(&json!([]))),
+    );
+    h.send(h.state.load_labels());
+    h.run_until("the labels", |s, _| s.labels().len() == 1);
+    h.http.push_ok(&url::<UpdateLabels>(), 200, &api_error(112));
+    h.http.push_ok(
+        &url::<GetLabels>(),
+        200,
+        &encrypted(&label_data(&json!(["u3"]))),
+    );
+    let command = h.state.assign_label(&g1(), Some(1)).unwrap();
+    h.send(command);
+    // The reload brings what the other device did.
+    h.run_until("reloaded", |s, _| s.label_of(&u3()).is_some());
+    assert!(h.state.label_of(&g1()).is_none());
+    assert!(h.state.last_error().is_some());
+}
+
+#[test]
+fn other_devices_pins_and_label_changes_arrive_as_controls() {
+    let (mut h, conn) = restored();
+    control(
+        &conn,
+        "pinned_convers",
+        "update",
+        &json!({"pinIds": ["gg1", "uu3"], "action": 1, "ts": 1_900_000_000_000_i64}),
+    );
+    h.run_until("pinned", |s, _| {
+        s.conversation(&g1()).unwrap().is_pinned() && s.conversation(&u3()).unwrap().is_pinned()
+    });
+    control(
+        &conn,
+        "pinned_convers",
+        "update",
+        &json!({"pinIds": ["uu3"], "action": 2, "ts": 1_900_000_000_001_i64}),
+    );
+    h.run_until("unpinned", |s, _| {
+        !s.conversation(&u3()).unwrap().is_pinned()
+    });
+    assert!(h.state.conversation(&g1()).unwrap().is_pinned());
+
+    h.http.push_ok(
+        &url::<GetLabels>(),
+        200,
+        &encrypted(&label_data(&json!(["gg1"]))),
+    );
+    control(&conn, "label_convers", "update", &json!({}));
+    h.run_until("the labels", |s, _| s.label_of(&g1()).is_some());
+}
+
+#[test]
+fn other_devices_archive_and_unread_marks_reread_the_server_lists() {
+    let (mut h, conn) = restored();
+    h.http.push_ok(
+        &url::<ListArchived>(),
+        200,
+        &encrypted(&json!({"items": [{"id": "u3", "type": 0}], "version": 2})),
+    );
+    control(
+        &conn,
+        "archived_chat",
+        "update",
+        &json!({"version": 2, "items": [{"id": "u3", "type": 0}]}),
+    );
+    h.run_until("archived", |s, _| {
+        s.conversation(&u3()).unwrap().tab == ChatTab::Other
+    });
+    assert_eq!(h.state.conversation(&g1()).unwrap().tab, ChatTab::Focused);
+
+    h.http.push_ok(
+        &url::<GetUnreadMarks>(),
+        200,
+        &encrypted(
+            &json!({"data": json!({"convsGroup": [{"id": "g1"}], "convsUser": []})
+            .to_string(), "status": 0}),
+        ),
+    );
+    control(&conn, "mark_unread", "add", &json!({}));
+    h.run_until("marked", |s, _| {
+        s.conversation(&g1()).unwrap().marked_unread
+    });
+}
+
+#[test]
+fn other_devices_hide_and_unhide() {
+    let (mut h, conn) = restored();
+    control(
+        &conn,
+        "hidden_chat",
+        "add_remove",
+        &json!({"add_items": [{"thread_id": "u3", "is_group": 0}], "del_items": []}),
+    );
+    h.run_until("hidden", |s, _| s.is_hidden(&u3()));
+    assert!(
+        h.state
+            .chat_list(ChatTab::Focused)
+            .iter()
+            .all(|e| !matches!(e, ListEntry::Conversation(c) if c.id == u3()))
+    );
+    control(
+        &conn,
+        "hidden_chat",
+        "add_remove",
+        &json!({"add_items": [], "del_items": [{"thread_id": "u3", "is_group": 0}]}),
+    );
+    h.run_until("shown", |s, _| !s.is_hidden(&u3()));
+}
+
+#[test]
+fn stored_history_is_searchable() {
+    // Nothing is stored: the search answers with no hits (and the model keeps the query).
+    let (mut h, _conn) = restored();
+    let command = h.state.search_stored("báo cáo").unwrap();
+    h.send(command);
+    h.run_until("the answer", |s, _| s.stored_hits().is_some());
+    let (query, hits) = h.state.stored_hits().unwrap();
+    assert_eq!(query, "báo cáo");
+    assert!(hits.is_empty());
+}

@@ -8,9 +8,14 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Galley, Pos2, Rect, ScrollArea, Sense,
     TextFormat, Ui, vec2,
 };
-use zalor_model::text::matches_search;
-use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, State, Timestamp};
+use zalor_model::search::search;
+use zalor_model::{
+    ChatTab, Command, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
+};
 
+use crate::chat_list_menu::{self, LabelManager, ListIntent, MenuOutput};
+use crate::model::ModelCore;
+use crate::search_panel::{SearchPanel, SearchPick};
 use crate::theme::{self, Palette};
 use crate::{icons, time_fmt};
 
@@ -60,6 +65,29 @@ pub struct ChatList {
     strangers: bool,
     /// The "Create group" dialog, while open.
     new_group: Option<crate::new_group::NewGroupDialog>,
+    /// The global search results, while the search field has text.
+    panel: SearchPanel,
+    /// Only the conversations with this label ("Phân loại" filter).
+    filter: Option<i64>,
+    /// The delete confirmation, while open.
+    delete: Option<ConvId>,
+    labels: LabelManager,
+    /// The synced-history search asked for the current query.
+    stored_for: String,
+    /// The last search: its query and the model's change count, and what it found.
+    cached: Option<((String, u64), zalor_model::search::SearchResults)>,
+    /// Put the cursor in the search field on the next frame ([`ChatList::focus_search`]).
+    focus_search: bool,
+    /// What the user did this frame; [`ChatList::drive`] hands it to the model.
+    out: ListOutput,
+}
+
+/// What the list asks of the app: model intents, commands, and a message to scroll to.
+#[derive(Default)]
+struct ListOutput {
+    intents: Vec<ListIntent>,
+    commands: Vec<Command>,
+    jump: Option<(ConvId, MsgId)>,
 }
 
 /// What a list line is: a conversation, or the folded strangers.
@@ -74,13 +102,20 @@ enum Line<'a> {
 
 impl ChatList {
     /// Shows the list. Returns the conversation the user clicked.
+    #[allow(
+        clippy::too_many_lines,
+        reason = "search, filter, rows and menus of one frame"
+    )]
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         // The search field, then "Create group" as in Zalo PC's list header.
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing.x = 4.0;
             let width = (ui.available_width() - SEARCH_HEIGHT - 4.0).max(80.0);
             ui.allocate_ui(vec2(width, SEARCH_HEIGHT), |ui| {
-                search_field(ui, "zalor-chat-search", &mut self.search);
+                let field = search_field(ui, "zalor-chat-search", &mut self.search);
+                if std::mem::take(&mut self.focus_search) {
+                    field.request_focus();
+                }
             });
             if crate::widgets::icon_button(
                 ui,
@@ -96,49 +131,57 @@ impl ChatList {
             }
         });
         ui.add_space(4.0);
-        let searching = !self.search.is_empty();
-        if !searching {
-            if let Some(tab) = tabs(ui, state, self.tab) {
-                self.tab = tab;
-                self.strangers = false;
-            }
-            if self.strangers && strangers_header(ui) {
-                self.strangers = false;
-            }
+        if !self.search.trim().is_empty() {
+            return self.show_search(ui, state);
+        }
+        if let Some(tab) = tabs(ui, state, self.tab) {
+            self.tab = tab;
+            self.strangers = false;
+        }
+        if self.strangers && strangers_header(ui) {
+            self.strangers = false;
+        }
+        match label_filter(ui, state, self.filter) {
+            Some(FilterPick::All) => self.filter = None,
+            Some(FilterPick::Label(id)) => self.filter = Some(id),
+            None => {}
         }
         ui.add_space(4.0);
 
-        let rows: Vec<Line<'_>> = if searching {
+        let filter = self.filter;
+        let wanted = |c: &Conversation| {
+            filter.is_none_or(|id| state.label_of(&c.id).is_some_and(|l| l.id == id))
+        };
+        let rows: Vec<Line<'_>> = if self.strangers {
             state
-                .conversations()
-                .filter(|c| matches_search(&c.name, &self.search))
+                .strangers(self.tab)
+                .filter(|c| wanted(c))
                 .map(Line::Conv)
                 .collect()
-        } else if self.strangers {
-            state.strangers(self.tab).map(Line::Conv).collect()
         } else {
             state
                 .chat_list(self.tab)
                 .into_iter()
-                .map(|e| match e {
-                    ListEntry::Conversation(c) => Line::Conv(c),
+                .filter_map(|e| match e {
+                    ListEntry::Conversation(c) => wanted(c).then_some(Line::Conv(c)),
+                    ListEntry::Strangers { .. } if filter.is_some() => None,
                     ListEntry::Strangers {
                         count,
                         unread,
                         newest,
-                    } => Line::Strangers {
+                    } => Some(Line::Strangers {
                         count,
                         unread,
                         newest,
-                    },
+                    }),
                 })
                 .collect()
         };
         if rows.is_empty() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                ui.weak(if searching {
-                    "No matches"
+                ui.weak(if filter.is_some() {
+                    "No conversations with this label"
                 } else {
                     "No conversations yet"
                 });
@@ -157,8 +200,16 @@ impl ChatList {
                     match line {
                         Line::Conv(conv) => {
                             let selected = state.active() == Some(&conv.id);
-                            if row(ui, state, conv, selected, now) {
+                            let mut menu = MenuOutput::default();
+                            if row(ui, state, conv, selected, now, &mut menu) {
                                 clicked = Some(conv.id.clone());
+                            }
+                            self.out.intents.append(&mut menu.intents);
+                            if menu.confirm_delete.is_some() {
+                                self.delete = menu.confirm_delete;
+                            }
+                            if menu.manage_labels {
+                                self.labels.open();
                             }
                         }
                         Line::Strangers {
@@ -179,6 +230,58 @@ impl ChatList {
 }
 
 impl ChatList {
+    /// Puts the cursor in the search box (Ctrl+F). The settings shortcut registry calls this
+    /// through the app.
+    pub fn focus_search(&mut self) {
+        self.focus_search = true;
+    }
+
+    /// The global search results in place of the list. A click opens the conversation (and
+    /// remembers the message to scroll to, see [`ChatList::drive`]).
+    fn show_search(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        ui.add_space(4.0);
+        let query = self.search.trim().to_owned();
+        if self.stored_for != query {
+            self.stored_for.clone_from(&query);
+            self.out.commands.extend(state.search_stored(&query));
+        }
+        let key = (query.clone(), state.changes());
+        if self.cached.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.cached = Some((key, search(state, &query)));
+        }
+        let results = &self.cached.as_ref()?.1;
+        let SearchPick { conv, msg } = self.panel.show(ui, state, results)?;
+        if let Some(msg) = msg {
+            self.out.jump = Some((conv.clone(), msg));
+        }
+        self.search.clear();
+        Some(conv)
+    }
+
+    /// Hands what the user did this frame to the model: the row-menu and label intents (applied
+    /// optimistically; their commands go to the client), the dialogs, and searches that need
+    /// the client. Returns the message a search result asked to scroll to, with its
+    /// conversation.
+    pub fn drive(&mut self, ctx: &egui::Context, core: &mut ModelCore) -> Option<(ConvId, MsgId)> {
+        self.out.intents.extend(self.labels.show(ctx, core.state()));
+        if let Some(conv) = chat_list_menu::delete_dialog(ctx, core.state(), &mut self.delete) {
+            self.out.intents.push(ListIntent::Delete(conv));
+        }
+        let now = time_fmt::now();
+        for intent in std::mem::take(&mut self.out.intents) {
+            if let ListIntent::DeleteLabel(id) = &intent
+                && self.filter == Some(*id)
+            {
+                self.filter = None;
+            }
+            if let Some(c) = chat_list_menu::apply(core.state_mut(), intent, now) {
+                core.dispatch(c);
+            }
+        }
+        core.dispatch_all(std::mem::take(&mut self.out.commands));
+        self.out.jump.take()
+    }
+
     /// The "Create group" dialog, when open. Returns the group to create once it is confirmed.
     pub fn new_group_dialog(
         &mut self,
@@ -192,6 +295,82 @@ impl ChatList {
         }
         group
     }
+}
+
+/// What the label filter dropdown picked.
+enum FilterPick {
+    All,
+    Label(i64),
+}
+
+/// The label filter under the tabs ("Phân loại"): a dropdown of the labels. Shown when there are
+/// labels. Returns what was picked.
+fn label_filter(ui: &mut Ui, state: &State, current: Option<i64>) -> Option<FilterPick> {
+    if state.labels().is_empty() {
+        return None;
+    }
+    let mut picked = None;
+    let selected = current.and_then(|id| state.labels().iter().find(|l| l.id == id));
+    ui.horizontal(|ui| {
+        ui.add_space(6.0);
+        let title = selected.map_or_else(
+            || chat_list_menu::text::FILTER_TITLE.to_owned(),
+            zalor_model::Label::display_name,
+        );
+        ui.menu_button(format!("{title} {}", icons::CARET_DOWN), |ui| {
+            ui.set_min_width(170.0);
+            if ui
+                .selectable_label(current.is_none(), chat_list_menu::text::FILTER_ALL)
+                .clicked()
+            {
+                picked = Some(FilterPick::All);
+                ui.close();
+            }
+            for l in state.labels() {
+                let (rect, response) = ui.allocate_exact_size(
+                    vec2(ui.available_width().max(170.0), 24.0),
+                    Sense::click(),
+                );
+                let p = theme::palette(ui);
+                if response.hovered() || current == Some(l.id) {
+                    ui.painter().rect_filled(rect, 4.0, p.row_hover);
+                }
+                chat_list_menu::tag_glyph(
+                    ui.painter(),
+                    rect.left_center() + vec2(10.0, 0.0),
+                    13.0,
+                    chat_list_menu::label_color(&l.color),
+                );
+                ui.painter().text(
+                    rect.left_center() + vec2(26.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    l.display_name(),
+                    theme::regular(14.0),
+                    p.text,
+                );
+                if response.clicked() {
+                    picked = Some(FilterPick::Label(l.id));
+                    ui.close();
+                }
+            }
+        });
+    });
+    picked
+}
+
+/// The "@" marker: a small round badge ("you were mentioned") whose right edge is at
+/// `right_center.x`. Returns its rectangle.
+fn paint_mention(painter: &egui::Painter, p: &Palette, right_center: Pos2) -> Rect {
+    let rect = Rect::from_center_size(right_center - vec2(9.0, 0.0), vec2(18.0, 18.0));
+    painter.circle_filled(rect.center(), 9.0, p.badge);
+    painter.text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        "@",
+        theme::semibold(12.0),
+        Color32::WHITE,
+    );
+    rect
 }
 
 /// The "Focused" / "Other" tabs. Returns the tab clicked.
@@ -273,7 +452,7 @@ fn strangers_header(ui: &mut Ui) -> bool {
 }
 
 /// A filled, frameless search field with a magnifier and a clear button.
-pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) {
+pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) -> egui::Response {
     let p = theme::palette(ui);
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_HEIGHT), Sense::hover());
@@ -292,7 +471,7 @@ pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) {
         Pos2::new(rect.min.x + 32.0, rect.min.y),
         Pos2::new(rect.max.x - right_room, rect.max.y),
     );
-    ui.put(
+    let field = ui.put(
         edit_rect,
         egui::TextEdit::singleline(search)
             .id_salt(id)
@@ -328,6 +507,7 @@ pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) {
             search.clear();
         }
     }
+    field
 }
 
 /// One line of text cut with an ellipsis to `max_width`.
@@ -409,12 +589,24 @@ fn is_call_line(text: &str) -> bool {
         && first_line.len() < 80
 }
 
-fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Timestamp) -> bool {
+#[allow(
+    clippy::too_many_lines,
+    reason = "one row: its fill, text lines and badges"
+)]
+fn row(
+    ui: &mut Ui,
+    state: &State,
+    conv: &Conversation,
+    selected: bool,
+    now: Timestamp,
+    menu: &mut MenuOutput,
+) -> bool {
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
     if !ui.is_rect_visible(rect) {
         return false;
     }
+    response.context_menu(|ui| chat_list_menu::show_menu(ui, state, &conv.id, menu));
     let p = theme::palette(ui);
     let painter = ui.painter();
     let RowGeometry {
@@ -463,7 +655,9 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
         Color32::PLACEHOLDER,
     );
 
-    // Line 2, right: unread badge (a dot for a conversation marked unread by hand).
+    // Line 2, right: unread badge (a dot for a conversation marked unread by hand), with the
+    // "@" marker to its left. The mute bell goes at the far right, before these (the settings
+    // work takes `BELL_ROOM` there).
     let mut preview_right = right;
     if conv.unread > 0 {
         let badge_rect = paint_badge(painter, p, conv.unread, Pos2::new(right, line2), false);
@@ -471,6 +665,36 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     } else if conv.marked_unread {
         painter.circle_filled(Pos2::new(right - 5.0, line2), 5.0, p.badge);
         preview_right = right - 18.0;
+    }
+    if state.has_mention(&conv.id) {
+        let at = paint_mention(painter, p, Pos2::new(preview_right, line2));
+        preview_right = at.min.x - 6.0;
+    }
+
+    // Line 2, left of the preview: the sending / failed icon, then the label's tag.
+    let mut text_left = text_left;
+    if let Some(send) = state.send_state(&conv.id) {
+        let (glyph, color) = match send {
+            SendState::Sending => (icons::CLOCK, p.text_secondary),
+            SendState::Failed => (icons::WARNING_CIRCLE, p.error),
+        };
+        painter.text(
+            Pos2::new(text_left + 7.0, line2),
+            Align2::CENTER_CENTER,
+            glyph,
+            FontId::proportional(14.0),
+            color,
+        );
+        text_left += 20.0;
+    }
+    if let Some(label) = state.label_of(&conv.id) {
+        chat_list_menu::tag_glyph(
+            painter,
+            Pos2::new(text_left + 7.0, line2),
+            13.0,
+            chat_list_menu::label_color(&label.color),
+        );
+        text_left += 20.0;
     }
 
     // Line 2, left: [type icon] sender: preview, or who is typing.
@@ -829,3 +1053,7 @@ mod tests {
         out.textures_delta.clear();
     }
 }
+
+#[cfg(test)]
+#[path = "chat_list_tests.rs"]
+mod list_tests;

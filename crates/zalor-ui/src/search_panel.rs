@@ -1,0 +1,374 @@
+//! The global search results: contacts, groups and messages, with the matched words
+//! highlighted (`docs/re/chat-list-actions.md` §9). Replaces the chat list while the search
+//! field has text.
+
+use std::ops::Range;
+
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{Color32, CornerRadius, Pos2, Rect, ScrollArea, Sense, TextFormat, Ui, vec2};
+use zalor_model::search::{MessageHit, NameHit, SearchResults};
+use zalor_model::{ConvId, MsgId, State};
+
+use crate::avatar::Avatar;
+use crate::theme::{self, Palette};
+use crate::time_fmt;
+
+const ROW_HEIGHT: f32 = 56.0;
+const AVATAR: f32 = 36.0;
+const HEADER_HEIGHT: f32 = 30.0;
+/// People and groups shown before "Show all".
+const COLLAPSED: usize = 5;
+
+/// The search panel's words.
+pub mod text {
+    pub const CONTACTS: &str = "Contacts";
+    pub const GROUPS: &str = "Groups";
+    pub const MESSAGES: &str = "Messages";
+    pub const NO_RESULTS: &str = "No results";
+    pub const SHOW_ALL: &str = "Show all";
+    pub const SHOW_LESS: &str = "Show less";
+}
+
+/// What a click on a result opens.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SearchPick {
+    pub conv: ConvId,
+    /// The message to scroll to, for a message hit.
+    pub msg: Option<MsgId>,
+}
+
+/// Which sections the user expanded.
+#[derive(Default)]
+pub struct SearchPanel {
+    contacts_open: bool,
+    groups_open: bool,
+}
+
+impl SearchPanel {
+    /// Draws the results. Returns the result clicked.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        results: &SearchResults,
+    ) -> Option<SearchPick> {
+        if results.is_empty() {
+            ui.add_space(16.0);
+            ui.vertical_centered(|ui| ui.weak(text::NO_RESULTS));
+            return None;
+        }
+        let mut picked = None;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .id_salt("zalor-search-results")
+            .show(ui, |ui| {
+                let sections = [
+                    (text::CONTACTS, &results.contacts, &mut self.contacts_open),
+                    (text::GROUPS, &results.groups, &mut self.groups_open),
+                ];
+                for (title, hits, open) in sections {
+                    if hits.is_empty() {
+                        continue;
+                    }
+                    let more = hits.len() > COLLAPSED;
+                    if let Some(toggle) = header(ui, title, hits.len(), more.then_some(*open)) {
+                        *open = toggle;
+                    }
+                    let shown = if *open { hits.len() } else { COLLAPSED };
+                    for hit in hits.iter().take(shown) {
+                        if let Some(pick) = name_row(ui, state, hit) {
+                            picked = Some(pick);
+                        }
+                    }
+                }
+                if !results.messages.is_empty() {
+                    header(ui, text::MESSAGES, results.messages.len(), None);
+                    for hit in &results.messages {
+                        if message_row(ui, state, hit) {
+                            picked = Some(SearchPick {
+                                conv: hit.conv.clone(),
+                                msg: Some(hit.msg.clone()),
+                            });
+                        }
+                    }
+                }
+            });
+        picked
+    }
+}
+
+/// A section title with its count; `expanded` is `Some` when it can fold. Returns the new
+/// state when the toggle was clicked.
+fn header(ui: &mut Ui, title: &str, count: usize, expanded: Option<bool>) -> Option<bool> {
+    let p = theme::palette(ui);
+    let (rect, _) =
+        ui.allocate_exact_size(vec2(ui.available_width(), HEADER_HEIGHT), Sense::hover());
+    ui.painter().text(
+        Pos2::new(rect.min.x + 12.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        format!("{title} ({count})"),
+        theme::semibold(13.0),
+        p.text_secondary,
+    );
+    let open = expanded?;
+    let label = if open {
+        text::SHOW_LESS
+    } else {
+        text::SHOW_ALL
+    };
+    let hit = Rect::from_min_max(
+        Pos2::new(rect.max.x - 90.0, rect.min.y),
+        Pos2::new(rect.max.x - 4.0, rect.max.y),
+    );
+    let response = ui
+        .interact(
+            hit,
+            ui.scope_id().with(("search-toggle", title)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().text(
+        Pos2::new(rect.max.x - 12.0, rect.center().y),
+        egui::Align2::RIGHT_CENTER,
+        label,
+        theme::regular(13.0),
+        p.primary,
+    );
+    response.clicked().then_some(!open)
+}
+
+/// `text` as one line with the `ranges` in the accent colour and bold.
+pub(crate) fn highlighted(
+    text: &str,
+    ranges: &[Range<usize>],
+    p: &Palette,
+    color: Color32,
+    size: f32,
+) -> LayoutJob {
+    let plain = TextFormat {
+        font_id: theme::regular(size),
+        color,
+        valign: egui::Align::Center,
+        ..Default::default()
+    };
+    let hot = TextFormat {
+        font_id: theme::semibold(size),
+        color: p.primary,
+        ..plain.clone()
+    };
+    let mut job = LayoutJob::default();
+    let mut at = 0;
+    for r in ranges {
+        if r.start < at || r.end > text.len() || !text.is_char_boundary(r.start) {
+            continue;
+        }
+        if !text.is_char_boundary(r.end) {
+            continue;
+        }
+        job.append(&text[at..r.start], 0.0, plain.clone());
+        job.append(&text[r.start..r.end], 0.0, hot.clone());
+        at = r.end;
+    }
+    job.append(&text[at..], 0.0, plain);
+    job
+}
+
+fn elide(ui: &Ui, mut job: LayoutJob, width: f32) -> std::sync::Arc<egui::Galley> {
+    job.wrap = TextWrapping {
+        max_width: width.max(20.0),
+        max_rows: 1,
+        break_anywhere: true,
+        overflow_character: Some('…'),
+    };
+    ui.painter().layout_job(job)
+}
+
+fn row_frame(ui: &mut Ui) -> (Rect, egui::Response) {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(
+            rect.shrink2(vec2(4.0, 2.0)),
+            CornerRadius::same(8),
+            theme::palette(ui).row_hover,
+        );
+    }
+    (
+        rect,
+        response.on_hover_cursor(egui::CursorIcon::PointingHand),
+    )
+}
+
+fn name_row(ui: &mut Ui, state: &State, hit: &NameHit) -> Option<SearchPick> {
+    let (rect, response) = row_frame(ui);
+    if !ui.is_rect_visible(rect) {
+        return None;
+    }
+    let p = theme::palette(ui);
+    let center = Pos2::new(rect.min.x + 12.0 + AVATAR / 2.0, rect.center().y);
+    match hit.conv.as_ref().and_then(|c| state.conversation(c)) {
+        Some(c) => Avatar::conversation(c).paint(ui, state, center, AVATAR),
+        None => Avatar::new(&hit.name, &hit.name)
+            .url(hit.avatar_url.as_deref())
+            .paint(ui, state, center, AVATAR),
+    }
+    let left = center.x + AVATAR / 2.0 + 12.0;
+    let galley = elide(
+        ui,
+        highlighted(&hit.name, &hit.ranges, p, p.text, 15.0),
+        rect.max.x - left - 12.0,
+    );
+    ui.painter().galley(
+        Pos2::new(left, rect.center().y - galley.size().y / 2.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    let conv = hit.conv.clone()?;
+    response.clicked().then_some(SearchPick { conv, msg: None })
+}
+
+fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
+    let (rect, response) = row_frame(ui);
+    if !ui.is_rect_visible(rect) {
+        return false;
+    }
+    let p = theme::palette(ui);
+    let center = Pos2::new(rect.min.x + 12.0 + AVATAR / 2.0, rect.center().y);
+    match state.conversation(&hit.conv) {
+        Some(c) => Avatar::conversation(c).paint(ui, state, center, AVATAR),
+        None => Avatar::new(&hit.conv_name, hit.conv.as_str()).paint(ui, state, center, AVATAR),
+    }
+    let left = center.x + AVATAR / 2.0 + 12.0;
+    let when = time_fmt::list_time_relative(hit.ts, time_fmt::now());
+    let when = ui
+        .painter()
+        .layout_no_wrap(when, theme::regular(12.0), p.text_secondary);
+    let right = rect.max.x - 12.0;
+    ui.painter().galley(
+        Pos2::new(right - when.size().x, rect.min.y + 12.0),
+        when.clone(),
+        Color32::PLACEHOLDER,
+    );
+    let title = elide(
+        ui,
+        highlighted(&hit.conv_name, &[], p, p.text, 15.0),
+        right - when.size().x - 8.0 - left,
+    );
+    ui.painter().galley(
+        Pos2::new(left, rect.min.y + 11.0),
+        title,
+        Color32::PLACEHOLDER,
+    );
+    let who = if hit.outgoing {
+        "You".to_owned()
+    } else {
+        hit.sender_name.clone()
+    };
+    let prefix = format!("{who}: ");
+    let shift = prefix.len();
+    let ranges: Vec<Range<usize>> = hit
+        .ranges
+        .iter()
+        .map(|r| r.start + shift..r.end + shift)
+        .collect();
+    let line = format!("{prefix}{}", hit.snippet);
+    let snippet = elide(
+        ui,
+        highlighted(&line, &ranges, p, p.text_secondary, 14.0),
+        right - left,
+    );
+    ui.painter().galley(
+        Pos2::new(left, rect.min.y + 31.0),
+        snippet,
+        Color32::PLACEHOLDER,
+    );
+    response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_model::search::search;
+    use zalor_model::{
+        Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, MessageBody,
+        Reactions, Timestamp, UserId,
+    };
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn highlight_splits_the_text_at_the_ranges() {
+        let ctx = egui::Context::default();
+        let p = theme::palette_of(false);
+        let _ = &ctx;
+        let text = "Tiếng Việt hay";
+        let at = text.find("Việt").unwrap();
+        let job = highlighted(text, &[at..at + "Việt".len()], p, Color32::BLACK, 14.0);
+        assert_eq!(job.text, "Tiếng Việt hay");
+        assert_eq!(job.sections.len(), 3);
+        assert_eq!(job.sections[1].format.color, p.primary);
+        assert_eq!(job.sections[0].format.color, Color32::BLACK);
+    }
+
+    fn state() -> State {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s.apply(ClientEvent::ConversationsLoaded(vec![
+            Conversation::new(
+                ConvId::new("a"),
+                ConversationKind::Direct {
+                    peer: UserId::new("a"),
+                },
+                "Nguyễn Văn An",
+            ),
+            Conversation::new(
+                ConvId::new("g"),
+                ConversationKind::Group { member_count: 4 },
+                "Nhóm An Phát",
+            ),
+        ]));
+        s.apply(ClientEvent::HistoryLoaded {
+            conv: ConvId::new("g"),
+            messages: vec![IncomingMessage {
+                server_id: MsgId::new("m1"),
+                local_id: None,
+                sender: UserId::new("a"),
+                ts: Timestamp(1_700_000_000_000),
+                body: MessageBody::Text("Ăn tối ở An Phát nhé".into()),
+                reactions: Reactions::default(),
+            }],
+            has_older: false,
+        });
+        s
+    }
+
+    #[test]
+    fn results_draw_headless_in_both_themes() {
+        let s = state();
+        let results = search(&s, "an");
+        assert_eq!(results.contacts.len(), 1);
+        assert_eq!(results.groups.len(), 1);
+        assert_eq!(results.messages.len(), 1);
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let mut panel = SearchPanel::default();
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(theme);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(panel.show(ui, &s, &results), None);
+            });
+            out.textures_delta.clear();
+        }
+        // An empty result set draws the notice.
+        let empty = search(&s, "zzzz");
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            assert_eq!(panel.show(ui, &s, &empty), None);
+        });
+        out.textures_delta.clear();
+    }
+}

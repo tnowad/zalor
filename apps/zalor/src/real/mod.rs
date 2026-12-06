@@ -33,6 +33,7 @@
 
 mod attach;
 mod call;
+mod chat_list;
 mod composer;
 mod connection;
 mod contacts;
@@ -642,6 +643,7 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
     ));
+    chat_list::after_load(&live, &list.state.hidden);
     group_avatars::spawn(&live, &list.groups);
 }
 
@@ -1690,6 +1692,12 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::List(c) => match live {
+                Some(live) => chat_list::command(&live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::Shutdown => {}
             c @ (Command::SendRich { .. }
             | Command::SendSticker { .. }
@@ -1852,6 +1860,7 @@ impl<P: Platform> Runner<P> {
                     tokio::spawn(social::load_pins(live.clone(), conv));
                 }
             }
+            RealtimeEvent::Control(c) if chat_list::handles(&c) => chat_list::control(&live, &c),
             RealtimeEvent::Control(c) if attach::is_upload_control(&c) => {
                 if !live.attachments.control(&c) {
                     log::debug!("an upload control without a file id or url: {}", c.act_type);

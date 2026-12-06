@@ -8,7 +8,7 @@
 use std::time::Instant;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
-use zalor_model::{Command, ConvId, Session, State};
+use zalor_model::{Command, ConvId, MsgId, Session, State, Timestamp};
 
 use crate::attach::AttachUi;
 use crate::banners::{self, BannerAction};
@@ -84,6 +84,9 @@ pub struct UiApp {
     model: SharedModel,
     login: LoginScreen,
     chat_list: ChatList,
+    /// A search result's message to scroll to once its conversation has loaded, and when it
+    /// was asked for.
+    pending_jump: Option<((ConvId, MsgId), Timestamp)>,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -122,6 +125,12 @@ pub struct UiApp {
 }
 
 impl UiApp {
+    /// Puts the cursor in the global search box on the next frame. The shortcut registry calls
+    /// this for Ctrl+F.
+    pub fn focus_search(&mut self) {
+        self.chat_list.focus_search();
+    }
+
     /// A UI over `model`, drawing into a document viewport under a windowless root.
     pub fn new(model: SharedModel) -> Self {
         Self::with_surface(
@@ -139,6 +148,7 @@ impl UiApp {
             model,
             login: LoginScreen::default(),
             chat_list: ChatList::default(),
+            pending_jump: None,
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -539,7 +549,25 @@ impl UiApp {
         true
     }
 
+    /// Scrolls to the message a search result named, when it has loaded (and gives up when the
+    /// user went elsewhere or it takes more than 15 s).
+    fn resolve_jump(&mut self, ctx: &egui::Context, state: &State) {
+        let Some(((conv, msg), asked)) = &self.pending_jump else {
+            return;
+        };
+        let expired = time_fmt::now().millis() - asked.millis() > 15_000;
+        if expired || state.active() != Some(conv) {
+            self.pending_jump = None;
+        } else if self.conversation.jump_to_message(state, conv, msg) {
+            self.pending_jump = None;
+            ctx.request_repaint();
+        } else {
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+    }
+
     fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        self.resolve_jump(ui.ctx(), core.state());
         let p = theme::palette(ui);
         let mode = LayoutMode::for_width(ui.max_rect().width());
         self.mode = mode;
@@ -617,6 +645,9 @@ impl UiApp {
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
+        }
+        if let Some(jump) = self.chat_list.drive(ui.ctx(), core) {
+            self.pending_jump = Some((jump, time_fmt::now()));
         }
         if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
             match core.state_mut().create_group(group) {
