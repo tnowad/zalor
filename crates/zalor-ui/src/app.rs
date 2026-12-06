@@ -10,6 +10,7 @@ use std::time::Instant;
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use zalor_model::{Command, ConvId, Session, State};
 
+use crate::attach::AttachUi;
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
 use crate::chat_list::ChatList;
@@ -84,6 +85,8 @@ pub struct UiApp {
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
+    /// Photos, files, cards and screenshots for the open conversation.
+    attach: AttachUi,
     /// The docked info panel's toggle (wide layout).
     info_open: bool,
     /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
@@ -133,6 +136,7 @@ impl UiApp {
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
+            attach: AttachUi::default(),
             info_open: true,
             info_drawer: false,
             mode: LayoutMode::Wide,
@@ -619,6 +623,7 @@ impl UiApp {
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(ui, |ui| {
+                self.attach.show(ui, core, conv);
                 for action in self.conversation.show(ui, core.state(), conv, chrome) {
                     let command = match action {
                         ConversationAction::Composer(out) => {

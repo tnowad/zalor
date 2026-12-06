@@ -13,6 +13,8 @@
 //! - `ZALOR_FAKE_INCOMING_CALL=<seconds>`: Lan calls this many seconds after the chat list
 //!   loads (missed after `call_missed_after` without an answer).
 
+mod attach;
+
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
@@ -268,6 +270,7 @@ impl Backend for FakeBackend {
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));
                 }
+                Command::Attach(c) => attach::command(&shared, c),
                 Command::Shutdown => break,
             }
         }

@@ -61,6 +61,9 @@ exceptions = [
     # permissive data licence: use and redistribution only require keeping the licence text, and it
     # covers the certificate data, not code.
     { allow = ["CDLA-Permissive-2.0"], crate = "webpki-roots" },
+    # Screenshot tool (zalor-ui, xcap -> pipewire -> system-deps -> cfg-expr), build time only.
+    # The LLVM exception only adds permissions to Apache-2.0.
+    { allow = ["Apache-2.0 WITH LLVM-exception"], crate = "target-lexicon" },
 ]
 
 [licenses.private]

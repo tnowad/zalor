@@ -9,6 +9,7 @@
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
 //! (`apps/zalor/src/real`).
 
+pub mod attach;
 pub mod compose;
 mod content;
 mod domain;
@@ -20,6 +21,7 @@ mod state;
 pub mod text;
 mod window;
 
+pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,
     StickerInfo, StickerPack, StyleKind, TextStyle,
@@ -35,7 +37,7 @@ pub use event::{ClientEvent, Command};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;
-pub use state::{HISTORY_PAGE, Media, QrLogin, QrPhase, Session, State};
+pub use state::{HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, Session, State};
 pub use window::MessageWindow;
 
 #[cfg(test)]

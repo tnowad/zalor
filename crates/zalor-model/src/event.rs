@@ -1,5 +1,6 @@
 //! What flows between the client and the UI.
 
+use crate::attach::{AttachCommand, AttachEvent};
 use crate::compose::{
     ComposerLoad, GroupMembers, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
 };
@@ -221,6 +222,8 @@ pub enum ClientEvent {
         what: ComposerLoad,
         reason: String,
     },
+    /// Upload progress and the bank list (`crate::attach`).
+    Attach(AttachEvent),
 }
 
 /// Something the UI asks the client to do.
@@ -337,6 +340,8 @@ pub enum Command {
         url: String,
         name: String,
     },
+    /// Photos, files, contact and bank cards (`crate::attach`).
+    Attach(AttachCommand),
     /// The app is closing.
     Shutdown,
 }

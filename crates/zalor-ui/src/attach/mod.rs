@@ -1,0 +1,482 @@
+//! Attachments in the open conversation (`docs/re/attachments.md`): send photos (dialog, drag and
+//! drop, paste), files, a contact's name card, a screenshot and a saved bank account, plus the
+//! upload progress chips.
+//!
+//! [`AttachUi::request`] starts one of the five actions; the composer toolbar maps its
+//! `ComposerAction`s onto [`AttachRequest`] (`PickPhotos`, `AttachFile`, `ShareContact`,
+//! `Screenshot`, `BankAccount`). [`AttachUi::show`] runs every pass while a conversation is open:
+//! it handles dropped files, pasted images and the screenshot shortcuts, polls the background
+//! work (file dialogs, screen capture), draws the dialogs and the chip strip. Until the composer
+//! toolbar lands it also draws a small toolbar of its own ([`AttachUi::show_toolbar`]).
+
+pub mod capture;
+mod dialogs;
+pub mod pick;
+pub mod store;
+
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
+
+use egui::{Context, Ui, ViewportCommand, ViewportId};
+use zalor_model::{Command, ConvId, State};
+
+use crate::model::ModelCore;
+use crate::{icons, theme, time_fmt, widgets};
+use capture::ScreenCapture;
+use dialogs::{BankDialog, BankOutcome, ContactOutcome, ContactPicker, CropDialog, CropOutcome};
+use pick::{MAX_PER_SEND, PickKind};
+use store::{Prefs, PrefsStore};
+
+/// The attachment actions of the composer toolbar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachRequest {
+    PickPhotos,
+    AttachFile,
+    ShareContact,
+    /// Capture the screen, using the saved "hide zalor" choice.
+    Screenshot,
+    /// Capture the screen with the zalor window minimised this time (Zalo PC's second hotkey).
+    ScreenshotHidden,
+    BankAccount,
+}
+
+/// How long the window gets to disappear before the capture (Zalo PC waits 200 ms).
+const HIDE_DELAY: Duration = Duration::from_millis(400);
+
+type CaptureResult = Result<image::RgbaImage, String>;
+
+enum Shot {
+    Idle,
+    Capturing(Receiver<CaptureResult>),
+    Cropping(Box<CropDialog>),
+}
+
+/// Attachment state for the open conversation.
+pub struct AttachUi {
+    store: PrefsStore,
+    prefs: Prefs,
+    capture: Arc<dyn ScreenCapture>,
+    dialogs: Vec<(ConvId, PickKind, Receiver<Vec<PathBuf>>)>,
+    shot: (Option<ConvId>, Shot),
+    contacts: Option<(ConvId, ContactPicker)>,
+    bank: Option<(ConvId, BankDialog)>,
+    notice: Option<String>,
+    /// Draw the built-in attach buttons (off once the composer toolbar drives [`Self::request`]).
+    pub show_toolbar: bool,
+}
+
+impl Default for AttachUi {
+    fn default() -> Self {
+        Self::new(PrefsStore::locate(), capture::default_capture())
+    }
+}
+
+impl AttachUi {
+    pub fn new(store: PrefsStore, capture: Box<dyn ScreenCapture>) -> Self {
+        let prefs = store.load();
+        Self {
+            store,
+            prefs,
+            capture: Arc::from(capture),
+            dialogs: Vec::new(),
+            shot: (None, Shot::Idle),
+            contacts: None,
+            bank: None,
+            notice: None,
+            show_toolbar: true,
+        }
+    }
+
+    /// Starts `request` for `conv`. Returns commands to dispatch (the bank list).
+    pub fn request(
+        &mut self,
+        ctx: &Context,
+        state: &State,
+        conv: &ConvId,
+        request: AttachRequest,
+    ) -> Option<Command> {
+        match request {
+            AttachRequest::PickPhotos => self.open_dialog(conv, PickKind::Photos),
+            AttachRequest::AttachFile => self.open_dialog(conv, PickKind::Files),
+            AttachRequest::ShareContact => {
+                self.contacts = Some((conv.clone(), ContactPicker::default()));
+            }
+            AttachRequest::Screenshot => {
+                let hide = self.prefs.hide_window_on_capture;
+                self.start_capture(ctx, conv, hide);
+            }
+            AttachRequest::ScreenshotHidden => self.start_capture(ctx, conv, true),
+            AttachRequest::BankAccount => {
+                self.bank = Some((conv.clone(), BankDialog::default()));
+                return state.load_banks();
+            }
+        }
+        None
+    }
+
+    fn open_dialog(&mut self, conv: &ConvId, kind: PickKind) {
+        if self.dialogs.is_empty() {
+            self.dialogs
+                .push((conv.clone(), kind, pick::spawn_dialog(kind)));
+        }
+    }
+
+    fn start_capture(&mut self, ctx: &Context, conv: &ConvId, hide: bool) {
+        if matches!(self.shot.1, Shot::Capturing(_)) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let capture = self.capture.clone();
+        let ctx = ctx.clone();
+        let viewport = ctx.viewport_id();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-screenshot".into())
+            .spawn(move || {
+                let wake = |ctx: &Context| {
+                    ctx.request_repaint_of(ViewportId::ROOT);
+                    ctx.request_repaint_of(viewport);
+                };
+                if hide {
+                    ctx.send_viewport_cmd_to(viewport, ViewportCommand::Minimized(true));
+                    wake(&ctx);
+                    std::thread::sleep(HIDE_DELAY);
+                }
+                let result = capture.capture();
+                if hide {
+                    ctx.send_viewport_cmd_to(viewport, ViewportCommand::Minimized(false));
+                    ctx.send_viewport_cmd_to(viewport, ViewportCommand::Focus);
+                }
+                let _ = tx.send(result);
+                wake(&ctx);
+            });
+        match spawned {
+            Ok(_) => self.shot = (Some(conv.clone()), Shot::Capturing(rx)),
+            Err(e) => self.notice = Some(format!("Cannot take a screenshot: {e}")),
+        }
+    }
+
+    /// Runs every pass while `conv` is open; see the module docs.
+    pub fn show(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
+        let ctx = ui.ctx().clone();
+        self.input(&ctx, core, conv);
+        self.poll(&ctx, core);
+        self.strip(ui, core, conv);
+        self.dialogs_ui(&ctx, core);
+    }
+
+    /// Dropped files, pasted images and the screenshot shortcuts.
+    fn input(&mut self, ctx: &Context, core: &mut ModelCore, conv: &ConvId) {
+        let modal_open = self.contacts.is_some()
+            || self.bank.is_some()
+            || matches!(self.shot.1, Shot::Cropping(_));
+        let (dropped, pasted, shot, shot_hidden) = ctx.input_mut(|i| {
+            let dropped: Vec<PathBuf> = i
+                .raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect();
+            let pasted: Vec<Arc<egui::ColorImage>> = i
+                .events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::PasteImage(img) => Some(img.clone()),
+                    _ => None,
+                })
+                .collect();
+            let chord = egui::Modifiers::COMMAND | egui::Modifiers::ALT;
+            // Zalo PC: Ctrl+Alt+S captures with Zalo, Ctrl+Alt+A without.
+            let shot = i.consume_key(chord, egui::Key::S);
+            let shot_hidden = i.consume_key(chord, egui::Key::A);
+            (dropped, pasted, shot, shot_hidden)
+        });
+        if modal_open {
+            return;
+        }
+        if !dropped.is_empty() {
+            Self::send_paths(core, conv, dropped);
+        }
+        for img in pasted {
+            match pick::color_image_png(&img) {
+                Ok((png, dims)) => {
+                    let photo = pick::photo_from_png("clipboard.png", png, dims);
+                    let cmd =
+                        core.state_mut()
+                            .send_photos(conv, vec![photo], false, time_fmt::now());
+                    core.dispatch_all(cmd);
+                }
+                Err(e) => self.notice = Some(format!("Cannot paste the image: {e}")),
+            }
+        }
+        if shot {
+            let hide = self.prefs.hide_window_on_capture;
+            self.start_capture(ctx, conv, hide);
+        } else if shot_hidden {
+            self.start_capture(ctx, conv, true);
+        }
+        let hovering = ctx.input(|i| !i.raw.hovered_files.is_empty());
+        if hovering {
+            drop_overlay(ctx);
+        }
+    }
+
+    /// Photos go as albums of at most nine, other files one message each.
+    fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
+        let (photos, files) = pick::split_paths(paths);
+        let now = time_fmt::now();
+        for batch in photos.chunks(MAX_PER_SEND) {
+            let picked = batch.iter().cloned().map(pick::photo_from_path).collect();
+            let cmd = core.state_mut().send_photos(conv, picked, false, now);
+            core.dispatch_all(cmd);
+        }
+        if !files.is_empty() {
+            let items = files.into_iter().map(pick::file_from_path).collect();
+            let cmd = core.state_mut().send_files(conv, items, now);
+            core.dispatch_all(cmd);
+        }
+    }
+
+    /// Answers from the file dialogs and the screen capture.
+    fn poll(&mut self, ctx: &Context, core: &mut ModelCore) {
+        let mut done = Vec::new();
+        for (i, (conv, kind, rx)) in self.dialogs.iter().enumerate() {
+            match rx.try_recv() {
+                Ok(paths) => done.push((i, Some((conv.clone(), *kind, paths)))),
+                Err(TryRecvError::Disconnected) => done.push((i, None)),
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+        for (i, answer) in done.into_iter().rev() {
+            self.dialogs.remove(i);
+            let Some((conv, kind, paths)) = answer else {
+                continue;
+            };
+            match kind {
+                PickKind::Photos => Self::send_paths(core, &conv, paths),
+                PickKind::Files => {
+                    let now = time_fmt::now();
+                    for batch in paths.chunks(MAX_PER_SEND) {
+                        let items = batch.iter().cloned().map(pick::file_from_path).collect();
+                        let cmd = core.state_mut().send_files(&conv, items, now);
+                        core.dispatch_all(cmd);
+                    }
+                }
+            }
+        }
+        if let Shot::Capturing(rx) = &self.shot.1 {
+            match rx.try_recv() {
+                Ok(Ok(img)) => self.shot.1 = Shot::Cropping(Box::new(CropDialog::new(img))),
+                Ok(Err(e)) => {
+                    self.notice = Some(format!("The screenshot failed: {e}"));
+                    self.shot = (None, Shot::Idle);
+                }
+                Err(TryRecvError::Disconnected) => self.shot = (None, Shot::Idle),
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+    }
+
+    /// Upload chips, the notice and (optionally) the toolbar, below the conversation.
+    fn strip(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
+        let has_uploads = core.state().uploads(conv).next().is_some();
+        if !self.show_toolbar && !has_uploads && self.notice.is_none() {
+            return;
+        }
+        let p = theme::palette(ui);
+        egui::Panel::bottom("zalor-attach-strip")
+            .frame(
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .inner_margin(egui::Margin::symmetric(12, 4)),
+            )
+            .show_separator_line(true)
+            .show(ui, |ui| {
+                if let Some(cmd) = chips(ui, core.state(), conv) {
+                    core.dispatch(cmd);
+                }
+                if let Some(n) = &self.notice {
+                    let mut dismiss = false;
+                    ui.horizontal(|ui| {
+                        ui.colored_label(p.error, n);
+                        dismiss = ui.small_button("OK").clicked();
+                    });
+                    if dismiss {
+                        self.notice = None;
+                    }
+                }
+                if self.show_toolbar {
+                    let mut request = None;
+                    ui.horizontal(|ui| {
+                        for (icon, hint, r) in [
+                            (icons::IMAGE, "Send photos", AttachRequest::PickPhotos),
+                            (icons::PAPERCLIP, "Attach a file", AttachRequest::AttachFile),
+                            (
+                                icons::IDENTIFICATION_CARD,
+                                "Share a contact",
+                                AttachRequest::ShareContact,
+                            ),
+                            (
+                                icons::SELECTION,
+                                "Screenshot (Ctrl+Alt+S; Ctrl+Alt+A hides zalor)",
+                                AttachRequest::Screenshot,
+                            ),
+                        ] {
+                            if widgets::icon_button(ui, icon, 28.0, hint, true, false).clicked() {
+                                request = Some(r);
+                            }
+                        }
+                        if ui
+                            .small_button("STK")
+                            .on_hover_text("Send a bank account")
+                            .clicked()
+                        {
+                            request = Some(AttachRequest::BankAccount);
+                        }
+                    });
+                    if let Some(r) = request {
+                        let ctx = ui.ctx().clone();
+                        let cmd = self.request(&ctx, core.state(), conv, r);
+                        core.dispatch_all(cmd);
+                    }
+                }
+            });
+    }
+
+    fn dialogs_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        if let Some((conv, picker)) = &mut self.contacts {
+            match picker.show(ctx, core.state()) {
+                ContactOutcome::Open => {}
+                ContactOutcome::Cancel => self.contacts = None,
+                ContactOutcome::Send(users) => {
+                    let conv = conv.clone();
+                    self.contacts = None;
+                    for user in users {
+                        let cmd = core
+                            .state_mut()
+                            .send_contact_card(&conv, &user, time_fmt::now());
+                        core.dispatch_all(cmd);
+                    }
+                }
+            }
+        }
+        if let Some((conv, dialog)) = &mut self.bank {
+            match dialog.show(ctx, core.state(), &self.prefs.bank_accounts) {
+                BankOutcome::Open => {}
+                BankOutcome::Cancel => self.bank = None,
+                BankOutcome::Send(card) => {
+                    let conv = conv.clone();
+                    self.bank = None;
+                    let cmd = core
+                        .state_mut()
+                        .send_bank_card(&conv, card, time_fmt::now());
+                    core.dispatch_all(cmd);
+                }
+                BankOutcome::Save(account) => {
+                    self.prefs.bank_accounts.push(account);
+                    self.save_prefs();
+                }
+                BankOutcome::Delete(i) => {
+                    if i < self.prefs.bank_accounts.len() {
+                        self.prefs.bank_accounts.remove(i);
+                        self.save_prefs();
+                    }
+                }
+            }
+        }
+        if let (Some(conv), Shot::Cropping(dialog)) = &mut self.shot {
+            let conv = conv.clone();
+            let before = self.prefs.hide_window_on_capture;
+            let outcome = dialog.show(ctx, &mut self.prefs.hide_window_on_capture);
+            if before != self.prefs.hide_window_on_capture {
+                self.save_prefs();
+            }
+            match outcome {
+                CropOutcome::Open => {}
+                CropOutcome::Cancel => self.shot = (None, Shot::Idle),
+                CropOutcome::Retake => {
+                    self.shot = (None, Shot::Idle);
+                    let hide = self.prefs.hide_window_on_capture;
+                    self.start_capture(ctx, &conv, hide);
+                }
+                CropOutcome::Send(png, dims) => {
+                    self.shot = (None, Shot::Idle);
+                    let photo = pick::photo_from_png("screenshot.png", png, dims);
+                    let cmd =
+                        core.state_mut()
+                            .send_photos(&conv, vec![photo], false, time_fmt::now());
+                    core.dispatch_all(cmd);
+                }
+                CropOutcome::Failed(e) => {
+                    self.shot = (None, Shot::Idle);
+                    self.notice = Some(format!("The screenshot failed: {e}"));
+                }
+            }
+        }
+    }
+
+    fn save_prefs(&mut self) {
+        if let Err(e) = self.store.save(&self.prefs) {
+            self.notice = Some(format!("Could not save: {e}"));
+        }
+    }
+}
+
+/// The progress chips of `conv`'s uploads; returns a cancel command when one's × is clicked.
+/// Public so the composer can draw them where it wants.
+pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
+    let mut cancel = None;
+    let uploads: Vec<_> = state.uploads(conv).cloned().collect();
+    if uploads.is_empty() {
+        return None;
+    }
+    let p = theme::palette(ui);
+    ui.horizontal_wrapped(|ui| {
+        for u in &uploads {
+            egui::Frame::new()
+                .fill(p.input_bg)
+                .corner_radius(egui::CornerRadius::same(12))
+                .inner_margin(egui::Margin::symmetric(8, 4))
+                .show(ui, |ui| {
+                    ui.horizontal(|ui| {
+                        let name: String = if u.name.chars().count() > 24 {
+                            u.name.chars().take(23).chain(['…']).collect()
+                        } else {
+                            u.name.clone()
+                        };
+                        ui.label(name);
+                        ui.add(
+                            egui::ProgressBar::new(u.fraction())
+                                .desired_width(80.0)
+                                .show_percentage(),
+                        );
+                        if widgets::icon_button(ui, icons::X, 20.0, "Cancel", true, false).clicked()
+                        {
+                            cancel = state.cancel_upload(u.local_id);
+                        }
+                    });
+                });
+        }
+    });
+    cancel
+}
+
+/// The "drop to send" hint over the window while files are dragged over it.
+fn drop_overlay(ctx: &Context) {
+    let rect = ctx.content_rect();
+    let painter = ctx.layer_painter(egui::LayerId::new(
+        egui::Order::Foreground,
+        egui::Id::unique("zalor-drop-overlay"),
+    ));
+    let dark = ctx.style_of(ctx.theme()).visuals.dark_mode;
+    let p = theme::palette_of(dark);
+    painter.rect_filled(rect, 0.0, p.scrim);
+    painter.text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        "Drop to send",
+        theme::semibold(20.0),
+        egui::Color32::WHITE,
+    );
+}

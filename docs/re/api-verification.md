@@ -106,5 +106,9 @@ Nothing found would break **1-1 text send** or **1-1 typing** on a non-E2EE thre
    `photo_original/send` are not settled.
 7. `SendSticker`/`SendGroupSticker`: add `ttl`. Low priority.
 
+Update: image and file send (step 6) are implemented in `api/upload.rs`, with
+multipart in `Transport`. The full shapes, including albums, the `photo_success`/`file_done`
+wait, contact cards and bank cards, are in `attachments.md`; they are still unverified on the wire.
+
 The `unverified_shapes` tests in `crates/zalo-client/src/api/tests.rs` assert the current
 key lists, so update them with each fix above.

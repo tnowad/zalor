@@ -23,18 +23,21 @@
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
 //! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
+//! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
 //!
 //! Realtime controls with `act_type` `"voip"` go to the call task as well.
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
+mod attach;
 mod call;
 mod composer;
 mod connection;
 mod files;
 mod known;
 mod map;
+mod photo;
 mod platform;
 mod social;
 #[cfg(test)]
@@ -144,6 +147,8 @@ struct Live<T> {
     known: Mutex<known::KnownMessages>,
     /// Pin boards and seen reactions ([`social`]).
     social: Mutex<social::Social>,
+    /// Photo and file uploads in flight ([`attach`]).
+    attachments: attach::Attachments,
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -1104,6 +1109,7 @@ impl<P: Platform> Runner<P> {
             receipts,
             known: Mutex::default(),
             social: Mutex::default(),
+            attachments: attach::Attachments::default(),
         });
         live.names()
             .insert_user(&session.uid, &account.display_name);
@@ -1346,6 +1352,10 @@ impl<P: Platform> Runner<P> {
             | Command::DeclineCall
             | Command::HangUpCall
             | Command::SetCallMuted { .. }) => self.call_command(c),
+            Command::Attach(c) => match live {
+                Some(live) => attach::command(&live, c),
+                None => attach::refuse(&self.events, c, "not signed in"),
+            },
             Command::Shutdown => {}
             c @ (Command::SendRich { .. }
             | Command::SendSticker { .. }
@@ -1514,6 +1524,11 @@ impl<P: Platform> Runner<P> {
                 }
                 for conv in reload {
                     tokio::spawn(social::load_pins(live.clone(), conv));
+                }
+            }
+            RealtimeEvent::Control(c) if attach::is_upload_control(&c) => {
+                if !live.attachments.control(&c) {
+                    log::debug!("an upload control without a file id or url: {}", c.act_type);
                 }
             }
             RealtimeEvent::Control(c) if c.act_type == "group" => live.group_event(&c),

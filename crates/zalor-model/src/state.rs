@@ -1,6 +1,8 @@
 //! The app state and its reducer.
 
-use std::collections::{HashMap, HashSet};
+mod attach;
+
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::compose::{ComposerData, Quote, RichText, StickerInfo};
@@ -13,6 +15,8 @@ use crate::event::{ClientEvent, Command};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
 use crate::window::MessageWindow;
+
+pub use attach::PickedPhoto;
 
 /// Messages requested per history page.
 pub const HISTORY_PAGE: u32 = 30;
@@ -92,6 +96,9 @@ pub struct State {
     pending_stickers: HashMap<LocalId, StickerInfo>,
     next_uid: u64,
     last_local_id: u64,
+    /// Photo and file uploads in flight (`crate::attach`).
+    uploads: BTreeMap<LocalId, crate::attach::Upload>,
+    banks: Vec<crate::attach::Bank>,
 }
 
 impl State {
@@ -791,6 +798,7 @@ impl State {
     #[allow(clippy::too_many_lines)] // one arm per event kind
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
+        self.end_upload(&event);
         match event {
             ClientEvent::QrReady { image, expires_at } => {
                 self.qr_generation += 1;
@@ -894,6 +902,7 @@ impl State {
             | ClientEvent::StickerSearchLoaded { .. }
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
+            ClientEvent::Attach(event) => self.apply_attach(event),
         }
         follow_ups
     }
@@ -1229,6 +1238,7 @@ impl State {
         self.composer = ComposerData::default();
         self.pending_quotes.clear();
         self.pending_stickers.clear();
+        self.uploads.clear();
         self.active = None;
     }
 

@@ -15,9 +15,8 @@
 //! where it differs from zca-js (sticker `ttl`, reaction `gMsgID`/`msgType`,
 //! recall key order, `seenv2` with `imei`). Response shapes are still unknown.
 //!
-//! Image and file upload are not here: they are multipart (`up_file`/`file`
-//! hosts; spec in `api-verification.md` §1) and [`crate::Transport`] only
-//! sends form bodies.
+//! Image and file upload, contact and bank cards are in [`super::upload`]
+//! (multipart bodies; `docs/re/attachments.md`).
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};

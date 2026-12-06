@@ -64,6 +64,8 @@ impl Transport for ReqwestTransport {
             rb = rb
                 .header(CONTENT_TYPE, "application/x-www-form-urlencoded")
                 .body(body);
+        } else if let Some(m) = &req.multipart {
+            rb = rb.header(CONTENT_TYPE, m.content_type()).body(m.encode());
         }
         if let Some(t) = req.timeout {
             rb = rb.timeout(t);
