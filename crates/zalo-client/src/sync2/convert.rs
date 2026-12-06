@@ -216,6 +216,10 @@ pub fn to_group_msg(conv: &SyncedConversation, m: &SyncedMessage, self_uid: &str
 /// its `lastTs`). `responded_by_me` is set from the phone's flag and from own synced messages.
 /// Rows are re-sorted newest first, rows without a time last. Group senders are named from
 /// `names` too (friends, group members and looked-up profiles), not from friends only.
+///
+/// A synced 1-1 conversation without stored messages does not become a row: the official list
+/// only has conversations with a last message. ("My Documents" is added by
+/// [`crate::compose::ChatList::finish`] either way.)
 pub fn merge_synced_rows(
     rows: &mut Vec<ChatRow>,
     stored: &[StoredConversation],
@@ -263,6 +267,9 @@ pub fn merge_synced_rows(
                     row.msg_id = msg_id;
                 }
             }
+            continue;
+        }
+        if !s.group && s.messages.is_empty() {
             continue;
         }
         let name = if s.group {

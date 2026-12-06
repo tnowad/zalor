@@ -2,7 +2,7 @@
 //!
 //! | Command | Zalo call |
 //! |---|---|
-//! | `Load` (group) | `board/list` (polls, notes) + `board/listReminder` + `board/pin/list` (pin flags) |
+//! | `Load` (group) | `board/list` (polls, notes) + `board/listReminder` + `board/pin/list` (pin flags, shared with the pinned messages: `social::group_pinned_topics`) |
 //! | `Load` (1-1) | `board/oneone/list` |
 //! | `CreatePoll` | `poll/create`, then `board/pinv2` (type 3) when pinned, as PC does |
 //! | `Vote` | `poll/vote` with the whole selection (empty = unvote) |
@@ -30,8 +30,8 @@ use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::group_tools::{
     self as api, AddPollOptions, CreatePoll, CreateTopic, CreateUserReminder, GetPollDetail,
-    ListBoard, ListGroupReminders, ListPinTopics, ListReminderResponses, ListUserReminders,
-    LockPoll, NewPollOption, PinTopic, PollDetail, PollSettings, RemoveTopic, RemoveUserReminder,
+    ListBoard, ListGroupReminders, ListReminderResponses, ListUserReminders, LockPoll,
+    NewPollOption, PinTopic, PollDetail, PollSettings, RemoveTopic, RemoveUserReminder,
     RespondReminder, Topic, TopicDraft, UpdateTopic, UpdateUserReminder, UserReminder,
     UserReminderDraft,
 };
@@ -225,28 +225,6 @@ fn note(t: &Topic, conv: &ConvId, me: &str, pinned: bool) -> Note {
         edited: ts(t.edit_time.max(t.create_time)),
         pinned,
     }
-}
-
-/// Topic ids found in `board/pin/list` items (the item shape was not captured: `id`,
-/// `topicId` and a nested `topic`/`data` are all accepted).
-fn pinned_ids(items: &[Value]) -> Vec<String> {
-    fn id_of(v: &Value) -> Option<String> {
-        ["id", "topicId", "topic_id"]
-            .iter()
-            .find_map(|k| match v.get(*k)? {
-                Value::String(s) => Some(s.clone()),
-                Value::Number(n) => Some(n.to_string()),
-                _ => None,
-            })
-    }
-    items
-        .iter()
-        .filter_map(|i| {
-            id_of(i)
-                .or_else(|| i.get("topic").and_then(id_of))
-                .or_else(|| i.get("data").and_then(id_of))
-        })
-        .collect()
 }
 
 fn reminder_draft_topic(d: &ReminderDraft) -> TopicDraft {
@@ -598,13 +576,9 @@ async fn load<T: Transport + 'static>(live: &Arc<Live<T>>, conv: ConvId) {
                 Err(e) if api::is_empty_list(&e) => Ok(Vec::new()),
                 Err(e) => Err(e),
             };
-            let pins = live
-                .call(&ListPinTopics {
-                    group_id: group.to_owned(),
-                    board_version: 0,
-                })
+            // Shared with the pinned messages loading on the same open (one board/pin/list).
+            let pins = super::social::group_pinned_topics(live, &conv)
                 .await
-                .map(|p| pinned_ids(&p.items))
                 .unwrap_or_default();
             let (polls, notes, reason) = match board {
                 Ok(list) => {
@@ -952,18 +926,6 @@ mod tests {
         assert_eq!(poll_id_of(&m), Some(42));
         m.msg_type = "webchat".into();
         assert_eq!(poll_id_of(&m), None);
-    }
-
-    #[test]
-    fn pin_list_ids_are_found_in_any_shape() {
-        let items = [
-            json!({"id": "1"}),
-            json!({"topicId": 2}),
-            json!({"topic": {"id": "3"}}),
-            json!({"data": {"topicId": "4"}}),
-            json!({}),
-        ];
-        assert_eq!(pinned_ids(&items), ["1", "2", "3", "4"]);
     }
 
     #[test]

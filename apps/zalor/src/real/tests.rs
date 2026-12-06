@@ -1480,8 +1480,19 @@ fn stored_sync_fills_the_chat_list_and_one_to_one_history() {
                     meta: None,
                 }],
             };
+            // A 1-1 chat synced without messages: not a row, as in the official list.
+            let empty = SyncedConversation {
+                partition: "oneone/GEMPTY".into(),
+                global_id: "GEMPTY".into(),
+                thread_id: Some("u8".into()),
+                last_ts: 1_700_000_001_500,
+                last_msg_id: String::new(),
+                responded_by_me: false,
+                messages: Vec::new(),
+                ..conv.clone()
+            };
             let result = SyncResult {
-                conversations: vec![conv],
+                conversations: vec![conv, empty],
                 ..SyncResult::default()
             };
             HistoryStore::open(HistoryStore::dir_in(root, UID))
@@ -1493,6 +1504,7 @@ fn stored_sync_fills_the_chat_list_and_one_to_one_history() {
     h.run_until("the chat list with the synced chat", |s, _| {
         s.conversation(&u9).is_some()
     });
+    assert!(h.state.conversation(&ConvId::new("u:u8")).is_none());
     let c = h.state.conversation(&u9).unwrap();
     assert_eq!(c.name, "Chín");
     assert_eq!(c.last_message.as_ref().unwrap().text, "đã lưu");
@@ -1918,4 +1930,84 @@ fn one_to_one_pins_use_the_friend_board() {
     assert_eq!(p["conversationId"], "u3");
     assert_eq!(p["topics"][0]["topicId"], "f1");
     assert_eq!(p["version"], 3);
+}
+
+/// Opening a group asks for its pinned messages and its group tools together; both read one
+/// `board/pin/list`: the pinned message reaches the pin banner, the pinned note its flag.
+#[test]
+fn group_open_fetches_the_pin_board_once() {
+    use zalo_client::api::group_tools::{ListBoard, ListGroupReminders};
+    use zalor_model::{ToolCommand, ToolEvent};
+    let (mut h, _conn) = restored();
+    *h.group_pins.lock().unwrap() = json!({
+        "items": [topic("t1", "48", "a pinned message"),
+                  {"id": 5, "type": 0, "params": "{\"title\":\"a note\"}"}],
+        "boardVersion": 3, "pinLimit": 10
+    });
+    h.http.push_ok(
+        &url::<ListBoard>(),
+        200,
+        &encrypted(&json!({"count": 1, "items": [
+            {"boardType": 1, "data": {"id": 5, "type": 0, "creatorId": "u5",
+                                      "params": "{\"title\":\"a note\"}"}},
+        ]})),
+    );
+    h.http
+        .push_ok(&url::<ListGroupReminders>(), 200, &encrypted(&json!("[]")));
+    h.send(Command::LoadPins { conv: g1() });
+    h.send(Command::GroupTools(ToolCommand::Load { conv: g1() }));
+    h.run_until("pins and tools", |s, seen| {
+        s.pins(&g1()).is_some_and(zalor_model::PinBoard::is_loaded)
+            && seen
+                .iter()
+                .any(|e| matches!(e, ClientEvent::GroupTools(ToolEvent::Loaded { .. })))
+    });
+    assert_eq!(pinned_ids(&h, &g1()), vec!["48"]);
+    let board = h.state.group_tools().board(&g1()).unwrap();
+    assert!(
+        board.notes.iter().any(|n| n.id == "5" && n.pinned),
+        "{board:?}"
+    );
+    std::thread::sleep(Duration::from_millis(50));
+    assert_eq!(h.http.requests_to(&url::<GetGroupPins>()).len(), 1);
+}
+
+/// A 1-1 text goes out through `message/sms` (`SendText`); a refusal fails the row, and the
+/// retry sends the same `clientId` again and is acknowledged.
+#[test]
+fn one_to_one_send_and_retry() {
+    use zalo_client::api::unverified::SendText;
+    let (mut h, _conn) = restored();
+    let command = h
+        .state
+        .send_text(&u3(), "chào bạn", Timestamp(1_800_000_000_000))
+        .unwrap();
+    let Command::SendText { local_id, .. } = command.clone() else {
+        panic!("{command:?}")
+    };
+    h.http.push_ok(&url::<SendText>(), 200, &api_error(114));
+    h.send(command);
+    h.run_until("the failure", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_local_id(local_id))
+            .is_some_and(|m| matches!(m.status, DeliveryStatus::Failed { .. }))
+    });
+    let retry = h.state.retry_send(&u3(), local_id).expect("a retry");
+    assert!(matches!(retry, Command::SendText { local_id: l, .. } if l == local_id));
+    h.http
+        .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "901"})));
+    h.send(retry);
+    h.run_until("the ack", |s, _| {
+        s.messages(&u3())
+            .and_then(|w| w.by_local_id(local_id))
+            .is_some_and(|m| m.server_id == Some(MsgId::new("901")))
+    });
+    let sent = h.requests_to(&url::<SendText>(), 2);
+    for request in &sent {
+        let p = params(request);
+        assert_eq!(p["toid"], "u3");
+        assert_eq!(p["message"], "chào bạn");
+        assert_eq!(p["clientId"], json!(local_id.0));
+    }
+    assert!(sent[0].url.as_str().contains("nretry="), "{}", sent[0].url);
 }

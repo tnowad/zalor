@@ -17,7 +17,7 @@
 //! | `SyncFromPhone` | Sync V2 (`zalo_client::sync2`): ws 590/591/592 + 601 controls, batch downloads, `gid/decrypt`; saved to the local store, then `ConversationsDiscovered` + `HistoryLoaded` |
 //! | `CancelSync` | ends the running sync (cmd 591 reason 0) |
 //! | `SendText` (group) | `group/sendmsg` with `clientId` = `local_id`; ack → `SendAcked`, cmd 521 echo reconciles |
-//! | `SendText` (1-1) | none: `SendFailed` (the 1-1 send was not captured) |
+//! | `SendText` (1-1) | `message/sms` (`SendText`, request matched against PC; docs/re/api-verification.md) |
 //! | `MarkRead` (group) | `group/deliveredv2` with `seen` 1 for the message (when known) + `subtab/seen` |
 //! | `MarkRead` (1-1) | none (no seen call was captured) |
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
@@ -55,6 +55,7 @@ use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use zalo_client::api::pins::pin_event;
+use zalo_client::api::unverified::SendText;
 use zalo_client::api::{GetMe, GroupDelivered, GroupMsg, SendGroupText, SubtabSeen};
 use zalo_client::compose::{
     ListContext, Names, fetch_chat_list, fetch_group_history, fetch_names, is_self,
@@ -149,6 +150,8 @@ struct Live<T> {
     known: Mutex<known::KnownMessages>,
     /// Pin boards and seen reactions ([`social`]).
     social: Mutex<social::Social>,
+    /// One group `board/pin/list` at a time ([`social::group_pinned_topics`]).
+    pin_fetch: tokio::sync::Mutex<()>,
     /// Photo and file uploads in flight ([`attach`]).
     attachments: attach::Attachments,
     /// Reminders watched for the local "due" notice.
@@ -604,6 +607,41 @@ async fn send_group_text<T: Transport + 'static>(
     }
 }
 
+/// A 1-1 text: `message/sms` (`SendText`, docs/re/api-verification.md), answered like
+/// [`send_group_text`]. A retry (`State::retry_send`) sends the same local id, so the server sees
+/// the same `clientId`.
+async fn send_user_text<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    peer: String,
+    local_id: LocalId,
+    text: String,
+) {
+    let call = SendText {
+        client_id: i64::try_from(local_id.0).unwrap_or(i64::MAX),
+        ..SendText::new(peer, text)
+    };
+    let event = match live.api.call_api(&call, &live.codec).await {
+        Ok(sent) if !sent.msg_id.is_empty() => ClientEvent::SendAcked {
+            conv,
+            local_id,
+            server_id: MsgId::new(sent.msg_id.as_str()),
+            ts: map::now(),
+        },
+        Ok(_) => ClientEvent::SendFailed {
+            conv,
+            local_id,
+            reason: "the server returned no message id".into(),
+        },
+        Err(e) => ClientEvent::SendFailed {
+            conv,
+            local_id,
+            reason: e.to_string(),
+        },
+    };
+    live.emit(event);
+}
+
 /// Read receipt for a group, as the web sent it when a chat was read (catalogue §0, §4.5):
 /// `deliveredv2` with `seen` 1 for the message, then `subtab/seen`. `seen` 1 and the meaning of
 /// `subtab/seen` are not verified.
@@ -780,6 +818,11 @@ async fn apply_synced<T: Transport + 'static>(live: &Arc<Live<T>>, result: &Sync
     let mut discovered = Vec::new();
     let mut histories = Vec::new();
     for (c, id) in resolved {
+        // A 1-1 chat synced without messages is not a chat-list row (the official list only has
+        // conversations with a last message).
+        if !c.group && c.messages.is_empty() {
+            continue;
+        }
         let thread = if c.group {
             ThreadKind::Group
         } else {
@@ -1113,6 +1156,7 @@ impl<P: Platform> Runner<P> {
             receipts,
             known: Mutex::default(),
             social: Mutex::default(),
+            pin_fetch: tokio::sync::Mutex::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
         });
@@ -1310,10 +1354,14 @@ impl<P: Platform> Runner<P> {
                     let group = group.to_owned();
                     tokio::spawn(send_group_text(live, conv, group, local_id, text));
                 }
-                (Some(_), _) => self.emit(ClientEvent::SendFailed {
+                (Some(live), Some((ThreadKind::User, peer))) => {
+                    let peer = peer.to_owned();
+                    tokio::spawn(send_user_text(live, conv, peer, local_id, text));
+                }
+                (Some(_), None) => self.emit(ClientEvent::SendFailed {
                     conv,
                     local_id,
-                    reason: "sending 1-1 messages is not implemented yet".into(),
+                    reason: "unknown conversation".into(),
                 }),
                 (None, _) => self.emit(ClientEvent::SendFailed {
                     conv,

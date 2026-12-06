@@ -1010,6 +1010,9 @@ fn synced_conversations_join_the_chat_list() {
     quiet.messages.clear();
     let mut answered = stored(false, "r", 1_000);
     answered.responded_by_me = true;
+    // A 1-1 conversation synced without messages gets no row (a known one keeps its own).
+    let mut empty = stored(false, "e", 6_000);
+    empty.messages.clear();
     merge_synced_rows(
         &mut rows,
         &[
@@ -1018,6 +1021,7 @@ fn synced_conversations_join_the_chat_list() {
             stored(false, "n", 4_000),
             quiet,
             answered,
+            empty,
         ],
         SELF_UID,
         &names,

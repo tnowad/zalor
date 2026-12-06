@@ -10,9 +10,14 @@
 //! | `LoadPins` (group / 1-1) | `{group_board}/api/board/pin/list` / `{friend_board}/api/friendboard/list` |
 //! | `Pin` (group / 1-1) | `{group_board}/api/board/topic/createv2` / `{friend_board}/api/friendboard/create` |
 //! | `Unpin` (group / 1-1) | `{group_board}/api/board/unpinv2` / `{friend_board}/api/friendboard/multi_unpin` |
+//!
+//! A group's `board/pin/list` also says which notes and polls are pinned. Opening a group asks
+//! for its pinned messages (`LoadPins`) and its group tools (`ToolCommand::Load`) together; both
+//! read one fetch ([`group_pinned_topics`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use zalo_client::Transport;
 use zalo_client::api::pins::{
@@ -27,6 +32,8 @@ use super::{Live, map};
 
 /// Reaction ids remembered to drop repeats (the 610/611 pulls re-deliver what 612 pushed).
 const SEEN_REACTIONS: usize = 4_000;
+/// How long a fetched group board answers a second reader on conversation open.
+const BOARD_FRESH: Duration = Duration::from_secs(10);
 
 /// One conversation's board as the server last described it.
 #[derive(Clone, Debug, Default)]
@@ -35,6 +42,10 @@ pub struct Board {
     pub version: i64,
     /// Pinned message id → topic id.
     pub topics: HashMap<String, String>,
+    /// Every pinned topic id (messages, notes, polls), for the group tools' pin flags.
+    pub all_topics: Vec<String>,
+    /// When the board was last fetched whole.
+    pub fetched: Option<Instant>,
 }
 
 /// Pin boards and reaction de-duplication, per signed-in account.
@@ -69,7 +80,7 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
             tokio::spawn(react(live, conv, msg, emoji));
         }
         Command::LoadPins { conv } => {
-            tokio::spawn(load_pins(live, conv));
+            tokio::spawn(open_pins(live, conv));
         }
         Command::Pin { conv, msg } => {
             tokio::spawn(pin(live, conv, msg));
@@ -222,6 +233,8 @@ fn record_board<T: Transport + 'static>(
                 .iter()
                 .map(|(topic, p)| (p.msg.as_str().to_owned(), topic.clone()))
                 .collect(),
+            all_topics: topics.iter().map(|t| t.id.to_string()).collect(),
+            fetched: Some(Instant::now()),
         },
     );
     pins.into_iter().map(|(_, p)| p).collect()
@@ -253,8 +266,47 @@ async fn fetch_board<T: Transport + 'static>(
     }
 }
 
-/// `LoadPins`: the board, as `PinsLoaded`. A failure is logged only: 1-1 boards are behind a
-/// server feature flag and may be refused for an account.
+/// The pinned topic ids of group `conv` (messages, notes, polls). Fetches `board/pin/list` (and
+/// answers `PinsLoaded` with it) unless a fetch finished within [`BOARD_FRESH`]; one fetch runs
+/// at a time, so the group tools and the pinned messages asking together share it.
+pub async fn group_pinned_topics<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    conv: &ConvId,
+) -> Result<Vec<String>, zalo_client::Error> {
+    let _one_at_a_time = live.pin_fetch.lock().await;
+    let fresh = |live: &Live<T>| {
+        live.social()
+            .boards
+            .get(conv)
+            .filter(|b| b.fetched.is_some_and(|t| t.elapsed() < BOARD_FRESH))
+            .map(|b| b.all_topics.clone())
+    };
+    if let Some(ids) = fresh(live) {
+        return Ok(ids);
+    }
+    let pins = fetch_board(live, conv).await?;
+    live.emit(ClientEvent::PinsLoaded {
+        conv: conv.clone(),
+        pins,
+    });
+    Ok(fresh(live).unwrap_or_default())
+}
+
+/// `LoadPins` (on conversation open): for a group, [`group_pinned_topics`], shared with the
+/// group tools' load; for a 1-1 chat, the friend board.
+async fn open_pins<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId) {
+    if matches!(map::parse_conv(&conv), Some((ThreadKind::Group, _))) {
+        if let Err(e) = group_pinned_topics(&live, &conv).await {
+            log::warn!("cannot load the pinned messages of {conv}: {e}");
+        }
+    } else {
+        load_pins(live, conv).await;
+    }
+}
+
+/// The board, fetched now, as `PinsLoaded` (also after a pin change that needs a reload). A
+/// failure is logged only: 1-1 boards are behind a server feature flag and may be refused for
+/// an account.
 pub async fn load_pins<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId) {
     match fetch_board(&live, &conv).await {
         Ok(pins) => {
