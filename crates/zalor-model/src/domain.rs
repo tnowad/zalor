@@ -202,6 +202,17 @@ impl Attachment {
     pub fn viewer_url(&self) -> Option<&str> {
         self.full_url.as_deref().or(self.url.as_deref())
     }
+
+    /// The caption of a photo or video, drawn under the picture. Empty for other kinds and for
+    /// the placeholder file name a video without a caption gets.
+    pub fn caption(&self) -> Option<&str> {
+        let t = self.name.trim();
+        let shown = matches!(
+            self.kind,
+            AttachmentKind::Image { .. } | AttachmentKind::Video { .. }
+        );
+        (shown && !t.is_empty() && t != "video.mp4").then_some(t)
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]

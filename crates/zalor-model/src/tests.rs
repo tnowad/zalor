@@ -1800,3 +1800,78 @@ fn snapshot_keeps_templates_and_special_chats_but_not_presence() {
             .all(|c| c.special == SpecialChat::None)
     );
 }
+
+/// A finished call is one line, whichever of the client's own line and the server's call log
+/// comes first.
+#[test]
+fn a_call_and_its_server_log_are_one_line() {
+    let ended = |s: &mut State| {
+        s.apply(ClientEvent::CallEnded {
+            call_id: Some(7),
+            conv: conv("a"),
+            peer: UserId::new("alice"),
+            outgoing: true,
+            video: false,
+            outcome: CallOutcome::Completed,
+            duration_s: 65,
+            ts: Timestamp(70_000),
+        });
+    };
+    let log = |ts: i64| {
+        let mut m = incoming("900", "me", ts, "");
+        m.body = MessageBody::Call(crate::CallRecord {
+            outgoing: true,
+            video: false,
+            outcome: CallOutcome::Completed,
+            duration_s: 64,
+        });
+        ClientEvent::MessageReceived {
+            conv: conv("a"),
+            message: m,
+        }
+    };
+    let mut s = signed_in();
+    ended(&mut s);
+    s.apply(log(71_500));
+    assert_eq!(texts(&s, "a"), ["Outgoing call · 1:05"]);
+    let line = s.messages(&conv("a")).unwrap().last().unwrap();
+    assert_eq!(line.server_id, Some(MsgId::new("900")));
+    // The same log loaded again with the history is still one line.
+    s.apply(log(71_500));
+    assert_eq!(texts(&s, "a").len(), 1);
+
+    let mut s = signed_in();
+    s.apply(log(71_500));
+    ended(&mut s);
+    assert_eq!(texts(&s, "a"), ["Outgoing call · 1:04"]);
+
+    // A log an hour later is another call.
+    let mut s = signed_in();
+    ended(&mut s);
+    s.apply(log(70_000 + 3_600_000));
+    assert_eq!(texts(&s, "a").len(), 2);
+}
+
+/// A photo's or video's caption is drawn under it; file names and the placeholder video name
+/// are not captions.
+#[test]
+fn only_photos_and_videos_have_captions() {
+    let a = |kind, name: &str| Attachment {
+        kind,
+        name: name.into(),
+        ..Attachment::default()
+    };
+    let image = AttachmentKind::Image {
+        width: 1,
+        height: 1,
+    };
+    let video = AttachmentKind::Video {
+        width: 1,
+        height: 1,
+    };
+    assert_eq!(a(image, " hello ").caption(), Some("hello"));
+    assert_eq!(a(video, "clip").caption(), Some("clip"));
+    assert_eq!(a(video, "video.mp4").caption(), None);
+    assert_eq!(a(image, "").caption(), None);
+    assert_eq!(a(AttachmentKind::File, "a.pdf").caption(), None);
+}

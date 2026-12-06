@@ -1161,6 +1161,15 @@ impl State {
         }
         let me = self.my_id().cloned().unwrap_or_else(|| peer.clone());
         let outgoing = record.outgoing;
+        // The server's log of this call may be there already (it arrives while the call
+        // winds down): then it is the line.
+        if self
+            .windows
+            .get(conv)
+            .is_some_and(|w| w.call_line_near(outgoing, ts, true).is_some())
+        {
+            return;
+        }
         let missed = record.outcome == CallOutcome::Missed;
         let uid = self.next_uid();
         let message = Message {
@@ -1471,6 +1480,16 @@ impl State {
             return Ingest::Reconciled;
         }
         let outgoing = self.my_id() == Some(&incoming.sender);
+        // The server's log of a call the client already wrote a line for when it ended: one
+        // line, the client's (it knows more of how the call went), now with the server's id.
+        if matches!(incoming.body, MessageBody::Call(_))
+            && let Some(window) = self.windows.get_mut(conv)
+            && let Some(uid) = window.call_line_near(outgoing, incoming.ts, false)
+        {
+            let server_id = incoming.server_id;
+            window.update(uid, |m| m.server_id = Some(server_id));
+            return Ingest::Reconciled;
+        }
         let uid = self.next_uid();
         let message = Message {
             uid,

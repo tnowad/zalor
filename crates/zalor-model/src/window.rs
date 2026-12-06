@@ -5,6 +5,11 @@ use std::collections::{BTreeMap, HashMap};
 use crate::domain::Message;
 use crate::ids::{LocalId, MsgId, Timestamp};
 
+/// How far apart (ms) the client's own line for a finished call and the server's call log can
+/// be and still be the same call: the two are stamped by different clocks, the server's after
+/// the call has been logged.
+pub(crate) const CALL_LINE_WINDOW_MS: i64 = 120_000;
+
 /// Order key: time first, then the model's insertion counter for ties.
 type OrderKey = (Timestamp, u64);
 
@@ -81,6 +86,28 @@ impl MessageWindow {
     /// The newest message the server knows, used for read receipts (notices skipped).
     pub fn newest_server_id(&self) -> Option<&MsgId> {
         self.items.values().rev().find_map(cursor_id)
+    }
+
+    /// The row of a call line made by the same call as one at `ts` that went the same way
+    /// (`outgoing`): a call line within [`CALL_LINE_WINDOW_MS`] of `ts` that has a server id
+    /// (`on_server`) or has not (the line the client wrote when the call ended).
+    pub(crate) fn call_line_near(
+        &self,
+        outgoing: bool,
+        ts: Timestamp,
+        on_server: bool,
+    ) -> Option<u64> {
+        let from = (Timestamp(ts.0.saturating_sub(CALL_LINE_WINDOW_MS)), 0);
+        let to = (
+            Timestamp(ts.0.saturating_add(CALL_LINE_WINDOW_MS)),
+            u64::MAX,
+        );
+        self.items.range(from..=to).find_map(|(_, m)| {
+            (matches!(m.body, crate::domain::MessageBody::Call(_))
+                && m.outgoing == outgoing
+                && m.server_id.is_some() == on_server)
+                .then_some(m.uid)
+        })
     }
 
     pub(crate) fn uid_for_server(&self, id: &MsgId) -> Option<u64> {

@@ -104,6 +104,11 @@ const STATUS_HEIGHT: f32 = 18.0;
 const LIKE_SIZE: f32 = 24.0;
 const MAX_PICTURE: f32 = 320.0;
 const MEDIA_PAD: f32 = 4.0;
+/// A caption under a picture: the room left of its text, the gap above it, and the narrowest it
+/// wraps at (a small picture still gets a readable line).
+const CAPTION_INSET: f32 = 6.0;
+const CAPTION_GAP: f32 = 4.0;
+const CAPTION_MIN_WIDTH: f32 = 160.0;
 const STICKER: f32 = 120.0;
 const FILE_CARD_WIDTH: f32 = 300.0;
 const FILE_CARD_HEIGHT: f32 = 44.0;
@@ -324,6 +329,8 @@ struct RowLayout {
     card: Option<CardLayout>,
     /// A reply quote block above the body.
     quote: bool,
+    /// `body` is the caption of a photo or video, drawn under the picture.
+    caption: bool,
     /// A created poll drawn live from the group board ([`cards::poll_widget`]) in the
     /// [`Visual::Card`] area instead of the static card.
     live_poll: Option<PollId>,
@@ -782,6 +789,13 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
         | Visual::Video { size }
         | Visual::File { size } => size.y,
     };
+    if matches!(
+        visual,
+        Visual::Picture { sticker: false, .. } | Visual::Video { .. }
+    ) && picture_caption(&m.body).is_some()
+    {
+        inner += 4.0 + 20.0;
+    }
     if spec.sender {
         inner += 17.0 + 4.0;
     }
@@ -1080,8 +1094,28 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
                 (painter.layout_job(job), links)
             }
         }
+        // A photo's or video's caption, under the picture and as wide as it.
+        (
+            Visual::Picture {
+                size,
+                sticker: false,
+            }
+            | Visual::Video { size },
+            body,
+        ) if let Some(text) = picture_caption(body) => {
+            let (job, links) = body_job(
+                text,
+                p,
+                (size.x.max(CAPTION_MIN_WIDTH) - 2.0 * CAPTION_INSET).min(inner_max),
+            );
+            (painter.layout_job(job), links)
+        }
         _ => (painter.layout_job(LayoutJob::default()), Vec::new()),
     };
+    let caption = matches!(
+        visual,
+        Visual::Picture { sticker: false, .. } | Visual::Video { .. }
+    ) && picture_caption(&m.body).is_some();
     // A poll the group board has is drawn live (votes, results); otherwise the static card.
     let live = live_poll_id(&m.body).and_then(|id| state.group_tools().find_poll(id));
     let live_poll = live.map(|poll| poll.id);
@@ -1119,6 +1153,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
             status: None,
             card: None,
             quote: false,
+            caption: false,
             live_poll: None,
             bubble,
         };
@@ -1156,6 +1191,10 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         | Visual::Card { size } => size,
         Visual::Notice | Visual::Hidden => Vec2::ZERO,
     };
+    if caption {
+        inner.x = inner.x.max(body.size().x + 2.0 * CAPTION_INSET);
+        inner.y += CAPTION_GAP + body.size().y;
+    }
     if quote {
         inner.x = inner.x.max(inner_max.min(260.0));
         inner.y += QUOTE_HEIGHT + QUOTE_GAP;
@@ -1193,6 +1232,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         status,
         card,
         quote,
+        caption,
         live_poll,
         bubble,
     }
@@ -1398,6 +1438,7 @@ fn paint_bubble_text(
         Visual::Picture { size, .. } => {
             paint_picture(ui, state, m, Rect::from_min_size(body_pos, size), response);
             text_y += size.y + 4.0;
+            text_y += paint_caption(ui, layout, body_pos + vec2(0.0, size.y), response);
         }
         Visual::Album { size } => {
             parts::paint_album(ui, state, group, Rect::from_min_size(body_pos, size), m.uid);
@@ -1407,6 +1448,7 @@ fn paint_bubble_text(
             let rect = Rect::from_min_size(body_pos, size);
             actions.extend(parts::paint_video(ui, state, m, rect, response));
             text_y += size.y + 4.0;
+            text_y += paint_caption(ui, layout, body_pos + vec2(0.0, size.y), response);
         }
         Visual::File { size } => {
             actions.extend(paint_file_card(
@@ -1450,6 +1492,28 @@ fn paint_bubble_text(
         }
     }
     actions
+}
+
+/// The caption of a photo or video body.
+fn picture_caption(body: &MessageBody) -> Option<&str> {
+    match body {
+        MessageBody::Attachment(a) => a.caption(),
+        _ => None,
+    }
+}
+
+/// Draws the caption under a picture whose bottom-left corner is `below`; returns the height it
+/// took.
+fn paint_caption(ui: &Ui, layout: &RowLayout, below: Pos2, response: &egui::Response) -> f32 {
+    if !layout.caption {
+        return 0.0;
+    }
+    let pos = below + vec2(CAPTION_INSET, CAPTION_GAP);
+    ui.painter()
+        .galley(pos, layout.body.clone(), Color32::PLACEHOLDER);
+    crate::emoji_art::paint(ui.painter(), &layout.body, pos, theme::palette(ui).text);
+    open_links(ui, layout, pos, response);
+    CAPTION_GAP + layout.body.size().y
 }
 
 /// Links in a text body: pointer cursor on hover, open on click.
