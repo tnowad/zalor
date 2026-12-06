@@ -84,6 +84,7 @@ fn params_of(content: &Value) -> Value {
 
 /// The forward of message `m` (as the server described it), or `None` for kinds that cannot be
 /// forwarded (calls, polls, notices, recalled messages, cards).
+#[expect(clippy::too_many_lines, reason = "one arm per message type")]
 pub fn forward_item(m: &GroupMsg) -> Option<ForwardItem> {
     let c = &m.content;
     let p = params_of(c);

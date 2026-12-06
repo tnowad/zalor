@@ -457,6 +457,7 @@ struct Rows {
 }
 
 impl Rows {
+    #[expect(clippy::too_many_arguments, reason = "what a row list is built from")]
     fn build(
         conv: &ConvId,
         window: &MessageWindow,
@@ -791,11 +792,13 @@ impl MessageLog {
                     rect,
                 ));
             }
-            let _shown = paint_sticky_day(ui, rows, origin, width, viewport.min.y);
+            let shown = paint_sticky_day(ui, rows, origin, width, viewport.min.y);
             #[cfg(test)]
             {
-                sticky_day = _shown;
+                sticky_day = shown;
             }
+            #[cfg(not(test))]
+            let _ = shown;
         });
 
         let offset = output.state.clamped_offset().y;
@@ -1256,10 +1259,6 @@ fn line_job(text: String, font: FontId, color: Color32, line: f32) -> LayoutJob 
     job
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "measures every part of a row in one place"
-)]
 /// The messages a row draws: its own, and for an album the photos its grid shows.
 fn row_group<'a, 'b>(messages: &'a [&'b Message], row: usize, spec: RowSpec) -> &'a [&'b Message] {
     let album = usize::from(spec.album).max(1);
@@ -1272,6 +1271,10 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
     layout_group(ui, state, &[m], spec, width)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "measures every part of a row in one place"
+)]
 fn layout_group(
     ui: &Ui,
     state: &State,
@@ -1616,7 +1619,10 @@ fn paint_row(
     if layout.divider {
         extras::paint_divider(
             ui,
-            Rect::from_min_size(Pos2::new(rect.min.x, y), vec2(rect.width(), extras::DIVIDER_HEIGHT)),
+            Rect::from_min_size(
+                Pos2::new(rect.min.x, y),
+                vec2(rect.width(), extras::DIVIDER_HEIGHT),
+            ),
         );
         y += extras::DIVIDER_HEIGHT;
     }
@@ -2204,7 +2210,11 @@ fn paint_below(
         crate::presence::paint_seen_avatars(ui, state, m, pill);
         if seen_dialog_applies(state, m) {
             let click = ui
-                .interact(pill, ui.scope_id().with(("seen-pill", m.uid)), Sense::click())
+                .interact(
+                    pill,
+                    ui.scope_id().with(("seen-pill", m.uid)),
+                    Sense::click(),
+                )
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
             if click.clicked() {
                 actions.push(LogAction::ShowSeen(m.uid));
@@ -2455,8 +2465,11 @@ fn paint_highlight(ui: &Ui, galley: &Galley, pos: Pos2, uid: u64) {
     }
     let color = extras::highlight_colors(ui, highlight.current == Some(uid));
     for rect in extras::highlight_rects(galley, &highlight.query) {
-        ui.painter()
-            .rect_filled(rect.translate(pos.to_vec2()).expand2(vec2(1.0, 0.0)), 3.0, color);
+        ui.painter().rect_filled(
+            rect.translate(pos.to_vec2()).expand2(vec2(1.0, 0.0)),
+            3.0,
+            color,
+        );
     }
 }
 

@@ -120,7 +120,8 @@ impl Deck {
         }
         if let Err(e) = self.player.toggle() {
             log::warn!("cannot play the voice message: {e}");
-            self.entries.insert(url.to_owned(), Entry::Failed(e.to_string()));
+            self.entries
+                .insert(url.to_owned(), Entry::Failed(e.to_string()));
             self.active = None;
         }
     }
@@ -138,7 +139,8 @@ impl Deck {
         self.player.seek(fraction);
         if let Err(e) = self.player.play() {
             log::warn!("cannot play the voice message: {e}");
-            self.entries.insert(url.to_owned(), Entry::Failed(e.to_string()));
+            self.entries
+                .insert(url.to_owned(), Entry::Failed(e.to_string()));
         }
         Click::Handled
     }
@@ -176,7 +178,8 @@ impl Deck {
     /// Takes finished decodes in, starting the ones that were clicked. Returns whether
     /// anything changed.
     pub fn poll(&mut self) -> bool {
-        let finished: Vec<_> = std::mem::take(&mut *self.done.lock().unwrap_or_else(PoisonError::into_inner));
+        let finished: Vec<_> =
+            std::mem::take(&mut *self.done.lock().unwrap_or_else(PoisonError::into_inner));
         let changed = !finished.is_empty();
         for (url, result) in finished {
             match result {
@@ -201,7 +204,8 @@ impl Deck {
                     self.autoplay.retain(|u| *u != url);
                 }
                 Err(e) => {
-                    self.entries.insert(url.clone(), Entry::Failed(e.to_string()));
+                    self.entries
+                        .insert(url.clone(), Entry::Failed(e.to_string()));
                     self.autoplay.retain(|u| *u != url);
                 }
             }
@@ -249,7 +253,10 @@ pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
 
 /// After a frame: hands the model's loaded bytes to the decoder, finished decodes to the deck,
 /// and returns the fetch commands of the clicks of this frame.
-pub fn after_frame(ctx: &egui::Context, state: &mut zalor_model::State) -> Vec<zalor_model::Command> {
+pub fn after_frame(
+    ctx: &egui::Context,
+    state: &mut zalor_model::State,
+) -> Vec<zalor_model::Command> {
     use zalor_model::Media;
     with_deck(ctx, |deck| {
         let (wanted, taken) = deck.drain_requests();
@@ -296,6 +303,7 @@ pub enum Look {
 
 /// The heights of the waveform bars in 0.0..=1.0: the message's peaks once decoded, else a fixed
 /// placeholder pattern.
+#[expect(clippy::cast_precision_loss, reason = "a few dozen bars")]
 pub fn bar_levels(entry: Option<&Entry>) -> Vec<f32> {
     match entry {
         Some(Entry::Ready { peaks, .. }) if !peaks.is_empty() => peaks.clone(),
@@ -312,6 +320,7 @@ pub fn fraction_at(x: f32, wave: egui::Rect) -> f32 {
 
 /// The voice card's body: the play/pause button on `tile`, the waveform right of it (up to
 /// `right`), the duration under it. Returns the actions of a click.
+#[expect(clippy::cast_precision_loss, reason = "a few dozen bars")]
 pub fn paint(
     ui: &egui::Ui,
     rect: egui::Rect,
@@ -341,7 +350,11 @@ pub fn paint(
         Pos2::new(right, rect.min.y + 30.0),
     );
     let button = ui
-        .interact(tile, ui.scope_id().with(("voice-play", uid)), Sense::click())
+        .interact(
+            tile,
+            ui.scope_id().with(("voice-play", uid)),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(if playing {
             crate::msg_strings::VOICE_PAUSE
@@ -349,7 +362,11 @@ pub fn paint(
             crate::msg_strings::VOICE_PLAY
         });
     let wave_response = ui
-        .interact(wave, ui.scope_id().with(("voice-wave", uid)), Sense::click())
+        .interact(
+            wave,
+            ui.scope_id().with(("voice-wave", uid)),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let mut open = false;
     let mut clicked = |click: Click| match click {
@@ -361,7 +378,9 @@ pub fn paint(
     } else if wave_response.clicked()
         && let Some(pos) = wave_response.interact_pointer_pos()
     {
-        clicked(with_deck(ui.ctx(), |d| d.seek(url, fraction_at(pos.x, wave))));
+        clicked(with_deck(ui.ctx(), |d| {
+            d.seek(url, fraction_at(pos.x, wave))
+        }));
     }
     if open {
         actions.push(LogAction::OpenFile {
@@ -402,11 +421,9 @@ pub fn paint(
         ),
         _ => zalor_model::format_duration(u32::try_from(total / 1000).unwrap_or(0)),
     };
-    let galley = ui.painter().layout_no_wrap(
-        label,
-        crate::theme::regular(12.0),
-        p.text_secondary,
-    );
+    let galley = ui
+        .painter()
+        .layout_no_wrap(label, crate::theme::regular(12.0), p.text_secondary);
     ui.painter().galley(
         Pos2::new(wave.min.x, rect.max.y - 4.0 - galley.size().y),
         galley,
@@ -437,7 +454,9 @@ mod tests {
     use super::*;
 
     fn wav(frames: usize) -> Arc<[u8]> {
-        let samples: Vec<i16> = (0..frames).map(|i| i16::try_from(i % 1000).unwrap()).collect();
+        let samples: Vec<i16> = (0..frames)
+            .map(|i| i16::try_from(i % 1000).unwrap())
+            .collect();
         let data_len = u32::try_from(samples.len() * 2).unwrap();
         let mut b = Vec::new();
         b.extend_from_slice(b"RIFF");
@@ -479,7 +498,11 @@ mod tests {
     fn click_fetches_then_decodes_then_plays_and_pauses() {
         let (mut d, out) = deck();
         assert_eq!(d.click("u"), Click::Fetch);
-        assert_eq!(d.click("u"), Click::Handled, "a second click while fetching");
+        assert_eq!(
+            d.click("u"),
+            Click::Handled,
+            "a second click while fetching"
+        );
         let (wanted, _) = d.drain_requests();
         assert_eq!(wanted, ["u"]);
         d.on_bytes("u", wav(2000));

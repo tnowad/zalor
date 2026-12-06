@@ -86,7 +86,9 @@ pub fn list(
                 }
                 let center = Pos2::new(rect.min.x + 64.0, rect.center().y);
                 match &row.avatar {
-                    PickAvatar::User(user) => Avatar::user(state, user).paint(ui, state, center, 36.0),
+                    PickAvatar::User(user) => {
+                        Avatar::user(state, user).paint(ui, state, center, 36.0);
+                    }
                     PickAvatar::Chat(id) => {
                         if let Some(c) = state.conversation(id) {
                             Avatar::conversation(c).paint(ui, state, center, 36.0);

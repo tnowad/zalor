@@ -86,8 +86,10 @@ pub fn definitions_with(segoe: Option<&Segoe>) -> FontDefinitions {
     let Some(segoe) = segoe else {
         return defs;
     };
-    defs.font_data
-        .insert(SEGOE.to_owned(), FontData::from_owned(segoe.regular.clone()).into());
+    defs.font_data.insert(
+        SEGOE.to_owned(),
+        FontData::from_owned(segoe.regular.clone()).into(),
+    );
     if let Some(bold) = &segoe.semibold {
         defs.font_data.insert(
             SEGOE_SEMIBOLD.to_owned(),
@@ -155,7 +157,9 @@ mod tests {
             base.families[&FontFamily::Proportional]
         );
         assert_eq!(
-            plain.families[&FontFamily::Proportional].first().map(String::as_str),
+            plain.families[&FontFamily::Proportional]
+                .first()
+                .map(String::as_str),
             Some(fonts::INTER)
         );
         assert!(!plain.font_data.contains_key(SEGOE));
@@ -164,14 +168,20 @@ mod tests {
     #[test]
     fn segoe_leads_inter_when_present() {
         let mut fake = Fake::default();
-        fake.0.insert((FAMILY.into(), 400), fonts::INTER_REGULAR.to_vec());
-        fake.0.insert((FAMILY.into(), 600), fonts::INTER_SEMIBOLD.to_vec());
+        fake.0
+            .insert((FAMILY.into(), 400), fonts::INTER_REGULAR.to_vec());
+        fake.0
+            .insert((FAMILY.into(), 600), fonts::INTER_SEMIBOLD.to_vec());
         let segoe = discover(&fake).unwrap();
         assert!(segoe.semibold.is_some());
         let defs = definitions_with(Some(&segoe));
         let prop = &defs.families[&FontFamily::Proportional];
         assert_eq!(prop[0], SEGOE);
-        assert_eq!(prop[1], fonts::INTER, "Inter stays behind it for missing glyphs");
+        assert_eq!(
+            prop[1],
+            fonts::INTER,
+            "Inter stays behind it for missing glyphs"
+        );
         assert_eq!(prop.last().map(String::as_str), Some(fonts::PHOSPHOR_NAME));
         let semi = &defs.families[&FontFamily::Name(fonts::SEMIBOLD_FAMILY.into())];
         assert_eq!(semi[0], SEGOE_SEMIBOLD);
@@ -191,7 +201,8 @@ mod tests {
         let semi = &defs.families[&FontFamily::Name(fonts::SEMIBOLD_FAMILY.into())];
         assert_eq!(semi[0], SEGOE);
         // The separate "Segoe UI Semibold" family is the second place to look.
-        fake.0.insert((SEMIBOLD_FAMILY_NAME.into(), 400), vec![9, 9]);
+        fake.0
+            .insert((SEMIBOLD_FAMILY_NAME.into(), 400), vec![9, 9]);
         assert_eq!(discover(&fake).unwrap().semibold, Some(vec![9, 9]));
     }
 

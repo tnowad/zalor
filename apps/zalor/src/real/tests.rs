@@ -2110,6 +2110,7 @@ fn presence_events_and_calls() {
 }
 
 mod group_create;
+mod message_actions;
 
 // --- an expired session --------------------------------------------------------------------
 

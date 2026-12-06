@@ -74,22 +74,29 @@ impl AddMemberDialog {
         ui.add_space(6.0);
         ui.separator();
         let rows = candidates(state, &self.conv, &self.search);
-        picker::list(ui, state, &rows, &mut self.picked, "zalor-add-members-list", 320.0);
+        picker::list(
+            ui,
+            state,
+            &rows,
+            &mut self.picked,
+            "zalor-add-members-list",
+            320.0,
+        );
         ui.separator();
         ui.allocate_ui_with_layout(
             vec2(ui.available_width(), 44.0),
             Layout::right_to_left(Align::Center),
             |ui| {
                 ui.add_space(16.0);
-                let button =
-                    egui::Button::new(RichText::new(msg_strings::ADD_MEMBERS_SEND).color(p.on_primary))
-                        .fill(p.primary);
+                let button = egui::Button::new(
+                    RichText::new(msg_strings::ADD_MEMBERS_SEND).color(p.on_primary),
+                )
+                .fill(p.primary);
                 if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
                     add = true;
                 }
                 ui.label(
-                    RichText::new(msg_strings::selected(self.picked.len()))
-                        .color(p.text_secondary),
+                    RichText::new(msg_strings::selected(self.picked.len())).color(p.text_secondary),
                 );
             },
         );

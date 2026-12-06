@@ -96,10 +96,7 @@ impl ForwardDialog {
         let p = theme::palette(ui);
         let mut send = false;
         ui.add_space(12.0);
-        if let Some(m) = state
-            .messages(&self.conv)
-            .and_then(|w| w.by_uid(self.uid))
-        {
+        if let Some(m) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 ui.label(
@@ -114,7 +111,14 @@ impl ForwardDialog {
         ui.add_space(6.0);
         ui.separator();
         let rows = candidates(state, &self.search);
-        picker::list(ui, state, &rows, &mut self.picked, "zalor-forward-list", 300.0);
+        picker::list(
+            ui,
+            state,
+            &rows,
+            &mut self.picked,
+            "zalor-forward-list",
+            300.0,
+        );
         ui.separator();
         ui.horizontal(|ui| {
             ui.add_space(16.0);
@@ -129,16 +133,14 @@ impl ForwardDialog {
             Layout::right_to_left(Align::Center),
             |ui| {
                 ui.add_space(16.0);
-                let button = egui::Button::new(
-                    RichText::new(msg_strings::FORWARD_SEND).color(p.on_primary),
-                )
-                .fill(p.primary);
+                let button =
+                    egui::Button::new(RichText::new(msg_strings::FORWARD_SEND).color(p.on_primary))
+                        .fill(p.primary);
                 if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
                     send = true;
                 }
                 ui.label(
-                    RichText::new(msg_strings::selected(self.picked.len()))
-                        .color(p.text_secondary),
+                    RichText::new(msg_strings::selected(self.picked.len())).color(p.text_secondary),
                 );
             },
         );

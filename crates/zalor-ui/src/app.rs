@@ -708,6 +708,7 @@ impl UiApp {
     }
 
     /// The open conversation, with the docked info panel in the wide layout.
+    #[expect(clippy::too_many_lines, reason = "one arm per conversation action")]
     fn conversation_pane(
         &mut self,
         ui: &mut Ui,
@@ -779,14 +780,12 @@ impl UiApp {
                             | LogAction::DeleteForMe(_)
                             | LogAction::ShowSeen(_),
                         ) => None,
-                        ConversationAction::Forward(request) => {
-                            core.state_mut().forward(
-                                conv,
-                                request.uid,
-                                &request.targets,
-                                &request.note,
-                            )
-                        }
+                        ConversationAction::Forward(request) => core.state_mut().forward(
+                            conv,
+                            request.uid,
+                            &request.targets,
+                            &request.note,
+                        ),
                         ConversationAction::DeleteForMe(uid) => {
                             core.state_mut().delete_for_me(conv, uid)
                         }

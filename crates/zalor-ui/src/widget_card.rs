@@ -46,6 +46,7 @@ impl Dim {
 
 /// What the layout reads of a node's CSS.
 #[derive(Clone, Debug, Default, PartialEq)]
+#[expect(clippy::struct_excessive_bools, reason = "a flat bag of CSS flags")]
 pub struct Style {
     pub row: bool,
     pub width: Dim,
@@ -88,6 +89,7 @@ fn px(v: &str) -> f32 {
 }
 
 /// `1`, `2`, `3` or `4` values of a shorthand, as top, right, bottom, left.
+#[expect(clippy::many_single_char_names, reason = "CSS side shorthands")]
 fn sides(v: &str) -> [f32; 4] {
     let n: Vec<f32> = v.split_whitespace().map(px).collect();
     match n.as_slice() {
@@ -100,6 +102,11 @@ fn sides(v: &str) -> [f32; 4] {
 }
 
 /// A CSS colour: `#rgb`, `#rrggbb`, `#rrggbbaa`, `rgb()`, `rgba()` and a few names.
+#[expect(
+    clippy::cast_sign_loss,
+    clippy::cast_possible_truncation,
+    reason = "channel values are clamped to 0..=255 first"
+)]
 pub fn color(v: &str) -> Option<Color32> {
     let v = v.trim().to_ascii_lowercase();
     if let Some(hex) = v.strip_prefix('#') {
@@ -109,7 +116,11 @@ pub fn color(v: &str) -> Option<Color32> {
                 let d = |i: usize| h(&hex[i..=i].repeat(2));
                 Some(Color32::from_rgb(d(0)?, d(1)?, d(2)?))
             }
-            6 => Some(Color32::from_rgb(h(&hex[0..2])?, h(&hex[2..4])?, h(&hex[4..6])?)),
+            6 => Some(Color32::from_rgb(
+                h(&hex[0..2])?,
+                h(&hex[2..4])?,
+                h(&hex[4..6])?,
+            )),
             8 => Some(Color32::from_rgba_unmultiplied(
                 h(&hex[0..2])?,
                 h(&hex[2..4])?,
@@ -130,7 +141,9 @@ pub fn color(v: &str) -> Option<Color32> {
             .filter_map(|s| s.trim_end_matches('%').parse().ok())
             .collect();
         let c = |i: usize| n.get(i).map(|v| v.round().clamp(0.0, 255.0) as u8);
-        let a = n.get(3).map_or(255, |a| (a.clamp(0.0, 1.0) * 255.0).round() as u8);
+        let a = n
+            .get(3)
+            .map_or(255, |a| (a.clamp(0.0, 1.0) * 255.0).round() as u8);
         return Some(Color32::from_rgba_unmultiplied(c(0)?, c(1)?, c(2)?, a));
     }
     Some(match v.as_str() {
@@ -167,7 +180,10 @@ impl Style {
                 "color" => self.color = color(v),
                 "font-size" => self.font_size = Some(px(v)).filter(|s| *s > 0.0),
                 "font-weight" => {
-                    self.bold = Some(matches!(v, "bold" | "bolder" | "medium" | "600" | "700" | "800"));
+                    self.bold = Some(matches!(
+                        v,
+                        "bold" | "bolder" | "medium" | "600" | "700" | "800"
+                    ));
                 }
                 "border-radius" => self.radius = sides(v).into_iter().fold(0.0, f32::max),
                 "border-top-left-radius" | "border-top-right-radius" => {
@@ -177,7 +193,10 @@ impl Style {
                     let mut parts = v.split('/').map(|p| p.trim().parse::<f32>().ok());
                     let w = parts.next().flatten();
                     let h = parts.next().flatten().or(Some(1.0));
-                    self.aspect = w.zip(h).filter(|(w, h)| *w > 0.0 && *h > 0.0).map(|(w, h)| w / h);
+                    self.aspect = w
+                        .zip(h)
+                        .filter(|(w, h)| *w > 0.0 && *h > 0.0)
+                        .map(|(w, h)| w / h);
                 }
                 "content" => {
                     if let Some(url) = v
@@ -238,7 +257,9 @@ pub fn parse_css(css: &str) -> HashMap<String, Decls> {
             if let Some(name) = sel.trim().strip_prefix('.')
                 && !name.contains([' ', '.', ':', '>', '['])
             {
-                out.entry(name.to_owned()).or_default().extend(decls.iter().cloned());
+                out.entry(name.to_owned())
+                    .or_default()
+                    .extend(decls.iter().cloned());
             }
         }
         rest = &rest[open + close + 1..];
@@ -258,6 +279,10 @@ pub struct Node {
 }
 
 #[derive(Clone, Debug, PartialEq)]
+#[expect(
+    clippy::large_enum_variant,
+    reason = "a node is a few hundred bytes and there are a handful per card"
+)]
 pub enum Child {
     Node(Node),
     Text(String),
@@ -296,15 +321,12 @@ fn decode_entities(s: &str) -> String {
                 .or_else(|| e.strip_prefix('#').and_then(|d| d.parse().ok()))
                 .and_then(char::from_u32),
         };
-        match decoded {
-            Some(c) => {
-                out.push(c);
-                rest = &rest[end + 1..];
-            }
-            None => {
-                out.push('&');
-                rest = &rest[1..];
-            }
+        if let Some(c) = decoded {
+            out.push(c);
+            rest = &rest[end + 1..];
+        } else {
+            out.push('&');
+            rest = &rest[1..];
         }
     }
     out.push_str(rest);
@@ -316,17 +338,20 @@ fn attributes(tag: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
     let mut rest = tag;
     while let Some(eq) = rest.find('=') {
-        let name = rest[..eq].split_whitespace().last().unwrap_or_default().to_ascii_lowercase();
+        let name = rest[..eq]
+            .split_whitespace()
+            .last()
+            .unwrap_or_default()
+            .to_ascii_lowercase();
         let after = rest[eq + 1..].trim_start();
-        let (value, tail) = match after.chars().next() {
-            Some(q @ ('"' | '\'')) => match after[1..].find(q) {
+        let (value, tail) = if let Some(q @ ('"' | '\'')) = after.chars().next() {
+            match after[1..].find(q) {
                 Some(end) => (&after[1..=end], &after[end + 2..]),
                 None => (&after[1..], ""),
-            },
-            _ => {
-                let end = after.find(char::is_whitespace).unwrap_or(after.len());
-                (&after[..end], &after[end..])
             }
+        } else {
+            let end = after.find(char::is_whitespace).unwrap_or(after.len());
+            (&after[..end], &after[end..])
         };
         out.push((name, decode_entities(value)));
         rest = tail;
@@ -344,7 +369,11 @@ fn inline_decls(style: &str) -> Decls {
         .collect()
 }
 
-fn element_style(tag: &str, attrs: &[(String, String)], rules: &HashMap<String, Decls>) -> (Style, Style) {
+fn element_style(
+    tag: &str,
+    attrs: &[(String, String)],
+    rules: &HashMap<String, Decls>,
+) -> (Style, Style) {
     let mut light = Style {
         // `div` and `p` stack their children; the CSS says `flex-direction` explicitly.
         row: false,
@@ -381,6 +410,7 @@ fn element_style(tag: &str, attrs: &[(String, String)], rules: &HashMap<String, 
 }
 
 /// Parses a widget document, or `None` when it has no body content.
+#[expect(clippy::too_many_lines, reason = "one pass over the markup")]
 pub fn parse(html: &str) -> Option<Doc> {
     // The style rules first, wherever the block is.
     let mut css = String::new();
@@ -388,8 +418,12 @@ pub fn parse(html: &str) -> Option<Doc> {
     let mut at = 0;
     while let Some(s) = lower[at..].find("<style") {
         let open = at + s;
-        let Some(gt) = lower[open..].find('>') else { break };
-        let end = lower[open..].find("</style>").map_or(html.len(), |e| open + e);
+        let Some(gt) = lower[open..].find('>') else {
+            break;
+        };
+        let end = lower[open..]
+            .find("</style>")
+            .map_or(html.len(), |e| open + e);
         css.push_str(&html[open + gt + 1..end]);
         css.push('\n');
         at = end;
@@ -449,7 +483,10 @@ pub fn parse(html: &str) -> Option<Doc> {
         let tag_src = tag_src.trim_end_matches('/');
         let name_end = tag_src.find(char::is_whitespace).unwrap_or(tag_src.len());
         let name = tag_src[..name_end].to_ascii_lowercase();
-        if matches!(name.as_str(), "script" | "style" | "head" | "zinstant-attr-theme" | "title") {
+        if matches!(
+            name.as_str(),
+            "script" | "style" | "head" | "zinstant-attr-theme" | "title"
+        ) {
             skip_until = Some(match name.as_str() {
                 "script" => "script",
                 "style" => "style",
@@ -589,7 +626,15 @@ pub fn layout(painter: &Painter, doc: &Doc, width: f32) -> Laid {
 
 /// Lays out the children of `node` (a column, unless `row`) in a box `width` wide at `origin`;
 /// returns the size used.
-fn place_children(cx: &mut Ctx<'_>, node: &Node, origin: Pos2, width: f32, inh: Inherited, row: bool) -> Vec2 {
+#[expect(clippy::cast_precision_loss, reason = "a few children")]
+fn place_children(
+    cx: &mut Ctx<'_>,
+    node: &Node,
+    origin: Pos2,
+    width: f32,
+    inh: Inherited,
+    row: bool,
+) -> Vec2 {
     let kids: Vec<&Child> = node
         .children
         .iter()
@@ -652,7 +697,12 @@ fn place_text(cx: &mut Ctx<'_>, text: &str, at: Pos2, width: f32, inh: Inherited
     } else {
         theme::regular(inh.size)
     };
-    crate::emoji_art::append(&mut job, text, 0.0, &TextFormat::simple(font, Color32::PLACEHOLDER));
+    crate::emoji_art::append(
+        &mut job,
+        text,
+        0.0,
+        &TextFormat::simple(font, Color32::PLACEHOLDER),
+    );
     job.wrap = TextWrapping::wrap_at_width(width.max(20.0));
     let galley = cx.painter.layout_job(job);
     let size = galley.size();
@@ -664,6 +714,7 @@ fn place_text(cx: &mut Ctx<'_>, text: &str, at: Pos2, width: f32, inh: Inherited
     size
 }
 
+#[expect(clippy::many_single_char_names, reason = "CSS box geometry")]
 fn place_node(cx: &mut Ctx<'_>, n: &Node, at: Pos2, slot: f32, inh: Inherited) -> Vec2 {
     let (s, d) = (&n.light, &n.dark);
     let [mt, mr, mb, ml] = s.margin;
@@ -699,7 +750,14 @@ fn place_node(cx: &mut Ctx<'_>, n: &Node, at: Pos2, slot: f32, inh: Inherited) -
     if s.background.is_some() || d.background.is_some() {
         cx.items.push(Item::Fill {
             rect: Rect::NOTHING,
-            color: themed(s.background, d.background, Themed { light: Color32::TRANSPARENT, dark: Color32::TRANSPARENT }),
+            color: themed(
+                s.background,
+                d.background,
+                Themed {
+                    light: Color32::TRANSPARENT,
+                    dark: Color32::TRANSPARENT,
+                },
+            ),
             radius: s.radius,
         });
     }
@@ -734,7 +792,11 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
     let painter = ui.painter();
     for item in &laid.items {
         match item {
-            Item::Fill { rect, color, radius } => {
+            Item::Fill {
+                rect,
+                color,
+                radius,
+            } => {
                 painter.rect_filled(
                     rect.translate(off),
                     CornerRadius::from(*radius),
@@ -845,7 +907,8 @@ pub fn after_frame(state: &mut State) -> Vec<Command> {
 pub fn insert_for_test(url: &str, doc: Doc) {
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
-        r.entries.insert(url.to_owned(), Entry::Ready(Arc::new(doc)));
+        r.entries
+            .insert(url.to_owned(), Entry::Ready(Arc::new(doc)));
         r.revision += 1;
     });
 }
@@ -906,6 +969,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::float_cmp, reason = "exact values read from the CSS")]
     fn parses_the_style_block_and_the_body_tree() {
         let doc = parse(SAMPLE).unwrap();
         let mut ps = Vec::new();
@@ -923,14 +987,20 @@ mod tests {
         // The picture: its image comes from `content: url(...)`, not an `src`.
         let mut imgs = Vec::new();
         find(&doc.root, "img", &mut imgs);
-        assert_eq!(imgs[0].light.image.as_deref(), Some("https://img.test/a.jpg"));
+        assert_eq!(
+            imgs[0].light.image.as_deref(),
+            Some("https://img.test/a.jpg")
+        );
         assert_eq!(imgs[0].light.width, Dim::Pct(100.0));
         assert!((imgs[0].light.aspect.unwrap() - 16.0 / 9.0).abs() < 1e-4);
         assert_eq!(imgs[0].light.radius, 10.0);
         // The card: inline style, dark background, max width.
         let mut divs = Vec::new();
         find(&doc.root, "div", &mut divs);
-        let card = divs.iter().find(|d| d.light.max_width == Dim::Px(360.0)).unwrap();
+        let card = divs
+            .iter()
+            .find(|d| d.light.max_width == Dim::Px(360.0))
+            .unwrap();
         assert_eq!(card.light.background, Some(Color32::WHITE));
         assert_eq!(card.dark.background, color("#282d33"));
         assert_eq!(card.light.radius, 10.0);
@@ -945,14 +1015,21 @@ mod tests {
         assert!(parse("").is_none());
         assert!(parse("<html><body><div></div></body></html>").is_none());
         assert!(parse("<body><div class=\"x\"><p> </p></div></body>").is_none());
-        assert!(parse("<body><p>hi</p>").is_some(), "an unclosed tag is closed at the end");
+        assert!(
+            parse("<body><p>hi</p>").is_some(),
+            "an unclosed tag is closed at the end"
+        );
     }
 
     #[test]
+    #[expect(clippy::float_cmp, reason = "exact values read from the CSS")]
     fn colours_and_lengths() {
         assert_eq!(color("#fff"), Some(Color32::WHITE));
         assert_eq!(color("#1f344d"), Some(Color32::from_rgb(0x1f, 0x34, 0x4d)));
-        assert_eq!(color("rgba(0, 0, 0, 0.5)"), Some(Color32::from_rgba_unmultiplied(0, 0, 0, 128)));
+        assert_eq!(
+            color("rgba(0, 0, 0, 0.5)"),
+            Some(Color32::from_rgba_unmultiplied(0, 0, 0, 128))
+        );
         assert_eq!(color("white"), Some(Color32::WHITE));
         assert_eq!(color("nonsense"), None);
         assert_eq!(dim("12px"), Dim::Px(12.0));
@@ -1042,7 +1119,10 @@ mod tests {
         });
         assert!(after_frame(&mut s).is_empty());
         assert!(lookup("https://w.test/ok").is_some());
-        assert!(lookup("https://w.test/bad").is_none(), "a failed card stays on its fallback");
+        assert!(
+            lookup("https://w.test/bad").is_none(),
+            "a failed card stays on its fallback"
+        );
         assert!(revision() > before);
     }
 }

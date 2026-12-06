@@ -5,6 +5,25 @@ use std::ops::Range;
 
 use crate::domain::{AttachmentKind, MessageBody};
 
+/// Letters that fold to the same base letter, by base.
+const TABLE: &[(&str, char)] = &[
+    ("àáạảãâầấậẩẫăằắặẳẵäåāąǎ", 'a'),
+    ("èéẹẻẽêềếệểễëēėęě", 'e'),
+    ("ìíịỉĩîïīįǐ", 'i'),
+    ("òóọỏõôồốộổỗơờớợởỡöøōőǒ", 'o'),
+    ("ùúụủũưừứựửữûüūůűųǔ", 'u'),
+    ("ỳýỵỷỹÿŷ", 'y'),
+    ("đď", 'd'),
+    ("çćčĉċ", 'c'),
+    ("ñńňņ", 'n'),
+    ("śšşŝ", 's'),
+    ("źžż", 'z'),
+    ("ğĝġ", 'g'),
+    ("ťţ", 't'),
+    ("łĺľļ", 'l'),
+    ("řŕŗ", 'r'),
+];
+
 /// The base letter of `c` with its marks removed, lower-cased, or `None` for a combining mark
 /// (which belongs to the letter before it). Covers Vietnamese and the Latin letters of Latin-1
 /// and Latin Extended-A; any other character only changes case.
@@ -13,23 +32,6 @@ pub fn fold_char(c: char) -> Option<char> {
         return None;
     }
     let lower = c.to_lowercase().next().unwrap_or(c);
-    const TABLE: &[(&str, char)] = &[
-        ("àáạảãâầấậẩẫăằắặẳẵäåāąǎ", 'a'),
-        ("èéẹẻẽêềếệểễëēėęě", 'e'),
-        ("ìíịỉĩîïīįǐ", 'i'),
-        ("òóọỏõôồốộổỗơờớợởỡöøōőǒ", 'o'),
-        ("ùúụủũưừứựửữûüūůűųǔ", 'u'),
-        ("ỳýỵỷỹÿŷ", 'y'),
-        ("đď", 'd'),
-        ("çćčĉċ", 'c'),
-        ("ñńňņ", 'n'),
-        ("śšşŝ", 's'),
-        ("źžż", 'z'),
-        ("ğĝġ", 'g'),
-        ("ťţ", 't'),
-        ("łĺľļ", 'l'),
-        ("řŕŗ", 'r'),
-    ];
     for (letters, base) in TABLE {
         if letters.contains(lower) {
             return Some(*base);

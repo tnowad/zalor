@@ -205,10 +205,7 @@ impl SearchBar {
             // page in flight has arrived.
             return None;
         }
-        let same_query = self
-            .computed
-            .as_ref()
-            .is_some_and(|(q, _)| *q == key.0);
+        let same_query = self.computed.as_ref().is_some_and(|(q, _)| *q == key.0);
         self.computed = Some(key);
         if self.query.trim().is_empty() {
             self.nav = SearchNav::default();
@@ -276,8 +273,15 @@ impl SearchBar {
             ui.label(RichText::new(status).color(p.text_secondary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 ui.add_space(12.0);
-                if widgets::icon_button(ui, crate::icons::X, 28.0, msg_strings::SEARCH_CLOSE, true, false)
-                    .clicked()
+                if widgets::icon_button(
+                    ui,
+                    crate::icons::X,
+                    28.0,
+                    msg_strings::SEARCH_CLOSE,
+                    true,
+                    false,
+                )
+                .clicked()
                 {
                     self.close();
                 }

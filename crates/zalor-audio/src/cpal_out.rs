@@ -31,7 +31,9 @@ impl Output for CpalOutput {
             SampleFormat::I16 => build::<i16>(&device, &cfg, feed),
             SampleFormat::I32 => build::<i32>(&device, &cfg, feed),
             SampleFormat::U16 => build::<u16>(&device, &cfg, feed),
-            f => Err(OutputError::Device(format!("unsupported output format {f}"))),
+            f => Err(OutputError::Device(format!(
+                "unsupported output format {f}"
+            ))),
         }?;
         stream.play().map_err(dev_err)?;
         self.stream = Some(stream);

@@ -43,16 +43,10 @@ pub fn paint_divider(ui: &Ui, rect: Rect) {
     let center = rect.center();
     let half = galley.size().x / 2.0 + 10.0;
     let stroke = egui::Stroke::new(1.0, p.primary.gamma_multiply(0.45));
-    ui.painter().hline(
-        rect.min.x + 16.0..=center.x - half,
-        center.y,
-        stroke,
-    );
-    ui.painter().hline(
-        center.x + half..=rect.max.x - 16.0,
-        center.y,
-        stroke,
-    );
+    ui.painter()
+        .hline(rect.min.x + 16.0..=center.x - half, center.y, stroke);
+    ui.painter()
+        .hline(center.x + half..=rect.max.x - 16.0, center.y, stroke);
     ui.painter()
         .galley(center - galley.size() / 2.0, galley, Color32::PLACEHOLDER);
 }
@@ -75,7 +69,11 @@ pub struct DayPill {
 /// the top of the view, and its `y` in content coordinates. The next day's pill pushes it up
 /// and out as it arrives. `None` while no day has scrolled to the top (the first day's pill is
 /// still on screen), so the real pill is never drawn twice.
-pub fn sticky_day(pills: &[DayPill], scroll_top: f32, pill_height: f32) -> Option<(NaiveDate, f32)> {
+pub fn sticky_day(
+    pills: &[DayPill],
+    scroll_top: f32,
+    pill_height: f32,
+) -> Option<(NaiveDate, f32)> {
     let stuck = scroll_top + STICKY_TOP;
     let current = pills.iter().rposition(|p| p.top <= stuck)?;
     // The pill still sits where the real one is: nothing to draw yet.
@@ -134,11 +132,19 @@ pub fn scroll_button(ui: &Ui, area: Rect, unread: u32) -> bool {
     );
     let rect = Rect::from_center_size(center, vec2(SCROLL_BUTTON, SCROLL_BUTTON));
     let response = ui
-        .interact(rect, ui.scope_id().with("zalor-scroll-bottom"), Sense::click())
+        .interact(
+            rect,
+            ui.scope_id().with("zalor-scroll-bottom"),
+            Sense::click(),
+        )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(msg_strings::SCROLL_TO_BOTTOM);
     let painter = ui.painter();
-    painter.circle_filled(center + vec2(0.0, 1.0), SCROLL_BUTTON / 2.0, p.bubble_shadow);
+    painter.circle_filled(
+        center + vec2(0.0, 1.0),
+        SCROLL_BUTTON / 2.0,
+        p.bubble_shadow,
+    );
     painter.circle_filled(
         center,
         SCROLL_BUTTON / 2.0,
@@ -161,12 +167,10 @@ pub fn scroll_button(ui: &Ui, area: Rect, unread: u32) -> bool {
         p.text,
     );
     if unread > 0 {
-        let galley = painter.layout_no_wrap(badge_text(unread), theme::semibold(11.0), Color32::WHITE);
+        let galley =
+            painter.layout_no_wrap(badge_text(unread), theme::semibold(11.0), Color32::WHITE);
         let size = vec2((galley.size().x + 10.0).max(18.0), 18.0);
-        let badge = Rect::from_center_size(
-            Pos2::new(rect.center().x, rect.min.y - 2.0),
-            size,
-        );
+        let badge = Rect::from_center_size(Pos2::new(rect.center().x, rect.min.y - 2.0), size);
         painter.rect_filled(badge, CornerRadius::from(9.0), p.badge);
         painter.galley(
             badge.center() - galley.size() / 2.0,
@@ -213,7 +217,10 @@ pub fn highlight_rects(galley: &Galley, query: &str) -> Vec<Rect> {
             let Some((r, g)) = *slot else { continue };
             let row = &galley.rows[r];
             let glyph = &row.glyphs[g];
-            let (x0, x1) = (row.pos.x + glyph.pos.x, row.pos.x + glyph.pos.x + glyph.advance_width);
+            let (x0, x1) = (
+                row.pos.x + glyph.pos.x,
+                row.pos.x + glyph.pos.x + glyph.advance_width,
+            );
             match &mut open {
                 Some((open_row, _, right)) if *open_row == r => *right = x1,
                 _ => {
@@ -254,7 +261,12 @@ pub fn highlight_colors(ui: &Ui, current: bool) -> Color32 {
 /// The caption under an album's grid: the first photo caption of its photos.
 pub fn album_caption<'a>(group: &[&'a Message]) -> Option<&'a str> {
     group.iter().find_map(|m| match &m.body {
-        MessageBody::Attachment(a @ Attachment { kind: AttachmentKind::Image { .. }, .. }) => a.caption(),
+        MessageBody::Attachment(
+            a @ Attachment {
+                kind: AttachmentKind::Image { .. },
+                ..
+            },
+        ) => a.caption(),
         _ => None,
     })
 }
@@ -281,7 +293,7 @@ mod tests {
             server_id: None,
             sender: UserId::new(if outgoing { "me" } else { "peer" }),
             outgoing,
-            ts: Timestamp(uid as i64),
+            ts: Timestamp(i64::try_from(uid).unwrap()),
             body,
             status: DeliveryStatus::Sent,
             reactions: Reactions::default(),
@@ -292,9 +304,18 @@ mod tests {
     #[test]
     fn sticky_day_follows_the_day_at_the_top() {
         let pills = [
-            DayPill { top: 16.0, date: d(1) },
-            DayPill { top: 1000.0, date: d(2) },
-            DayPill { top: 2000.0, date: d(3) },
+            DayPill {
+                top: 16.0,
+                date: d(1),
+            },
+            DayPill {
+                top: 1000.0,
+                date: d(2),
+            },
+            DayPill {
+                top: 2000.0,
+                date: d(3),
+            },
         ];
         // The first day's pill is on screen: nothing sticks.
         assert_eq!(sticky_day(&pills, 0.0, 22.0), None);
@@ -349,9 +370,16 @@ mod tests {
                 uid,
                 false,
                 MessageBody::Attachment(Attachment {
-                    kind: AttachmentKind::Image { width: 1, height: 1 },
+                    kind: AttachmentKind::Image {
+                        width: 1,
+                        height: 1,
+                    },
                     name: name.into(),
-                    album: Some(Album { id: "a".into(), index: 0, total: 3 }),
+                    album: Some(Album {
+                        id: "a".into(),
+                        index: 0,
+                        total: 3,
+                    }),
                     ..Attachment::default()
                 }),
             )

@@ -198,7 +198,10 @@ fn a_widget_with_a_downloaded_layout_is_drawn_from_it_and_keeps_its_fallback_oth
     crate::widget_card::insert_for_test("https://w.test/layout", doc);
     let after = with_painter(|ui, painter| layout(painter, theme::palette(ui), &widget, 300.0));
     let laid = after.widget.as_ref().expect("the downloaded layout");
-    assert!(after.parts.is_empty(), "the fallback text is not drawn as well");
+    assert!(
+        after.parts.is_empty(),
+        "the fallback text is not drawn as well"
+    );
     assert!(laid.size.y > 100.0, "{:?}", laid.size);
     assert!(after.size.y >= laid.size.y);
     assert!(after.size.y > before.size.y);

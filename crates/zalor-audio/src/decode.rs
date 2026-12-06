@@ -69,6 +69,10 @@ fn le32(b: &[u8], at: usize) -> Option<u32> {
 }
 
 /// RIFF/WAVE with 8, 16, 24 or 32-bit integer or 32-bit float samples.
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "24 and 32-bit samples are scaled to -1.0..1.0"
+)]
 fn wav(b: &[u8]) -> Result<Pcm, DecodeError> {
     let bad = DecodeError::Damaged("bad WAV header");
     let mut at = 12;
@@ -92,7 +96,10 @@ fn wav(b: &[u8]) -> Result<Pcm, DecodeError> {
                 return Err(DecodeError::Damaged("bad WAV format"));
             }
             let samples: Vec<f32> = match (tag, bits) {
-                (1, 8) => data.iter().map(|s| (f32::from(*s) - 128.0) / 128.0).collect(),
+                (1, 8) => data
+                    .iter()
+                    .map(|s| (f32::from(*s) - 128.0) / 128.0)
+                    .collect(),
                 (1, 16) => data
                     .chunks_exact(2)
                     .map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0)
@@ -262,13 +269,13 @@ mod tests {
         assert!((p[1] - 1.0).abs() < 1e-6);
         assert!((p[0] - 0.25).abs() < 1e-6);
         assert!((p[2] - 0.5).abs() < 1e-6);
-        assert_eq!(p[3], 0.0);
+        assert!(p[3].abs() < f32::EPSILON);
         let silent = Pcm {
             rate: 1000,
             channels: 1,
             samples: vec![0.0; 10],
         };
-        assert!(peaks(&silent, 3).iter().all(|p| *p == 0.0));
+        assert!(peaks(&silent, 3).iter().all(|p| p.abs() < f32::EPSILON));
         assert!(peaks(&pcm, 0).is_empty());
     }
 }

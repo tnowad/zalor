@@ -41,8 +41,8 @@ mod member_dialog;
 mod message_log;
 mod message_parts;
 mod modal;
-mod msg_strings;
 mod model;
+mod msg_strings;
 mod new_group;
 #[cfg(test)]
 mod perf_tests;

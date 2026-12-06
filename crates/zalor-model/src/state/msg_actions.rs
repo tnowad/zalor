@@ -155,7 +155,11 @@ impl State {
     /// out when the member list is loaded. `None` for a 1-1 chat or nobody to add.
     pub fn add_members(&mut self, conv: &ConvId, users: &[UserId]) -> Option<Command> {
         self.account()?;
-        if !self.conversations.get(conv).is_some_and(Conversation::is_group) {
+        if !self
+            .conversations
+            .get(conv)
+            .is_some_and(Conversation::is_group)
+        {
             return None;
         }
         let known = self.composer().members(conv);
@@ -222,7 +226,7 @@ impl State {
         let n = added.len();
         let mut line = format!("Added {n} member{}", if n == 1 { "" } else { "s" });
         if refused > 0 {
-            line.push_str(&format!(" ({refused} could not be added)"));
+            line = format!("{line} ({refused} could not be added)");
         }
         if n == 0 && refused > 0 {
             self.set_error(format!("{refused} could not be added to the group"));

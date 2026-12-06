@@ -47,6 +47,7 @@ pub enum ConversationAction {
 
 /// How the conversation fits the window's layout.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent layout flags")]
 pub struct Chrome {
     /// The info panel is shown (the header toggle's state).
     pub info_open: bool,
@@ -243,6 +244,10 @@ impl ConversationView {
     }
 
     /// Shows `conv`, fitted to the window's layout by `chrome`.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "the panels of the conversation screen"
+    )]
     pub fn show(
         &mut self,
         ui: &mut Ui,
@@ -418,9 +423,7 @@ impl ConversationView {
     ) -> Vec<ConversationAction> {
         let mut actions = Vec::new();
         if let Some(dialog) = &mut self.forward {
-            if !dialog.is_for(conv) {
-                self.forward = None;
-            } else {
+            if dialog.is_for(conv) {
                 let (request, closed) = dialog.show(ctx, state);
                 if let Some(request) = request {
                     actions.push(ConversationAction::Forward(request));
@@ -428,12 +431,12 @@ impl ConversationView {
                 if closed {
                     self.forward = None;
                 }
+            } else {
+                self.forward = None;
             }
         }
         if let Some(dialog) = &mut self.add_members {
-            if !dialog.is_for(conv) {
-                self.add_members = None;
-            } else {
+            if dialog.is_for(conv) {
                 let (users, closed) = dialog.show(ctx, state);
                 if let Some(users) = users {
                     actions.push(ConversationAction::AddMembers(users));
@@ -441,6 +444,8 @@ impl ConversationView {
                 if closed {
                     self.add_members = None;
                 }
+            } else {
+                self.add_members = None;
             }
         }
         if let Some(dialog) = &mut self.seen

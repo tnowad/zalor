@@ -14,8 +14,8 @@ use std::sync::Arc;
 
 use zalo_client::Transport;
 use zalo_client::api::message_actions::{
-    DeleteGroupMessage, DeleteTarget, DeleteUserMessage, ForwardGroups, ForwardItem,
-    ForwardTarget, ForwardUsers, InviteMembers, forward_item,
+    DeleteGroupMessage, DeleteTarget, DeleteUserMessage, ForwardGroups, ForwardItem, ForwardTarget,
+    ForwardUsers, InviteMembers, forward_item,
 };
 use zalo_client::api::unverified::SendText;
 use zalo_client::api::{GroupMsg, SendGroupText};
@@ -35,11 +35,7 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
         } => {
             tokio::spawn(forward(live, conv, msg, targets, note));
         }
-        Command::DeleteMessage {
-            conv,
-            msg,
-            only_me,
-        } => {
+        Command::DeleteMessage { conv, msg, only_me } => {
             tokio::spawn(delete(live, conv, msg, only_me));
         }
         Command::AddMembers { conv, users } => {
@@ -95,8 +91,7 @@ async fn forward<T: Transport + 'static>(
         .get(&conv, msg.as_str())
         .cloned()
         .ok_or_else(|| {
-            "the message's details are not loaded; reload the conversation and try again"
-                .to_owned()
+            "the message's details are not loaded; reload the conversation and try again".to_owned()
         })
         .and_then(|m| item_of(&m));
     let item = match item {
@@ -167,7 +162,10 @@ async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: 
             .map(drop),
         Some((ThreadKind::User, peer)) => live
             .api
-            .call_api(&SendText::new(peer.to_owned(), note.to_owned()), &live.codec)
+            .call_api(
+                &SendText::new(peer.to_owned(), note.to_owned()),
+                &live.codec,
+            )
             .await
             .map(drop),
         None => return,

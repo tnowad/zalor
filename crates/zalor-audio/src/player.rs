@@ -1,7 +1,7 @@
 //! The player: position, play/pause, seeking, and the [`Feed`] an [`Output`] pulls samples from.
 
 use std::sync::atomic::{AtomicUsize, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::decode::Pcm;
 
@@ -41,13 +41,16 @@ impl Feed {
 
     fn lock(&self) -> MutexGuard<'_, Playing> {
         // A panic in an audio callback must not silence the app for good.
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Fills `out` (interleaved, `out_channels` wide, at `out_rate`) with the next samples,
     /// resampled linearly and mixed to the output's channels; silence while paused. At the end
     /// of the audio playback stops and goes back to the start.
-    #[expect(clippy::cast_precision_loss, reason = "frame counts are far below 2^52")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "frame counts are far below 2^52"
+    )]
     #[expect(
         clippy::cast_possible_truncation,
         clippy::cast_sign_loss,
@@ -65,7 +68,9 @@ impl Feed {
         let sample = |frame: usize, c: usize| -> f32 {
             let frame = frame.min(frames - 1);
             if out_channels == 1 && src_ch > 1 {
-                let sum: f32 = (0..src_ch).map(|k| self.pcm.samples[frame * src_ch + k]).sum();
+                let sum: f32 = (0..src_ch)
+                    .map(|k| self.pcm.samples[frame * src_ch + k])
+                    .sum();
                 sum / src_ch as f32
             } else {
                 self.pcm.samples[frame * src_ch + c % src_ch]
@@ -100,7 +105,7 @@ pub trait Output {
 /// No sound output: [`Output::open`] always fails.
 #[derive(Debug, Default)]
 #[cfg_attr(
-    feature = "cpal",
+    all(feature = "cpal", not(test)),
     expect(dead_code, reason = "the app plays through cpal instead")
 )]
 pub struct NullOutput;
@@ -134,7 +139,11 @@ impl FakeOutput {
     /// What a device at `rate` with `channels` would get for its next `frames` frames.
     pub fn pull(&self, frames: usize, rate: u32, channels: usize) -> Vec<f32> {
         let mut out = vec![0.0; frames * channels];
-        let feed = self.feed.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let feed = self
+            .feed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         if let Some(feed) = feed {
             feed.fill(&mut out, rate, channels);
         }
@@ -147,7 +156,10 @@ impl FakeOutput {
     }
 
     pub fn is_open(&self) -> bool {
-        self.feed.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        self.feed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_some()
     }
 }
 
@@ -157,12 +169,12 @@ impl Output for FakeOutput {
             return Err(OutputError::NoDevice);
         }
         self.opens.fetch_add(1, Ordering::SeqCst);
-        *self.feed.lock().unwrap_or_else(|e| e.into_inner()) = Some(feed);
+        *self.feed.lock().unwrap_or_else(PoisonError::into_inner) = Some(feed);
         Ok(())
     }
 
     fn close(&mut self) {
-        *self.feed.lock().unwrap_or_else(|e| e.into_inner()) = None;
+        *self.feed.lock().unwrap_or_else(PoisonError::into_inner) = None;
     }
 }
 
@@ -233,11 +245,16 @@ impl Player {
     }
 
     /// Moves to `fraction` (0.0..=1.0) of the audio.
-    #[expect(clippy::cast_precision_loss, reason = "frame counts are far below 2^52")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "frame counts are far below 2^52"
+    )]
     pub fn seek(&mut self, fraction: f32) {
         if let Some(feed) = &self.feed {
             let frames = feed.pcm.frames() as f64;
-            feed.lock().pos = (f64::from(fraction.clamp(0.0, 1.0)) * frames).min(frames - 1.0).max(0.0);
+            feed.lock().pos = (f64::from(fraction.clamp(0.0, 1.0)) * frames)
+                .min(frames - 1.0)
+                .max(0.0);
         }
     }
 
@@ -246,7 +263,10 @@ impl Player {
     }
 
     /// How far playback is, 0.0..=1.0.
-    #[expect(clippy::cast_precision_loss, reason = "frame counts are far below 2^52")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "frame counts are far below 2^52"
+    )]
     pub fn progress(&self) -> f32 {
         let Some(feed) = &self.feed else { return 0.0 };
         let frames = feed.pcm.frames();
@@ -257,6 +277,11 @@ impl Player {
     }
 
     /// The position in milliseconds.
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "the position is never negative"
+    )]
     pub fn position_ms(&self) -> u64 {
         self.feed.as_ref().map_or(0, |f| {
             let pos = f.lock().pos;
@@ -278,6 +303,7 @@ impl Player {
 mod tests {
     use super::*;
 
+    #[expect(clippy::cast_precision_loss, reason = "small test ramps")]
     fn ramp(rate: u32, channels: u16, frames: usize) -> Pcm {
         let mut samples = Vec::new();
         for f in 0..frames {
@@ -364,8 +390,8 @@ mod tests {
         q.load(ramp(1000, 1, 100));
         q.play().unwrap();
         let st = out.pull(2, 1000, 2);
-        assert_eq!(st[0], st[1]);
-        assert_eq!(st[2], st[3]);
+        assert!((st[0] - st[1]).abs() < f32::EPSILON);
+        assert!((st[2] - st[3]).abs() < f32::EPSILON);
     }
 
     #[test]
