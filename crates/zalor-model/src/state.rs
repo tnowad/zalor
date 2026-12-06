@@ -11,7 +11,7 @@ use crate::compose::{ComposerData, Quote, RichText, StickerInfo};
 use crate::domain::{
     Account, Call, CallOutcome, CallPhase, CallRecord, ChatTab, ConnectionState, Conversation,
     ConversationKind, DeliveryStatus, IncomingMessage, ListEntry, Message, MessageBody, Preview,
-    Profile, QrImage, Sticker, SyncPhase, SyncStatus,
+    Profile, QrImage, Sticker, SyncPhase, SyncStatus, TopMember,
 };
 use crate::event::{ClientEvent, Command};
 use crate::group_create::NewGroup;
@@ -385,6 +385,34 @@ impl State {
     }
 
     /// The sender recalled `msg`.
+    /// Rewrites a system line (its `rev` moves, so the log lays it out again).
+    fn notice_updated(&mut self, conv: &ConvId, msg: &MsgId, text: String) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_server(msg) else {
+            return;
+        };
+        let updated = window
+            .update(uid, |m| {
+                if matches!(m.body, MessageBody::Notice(_)) {
+                    m.body = MessageBody::Notice(text);
+                }
+            })
+            .cloned();
+        if let Some(m) = updated
+            && let Some(c) = self.conversations.get_mut(conv)
+            && c.last_message.as_ref().is_some_and(|p| p.ts == m.ts)
+        {
+            c.last_message = Some(Preview {
+                sender: m.sender.clone(),
+                text: m.body.preview_text(),
+                ts: m.ts,
+            });
+            c.rev += 1;
+        }
+    }
+
     fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
         let Some(window) = self.windows.get_mut(conv) else {
             return;
@@ -911,6 +939,7 @@ impl State {
                 }
             }
             ClientEvent::ConversationsLoaded(list) => self.merge_conversations(list),
+            ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
             ClientEvent::ConversationsDiscovered(list) => self.discover_conversations(list),
             ClientEvent::SyncProgress(status) => self.sync = Some(status),
             ClientEvent::HistoryLoaded {
@@ -964,6 +993,9 @@ impl State {
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
             ClientEvent::MessageRecalled { conv, msg } => self.message_recalled(&conv, &msg),
+            ClientEvent::NoticeUpdated { conv, msg, text } => {
+                self.notice_updated(&conv, &msg, text);
+            }
             event @ (ClientEvent::CallStarted { .. }
             | ClientEvent::CallIncoming { .. }
             | ClientEvent::CallPhase { .. }
@@ -1399,6 +1431,9 @@ impl State {
                 existing.tab = incoming.tab;
                 existing.stranger = incoming.stranger;
                 existing.special = incoming.special;
+                if !incoming.top_members.is_empty() {
+                    existing.top_members = incoming.top_members;
+                }
                 if !reading {
                     existing.unread = incoming.unread;
                     existing.marked_unread = incoming.marked_unread;
@@ -1415,6 +1450,18 @@ impl State {
             }
         }
         self.resort();
+    }
+
+    /// Records the member avatars of groups ([`ClientEvent::GroupTopMembers`]).
+    fn set_top_members(&mut self, groups: Vec<(ConvId, Vec<TopMember>)>) {
+        for (id, members) in groups {
+            if let Some(c) = self.conversations.get_mut(&id)
+                && c.top_members != members
+            {
+                c.top_members = members;
+                c.rev += 1;
+            }
+        }
     }
 
     fn insert_placeholder(&mut self, conv: &ConvId, sender: &UserId) {

@@ -6,7 +6,7 @@ use crate::compose::{
 };
 use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
-    QrImage, SyncStatus,
+    QrImage, SyncStatus, TopMember,
 };
 use crate::emoji::EmojiSheet;
 use crate::group_create::NewGroup;
@@ -211,6 +211,12 @@ pub enum ClientEvent {
         conv: ConvId,
         msg: MsgId,
     },
+    /// The system line `msg` now reads `text`: names it was waiting for have arrived.
+    NoticeUpdated {
+        conv: ConvId,
+        msg: MsgId,
+        text: String,
+    },
     /// A file asked for with [`Command::OpenFile`] or [`Command::SaveFile`] is on disk at
     /// `path` (and was handed to the system's default app when `opened`).
     FileDownloaded {
@@ -274,6 +280,10 @@ pub enum ClientEvent {
         conversation: Conversation,
         open: bool,
     },
+    /// The first members of groups (names and pictures), for the avatar composite of groups
+    /// without a picture. Groups the list does not have are ignored; a group's entry replaces
+    /// what it had.
+    GroupTopMembers(Vec<(ConvId, Vec<TopMember>)>),
 }
 
 /// Something the UI asks the client to do.

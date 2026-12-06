@@ -1875,3 +1875,38 @@ fn only_photos_and_videos_have_captions() {
     assert_eq!(a(image, "").caption(), None);
     assert_eq!(a(AttachmentKind::File, "a.pdf").caption(), None);
 }
+
+#[test]
+fn a_notice_update_rewrites_the_line_and_moves_its_rev() {
+    let mut s = signed_in();
+    let mut m = incoming("n1", "alice", 300, "");
+    m.body = MessageBody::Notice("Ba was added to the group by Someone".into());
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: m,
+    });
+    let before = s.messages(&conv("a")).unwrap().last().unwrap().rev;
+    s.apply(ClientEvent::NoticeUpdated {
+        conv: conv("a"),
+        msg: MsgId::new("n1"),
+        text: "Ba was added to the group by Lan".into(),
+    });
+    let m = s.messages(&conv("a")).unwrap().last().unwrap();
+    assert_eq!(
+        m.body,
+        MessageBody::Notice("Ba was added to the group by Lan".into())
+    );
+    assert!(m.rev > before, "the log lays the row out again");
+    // Only system lines are rewritten.
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("t1", "alice", 301, "hi"),
+    });
+    s.apply(ClientEvent::NoticeUpdated {
+        conv: conv("a"),
+        msg: MsgId::new("t1"),
+        text: "x".into(),
+    });
+    let m = s.messages(&conv("a")).unwrap().last().unwrap();
+    assert_ne!(m.body, MessageBody::Notice("x".into()));
+}

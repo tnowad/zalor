@@ -640,13 +640,18 @@ pub(crate) fn paint_card(
 
 // ---- notices -----------------------------------------------------------------------------------
 
+/// The width a system line wraps at in a log `width` wide.
+pub(crate) fn notice_wrap_width(width: f32) -> f32 {
+    (width * 0.9 - 20.0).max(120.0)
+}
+
 /// A system line: 13 px, grey, centred, on 19.5 px lines.
 pub(crate) fn notice_galley(painter: &Painter, p: &Palette, text: &str, width: f32) -> Arc<Galley> {
     let mut job = LayoutJob::simple(
         text.to_owned(),
         theme::regular(13.0),
         p.text_secondary,
-        (width * 0.9 - 20.0).max(120.0),
+        notice_wrap_width(width),
     );
     for section in &mut job.sections {
         section.format.line_height = Some(19.5);

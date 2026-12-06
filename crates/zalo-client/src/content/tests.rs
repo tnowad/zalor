@@ -671,3 +671,58 @@ fn photo_and_video_captions() {
     };
     assert_eq!(v.caption, "clip");
 }
+
+#[test]
+fn group_event_names_come_from_the_payload_the_creator_and_lookups() {
+    let none = |_: &str| None::<String>;
+    // Members carry their own names; the actor is only a uid nobody knows yet.
+    let data = json!({"groupId": "g", "sourceId": "7",
+        "updateMembers": [{"id": "3", "dName": "Ba"}, {"id": "4"}]});
+    assert_eq!(
+        group_event_text("join", &data, "me", none).as_deref(),
+        Some("Ba, Someone were added to the group by Someone")
+    );
+    assert_eq!(
+        group_event_unknown_users(&data, "me", none),
+        ["7", "4"],
+        "the uids to look up"
+    );
+    // Once looked up, the same event reads with every name.
+    let known = |uid: &str| match uid {
+        "7" => Some("Bảy".to_owned()),
+        "4" => Some("Tư".to_owned()),
+        _ => None,
+    };
+    assert_eq!(
+        group_event_text("join", &data, "me", known).as_deref(),
+        Some("Ba, Tư were added to the group by Bảy")
+    );
+    assert!(group_event_unknown_users(&data, "me", known).is_empty());
+    // No `sourceId`: the group's creator acts.
+    let created = json!({"groupId": "g", "creatorId": "7",
+        "updateMembers": [{"id": "3", "dName": "Ba"}, {"id": "4", "dName": "Tư"}]});
+    assert_eq!(
+        group_event_text("join", &created, "me", known).as_deref(),
+        Some("Ba, Tư were added to the group by Bảy")
+    );
+}
+
+#[test]
+fn a_system_line_names_highlighted_users_it_can_look_up() {
+    let m = GroupMsg {
+        msg_type: "chat.group".into(),
+        content: json!({"params": {"msg": {"en": "%1$s was invited by %2$s"},
+            "highLightsV2": [{"uid": "3", "dpn": "Ba"}, {"uid": "7"}]}}),
+        ..GroupMsg::default()
+    };
+    assert_eq!(notice_unnamed_users(&m), ["7"]);
+    let Content::Notice(before) = parse(&m).content else {
+        panic!("a notice")
+    };
+    assert_eq!(before, "Ba was invited by Someone");
+    let names = |uid: &str| (uid == "7").then(|| "Bảy".to_owned());
+    let Content::Notice(after) = parse_named(&m, &names).content else {
+        panic!("a notice")
+    };
+    assert_eq!(after, "Ba was invited by Bảy");
+}

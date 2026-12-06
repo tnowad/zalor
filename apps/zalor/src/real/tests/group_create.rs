@@ -139,3 +139,35 @@ fn create_group_sends_the_bundle_shape_and_opens_the_group() {
             .is_err()
     );
 }
+
+#[test]
+fn a_group_line_names_its_actor_once_the_profile_arrives() {
+    let (mut h, conn) = restored();
+    // The actor `u7` is nobody the client knows; the members carry their names.
+    h.http.push_ok(
+        &url::<GetMiniProfiles>(),
+        200,
+        &ok(&json!({"u7": {"userId": "u7", "zaloName": "Bảy", "type": 0}})),
+    );
+    group_control(
+        &conn,
+        "join",
+        &json!({"groupId": "g1", "creatorId": "u5", "sourceId": "u7",
+                "updateMembers": [{"id": "u3", "dName": "Ba"}, {"id": "u4", "dName": "Tư"}]}),
+    );
+    h.run_until("the line", |s, _| {
+        s.messages(&g1()).is_some_and(|w| w.iter().next().is_some())
+    });
+    // The payload's own names show at once, and are learned as profiles.
+    h.run_until("the actor's name", |s, _| {
+        s.messages(&g1()).is_some_and(|w| {
+            w.iter().any(|m| {
+                matches!(&m.body, MessageBody::Notice(t)
+                    if t == "Ba, Tư were added to the group by Bảy")
+            })
+        })
+    });
+    assert_eq!(h.state.display_name(&UserId::new("u3")), "Ba");
+    assert_eq!(h.state.display_name(&UserId::new("u7")), "Bảy");
+    assert_eq!(notices(&h, &g1()).len(), 1);
+}

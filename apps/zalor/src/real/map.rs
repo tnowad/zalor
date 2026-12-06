@@ -78,6 +78,11 @@ pub fn sender(uid: &str, self_uid: &str) -> UserId {
 /// assumption). The `cliMsgId` is passed on only for own messages, where it is the `local_id` of
 /// an optimistic send; a foreign client id could collide with one.
 pub fn incoming(m: &GroupMsg, self_uid: &str) -> IncomingMessage {
+    incoming_named(m, self_uid, &|_| None)
+}
+
+/// [`incoming`], with `names` for the users a system line mentions without naming them.
+pub fn incoming_named(m: &GroupMsg, self_uid: &str, names: content::Names<'_>) -> IncomingMessage {
     let mine = is_self(m.uid_from.as_str(), self_uid);
     IncomingMessage {
         server_id: MsgId::new(m.msg_id.as_str()),
@@ -91,7 +96,7 @@ pub fn incoming(m: &GroupMsg, self_uid: &str) -> IncomingMessage {
             .ts_ms()
             .and_then(|t| i64::try_from(t).ok())
             .map_or_else(now, Timestamp),
-        body: body(m, mine),
+        body: body_named(m, mine, names),
         reactions: Reactions::default(),
     }
 }
@@ -119,8 +124,14 @@ fn media(kind: AttachmentKind, m: content::Media) -> Attachment {
 
 /// The model body of a message: its typed content ([`content::parse`]), formatted text and
 /// mentions ([`super::composer::rich_text`]) and the quote of a reply. A call log's direction comes from who sent it (`mine`).
+#[cfg(test)]
 pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
-    let parsed = content::parse(m);
+    body_named(m, mine, &|_| None)
+}
+
+/// [`body`], with `names` for the users a system line mentions without naming them.
+pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> MessageBody {
+    let parsed = content::parse_named(m, names);
     let quote = parsed.quote.map(|q| ReplyQuote {
         sender: opt(q.owner).map(UserId::new),
         msg: opt(q.msg_id).map(MsgId::new),

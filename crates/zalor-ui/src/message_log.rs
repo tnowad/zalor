@@ -845,7 +845,13 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
     let media = visual.is_media() && !caption;
     let mut bubble = match visual {
         Visual::Hidden => return 0.0,
-        Visual::Notice => NAME_LINE + 12.0,
+        Visual::Notice => {
+            // Wrapped like [`parts::notice_galley`]: about 6.5 px a character, 19.5 px a line.
+            let chars = parts::notice_text(&m.body).map_or(1, |t| t.chars().count());
+            let per_line = (parts::notice_wrap_width(width) / 6.5).max(1.0);
+            let lines = (chars as f32 / per_line).ceil().max(1.0);
+            lines * 19.5 + 12.0
+        }
         Visual::Text => {
             let (chars, breaks) = match &m.body {
                 MessageBody::Text(t)
@@ -1459,8 +1465,10 @@ fn paint_row(
                 layout.bubble,
             );
             painter.rect_filled(pill, CornerRadius::same(16), p.notice_bg);
+            // A centred galley's rect is not anchored at its origin: place its centre, not its
+            // top-left, on the pill's centre.
             painter.galley(
-                pill.center() - layout.body.size() / 2.0,
+                pill.center() - layout.body.rect.center().to_vec2(),
                 layout.body.clone(),
                 Color32::PLACEHOLDER,
             );
@@ -2725,6 +2733,100 @@ mod tests {
             });
             out.textures_delta.clear();
         }
+    }
+
+    /// Paints one notice in a pane `width` wide; returns the pill, the text's rect and the
+    /// row's rect, from the shapes actually drawn.
+    fn painted_notice(text: &str, width: f32) -> (Rect, Rect, Rect) {
+        let mut m = msg(1, "lan", 0, false);
+        m.body = MessageBody::Notice(text.into());
+        let messages = [m];
+        let specs = specs(&messages, true);
+        let (state, conv) = (State::new(), ConvId::new("g"));
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        ctx.set_theme(egui::Theme::Dark);
+        let fill = theme::palette_of(true).notice_bg;
+        let mut rects = None;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let layout = layout_row(ui, &state, &messages[0], specs[0], width);
+            let rect = Rect::from_min_size(Pos2::ZERO, vec2(width, layout.height()));
+            paint_row(ui, &state, &conv, &[&messages[0]], specs[0], &layout, rect);
+            rects = Some((layout.height(), layout.bubble, rect));
+        });
+        out.textures_delta.clear();
+        let (_, _, row) = rects.unwrap();
+        let mut pill = None;
+        let mut text_rect = None;
+        for clipped in &out.shapes {
+            match &clipped.shape {
+                egui::Shape::Rect(r) if r.fill == fill => pill = Some(r.rect),
+                egui::Shape::Text(t) => {
+                    text_rect = Some(t.galley.rect.translate(t.pos.to_vec2()));
+                }
+                _ => {}
+            }
+        }
+        (pill.expect("a pill"), text_rect.expect("text"), row)
+    }
+
+    #[test]
+    fn a_short_notice_is_centred_on_its_pill() {
+        let (pill, text, row) = painted_notice("Lan added An to the group", 600.0);
+        assert!(
+            (pill.center().x - text.center().x).abs() < 0.6,
+            "{pill:?} {text:?}"
+        );
+        assert!(
+            (pill.center().y - text.center().y).abs() < 0.6,
+            "{pill:?} {text:?}"
+        );
+        assert!(pill.contains_rect(text));
+        assert!((pill.center().x - row.center().x).abs() < 0.6);
+    }
+
+    #[test]
+    fn a_long_notice_wraps_inside_a_narrow_pane() {
+        let long = "Lan, An, Binh, Chau, Dung, Em, Phuc and Giang were added to the group by Hoa";
+        let width = 260.0;
+        let (pill, text, row) = painted_notice(long, width);
+        assert!(text.height() > 30.0, "it wraps: {text:?}");
+        assert!(row.contains_rect(pill), "{pill:?} inside {row:?}");
+        assert!(pill.contains_rect(text), "{pill:?} holds {text:?}");
+        assert!((pill.center().x - text.center().x).abs() < 0.6);
+        assert!((pill.center().x - row.center().x).abs() < 0.6);
+        assert!(pill.min.y >= row.min.y && pill.max.y <= row.max.y);
+    }
+
+    #[test]
+    fn a_wrapped_notice_estimate_is_close_to_its_layout() {
+        let long = "Lan, An, Binh, Chau, Dung, Em, Phuc and Giang were added to the group by Hoa";
+        let mut m = msg(1, "lan", 0, false);
+        m.body = MessageBody::Notice(long.into());
+        let spec = specs(std::slice::from_ref(&m), true)[0];
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let state = State::new();
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let laid = layout_row(ui, &state, &m, spec, 260.0).height();
+            let estimate = estimate_height(&m, spec, 260.0);
+            assert!((laid - estimate).abs() <= 20.0, "{laid} vs {estimate}");
+            assert!(
+                estimate
+                    > estimate_height(
+                        &{
+                            let mut s = m.clone();
+                            s.body = MessageBody::Notice("Hi".into());
+                            s
+                        },
+                        spec,
+                        260.0
+                    )
+            );
+        });
+        out.textures_delta.clear();
     }
 
     // ---- the log as a whole, headless ------------------------------------------------------

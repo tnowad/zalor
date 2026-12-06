@@ -37,6 +37,7 @@ mod composer;
 mod connection;
 mod emoji;
 mod files;
+mod group_avatars;
 mod group_create;
 mod group_tools;
 mod known;
@@ -327,19 +328,20 @@ impl<T: Transport + 'static> Live<T> {
 
     /// A group control event (member joined, group renamed, ...) as a system line in the
     /// group's log. Its id is local (`ev:...`); the model never sends it to the server.
-    fn group_event(&self, c: &zalo_realtime::ControlEvent) {
+    fn group_event(self: &Arc<Self>, c: &zalo_realtime::ControlEvent) {
         let Some(group) = zalo_client::content::group_event_group(&c.data) else {
             return;
         };
-        let text = {
-            let names = self.names();
-            zalo_client::content::group_event_text(&c.act, &c.data, &self.uid, |uid| {
-                names.user(uid).map(str::to_owned)
-            })
-        };
-        let Some(text) = text else {
+        self.learn_event_names(&c.data);
+        let Some(text) = text_now_for(self, c) else {
             log::debug!("group event {} not shown", c.act);
             return;
+        };
+        let unknown = {
+            let names = self.names();
+            zalo_client::content::group_event_unknown_users(&c.data, &self.uid, |uid| {
+                names.user(uid).map(str::to_owned)
+            })
         };
         let ts = c.ts.map_or_else(map::now, Timestamp);
         let id = c
@@ -347,16 +349,122 @@ impl<T: Transport + 'static> Live<T> {
             .clone()
             .unwrap_or_else(|| format!("{}-{}", ts.millis(), c.act));
         let sender = zalo_client::content::group_event_actor(&c.data);
+        let conv = map::conv_id(ThreadKind::Group, &group);
+        let server_id = MsgId::new(format!("ev:{id}"));
         self.emit(ClientEvent::MessageReceived {
-            conv: map::conv_id(ThreadKind::Group, &group),
+            conv: conv.clone(),
             message: zalor_model::IncomingMessage {
-                server_id: MsgId::new(format!("ev:{id}")),
+                server_id: server_id.clone(),
                 local_id: None,
                 sender: UserId::new(if sender.is_empty() { &group } else { &sender }),
                 ts,
-                body: zalor_model::MessageBody::Notice(text),
+                body: zalor_model::MessageBody::Notice(text.clone()),
                 reactions: zalor_model::Reactions::default(),
             },
+        });
+        if unknown.is_empty() {
+            return;
+        }
+        // Names nobody has yet: ask for them, then rewrite the line.
+        let (live, c) = (self.clone(), c.clone());
+        tokio::spawn(async move {
+            let (users, _) = live
+                .names()
+                .take_missing(unknown.iter().map(String::as_str), []);
+            look_up_users(&live, &users).await;
+            if let Some(now) = text_now_for(&live, &c)
+                && now != text
+            {
+                live.emit(ClientEvent::NoticeUpdated {
+                    conv,
+                    msg: server_id,
+                    text: now,
+                });
+            }
+        });
+    }
+
+    /// Records the names a group event carries (`updateMembers[].dName`) and emits the new
+    /// ones as profiles.
+    fn learn_event_names(&self, data: &serde_json::Value) {
+        let mut new = Vec::new();
+        {
+            let mut names = self.names();
+            for m in data
+                .get("updateMembers")
+                .and_then(serde_json::Value::as_array)
+                .into_iter()
+                .flatten()
+            {
+                let id = m
+                    .get("id")
+                    .map(|v| v.as_str().map_or_else(|| v.to_string(), str::to_owned));
+                let name = m
+                    .get("dName")
+                    .and_then(serde_json::Value::as_str)
+                    .unwrap_or_default();
+                if let Some(id) = id
+                    && !is_self(&id, &self.uid)
+                    && names.insert_user(&id, name)
+                {
+                    new.push(Profile {
+                        user_id: UserId::new(id),
+                        display_name: name.to_owned(),
+                        avatar_url: None,
+                    });
+                }
+            }
+        }
+        if !new.is_empty() {
+            self.emit(ClientEvent::ProfilesLoaded(new));
+        }
+    }
+
+    /// [`map::incoming`] with the names this client knows for system lines.
+    fn to_incoming(&self, g: &GroupMsg) -> zalor_model::IncomingMessage {
+        let names = self.names();
+        map::incoming_named(g, &self.uid, &|uid| names.user(uid).map(str::to_owned))
+    }
+
+    /// Looks up the users the system lines among `msgs` mention without a name, then rewrites
+    /// the lines (a `NoticeUpdated` each) that now read differently.
+    fn resolve_notices(self: &Arc<Self>, conv: &ConvId, msgs: &[GroupMsg]) {
+        let pending: Vec<(GroupMsg, zalor_model::IncomingMessage, Vec<String>)> = msgs
+            .iter()
+            .filter_map(|g| {
+                let unnamed = zalo_client::content::notice_unnamed_users(g);
+                let names = self.names();
+                let unknown: Vec<String> = unnamed
+                    .into_iter()
+                    .filter(|u| names.user(u).is_none())
+                    .collect();
+                drop(names);
+                (!unknown.is_empty()).then(|| (g.clone(), self.to_incoming(g), unknown))
+            })
+            .collect();
+        if pending.is_empty() {
+            return;
+        }
+        let (live, conv) = (self.clone(), conv.clone());
+        tokio::spawn(async move {
+            let all: Vec<&str> = pending
+                .iter()
+                .flat_map(|(_, _, u)| u.iter().map(String::as_str))
+                .collect();
+            let (users, _) = live.names().take_missing(all, []);
+            look_up_users(&live, &users).await;
+            for (g, before, _) in pending {
+                let now = live.to_incoming(&g);
+                if now.body != before.body
+                    && let zalor_model::MessageBody::Notice(text) = now.body
+                {
+                    live.emit(ClientEvent::NoticeUpdated {
+                        conv: conv.clone(),
+                        msg: before.server_id,
+                        text,
+                    });
+                }
+            }
         });
     }
 
@@ -376,14 +484,25 @@ impl<T: Transport + 'static> Live<T> {
             tokio::spawn(resolve_users(self.clone(), vec![uid]));
         }
         self.emit(ClientEvent::MessageReceived {
-            conv,
-            message: map::incoming(&g, &self.uid),
+            conv: conv.clone(),
+            message: self.to_incoming(&g),
         });
+        self.resolve_notices(&conv, std::slice::from_ref(&g));
         if thread == ThreadKind::Group || !is_self(g.uid_from.as_str(), &self.uid) {
             self.remember([&g]);
             let _ = self.receipts.send((thread, g));
         }
     }
+}
+
+fn text_now_for<T: Transport + 'static>(
+    live: &Live<T>,
+    c: &zalo_realtime::ControlEvent,
+) -> Option<String> {
+    let names = live.names();
+    zalo_client::content::group_event_text(&c.act, &c.data, &live.uid, |uid| {
+        names.user(uid).map(str::to_owned)
+    })
 }
 
 /// Looks up user names the cache does not have and emits them as profiles.
@@ -519,6 +638,7 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::ConversationsLoaded(
         rows.iter().map(map::conversation).collect(),
     ));
+    group_avatars::spawn(&live, &list.groups);
 }
 
 /// 1-1 history: the copy synced from the phone, or a notice that points at the sync.
@@ -606,15 +726,16 @@ async fn load_group_history<T: Transport + 'static>(
             live.remember(&page.group_msgs);
             live.know(&conv, &page.group_msgs);
             live.emit(ClientEvent::HistoryLoaded {
-                conv,
+                conv: conv.clone(),
                 messages: page
                     .group_msgs
                     .iter()
-                    .map(|m| map::incoming(m, &live.uid))
+                    .map(|m| live.to_incoming(m))
                     .collect(),
                 // An empty page has no oldest message to page back from.
                 has_older: page.has_more != 0 && !page.group_msgs.is_empty(),
             });
+            live.resolve_notices(&conv, &page.group_msgs);
         }
         Err(e) => {
             log::warn!("history for {conv} failed: {e}");

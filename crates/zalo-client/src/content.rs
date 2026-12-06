@@ -610,7 +610,7 @@ fn call_log(p: &Value, action: &str) -> CallLog {
 
 /// The text of a system or custom line: the phone's rendered label, else the localised `msg`
 /// (`params.msg`, `params.customMsg.msg`, `params.custom_message.msg`).
-fn notice_text(m: &GroupMsg, c: &Value, p: &Value) -> String {
+fn notice_text(m: &GroupMsg, c: &Value, p: &Value, names: Names<'_>) -> String {
     let label = s(c, "label");
     if !label.is_empty() {
         return label;
@@ -624,7 +624,7 @@ fn notice_text(m: &GroupMsg, c: &Value, p: &Value) -> String {
     ] {
         let Some(msg) = found else { continue };
         // `%1$s` placeholders name users and times (`highLightsV2`).
-        let line = template::substitute(&localised(msg), highlights, &|_| "Someone".to_owned());
+        let line = template::substitute(&localised(msg), highlights, &|uid| known_name(names, uid));
         if !line.is_empty() {
             return line;
         }
@@ -650,9 +650,37 @@ pub fn group_event_group(data: &Value) -> Option<String> {
     (!id.is_empty()).then_some(id)
 }
 
-/// Who did a group control event (`sourceId`), empty when unknown.
+/// Who did a group control event (`sourceId`, else the group's `creatorId`), empty when
+/// unknown.
 pub fn group_event_actor(data: &Value) -> String {
-    s(data, "sourceId")
+    or(s(data, "sourceId"), s(data, "creatorId"))
+}
+
+/// The users a group control event mentions that `name` and the event itself cannot name:
+/// the actor and the `updateMembers` without a `dName`. The caller looks them up.
+pub fn group_event_unknown_users(
+    data: &Value,
+    self_uid: &str,
+    name: impl Fn(&str) -> Option<String>,
+) -> Vec<String> {
+    let mut out = Vec::new();
+    let known = |uid: &str| uid == self_uid || name(uid).is_some_and(|n| !n.is_empty());
+    let actor = group_event_actor(data);
+    if !actor.is_empty() && !known(&actor) {
+        out.push(actor);
+    }
+    for m in data
+        .get("updateMembers")
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+    {
+        let id = s(m, "id");
+        if !id.is_empty() && s(m, "dName").is_empty() && !known(&id) && !out.contains(&id) {
+            out.push(id);
+        }
+    }
+    out
 }
 
 /// A group control event as a system line ("Lan joined the group"), from the PC client's
@@ -668,7 +696,7 @@ pub fn group_event_text(
     self_uid: &str,
     name: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
-    let actor_id = s(data, "sourceId");
+    let actor_id = group_event_actor(data);
     let is_me = |uid: &str| !uid.is_empty() && uid == self_uid;
     let actor = if is_me(&actor_id) {
         "You".to_owned()
@@ -688,6 +716,12 @@ pub fn group_event_text(
                         "You".to_owned()
                     } else {
                         or(s(m, "dName"), name(&id).unwrap_or_default())
+                    };
+                    // Someone the event names by uid only and nobody knows yet.
+                    let n = if n.is_empty() && !id.is_empty() {
+                        "Someone".to_owned()
+                    } else {
+                        n
                     };
                     (!n.is_empty()).then_some((id, n))
                 })
@@ -758,9 +792,46 @@ pub fn group_event_text(
 
 /// The content of `m`. See the module docs.
 pub fn parse(m: &GroupMsg) -> Parsed {
+    parse_named(m, &|_| None)
+}
+
+/// A display name by uid, from whatever the caller knows.
+pub type Names<'a> = &'a dyn Fn(&str) -> Option<String>;
+
+/// The name a system line shows for `uid`: the known one, else a generic word.
+fn known_name(names: Names<'_>, uid: &str) -> String {
+    names(uid)
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Someone".to_owned())
+}
+
+/// [`parse`], with `names` to fill in the users a system line mentions without naming them.
+pub fn parse_named(m: &GroupMsg, names: Names<'_>) -> Parsed {
     let quote = quote(m);
-    let content = parse_content(m);
+    let content = parse_content(m, names);
     Parsed { content, quote }
+}
+
+/// The uids a system line of `m` mentions without a name in the message itself
+/// (`highLightsV2` entries with a `uid` and no `dpn`), for the caller to look up.
+pub fn notice_unnamed_users(m: &GroupMsg) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut scan = |v: &Value| {
+        if let Some(list) = v.get("highLightsV2").and_then(Value::as_array) {
+            for h in list {
+                let uid = s(h, "uid");
+                if !uid.is_empty() && s(h, "dpn").is_empty() && !out.contains(&uid) {
+                    out.push(uid);
+                }
+            }
+        }
+    };
+    let content = object(Some(&m.content));
+    let params = object(content.get("params"));
+    scan(&params);
+    scan(&object(params.get("customMsg")));
+    scan(&object(params.get("custom_message")));
+    out
 }
 
 fn unsupported(kind: &str) -> Content {
@@ -769,7 +840,7 @@ fn unsupported(kind: &str) -> Content {
     }
 }
 
-fn parse_content(m: &GroupMsg) -> Content {
+fn parse_content(m: &GroupMsg, names: Names<'_>) -> Content {
     let kind = m.msg_type.as_str();
     if m.extra.get("recalled").and_then(Value::as_bool) == Some(true) || kind == "chat.undo" {
         return Content::Recalled;
@@ -782,7 +853,7 @@ fn parse_content(m: &GroupMsg) -> Content {
         let line = template::substitute(
             &localised(custom.get("msg").unwrap_or(&Value::Null)),
             custom.get("highLightsV2"),
-            &|_| "Someone".to_owned(),
+            &|uid| known_name(names, uid),
         );
         return if line.is_empty() {
             Content::Recalled
@@ -804,7 +875,7 @@ fn parse_content(m: &GroupMsg) -> Content {
                 }
                 let mut inner = m.clone();
                 inner.content = parsed;
-                parse_content(&inner)
+                parse_content(&inner, names)
             }
             "chat.todo" => Content::Todo(body.clone()),
             "chat.system" => Content::Notice(body.clone()),
@@ -812,18 +883,18 @@ fn parse_content(m: &GroupMsg) -> Content {
             _ => text(m, body.clone()),
         },
         Value::Number(x) => text(m, x.to_string()),
-        Value::Object(_) => parse_object(m, kind, &m.content),
-        _ => parse_object(m, kind, &Value::Object(Map::new())),
+        Value::Object(_) => parse_object(m, kind, &m.content, names),
+        _ => parse_object(m, kind, &Value::Object(Map::new()), names),
     }
 }
 
 /// A message whose `content` is an object (attachments, cards, system lines).
-fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
+fn parse_object(m: &GroupMsg, kind: &str, content: &Value, names: Names<'_>) -> Content {
     let params = object(content.get("params"));
     match kind {
         // A system line in a text message (`msginfo.actionlist`, MSG_INFO_CHAT).
         "webchat" | "chat.text" if s(content, "action") == "msginfo.actionlist" => {
-            Content::Notice(notice_text(m, content, &params))
+            Content::Notice(notice_text(m, content, &params, names))
         }
         "webchat" | "chat.text" => text(m, first(content, &["title", "msg", "description"])),
         "chat.photo" | "chat.doodle" => Content::Photo(photo(content, &params)),
@@ -837,20 +908,20 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
             let item = params.get("item").cloned().unwrap_or(Value::Null);
             Content::Todo(or(first(&item, &["content"]), s(content, "title")))
         }
-        "group.poll" | "chat.poll" => poll(m, content, &params),
+        "group.poll" | "chat.poll" => poll(m, content, &params, names),
         "chat.ecard" => Content::Template(template::ecard(content, &params)),
         "chat.webcontent" | "chat.webcontent.v2" => {
             // Text only: a system line, as the phone shows it; with buttons, a card.
-            match template::widget(content, &params, &|_| "Someone".to_owned()) {
+            match template::widget(content, &params, &|uid| known_name(names, uid)) {
                 Some(t) if t.buttons.is_empty() => Content::Notice(t.preview),
                 Some(t) => Content::Template(t),
                 None => unsupported(kind),
             }
         }
-        "chat.recommended" | "chat.link" => recommended(m, kind, content, &params),
-        "chat.system" | "chat.group" => Content::Notice(notice_text(m, content, &params)),
+        "chat.recommended" | "chat.link" => recommended(m, kind, content, &params, names),
+        "chat.system" | "chat.group" => Content::Notice(notice_text(m, content, &params, names)),
         other if other.starts_with("group.") || is_custom_notice(&params) => {
-            let line = notice_text(m, content, &params);
+            let line = notice_text(m, content, &params, names);
             if line.is_empty() {
                 unsupported(kind)
             } else {
@@ -865,9 +936,9 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
 }
 
 /// `group.poll`: `create` is a card with the question; votes and changes are lines.
-fn poll(m: &GroupMsg, content: &Value, params: &Value) -> Content {
+fn poll(m: &GroupMsg, content: &Value, params: &Value, names: Names<'_>) -> Content {
     let action = s(content, "action");
-    let label = notice_text(m, content, params);
+    let label = notice_text(m, content, params, names);
     let poll_id = s(params, "pollId").parse().ok();
     if action == "create" || action.is_empty() && s(content, "label").is_empty() {
         Content::Poll {
@@ -888,7 +959,13 @@ fn poll(m: &GroupMsg, content: &Value, params: &Value) -> Content {
 }
 
 /// `chat.recommended` (by `action`), links, e-cards and zinstant cards.
-fn recommended(m: &GroupMsg, kind: &str, content: &Value, params: &Value) -> Content {
+fn recommended(
+    m: &GroupMsg,
+    kind: &str,
+    content: &Value,
+    params: &Value,
+    names: Names<'_>,
+) -> Content {
     let action = s(content, "action");
     match action.as_str() {
         "recommened.user" | "recommend.user" | "recommened.vip" => {
@@ -899,7 +976,7 @@ fn recommended(m: &GroupMsg, kind: &str, content: &Value, params: &Value) -> Con
         | "recommened.groupcall"
         | "recommened.calling"
         | "recommened.receivecall" => Content::Call(call_log(params, &action)),
-        _ if is_custom_notice(params) => Content::Notice(notice_text(m, content, params)),
+        _ if is_custom_notice(params) => Content::Notice(notice_text(m, content, params, names)),
         _ if !first(content, &["href"]).is_empty() || !s(content, "title").is_empty() => {
             Content::Link(link(content, params))
         }
