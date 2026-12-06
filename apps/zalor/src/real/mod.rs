@@ -20,7 +20,7 @@
 //! | `SendText` (1-1) | none: `SendFailed` (the 1-1 send was not captured) |
 //! | `MarkRead` (group) | `group/deliveredv2` with `seen` 1 for the message (when known) + `subtab/seen` |
 //! | `MarkRead` (1-1) | none (no seen call was captured) |
-//! | `React` | none: an error notice |
+//! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
 //!
@@ -29,8 +29,10 @@
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
 mod call;
+mod known;
 mod map;
 mod platform;
+mod social;
 #[cfg(test)]
 mod tests;
 
@@ -43,6 +45,7 @@ use std::time::Duration;
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
+use zalo_client::api::pins::pin_event;
 use zalo_client::api::{GetMe, GroupDelivered, GroupMsg, SendGroupText, SubtabSeen};
 use zalo_client::compose::{Names, fetch_chat_list, fetch_group_history, fetch_names, is_self};
 use zalo_client::imei::DeviceId;
@@ -129,6 +132,10 @@ struct Live<T> {
     names: Mutex<Names>,
     recent: Mutex<VecDeque<GroupMsg>>,
     receipts: UnboundedSender<GroupMsg>,
+    /// Messages handed to the model, for reactions and pins ([`known`]).
+    known: Mutex<known::KnownMessages>,
+    /// Pin boards and seen reactions ([`social`]).
+    social: Mutex<social::Social>,
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -162,11 +169,19 @@ impl<T: Transport + 'static> Live<T> {
         match blocking(move || store.load(group, &id_owned)).await {
             Ok(Some(stored)) => {
                 let conv = stored.to_synced();
-                stored
+                let thread = if group {
+                    ThreadKind::Group
+                } else {
+                    ThreadKind::User
+                };
+                let conv_id = map::conv_id(thread, id);
+                let msgs: Vec<GroupMsg> = stored
                     .messages
                     .iter()
-                    .map(|m| map::incoming(&to_group_msg(&conv, m, &self.uid), &self.uid))
-                    .collect()
+                    .map(|m| to_group_msg(&conv, m, &self.uid))
+                    .collect();
+                self.know(&conv_id, &msgs);
+                msgs.iter().map(|g| map::incoming(g, &self.uid)).collect()
             }
             Ok(None) => Vec::new(),
             Err(e) => {
@@ -185,6 +200,22 @@ impl<T: Transport + 'static> Live<T> {
 
     fn names(&self) -> MutexGuard<'_, Names> {
         self.names.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn known(&self) -> MutexGuard<'_, known::KnownMessages> {
+        self.known.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn social(&self) -> MutexGuard<'_, social::Social> {
+        self.social.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Remembers messages of `conv` for reactions and pins.
+    fn know<'a>(&self, conv: &ConvId, msgs: impl IntoIterator<Item = &'a GroupMsg>) {
+        let mut known = self.known();
+        for m in msgs {
+            known.insert(conv, m);
+        }
     }
 
     fn remember<'a>(&self, msgs: impl IntoIterator<Item = &'a GroupMsg>) {
@@ -238,6 +269,7 @@ impl<T: Transport + 'static> Live<T> {
             is_self(g.uid_from.as_str(), &self.uid)
         );
         self.learn_senders([&g]);
+        self.know(&conv, [&g]);
         let uid = g.uid_from.to_string();
         if !is_self(&uid, &self.uid) && self.names().user(&uid).is_none() {
             tokio::spawn(resolve_users(self.clone(), vec![uid]));
@@ -444,6 +476,7 @@ async fn load_group_history<T: Transport + 'static>(
             }
             live.learn_senders(&page.group_msgs);
             live.remember(&page.group_msgs);
+            live.know(&conv, &page.group_msgs);
             live.emit(ClientEvent::HistoryLoaded {
                 conv,
                 messages: page
@@ -679,11 +712,13 @@ async fn apply_synced<T: Transport + 'static>(live: &Arc<Live<T>>, result: &Sync
             ThreadKind::User
         };
         let conv = map::conv_id(thread, id);
-        let messages: Vec<_> = c
+        let msgs: Vec<GroupMsg> = c
             .messages
             .iter()
-            .map(|m| map::incoming(&to_group_msg(c, m, &live.uid), &live.uid))
+            .map(|m| to_group_msg(c, m, &live.uid))
             .collect();
+        live.know(&conv, &msgs);
+        let messages: Vec<_> = msgs.iter().map(|g| map::incoming(g, &live.uid)).collect();
         let (kind, name) = {
             let names = live.names();
             if c.group {
@@ -996,6 +1031,8 @@ impl<P: Platform> Runner<P> {
             names: Mutex::new(Names::new()),
             recent: Mutex::new(VecDeque::new()),
             receipts,
+            known: Mutex::default(),
+            social: Mutex::default(),
         });
         live.names()
             .insert_user(&session.uid, &account.display_name);
@@ -1225,9 +1262,13 @@ impl<P: Platform> Runner<P> {
                     reason: "not signed in".into(),
                 }),
             },
-            Command::React { .. } => self.emit(ClientEvent::Error {
-                message: "Reactions are not supported yet.".into(),
-            }),
+            c @ (Command::React { .. }
+            | Command::LoadPins { .. }
+            | Command::Pin { .. }
+            | Command::Unpin { .. }) => match live {
+                Some(live) => social::command(live, c),
+                None => self.emit(social::signed_out(c)),
+            },
             Command::SyncFromPhone => self.start_sync(),
             Command::CancelSync => {
                 if let Some(cancel) = &self.sync_cancel {
@@ -1364,24 +1405,8 @@ impl<P: Platform> Runner<P> {
                 }
             }
             RealtimeEvent::Reaction(r) => {
-                let conv = map::conv_id(r.thread, &r.thread_id);
-                let user = map::sender(&r.uid_from, &live.uid);
-                let emoji = map::reaction_emoji(&r.icon);
-                let mut targets: Vec<String> = r
-                    .targets
-                    .iter()
-                    .filter_map(|t| t.global_msg_id.clone())
-                    .collect();
-                if targets.is_empty() {
-                    targets.extend(r.msg_id.clone());
-                }
-                for msg in targets {
-                    self.emit(ClientEvent::ReactionChanged {
-                        conv: conv.clone(),
-                        msg: MsgId::new(msg),
-                        user: user.clone(),
-                        emoji: emoji.clone(),
-                    });
+                for event in social::reaction_events(&live, &r) {
+                    self.emit(event);
                 }
             }
             RealtimeEvent::Undo(u) => {
@@ -1398,6 +1423,17 @@ impl<P: Platform> Runner<P> {
                     ts: c.ts,
                 }) {
                     log::info!("a voip control arrived with no call task running");
+                }
+            }
+            RealtimeEvent::Control(c) | RealtimeEvent::Action(c)
+                if let Some(change) = pin_event(&c.act_type, &c.act, &c.data) =>
+            {
+                let (events, reload) = social::pin_change(&live, change);
+                for event in events {
+                    self.emit(event);
+                }
+                for conv in reload {
+                    tokio::spawn(social::load_pins(live.clone(), conv));
                 }
             }
             RealtimeEvent::FrameError { cmd, error, .. } => {

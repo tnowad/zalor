@@ -1,0 +1,582 @@
+//! Message reactions, after Zalo PC (docs/re/reactions-and-pins.md §1):
+//!
+//! - The react button beside a hovered bubble shows the account's latest icon (a like when it
+//!   has none). A click reacts with that icon once more; hovering opens the palette of six icons,
+//!   plus an × that takes all the own reactions back once there are some.
+//! - The summary chip on the bubble's corner shows the three most used icons and the total
+//!   (999, then 1k, 1k+, … 9k+). Hovering names who reacted; a click opens the dialog.
+//! - The "who reacted" dialog has an "All" tab and one tab per icon, most used first; each row
+//!   is a person with their icons and count.
+//!
+//! Zalo counts every tap, so one person can react many times and with several icons.
+
+use egui::{
+    Align, Align2, Color32, CornerRadius, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Stroke,
+    Ui, Vec2, vec2,
+};
+use zalor_model::{ConvId, Reactions, State, UserId};
+
+use crate::{avatar, icons, modal, theme};
+
+/// The palette, in Zalo's order: haha, angry, cry, like, wow, heart.
+pub const PALETTE: [&str; 6] = ["😆", "😡", "😢", "👍", "😮", "❤"];
+/// The quick reaction when the account has not reacted yet.
+pub const QUICK: &str = "👍";
+/// Icons shown in the summary chip.
+const CHIP_ICONS: usize = 3;
+/// Icons shown per person in the dialog.
+const ROW_ICONS: usize = 6;
+const CELL: f32 = 34.0;
+
+/// What the user picked on the button or the palette.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Pick {
+    /// React once more with this icon.
+    Icon(String),
+    /// Take all the own reactions back.
+    Remove,
+}
+
+impl Pick {
+    /// As the model's `react` argument.
+    pub fn icon(&self) -> Option<&str> {
+        match self {
+            Self::Icon(i) => Some(i),
+            Self::Remove => None,
+        }
+    }
+}
+
+/// A count as Zalo shows it: up to 999, then `1k`, `1k+`, …, at most `9k+`.
+pub fn count_text(n: u32) -> String {
+    match n {
+        0..=999 => n.to_string(),
+        1000..=9999 if n.is_multiple_of(1000) => format!("{}k", n / 1000),
+        1000..=9999 => format!("{}k+", n / 1000),
+        _ => "9k+".to_owned(),
+    }
+}
+
+/// The chip's icons (the three most used) and its count, or `None` without reactions.
+pub fn chip_text(r: &Reactions) -> Option<(String, String)> {
+    let summary = r.summary();
+    if summary.is_empty() {
+        return None;
+    }
+    let icons: String = summary.iter().take(CHIP_ICONS).map(|(e, _)| *e).collect();
+    Some((icons, count_text(r.total())))
+}
+
+/// The chip's hover text: the names, most reactions first.
+pub fn chip_hover(state: &State, r: &Reactions) -> String {
+    const NAMES: usize = 5;
+    let people = r.people();
+    let mut names: Vec<&str> = people
+        .iter()
+        .take(NAMES)
+        .map(|(u, _)| state.display_name(u))
+        .collect();
+    if people.len() > NAMES {
+        let more = format!("and {} more", people.len() - NAMES);
+        return format!("{}, {more}", names.join(", "));
+    }
+    let last = names.pop().unwrap_or_default();
+    if names.is_empty() {
+        last.to_owned()
+    } else {
+        format!("{} and {last}", names.join(", "))
+    }
+}
+
+fn emoji_cell(ui: &mut Ui, text: &str, hint: &str) -> egui::Response {
+    ui.add_sized(
+        [CELL, CELL],
+        egui::Button::new(RichText::new(text).font(FontId::proportional(22.0)))
+            .frame_when_inactive(false),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(hint)
+}
+
+/// The palette row: the six icons, then × when the account has reactions to take back.
+pub fn palette(ui: &mut Ui, has_mine: bool) -> Option<Pick> {
+    let mut pick = None;
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 2.0;
+        for emoji in PALETTE {
+            if emoji_cell(ui, emoji, "React").clicked() {
+                pick = Some(Pick::Icon(emoji.to_owned()));
+            }
+        }
+        if has_mine {
+            let p = theme::palette(ui);
+            let x = ui
+                .add_sized(
+                    [CELL, CELL],
+                    egui::Button::new(
+                        RichText::new(icons::X)
+                            .font(FontId::proportional(16.0))
+                            .color(p.text_secondary),
+                    )
+                    .frame_when_inactive(false),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Remove my reactions");
+            if x.clicked() {
+                pick = Some(Pick::Remove);
+            }
+        }
+    });
+    pick
+}
+
+/// The react button at `rect` for the message with row id `uid`: a click reacts with `current`
+/// (the account's latest icon) or a like; hovering opens the palette above it, which stays open
+/// while the pointer is on the button or the palette.
+pub fn react_button(
+    ui: &Ui,
+    uid: u64,
+    rect: Rect,
+    current: Option<&str>,
+    has_mine: bool,
+) -> Option<Pick> {
+    let p = theme::palette(ui);
+    let id = ui.scope_id().with(("react", uid));
+    let button = ui
+        .interact(rect, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let palette_id = id.with("palette");
+    let open_rect: Option<Rect> = ui.data(|d| d.get_temp(palette_id));
+    let hover_at = ui.ctx().pointer_hover_pos();
+    let over_palette = open_rect
+        .zip(hover_at)
+        .is_some_and(|(r, at)| r.expand(6.0).contains(at));
+    let open = button.hovered() || over_palette;
+
+    let (ring, fg) = if button.hovered() {
+        (p.primary, p.primary)
+    } else {
+        (p.divider, p.text_secondary)
+    };
+    let painter = ui.painter();
+    painter.circle(
+        rect.center(),
+        rect.width() / 2.0,
+        p.surface,
+        Stroke::new(1.0, ring),
+    );
+    match current {
+        Some(icon) => {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                icon,
+                FontId::proportional(14.0),
+                p.text,
+            );
+        }
+        None => {
+            painter.text(
+                rect.center(),
+                Align2::CENTER_CENTER,
+                icons::THUMBS_UP,
+                FontId::proportional(14.0),
+                fg,
+            );
+        }
+    }
+
+    let mut pick = None;
+    if button.clicked() {
+        pick = Some(Pick::Icon(current.unwrap_or(QUICK).to_owned()));
+    }
+    if open {
+        let cells = if has_mine { 7.0 } else { 6.0 };
+        let width = CELL * cells + 16.0;
+        let screen = ui.ctx().content_rect();
+        let x = (rect.center().x - width / 2.0).clamp(
+            screen.min.x + 4.0,
+            (screen.max.x - width - 4.0).max(screen.min.x),
+        );
+        let at = Pos2::new(x, rect.min.y - CELL - 20.0);
+        let shown = egui::Area::new(palette_id)
+            .order(egui::Order::Foreground)
+            .fixed_pos(at)
+            .show(ui.ctx(), |ui| {
+                egui::Frame::popup(ui.style())
+                    .corner_radius(CornerRadius::same(20))
+                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .show(ui, |ui| palette(ui, has_mine))
+                    .inner
+            });
+        // The gap between the button and the palette counts as the palette.
+        let keep = shown.response.rect.union(rect);
+        ui.data_mut(|d| d.insert_temp(palette_id, keep));
+        if let Some(p) = shown.inner {
+            pick = Some(p);
+            ui.data_mut(|d| d.remove::<Rect>(palette_id));
+        }
+    } else if open_rect.is_some() {
+        ui.data_mut(|d| d.remove::<Rect>(palette_id));
+    }
+    let _ = button.on_hover_text(match current {
+        Some(_) => "React again (hover for more)",
+        None => "Like (hover for more)",
+    });
+    pick
+}
+
+/// Whether the palette of row `uid` is open (keeps the react button shown while it is).
+pub fn palette_open(ui: &Ui, uid: u64) -> bool {
+    let id = ui.scope_id().with(("react", uid)).with("palette");
+    ui.data(|d| d.get_temp::<Rect>(id)).is_some()
+}
+
+/// The "who reacted" dialog for one message.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WhoReacted {
+    pub conv: ConvId,
+    /// The message's row id.
+    pub uid: u64,
+    /// The selected tab: `None` for "All", else an icon.
+    pub tab: Option<String>,
+}
+
+impl WhoReacted {
+    pub fn new(conv: ConvId, uid: u64) -> Self {
+        Self {
+            conv,
+            uid,
+            tab: None,
+        }
+    }
+
+    /// Shows the dialog. Returns `true` when it was closed (or the message has no reactions).
+    pub fn show(&mut self, ctx: &egui::Context, state: &State) -> bool {
+        let Some(r) = state
+            .messages(&self.conv)
+            .and_then(|w| w.by_uid(self.uid))
+            .map(|m| m.reactions.clone())
+            .filter(|r| !r.is_empty())
+        else {
+            return true;
+        };
+        let ((), closed) = modal::show(ctx, "zalor-who-reacted", "Reactions", 440.0, true, |ui| {
+            self.body(ui, state, &r);
+        });
+        closed
+    }
+
+    fn body(&mut self, ui: &mut Ui, state: &State, r: &Reactions) {
+        let p = theme::palette(ui);
+        let summary = r.summary();
+        if let Some(tab) = &self.tab
+            && !summary.iter().any(|(e, _)| e == tab)
+        {
+            self.tab = None;
+        }
+        ui.add_space(8.0);
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(12.0);
+            let all = format!("All {}", count_text(r.total()));
+            if ui.selectable_label(self.tab.is_none(), all).clicked() {
+                self.tab = None;
+            }
+            for (emoji, n) in &summary {
+                let label = RichText::new(format!("{emoji} {}", count_text(*n)))
+                    .font(FontId::proportional(15.0));
+                if ui
+                    .selectable_label(self.tab.as_deref() == Some(*emoji), label)
+                    .clicked()
+                {
+                    self.tab = Some((*emoji).to_owned());
+                }
+            }
+        });
+        ui.add_space(4.0);
+        let rule = ui.available_rect_before_wrap();
+        ui.painter()
+            .hline(rule.x_range(), rule.min.y, Stroke::new(1.0, p.divider));
+        ui.add_space(4.0);
+        let rows = people_rows(state, r, self.tab.as_deref());
+        egui::ScrollArea::vertical()
+            .max_height(360.0)
+            .auto_shrink([false, true])
+            .show(ui, |ui| {
+                for row in &rows {
+                    person_row(ui, state, row);
+                }
+            });
+        ui.add_space(8.0);
+    }
+}
+
+/// One person in the dialog: who, their icons (most used first) and their count.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PersonRow {
+    pub user: UserId,
+    pub icons: Vec<String>,
+    pub count: u32,
+}
+
+/// The dialog's rows for `tab` (`None`: everyone): most reactions first, then the account,
+/// then by name.
+pub fn people_rows(state: &State, r: &Reactions, tab: Option<&str>) -> Vec<PersonRow> {
+    let me = state.account().map(|a| &a.user_id);
+    let mut rows: Vec<PersonRow> = r
+        .people()
+        .into_iter()
+        .filter_map(|(user, total)| {
+            let mine = r.of_user(user);
+            let count = match tab {
+                None => total,
+                Some(t) => mine.iter().find(|(e, _)| *e == t).map(|(_, n)| *n)?,
+            };
+            Some(PersonRow {
+                user: user.clone(),
+                icons: mine
+                    .iter()
+                    .take(ROW_ICONS)
+                    .map(|(e, _)| (*e).to_owned())
+                    .collect(),
+                count,
+            })
+        })
+        .collect();
+    rows.sort_by(|a, b| {
+        b.count
+            .cmp(&a.count)
+            .then_with(|| (Some(&b.user) == me).cmp(&(Some(&a.user) == me)))
+            .then_with(|| state.display_name(&a.user).cmp(state.display_name(&b.user)))
+    });
+    rows
+}
+
+fn person_row(ui: &mut Ui, state: &State, row: &PersonRow) {
+    const HEIGHT: f32 = 52.0;
+    const AVATAR: f32 = 36.0;
+    let p = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
+    let name = state.display_name(&row.user);
+    avatar::show(
+        ui,
+        state,
+        Pos2::new(rect.min.x + 16.0 + AVATAR / 2.0, rect.center().y),
+        AVATAR,
+        (name, row.user.as_str()),
+        state
+            .profile(&row.user)
+            .and_then(|pr| pr.avatar_url.as_deref()),
+    );
+    let mut child = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(Rect::from_min_max(
+                Pos2::new(rect.min.x + 16.0 + AVATAR + 12.0, rect.min.y),
+                Pos2::new(rect.max.x - 16.0, rect.max.y),
+            ))
+            .layout(Layout::left_to_right(Align::Center)),
+    );
+    let label = if state.account().is_some_and(|a| a.user_id == row.user) {
+        format!("{name} (you)")
+    } else {
+        name.to_owned()
+    };
+    child.add(
+        egui::Label::new(
+            RichText::new(label)
+                .font(theme::regular(15.0))
+                .color(p.text),
+        )
+        .truncate(),
+    );
+    child.with_layout(Layout::right_to_left(Align::Center), |ui| {
+        ui.label(
+            RichText::new(count_text(row.count))
+                .font(theme::regular(13.0))
+                .color(p.text_secondary),
+        );
+        ui.label(RichText::new(row.icons.concat()).font(FontId::proportional(16.0)));
+    });
+}
+
+/// Paints the summary chip for `r` with its right edge at `right` and its centre on `y`.
+/// Returns its response (hover names the people; a click opens the dialog).
+pub fn paint_chip(
+    ui: &Ui,
+    state: &State,
+    id: Id,
+    r: &Reactions,
+    right: f32,
+    y: f32,
+    height: f32,
+) -> Option<egui::Response> {
+    let (icons, count) = chip_text(r)?;
+    let p = theme::palette(ui);
+    let painter = ui.painter();
+    let mut job = egui::text::LayoutJob::default();
+    job.append(
+        &icons,
+        0.0,
+        egui::TextFormat::simple(FontId::proportional(13.0), p.text),
+    );
+    job.append(
+        &format!(" {count}"),
+        0.0,
+        egui::TextFormat::simple(theme::regular(12.0), p.text_secondary),
+    );
+    let galley = painter.layout_job(job);
+    let size = Vec2::new(galley.size().x + 12.0, height);
+    let chip = Rect::from_min_size(Pos2::new(right - size.x, y - height / 2.0), size);
+    let response = ui
+        .interact(chip, id, Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let border = if response.hovered() {
+        p.primary
+    } else {
+        p.divider
+    };
+    painter.rect(
+        chip,
+        CornerRadius::same(10),
+        p.surface,
+        Stroke::new(1.0, border),
+        egui::StrokeKind::Inside,
+    );
+    painter.galley(
+        chip.center() - galley.size() / 2.0,
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    Some(response.on_hover_text(chip_hover(state, r)))
+}
+
+/// The width the chip needs (for the bubble's layout).
+pub fn chip_width(ui: &Ui, r: &Reactions) -> Option<f32> {
+    let (icons, count) = chip_text(r)?;
+    let painter = ui.painter();
+    let a = painter.layout_no_wrap(icons, FontId::proportional(13.0), Color32::WHITE);
+    let b = painter.layout_no_wrap(format!(" {count}"), theme::regular(12.0), Color32::WHITE);
+    Some(a.size().x + b.size().x + 12.0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use egui::epaint::text::{Fonts, TextOptions};
+    use zalor_model::{Account, ClientEvent};
+
+    fn reactions() -> Reactions {
+        let mut r = Reactions::new();
+        r.add("😆", &UserId::new("an"), 3);
+        r.add("❤", &UserId::new("me"), 1);
+        r.add("👍", &UserId::new("me"), 1);
+        r.add("👍", &UserId::new("bo"), 1);
+        r.add("😮", &UserId::new("bo"), 1);
+        r
+    }
+
+    fn state() -> State {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s
+    }
+
+    #[test]
+    fn palette_icons_have_glyphs() {
+        let mut fonts = Fonts::new(TextOptions::default(), crate::fonts::definitions());
+        for emoji in PALETTE.iter().chain([&QUICK]) {
+            assert!(
+                fonts.has_glyphs(&FontId::proportional(20.0), emoji),
+                "{emoji}"
+            );
+            assert_eq!(emoji.chars().count(), 1);
+        }
+    }
+
+    #[test]
+    fn counts_and_chip() {
+        assert_eq!(count_text(7), "7");
+        assert_eq!(count_text(999), "999");
+        assert_eq!(count_text(1000), "1k");
+        assert_eq!(count_text(1500), "1k+");
+        assert_eq!(count_text(25_000), "9k+");
+        assert_eq!(chip_text(&Reactions::new()), None);
+        // Top three by count (ties: first seen), and every tap counted.
+        assert_eq!(
+            chip_text(&reactions()),
+            Some(("😆👍❤".to_owned(), "7".to_owned()))
+        );
+        let s = state();
+        // Most reactions first, ties by user id.
+        assert_eq!(chip_hover(&s, &reactions()), "an, bo and Me");
+    }
+
+    #[test]
+    fn dialog_rows_by_tab() {
+        let s = state();
+        let r = reactions();
+        let all = people_rows(&s, &r, None);
+        let users: Vec<&str> = all.iter().map(|r| r.user.as_str()).collect();
+        // 3, then the account before bo on a tie of 2.
+        assert_eq!(users, vec!["an", "me", "bo"]);
+        assert_eq!(all[1].icons.len(), 2);
+        let likes = people_rows(&s, &r, Some("👍"));
+        assert_eq!(
+            likes
+                .iter()
+                .map(|r| (r.user.as_str(), r.count))
+                .collect::<Vec<_>>(),
+            vec![("me", 1), ("bo", 1)]
+        );
+        assert!(people_rows(&s, &r, Some("🎂")).is_empty());
+    }
+
+    #[test]
+    fn widgets_draw_headless() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let s = state();
+        let r = reactions();
+        let mut dialog = WhoReacted::new(ConvId::new("a"), 1);
+        for t in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(t);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                assert_eq!(palette(ui, true), None);
+                let rect = Rect::from_min_size(Pos2::new(300.0, 300.0), Vec2::splat(24.0));
+                assert_eq!(react_button(ui, 1, rect, Some("😆"), true), None);
+                assert!(!palette_open(ui, 1));
+                let chip =
+                    paint_chip(ui, &s, ui.scope_id().with("chip"), &r, 400.0, 200.0, 20.0).unwrap();
+                assert!(chip.rect.width() >= chip_width(ui, &r).unwrap() - 0.5);
+                assert!(
+                    paint_chip(
+                        ui,
+                        &s,
+                        ui.scope_id().with("none"),
+                        &Reactions::new(),
+                        0.0,
+                        0.0,
+                        20.0
+                    )
+                    .is_none()
+                );
+                dialog.body(ui, &s, &r);
+                dialog.tab = Some("👍".into());
+                dialog.body(ui, &s, &r);
+                // A tab whose icon is gone falls back to "All".
+                dialog.tab = Some("🎂".into());
+                dialog.body(ui, &s, &r);
+                assert_eq!(dialog.tab, None);
+            });
+            out.textures_delta.clear();
+        }
+        // The dialog closes itself when the message has no reactions.
+        assert!(dialog.show(&ctx, &s));
+    }
+}

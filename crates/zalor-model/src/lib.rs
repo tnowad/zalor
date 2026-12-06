@@ -12,6 +12,8 @@
 mod domain;
 mod event;
 mod ids;
+mod pins;
+mod reactions;
 mod state;
 pub mod text;
 mod window;
@@ -20,10 +22,12 @@ pub use domain::format_duration;
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ConnectionState,
     Conversation, ConversationKind, DeliveryStatus, IncomingMessage, Message, MessageBody, Preview,
-    Profile, QrImage, Reaction, Sticker, SyncPhase, SyncStatus,
+    Profile, QrImage, Sticker, SyncPhase, SyncStatus,
 };
 pub use event::{ClientEvent, Command};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+pub use pins::{PinBoard, PinnedMessage};
+pub use reactions::Reactions;
 pub use state::{HISTORY_PAGE, Media, QrLogin, QrPhase, Session, State};
 pub use window::MessageWindow;
 

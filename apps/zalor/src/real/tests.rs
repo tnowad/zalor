@@ -6,6 +6,11 @@ use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
 use serde_json::{Value, json};
+use zalo_client::api::pins::{
+    GetFriendPins, GetGroupPins, INVALID_BOARD_VERSION, PinGroupMessage, UnpinFriendTopics,
+    UnpinGroupTopic,
+};
+use zalo_client::api::unverified::{GroupReact, React};
 use zalo_client::api::{
     ApiCall, DecryptGlobalIds, GetFriends, GetGroupInfo, GetGroupList, GetGroupRecent, GetLastMsgs,
     GetMe, GetMiniProfiles, GroupDelivered, SendGroupText, SubtabSeen,
@@ -193,6 +198,8 @@ struct Harness {
     rt: tokio::runtime::Runtime,
     /// The platform's data directory (sync key, synced history).
     dir: TempDir,
+    /// What `board/pin/list` answers (`LoadPins` of a group); 1-1 boards answer empty.
+    group_pins: Arc<Mutex<Value>>,
 }
 
 impl Harness {
@@ -214,6 +221,19 @@ impl Harness {
         prepare: impl FnOnce(&std::path::Path),
     ) -> Self {
         let http = Arc::new(ScriptedTransport::new());
+        // Opening a conversation loads its pin board; answered by route so the scripted queue
+        // keeps its order.
+        let group_pins = Arc::new(Mutex::new(
+            json!({"items": [], "boardVersion": 0, "pinLimit": 10}),
+        ));
+        let pins = group_pins.clone();
+        http.route(&url::<GetGroupPins>(), move |_| {
+            let data = pins.lock().unwrap_or_else(PoisonError::into_inner).clone();
+            Ok(reply(encrypted(&data)))
+        });
+        http.route(&url::<GetFriendPins>(), |_| {
+            Ok(reply(encrypted(&json!({"data": [], "version": 0}))))
+        });
         script(&http);
         let (connector, server) = fake_connector();
         let store = Arc::new(Mutex::new(stored));
@@ -243,6 +263,7 @@ impl Harness {
                 .build()
                 .unwrap(),
             dir,
+            group_pins,
         }
     }
 
@@ -1275,4 +1296,379 @@ fn stored_sync_fills_the_chat_list_and_one_to_one_history() {
     let w = h.state.messages(&u9).unwrap();
     assert_eq!(w.len(), 1);
     assert!(w.notice().is_none());
+}
+
+// --- reactions and pins (docs/re/reactions-and-pins.md) ---------------------------------------
+
+/// A server refusal with `code`.
+fn api_error(code: i64) -> String {
+    json!({"error_code": code, "error_message": "refused"}).to_string()
+}
+
+/// The row id of message `id` in `conv`.
+fn row(h: &Harness, conv: &ConvId, id: &str) -> u64 {
+    h.state
+        .messages(conv)
+        .and_then(|w| w.by_server_id(&MsgId::new(id)))
+        .map(|m| m.uid)
+        .expect("message loaded")
+}
+
+/// `user`'s reactions on message `id` of `conv`, as `(emoji, count)`.
+fn reactions_of(h: &Harness, conv: &ConvId, id: &str, user: &str) -> Vec<(String, u32)> {
+    h.state
+        .messages(conv)
+        .and_then(|w| w.by_server_id(&MsgId::new(id)))
+        .map(|m| {
+            m.reactions
+                .of_user(&UserId::new(user))
+                .into_iter()
+                .map(|(e, n)| (e.to_owned(), n))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+/// The `message` JSON of the first `react_list` item of a reaction request.
+fn react_message(req: &HttpRequest) -> Value {
+    let p = params(req);
+    serde_json::from_str(p["react_list"][0]["message"].as_str().unwrap()).unwrap()
+}
+
+fn push_reaction(conn: &ServerConn, id: &str, from: &str, target: &str, icon: &str, r_type: i64) {
+    let content = json!({"rMsg": [{"gMsgID": target, "cMsgID": 1, "msgType": 2}],
+                         "rIcon": icon, "rType": r_type, "source": 6});
+    assert!(conn.push(
+        612,
+        0,
+        &json!({"lastActionId": id, "reacts": [], "reactGroups": [
+            {"msgId": id, "cliMsgId": "9", "uidFrom": from, "idTo": "g1",
+             "msgType": "chat.reaction", "content": content.to_string(), "ts": "1800000000100"}
+        ]}),
+    ));
+}
+
+#[test]
+fn reactions_are_sent_with_the_message_type_and_follow_realtime() {
+    let (mut h, conn) = restored();
+    conn.push(
+        521,
+        0,
+        &json!({"lastActionId": "10", "groupMsgs": [
+            {"msgId": "70", "cliMsgId": "1700000000001", "uidFrom": "u5", "idTo": "g1",
+             "dName": "Năm", "msgType": "chat.photo",
+             "content": {"title": "", "href": "https://x/p.jpg"}, "ts": "1800000000070"},
+        ]}),
+    );
+    h.run_until("the photo", |s, _| {
+        s.messages(&g1())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("70")).is_some())
+    });
+    let uid = row(&h, &g1(), "70");
+
+    // Optimistic: the model shows it before the server answers.
+    h.http.push_ok(
+        &url::<GroupReact>(),
+        200,
+        &encrypted(&json!({"msgIds": [70]})),
+    );
+    let command = h.state.react(&g1(), uid, Some("❤")).unwrap();
+    assert_eq!(
+        reactions_of(&h, &g1(), "70", UID),
+        vec![("❤".to_owned(), 1)]
+    );
+    h.send(command);
+    let sent = h.requests_to(&url::<GroupReact>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["grid"], "g1");
+    let m = react_message(&sent[0]);
+    assert_eq!(m["rIcon"], "/-heart");
+    assert_eq!(m["rType"], 5);
+    assert_eq!(m["rMsg"][0]["gMsgID"], "70");
+    assert_eq!(m["rMsg"][0]["cMsgID"], 1_700_000_000_001_u64);
+    // The photo's client type, from the stored message.
+    assert_eq!(m["rMsg"][0]["msgType"], 2);
+
+    // The echo of the own reaction settles it; someone else's adds; a repeat is dropped.
+    push_reaction(&conn, "r1", "0", "70", "/-heart", 5);
+    push_reaction(&conn, "r2", "u6", "70", ":>", 0);
+    push_reaction(&conn, "r2", "u6", "70", ":>", 0);
+    h.run_until("u6's reaction", |s, _| {
+        s.messages(&g1())
+            .and_then(|w| w.by_server_id(&MsgId::new("70")))
+            .is_some_and(|m| m.reactions.total() >= 2)
+    });
+    push_reaction(&conn, "r3", "u6", "70", ":-h", 20);
+    h.run_until("u6's second reaction", |s, _| {
+        s.messages(&g1())
+            .and_then(|w| w.by_server_id(&MsgId::new("70")))
+            .is_some_and(|m| m.reactions.total() >= 3)
+    });
+    assert_eq!(
+        reactions_of(&h, &g1(), "70", UID),
+        vec![("❤".to_owned(), 1)]
+    );
+    let mut theirs = reactions_of(&h, &g1(), "70", "u6");
+    theirs.sort();
+    assert_eq!(theirs, vec![("😆".to_owned(), 1), ("😡".to_owned(), 1)]);
+
+    // A refusal rolls the optimistic reaction back and says why.
+    h.http.push_ok(&url::<GroupReact>(), 200, &api_error(112));
+    let command = h.state.react(&g1(), uid, Some("😮")).unwrap();
+    h.send(command);
+    h.run_until("the rollback", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::ReactionFailed { .. }))
+    });
+    assert_eq!(
+        reactions_of(&h, &g1(), "70", UID),
+        vec![("❤".to_owned(), 1)]
+    );
+    assert!(h.state.last_error().unwrap().contains("Could not react"));
+
+    // Taking back sends rType -1; a removal from u6 clears theirs.
+    h.http
+        .push_ok(&url::<GroupReact>(), 200, &encrypted(&json!({})));
+    let command = h.state.react(&g1(), uid, None).unwrap();
+    h.send(command);
+    let sent = h.requests_to(&url::<GroupReact>(), 3);
+    let m = react_message(&sent[2]);
+    assert_eq!(
+        (m["rIcon"].as_str(), m["rType"].as_i64()),
+        (Some(""), Some(-1))
+    );
+    assert!(reactions_of(&h, &g1(), "70", UID).is_empty());
+    push_reaction(&conn, "r4", "u6", "70", "", -1);
+    h.run_until("u6's removal", |s, _| {
+        s.messages(&g1())
+            .and_then(|w| w.by_server_id(&MsgId::new("70")))
+            .is_some_and(|m| m.reactions.is_empty())
+    });
+}
+
+#[test]
+fn one_to_one_reactions_use_the_message_call() {
+    let (mut h, conn) = restored();
+    conn.push(
+        501,
+        0,
+        &json!({"msgs": [{"msgId": "80", "cliMsgId": "3", "uidFrom": "u3", "idTo": "0",
+            "msgType": "webchat", "content": "tin riêng", "ts": "1800000000080"}]}),
+    );
+    h.run_until("the 1-1 message", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("80")).is_some())
+    });
+    h.http
+        .push_ok(&url::<React>(), 200, &encrypted(&json!({"msgIds": [80]})));
+    let uid = row(&h, &u3(), "80");
+    let command = h.state.react(&u3(), uid, Some("👍")).unwrap();
+    h.send(command);
+    let sent = h.requests_to(&url::<React>(), 1);
+    assert_eq!(params(&sent[0])["toid"], "u3");
+    let m = react_message(&sent[0]);
+    assert_eq!(
+        (m["rIcon"].as_str(), m["rType"].as_i64()),
+        (Some("/-strong"), Some(3))
+    );
+    assert_eq!(m["rMsg"][0]["msgType"], 1);
+
+    // A message the backend never saw cannot be reacted to: rolled back with the reason.
+    h.send(Command::React {
+        conv: u3(),
+        msg: MsgId::new("999"),
+        emoji: Some("👍".into()),
+    });
+    h.run_until("the failure", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::ReactionFailed { reason, .. } if reason.contains("not loaded"))
+        })
+    });
+}
+
+/// A pinned-message topic as the server sends it.
+fn topic(id: &str, msg: &str, title: &str) -> Value {
+    json!({"id": id, "type": 2, "creatorId": "u5", "createTime": 1_800_000_000_000_i64,
+           "params": json!({"client_msg_id": "1", "global_msg_id": msg, "senderUid": "u5",
+                            "senderName": "Năm", "title": title, "msg_type": 1}).to_string()})
+}
+
+fn pinned_ids(h: &Harness, conv: &ConvId) -> Vec<String> {
+    h.state
+        .pins(conv)
+        .map(|b| {
+            b.items()
+                .iter()
+                .map(|p| p.msg.as_str().to_owned())
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn group_control(conn: &ServerConn, act: &str, data: &Value) {
+    assert!(conn.push(
+        601,
+        0,
+        &json!({"lastActionId": "1", "controls": [{"actionId": "1", "controlId": "1",
+            "content": {"act_type": "group", "act": act, "data": data.to_string()}}]}),
+    ));
+}
+
+#[test]
+#[allow(clippy::too_many_lines)] // one scenario, step by step
+fn group_pins_load_pin_unpin_and_follow_realtime() {
+    let (mut h, conn) = restored();
+    *h.group_pins.lock().unwrap() = json!({
+        "items": [topic("t1", "48", "older pin"),
+                  {"id": "n1", "type": 0, "params": "{\"title\":\"a note\"}"}],
+        "boardVersion": 7, "pinLimit": 10
+    });
+    conn.push(
+        521,
+        0,
+        &json!({"lastActionId": "10", "groupMsgs": [
+            {"msgId": "70", "cliMsgId": "1700000000001", "uidFrom": "u5", "idTo": "g1",
+             "dName": "Năm", "msgType": "webchat", "content": "pin me", "ts": "1800000000070"},
+        ]}),
+    );
+    h.run_until("the message", |s, _| {
+        s.messages(&g1())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("70")).is_some())
+    });
+    h.http.push_ok(
+        &url::<GetGroupRecent>(),
+        200,
+        &encrypted(&json!(json!({"hasMore": 0, "groupMsgs": []}).to_string())),
+    );
+    open(&mut h, &g1());
+    h.run_until("the pins", |s, _| {
+        s.pins(&g1()).is_some_and(zalor_model::PinBoard::is_loaded)
+    });
+    // Notes are not pinned messages.
+    assert_eq!(pinned_ids(&h, &g1()), vec!["48"]);
+    let pin = &h.state.pins(&g1()).unwrap().items()[0];
+    assert_eq!(pin.preview, "older pin");
+    assert_eq!(pin.sender, UserId::new("u5"));
+    assert_eq!(pin.pinned_by, Some(UserId::new("u5")));
+    let list = h.requests_to(&url::<GetGroupPins>(), 1);
+    assert_eq!(params(&list[0])["groupId"], "g1");
+
+    // Pin: createv2 with the message's params; the answer's topic goes on top.
+    h.http.push_ok(
+        &url::<PinGroupMessage>(),
+        200,
+        &encrypted(&topic("t2", "70", "pin me")),
+    );
+    let uid = row(&h, &g1(), "70");
+    let command = h.state.set_pinned(&g1(), uid, true).unwrap();
+    h.send(command);
+    h.run_until("pinned", |s, _| s.is_pinned(&g1(), &MsgId::new("70")));
+    assert_eq!(pinned_ids(&h, &g1()), vec!["70", "48"]);
+    let sent = h.requests_to(&url::<PinGroupMessage>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(
+        (p["grid"].as_str(), p["type"].as_i64()),
+        (Some("g1"), Some(2))
+    );
+    let topic_params: Value = serde_json::from_str(p["params"].as_str().unwrap()).unwrap();
+    assert_eq!(topic_params["global_msg_id"], "70");
+    assert_eq!(topic_params["title"], "pin me");
+    assert_eq!(topic_params["msg_type"], 1);
+
+    // Unpin with a stale board version: the board is reloaded and the call retried once.
+    *h.group_pins.lock().unwrap() = json!({
+        "items": [topic("t2", "70", "pin me"), topic("t1", "48", "older pin")],
+        "boardVersion": 9, "pinLimit": 10
+    });
+    h.http.push_ok(
+        &url::<UnpinGroupTopic>(),
+        200,
+        &api_error(INVALID_BOARD_VERSION),
+    );
+    h.http
+        .push_ok(&url::<UnpinGroupTopic>(), 200, &encrypted(&json!({})));
+    let command = h.state.set_pinned(&g1(), uid, false).unwrap();
+    h.send(command);
+    h.run_until("unpinned", |s, _| !s.is_pinned(&g1(), &MsgId::new("70")));
+    let sent = h.requests_to(&url::<UnpinGroupTopic>(), 2);
+    let retry = params(&sent[1]);
+    assert_eq!(retry["topic"]["topicId"], "t2");
+    assert_eq!(retry["topic"]["topicType"], 2);
+    assert_eq!(retry["boardVersion"], 9);
+
+    // Realtime: pinned elsewhere, then unpinned elsewhere.
+    group_control(
+        &conn,
+        "new_pin_topic",
+        &json!({"groupId": "g1", "topic": topic("t3", "71", "from the phone"),
+                "oldBoardVersion": 9, "boardVersion": 10}),
+    );
+    h.run_until("the realtime pin", |s, _| {
+        s.is_pinned(&g1(), &MsgId::new("71"))
+    });
+    assert_eq!(pinned_ids(&h, &g1()), vec!["71", "48"]);
+    group_control(
+        &conn,
+        "unpin_topic",
+        &json!({"groupId": "g1", "topic": {"id": "t3", "type": 2},
+                "oldBoardVersion": 10, "boardVersion": 11}),
+    );
+    h.run_until("the realtime unpin", |s, _| {
+        !s.is_pinned(&g1(), &MsgId::new("71"))
+    });
+    assert_eq!(pinned_ids(&h, &g1()), vec!["48"]);
+
+    // A full board: the pin fails with a readable reason and the board stays.
+    h.http
+        .push_ok(&url::<PinGroupMessage>(), 200, &api_error(268));
+    let command = h.state.set_pinned(&g1(), uid, true).unwrap();
+    h.send(command);
+    h.run_until("the failure", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::PinFailed { .. }))
+    });
+    assert!(h.state.last_error().unwrap().contains("full"));
+    assert_eq!(pinned_ids(&h, &g1()), vec!["48"]);
+}
+
+#[test]
+fn one_to_one_pins_use_the_friend_board() {
+    let (mut h, conn) = restored();
+    conn.push(
+        501,
+        0,
+        &json!({"msgs": [{"msgId": "80", "cliMsgId": "3", "uidFrom": "u3", "idTo": "0",
+            "msgType": "webchat", "content": "tin riêng", "ts": "1800000000080"}]}),
+    );
+    h.run_until("the 1-1 message", |s, _| {
+        s.messages(&u3())
+            .is_some_and(|w| w.by_server_id(&MsgId::new("80")).is_some())
+    });
+    open(&mut h, &u3());
+    h.run_until("the empty board", |s, _| {
+        s.pins(&u3()).is_some_and(zalor_model::PinBoard::is_loaded)
+    });
+    h.http.push_ok(
+        &url::<zalo_client::api::pins::PinFriendMessage>(),
+        200,
+        &encrypted(&json!({"data": {"id": "f1", "type": 2,
+            "params": "{\"global_msg_id\":\"80\",\"senderUid\":\"u3\",\"title\":\"tin riêng\",\"msg_type\":1}"},
+            "version": 3})),
+    );
+    let uid = row(&h, &u3(), "80");
+    let command = h.state.set_pinned(&u3(), uid, true).unwrap();
+    h.send(command);
+    h.run_until("pinned", |s, _| s.is_pinned(&u3(), &MsgId::new("80")));
+    assert_eq!(h.state.pins(&u3()).unwrap().items()[0].preview, "tin riêng");
+
+    h.http
+        .push_ok(&url::<UnpinFriendTopics>(), 200, &encrypted(&json!({})));
+    let command = h.state.set_pinned(&u3(), uid, false).unwrap();
+    h.send(command);
+    h.run_until("unpinned", |s, _| !s.is_pinned(&u3(), &MsgId::new("80")));
+    let sent = h.requests_to(&url::<UnpinFriendTopics>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["conversationId"], "u3");
+    assert_eq!(p["topics"][0]["topicId"], "f1");
+    assert_eq!(p["version"], 3);
 }

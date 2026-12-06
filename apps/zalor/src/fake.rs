@@ -23,7 +23,8 @@ use tokio::time::sleep;
 use zalor_model::{
     Account, Attachment, AttachmentKind, CallOutcome, CallPhase, ClientEvent, Command,
     ConnectionState, ConvId, Conversation, ConversationKind, IncomingMessage, LocalId, MessageBody,
-    MsgId, Preview, Profile, QrImage, Reaction, Sticker, SyncPhase, SyncStatus, Timestamp, UserId,
+    MsgId, PinnedMessage, Preview, Profile, QrImage, Reactions, Sticker, SyncPhase, SyncStatus,
+    Timestamp, UserId,
 };
 use zalor_ui::EventSink;
 
@@ -222,12 +223,16 @@ impl Backend for FakeBackend {
                     });
                 }
                 Command::React { conv, msg, emoji } => {
+                    // The server's echo of the own reaction (the model applied it already).
                     shared.emit(ClientEvent::ReactionChanged {
                         conv,
                         msg,
                         user: UserId::new(ME),
                         emoji,
                     });
+                }
+                c @ (Command::LoadPins { .. } | Command::Pin { .. } | Command::Unpin { .. }) => {
+                    fake_pin_command(&shared, c);
                 }
                 Command::SyncFromPhone => {
                     abort(&mut sync);
@@ -361,7 +366,7 @@ async fn send_flow(shared: Arc<Shared>, conv: ConvId, local_id: LocalId, text: S
             sender: UserId::new(ME),
             ts,
             body: MessageBody::Text(text.clone()),
-            reactions: Vec::new(),
+            reactions: zalor_model::Reactions::default(),
         },
     });
 
@@ -380,7 +385,7 @@ async fn send_flow(shared: Arc<Shared>, conv: ConvId, local_id: LocalId, text: S
             sender: UserId::new(peer),
             ts: now(),
             body: MessageBody::Text(format!("Đã nhận: “{text}”")),
-            reactions: Vec::new(),
+            reactions: zalor_model::Reactions::default(),
         },
         conv,
     });
@@ -402,7 +407,7 @@ async fn ping_flow(shared: Arc<Shared>) {
                 sender: UserId::new(uid),
                 ts: now(),
                 body: MessageBody::Text(format!("Tin nhắn mới số {k} từ nhóm")),
-                reactions: Vec::new(),
+                reactions: zalor_model::Reactions::default(),
             },
             conv,
         });
@@ -733,14 +738,11 @@ fn history_message(conv: &FakeConv, i: u32, epoch: i64) -> IncomingMessage {
         }),
         _ => MessageBody::Text(SAMPLES[(i as usize) % SAMPLES.len()].to_owned()),
     };
-    let reactions = if i % 7 == 2 {
-        vec![Reaction {
-            user: UserId::new(conv.members[0].0),
-            emoji: "❤".into(),
-        }]
-    } else {
-        Vec::new()
-    };
+    let mut reactions = Reactions::default();
+    if i % 7 == 2 {
+        reactions.add("❤", &UserId::new(conv.members[0].0), 2);
+        reactions.add("😆", &UserId::new(conv.members[0].0), 1);
+    }
     IncomingMessage {
         server_id: MsgId::new(format!("{}-h{i}", conv.id)),
         local_id: None,
@@ -749,6 +751,48 @@ fn history_message(conv: &FakeConv, i: u32, epoch: i64) -> IncomingMessage {
         body,
         reactions,
     }
+}
+
+/// The pin commands: one pinned message per conversation, pins and unpins always succeed.
+fn fake_pin_command(shared: &Shared, command: Command) {
+    let event = match command {
+        Command::LoadPins { conv } => {
+            let pins = fake_pin(&conv, shared.epoch).into_iter().collect();
+            ClientEvent::PinsLoaded { conv, pins }
+        }
+        Command::Pin { conv, msg } => match pin_for(&conv, &msg, shared.epoch) {
+            Some(pin) => ClientEvent::PinAdded { conv, pin },
+            None => ClientEvent::PinFailed {
+                conv,
+                msg,
+                reason: "Could not pin the message: unknown in the demo.".into(),
+            },
+        },
+        Command::Unpin { conv, msg } => ClientEvent::PinRemoved { conv, msg },
+        _ => return,
+    };
+    shared.emit(event);
+}
+
+/// A pinned message for the history message `msg` of `conv` (ids `<conv>-h<i>`).
+fn pin_for(conv: &ConvId, msg: &MsgId, epoch: i64) -> Option<PinnedMessage> {
+    let fake = catalog().into_iter().find(|c| c.id == conv.as_str())?;
+    let i: u32 = msg.as_str().rsplit_once("-h")?.1.parse().ok()?;
+    let m = history_message(&fake, i, epoch);
+    Some(PinnedMessage {
+        msg: msg.clone(),
+        sender: m.sender,
+        sender_name: String::new(),
+        preview: m.body.preview_text(),
+        ts: m.ts,
+        pinned_at: Timestamp(epoch),
+        pinned_by: Some(UserId::new(ME)),
+    })
+}
+
+/// The demo's pinned message: the second history message of each conversation that has one.
+fn fake_pin(conv: &ConvId, epoch: i64) -> Option<PinnedMessage> {
+    pin_for(conv, &MsgId::new(format!("{conv}-h1")), epoch)
 }
 
 /// The page of up to `limit` messages before `before` (newest page when `None`).

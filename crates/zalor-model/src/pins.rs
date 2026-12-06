@@ -1,0 +1,178 @@
+//! Pinned messages: the board under a conversation's header.
+//!
+//! Zalo keeps a per-conversation list of pinned messages (the newest first). The model holds
+//! what the client last reported for each conversation, asks for it once when the conversation
+//! is opened, and applies realtime changes.
+
+use crate::event::{ClientEvent, Command};
+use crate::ids::{ConvId, MsgId, Timestamp, UserId};
+use crate::state::State;
+
+/// A pinned message, as the pin list describes it. The message itself may not be loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PinnedMessage {
+    /// The message's server id.
+    pub msg: MsgId,
+    pub sender: UserId,
+    /// The sender's name as the pin carries it (may be empty).
+    pub sender_name: String,
+    /// One line describing the message: its text, or `[Photo]`, `[Sticker]`, ...
+    pub preview: String,
+    /// When the message was sent (`Timestamp(0)` when the pin does not say).
+    pub ts: Timestamp,
+    /// When it was pinned (`Timestamp(0)` when unknown).
+    pub pinned_at: Timestamp,
+    /// Who pinned it, when known.
+    pub pinned_by: Option<UserId>,
+}
+
+/// The pinned messages of one conversation, newest pin first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PinBoard {
+    pub(crate) items: Vec<PinnedMessage>,
+    /// The list was asked for (it is asked for once per conversation and session).
+    pub(crate) requested: bool,
+    /// The client answered (possibly with an empty list).
+    pub(crate) loaded: bool,
+    /// A pin or unpin is in flight for these messages.
+    pub(crate) busy: Vec<MsgId>,
+    /// Bumped on every change.
+    pub(crate) rev: u64,
+}
+
+impl PinBoard {
+    /// Pinned messages, newest pin first.
+    pub fn items(&self) -> &[PinnedMessage] {
+        &self.items
+    }
+
+    pub fn is_loaded(&self) -> bool {
+        self.loaded
+    }
+
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    pub fn is_pinned(&self, msg: &MsgId) -> bool {
+        self.items.iter().any(|p| &p.msg == msg)
+    }
+
+    /// A pin or unpin of `msg` waits for the server.
+    pub fn is_busy(&self, msg: &MsgId) -> bool {
+        self.busy.contains(msg)
+    }
+
+    fn touch(&mut self) {
+        self.rev += 1;
+    }
+}
+
+impl State {
+    /// The pinned messages of `conv`, if the client reported them.
+    pub fn pins(&self, conv: &ConvId) -> Option<&PinBoard> {
+        self.pins.get(conv)
+    }
+
+    /// Whether `msg` of `conv` is pinned (as far as the model knows).
+    pub fn is_pinned(&self, conv: &ConvId, msg: &MsgId) -> bool {
+        self.pins.get(conv).is_some_and(|b| b.is_pinned(msg))
+    }
+
+    /// The command that loads `conv`'s pinned messages, the first time it is opened.
+    pub(crate) fn request_pins(&mut self, conv: &ConvId) -> Option<Command> {
+        let board = self.pins.entry(conv.clone()).or_default();
+        if board.requested {
+            return None;
+        }
+        board.requested = true;
+        Some(Command::LoadPins { conv: conv.clone() })
+    }
+
+    /// Pins (`pin`) or unpins the message `uid` of `conv`. The board changes when the client
+    /// confirms it (`PinAdded` / `PinRemoved`). `None` when signed out, the message is unknown
+    /// or not on the server yet, it already is in the asked state, or a change is in flight.
+    pub fn set_pinned(&mut self, conv: &ConvId, uid: u64, pin: bool) -> Option<Command> {
+        self.account()?;
+        let msg = self.messages(conv)?.by_uid(uid)?.server_id.clone()?;
+        self.set_pinned_id(conv, &msg, pin)
+    }
+
+    /// [`State::set_pinned`] by server id (the banner's unpin, for a message that may not be
+    /// loaded).
+    pub fn set_pinned_id(&mut self, conv: &ConvId, msg: &MsgId, pin: bool) -> Option<Command> {
+        self.account()?;
+        let board = self.pins.entry(conv.clone()).or_default();
+        if board.is_pinned(msg) == pin || board.is_busy(msg) {
+            return None;
+        }
+        board.busy.push(msg.clone());
+        board.touch();
+        Some(if pin {
+            Command::Pin {
+                conv: conv.clone(),
+                msg: msg.clone(),
+            }
+        } else {
+            Command::Unpin {
+                conv: conv.clone(),
+                msg: msg.clone(),
+            }
+        })
+    }
+
+    /// The reaction and pin events of [`State::apply`].
+    pub(crate) fn apply_social(&mut self, event: ClientEvent) {
+        match event {
+            ClientEvent::ReactionChanged {
+                conv,
+                msg,
+                user,
+                emoji,
+            } => self.reaction_changed(&conv, &msg, &user, emoji),
+            ClientEvent::ReactionFailed {
+                conv,
+                msg,
+                emoji,
+                reason,
+            } => self.reaction_failed(&conv, &msg, emoji.as_deref(), &reason),
+            ClientEvent::PinsLoaded { conv, pins } => self.pins_loaded(conv, pins),
+            ClientEvent::PinAdded { conv, pin } => self.pin_added(conv, pin),
+            ClientEvent::PinRemoved { conv, msg } => self.pin_removed(conv, &msg),
+            ClientEvent::PinFailed { conv, msg, reason } => self.pin_failed(&conv, &msg, reason),
+            _ => {}
+        }
+    }
+
+    pub(crate) fn pins_loaded(&mut self, conv: ConvId, items: Vec<PinnedMessage>) {
+        let board = self.pins.entry(conv).or_default();
+        board.requested = true;
+        board.loaded = true;
+        board.items = items;
+        board.touch();
+    }
+
+    pub(crate) fn pin_added(&mut self, conv: ConvId, pin: PinnedMessage) {
+        let board = self.pins.entry(conv).or_default();
+        board.busy.retain(|m| m != &pin.msg);
+        board.items.retain(|p| p.msg != pin.msg);
+        board.items.insert(0, pin);
+        board.touch();
+    }
+
+    pub(crate) fn pin_removed(&mut self, conv: ConvId, msg: &MsgId) {
+        let board = self.pins.entry(conv).or_default();
+        board.busy.retain(|m| m != msg);
+        board.items.retain(|p| &p.msg != msg);
+        board.touch();
+    }
+
+    /// A pin or unpin failed: the board stays as it was; the reason is shown as the error.
+    pub(crate) fn pin_failed(&mut self, conv: &ConvId, msg: &MsgId, reason: String) {
+        if let Some(board) = self.pins.get_mut(conv) {
+            board.busy.retain(|m| m != msg);
+            board.touch();
+        }
+        self.set_error(reason);
+    }
+}

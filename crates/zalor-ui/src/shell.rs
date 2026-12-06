@@ -216,7 +216,7 @@ mod tests {
             sender: UserId::new(sender),
             ts: Timestamp(1_700_000_000_000),
             body: MessageBody::Text("Ăn cơm chưa?\nline two".into()),
-            reactions: Vec::new(),
+            reactions: zalor_model::Reactions::default(),
         }
     }
 

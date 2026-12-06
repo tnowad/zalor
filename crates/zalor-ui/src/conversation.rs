@@ -4,9 +4,11 @@ use std::collections::HashMap;
 
 use egui::text_edit::TextEditState;
 use egui::{Id, Key, TextEdit, Ui};
-use zalor_model::{ConvId, Conversation, ConversationKind, State};
+use zalor_model::{ConvId, Conversation, ConversationKind, MsgId, PinnedMessage, State};
 
 use crate::message_log::{LogAction, MessageLog};
+use crate::pin_banner::{PinAction, PinBanner};
+use crate::reactions::WhoReacted;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConversationAction {
@@ -18,6 +20,8 @@ pub enum ConversationAction {
     Call,
     /// The header's info-panel button.
     ToggleInfoPanel,
+    /// Unpin the pinned message with this server id (from the pin banner).
+    Unpin(MsgId),
 }
 
 const HEADER_HEIGHT: f32 = 68.0;
@@ -161,6 +165,11 @@ fn composer_id() -> Id {
 pub struct ConversationView {
     log: MessageLog,
     drafts: HashMap<ConvId, String>,
+    pins: PinBanner,
+    /// The open "who reacted" dialog.
+    who: Option<WhoReacted>,
+    /// A pinned message that is not loaded, shown from the pin's own copy.
+    pin_preview: Option<(ConvId, PinnedMessage)>,
 }
 
 impl ConversationView {
@@ -185,6 +194,19 @@ impl ConversationView {
                     .inner_margin(egui::Margin::symmetric(16, 0)),
             )
             .show(ui, |ui| actions.extend(header(ui, state, c, info_open)));
+
+        if PinBanner::has_pins(state, conv) {
+            let pin_actions = egui::Panel::top("zalor-pin-banner")
+                .frame(egui::Frame::new().fill(crate::theme::palette(ui).surface))
+                .show(ui, |ui| self.pins.show(ui, state, conv))
+                .inner;
+            for action in pin_actions {
+                match action {
+                    PinAction::Open(msg) => self.open_pin(state, conv, &msg),
+                    PinAction::Unpin(msg) => actions.push(ConversationAction::Unpin(msg)),
+                }
+            }
+        }
 
         egui::Panel::bottom("zalor-composer-panel").show(ui, |ui| {
             ui.add_space(6.0);
@@ -228,14 +250,43 @@ impl ConversationView {
         egui::CentralPanel::default()
             .frame(log_frame)
             .show(ui, |ui| {
-                actions.extend(
-                    self.log
-                        .show(ui, state, conv)
-                        .into_iter()
-                        .map(ConversationAction::Log),
-                );
+                for action in self.log.show(ui, state, conv) {
+                    match action {
+                        LogAction::ShowReactions(uid) => {
+                            self.who = Some(WhoReacted::new(conv.clone(), uid));
+                        }
+                        other => actions.push(ConversationAction::Log(other)),
+                    }
+                }
             });
+        self.dialogs(ui.ctx(), state, conv);
         actions
+    }
+
+    /// Goes to a pinned message: scrolls to it when it is loaded, else shows the pin's copy.
+    fn open_pin(&mut self, state: &State, conv: &ConvId, msg: &MsgId) {
+        if let Some(m) = state.messages(conv).and_then(|w| w.by_server_id(msg)) {
+            self.log.jump_to(m.uid);
+        } else if let Some(pin) = state
+            .pins(conv)
+            .and_then(|b| b.items().iter().find(|p| &p.msg == msg))
+        {
+            self.pin_preview = Some((conv.clone(), pin.clone()));
+        }
+    }
+
+    /// The "who reacted" dialog and the pinned-message preview, for `conv`.
+    fn dialogs(&mut self, ctx: &egui::Context, state: &State, conv: &ConvId) {
+        if let Some(who) = &mut self.who
+            && (&who.conv != conv || who.show(ctx, state))
+        {
+            self.who = None;
+        }
+        if let Some((pin_conv, pin)) = &self.pin_preview
+            && (pin_conv != conv || crate::pin_banner::show_preview(ctx, state, pin))
+        {
+            self.pin_preview = None;
+        }
     }
 
     /// The composer (docs/ui-reference.md §2 S3): a toolbar row, then a frameless multi-line
