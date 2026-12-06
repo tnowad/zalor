@@ -14,6 +14,7 @@
 //! login.
 
 mod backend;
+mod cache;
 mod desktop;
 mod fake;
 mod notify;
@@ -56,6 +57,17 @@ fn spawn_client(
     } else {
         ClientThread::spawn(RealBackend::new(SystemPlatform), events)
     }
+}
+
+/// Puts the last run's chat list into `model` before the window opens and before any network
+/// call, so the first frame is not empty (the backend then signs in and refreshes it in place),
+/// and starts saving it. `None` without a data directory.
+fn start_cache(model: &SharedModel) -> Option<cache::CacheSaver> {
+    let path = cache::default_path()?;
+    cache::restore(model, &path);
+    cache::CacheSaver::spawn(model.clone(), path)
+        .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
+        .ok()
 }
 
 fn main() -> ExitCode {
@@ -134,6 +146,8 @@ fn main() -> ExitCode {
         ..ModelOptions::default()
     };
     let model = SharedModel::new(Box::new(commands), &model_options);
+    // Before the model thread starts: nothing the backend reports can come first.
+    let cache_saver = if fake { None } else { start_cache(&model) };
     let model_thread = match ModelThread::spawn(
         model.clone(),
         events_rx,
@@ -164,6 +178,9 @@ fn main() -> ExitCode {
     model.lock().dispatch(Command::Shutdown);
     client.join(Duration::from_secs(3));
     model_thread.join(Duration::from_secs(1));
+    if let Some(saver) = cache_saver {
+        saver.finish();
+    }
 
     match result {
         Ok(surface) => {

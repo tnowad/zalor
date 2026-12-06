@@ -1067,14 +1067,24 @@ impl<P: Platform> Runner<P> {
                     .unwrap_or_else(|_| DeviceId::for_session(None, &session));
                 self.sign_in(session, device, true).await;
             }
-            Ok(None) => self.start_qr(),
+            Ok(None) => {
+                self.forget_restored();
+                self.start_qr();
+            }
             Err(e) => {
+                self.forget_restored();
                 self.emit(ClientEvent::Error {
                     message: format!("Cannot read the stored session: {e}"),
                 });
                 self.start_qr();
             }
         }
+    }
+
+    /// The chat list restored from the local cache belongs to a session that is not there (any
+    /// more): drop it before the QR login.
+    fn forget_restored(&self) {
+        self.emit(ClientEvent::LoggedOut { reason: None });
     }
 
     fn start_qr(&mut self) {
@@ -1092,6 +1102,7 @@ impl<P: Platform> Runner<P> {
     /// A fresh login that cannot be used fails the QR screen.
     fn sign_in_failed(&mut self, restored: bool, reason: String) {
         if restored {
+            self.forget_restored();
             self.emit(ClientEvent::Error {
                 message: format!("{reason}. Sign in again."),
             });

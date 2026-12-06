@@ -134,12 +134,12 @@ pub fn data_dir() -> Result<PathBuf> {
 }
 
 /// Writes `bytes` to `path` atomically, readable only by the owner on Unix.
-pub(crate) fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
+pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     write_private_with(path, bytes, true)
 }
 
 /// [`write_private`]; `sync` flushes the file to disk before the rename.
-pub(crate) fn write_private_with(path: &Path, bytes: &[u8], sync: bool) -> Result<()> {
+pub fn write_private_with(path: &Path, bytes: &[u8], sync: bool) -> Result<()> {
     if let Some(dir) = path.parent().filter(|d| !d.as_os_str().is_empty()) {
         let mut b = fs::DirBuilder::new();
         b.recursive(true);
