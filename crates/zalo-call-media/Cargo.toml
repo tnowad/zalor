@@ -1,6 +1,6 @@
 [package]
 name = "zalo-call-media"
-description = "Audio for Zalo calls: Opus 16 kHz mono, jitter buffer, resampling, capture and playback (cpal)"
+description = "Media for Zalo calls: Opus 16 kHz mono audio (jitter buffer, resampling, cpal devices) and H.264 video (OpenH264, frame conversion, camera)"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -11,16 +11,26 @@ publish = false
 default = []
 # Real capture and playback through cpal (ALSA on Linux: needs libasound headers to build).
 cpal = ["dep:cpal"]
+# Camera capture through nokhwa (V4L2 on Linux, Media Foundation on Windows, AVFoundation on
+# macOS). Off by default so tests and CI never need or open a camera.
+camera = ["dep:nokhwa", "dep:image"]
 
 [dependencies]
 # Pure-Rust Opus (no C, no build script), BSD-3-Clause.
 opus-pure = "0.2.6"
 cpal = { version = "0.18", optional = true }
+# H.264 (BSD-2-Clause): Cisco's OpenH264 built from the bundled C/C++ source by openh264-sys2
+# (cc; no nasm needed). Encodes Constrained Baseline, decodes Baseline / Main / High.
+openh264 = { version = "0.9.10", default-features = false, features = ["source"] }
+zalo-call.workspace = true
+# Camera capture (Apache-2.0), only with the `camera` feature. No `decoding` (mozjpeg): MJPEG is
+# decoded with `image`.
+nokhwa = { version = "0.10.11", default-features = false, features = ["input-native"], optional = true }
+image = { workspace = true, features = ["jpeg"], optional = true }
 thiserror.workspace = true
 
 [dev-dependencies]
 serde_json.workspace = true
-zalo-call.workspace = true
 
 [lints]
 workspace = true

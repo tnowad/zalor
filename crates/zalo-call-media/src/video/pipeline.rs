@@ -1,0 +1,246 @@
+//! The per-frame steps of a video call: [`VideoSender`] between the camera and
+//! [`zalo_call::relay::RelaySession::send_video_frame`], [`VideoReceiver`] between
+//! [`zalo_call::relay::RelayEvent::Video`] and the screen.
+
+use std::time::{Duration, Instant};
+
+use zalo_call::video::{AssemblerStats, FrameAssembler, VideoPacket, VideoPlan};
+
+use super::codec::{EncodedFrame, EncoderSettings, H264Decoder, H264Encoder, VideoError};
+use super::frame::I420Frame;
+
+/// What the sender aims for.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SenderConfig {
+    pub width: u32,
+    pub height: u32,
+    pub fps: u32,
+    pub bitrate_bps: u32,
+    /// A key frame at least this often.
+    pub key_interval: Duration,
+}
+
+impl Default for SenderConfig {
+    /// Zalo PC's camera profile before the server's ladder is known: 640x360, 15 fps, 300 kb/s.
+    fn default() -> Self {
+        Self {
+            width: 640,
+            height: 360,
+            fps: 15,
+            bitrate_bps: 300_000,
+            key_interval: Duration::from_secs(10),
+        }
+    }
+}
+
+impl SenderConfig {
+    /// The start rung of the call's plan ([`zalo_call::video::plan_from_zrtc_config`]).
+    pub fn from_plan(plan: &VideoPlan) -> Self {
+        let r = plan.start_rung();
+        Self {
+            width: r.width & !1,
+            height: r.height & !1,
+            fps: r.fps.max(1),
+            bitrate_bps: r.kbps.saturating_mul(1000),
+            key_interval: plan.key_interval,
+        }
+    }
+}
+
+/// Counters of a [`VideoSender`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct SenderStats {
+    /// Pictures offered.
+    pub offered: u64,
+    /// Pictures skipped to keep the frame rate.
+    pub rate_skipped: u64,
+    pub encoded: u64,
+    pub keys: u64,
+    pub bytes: u64,
+}
+
+/// Camera pictures → H.264 frames for the relay: frame-rate gate, scaling to the rung size
+/// (centre cut, no bars), key frames on the first frame, on request, and every key interval.
+#[derive(Debug)]
+pub struct VideoSender {
+    cfg: SenderConfig,
+    encoder: Option<H264Encoder>,
+    next_due: Option<Instant>,
+    last_key: Option<Instant>,
+    force_key: bool,
+    stats: SenderStats,
+}
+
+impl VideoSender {
+    pub fn new(cfg: SenderConfig) -> Self {
+        Self {
+            cfg,
+            encoder: None,
+            next_due: None,
+            last_key: None,
+            force_key: true,
+            stats: SenderStats::default(),
+        }
+    }
+
+    pub fn config(&self) -> SenderConfig {
+        self.cfg
+    }
+
+    pub fn stats(&self) -> SenderStats {
+        self.stats
+    }
+
+    /// The next encoded frame is a key frame (the peer's PLI / FIR, or the relay's
+    /// [`zalo_call::relay::KeyRequest::Start`]).
+    pub fn request_key(&mut self) {
+        self.force_key = true;
+    }
+
+    /// Another rung: the encoder restarts at the next picture (with a key frame).
+    pub fn set_config(&mut self, cfg: SenderConfig) {
+        if cfg != self.cfg {
+            self.cfg = cfg;
+            self.encoder = None;
+            self.force_key = true;
+        }
+    }
+
+    /// One camera picture taken at `now`. `None` when it was skipped (frame rate) or the encoder
+    /// gave nothing.
+    pub fn push(
+        &mut self,
+        frame: &I420Frame,
+        now: Instant,
+    ) -> Result<Option<EncodedFrame>, VideoError> {
+        self.stats.offered += 1;
+        // A schedule, not "at least 1/fps since the last one": a 15 fps camera has frames 55 to
+        // 75 ms apart, and a minimum gap let only 9 of every 15 through (zcall).
+        let interval = Duration::from_secs_f64(1.0 / f64::from(self.cfg.fps.max(1)));
+        if let Some(due) = self.next_due {
+            if now + interval / 2 < due {
+                self.stats.rate_skipped += 1;
+                return Ok(None);
+            }
+            self.next_due =
+                Some((due + interval).max(now.checked_sub(interval / 2).unwrap_or(now)));
+        } else {
+            self.next_due = Some(now + interval);
+        }
+        if self.encoder.is_none() {
+            self.encoder = Some(H264Encoder::new(EncoderSettings {
+                width: self.cfg.width,
+                height: self.cfg.height,
+                fps: self.cfg.fps,
+                bitrate_bps: self.cfg.bitrate_bps,
+            })?);
+            self.force_key = true;
+        }
+        let key = self.force_key
+            || self
+                .last_key
+                .is_none_or(|t| now.saturating_duration_since(t) >= self.cfg.key_interval);
+        let scaled = frame.scale_cover(self.cfg.width, self.cfg.height);
+        let encoder = self.encoder.as_mut().expect("created above");
+        let out = encoder.encode(&scaled, key)?;
+        if let Some(e) = &out {
+            self.stats.encoded += 1;
+            self.stats.bytes += e.data.len() as u64;
+            if e.key {
+                self.stats.keys += 1;
+                self.last_key = Some(now);
+                self.force_key = false;
+            }
+        }
+        Ok(out)
+    }
+}
+
+/// Counters of a [`VideoReceiver`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ReceiverStats {
+    pub assembler: AssemblerStats,
+    pub decoded: u64,
+    pub decode_errors: u64,
+    /// Times the receiver wanted a key frame from the peer.
+    pub key_wanted: u64,
+}
+
+/// The peer's video packets → decoded pictures. It wants a key frame from the peer (ask with
+/// [`zalo_call::relay::RelaySession::request_key_frame`], which keeps it to one a second) when
+/// the stream started without one, after a hole, and after a decoder error. Damaged frames are
+/// still decoded: the phone sends key frames rarely, and waiting for the next one would freeze
+/// the picture for many seconds.
+#[derive(Debug)]
+pub struct VideoReceiver {
+    assembler: FrameAssembler,
+    decoder: H264Decoder,
+    want_key: bool,
+    stats: ReceiverStats,
+}
+
+impl VideoReceiver {
+    pub fn new() -> Result<Self, VideoError> {
+        Ok(Self {
+            assembler: FrameAssembler::default(),
+            decoder: H264Decoder::new()?,
+            want_key: false,
+            stats: ReceiverStats::default(),
+        })
+    }
+
+    pub fn stats(&self) -> ReceiverStats {
+        ReceiverStats {
+            assembler: self.assembler.stats(),
+            ..self.stats
+        }
+    }
+
+    pub fn push(&mut self, packet: VideoPacket, now: Instant) {
+        self.assembler.push(packet, now);
+        if !self.assembler.started() {
+            self.want(); // video without a key frame so far
+        }
+    }
+
+    pub fn handle_timeout(&mut self, now: Instant) {
+        self.assembler.handle_timeout(now);
+    }
+
+    pub fn poll_timeout(&self) -> Option<Instant> {
+        self.assembler.poll_timeout()
+    }
+
+    /// The next decoded picture.
+    pub fn poll_picture(&mut self) -> Option<I420Frame> {
+        while let Some(frame) = self.assembler.poll_frame() {
+            if frame.after_gap {
+                self.want();
+            }
+            match self.decoder.decode(&frame.data) {
+                Ok(Some(picture)) => {
+                    self.stats.decoded += 1;
+                    return Some(picture);
+                }
+                Ok(None) => {}
+                Err(_) => {
+                    self.stats.decode_errors += 1;
+                    self.want();
+                }
+            }
+        }
+        None
+    }
+
+    /// Whether to ask the peer for a key frame now (once per reason).
+    pub fn take_key_request(&mut self) -> bool {
+        std::mem::take(&mut self.want_key)
+    }
+
+    fn want(&mut self) {
+        if !self.want_key {
+            self.stats.key_wanted += 1;
+        }
+        self.want_key = true;
+    }
+}

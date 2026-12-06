@@ -1,4 +1,4 @@
-//! Audio for Zalo 1-1 calls (`docs/re/calls.md` §5).
+//! Audio and video for Zalo 1-1 calls (`docs/re/calls.md` §5 and §9).
 //!
 //! Zalo calls carry Opus at 16 kHz mono in 20 ms frames (`opus/16000/1`,
 //! RTP payload type 112). This crate is the audio side of a call, between the
@@ -19,6 +19,13 @@
 //!
 //! The ported behaviour (frame format, encoder settings, jitter floor) is from
 //! the native engine's `audio-io.py` in zalo-for-linux; the code is new.
+//!
+//! Video is H.264 through `OpenH264` ([`video`]):
+//!
+//! ```text
+//! camera -> I420Frame -> VideoSender (scale, frame rate, key frames, H.264) ----> relay
+//! relay -> FrameAssembler -> VideoReceiver (H.264 decode, key frame requests) -> I420Frame -> RGBA
+//! ```
 
 pub mod codec;
 pub mod device;
@@ -26,6 +33,7 @@ pub mod jitter;
 pub mod pipeline;
 pub mod queue;
 pub mod resample;
+pub mod video;
 
 #[cfg(feature = "cpal")]
 pub mod cpal_io;
