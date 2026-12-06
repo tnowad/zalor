@@ -1,6 +1,7 @@
 //! Domain types: accounts, profiles, conversations and messages.
 
-use crate::content::{Album, ContactCard, LinkPreview, Location, Poll, RichText};
+use crate::compose::RichText;
+use crate::content::{Album, ContactCard, LinkPreview, Location, Poll};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
 
@@ -194,8 +195,9 @@ pub struct Sticker {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessageBody {
     Text(String),
-    /// Text with styles, mentions or a quoted reply.
-    Rich(RichText),
+    /// Text with styles and/or mentions (`textProperties`, `mentions`), or a reply
+    /// ([`RichText::quote`]).
+    RichText(RichText),
     Attachment(Attachment),
     Sticker(Sticker),
     /// A call line ("Outgoing call · 1:05"), added when a call ends.
@@ -238,7 +240,7 @@ impl MessageBody {
         };
         match self {
             Self::Text(text) => first(text),
-            Self::Rich(r) => first(&r.text),
+            Self::RichText(r) => first(&r.text),
             Self::Attachment(a) => match a.kind {
                 AttachmentKind::Image { .. } => "[Image]".to_owned(),
                 AttachmentKind::Video { .. } => "[Video]".to_owned(),
@@ -266,7 +268,7 @@ impl MessageBody {
     pub fn text(&self) -> Option<&str> {
         match self {
             Self::Text(t) | Self::Todo(t) => Some(t),
-            Self::Rich(r) => Some(&r.text),
+            Self::RichText(r) => Some(&r.text),
             _ => None,
         }
     }

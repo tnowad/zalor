@@ -1,5 +1,8 @@
 //! What flows between the client and the UI.
 
+use crate::compose::{
+    ComposerLoad, GroupMembers, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
+};
 use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus,
@@ -192,6 +195,32 @@ pub enum ClientEvent {
         duration_s: u32,
         ts: Timestamp,
     },
+    /// The members of group `conv` ([`Command::LoadGroupMembers`]). `profiles` are merged into
+    /// the known profiles.
+    GroupMembersLoaded {
+        conv: ConvId,
+        members: GroupMembers,
+        profiles: Vec<Profile>,
+    },
+    /// The user's sticker packs ([`Command::LoadStickerPacks`]).
+    StickerPacksLoaded(Vec<StickerPack>),
+    /// The stickers of a pack ([`Command::LoadStickers`]).
+    StickersLoaded {
+        pack: u64,
+        stickers: Vec<StickerInfo>,
+    },
+    /// Stickers found for `keyword` ([`Command::SearchStickers`]).
+    StickerSearchLoaded {
+        keyword: String,
+        stickers: Vec<StickerInfo>,
+    },
+    /// The user's quick messages ([`Command::LoadQuickMessages`]).
+    QuickMessagesLoaded(Vec<QuickMessage>),
+    /// A composer load failed; it is asked for again on the next request.
+    ComposerLoadFailed {
+        what: ComposerLoad,
+        reason: String,
+    },
 }
 
 /// Something the UI asks the client to do.
@@ -213,6 +242,36 @@ pub enum Command {
         local_id: LocalId,
         text: String,
     },
+    /// Send text with styles or mentions, or a reply (`quote`). Plain text without a quote goes
+    /// as [`Command::SendText`].
+    SendRich {
+        conv: ConvId,
+        local_id: LocalId,
+        text: RichText,
+        quote: Option<Quote>,
+    },
+    /// Send a catalogue sticker.
+    SendSticker {
+        conv: ConvId,
+        local_id: LocalId,
+        sticker: StickerInfo,
+    },
+    /// Load the members of group `conv` (answer: [`ClientEvent::GroupMembersLoaded`]).
+    LoadGroupMembers {
+        conv: ConvId,
+    },
+    /// Load the user's sticker packs (answer: [`ClientEvent::StickerPacksLoaded`]).
+    LoadStickerPacks,
+    /// Load the stickers of `pack` (answer: [`ClientEvent::StickersLoaded`]).
+    LoadStickers {
+        pack: u64,
+    },
+    /// Search stickers by keyword (answer: [`ClientEvent::StickerSearchLoaded`]).
+    SearchStickers {
+        keyword: String,
+    },
+    /// Load the user's quick messages (answer: [`ClientEvent::QuickMessagesLoaded`]).
+    LoadQuickMessages,
     MarkRead {
         conv: ConvId,
         up_to: MsgId,

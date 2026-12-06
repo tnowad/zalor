@@ -21,6 +21,7 @@
 //! | `MarkRead` (group) | `group/deliveredv2` with `seen` 1 for the message (when known) + `subtab/seen` |
 //! | `MarkRead` (1-1) | none (no seen call was captured) |
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
+//! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
 //! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
 //!
@@ -29,6 +30,7 @@
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
 mod call;
+mod composer;
 mod connection;
 mod files;
 mod known;
@@ -1245,6 +1247,7 @@ impl<P: Platform> Runner<P> {
         });
     }
 
+    #[allow(clippy::too_many_lines)] // one arm per command
     async fn command(&mut self, command: Command) {
         log::debug!("command: {command:?}");
         let live = self.live.clone();
@@ -1344,6 +1347,15 @@ impl<P: Platform> Runner<P> {
             | Command::HangUpCall
             | Command::SetCallMuted { .. }) => self.call_command(c),
             Command::Shutdown => {}
+            c @ (Command::SendRich { .. }
+            | Command::SendSticker { .. }
+            | Command::LoadGroupMembers { .. }
+            | Command::LoadStickerPacks
+            | Command::LoadStickers { .. }
+            | Command::SearchStickers { .. }
+            | Command::LoadQuickMessages) => {
+                composer::command(live, |e| emit_to(&self.events, e), c);
+            }
         }
     }
 

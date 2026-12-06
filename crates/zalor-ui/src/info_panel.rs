@@ -57,7 +57,7 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
                     shared.links.push(l.url.clone());
                 }
             }
-            MessageBody::Text(text) | MessageBody::Rich(zalor_model::RichText { text, .. }) => {
+            MessageBody::Text(text) | MessageBody::RichText(zalor_model::RichText { text, .. }) => {
                 for range in find_links(text) {
                     let url = link_url(&text[range]);
                     if seen.insert(url.clone()) {

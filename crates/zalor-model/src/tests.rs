@@ -842,7 +842,7 @@ fn preview_text_per_body() {
         .preview_text(),
         "Unsupported message (type chat.x)"
     );
-    let rich = MessageBody::Rich(RichText {
+    let rich = MessageBody::RichText(RichText {
         text: "a\nb".into(),
         ..RichText::default()
     });

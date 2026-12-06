@@ -73,6 +73,8 @@ pub enum LogAction {
         url: String,
         name: String,
     },
+    /// Reply to the message with this row id (the composer shows a quote chip).
+    Reply(u64),
 }
 
 const HEADER: f32 = 32.0;
@@ -254,7 +256,7 @@ impl Visual {
             | MessageBody::Poll(_)
             | MessageBody::Todo(_) => Self::Card { size: Vec2::ZERO },
             MessageBody::Text(_)
-            | MessageBody::Rich(_)
+            | MessageBody::RichText(_)
             | MessageBody::Call(_)
             | MessageBody::Notice(_)
             | MessageBody::Recalled
@@ -439,6 +441,10 @@ impl MessageLog {
         self.jump = Some(uid);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "one frame of the log: rows, scrolling, jumps and measuring"
+    )]
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<LogAction> {
         let mut actions = Vec::new();
         let Some(window) = state.messages(conv) else {
@@ -638,7 +644,8 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
         Visual::Notice => 20.0,
         Visual::Text => {
             let (chars, breaks) = match &m.body {
-                MessageBody::Text(t) | MessageBody::Rich(zalor_model::RichText { text: t, .. }) => {
+                MessageBody::Text(t)
+                | MessageBody::RichText(zalor_model::RichText { text: t, .. }) => {
                     (t.chars().count(), t.matches('\n').count())
                 }
                 _ => (32, 0),
@@ -779,7 +786,7 @@ fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
 fn body_text(body: &MessageBody) -> (String, bool) {
     match body {
         MessageBody::Text(t) => (t.clone(), false),
-        MessageBody::Rich(r) => (r.text.clone(), false),
+        MessageBody::RichText(r) => (r.text.clone(), false),
         MessageBody::Call(c) => (format!("{} {}", icons::PHONE, c.describe()), false),
         MessageBody::Recalled => (zalor_model::RECALLED_TEXT.to_owned(), true),
         MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
@@ -938,8 +945,16 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
             ),
             Vec::new(),
         ),
-        (Visual::Text, MessageBody::Rich(r)) => {
-            let (job, links) = parts::rich_job(&r.text, &r.spans, p, inner_max);
+        // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
+        // composer's renderer (composer::styled) so sent and received text look the same.
+        (Visual::Text, body)
+            if let Some((job, links)) = crate::composer::styled::message_job(
+                body,
+                p,
+                ui.visuals().dark_mode,
+                inner_max,
+            ) =>
+        {
             (painter.layout_job(job), links)
         }
         (Visual::Text, body) => {
@@ -1586,6 +1601,10 @@ fn hover_actions(
                 ui.close();
             }
         }
+        if m.server_id.is_some() && ui.button("Reply").clicked() {
+            actions.push(LogAction::Reply(m.uid));
+            ui.close();
+        }
         if let Some(text) = m.body.text()
             && ui.button("Copy text").clicked()
         {
@@ -1749,8 +1768,8 @@ mod tests {
     #[expect(clippy::too_many_lines, reason = "one literal per body type")]
     fn every_body() -> Vec<Message> {
         use zalor_model::{
-            Album, Attachment, CallOutcome, CallRecord, ContactCard, LinkPreview, Location, Poll,
-            Quote, RichText, Sticker, TextSpan, TextStyle,
+            Album, Attachment, CallOutcome, CallRecord, ContactCard, LinkPreview, Location,
+            Mention, MentionKind, Poll, ReplyQuote, RichText, Sticker, StyleKind, TextStyle,
         };
         let photo = |i: u32| {
             MessageBody::Attachment(Attachment {
@@ -1818,21 +1837,20 @@ mod tests {
                 duration_ms: 4_000,
                 ..Attachment::default()
             }),
-            MessageBody::Rich(RichText {
+            MessageBody::RichText(RichText {
                 text: "Chào @Lan, xem https://ví.dụ".into(),
-                spans: vec![
-                    TextSpan {
-                        start: 0,
-                        len: 4,
-                        style: TextStyle::Bold,
-                    },
-                    TextSpan {
-                        start: 5,
-                        len: 4,
-                        style: TextStyle::Mention(Some(UserId::new("lan"))),
-                    },
-                ],
-                quote: Some(Quote {
+                styles: vec![TextStyle {
+                    start: 0,
+                    len: 4,
+                    kind: StyleKind::Bold,
+                }],
+                mentions: vec![Mention {
+                    uid: "lan".into(),
+                    pos: 5,
+                    len: 4,
+                    kind: MentionKind::User,
+                }],
+                quote: Some(ReplyQuote {
                     sender: Some(UserId::new("an")),
                     msg: None,
                     text: "[Photo]".into(),

@@ -14,7 +14,9 @@ path = "src/main.rs"
 [dependencies]
 zalor-model.workspace = true
 zalor-ui.workspace = true
-# `unverified-api`: reactions and pinned messages (docs/re/reactions-and-pins.md).
+# `unverified-api` (enabled once, here): reactions and pinned messages
+# (docs/re/reactions-and-pins.md); stickers, mentions, replies, formatted text and quick
+# messages (zalo_client::api::composer, docs/re/rich-text.md).
 zalo-client = { workspace = true, features = ["unverified-api"] }
 zalo-realtime.workspace = true
 # 1-1 voice calls (docs/re/calls.md §7): the sans-IO engine and relay session, and the audio

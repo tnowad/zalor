@@ -3,10 +3,11 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
+use crate::compose::{ComposerData, Quote, RichText, StickerInfo};
 use crate::domain::{
     Account, Call, CallOutcome, CallPhase, CallRecord, ChatTab, ConnectionState, Conversation,
     ConversationKind, DeliveryStatus, IncomingMessage, ListEntry, Message, MessageBody, Preview,
-    Profile, QrImage, SyncPhase, SyncStatus,
+    Profile, QrImage, Sticker, SyncPhase, SyncStatus,
 };
 use crate::event::{ClientEvent, Command};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
@@ -85,6 +86,10 @@ pub struct State {
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
+    composer: ComposerData,
+    /// What a retry of an own send needs that the message does not keep.
+    pending_quotes: HashMap<LocalId, Quote>,
+    pending_stickers: HashMap<LocalId, StickerInfo>,
     next_uid: u64,
     last_local_id: u64,
 }
@@ -479,7 +484,90 @@ impl State {
     /// Inserts `text` as a pending outgoing message and returns the command that sends it.
     /// Returns `None` when signed out, the conversation is unknown or the text is blank.
     pub fn send_text(&mut self, conv: &ConvId, text: &str, now: Timestamp) -> Option<Command> {
-        if text.trim().is_empty() || !self.conversations.contains_key(conv) {
+        if text.trim().is_empty() {
+            return None;
+        }
+        let local_id = self.insert_pending(conv, MessageBody::Text(text.to_owned()), now)?;
+        Some(Command::SendText {
+            conv: conv.clone(),
+            local_id,
+            text: text.to_owned(),
+        })
+    }
+
+    /// Like [`Self::send_text`] for text with styles or mentions and/or a reply quote. Plain text
+    /// without a quote becomes [`Command::SendText`].
+    pub fn send_rich(
+        &mut self,
+        conv: &ConvId,
+        text: RichText,
+        quote: Option<Quote>,
+        now: Timestamp,
+    ) -> Option<Command> {
+        if text.is_plain() && quote.is_none() {
+            return self.send_text(conv, &text.text, now);
+        }
+        if text.text.trim().is_empty() {
+            return None;
+        }
+        let text = text.sanitized();
+        // The pending row shows the reply's quote as the server's echo will.
+        let shown = RichText {
+            quote: quote.as_ref().map(|q| crate::content::ReplyQuote {
+                sender: Some(q.owner.clone()),
+                msg: Some(q.msg.clone()),
+                text: q.preview.clone(),
+                thumb_url: None,
+            }),
+            ..text.clone()
+        };
+        let body = if shown.is_plain() && shown.quote.is_none() {
+            MessageBody::Text(shown.text)
+        } else {
+            MessageBody::RichText(shown)
+        };
+        let local_id = self.insert_pending(conv, body, now)?;
+        if let Some(quote) = &quote {
+            self.pending_quotes.insert(local_id, quote.clone());
+        }
+        Some(Command::SendRich {
+            conv: conv.clone(),
+            local_id,
+            text,
+            quote,
+        })
+    }
+
+    /// Sends a catalogue sticker (shown right away as a pending sticker message).
+    pub fn send_sticker(
+        &mut self,
+        conv: &ConvId,
+        sticker: StickerInfo,
+        now: Timestamp,
+    ) -> Option<Command> {
+        let body = MessageBody::Sticker(Sticker {
+            id: sticker.id,
+            category: sticker.cate_id,
+            url: sticker.url.clone(),
+        });
+        let local_id = self.insert_pending(conv, body, now)?;
+        self.pending_stickers.insert(local_id, sticker.clone());
+        Some(Command::SendSticker {
+            conv: conv.clone(),
+            local_id,
+            sticker,
+        })
+    }
+
+    /// Inserts `body` as a pending outgoing message of `conv`. `None` when signed out or the
+    /// conversation is unknown.
+    fn insert_pending(
+        &mut self,
+        conv: &ConvId,
+        body: MessageBody,
+        now: Timestamp,
+    ) -> Option<LocalId> {
+        if !self.conversations.contains_key(conv) {
             return None;
         }
         let me = self.account()?.user_id.clone();
@@ -492,7 +580,7 @@ impl State {
             sender: me,
             outgoing: true,
             ts: now,
-            body: MessageBody::Text(text.to_owned()),
+            body,
             status: DeliveryStatus::Pending,
             reactions: Reactions::default(),
             rev: 0,
@@ -502,30 +590,119 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
-        Some(Command::SendText {
-            conv: conv.clone(),
-            local_id,
-            text: text.to_owned(),
-        })
+        Some(local_id)
     }
 
-    /// Re-sends a failed text message with the same local id.
+    /// The composer's data: group members, stickers, quick messages.
+    pub fn composer(&self) -> &ComposerData {
+        &self.composer
+    }
+
+    /// Asks for the members of group `conv` once (for `@` suggestions).
+    pub fn request_group_members(&mut self, conv: &ConvId) -> Option<Command> {
+        self.account()?;
+        if !self
+            .conversations
+            .get(conv)
+            .is_some_and(Conversation::is_group)
+        {
+            return None;
+        }
+        self.composer.request_members(conv)
+    }
+
+    /// Asks for the sticker packs once.
+    pub fn request_sticker_packs(&mut self) -> Option<Command> {
+        self.account()?;
+        self.composer.request_packs()
+    }
+
+    /// Asks for the stickers of `pack` once.
+    pub fn request_sticker_pack(&mut self, pack: u64) -> Option<Command> {
+        self.account()?;
+        self.composer.request_pack(pack)
+    }
+
+    /// Searches stickers for `keyword` (a blank keyword clears the search).
+    pub fn search_stickers(&mut self, keyword: &str) -> Option<Command> {
+        self.account()?;
+        self.composer.search_stickers(keyword)
+    }
+
+    /// Asks for the quick messages once.
+    pub fn request_quick_messages(&mut self) -> Option<Command> {
+        self.account()?;
+        self.composer.request_quick_messages()
+    }
+
+    /// The composer events of [`Self::apply`].
+    fn apply_composer(&mut self, event: ClientEvent) {
+        match event {
+            ClientEvent::GroupMembersLoaded {
+                conv,
+                members,
+                profiles,
+            } => {
+                for p in profiles {
+                    self.profiles.entry(p.user_id.clone()).or_insert(p);
+                }
+                self.composer.members_loaded(conv, members);
+            }
+            ClientEvent::StickerPacksLoaded(packs) => self.composer.packs_loaded(packs),
+            ClientEvent::StickersLoaded { pack, stickers } => {
+                self.composer.stickers_loaded(pack, stickers);
+            }
+            ClientEvent::StickerSearchLoaded { keyword, stickers } => {
+                self.composer.search_loaded(&keyword, stickers);
+            }
+            ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
+            ClientEvent::ComposerLoadFailed { what, reason: _ } => {
+                self.composer.load_failed(&what);
+            }
+            _ => {}
+        }
+    }
+
+    /// Re-sends a failed text or sticker message with the same local id.
     pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
         let window = self.windows.get_mut(conv)?;
         let uid = window.uid_for_local(local_id)?;
         let message = window.by_uid(uid)?;
-        let (DeliveryStatus::Failed { .. }, MessageBody::Text(text)) =
-            (&message.status, &message.body)
-        else {
+        if !matches!(message.status, DeliveryStatus::Failed { .. }) {
             return None;
+        }
+        let quote = self.pending_quotes.get(&local_id).cloned();
+        let command = match &message.body {
+            MessageBody::Text(text) if quote.is_none() => Command::SendText {
+                conv: conv.clone(),
+                local_id,
+                text: text.clone(),
+            },
+            MessageBody::Text(text) => Command::SendRich {
+                conv: conv.clone(),
+                local_id,
+                text: RichText::plain(text.clone()),
+                quote,
+            },
+            // The shown quote is for display; the send takes the kept wire quote.
+            MessageBody::RichText(text) => Command::SendRich {
+                conv: conv.clone(),
+                local_id,
+                text: RichText {
+                    quote: None,
+                    ..text.clone()
+                },
+                quote,
+            },
+            MessageBody::Sticker(_) => Command::SendSticker {
+                conv: conv.clone(),
+                local_id,
+                sticker: self.pending_stickers.get(&local_id)?.clone(),
+            },
+            _ => return None,
         };
-        let text = text.clone();
         window.update(uid, |m| m.status = DeliveryStatus::Pending);
-        Some(Command::SendText {
-            conv: conv.clone(),
-            local_id,
-            text,
-        })
+        Some(command)
     }
 
     /// Calls the peer of the 1-1 conversation `conv`. `None` when signed out, `conv` is not a
@@ -611,6 +788,7 @@ impl State {
     /// Applies one client event. Returns follow-up commands the UI should dispatch (for example
     /// loading conversations after login, or a read receipt for a message arriving in the open
     /// conversation).
+    #[allow(clippy::too_many_lines)] // one arm per event kind
     pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
         let mut follow_ups = Vec::new();
         match event {
@@ -710,6 +888,12 @@ impl State {
             | ClientEvent::CallPhase { .. }
             | ClientEvent::CallPeerMuted { .. }
             | ClientEvent::CallEnded { .. }) => self.apply_call(event),
+            event @ (ClientEvent::GroupMembersLoaded { .. }
+            | ClientEvent::StickerPacksLoaded(_)
+            | ClientEvent::StickersLoaded { .. }
+            | ClientEvent::StickerSearchLoaded { .. }
+            | ClientEvent::QuickMessagesLoaded(_)
+            | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
         }
         follow_ups
     }
@@ -1042,6 +1226,9 @@ impl State {
         self.media.clear();
         self.downloads.clear();
         self.info = None;
+        self.composer = ComposerData::default();
+        self.pending_quotes.clear();
+        self.pending_stickers.clear();
         self.active = None;
     }
 

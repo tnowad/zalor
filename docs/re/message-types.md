@@ -31,7 +31,7 @@ into a `zalor_model::MessageBody`. Every message goes through that one path:
 
 | wire `msgType` | num (client / wire) | `content` keys read | zalor body |
 |---|---|---|---|
-| `webchat` | 1 / 1 | a string; or `{title, params}` when formatted (`params.styles`). Top level: `mentions`, `quote`; on send, `textProperties` | `Text`, or `Rich` (styles, mentions, quote) |
+| `webchat` | 1 / 1 | a string; or `{title, params}` when formatted (`params.styles`). Top level: `mentions`, `quote`; on send, `textProperties` | `Text`, or `RichText` (styles and mentions from the composer's parser, the quote from `content::parse`; drawn by `composer::styled::message_job`) |
 | `chat.photo` | 2 / 32 | `title` caption; `href` normal; `thumb`; `params{width, height, hd, rawUrl, convertible:"jxl", group_layout_id, id_in_group, is_group_layout, total_item_in_group}` | `Attachment{Image}` (`url`, `thumb_url`, `full_url`, `album`) |
 | `chat.doodle` | 5 / 37 | as photo; `href` may come as `oriUrl` | `Attachment{Image}` |
 | `chat.gif` | 7 / 49 | `href` (.gif), `thumb` (.png first frame), `params{width, height, fileSize}` | `Attachment{Gif}` |

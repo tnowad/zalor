@@ -11,14 +11,14 @@ use zalo_client::api::reaction_icons;
 use zalo_client::api::unverified::Reaction;
 use zalo_client::api::{GroupMsg, MeResp, Profile as ApiProfile, from_value_lenient};
 use zalo_client::compose::{ChatRow, is_self};
-use zalo_client::content::{self, Content, SpanStyle};
+use zalo_client::content::{self, Content};
 use zalo_client::login::qr::QrCode;
 use zalo_realtime::{ChatMessage, DisconnectReason, TerminalReason, ThreadKind};
 use zalor_model::{
     Account, Album, Attachment, AttachmentKind, CallOutcome, CallRecord, ChatTab, ContactCard,
     ConvId, Conversation, ConversationKind, IncomingMessage, LinkPreview, LocalId, Location,
-    MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Quote, Reactions, RichText,
-    Sticker, TextSpan, TextStyle, Timestamp, UserId,
+    MessageBody, MsgId, PinnedMessage, Poll, Preview, Profile, QrImage, Reactions, ReplyQuote,
+    RichText, Sticker, Timestamp, UserId,
 };
 
 /// What the UI shows when the server ends the realtime connection with cmd 3000.
@@ -100,22 +100,6 @@ fn opt(s: String) -> Option<String> {
     (!s.is_empty()).then_some(s)
 }
 
-fn span(s: content::Span) -> TextSpan {
-    TextSpan {
-        start: s.start,
-        len: s.len,
-        style: match s.style {
-            SpanStyle::Bold => TextStyle::Bold,
-            SpanStyle::Italic => TextStyle::Italic,
-            SpanStyle::Underline => TextStyle::Underline,
-            SpanStyle::Strike => TextStyle::Strike,
-            SpanStyle::Color(c) => TextStyle::Color(c),
-            SpanStyle::Size(s) => TextStyle::Size(s),
-            SpanStyle::Mention(uid) => TextStyle::Mention(uid.map(UserId::new)),
-        },
-    }
-}
-
 fn media(kind: AttachmentKind, m: content::Media) -> Attachment {
     Attachment {
         kind,
@@ -133,25 +117,28 @@ fn media(kind: AttachmentKind, m: content::Media) -> Attachment {
     }
 }
 
-/// The model body of a message: its typed content ([`content::parse`]), with the quote of a
-/// reply. A call log's direction comes from who sent it (`mine`).
+/// The model body of a message: its typed content ([`content::parse`]), formatted text and
+/// mentions ([`super::composer::rich_text`]) and the quote of a reply. A call log's direction comes from who sent it (`mine`).
 pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
     let parsed = content::parse(m);
-    let quote = parsed.quote.map(|q| Quote {
+    let quote = parsed.quote.map(|q| ReplyQuote {
         sender: opt(q.owner).map(UserId::new),
         msg: opt(q.msg_id).map(MsgId::new),
         text: q.text,
         thumb_url: opt(q.thumb),
     });
     match parsed.content {
-        Content::Text { text, spans } if spans.is_empty() && quote.is_none() => {
-            MessageBody::Text(text)
+        // Styles and mentions come from the composer's parser (it keeps list and indent lines
+        // and UTF-16 offsets, as message_job draws them); the quote from content::parse.
+        Content::Text { text, .. } => {
+            let mut rich = super::composer::rich_text(m).unwrap_or_else(|| RichText::plain(text));
+            rich.quote = quote;
+            if rich.is_plain() && rich.quote.is_none() {
+                MessageBody::Text(rich.text)
+            } else {
+                MessageBody::RichText(rich)
+            }
         }
-        Content::Text { text, spans } => MessageBody::Rich(RichText {
-            text,
-            spans: spans.into_iter().map(span).collect(),
-            quote,
-        }),
         Content::Photo(p) => {
             let (width, height) = (p.width, p.height);
             MessageBody::Attachment(media(AttachmentKind::Image { width, height }, p))
@@ -568,7 +555,7 @@ mod tests {
             json!("ok"),
             json!({"quote": {"ownerId": "7", "globalMsgId": "5", "msg": "trước"}}),
         );
-        let MessageBody::Rich(r) = body(&reply, false) else {
+        let MessageBody::RichText(r) = body(&reply, false) else {
             panic!("a reply is rich text")
         };
         assert_eq!(

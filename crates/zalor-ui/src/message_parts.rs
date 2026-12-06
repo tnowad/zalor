@@ -6,21 +6,19 @@
 // Album cells and rows are counted in single digits; their `f32` conversions are exact.
 #![allow(clippy::cast_precision_loss)]
 
-use std::ops::Range;
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{
-    Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Sense, Stroke, TextFormat,
-    Ui, Vec2, vec2,
+    Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Sense, TextFormat, Ui,
+    Vec2, vec2,
 };
 use zalor_model::{
-    Attachment, AttachmentKind, Message, MessageBody, Quote, State, TextSpan, TextStyle,
-    format_duration,
+    Attachment, AttachmentKind, Message, MessageBody, ReplyQuote, State, format_duration,
 };
 
 use crate::image_viewer::{self, ViewerItem};
-use crate::message_log::{LogAction, find_links, human_size, link_url};
+use crate::message_log::{LogAction, human_size};
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, media};
 
@@ -35,76 +33,6 @@ const TILE: f32 = 40.0;
 const PLAY: f32 = 52.0;
 
 // ---- formatted text ----------------------------------------------------------------------------
-
-fn base_format(p: &Palette) -> TextFormat {
-    TextFormat {
-        font_id: theme::regular(15.0),
-        color: p.text,
-        ..Default::default()
-    }
-}
-
-fn apply_style(f: &mut TextFormat, style: &TextStyle, p: &Palette) {
-    match style {
-        TextStyle::Bold => f.font_id = theme::semibold(f.font_id.size),
-        TextStyle::Italic => f.italics = true,
-        TextStyle::Underline => f.underline = Stroke::new(1.0, f.color),
-        TextStyle::Strike => f.strikethrough = Stroke::new(1.0, f.color),
-        TextStyle::Color(rgb) => {
-            f.color = Color32::from_rgb((rgb >> 16) as u8, (rgb >> 8) as u8, *rgb as u8);
-        }
-        TextStyle::Size(size) => {
-            // Zalo's classes: 13 small, 18 big; the log's base is 15.
-            let size = f32::from(*size).clamp(11.0, 24.0) + 2.0;
-            f.font_id.size = size;
-        }
-        TextStyle::Mention(_) => {
-            f.color = p.primary;
-            f.font_id = theme::semibold(f.font_id.size);
-        }
-    }
-}
-
-/// `text` as a layout job with its styles and mentions, and links in the accent colour and
-/// underlined. Returns the job and the links' character ranges with their URLs.
-pub(crate) fn rich_job(
-    text: &str,
-    spans: &[TextSpan],
-    p: &Palette,
-    max_width: f32,
-) -> (LayoutJob, Vec<(Range<usize>, String)>) {
-    let chars: Vec<(usize, char)> = text.char_indices().collect();
-    let base = base_format(p);
-    let mut formats = vec![base; chars.len()];
-    for span in spans {
-        let end = (span.start + span.len).min(formats.len());
-        for f in formats.iter_mut().take(end).skip(span.start) {
-            apply_style(f, &span.style, p);
-        }
-    }
-    let mut links = Vec::new();
-    for range in find_links(text) {
-        let first = chars.partition_point(|(b, _)| *b < range.start);
-        let last = chars.partition_point(|(b, _)| *b < range.end);
-        for f in &mut formats[first..last] {
-            f.color = p.primary;
-            f.underline = Stroke::new(1.0, p.primary);
-        }
-        links.push((first..last, link_url(&text[range])));
-    }
-    let mut job = LayoutJob::default();
-    let mut run_start = 0;
-    for i in 1..=chars.len() {
-        if i == chars.len() || formats[i] != formats[run_start] {
-            let from = chars[run_start].0;
-            let to = chars.get(i).map_or(text.len(), |(b, _)| *b);
-            job.append(&text[from..to], 0.0, formats[run_start].clone());
-            run_start = i;
-        }
-    }
-    job.wrap.max_width = max_width;
-    (job, links)
-}
 
 /// A secondary, italic line (recalled and unsupported messages).
 pub(crate) fn muted_job(text: &str, p: &Palette, max_width: f32) -> LayoutJob {
@@ -125,16 +53,16 @@ pub(crate) fn muted_job(text: &str, p: &Palette, max_width: f32) -> LayoutJob {
 
 // ---- reply quote -------------------------------------------------------------------------------
 
-pub(crate) fn quote_of(body: &MessageBody) -> Option<&Quote> {
+pub(crate) fn quote_of(body: &MessageBody) -> Option<&ReplyQuote> {
     match body {
-        MessageBody::Rich(r) => r.quote.as_ref(),
+        MessageBody::RichText(r) => r.quote.as_ref(),
         _ => None,
     }
 }
 
 /// The quote block: an accent bar, the quoted sender and one line of the quoted text, and a
 /// thumbnail of quoted media. A click scrolls nowhere yet; it is informative.
-pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &Quote, rect: Rect) {
+pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect) {
     let p = theme::palette(ui);
     let painter = ui.painter();
     painter.rect_filled(rect, CornerRadius::same(4), p.input_bg);
@@ -674,7 +602,7 @@ pub(crate) fn notice_text(body: &MessageBody) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zalor_model::{Album, UserId};
+    use zalor_model::Album;
 
     #[test]
     fn album_grids() {
@@ -686,44 +614,6 @@ mod tests {
         assert_eq!(album_size(6, 304.0), vec2(304.0, 202.0));
         // Never wider than the album maximum.
         assert!(album_size(3, 2000.0).x <= ALBUM_MAX_WIDTH);
-    }
-
-    #[test]
-    fn rich_text_runs_follow_styles_mentions_and_links() {
-        let text = "Chào @Lan, xem https://ví.dụ nhé";
-        let spans = [
-            TextSpan {
-                start: 0,
-                len: 4,
-                style: TextStyle::Bold,
-            },
-            TextSpan {
-                start: 5,
-                len: 4,
-                style: TextStyle::Mention(Some(UserId::new("7"))),
-            },
-        ];
-        let (job, links) = rich_job(text, &spans, &theme::LIGHT, 300.0);
-        assert_eq!(job.text, text);
-        assert_eq!(links.len(), 1);
-        let chars: Vec<char> = text.chars().collect();
-        let linked: String = chars[links[0].0.clone()].iter().collect();
-        assert_eq!(linked, "https://ví.dụ");
-        // Bold "Chào", plain " ", mention "@Lan", plain ", xem ", link, plain " nhé".
-        assert_eq!(job.sections.len(), 6);
-        assert_eq!(job.sections[2].format.color, theme::LIGHT.primary);
-        // Spans past the end are clamped.
-        let (job, _) = rich_job(
-            "ab",
-            &[TextSpan {
-                start: 1,
-                len: 9,
-                style: TextStyle::Italic,
-            }],
-            &theme::LIGHT,
-            100.0,
-        );
-        assert!(job.sections.last().is_some_and(|s| s.format.italics));
     }
 
     #[test]

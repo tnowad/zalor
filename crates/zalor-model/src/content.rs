@@ -1,44 +1,11 @@
-//! Rich message content: formatted text, replies, link previews, contact cards, locations,
+//! Rich message content: reply quotes, link previews, contact cards, locations,
 //! polls and albums. Mapped from Zalo's message types in the desktop app (docs/re/message-types.md).
 
 use crate::ids::{MsgId, UserId};
 
-/// A text message with formatting, mentions or a quoted reply. Plain text without any of these
-/// stays [`crate::MessageBody::Text`].
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct RichText {
-    pub text: String,
-    /// Character ranges (not bytes) of `text` and their style. They may overlap.
-    pub spans: Vec<TextSpan>,
-    /// The message this one replies to.
-    pub quote: Option<Quote>,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub struct TextSpan {
-    /// First character, counted in `char`s (Zalo counts UTF-16 units; the mapping converts).
-    pub start: usize,
-    pub len: usize,
-    pub style: TextStyle,
-}
-
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum TextStyle {
-    Bold,
-    Italic,
-    Underline,
-    Strike,
-    /// `0xRRGGBB`.
-    Color(u32),
-    /// Zalo's font size class: 13 small, 18 big.
-    Size(u8),
-    /// `@name`; `None` for @All.
-    Mention(Option<UserId>),
-}
-
 /// The quoted message of a reply.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Quote {
+pub struct ReplyQuote {
     pub sender: Option<UserId>,
     /// The quoted message's server id, to jump to it.
     pub msg: Option<MsgId>,

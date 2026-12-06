@@ -621,8 +621,13 @@ impl UiApp {
             .show(ui, |ui| {
                 for action in self.conversation.show(ui, core.state(), conv, chrome) {
                     let command = match action {
-                        ConversationAction::Send(text) => {
-                            core.state_mut().send_text(conv, &text, time_fmt::now())
+                        ConversationAction::Composer(out) => {
+                            if let Some(notice) =
+                                crate::composer::apply(core, conv, *out, time_fmt::now())
+                            {
+                                self.conversation.composer_notice(notice);
+                            }
+                            None
                         }
                         ConversationAction::Log(LogAction::LoadOlder) => {
                             core.state_mut().request_older(conv)
@@ -636,8 +641,11 @@ impl UiApp {
                         ConversationAction::Log(LogAction::SetPinned { uid, pin }) => {
                             core.state_mut().set_pinned(conv, uid, pin)
                         }
-                        // The conversation view opens the dialog itself.
-                        ConversationAction::Log(LogAction::ShowReactions(_)) => None,
+                        // The conversation view handles these itself (the "who reacted"
+                        // dialog, the composer's reply chip).
+                        ConversationAction::Log(
+                            LogAction::ShowReactions(_) | LogAction::Reply(_),
+                        ) => None,
                         ConversationAction::Unpin(msg) => {
                             core.state_mut().set_pinned_id(conv, &msg, false)
                         }
