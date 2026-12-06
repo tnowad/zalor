@@ -133,25 +133,51 @@ list is requested when the dialog opens.
 
 Voice messages play in the app through `crates/zalor-audio`:
 
-- Decoders: **WAV** (own code) and **MP3** (`nanomp3` 0.2, MIT OR Apache-2.0, a safe pure-Rust
-  port of minimp3). Output through `cpal` (already in the tree for calls), resampled linearly to
-  the device.
-- **AAC (ADTS and M4A), AMR and Ogg Opus have no decoder.** AAC is what Zalo voice messages
-  usually are. The usual pure-Rust decoders are `symphonia-codec-aac` / `symphonia` (MPL-2.0),
-  and `deny.toml` allows MPL-2.0 only for named crates (`option-ext`). **Proposal, not done:**
-  add `{ allow = ["MPL-2.0"], crate = "symphonia" }` and the same for each `symphonia-*` crate
-  used (`-core`, `-codec-aac`, `-format-isomp4`, `-bundle-mp3` if wanted), MPL being file-level
-  copyleft and the crates unmodified, then add a `Decoder` for AAC in `decode.rs`. AMR has no
-  permissive pure-Rust decoder known; Ogg Opus would need an Ogg demuxer (`ogg`, BSD-3) in front
-  of `opus-pure` (BSD-3, already used by calls) and is a small addition.
-- A voice message that cannot be decoded keeps the old behaviour: a click downloads it and opens
-  the system's player, and the card says so.
+- Decoders: **WAV** (own code), **MP3** (`nanomp3` 0.2, MIT OR Apache-2.0, a safe pure-Rust
+  port of minimp3), **AAC** and **Ogg Opus**. Output through `cpal` (already in the tree for
+  calls), resampled linearly to the device.
+- **AAC-LC**, Zalo's usual voice format, decodes with `symphonia-codec-aac` 0.6 (MPL-2.0). It
+  reads ADTS files itself (`AdtsReader`); M4A/MP4 files are demuxed by the `mp4` crate (MIT) and
+  the raw frames go to the same decoder, with the `AudioSpecificConfig` rebuilt from the `esds`
+  box. The user approved adding symphonia on 2026-12-07; `deny.toml` allows MPL-2.0 per crate
+  for exactly the four symphonia crates in the tree (`symphonia-core`, `-codec-aac`, `-common`,
+  `-metadata`), file-level copyleft, used unmodified.
+- **Ogg Opus** (`.opus`, `.ogg`): the `ogg` crate (BSD-3-Clause) splits the pages into packets and
+  `opus-pure` (BSD-3-Clause, the call codec) decodes them at 48 kHz; the pre-skip and the header's
+  output gain are applied. Mono and stereo (channel mapping family 0) only.
+- **Not supported:** **AMR** (symphonia has no AMR decoder and no permissive pure-Rust one is
+  known), Ogg Vorbis, HE-AAC (SBR), AAC Main/LTP and more than two channels. These keep the old
+  behaviour: the card says "<format> cannot be played here: click to open in the system player"
+  and a click downloads the file and opens it in the system's player.
 
-Video stays on the **external player**. A permissive path exists in principle (`mp4` crate, MIT,
-for the demux and `openh264`, BSD-2, already in the tree for calls), but the audio track is AAC,
-so the picture would play silently without the symphonia exception above, and a player also
-needs frame pacing, A/V sync, seeking and a controls bar. It is a follow-up once the AAC
-decision is made.
+Video messages play in the app through `crates/zalor-video` (MP4, H.264 + AAC):
+
+1. A click on a video in the log (or "Play" in its menu) opens an overlay and sends
+   `Command::FetchVideo`. The client downloads to a temporary file (`<open dir>/video/`) with
+   `Transport::download`, which streams to disk in chunks, refuses bodies over **256 MB** (from
+   `Content-Length` first) and reports progress; the overlay shows a progress bar meanwhile.
+   Bigger videos fail with a message that points at the system player.
+2. The `mp4` crate demuxes (sample tables from `stts`/`ctts`/`stss`, so seeking needs no scan);
+   `openh264` (BSD-2-Clause, already in the tree for calls) decodes the pictures in a thread of
+   its own and `symphonia-codec-aac` the sound. `openh264` outputs in decode order, so the pictures
+   are sorted by presentation time (B-frames) and a fresh decoder starts at every key frame.
+3. **A/V sync follows the audio clock**: the soundtrack is a streaming `zalor_audio::Feed`, and the
+   clock is the media time of what has reached the speaker (it stalls on an underrun). A picture
+   more than 12 ms early waits, one more than 90 ms late is dropped (at most 8 in a row). With no
+   sound card, no sound track or an unsupported one (HE-AAC), or once the sound ran out, the wall
+   clock takes over.
+4. Controls: play/pause (Space or a click on the picture), a seek bar (click or drag; Left/Right
+   skip 5 s; the decoder restarts at the key frame before the target and skips up to it), the
+   time, mute and a volume slider (M, Up/Down), full screen (F or double-click). Escape leaves full
+   screen, then closes; closing deletes the temporary file. The top bar keeps **Open in system
+   player** (also in the message's menu), which downloads the file and hands it to the desktop's
+   app as before. A video the player cannot open (not H.264, damaged) shows the reason with
+   "Try again" and the system player button.
+
+Limits: no fragmented MP4, no edit lists (a start offset from B-frames is removed, the audio
+priming is not), H.264 only (no HEVC), the sound is AAC-LC only, no picture-in-picture, and
+seeking inside a very long GOP decodes from its key frame. Third-party licences: README, "Third-party
+notices".
 
 ## 8. The message log's own behaviours
 
@@ -218,6 +244,8 @@ All of these send something; run them on a throwaway account and group.
    message and check the tabs.
 5. Search: open a long chat, search a word without its accents, step with Up/Down, and search
    for something only in older history (the bar should page it in).
-6. Voice: play an MP3 voice file if any exist; an AAC one should open the system player.
+6. Voice: play an AAC (M4A/ADTS) and an Ogg Opus voice message in the app (waveform, seek); an
+   AMR one should still open the system player. Video: click a video, check the progress,
+   sound, seek, volume, full screen and that closing leaves no `video-*.mp4` in the temp folder.
 7. Widget: open an Official Account chat with a `chat.webcontent` message; the card should draw
    like the phone's, and fall back to its text when offline.

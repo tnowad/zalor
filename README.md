@@ -154,6 +154,16 @@ with its trained model. BSD-3-Clause. Copyright (c) 2017 Mozilla, 2007-2017 Jean
 2005-2017 Xiph.Org Foundation, Skype Limited, and the nnnoiseless authors. The same conditions
 and disclaimer as above apply (full text: `LICENSE` in the `nnnoiseless` crate).
 
+`crates/zalor-audio` decodes AAC with [Symphonia](https://github.com/pdeljanov/Symphonia)
+(`symphonia-core`, `symphonia-codec-aac`, `symphonia-common`, `symphonia-metadata`, version 0.6),
+which is MPL-2.0: a file-level copyleft licence, so zalor uses these crates unmodified from
+crates.io and their source stays under the MPL (<https://mozilla.org/MPL/2.0/>). Copyright (c)
+2019-2026 The Project Symphonia Developers. `deny.toml` allows MPL-2.0 for exactly those crates.
+M4A and video files are read by the [`mp4`](https://github.com/alfg/mp4-rust) crate (MIT) and Ogg
+Opus voice messages by the [`ogg`](https://github.com/RustAudio/ogg) crate (BSD-3-Clause) with
+`opus-pure` (BSD-3-Clause). `crates/zalor-video` plays video messages with OpenH264 (see above)
+and these.
+
 `crates/zalor-ui` bundles these fonts:
 
 - [Inter](https://github.com/rsms/inter) Regular and SemiBold
