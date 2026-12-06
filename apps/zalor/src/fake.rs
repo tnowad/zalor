@@ -272,6 +272,28 @@ impl Backend for FakeBackend {
                 }
                 Command::Attach(c) => attach::command(&shared, c),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
+                Command::CreateGroup(group) => {
+                    // A local group: the scripted backend has no server to ask.
+                    let name = if group.name.trim().is_empty() {
+                        group.member_names.join(", ")
+                    } else {
+                        group.name.trim().to_owned()
+                    };
+                    let id = format!("g:fake-{}", now().millis());
+                    let count = u32::try_from(group.members.len() + 1).unwrap_or(u32::MAX);
+                    let mut conversation = zalor_model::Conversation::new(
+                        zalor_model::ConvId::new(id),
+                        zalor_model::ConversationKind::Group {
+                            member_count: count,
+                        },
+                        name,
+                    );
+                    conversation.last_activity = now();
+                    shared.emit(ClientEvent::GroupCreated {
+                        conversation,
+                        open: true,
+                    });
+                }
                 Command::Shutdown => break,
             }
         }

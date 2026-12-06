@@ -629,34 +629,76 @@ pub fn group_event_actor(data: &Value) -> String {
 /// `act` names and `data` (`sourceId` the actor, `updateMembers[].dName` the members,
 /// `groupName`). `name` looks up a display name by uid. `None` for events the chat does not
 /// show (join requests, settings sync, ...).
+///
+/// `self_uid` is the account: it is named "You" and listed first, as the official client does
+/// (`addGroupEventMessages`, docs/re/group-create.md §3).
 pub fn group_event_text(
     act: &str,
     data: &Value,
+    self_uid: &str,
     name: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
     let actor_id = s(data, "sourceId");
-    let actor = name(&actor_id)
-        .filter(|n| !n.is_empty())
-        .unwrap_or_else(|| "Someone".to_owned());
-    let members: Vec<String> = data
+    let is_me = |uid: &str| !uid.is_empty() && uid == self_uid;
+    let actor = if is_me(&actor_id) {
+        "You".to_owned()
+    } else {
+        name(&actor_id)
+            .filter(|n| !n.is_empty())
+            .unwrap_or_else(|| "Someone".to_owned())
+    };
+    let list: Vec<(String, String)> = data
         .get("updateMembers")
         .and_then(Value::as_array)
         .map(|list| {
             list.iter()
                 .filter_map(|m| {
-                    let n = or(s(m, "dName"), name(&s(m, "id")).unwrap_or_default());
-                    (!n.is_empty()).then_some(n)
+                    let id = s(m, "id");
+                    let n = if is_me(&id) {
+                        "You".to_owned()
+                    } else {
+                        or(s(m, "dName"), name(&id).unwrap_or_default())
+                    };
+                    (!n.is_empty()).then_some((id, n))
                 })
                 .collect()
         })
         .unwrap_or_default();
-    let members = if members.is_empty() {
+    let mut ordered = list.clone();
+    ordered.sort_by_key(|(id, _)| !is_me(id));
+    let count = ordered.len();
+    let members = if ordered.is_empty() {
         actor.clone()
     } else {
-        members.join(", ")
+        ordered
+            .iter()
+            .map(|(_, n)| n.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
     };
+    let creator = s(data, "creatorId");
     Some(match act {
-        "join" => format!("{members} joined the group"),
+        // One member joining by themselves; the creator alone is the creation; anything else
+        // is members added by the actor.
+        "join" if count == 1 && list[0].0 == creator && !creator.is_empty() => {
+            format!("{actor} created the group")
+        }
+        "join" if count <= 1 && (list.is_empty() || list[0].0 == actor_id) => {
+            format!("{members} joined the group")
+        }
+        "join" => {
+            let verb = if count > 1 || members == "You" {
+                "were"
+            } else {
+                "was"
+            };
+            let by = if is_me(&actor_id) {
+                "you"
+            } else {
+                actor.as_str()
+            };
+            format!("{members} {verb} added to the group by {by}")
+        }
         "leave" => format!("{members} left the group"),
         "remove_member" => format!("{actor} removed {members} from the group"),
         "block_member" => format!("{actor} blocked {members} from the group"),
@@ -671,7 +713,10 @@ pub fn group_event_text(
         "update_avatar" => format!("{actor} changed the group photo"),
         "add_admin" => format!("{actor} made {members} an admin"),
         "remove_admin" => format!("{actor} removed {members} as admin"),
-        "new_link" => format!("{actor} created a new group link"),
+        "new_link" => match data.get("info").map(|i| s(i, "group_link")) {
+            Some(link) if !link.is_empty() => format!("Join group link: {link}"),
+            _ => format!("{actor} created a new group link"),
+        },
         "update_setting" => format!("{actor} changed the group settings"),
         "new_pin_topic" | "pin_message" => format!("{actor} pinned a message"),
         "unpin_topic" => format!("{actor} unpinned a message"),

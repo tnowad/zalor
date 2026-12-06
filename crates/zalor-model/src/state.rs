@@ -12,6 +12,7 @@ use crate::domain::{
     Profile, QrImage, Sticker, SyncPhase, SyncStatus,
 };
 use crate::event::{ClientEvent, Command};
+use crate::group_create::NewGroup;
 use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
@@ -293,6 +294,14 @@ impl State {
                 _ => None,
             },
             _ => None,
+        }
+    }
+
+    /// Asks the client to create `group`, or says why it cannot be created.
+    pub fn create_group(&mut self, group: NewGroup) -> Result<Command, &'static str> {
+        match group.problem() {
+            Some(problem) => Err(problem),
+            None => Ok(Command::CreateGroup(group)),
         }
     }
 
@@ -923,6 +932,13 @@ impl State {
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
+            ClientEvent::GroupCreated { conversation, open } => {
+                let id = conversation.id.clone();
+                self.merge_conversations(vec![conversation]);
+                if open {
+                    follow_ups.extend(self.open_conversation(&id));
+                }
+            }
         }
         follow_ups
     }
@@ -1305,14 +1321,23 @@ impl State {
     }
 
     fn insert_placeholder(&mut self, conv: &ConvId, sender: &UserId) {
-        let name = self.display_name(sender).to_owned();
-        let mut c = Conversation::new(
-            conv.clone(),
-            ConversationKind::Direct {
-                peer: sender.clone(),
-            },
-            name,
-        );
+        // A group's first message (a new group): a group row until the client names it.
+        let mut c = if let Some(group) = conv.as_str().strip_prefix("g:") {
+            Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 0 },
+                group,
+            )
+        } else {
+            let name = self.display_name(sender).to_owned();
+            Conversation::new(
+                conv.clone(),
+                ConversationKind::Direct {
+                    peer: sender.clone(),
+                },
+                name,
+            )
+        };
         c.rev = 1;
         self.conversations.insert(conv.clone(), c);
         self.resort();

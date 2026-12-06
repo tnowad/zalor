@@ -548,6 +548,12 @@ impl UiApp {
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
         }
+        if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
+            match core.state_mut().create_group(group) {
+                Ok(command) => core.dispatch(command),
+                Err(problem) => log::warn!("group not created: {problem}"),
+            }
+        }
     }
 
     /// The resizable left column of the medium and wide layouts. Its width is remembered

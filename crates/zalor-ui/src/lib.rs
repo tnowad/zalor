@@ -39,6 +39,7 @@ mod message_log;
 mod message_parts;
 mod modal;
 mod model;
+mod new_group;
 #[cfg(test)]
 mod perf_tests;
 mod pin_banner;

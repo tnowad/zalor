@@ -9,6 +9,7 @@ use crate::domain::{
     QrImage, SyncStatus,
 };
 use crate::emoji::EmojiSheet;
+use crate::group_create::NewGroup;
 use crate::group_tools::{ToolCommand, ToolEvent};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::pins::PinnedMessage;
@@ -231,6 +232,12 @@ pub enum ClientEvent {
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
     /// until then, or if it never comes, emoji are drawn with fonts.
     EmojiSheetLoaded(EmojiSheet),
+    /// A group was created from this client ([`Command::CreateGroup`]), or the account was
+    /// added to a new group: it joins the chat list. `open` opens it (own creations).
+    GroupCreated {
+        conversation: Conversation,
+        open: bool,
+    },
 }
 
 /// Something the UI asks the client to do.
@@ -351,6 +358,9 @@ pub enum Command {
     Attach(AttachCommand),
     /// Polls, reminders and notes ([`crate::group_tools`]).
     GroupTools(ToolCommand),
+    /// Create a group (the chat list's "New group"). Answered with
+    /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
+    CreateGroup(NewGroup),
     /// The app is closing.
     Shutdown,
 }

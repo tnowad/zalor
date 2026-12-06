@@ -15,6 +15,7 @@ mod content;
 mod domain;
 pub mod emoji;
 mod event;
+pub mod group_create;
 pub mod group_tools;
 mod ids;
 mod pins;
@@ -38,6 +39,7 @@ pub use domain::{
 pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
 pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
+pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use pins::{PinBoard, PinnedMessage};
