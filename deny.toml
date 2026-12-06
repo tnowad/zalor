@@ -57,6 +57,14 @@ exceptions = [
     { allow = ["0BSD"], crate = "recvmsg" },
     { allow = ["0BSD"], crate = "doctest-file" },
     { allow = ["MPL-2.0"], crate = "option-ext" },
+    # In-app AAC voice and video audio (zalor-audio, zalor-video). Symphonia is MPL-2.0, file-level
+    # copyleft, used unmodified. Only the crates in the tree are listed: the AAC-LC decoder, its
+    # ADTS reader and the shared core, tag and MPEG-audio helper crates it builds on. The user
+    # approved adding symphonia on 2026-12-07.
+    { allow = ["MPL-2.0"], crate = "symphonia-core" },
+    { allow = ["MPL-2.0"], crate = "symphonia-codec-aac" },
+    { allow = ["MPL-2.0"], crate = "symphonia-common" },
+    { allow = ["MPL-2.0"], crate = "symphonia-metadata" },
     # Mozilla's root CA list (via rustls in reqwest and tokio-tungstenite). CDLA-Permissive-2.0 is a
     # permissive data licence: use and redistribution only require keeping the licence text, and it
     # covers the certificate data, not code.

@@ -19,6 +19,11 @@ nanomp3 = { version = "0.2", default-features = false, features = ["std", "wide"
 cpal = { version = "0.18", optional = true }
 thiserror.workspace = true
 log.workspace = true
+mp4 = "0.14"
+ogg = "0.9"
+opus-pure = "0.2.6"
+symphonia-core = "0.6.1"
+symphonia-codec-aac = "0.6.1"
 
 [lints]
 workspace = true

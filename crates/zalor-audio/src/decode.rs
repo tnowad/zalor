@@ -1,11 +1,12 @@
 //! Decoded audio and the decoders.
 
 use crate::format::{Format, detect};
+use crate::{aac, ogg_opus};
 
 /// Why a file could not be decoded.
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum DecodeError {
-    /// A format with no decoder in zalor yet (AAC, AMR, Opus in Ogg, ...).
+    /// A format with no decoder in zalor (AMR, Ogg Vorbis, HE-AAC, ...).
     #[error("{} audio cannot be played in zalor yet", .0.name())]
     Unsupported(Format),
     #[error("the audio is damaged: {0}")]
@@ -40,6 +41,10 @@ pub fn decode(bytes: &[u8]) -> Result<Pcm, DecodeError> {
     match detect(bytes) {
         Format::Wav => wav(bytes),
         Format::Mp3 => mp3(bytes),
+        Format::Aac => aac::adts(bytes),
+        Format::Mp4 => std::panic::catch_unwind(|| aac::m4a(bytes))
+            .unwrap_or(Err(DecodeError::Damaged("bad MP4 file"))),
+        Format::Ogg => ogg_opus::decode(bytes),
         other => Err(DecodeError::Unsupported(other)),
     }
 }
@@ -164,6 +169,11 @@ pub fn peaks(pcm: &Pcm, bars: usize) -> Vec<f32> {
 }
 
 #[cfg(test)]
+#[expect(
+    clippy::cast_precision_loss,
+    clippy::cast_possible_wrap,
+    reason = "tone checks on small sample counts"
+)]
 mod tests {
     use super::*;
 
@@ -241,10 +251,11 @@ mod tests {
             decode(b"RIFF\0\0\0\0WAVE"),
             Err(DecodeError::Damaged("bad WAV header"))
         );
-        assert_eq!(
+        assert!(matches!(
             decode(&[0xFF, 0xF1, 0x50, 0x80, 0, 0]),
-            Err(DecodeError::Unsupported(Format::Aac))
-        );
+            Err(DecodeError::Damaged(_))
+        ));
+        // No permissive AMR decoder exists: it stays on the system's player.
         assert_eq!(
             decode(b"#!AMR\n"),
             Err(DecodeError::Unsupported(Format::Amr))
@@ -253,8 +264,148 @@ mod tests {
             decode(b"nothing"),
             Err(DecodeError::Unsupported(Format::Unknown))
         );
-        let err = decode(b"OggS....").unwrap_err();
+        assert!(matches!(decode(b"OggS...."), Err(DecodeError::Damaged(_))));
+        assert!(matches!(
+            decode(b"\0\0\0\x20ftypM4A \0\0\0\0"),
+            Err(DecodeError::Damaged(_) | DecodeError::Unsupported(_))
+        ));
+        // An Ogg file that is not Opus (Vorbis) is unsupported, not damaged.
+        let mut vorbis = Vec::new();
+        {
+            let mut w = ogg::PacketWriter::new(&mut vorbis);
+            w.write_packet(
+                b"\x01vorbis-not-opus-header".to_vec(),
+                1,
+                ogg::PacketWriteEndInfo::EndPage,
+                0,
+            )
+            .unwrap();
+        }
+        assert_eq!(decode(&vorbis), Err(DecodeError::Unsupported(Format::Ogg)));
+        let err = DecodeError::Unsupported(Format::Ogg);
         assert_eq!(err.to_string(), "Ogg audio cannot be played in zalor yet");
+    }
+
+    /// Mean absolute value and the number of sign changes: a 440 Hz tone is loud and crosses
+    /// zero about 880 times a second.
+    fn tone_stats(pcm: &Pcm) -> (f32, usize) {
+        let ch = usize::from(pcm.channels);
+        let mono: Vec<f32> = pcm.samples.chunks(ch).map(|f| f[0]).collect();
+        let mean = mono.iter().map(|s| s.abs()).sum::<f32>() / mono.len() as f32;
+        let crossings = mono.windows(2).filter(|w| w[0] * w[1] < 0.0).count();
+        (mean, crossings)
+    }
+
+    #[test]
+    fn decodes_adts_aac() {
+        let bytes = include_bytes!("../tests/fixtures/tone.aac");
+        assert_eq!(detect(bytes), Format::Aac);
+        let pcm = decode(bytes).unwrap();
+        assert_eq!((pcm.rate, pcm.channels), (16_000, 1));
+        // Half a second, within a frame or two of encoder padding.
+        assert!(
+            (pcm.duration_ms() as i64 - 500).abs() < 140,
+            "{}",
+            pcm.duration_ms()
+        );
+        let (mean, crossings) = tone_stats(&pcm);
+        assert!(mean > 0.04, "{mean}");
+        let hz = crossings as f32 / 2.0 / (pcm.frames() as f32 / 16_000.0);
+        assert!((hz - 440.0).abs() < 60.0, "{hz}");
+    }
+
+    #[test]
+    fn decodes_m4a_aac() {
+        let bytes = include_bytes!("../tests/fixtures/tone.m4a");
+        assert_eq!(detect(bytes), Format::Mp4);
+        let pcm = decode(bytes).unwrap();
+        assert_eq!((pcm.rate, pcm.channels), (16_000, 1));
+        assert!(
+            (pcm.duration_ms() as i64 - 500).abs() < 140,
+            "{}",
+            pcm.duration_ms()
+        );
+        let (mean, _) = tone_stats(&pcm);
+        assert!(mean > 0.04, "{mean}");
+        // The same audio as ADTS and as M4A decodes to the same length (give or take priming).
+        let adts = decode(include_bytes!("../tests/fixtures/tone.aac")).unwrap();
+        assert!(adts.frames().abs_diff(pcm.frames()) < 2200);
+    }
+
+    #[test]
+    fn truncated_aac_still_plays_what_is_there() {
+        let bytes = include_bytes!("../tests/fixtures/tone.aac");
+        let pcm = decode(&bytes[..bytes.len() / 2]).unwrap();
+        assert!(pcm.duration_ms() > 100);
+    }
+
+    /// An Ogg Opus file: a 440 Hz tone, mono, 48 kHz, 20 ms packets, pre-skip 312.
+    fn ogg_opus_bytes(pre_skip: u16, channels: u8) -> Vec<u8> {
+        use ogg::{PacketWriteEndInfo, PacketWriter};
+        use opus_pure::{Application, MAX_PACKET_BYTES, OpusEncoder};
+        let ch = usize::from(channels);
+        let mut enc = OpusEncoder::new(48_000, ch, Application::Voip).unwrap();
+        let mut out = Vec::new();
+        {
+            let mut w = PacketWriter::new(&mut out);
+            let mut head = b"OpusHead".to_vec();
+            head.extend_from_slice(&[1, channels]);
+            head.extend_from_slice(&pre_skip.to_le_bytes());
+            head.extend_from_slice(&48_000u32.to_le_bytes());
+            head.extend_from_slice(&0i16.to_le_bytes());
+            head.push(0);
+            w.write_packet(head, 7, PacketWriteEndInfo::EndPage, 0)
+                .unwrap();
+            w.write_packet(
+                b"OpusTags\x04\0\0\0test\0\0\0\0".to_vec(),
+                7,
+                PacketWriteEndInfo::EndPage,
+                0,
+            )
+            .unwrap();
+            let frames = 25; // 0.5 s
+            let mut t = 0usize;
+            for i in 0..frames {
+                let mut pcm = Vec::with_capacity(960 * ch);
+                for _ in 0..960 {
+                    let v = (f64::from(u32::try_from(t).unwrap()) * 440.0 * std::f64::consts::TAU
+                        / 48_000.0)
+                        .sin()
+                        * 12_000.0;
+                    for _ in 0..ch {
+                        pcm.push(v as i16);
+                    }
+                    t += 1;
+                }
+                let mut buf = vec![0u8; MAX_PACKET_BYTES];
+                let n = enc.encode_s16(&pcm, 960, &mut buf).unwrap();
+                let end = if i + 1 == frames {
+                    PacketWriteEndInfo::EndStream
+                } else {
+                    PacketWriteEndInfo::NormalPacket
+                };
+                w.write_packet(buf[..n].to_vec(), 7, end, u64::try_from(t).unwrap())
+                    .unwrap();
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn decodes_ogg_opus() {
+        let bytes = ogg_opus_bytes(312, 1);
+        assert_eq!(detect(&bytes), Format::Ogg);
+        let pcm = decode(&bytes).unwrap();
+        assert_eq!((pcm.rate, pcm.channels), (48_000, 1));
+        // 25 packets of 960 minus the pre-skip.
+        assert_eq!(pcm.frames(), 25 * 960 - 312);
+        let (mean, crossings) = tone_stats(&pcm);
+        assert!(mean > 0.1, "{mean}");
+        let hz = crossings as f32 / 2.0 / (pcm.frames() as f32 / 48_000.0);
+        assert!((hz - 440.0).abs() < 40.0, "{hz}");
+        let stereo = decode(&ogg_opus_bytes(0, 2)).unwrap();
+        assert_eq!((stereo.rate, stereo.channels), (48_000, 2));
+        assert_eq!(stereo.frames(), 25 * 960);
     }
 
     #[test]

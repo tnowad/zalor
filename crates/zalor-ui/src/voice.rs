@@ -3,8 +3,9 @@
 //!
 //! The deck fetches a voice message's bytes through the model ([`zalor_model::Command::FetchMedia`],
 //! like pictures), decodes them on a thread ([`zalor_audio::decode`]) and plays one at a time
-//! through a [`zalor_audio::Player`]. Formats without a decoder ([`DecodeError::Unsupported`]:
-//! AAC, AMR, Opus) fall back to the system's player, as before.
+//! through a [`zalor_audio::Player`]. WAV, MP3, AAC (ADTS and M4A, what Zalo sends) and Ogg Opus
+//! play here. Formats without a decoder ([`DecodeError::Unsupported`]: AMR, Ogg Vorbis, HE-AAC)
+//! fall back to the system's player, as before.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -564,11 +565,40 @@ mod tests {
     fn unsupported_formats_go_to_the_system_player() {
         let (mut d, _out) = deck();
         assert_eq!(d.click("aac"), Click::Fetch);
-        d.on_bytes("aac", vec![0xFF, 0xF1, 0x50, 0x80, 0, 0].into());
+        d.on_bytes("aac", b"#!AMR\n\x04".to_vec().into());
         settle(&mut d);
-        assert!(matches!(d.entry("aac"), Some(Entry::Unsupported(f)) if f == "AAC"));
+        assert!(matches!(d.entry("aac"), Some(Entry::Unsupported(f)) if f == "AMR"));
         assert_eq!(d.click("aac"), Click::OpenExternally);
         assert!(!d.is_playing("aac"));
+    }
+
+    #[test]
+    fn aac_voice_messages_play_in_the_app() {
+        let (mut d, out) = deck();
+        for (key, bytes) in [
+            (
+                "adts",
+                &include_bytes!("../../zalor-audio/tests/fixtures/tone.aac")[..],
+            ),
+            (
+                "m4a",
+                &include_bytes!("../../zalor-audio/tests/fixtures/tone.m4a")[..],
+            ),
+        ] {
+            assert_eq!(d.click(key), Click::Fetch);
+            d.on_bytes(key, bytes.to_vec().into());
+            let end = Instant::now() + Duration::from_secs(5);
+            while matches!(d.entry(key), Some(Entry::Decoding)) && Instant::now() < end {
+                d.poll();
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            d.poll();
+            assert!(matches!(d.entry(key), Some(Entry::Ready { .. })), "{key}");
+            // The click that asked for the bytes starts it once they are decoded.
+            assert!(d.is_playing(key));
+            let heard = out.pull(1600, 16_000, 1);
+            assert!(heard.iter().any(|s| s.abs() > 0.01), "{key} is silent");
+        }
     }
 
     #[test]
