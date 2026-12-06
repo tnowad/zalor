@@ -50,6 +50,8 @@ mod reactions;
 #[cfg(test)]
 mod responsive_tests;
 mod shell;
+#[cfg(test)]
+mod snapshot_tests;
 mod special_chat;
 mod template_card;
 mod texture;

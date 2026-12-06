@@ -1,0 +1,365 @@
+//! Headless pictures of the conversation view, for comparing it with the reference
+//! (docs/ui-message-view.md). egui's tessellated output is rasterised on the CPU, so no GPU or
+//! window is needed.
+//!
+//! `snapshot_renders_both_themes` always runs (it checks that bubbles land on the log's
+//! background); set `ZALOR_SNAPSHOT_DIR` to also write `conversation-light.png` and
+//! `conversation-dark.png` there.
+
+#![allow(
+    clippy::cast_precision_loss,
+    clippy::cast_sign_loss,
+    clippy::many_single_char_names,
+    reason = "pixel maths on small canvases"
+)]
+
+use std::collections::HashMap;
+
+use egui::epaint::{ClippedPrimitive, ImageDelta, Primitive};
+use egui::{Color32, ImageData, Pos2, Rect, TextureId, vec2};
+use zalor_model::{
+    Account, Attachment, AttachmentKind, ClientEvent, ConvId, Conversation, ConversationKind,
+    IncomingMessage, MessageBody, MsgId, Profile, Reactions, ReplyQuote, RichText, State, Sticker,
+    Timestamp, UserId,
+};
+
+use crate::conversation::{Chrome, ConversationView};
+
+/// A CPU canvas: premultiplied RGBA, `size` pixels.
+struct Canvas {
+    size: [usize; 2],
+    pixels: Vec<[f32; 4]>,
+}
+
+/// The textures egui uploaded (the font atlas, mostly).
+#[derive(Default)]
+struct Textures(HashMap<TextureId, egui::ColorImage>);
+
+impl Textures {
+    fn apply<'a>(&mut self, set: impl IntoIterator<Item = (&'a TextureId, &'a [ImageDelta])>) {
+        for (id, delta) in set
+            .into_iter()
+            .flat_map(|(id, ds)| ds.iter().map(move |d| (*id, d)))
+        {
+            let ImageData::Color(image) = &delta.image;
+            match delta.pos {
+                None => {
+                    self.0.insert(id, (**image).clone());
+                }
+                Some([x0, y0]) => {
+                    let Some(target) = self.0.get_mut(&id) else {
+                        continue;
+                    };
+                    for y in 0..image.size[1] {
+                        for x in 0..image.size[0] {
+                            let at = (y0 + y) * target.size[0] + x0 + x;
+                            target.pixels[at] = image.pixels[y * image.size[0] + x];
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    fn sample(&self, id: TextureId, uv: Pos2) -> [f32; 4] {
+        let Some(image) = self.0.get(&id) else {
+            return [1.0; 4];
+        };
+        let [w, h] = image.size;
+        let x = (uv.x * w as f32 - 0.5).clamp(0.0, (w - 1) as f32);
+        let y = (uv.y * h as f32 - 0.5).clamp(0.0, (h - 1) as f32);
+        let (x0, y0) = (x.floor() as usize, y.floor() as usize);
+        let (x1, y1) = ((x0 + 1).min(w - 1), (y0 + 1).min(h - 1));
+        let (fx, fy) = (x - x0 as f32, y - y0 as f32);
+        let px = |x: usize, y: usize| {
+            let c = image.pixels[y * w + x];
+            [c.r(), c.g(), c.b(), c.a()].map(|v| f32::from(v) / 255.0)
+        };
+        let (a, b, c, d) = (px(x0, y0), px(x1, y0), px(x0, y1), px(x1, y1));
+        std::array::from_fn(|i| {
+            let top = a[i] + (b[i] - a[i]) * fx;
+            let bottom = c[i] + (d[i] - c[i]) * fx;
+            top + (bottom - top) * fy
+        })
+    }
+}
+
+impl Canvas {
+    fn new(size: [usize; 2], fill: Color32) -> Self {
+        let c = [fill.r(), fill.g(), fill.b(), fill.a()].map(|v| f32::from(v) / 255.0);
+        Self {
+            size,
+            pixels: vec![c; size[0] * size[1]],
+        }
+    }
+
+    fn draw(&mut self, primitives: &[ClippedPrimitive], textures: &Textures) {
+        for clipped in primitives {
+            let Primitive::Mesh(mesh) = &clipped.primitive else {
+                continue;
+            };
+            let clip = clipped.clip_rect;
+            for tri in mesh.indices.chunks_exact(3) {
+                let v = [0, 1, 2].map(|k| mesh.vertices[tri[k] as usize]);
+                self.triangle(&v, clip, mesh.texture_id, textures);
+            }
+        }
+    }
+
+    fn triangle(
+        &mut self,
+        v: &[egui::epaint::Vertex; 3],
+        clip: Rect,
+        texture: TextureId,
+        textures: &Textures,
+    ) {
+        let (a, b, c) = (v[0].pos, v[1].pos, v[2].pos);
+        let area = (b.x - a.x) * (c.y - a.y) - (b.y - a.y) * (c.x - a.x);
+        if area.abs() < 1e-6 {
+            return;
+        }
+        let min_x = a.x.min(b.x).min(c.x).max(clip.min.x).max(0.0).floor() as usize;
+        let max_x = (a.x.max(b.x).max(c.x).min(clip.max.x).ceil() as usize).min(self.size[0]);
+        let min_y = a.y.min(b.y).min(c.y).max(clip.min.y).max(0.0).floor() as usize;
+        let max_y = (a.y.max(b.y).max(c.y).min(clip.max.y).ceil() as usize).min(self.size[1]);
+        for y in min_y..max_y {
+            for x in min_x..max_x {
+                let p = Pos2::new(x as f32 + 0.5, y as f32 + 0.5);
+                let w0 = ((b.x - p.x) * (c.y - p.y) - (b.y - p.y) * (c.x - p.x)) / area;
+                let w1 = ((c.x - p.x) * (a.y - p.y) - (c.y - p.y) * (a.x - p.x)) / area;
+                let w2 = 1.0 - w0 - w1;
+                if w0 < -1e-4 || w1 < -1e-4 || w2 < -1e-4 {
+                    continue;
+                }
+                let uv = Pos2::new(
+                    w0 * v[0].uv.x + w1 * v[1].uv.x + w2 * v[2].uv.x,
+                    w0 * v[0].uv.y + w1 * v[1].uv.y + w2 * v[2].uv.y,
+                );
+                let tex = textures.sample(texture, uv);
+                let color: [f32; 4] = std::array::from_fn(|i| {
+                    let channel =
+                        |vert: &egui::epaint::Vertex| f32::from(vert.color.to_array()[i]) / 255.0;
+                    w0 * channel(&v[0]) + w1 * channel(&v[1]) + w2 * channel(&v[2])
+                });
+                let src: [f32; 4] = std::array::from_fn(|i| color[i] * tex[i]);
+                let dst = &mut self.pixels[y * self.size[0] + x];
+                for i in 0..4 {
+                    dst[i] = src[i] + dst[i] * (1.0 - src[3]);
+                }
+            }
+        }
+    }
+
+    fn pixel(&self, x: usize, y: usize) -> Color32 {
+        let p = self.pixels[y * self.size[0] + x];
+        let a = p[3].max(1e-6);
+        let c = |v: f32| ((v / a).clamp(0.0, 1.0) * 255.0).round() as u8;
+        Color32::from_rgb(c(p[0]), c(p[1]), c(p[2]))
+    }
+
+    fn save(&self, path: &std::path::Path) {
+        let mut img = image::RgbImage::new(self.size[0] as u32, self.size[1] as u32);
+        for (x, y, px) in img.enumerate_pixels_mut() {
+            let c = self.pixel(x as usize, y as usize);
+            *px = image::Rgb([c.r(), c.g(), c.b()]);
+        }
+        img.save(path).expect("write the snapshot");
+    }
+}
+
+fn me() -> UserId {
+    UserId::new("me")
+}
+
+/// A group chat shaped like the reference screenshots: runs from two other members and from the
+/// account, a day separator, a long-pause separator, an image, a sticker, a file, a quote and
+/// reactions. All names and texts are made up.
+#[expect(clippy::too_many_lines, reason = "one literal per sample message")]
+fn sample_state() -> (State, ConvId) {
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: me(),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    let conv = ConvId::new("g1");
+    state.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+        conv.clone(),
+        ConversationKind::Group { member_count: 12 },
+        "Weekend hiking club",
+    )]));
+    state.apply(ClientEvent::ProfilesLoaded(vec![
+        Profile {
+            user_id: UserId::new("lan"),
+            display_name: "Lan Pham".into(),
+            avatar_url: None,
+        },
+        Profile {
+            user_id: UserId::new("an"),
+            display_name: "An Tran".into(),
+            avatar_url: None,
+        },
+    ]));
+    // Two days ago at 08:00 local time.
+    let day = chrono::Local::now().date_naive() - chrono::Days::new(2);
+    let base = day
+        .and_hms_opt(8, 0, 0)
+        .unwrap()
+        .and_local_timezone(chrono::Local)
+        .earliest()
+        .unwrap()
+        .timestamp_millis();
+    let mut n = 0;
+    let mut msg = |sender: &str, minutes: i64, body: MessageBody| {
+        n += 1;
+        IncomingMessage {
+            server_id: MsgId::new(format!("s{n}")),
+            local_id: None,
+            sender: UserId::new(sender),
+            ts: Timestamp(base + minutes * 60_000),
+            body,
+            reactions: Reactions::default(),
+        }
+    };
+    let text = |t: &str| MessageBody::Text(t.into());
+    let mut liked = msg(
+        "lan",
+        1,
+        text(
+            "Here is the plan for Saturday:\n1. Meet at the gate at 6:30\n2. Bring water and a jacket",
+        ),
+    );
+    liked.reactions.add("👍", &UserId::new("an"), 1);
+    liked.reactions.add("❤", &me(), 1);
+    let messages = vec![
+        msg("lan", 0, text("Good morning everyone!")),
+        liked,
+        msg("an", 3, text("Sounds good, count me in")),
+        msg(
+            "an",
+            4,
+            MessageBody::Sticker(Sticker {
+                id: 1,
+                category: 1,
+                url: None,
+            }),
+        ),
+        msg("me", 6, text("I'll bring the first-aid kit")),
+        msg(
+            "me",
+            7,
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::File,
+                name: "trail_map_2026.pdf".into(),
+                size: 2_300_000,
+                url: Some("https://cdn.test/map.pdf".into()),
+                ..Attachment::default()
+            }),
+        ),
+        msg(
+            "lan",
+            75,
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Image {
+                    width: 1200,
+                    height: 800,
+                },
+                url: Some("https://cdn.test/view.jpg".into()),
+                ..Attachment::default()
+            }),
+        ),
+        msg(
+            "lan",
+            76,
+            MessageBody::RichText(RichText {
+                text: "Is this the right parking lot?".into(),
+                styles: Vec::new(),
+                mentions: Vec::new(),
+                quote: Some(ReplyQuote {
+                    sender: Some(me()),
+                    msg: None,
+                    text: "I'll bring the first-aid kit".into(),
+                    thumb_url: None,
+                }),
+            }),
+        ),
+        msg("me", 78, text("Yes, the one next to the visitor centre")),
+    ];
+    state.apply(ClientEvent::HistoryLoaded {
+        conv: conv.clone(),
+        messages,
+        has_older: false,
+    });
+    (state, conv)
+}
+
+/// Renders the conversation view `size` points large at 1 pixel per point.
+fn render(theme: egui::Theme, size: [usize; 2], pointer: Option<Pos2>) -> Canvas {
+    let (state, conv) = sample_state();
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    ctx.set_theme(theme);
+    let mut view = ConversationView::default();
+    let mut textures = Textures::default();
+    let screen = Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32));
+    let mut last = None;
+    // A few frames: fonts load, rows get measured, the view settles at the bottom.
+    for _ in 0..6 {
+        let raw = egui::RawInput {
+            screen_rect: Some(screen),
+            events: pointer.map(egui::Event::PointerMoved).into_iter().collect(),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            view.show(ui, &state, &conv, Chrome::default());
+        });
+        textures.apply(
+            out.textures_delta
+                .set
+                .iter()
+                .map(|(id, ds)| (id, ds.as_slice())),
+        );
+        out.textures_delta.clear();
+        last = Some((out.shapes, out.pixels_per_point));
+    }
+    let (shapes, ppp) = last.expect("a frame");
+    let primitives = ctx.tessellate(shapes, ppp);
+    let mut canvas = Canvas::new(
+        size,
+        crate::theme::palette_of(theme == egui::Theme::Dark).surface,
+    );
+    canvas.draw(&primitives, &textures);
+    canvas
+}
+
+#[test]
+fn snapshot_renders_both_themes() {
+    for (theme, name) in [
+        (egui::Theme::Light, "conversation-light.png"),
+        (egui::Theme::Dark, "conversation-dark.png"),
+    ] {
+        let canvas = render(theme, [1157, 1300], None);
+        let p = crate::theme::palette_of(theme == egui::Theme::Dark);
+        // The log's background shows between the bubbles.
+        let bg = canvas.pixel(canvas.size[0] / 2, canvas.size[1] / 2);
+        let distinct = |a: Color32, b: Color32| {
+            (i16::from(a.r()) - i16::from(b.r())).abs()
+                + (i16::from(a.g()) - i16::from(b.g())).abs()
+                + (i16::from(a.b()) - i16::from(b.b())).abs()
+        };
+        assert!(
+            distinct(bg, p.chat_bg) < 12
+                || distinct(bg, p.bubble_other) < 12
+                || distinct(bg, p.bubble_own) < 12,
+            "{bg:?}"
+        );
+        if let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") {
+            canvas.save(&std::path::Path::new(&dir).join(name));
+            // A hovered bubble shows its react button and round menu buttons.
+            render(theme, [1157, 1300], Some(Pos2::new(170.0, 230.0)))
+                .save(&std::path::Path::new(&dir).join(format!("hover-{name}")));
+        }
+    }
+}
