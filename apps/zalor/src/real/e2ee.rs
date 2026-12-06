@@ -23,7 +23,10 @@ use rand_core::OsRng;
 use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::e2ee::SendE2eeText;
-use zalo_e2ee::protocol::{self, BundleError, DeviceParams, SessionItem, cmd};
+use zalo_e2ee::identity::{PrekeyAction, PrekeyRequest};
+use zalo_e2ee::protocol::{
+    self, BundleError, DeleteKind, DeviceParams, SessionControl, SessionItem, cmd,
+};
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity, PreKeyBundle, device};
 use zalo_realtime::{ChatMessage, E2eeSessionEvent, RealtimeHandle, ThreadKind};
 use zalor_model::e2ee::UNREADABLE_TEXT;
@@ -36,23 +39,19 @@ const STORE_DIR: &str = "e2ee";
 /// `ZALOR_E2EE=register` allows registering this computer's keys.
 const REGISTER_ENV: &str = "ZALOR_E2EE";
 
+// The notices are i18n keys (`crates/zalor-ui/assets/lang/*.txt`): the UI shows their text
+// in the user's language (`zalor_ui::e2ee`).
+
 /// The chat is E2EE and this computer has no keys.
-pub(super) const NOT_SET_UP: &str = "End-to-end encrypted chat. This computer is not set up for \
-     encrypted chats, so zalor cannot read or send messages here: read and reply on your phone. \
-     To set this computer up, restart zalor with ZALOR_E2EE=register, then open Zalo on your \
-     phone and keep it online until it has accepted this computer.";
+pub(super) const NOT_SET_UP: &str = "e2ee.not_set_up";
 /// Registered, but the phone (or the contact) has no session with this computer yet.
-pub(super) const WAITING_FOR_PHONE: &str = "End-to-end encrypted chat. Your phone has not \
-     accepted this computer yet: open Zalo on your phone, keep it online for a minute, then try \
-     again. Messages from before this computer was set up stay on the phone (Sync messages from \
-     phone copies them).";
+pub(super) const WAITING_FOR_PHONE: &str = "e2ee.waiting_for_phone";
 /// The server has another key for this computer's slot (another Zalo PC registered).
-pub(super) const REPLACED: &str = "End-to-end encrypted chat. Another Zalo PC has registered \
-     encryption keys since zalor did, so this computer cannot read new encrypted messages. \
-     Restart zalor with ZALOR_E2EE=register to register again.";
+pub(super) const REPLACED: &str = "e2ee.replaced";
 /// `error_code` 10002 on a send: the chat needs a trusted device.
-pub(super) const TRUSTED_DEVICE: &str = "This chat needs a trusted device (Zalo error 10002). \
-     Open Zalo on your phone and confirm this computer, or read and reply on the phone.";
+pub(super) const TRUSTED_DEVICE: &str = "e2ee.trusted_device";
+/// The key store exists but cannot be opened (keyring locked or unavailable, damaged file).
+pub(super) const STORE_LOCKED: &str = "e2ee.store_locked";
 /// An E2EE group message (sender keys are not wired yet).
 const GROUP_UNREADABLE: &str = "Encrypted group message: zalor cannot read encrypted groups yet. \
      Open it on your phone.";
@@ -468,31 +467,280 @@ fn decrypt_content<T: Transport + 'static>(
     }
 }
 
-/// An `eesession` item (an init from a peer or from our phone, or an ack of ours).
-pub(super) fn session_event<T: Transport + 'static>(live: &Arc<Live<T>>, event: &E2eeSessionEvent) {
-    let Some(item) = SessionItem::parse(&event.raw) else {
-        return log::debug!("e2ee: a session item without the expected fields");
-    };
-    if item.uid_from != live.uid {
-        learn_peer(live, &item.uid_from, Some(item.device));
-    }
-    if !live
-        .e2ee
+fn registered<T: Transport + 'static>(live: &Live<T>) -> bool {
+    live.e2ee
         .store()
         .local
         .as_ref()
         .is_some_and(|l| l.registered)
-    {
+}
+
+/// An `eesession` item: a session init or ack (543/544), a prekey request (549), a key
+/// deletion (548), E2EE turned off or on with a peer (580/581), a group sender key (561).
+pub(super) fn session_event<T: Transport + 'static>(live: &Arc<Live<T>>, event: &E2eeSessionEvent) {
+    let Some(mut item) = SessionItem::parse(&event.raw) else {
+        return log::debug!("e2ee: a session item without the expected fields");
+    };
+    if let Some(c) = event.cmd {
+        item.cmd = c;
+    }
+    let from_offline = matches!(event.frame_cmd, 516 | 517);
+    let control = item.control();
+    // The peer list follows 580/581 even when this computer is not registered (the lock).
+    match control {
+        SessionControl::Disable if !item.ignore => {
+            if let Some(peer) = &item.thread_id {
+                disable_peer(live, peer);
+            }
+        }
+        SessionControl::Enable if !item.ignore => learn_peer(live, &item.data, None),
+        SessionControl::Init | SessionControl::Ack if item.uid_from != live.uid => {
+            learn_peer(live, &item.uid_from, Some(item.device));
+        }
+        _ => {}
+    }
+    if !registered(live) {
+        // The items of this slot belong to whoever registered it (maybe the official Zalo
+        // PC): neither processed nor acknowledged here.
         return log::debug!("e2ee: session item ignored: this computer is not registered");
     }
-    tokio::spawn(process_session_item(live.clone(), item));
+    let live = live.clone();
+    match control {
+        SessionControl::Init | SessionControl::Ack => {
+            tokio::spawn(process_session_item(live, item));
+        }
+        SessionControl::RequestPrekeys(kind) => {
+            tokio::spawn(request_prekeys(live, item, kind, from_offline));
+        }
+        SessionControl::DeleteKey(kind) => {
+            tokio::spawn(delete_key(live, item, kind));
+        }
+        SessionControl::Enable if !item.ignore && !item.data.is_empty() => {
+            tokio::spawn(async move {
+                let peer = item.data.clone();
+                {
+                    let _work = live.e2ee.work.lock().await;
+                    if let Some(rt) = live.e2ee.realtime()
+                        && let Err(why) = ensure_sessions(&live, &rt, &peer).await
+                    {
+                        log::info!("e2ee: enabled by a peer, but no session yet: {why}");
+                    }
+                }
+                done(&live, &item).await;
+            });
+        }
+        SessionControl::GroupInit => {
+            tokio::spawn(async move {
+                group::on_sender_key(&live, &item).await;
+                done(&live, &item).await;
+            });
+        }
+        SessionControl::Disable | SessionControl::Enable | SessionControl::Other => {
+            if control == SessionControl::Other {
+                log::debug!("e2ee: session item of cmd {} not handled", item.cmd);
+            }
+            tokio::spawn(async move { done(&live, &item).await });
+        }
+    }
+}
+
+/// 545 `DONE_PROCESS_SESSION` for a processed item.
+async fn done<T: Transport + 'static>(live: &Live<T>, item: &SessionItem) {
+    let Some(rt) = live.e2ee.realtime() else {
+        return;
+    };
+    let body = protocol::done_process_body(std::slice::from_ref(item));
+    if let Err(e) = rt.request(cmd::DONE_PROCESS_SESSION, 0, body).await {
+        log::info!("e2ee: session done failed: {e}");
+    }
+}
+
+/// 580: E2EE was turned off with `peer` (by them or by our other device).
+fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) {
+    let was = {
+        let mut store = live.e2ee.store();
+        let was = store.disable_peer(peer);
+        if was {
+            live.e2ee.save(&store);
+        }
+        was
+    };
+    if was {
+        log::info!("e2ee: end-to-end encryption was turned off with a contact");
+        live.emit(ClientEvent::E2eeStatus {
+            conv: conv(peer),
+            status: None,
+        });
+    }
+}
+
+/// 549 `REQUEST_PREKEYS` (`handleRequestPrekeys`): 20 more one-time prekeys (542), or a new
+/// bundle (540) when the server asks for one outside the offline queue.
+async fn request_prekeys<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    item: SessionItem,
+    kind: i64,
+    from_offline: bool,
+) {
+    log::info!("e2ee: the server asked for keys (type {kind}, offline {from_offline})");
+    let action = {
+        let mut store = live.e2ee.store();
+        let action = store.local.as_mut().map_or(PrekeyAction::None, |l| {
+            l.on_request(&mut OsRng, PrekeyRequest::from_type(kind), from_offline)
+        });
+        live.e2ee.save(&store);
+        action
+    };
+    apply_prekey_action(&live, action).await;
+    done(&live, &item).await;
+}
+
+/// Sends what a prekey decision asks for: 542 with new one-time prekeys, or a new bundle.
+async fn apply_prekey_action<T: Transport + 'static>(live: &Live<T>, action: PrekeyAction) {
+    let Some(rt) = live.e2ee.realtime() else {
+        return;
+    };
+    match action {
+        PrekeyAction::None => {}
+        PrekeyAction::Submit(ids) => {
+            let body = {
+                let store = live.e2ee.store();
+                let Some(local) = store.local.as_ref() else {
+                    return;
+                };
+                protocol::submit_prekeys_body(local, &local.prekeys_by_id(&ids))
+            };
+            match rt.request(cmd::SUBMIT_PREKEYS, 0, body).await {
+                Ok(a) if a["data"]["err"].as_i64().unwrap_or(0) == 0 => {
+                    log::info!("e2ee: uploaded {} one-time prekeys", ids.len());
+                }
+                Ok(a) => log::warn!(
+                    "e2ee: the server refused one-time prekeys ({})",
+                    a["data"]["err"]
+                ),
+                Err(e) => log::warn!("e2ee: uploading one-time prekeys failed: {e}"),
+            }
+        }
+        PrekeyAction::Renew => {
+            let _work = live.e2ee.work.lock().await;
+            renew(live, &rt).await;
+        }
+    }
+}
+
+/// A new bundle for this computer (same identity key, new registration id and prekeys),
+/// sent with 540 `delSS` 0. The new keys replace the old ones only once the server took them;
+/// the old ones stay to read messages already sent to them.
+async fn renew<T: Transport + 'static>(live: &Live<T>, rt: &RealtimeHandle) {
+    let Some(mut next) = live.e2ee.store().local.clone() else {
+        return;
+    };
+    if let Err(e) = next.renew(&mut OsRng, map::now().millis()) {
+        return log::warn!("e2ee: cannot make a new bundle: {e}");
+    }
+    log::info!("e2ee: the server asked for a new bundle; sending one");
+    let answer = rt
+        .request(
+            cmd::SUBMIT_BUNDLE,
+            0,
+            protocol::submit_bundle_body(&next, false),
+        )
+        .await;
+    match answer.as_ref().map(protocol::parse_submit_bundle) {
+        Ok(Ok(_)) => {}
+        Ok(Err(code)) => {
+            return log::warn!("e2ee: the server refused the new bundle (error {code})");
+        }
+        Err(e) => return log::warn!("e2ee: sending the new bundle failed: {e}"),
+    }
+    next.registered = true;
+    {
+        let mut store = live.e2ee.store();
+        store.local = Some(next);
+        live.e2ee.save(&store);
+    }
+    // Our other devices learn the new registration with a fresh init.
+    if let Err(why) = ensure_sessions(live, rt, &live.uid.clone()).await {
+        log::info!("e2ee: re-init with this account's other devices after renewal: {why}");
+    }
+}
+
+/// After a decrypt that used up a one-time prekey: refill early when few are left.
+fn after_prekey_use<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    let action = {
+        let mut store = live.e2ee.store();
+        let action = store
+            .local
+            .as_mut()
+            .map_or(PrekeyAction::None, |l| l.after_use(&mut OsRng));
+        if action != PrekeyAction::None {
+            live.e2ee.save(&store);
+        }
+        action
+    };
+    if action != PrekeyAction::None {
+        let live = live.clone();
+        tokio::spawn(async move { apply_prekey_action(&live, action).await });
+    }
+}
+
+/// 548 `NOTIFY_DELETE_KEY` (`handleDeleteKey`): the device's session goes stale (rebuilt
+/// before the next send); type 3 rebuilds it now. Acknowledged as 547.
+async fn delete_key<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    item: SessionItem,
+    kind: DeleteKind,
+) {
+    let addr = Address::new(item.uid_from.as_str(), item.device);
+    log::info!("e2ee: a device changed its keys ({kind:?})");
+    if kind != DeleteKind::Unknown {
+        let mut store = live.e2ee.store();
+        store.mark_stale(&addr, map::now().millis());
+        group::forget_sender(&mut store, &item.uid_from, item.device);
+        live.e2ee.save(&store);
+    }
+    if kind == DeleteKind::ForceReinit {
+        let _work = live.e2ee.work.lock().await;
+        if let Some(rt) = live.e2ee.realtime()
+            && let Err(why) = ensure_sessions(&live, &rt, &item.uid_from).await
+        {
+            log::info!("e2ee: forced re-init failed: {why}");
+        }
+    }
+    done(&live, &item).await;
+}
+
+/// 550 `SUBDEVICE_UNSUPPORT`: devices of a peer could not take our message; their sessions
+/// go stale so the next send re-checks them (`handleAckMessage`).
+pub(super) fn unsupported<T: Transport + 'static>(live: &Live<T>, json: &Value) {
+    let Some((owner, devices, ts)) = protocol::parse_unsupported(json, &live.uid) else {
+        return;
+    };
+    log::info!(
+        "e2ee: {} device(s) of a contact do not support encrypted messages",
+        devices.len()
+    );
+    let mut store = live.e2ee.store();
+    for d in devices {
+        store.mark_stale(
+            &Address::new(owner.as_str(), d),
+            ts.max(map::now().millis()),
+        );
+    }
+    live.e2ee.save(&store);
 }
 
 async fn process_session_item<T: Transport + 'static>(live: Arc<Live<T>>, item: SessionItem) {
     let addr = Address::new(item.uid_from.as_str(), item.device);
     let result = {
         let mut store = live.e2ee.store();
+        let before = store.local.as_ref().map_or(0, |l| l.prekeys.len());
         let r = store.decrypt(&mut OsRng, &addr, &item.data, map::now().millis());
+        if store.local.as_ref().map_or(0, |l| l.prekeys.len()) < before {
+            drop(store);
+            after_prekey_use(&live);
+            store = live.e2ee.store();
+        }
         if let Ok(plain) = &r {
             let subs = protocol::parse_init_plaintext(plain);
             if item.uid_from == live.uid {
@@ -541,10 +789,7 @@ async fn process_session_item<T: Transport + 'static>(live: Arc<Live<T>>, item: 
             log::info!("e2ee: session ack failed: {e}");
         }
     }
-    let done = protocol::done_process_body(std::slice::from_ref(&item));
-    if let Err(e) = rt.request(cmd::DONE_PROCESS_SESSION, 0, done).await {
-        log::info!("e2ee: session done failed: {e}");
-    }
+    done(&live, &item).await;
 }
 
 // ---- sending ---------------------------------------------------------------------------------
