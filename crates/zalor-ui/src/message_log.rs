@@ -46,6 +46,8 @@ pub enum LogAction {
         uid: u64,
         emoji: String,
     },
+    /// Reply to the message with this row id (the composer shows a quote chip).
+    Reply(u64),
 }
 
 const HEADER: f32 = 32.0;
@@ -175,7 +177,7 @@ impl Visual {
                 size: Vec2::splat(STICKER),
                 sticker: true,
             },
-            MessageBody::Text(_) | MessageBody::Call(_) => Self::Text,
+            MessageBody::Text(_) | MessageBody::RichText(_) | MessageBody::Call(_) => Self::Text,
         }
     }
 
@@ -352,7 +354,9 @@ fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
 
 fn body_text(body: &MessageBody) -> String {
     match body {
-        MessageBody::Text(t) => t.clone(),
+        MessageBody::Text(t) | MessageBody::RichText(zalor_model::RichText { text: t, .. }) => {
+            t.clone()
+        }
         MessageBody::Attachment(a) => match a.kind {
             AttachmentKind::Image { width, height } => {
                 format!("{} {} ({width}×{height})", icons::IMAGE, a.name)
@@ -539,12 +543,13 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
     });
     let visual = Visual::of(&m.body, max_bubble);
     let pad = visual.pad();
-    let text = if visual == Visual::Text {
-        body_text(&m.body)
-    } else {
-        String::new()
+    // Text bodies: styles, mentions, links and emoticons (composer::styled).
+    let dark = ui.visuals().dark_mode;
+    let (job, links) = match crate::composer::styled::message_job(&m.body, p, dark, inner_max) {
+        Some(styled) => styled,
+        None if visual == Visual::Text => body_job(&body_text(&m.body), p, inner_max),
+        None => body_job("", p, inner_max),
     };
-    let (job, links) = body_job(&text, p, inner_max);
     let body = painter.layout_job(job);
     let meta = if let DeliveryStatus::Failed { .. } = m.status {
         Some(painter.layout(
@@ -792,7 +797,7 @@ fn media_url(body: &MessageBody) -> Option<&str> {
     match body {
         MessageBody::Attachment(a) => a.url.as_deref(),
         MessageBody::Sticker(s) => s.url.as_deref(),
-        MessageBody::Text(_) | MessageBody::Call(_) => None,
+        MessageBody::Text(_) | MessageBody::RichText(_) | MessageBody::Call(_) => None,
     }
 }
 
@@ -1035,10 +1040,14 @@ fn hover_actions(ui: &Ui, m: &Message, bubble: Rect, response: &egui::Response) 
             });
             ui.close();
         }
-        if let MessageBody::Text(text) = &m.body
+        if m.server_id.is_some() && ui.button("Reply").clicked() {
+            actions.push(LogAction::Reply(m.uid));
+            ui.close();
+        }
+        if let Some(text) = m.body.text()
             && ui.button("Copy text").clicked()
         {
-            ui.ctx().copy_text(text.clone());
+            ui.ctx().copy_text(text.to_owned());
             ui.close();
         }
     });

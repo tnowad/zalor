@@ -96,6 +96,8 @@ pub struct Sticker {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum MessageBody {
     Text(String),
+    /// Text with styles and/or mentions (`textProperties`, `mentions`).
+    RichText(crate::compose::RichText),
     Attachment(Attachment),
     Sticker(Sticker),
     /// A call line ("Outgoing call · 1:05"), added when a call ends.
@@ -103,10 +105,20 @@ pub enum MessageBody {
 }
 
 impl MessageBody {
+    /// The text of a text body (plain or formatted).
+    pub fn text(&self) -> Option<&str> {
+        match self {
+            Self::Text(text) | Self::RichText(crate::compose::RichText { text, .. }) => Some(text),
+            _ => None,
+        }
+    }
+
     /// One-line text for the chat list and notifications.
     pub fn preview_text(&self) -> String {
         match self {
-            Self::Text(text) => text.lines().next().unwrap_or_default().to_owned(),
+            Self::Text(text) | Self::RichText(crate::compose::RichText { text, .. }) => {
+                text.lines().next().unwrap_or_default().to_owned()
+            }
             Self::Attachment(a) => match a.kind {
                 AttachmentKind::Image { .. } => "[Image]".to_owned(),
                 AttachmentKind::Video => "[Video]".to_owned(),

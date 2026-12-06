@@ -154,6 +154,7 @@ fn abort(task: &mut Option<JoinHandle<()>>) {
 }
 
 impl Backend for FakeBackend {
+    #[allow(clippy::too_many_lines)] // one arm per command
     async fn run(self, mut commands: UnboundedReceiver<Command>, events: EventSink) {
         let shared = Arc::new(Shared {
             script: self.script,
@@ -211,6 +212,13 @@ impl Backend for FakeBackend {
                 } => {
                     tokio::spawn(send_flow(shared.clone(), conv, local_id, text));
                 }
+                c @ (Command::SendRich { .. }
+                | Command::SendSticker { .. }
+                | Command::LoadGroupMembers { .. }
+                | Command::LoadStickerPacks
+                | Command::LoadStickers { .. }
+                | Command::SearchStickers { .. }
+                | Command::LoadQuickMessages) => fake_composer_command(&shared, c),
                 Command::MarkRead { conv, up_to } => {
                     log::info!("fake: read {conv} up to {up_to}");
                 }
@@ -253,6 +261,57 @@ impl Backend for FakeBackend {
         abort(&mut login);
         abort(&mut pinger);
         abort(&mut sync);
+    }
+}
+
+/// The composer's commands: sends go through [`send_flow`]; the demo has no stickers or
+/// members, and one quick message.
+fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
+    match command {
+        Command::SendRich {
+            conv,
+            local_id,
+            text,
+            ..
+        } => {
+            tokio::spawn(send_flow(shared.clone(), conv, local_id, text.text));
+        }
+        Command::SendSticker { conv, local_id, .. } => {
+            tokio::spawn(send_flow(
+                shared.clone(),
+                conv,
+                local_id,
+                "[Sticker]".into(),
+            ));
+        }
+        Command::LoadGroupMembers { conv } => {
+            shared.emit(ClientEvent::GroupMembersLoaded {
+                conv,
+                members: zalor_model::GroupMembers::default(),
+                profiles: Vec::new(),
+            });
+        }
+        Command::LoadStickerPacks => shared.emit(ClientEvent::StickerPacksLoaded(vec![])),
+        Command::LoadStickers { pack } => shared.emit(ClientEvent::StickersLoaded {
+            pack,
+            stickers: vec![],
+        }),
+        Command::SearchStickers { keyword } => {
+            shared.emit(ClientEvent::StickerSearchLoaded {
+                keyword,
+                stickers: vec![],
+            });
+        }
+        Command::LoadQuickMessages => {
+            shared.emit(ClientEvent::QuickMessagesLoaded(vec![
+                zalor_model::QuickMessage {
+                    id: 1,
+                    keyword: "chao".into(),
+                    text: "Xin chào! Mình sẽ trả lời sớm nhé.".into(),
+                },
+            ]));
+        }
+        _ => {}
     }
 }
 

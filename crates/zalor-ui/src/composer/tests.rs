@@ -1,0 +1,341 @@
+//! Headless composer tests: typing, Enter and Shift+Enter, IME composition, mentions, format
+//! shortcuts, drafts per conversation and pasted images.
+
+use egui::{Event, ImeEvent, Key, Modifiers, RawInput};
+use zalor_model::{
+    Account, ClientEvent, ConvId, Conversation, ConversationKind, GroupMembers, MentionKind,
+    Profile, State, StyleKind, UserId,
+};
+
+use super::*;
+
+struct Rig {
+    ctx: egui::Context,
+    composer: Composer,
+    state: State,
+}
+
+impl Rig {
+    fn new() -> Self {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        state.apply(ClientEvent::ConversationsLoaded(vec![
+            Conversation::new(
+                ConvId::new("g:1"),
+                ConversationKind::Group { member_count: 3 },
+                "Nhóm",
+            ),
+            Conversation::new(
+                ConvId::new("u:2"),
+                ConversationKind::Direct {
+                    peer: UserId::new("2"),
+                },
+                "Bình",
+            ),
+        ]));
+        state.apply(ClientEvent::GroupMembersLoaded {
+            conv: ConvId::new("g:1"),
+            members: GroupMembers {
+                members: vec![UserId::new("me"), UserId::new("7"), UserId::new("8")],
+                admins: vec![],
+                owner: Some(UserId::new("7")),
+            },
+            profiles: vec![
+                Profile {
+                    user_id: UserId::new("7"),
+                    display_name: "Nguyễn Văn Ánh".into(),
+                    avatar_url: None,
+                },
+                Profile {
+                    user_id: UserId::new("8"),
+                    display_name: "Trần Bình".into(),
+                    avatar_url: None,
+                },
+            ],
+        });
+        let rig = Self {
+            ctx,
+            composer: Composer::default(),
+            state,
+        };
+        rig.ctx.memory_mut(|m| m.request_focus(input_id()));
+        rig
+    }
+
+    /// Runs one frame of the composer for `conv` with `events`; returns its non-request output.
+    fn frame(&mut self, conv: &str, events: Vec<Event>) -> Vec<ComposerOutput> {
+        let conv = ConvId::new(conv);
+        let input = RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..RawInput::default()
+        };
+        let mut out = Vec::new();
+        let mut full = self.ctx.run_ui(input, |ui| {
+            out = self.composer.show(ui, &self.state, &conv);
+        });
+        full.textures_delta.clear();
+        out.retain(|o| !matches!(o, ComposerOutput::Request(_)));
+        out
+    }
+
+    fn text(&self, conv: &str) -> String {
+        self.composer
+            .drafts
+            .get(&ConvId::new(conv))
+            .map(|d| d.text.clone())
+            .unwrap_or_default()
+    }
+
+    fn type_text(&mut self, conv: &str, s: &str) {
+        // One frame to settle focus, then the text.
+        self.frame(conv, vec![]);
+        for c in s.chars() {
+            self.frame(conv, vec![Event::Text(c.to_string())]);
+        }
+    }
+}
+
+fn key(key: Key, modifiers: Modifiers) -> Event {
+    Event::Key {
+        key,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers,
+    }
+}
+
+fn sent(out: &[ComposerOutput]) -> Option<(&RichText, &Option<Quote>)> {
+    out.iter().find_map(|o| match o {
+        ComposerOutput::Send { text, quote } => Some((text, quote)),
+        _ => None,
+    })
+}
+
+#[test]
+fn enter_sends_and_shift_enter_adds_a_line() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "xin");
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::SHIFT)]);
+    assert!(sent(&out).is_none());
+    rig.type_text("u:2", "chào");
+    assert_eq!(rig.text("u:2"), "xin\nchào");
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    let (text, quote) = sent(&out).expect("sent");
+    assert_eq!(text.text, "xin\nchào");
+    assert!(text.is_plain());
+    assert!(quote.is_none());
+    assert_eq!(rig.text("u:2"), "", "the draft is cleared");
+    // Enter on an empty draft sends nothing.
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none());
+}
+
+fn preedit(t: &str) -> Event {
+    Event::Ime(ImeEvent::Preedit {
+        text: t.into(),
+        active_range_chars: None,
+    })
+}
+
+#[test]
+fn ime_composition_commits_into_the_draft() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "Vi");
+    rig.frame("u:2", vec![preedit("ê")]);
+    rig.frame("u:2", vec![preedit("ệ")]);
+    rig.frame("u:2", vec![Event::Ime(ImeEvent::Commit("ệ".into()))]);
+    rig.type_text("u:2", "t");
+    assert_eq!(rig.text("u:2"), "Việt");
+    let d = &rig.composer.drafts[&ConvId::new("u:2")];
+    assert_eq!(d.styles().len(), 4, "styles follow the committed text");
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(sent(&out).unwrap().0.text, "Việt");
+}
+
+#[test]
+fn enter_during_ime_composition_does_not_send() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "a");
+    rig.frame("u:2", vec![preedit("ơ")]);
+    // Enter while the preedit is open belongs to the IME.
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none(), "{out:?}");
+}
+
+#[test]
+fn at_mention_popup_inserts_an_atomic_token() {
+    let mut rig = Rig::new();
+    rig.type_text("g:1", "chào @ng");
+    // The popup lists Nguyễn Văn Ánh (and not @All, which does not match "ng").
+    let out = rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none(), "Enter picks the suggestion");
+    assert_eq!(rig.text("g:1"), "chào @Nguyễn Văn Ánh ");
+    rig.type_text("g:1", "😀");
+    let out = rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    let (text, _) = sent(&out).unwrap();
+    assert_eq!(text.text, "chào @Nguyễn Văn Ánh 😀");
+    assert_eq!(text.mentions.len(), 1);
+    let m = &text.mentions[0];
+    assert_eq!(
+        (m.uid.as_str(), m.pos, m.len, m.kind),
+        ("7", 5, 15, MentionKind::User)
+    );
+}
+
+#[test]
+fn mention_all_and_escape() {
+    let mut rig = Rig::new();
+    rig.type_text("g:1", "@a");
+    rig.frame("g:1", vec![key(Key::Escape, Modifiers::NONE)]);
+    // Escape closed the popup: Enter now sends the text as typed.
+    let out = rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(sent(&out).unwrap().0.text, "@a");
+    rig.type_text("g:1", "@al");
+    rig.frame("g:1", vec![key(Key::Tab, Modifiers::NONE)]);
+    assert_eq!(rig.text("g:1"), "@All ");
+    let out = rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    let m = &sent(&out).unwrap().0.mentions[0];
+    assert_eq!(
+        (m.uid.as_str(), m.pos, m.len, m.kind),
+        ("-1", 0, 4, MentionKind::All)
+    );
+}
+
+#[test]
+fn no_mentions_in_one_to_one_chats() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "@ng");
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(sent(&out).unwrap().0.text, "@ng");
+}
+
+#[test]
+fn ctrl_b_styles_what_is_typed_next() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "a ");
+    rig.frame("u:2", vec![key(Key::B, Modifiers::COMMAND)]);
+    rig.type_text("u:2", "đậm");
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    let (text, _) = sent(&out).unwrap();
+    assert_eq!(text.styles.len(), 1);
+    assert_eq!(text.styles[0].kind, StyleKind::Bold);
+    assert_eq!((text.styles[0].start, text.styles[0].len), (2, 3));
+}
+
+#[test]
+fn drafts_are_kept_per_conversation() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "một");
+    rig.type_text("g:1", "hai");
+    assert_eq!(rig.text("u:2"), "một");
+    assert_eq!(rig.text("g:1"), "hai");
+    rig.type_text("u:2", "!");
+    assert_eq!(rig.text("u:2"), "một!");
+}
+
+#[test]
+fn quote_goes_with_the_next_send() {
+    let mut rig = Rig::new();
+    let quote = Quote {
+        msg: MsgId::new("100"),
+        cli_msg_id: 0,
+        owner: UserId::new("8"),
+        ts: Timestamp(1),
+        msg_type: 1,
+        text: "gốc".into(),
+        preview: "gốc".into(),
+    };
+    let ctx = rig.ctx.clone();
+    rig.composer
+        .set_quote(&ctx, &ConvId::new("g:1"), quote.clone());
+    rig.type_text("g:1", "ừ");
+    let out = rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(sent(&out).unwrap().1.as_ref(), Some(&quote));
+    assert!(rig.composer.drafts[&ConvId::new("g:1")].quote.is_none());
+}
+
+#[test]
+fn pasted_image_becomes_a_chip_and_goes_out_on_send() {
+    let mut rig = Rig::new();
+    rig.frame("u:2", vec![]);
+    let image = Arc::new(egui::ColorImage::filled([4, 3], egui::Color32::RED));
+    rig.frame("u:2", vec![Event::PasteImage(image)]);
+    assert_eq!(
+        rig.composer.drafts[&ConvId::new("u:2")].attachments.len(),
+        1
+    );
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_none(), "no text to send");
+    assert!(out.iter().any(|o| matches!(
+        o,
+        ComposerOutput::Action(ComposerAction::SendImages(v)) if v.len() == 1
+    )));
+}
+
+#[test]
+fn quick_message_slash_inserts_its_text() {
+    let mut rig = Rig::new();
+    rig.state.apply(ClientEvent::QuickMessagesLoaded(vec![
+        zalor_model::QuickMessage {
+            id: 1,
+            keyword: "chao".into(),
+            text: "Xin chào, mình sẽ trả lời sớm!".into(),
+        },
+    ]));
+    rig.type_text("u:2", "/ch");
+    rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(rig.text("u:2"), "Xin chào, mình sẽ trả lời sớm!");
+}
+
+#[test]
+fn undo_restores_text_and_styles() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "ab cd");
+    rig.frame("u:2", vec![key(Key::Z, Modifiers::COMMAND)]);
+    assert_eq!(rig.text("u:2"), "ab");
+    rig.frame("u:2", vec![key(Key::Y, Modifiers::COMMAND)]);
+    assert_eq!(rig.text("u:2"), "ab cd");
+}
+
+#[test]
+fn quote_of_message_bodies() {
+    let m = zalor_model::Message {
+        uid: 1,
+        local_id: None,
+        server_id: Some(MsgId::new("5")),
+        sender: UserId::new("8"),
+        outgoing: false,
+        ts: Timestamp(9),
+        body: MessageBody::Sticker(zalor_model::Sticker {
+            id: 1,
+            category: 2,
+            url: None,
+        }),
+        status: zalor_model::DeliveryStatus::Sent,
+        reactions: vec![],
+        rev: 0,
+    };
+    let q = quote_of(&m).unwrap();
+    assert_eq!(
+        (q.msg_type, q.text.as_str(), q.preview.as_str()),
+        (36, "", "[Sticker]")
+    );
+    let pending = zalor_model::Message {
+        server_id: None,
+        ..m
+    };
+    assert!(quote_of(&pending).is_none());
+}

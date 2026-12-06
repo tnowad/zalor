@@ -42,7 +42,7 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
                 AttachmentKind::Video => shared.media.push((&a.name, a.url.as_deref(), true)),
                 AttachmentKind::File => shared.files.push((&a.name, a.size)),
             },
-            MessageBody::Text(text) => {
+            MessageBody::Text(text) | MessageBody::RichText(zalor_model::RichText { text, .. }) => {
                 for range in find_links(text) {
                     let url = link_url(&text[range]);
                     if !shared.links.contains(&url) {

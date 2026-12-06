@@ -85,7 +85,8 @@ pub fn incoming(m: &GroupMsg, self_uid: &str) -> IncomingMessage {
             .ts_ms()
             .and_then(|t| i64::try_from(t).ok())
             .map_or_else(now, Timestamp),
-        body: MessageBody::Text(m.preview()),
+        // Formatted text and mentions (super::composer); everything else as before.
+        body: super::composer::rich_body(m).unwrap_or_else(|| MessageBody::Text(m.preview())),
         reactions: Vec::new(),
     }
 }

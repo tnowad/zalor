@@ -1,16 +1,15 @@
 //! The conversation screen: header, [`MessageLog`] and composer.
 
-use std::collections::HashMap;
-
-use egui::text_edit::TextEditState;
-use egui::{Id, Key, TextEdit, Ui};
+use egui::Ui;
 use zalor_model::{ConvId, Conversation, ConversationKind, State};
 
+use crate::composer::{Composer, ComposerOutput};
 use crate::message_log::{LogAction, MessageLog};
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq)]
 pub enum ConversationAction {
-    Send(String),
+    /// The composer's output ([`crate::composer::apply`]).
+    Composer(ComposerOutput),
     Log(LogAction),
     /// The user asked to sync the history from the phone (from the empty-chat notice).
     SyncFromPhone,
@@ -151,19 +150,18 @@ fn header_buttons(
     actions
 }
 
-/// The composer's widget id. It is the same for every conversation: the doc's IME note
-/// (§3.1) asks for one persistent id so that refocusing does not reset a composition.
-fn composer_id() -> Id {
-    Id::unique("zalor-composer")
-}
-
 #[derive(Default)]
 pub struct ConversationView {
     log: MessageLog,
-    drafts: HashMap<ConvId, String>,
+    composer: Composer,
 }
 
 impl ConversationView {
+    /// Shows `text` under the composer (a composer action's notice).
+    pub fn composer_notice(&mut self, text: String) {
+        self.composer.set_notice(text);
+    }
+
     /// Shows `conv`. `info_open` is whether the info panel is shown (the header's toggle).
     pub fn show(
         &mut self,
@@ -188,9 +186,12 @@ impl ConversationView {
 
         egui::Panel::bottom("zalor-composer-panel").show(ui, |ui| {
             ui.add_space(6.0);
-            if let Some(text) = self.composer(ui, conv) {
-                actions.push(ConversationAction::Send(text));
-            }
+            actions.extend(
+                self.composer
+                    .show(ui, state, conv)
+                    .into_iter()
+                    .map(ConversationAction::Composer),
+            );
             ui.add_space(6.0);
         });
 
@@ -228,154 +229,21 @@ impl ConversationView {
         egui::CentralPanel::default()
             .frame(log_frame)
             .show(ui, |ui| {
-                actions.extend(
-                    self.log
-                        .show(ui, state, conv)
-                        .into_iter()
-                        .map(ConversationAction::Log),
-                );
+                for action in self.log.show(ui, state, conv) {
+                    match action {
+                        LogAction::Reply(uid) => {
+                            if let Some(q) = state
+                                .messages(conv)
+                                .and_then(|w| w.by_uid(uid))
+                                .and_then(crate::composer::quote_of)
+                            {
+                                self.composer.set_quote(ui.ctx(), conv, q);
+                            }
+                        }
+                        other => actions.push(ConversationAction::Log(other)),
+                    }
+                }
             });
         actions
     }
-
-    /// The composer (docs/ui-reference.md §2 S3): a toolbar row, then a frameless multi-line
-    /// input with an emoji picker and a button that sends a quick 👍 while the draft is empty and
-    /// the draft otherwise. Enter sends, Shift+Enter adds a line. Enter that commits an IME
-    /// composition is left to the text edit.
-    fn composer(&mut self, ui: &mut Ui, conv: &ConvId) -> Option<String> {
-        let id = composer_id();
-        let draft = self.drafts.entry(conv.clone()).or_default();
-        let focused = ui.memory(|m| m.has_focus(id));
-        let composing = TextEditState::load(ui.ctx(), id).is_some_and(|s| s.preedit().is_some());
-        let enter = focused
-            && !composing
-            && ui.input_mut(|i| {
-                i.modifiers.is_none() && i.consume_key(egui::Modifiers::NONE, Key::Enter)
-            });
-        let p = crate::theme::palette(ui);
-
-        composer_toolbar(ui);
-        let mut send = enter;
-        let mut like = false;
-        let mut picked = None;
-        ui.horizontal(|ui| {
-            let buttons = 2.0 * 34.0 + 8.0;
-            let row_height = ui.text_style_height(&egui::TextStyle::Body).max(20.0);
-            let response = egui::ScrollArea::vertical()
-                .id_salt("zalor-composer-scroll")
-                .max_height(6.0 * row_height + 12.0)
-                .stick_to_bottom(true)
-                .show(ui, |ui| {
-                    ui.add(
-                        TextEdit::multiline(draft)
-                            .id(id)
-                            .hint_text("Type a message")
-                            .frame(egui::Frame::NONE)
-                            .margin(egui::Margin::symmetric(4, 6))
-                            .font(crate::theme::regular(15.0))
-                            .desired_rows(1)
-                            .desired_width(ui.available_width() - buttons),
-                    )
-                })
-                .inner;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let empty = draft.trim().is_empty();
-                let (icon, hint, color) = if empty {
-                    (crate::icons::THUMBS_UP, "Send a like", None)
-                } else {
-                    (
-                        crate::icons::PAPER_PLANE_RIGHT,
-                        "Send (Enter)",
-                        Some(p.primary),
-                    )
-                };
-                if crate::widgets::icon_button_colored(ui, icon, 34.0, hint, true, false, color)
-                    .clicked()
-                {
-                    if empty {
-                        like = true;
-                    } else {
-                        send = true;
-                    }
-                    response.request_focus();
-                }
-                let emoji = crate::widgets::icon_button(
-                    ui,
-                    crate::icons::SMILEY,
-                    34.0,
-                    "Emoji",
-                    true,
-                    false,
-                );
-                egui::Popup::menu(&emoji)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .align(egui::RectAlign::TOP_END)
-                    .show(|ui| {
-                        if let Some(e) = crate::emoji_picker::grid(ui) {
-                            picked = Some(e);
-                        }
-                    });
-            });
-        });
-        if let Some(emoji) = picked {
-            insert_at_cursor(ui.ctx(), id, draft, emoji);
-        }
-        if like {
-            return Some("👍".to_owned());
-        }
-        if !send || draft.trim().is_empty() {
-            return None;
-        }
-        Some(std::mem::take(draft))
-    }
-}
-
-/// Inserts `text` into the composer's `draft` at its cursor (the end when it has none), moves
-/// the cursor after it and focuses the composer.
-fn insert_at_cursor(ctx: &egui::Context, id: Id, draft: &mut String, text: &str) {
-    let mut state = TextEditState::load(ctx, id).unwrap_or_default();
-    let chars = draft.chars().count();
-    let at = state
-        .cursor
-        .char_range()
-        .map_or(chars, |r| r.primary.index.0.min(chars));
-    let byte = draft.char_indices().nth(at).map_or(draft.len(), |(b, _)| b);
-    draft.insert_str(byte, text);
-    let cursor = egui::text::CCursor::new(at + text.chars().count());
-    state
-        .cursor
-        .set_char_range(Some(egui::text::CCursorRange::one(cursor)));
-    state.store(ctx, id);
-    ctx.memory_mut(|m| m.request_focus(id));
-}
-
-/// The composer's toolbar row and the divider under it. Nothing here has a model command yet,
-/// so the buttons are placeholders.
-fn composer_toolbar(ui: &mut Ui) {
-    let p = crate::theme::palette(ui);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        for (icon, what) in [
-            (crate::icons::STICKER, "Stickers"),
-            (crate::icons::IMAGE, "Send a photo"),
-            (crate::icons::PAPERCLIP, "Attach a file"),
-        ] {
-            crate::widgets::icon_button(
-                ui,
-                icon,
-                32.0,
-                &format!("{what}: coming soon"),
-                false,
-                false,
-            );
-        }
-    });
-    let rule = ui.available_rect_before_wrap();
-    ui.painter().hline(
-        rule.x_range(),
-        rule.min.y + 2.0,
-        egui::Stroke::new(1.0, p.divider),
-    );
-    ui.add_space(6.0);
 }

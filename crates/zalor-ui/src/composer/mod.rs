@@ -1,0 +1,782 @@
+//! The message composer, modelled on the official one (docs/re/rich-text.md):
+//! - a reply chip and pasted-image chips;
+//! - the toolbar, in the official order: sticker, photo, file, name card, screenshot, format,
+//!   quick message, bank account, then a More menu with poll, reminder and note;
+//! - the format bar;
+//! - the input, a WYSIWYG text edit ([`styled::editor_job`]) over a [`Draft`] that keeps
+//!   styles, list lines and atomic `@mention` tokens;
+//! - the emoji picker, and the send or quick-like button.
+//!
+//! Typing `@` in a group suggests members (and `@All` when allowed), and `/` suggests quick
+//! messages. Enter sends, and Shift+Enter starts a new line. While an IME composition is open,
+//! Enter is left to the text edit.
+//!
+//! The composer draws from `&State` and returns [`ComposerOutput`]s. [`apply`] turns them into
+//! model intents. Toolbar features that belong to other parts of the app come out as
+//! [`ComposerAction`]s ([`action`]).
+
+pub mod action;
+mod draft;
+mod format;
+pub mod icons;
+mod shortcuts;
+mod stickers;
+pub mod styled;
+mod suggest;
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use egui::text::{CCursor, CCursorRange};
+use egui::text_edit::TextEditState;
+use egui::{Id, Key, Modifiers, TextBuffer, TextEdit, Ui};
+use zalor_model::{
+    ConvId, Message, MessageBody, MsgId, Quote, RichText, State, StickerInfo, Timestamp,
+};
+
+pub use action::{ComposerAction, PastedImage};
+pub use draft::Draft;
+use draft::{SyncOutcome, Toggle};
+use suggest::{Candidate, TriggerKind};
+
+use crate::model::ModelCore;
+
+/// Something the composer needs loaded.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Request {
+    Members(ConvId),
+    StickerPacks,
+    StickerPack(u64),
+    SearchStickers(String),
+    QuickMessages,
+}
+
+/// What the composer asks the app for.
+#[derive(Clone, Debug, PartialEq)]
+pub enum ComposerOutput {
+    /// Send the draft (formatted text and/or a reply).
+    Send {
+        text: RichText,
+        quote: Option<Quote>,
+    },
+    Sticker(StickerInfo),
+    Action(ComposerAction),
+    Request(Request),
+}
+
+/// Runs `out` for conversation `conv` on the model. Returns a notice to show under the composer.
+pub fn apply(
+    core: &mut ModelCore,
+    conv: &ConvId,
+    out: ComposerOutput,
+    now: Timestamp,
+) -> Option<String> {
+    let command = match out {
+        ComposerOutput::Send { text, quote } => core.state_mut().send_rich(conv, text, quote, now),
+        ComposerOutput::Sticker(s) => core.state_mut().send_sticker(conv, s, now),
+        ComposerOutput::Action(a) => return action::handle(core, conv, a),
+        ComposerOutput::Request(r) => {
+            let s = core.state_mut();
+            match r {
+                Request::Members(c) => s.request_group_members(&c),
+                Request::StickerPacks => s.request_sticker_packs(),
+                Request::StickerPack(p) => s.request_sticker_pack(p),
+                Request::SearchStickers(k) => s.search_stickers(&k),
+                Request::QuickMessages => s.request_quick_messages(),
+            }
+        }
+    };
+    core.dispatch_all(command);
+    None
+}
+
+/// The client message type of a quoted body (PCUI `CLI_MSG_TYPE_*`).
+fn quote_type(body: &MessageBody) -> i64 {
+    use zalor_model::AttachmentKind;
+    match body {
+        MessageBody::Attachment(a) => match a.kind {
+            AttachmentKind::Image { .. } => 32,
+            AttachmentKind::Video => 44,
+            AttachmentKind::File => 46,
+        },
+        MessageBody::Sticker(_) => 36,
+        _ => 1,
+    }
+}
+
+/// The reply quote for message `m`. `None` when it is not on the server yet.
+pub fn quote_of(m: &Message) -> Option<Quote> {
+    let msg: MsgId = m.server_id.clone()?;
+    let text = m.body.text().unwrap_or_default().to_owned();
+    Some(Quote {
+        msg,
+        cli_msg_id: m.local_id.map_or(0, |l| l.0),
+        owner: m.sender.clone(),
+        ts: m.ts,
+        msg_type: quote_type(&m.body),
+        preview: m.body.preview_text(),
+        text,
+    })
+}
+
+/// The composer's widget id. It is the same for every conversation: the IME note
+/// (docs/ui-reference.md §3.1) asks for one persistent id so that refocusing does not reset a
+/// composition.
+pub fn input_id() -> Id {
+    Id::unique("zalor-composer")
+}
+
+/// Base font size of the input.
+const FONT: f32 = 15.0;
+
+#[derive(Default)]
+pub struct Composer {
+    drafts: HashMap<ConvId, Draft>,
+    emoji: crate::emoji_picker::Picker,
+    stickers: stickers::StickerPanel,
+    /// The format bar is open.
+    format: bool,
+    /// The highlighted suggestion.
+    suggestion: usize,
+    /// Escape closed the suggestions for the trigger starting here.
+    dismissed: Option<usize>,
+    notice: Option<String>,
+    /// The selection after the last frame, to notice caret moves.
+    last_sel: Option<Range<usize>>,
+    next_image: u64,
+}
+
+impl Composer {
+    /// Replies to `quote` from `conv`'s composer.
+    pub fn set_quote(&mut self, ctx: &egui::Context, conv: &ConvId, quote: Quote) {
+        self.drafts.entry(conv.clone()).or_default().quote = Some(quote);
+        ctx.memory_mut(|m| m.request_focus(input_id()));
+    }
+
+    /// Shows `text` under the composer until the next send.
+    pub fn set_notice(&mut self, text: String) {
+        self.notice = Some(text);
+    }
+
+    /// Draws the composer for `conv`.
+    #[allow(clippy::too_many_lines)] // one pass: keys, chips, toolbar, input, popup, send
+    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<ComposerOutput> {
+        let mut out = Vec::new();
+        let group = state
+            .conversation(conv)
+            .is_some_and(zalor_model::Conversation::is_group);
+        if group {
+            out.push(ComposerOutput::Request(Request::Members(conv.clone())));
+        }
+        let id = input_id();
+        let ctx = ui.ctx().clone();
+        let draft = self.drafts.entry(conv.clone()).or_default();
+        let focused = ui.memory(|m| m.has_focus(id));
+        let te = TextEditState::load(&ctx, id);
+        let composing = te.as_ref().is_some_and(|s| s.preedit().is_some());
+        let n = draft.text.chars().count();
+        let sel = te
+            .as_ref()
+            .and_then(|s| s.cursor.char_range())
+            .map_or(n..n, |r| {
+                let [a, b] = r.sorted_cursors();
+                a.index.0.min(n)..b.index.0.min(n)
+            });
+        if self.last_sel.as_ref().is_some_and(|l| *l != sel) {
+            draft.caret_moved();
+        }
+
+        // Suggestions for what the caret is typing.
+        let raw = (focused && !composing && sel.is_empty())
+            .then(|| suggest::trigger(&draft.text, sel.end, draft.mentions(), group))
+            .flatten();
+        if raw.is_none() {
+            self.dismissed = None;
+        }
+        let trig = raw.filter(|t| self.dismissed != Some(t.range.start));
+        let candidates: Vec<Candidate> = match &trig {
+            Some(t) if t.kind == TriggerKind::Mention => {
+                suggest::mention_candidates(state, conv, &t.query)
+            }
+            Some(t) => {
+                out.push(ComposerOutput::Request(Request::QuickMessages));
+                suggest::quick_candidates(state, &t.query)
+            }
+            None => Vec::new(),
+        };
+        self.suggestion = self.suggestion.min(candidates.len().saturating_sub(1));
+
+        // Keys the text edit must not see.
+        let mut send = false;
+        let mut accept = None;
+        let mut new_caret = None;
+        if focused && !composing {
+            ui.input_mut(|i| {
+                if trig.is_some() && !candidates.is_empty() {
+                    if take_key(i, Modifiers::NONE, Key::ArrowDown) {
+                        self.suggestion = (self.suggestion + 1) % candidates.len();
+                    }
+                    if take_key(i, Modifiers::NONE, Key::ArrowUp) {
+                        self.suggestion =
+                            (self.suggestion + candidates.len() - 1) % candidates.len();
+                    }
+                    if take_key(i, Modifiers::NONE, Key::Enter)
+                        || take_key(i, Modifiers::NONE, Key::Tab)
+                    {
+                        accept = Some(self.suggestion);
+                    }
+                }
+                if let Some(t) = &trig
+                    && take_key(i, Modifiers::NONE, Key::Escape)
+                {
+                    self.dismissed = Some(t.range.start);
+                }
+                if accept.is_none() && take_key(i, Modifiers::NONE, Key::Enter) {
+                    send = true;
+                }
+                let undo_redo = if take_key(i, Modifiers::COMMAND | Modifiers::SHIFT, Key::Z)
+                    || take_key(i, Modifiers::COMMAND, Key::Y)
+                {
+                    Some(draft.redo())
+                } else if take_key(i, Modifiers::COMMAND, Key::Z) {
+                    Some(draft.undo())
+                } else {
+                    None
+                };
+                if undo_redo == Some(true) {
+                    let end = draft.text.chars().count();
+                    new_caret = Some(end);
+                }
+                for (key, what) in [
+                    (Key::B, Toggle::Bold),
+                    (Key::I, Toggle::Italic),
+                    (Key::U, Toggle::Underline),
+                ] {
+                    if take_key(i, Modifiers::COMMAND, key) {
+                        draft.toggle(sel.clone(), what);
+                    }
+                }
+                let on_list = draft.list_of(&sel).is_some()
+                    || draft
+                        .line_styles()
+                        .get(draft.lines_of(&sel).start)
+                        .is_some_and(|l| l.indent > 0);
+                if (self.format || on_list) && accept.is_none() {
+                    if take_key(i, Modifiers::SHIFT, Key::Tab) {
+                        draft.indent(&sel, -1);
+                    } else if take_key(i, Modifiers::NONE, Key::Tab) {
+                        draft.indent(&sel, 1);
+                    }
+                }
+                for e in &i.events {
+                    if let egui::Event::PasteImage(image) = e {
+                        self.next_image += 1;
+                        draft.attachments.push(PastedImage {
+                            id: self.next_image,
+                            image: Arc::clone(image),
+                        });
+                    }
+                }
+            });
+        }
+        if let (Some(k), Some(t)) = (accept, &trig)
+            && let Some(c) = candidates.get(k)
+        {
+            new_caret = Some(match t.kind {
+                TriggerKind::Mention => {
+                    draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
+                }
+                TriggerKind::Quick => draft.replace(t.range.clone(), &c.detail),
+            });
+        }
+
+        let p = crate::theme::palette(ui);
+        quote_chip(ui, state, draft);
+        attachment_chips(ui, draft);
+        let mut actions = Vec::new();
+        let mut sticker = None;
+        let mut quick_pick = None;
+        toolbar(
+            ui,
+            state,
+            group,
+            &mut self.format,
+            &mut self.stickers,
+            &mut actions,
+            &mut sticker,
+            &mut out,
+            &mut quick_pick,
+        );
+        if let Some(text) = quick_pick {
+            let at = sel.clone();
+            new_caret = Some(draft.replace(at, &text));
+        }
+        if self.format && format::bar(ui, draft, &sel) {
+            ctx.memory_mut(|m| m.request_focus(id));
+        }
+
+        // The input row.
+        let suggesting = trig.is_some();
+        let old = draft.text.clone();
+        let mut like = false;
+        let mut emoji = None;
+        let mut input_rect = ui.available_rect_before_wrap();
+        ui.horizontal(|ui| {
+            let buttons = 2.0 * 34.0 + 8.0;
+            let row_height = ui.text_style_height(&egui::TextStyle::Body).max(20.0);
+            let styles = draft.styles().to_vec();
+            let lines = draft.line_styles().to_vec();
+            let mentions = draft.mentions().to_vec();
+            let dark = ui.visuals().dark_mode;
+            let hint = if group {
+                "Type @ to mention, / for quick messages"
+            } else {
+                "Type a message, / for quick messages"
+            };
+            let output = egui::ScrollArea::vertical()
+                .id_salt("zalor-composer-scroll")
+                .max_height(8.0 * row_height + 12.0)
+                .stick_to_bottom(true)
+                .show(ui, |ui| {
+                    let mut layouter = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| {
+                        let job = styled::editor_job(
+                            buf.as_str(),
+                            &styles,
+                            &lines,
+                            &mentions,
+                            FONT,
+                            p.text,
+                            dark,
+                            wrap,
+                        );
+                        ui.fonts_mut(|f| f.layout_job(job))
+                    };
+                    TextEdit::multiline(&mut draft.text)
+                        .id(id)
+                        .hint_text(hint)
+                        .frame(egui::Frame::NONE)
+                        .margin(egui::Margin::symmetric(4, 6))
+                        .font(crate::theme::regular(FONT))
+                        .desired_rows(1)
+                        .event_filter(egui::EventFilter {
+                            tab: true,
+                            horizontal_arrows: true,
+                            vertical_arrows: true,
+                            // Escape closes the suggestions instead of leaving the input.
+                            escape: suggesting,
+                        })
+                        .desired_width(ui.available_width() - buttons)
+                        .layouter(&mut layouter)
+                        .show(ui)
+                })
+                .inner;
+            styled::paint_markers(
+                ui.painter(),
+                &output.galley,
+                output.galley_pos,
+                &lines,
+                FONT,
+                p.text_secondary,
+            );
+            input_rect = output.response.rect;
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
+                ui.spacing_mut().item_spacing.x = 2.0;
+                let empty = draft.is_empty();
+                let (icon, hint, color) = if empty {
+                    (crate::icons::THUMBS_UP, "Send a like", None)
+                } else {
+                    (
+                        crate::icons::PAPER_PLANE_RIGHT,
+                        "Send (Enter)",
+                        Some(p.primary),
+                    )
+                };
+                if crate::widgets::icon_button_colored(ui, icon, 34.0, hint, true, false, color)
+                    .clicked()
+                {
+                    if empty {
+                        like = true;
+                    } else {
+                        send = true;
+                    }
+                    output.response.request_focus();
+                }
+                let button = crate::widgets::icon_button(
+                    ui,
+                    crate::icons::SMILEY,
+                    34.0,
+                    "Emoji",
+                    true,
+                    false,
+                );
+                egui::Popup::menu(&button)
+                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                    .align(egui::RectAlign::TOP_END)
+                    .show(|ui| {
+                        if let Some(e) = crate::emoji_picker::picker(ui, &mut self.emoji) {
+                            emoji = Some(e);
+                        }
+                    });
+            });
+        });
+
+        // Bring styles and mentions in step with what the text edit did.
+        if let SyncOutcome::Rewritten { cursor } = draft.sync(&old) {
+            new_caret = Some(cursor);
+        }
+        if let Some(e) = emoji {
+            let at = TextEditState::load(&ctx, id)
+                .and_then(|s| s.cursor.char_range())
+                .map_or(draft.text.chars().count(), |r| r.primary.index.0);
+            new_caret = Some(draft.replace(at..at, &e));
+        }
+        if let Some(caret) = new_caret {
+            let mut s = TextEditState::load(&ctx, id).unwrap_or_default();
+            s.cursor
+                .set_char_range(Some(CCursorRange::one(CCursor::new(caret))));
+            s.store(&ctx, id);
+            ctx.memory_mut(|m| m.request_focus(id));
+            ctx.request_repaint();
+        }
+        self.last_sel = TextEditState::load(&ctx, id)
+            .and_then(|s| s.cursor.char_range())
+            .map(|r| {
+                let [a, b] = r.sorted_cursors();
+                a.index.0..b.index.0
+            });
+
+        // The suggestion popup above the input.
+        if let Some(t) = &trig
+            && accept.is_none()
+        {
+            let title = match t.kind {
+                TriggerKind::Mention => "Mention",
+                TriggerKind::Quick => "Quick messages",
+            };
+            let width = input_rect.width().clamp(220.0, 360.0);
+            if let Some(k) = suggest::popup(
+                ui,
+                state,
+                input_rect.left_top(),
+                width,
+                title,
+                &candidates,
+                &mut self.suggestion,
+            ) && let Some(c) = candidates.get(k)
+            {
+                let caret = match t.kind {
+                    TriggerKind::Mention => {
+                        draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
+                    }
+                    TriggerKind::Quick => draft.replace(t.range.clone(), &c.detail),
+                };
+                let mut s = TextEditState::load(&ctx, id).unwrap_or_default();
+                s.cursor
+                    .set_char_range(Some(CCursorRange::one(CCursor::new(caret))));
+                s.store(&ctx, id);
+                ctx.memory_mut(|m| m.request_focus(id));
+            }
+        }
+
+        if let Some(text) = self.notice.clone() {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(text).small().color(p.text_secondary));
+                if ui.small_button(crate::icons::X).clicked() {
+                    self.notice = None;
+                }
+            });
+        }
+
+        out.extend(actions.into_iter().map(ComposerOutput::Action));
+        if let Some(s) = sticker {
+            out.push(ComposerOutput::Sticker(s));
+        }
+        if like {
+            out.push(ComposerOutput::Send {
+                text: RichText::plain("👍"),
+                quote: draft.quote.take(),
+            });
+        } else if send && !draft.is_empty() {
+            let (text, quote, images) = draft.take();
+            self.notice = None;
+            self.last_sel = None;
+            if !text.text.trim().is_empty() {
+                out.push(ComposerOutput::Send { text, quote });
+            }
+            if !images.is_empty() {
+                out.push(ComposerOutput::Action(ComposerAction::SendImages(images)));
+            }
+        }
+        out
+    }
+}
+
+/// Takes a key press with exactly `modifiers` out of this frame's events. Unlike
+/// `InputState::consume_key`, Shift must match too, so Shift+Enter is not taken for Enter.
+fn take_key(i: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
+    let mut hit = false;
+    i.events.retain(|e| match e {
+        egui::Event::Key {
+            key: k,
+            pressed: true,
+            modifiers: m,
+            ..
+        } if !hit && *k == key && m.matches_exact(modifiers) => {
+            hit = true;
+            false
+        }
+        _ => true,
+    });
+    hit
+}
+
+/// The reply chip: who and what is quoted, with a close button.
+fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
+    let Some(q) = &draft.quote else {
+        return;
+    };
+    let p = crate::theme::palette(ui);
+    let mut close = false;
+    egui::Frame::new()
+        .fill(p.page_bg)
+        .corner_radius(6.0)
+        .inner_margin(egui::Margin::symmetric(8, 4))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(
+                    egui::RichText::new(icons::QUOTES)
+                        .color(p.primary)
+                        .size(16.0),
+                );
+                ui.vertical(|ui| {
+                    ui.label(
+                        egui::RichText::new(format!("Reply to {}", state.display_name(&q.owner)))
+                            .small()
+                            .strong(),
+                    );
+                    let mut job = egui::text::LayoutJob::simple_singleline(
+                        q.preview.clone(),
+                        crate::theme::regular(13.0),
+                        p.text_secondary,
+                    );
+                    job.wrap = egui::text::TextWrapping::truncate_at_width(
+                        (ui.available_width() - 40.0).max(60.0),
+                    );
+                    ui.label(job);
+                });
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if crate::widgets::icon_button(
+                        ui,
+                        crate::icons::X,
+                        24.0,
+                        "Cancel reply",
+                        true,
+                        false,
+                    )
+                    .clicked()
+                    {
+                        close = true;
+                    }
+                });
+            });
+        });
+    if close {
+        draft.quote = None;
+    }
+}
+
+/// Pasted images waiting to be sent, each with a remove button.
+fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
+    if draft.attachments.is_empty() {
+        return;
+    }
+    let mut remove = None;
+    ui.horizontal_wrapped(|ui| {
+        for a in &draft.attachments {
+            let [w, h] = a.image.size;
+            let label = format!("{} Pasted image {w}×{h}", crate::icons::IMAGE);
+            ui.group(|ui| {
+                ui.label(label);
+                if ui
+                    .small_button(crate::icons::X)
+                    .on_hover_text("Remove")
+                    .clicked()
+                {
+                    remove = Some(a.id);
+                }
+            });
+        }
+    });
+    if let Some(id) = remove {
+        draft.attachments.retain(|a| a.id != id);
+    }
+}
+
+/// The toolbar row and the divider under it.
+#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
+fn toolbar(
+    ui: &mut Ui,
+    state: &State,
+    group: bool,
+    format_open: &mut bool,
+    stickers: &mut stickers::StickerPanel,
+    actions: &mut Vec<ComposerAction>,
+    sticker: &mut Option<StickerInfo>,
+    out: &mut Vec<ComposerOutput>,
+    quick_pick: &mut Option<String>,
+) {
+    use crate::widgets::icon_button;
+    const B: f32 = 32.0;
+    let p = crate::theme::palette(ui);
+    ui.horizontal(|ui| {
+        ui.spacing_mut().item_spacing.x = 4.0;
+        let button = icon_button(ui, crate::icons::STICKER, B, "Stickers", true, false);
+        egui::Popup::menu(&button)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .align(egui::RectAlign::TOP_START)
+            .show(|ui| {
+                let (picked, requests) = stickers.show(ui, state);
+                out.extend(requests.into_iter().map(ComposerOutput::Request));
+                if picked.is_some() {
+                    *sticker = picked;
+                    ui.close();
+                }
+            });
+        if icon_button(ui, crate::icons::IMAGE, B, "Send photos", true, false).clicked() {
+            actions.push(ComposerAction::PickPhotos);
+        }
+        if icon_button(ui, crate::icons::PAPERCLIP, B, "Attach file", true, false).clicked() {
+            actions.push(ComposerAction::AttachFile);
+        }
+        if icon_button(
+            ui,
+            crate::icons::IDENTIFICATION_CARD,
+            B,
+            "Send a name card",
+            true,
+            false,
+        )
+        .clicked()
+        {
+            actions.push(ComposerAction::ShareContact);
+        }
+        let shot = icon_button(ui, crate::icons::SELECTION, B, "Screenshot", true, false);
+        if shot.clicked() {
+            actions.push(ComposerAction::Screenshot { hide_window: false });
+        }
+        shot.context_menu(|ui| {
+            if ui
+                .button("Screenshot with the Zalo window hidden")
+                .clicked()
+            {
+                actions.push(ComposerAction::Screenshot { hide_window: true });
+                ui.close();
+            }
+        });
+        if icon_button(
+            ui,
+            crate::icons::TEXT_AA,
+            B,
+            "Format text",
+            true,
+            *format_open,
+        )
+        .clicked()
+        {
+            *format_open = !*format_open;
+        }
+        let quick = icon_button(
+            ui,
+            crate::icons::LIGHTNING,
+            B,
+            "Quick messages",
+            true,
+            false,
+        );
+        if quick.clicked() {
+            out.push(ComposerOutput::Request(Request::QuickMessages));
+        }
+        egui::Popup::menu(&quick)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+            .align(egui::RectAlign::TOP_START)
+            .show(|ui| {
+                ui.set_width(280.0);
+                ui.label(egui::RichText::new("Quick messages").strong());
+                ui.label(
+                    egui::RichText::new("Type / and a keyword in the message box.")
+                        .small()
+                        .color(p.text_secondary),
+                );
+                ui.separator();
+                match state.composer().quick_messages() {
+                    None => {
+                        ui.spinner();
+                    }
+                    Some([]) => {
+                        ui.weak("No quick messages. Create them in Zalo on your phone.");
+                    }
+                    Some(list) => {
+                        egui::ScrollArea::vertical()
+                            .max_height(260.0)
+                            .show(ui, |ui| {
+                                for m in list {
+                                    let first = m.text.lines().next().unwrap_or_default();
+                                    if ui
+                                        .add(
+                                            egui::Button::new(format!("/{}  {first}", m.keyword))
+                                                .frame_when_inactive(false)
+                                                .truncate(),
+                                        )
+                                        .on_hover_text(&m.text)
+                                        .clicked()
+                                    {
+                                        *quick_pick = Some(m.text.clone());
+                                        ui.close();
+                                    }
+                                }
+                            });
+                    }
+                }
+            });
+        if icon_button(ui, icons::BANK, B, "Send a bank account", true, false).clicked() {
+            actions.push(ComposerAction::BankAccount);
+        }
+        let more = icon_button(ui, crate::icons::DOTS_THREE, B, "More", true, false);
+        egui::Popup::menu(&more)
+            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+            .align(egui::RectAlign::TOP_START)
+            .show(|ui| {
+                if group
+                    && ui
+                        .button(format!("{}  Create poll", icons::CHART_BAR))
+                        .clicked()
+                {
+                    actions.push(ComposerAction::CreatePoll);
+                }
+                if ui
+                    .button(format!("{}  Create reminder", icons::ALARM))
+                    .clicked()
+                {
+                    actions.push(ComposerAction::CreateReminder);
+                }
+                if group
+                    && ui
+                        .button(format!("{}  Create note", icons::NOTE_PENCIL))
+                        .clicked()
+                {
+                    actions.push(ComposerAction::CreateNote);
+                }
+            });
+    });
+    let rule = ui.available_rect_before_wrap();
+    ui.painter().hline(
+        rule.x_range(),
+        rule.min.y + 2.0,
+        egui::Stroke::new(1.0, p.divider),
+    );
+    ui.add_space(6.0);
+}
+
+#[cfg(test)]
+mod tests;
