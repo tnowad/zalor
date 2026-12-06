@@ -6,8 +6,9 @@
 //! `ComposerAction`s onto [`AttachRequest`] (`PickPhotos`, `AttachFile`, `ShareContact`,
 //! `Screenshot`, `BankAccount`). [`AttachUi::show`] runs every pass while a conversation is open:
 //! it handles dropped files, pasted images and the screenshot shortcuts, polls the background
-//! work (file dialogs, screen capture), draws the dialogs and the chip strip. Until the composer
-//! toolbar lands it also draws a small toolbar of its own ([`AttachUi::show_toolbar`]).
+//! work (file dialogs, screen capture) and draws the dialogs. The composer toolbar drives
+//! [`AttachUi::request`] and draws the upload [`chips`]; with [`AttachUi::show_toolbar`] set
+//! (tests, or without the composer) a small toolbar and the chip strip are drawn here instead.
 
 pub mod capture;
 mod dialogs;
@@ -198,7 +199,10 @@ impl AttachUi {
         if !dropped.is_empty() {
             Self::send_paths(core, conv, dropped);
         }
-        for img in pasted {
+        // A paste into the composer becomes its image chip, sent with the draft
+        // (`ComposerAction::SendImages`); only pastes elsewhere are sent here at once.
+        let composer_focused = ctx.memory(|m| m.has_focus(crate::composer::input_id()));
+        for img in pasted.into_iter().filter(|_| !composer_focused) {
             match pick::color_image_png(&img) {
                 Ok((png, dims)) => {
                     let photo = pick::photo_from_png("clipboard.png", png, dims);
@@ -280,8 +284,7 @@ impl AttachUi {
 
     /// Upload chips, the notice and (optionally) the toolbar, below the conversation.
     fn strip(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
-        let has_uploads = core.state().uploads(conv).next().is_some();
-        if !self.show_toolbar && !has_uploads && self.notice.is_none() {
+        if !self.show_toolbar && self.notice.is_none() {
             return;
         }
         let p = theme::palette(ui);
@@ -293,7 +296,10 @@ impl AttachUi {
             )
             .show_separator_line(true)
             .show(ui, |ui| {
-                if let Some(cmd) = chips(ui, core.state(), conv) {
+                // Without the built-in toolbar the composer draws the chips.
+                if self.show_toolbar
+                    && let Some(cmd) = chips(ui, core.state(), conv)
+                {
                     core.dispatch(cmd);
                 }
                 if let Some(n) = &self.notice {

@@ -1548,3 +1548,52 @@ fn profiles_and_direct_conversations() {
     );
     assert_eq!(s.direct_conversation(&UserId::new("carol")), None);
 }
+
+/// Sent name cards and bank accounts show as cards (the log's card widgets), not as
+/// `[Contact]` placeholder text.
+#[test]
+fn sent_cards_are_card_bodies() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+        user_id: UserId::new("bob"),
+        display_name: "Bob".into(),
+        avatar_url: Some("https://a.test/bob.jpg".into()),
+    }]));
+    let cmd = s.send_contact_card(&conv("a"), &UserId::new("bob"), Timestamp(300));
+    assert!(matches!(
+        cmd,
+        Some(Command::Attach(AttachCommand::SendContactCard { .. }))
+    ));
+    let card = BankCard {
+        bin: "970436".into(),
+        bank_name: "Vietcombank".into(),
+        account_number: "0123".into(),
+        holder: "NGUYEN AN".into(),
+    };
+    assert!(
+        s.send_bank_card(&conv("a"), card.clone(), Timestamp(301))
+            .is_some()
+    );
+    let bodies: Vec<MessageBody> = s
+        .messages(&conv("a"))
+        .unwrap()
+        .iter()
+        .map(|m| m.body.clone())
+        .collect();
+    assert_eq!(
+        bodies,
+        [
+            MessageBody::Contact(ContactCard {
+                user_id: Some(UserId::new("bob")),
+                name: "Bob".into(),
+                avatar_url: Some("https://a.test/bob.jpg".into()),
+                detail: String::new(),
+            }),
+            MessageBody::BankAccount(card),
+        ]
+    );
+    assert_eq!(
+        texts(&s, "a"),
+        ["[Contact] Bob", "[Bank account] Vietcombank"]
+    );
+}

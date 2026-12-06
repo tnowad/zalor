@@ -31,6 +31,8 @@ pub enum Content {
     Poll {
         question: String,
         event: Option<String>,
+        /// `params.pollId`, to find the poll on the group board.
+        poll_id: Option<i64>,
     },
     Todo(String),
     /// A system line: member and group changes, pins, reminders, ...
@@ -785,6 +787,7 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
 fn poll(m: &GroupMsg, content: &Value, params: &Value) -> Content {
     let action = s(content, "action");
     let label = notice_text(m, content, params);
+    let poll_id = s(params, "pollId").parse().ok();
     if action == "create" || action.is_empty() && s(content, "label").is_empty() {
         Content::Poll {
             question: or(
@@ -792,11 +795,13 @@ fn poll(m: &GroupMsg, content: &Value, params: &Value) -> Content {
                 or(first(content, &["title", "description"]), label),
             ),
             event: None,
+            poll_id,
         }
     } else {
         Content::Poll {
             question: String::new(),
             event: Some(label),
+            poll_id,
         }
     }
 }

@@ -1,5 +1,5 @@
 //! The message composer, modelled on the official one (docs/re/rich-text.md):
-//! - a reply chip and pasted-image chips;
+//! - a reply chip, pasted-image chips and the upload progress chips (`attach::chips`);
 //! - the toolbar, in the official order: sticker, photo, file, name card, screenshot, format,
 //!   quick message, bank account, then a More menu with poll, reminder and note;
 //! - the format bar;
@@ -32,10 +32,10 @@ use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{Id, Key, Modifiers, TextBuffer, TextEdit, Ui};
 use zalor_model::{
-    ConvId, Message, MessageBody, MsgId, Quote, RichText, State, StickerInfo, Timestamp,
+    Command, ConvId, Message, MessageBody, MsgId, Quote, RichText, State, StickerInfo, Timestamp,
 };
 
-pub use action::{ComposerAction, PastedImage};
+pub use action::{ComposerAction, Features, PastedImage};
 pub use draft::Draft;
 use draft::{SyncOutcome, Toggle};
 use suggest::{Candidate, TriggerKind};
@@ -63,19 +63,24 @@ pub enum ComposerOutput {
     Sticker(StickerInfo),
     Action(ComposerAction),
     Request(Request),
+    /// A command to dispatch as is (an upload chip's cancel).
+    Dispatch(Command),
 }
 
-/// Runs `out` for conversation `conv` on the model. Returns a notice to show under the composer.
+/// Runs `out` for conversation `conv` on the model; toolbar actions go to `features`. Returns a
+/// notice to show under the composer.
 pub fn apply(
     core: &mut ModelCore,
     conv: &ConvId,
     out: ComposerOutput,
     now: Timestamp,
+    features: &mut Features<'_>,
 ) -> Option<String> {
     let command = match out {
         ComposerOutput::Send { text, quote } => core.state_mut().send_rich(conv, text, quote, now),
         ComposerOutput::Sticker(s) => core.state_mut().send_sticker(conv, s, now),
-        ComposerOutput::Action(a) => return action::handle(core, conv, a),
+        ComposerOutput::Action(a) => return action::handle(core, conv, a, features),
+        ComposerOutput::Dispatch(command) => Some(command),
         ComposerOutput::Request(r) => {
             let s = core.state_mut();
             match r {
@@ -299,6 +304,10 @@ impl Composer {
         let p = crate::theme::palette(ui);
         quote_chip(ui, state, draft);
         attachment_chips(ui, draft);
+        // Uploads in flight (photos, files, screenshots), with their cancel buttons.
+        if let Some(cancel) = crate::attach::chips(ui, state, conv) {
+            out.push(ComposerOutput::Dispatch(cancel));
+        }
         let mut actions = Vec::new();
         let mut sticker = None;
         let mut quick_pick = None;

@@ -2,6 +2,7 @@
 
 use super::State;
 use crate::attach::{AttachCommand, AttachEvent, BankCard, MediaSource, OutgoingItem, Upload};
+use crate::content::ContactCard;
 use crate::domain::{Attachment, AttachmentKind, MessageBody};
 use crate::event::{ClientEvent, Command};
 use crate::ids::{ConvId, LocalId, Timestamp, UserId};
@@ -94,8 +95,13 @@ impl State {
         contact: &UserId,
         now: Timestamp,
     ) -> Option<Command> {
-        let text = format!("[Contact] {}", self.display_name(contact));
-        let local_id = self.insert_pending(conv, MessageBody::Text(text), now)?;
+        let card = ContactCard {
+            user_id: Some(contact.clone()),
+            name: self.display_name(contact).to_owned(),
+            avatar_url: self.profile(contact).and_then(|p| p.avatar_url.clone()),
+            detail: String::new(),
+        };
+        let local_id = self.insert_pending(conv, MessageBody::Contact(card), now)?;
         Some(Command::Attach(AttachCommand::SendContactCard {
             conv: conv.clone(),
             local_id,
@@ -113,11 +119,8 @@ impl State {
         if card.bin.is_empty() || card.account_number.is_empty() {
             return None;
         }
-        let text = format!(
-            "[Bank account] {} · {} · {}",
-            card.bank_name, card.account_number, card.holder
-        );
-        let local_id = self.insert_pending(conv, MessageBody::Text(text), now)?;
+        let body = MessageBody::BankAccount(card.clone());
+        let local_id = self.insert_pending(conv, body, now)?;
         Some(Command::Attach(AttachCommand::SendBankCard {
             conv: conv.clone(),
             local_id,

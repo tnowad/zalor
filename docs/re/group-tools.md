@@ -250,6 +250,13 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
 - Group tools do not handle the `*_pin_topic` controls; they are left to pinned messages. A
   pinned note's flag is refreshed when the board reloads (on `update_board` / `update_topic`
   for notes).
+- Opening a group loads both the pinned messages (`LoadPins`) and the group tools
+  (`ToolCommand::Load`). The desktop backend makes one `board/pin/list` call for both
+  (`real/social.rs` `group_pinned_topics`, reused for 10 s); the pin banner shows message topics
+  only, the notes get their pin flags from the same answer.
+- A `group.poll` message carries `params.pollId`; when the open group's board has that poll, the
+  log draws the live `poll_widget` in the bubble (votes go through the group tools), otherwise
+  the static poll card.
 
 ## 6. zalor wiring
 
@@ -264,7 +271,8 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
   - Info-panel sections: Reminders for every chat; Polls and Notes for groups only.
   - Due cards.
   - The board of the open conversation loads when the conversation opens.
-  - The composer's "more" menu calls `GroupToolsUi::open(core, ToolKind::…, conv)`.
+  - The composer's "more" menu calls `GroupToolsUi::open(core, ToolKind::…, conv)`
+    (`composer/action.rs`); a poll or note outside a group shows a notice instead.
 
 ## 7. Live check (read-only)
 

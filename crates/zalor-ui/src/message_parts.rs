@@ -405,6 +405,11 @@ fn wrapped(
     Some(painter.layout_job(job))
 }
 
+/// How wide a card is in a bubble whose content may be `max_width` wide.
+pub(crate) fn card_width(max_width: f32) -> f32 {
+    max_width.clamp(160.0, CARD_WIDTH)
+}
+
 /// The card of `body`, `None` for bodies that are not cards.
 #[expect(clippy::too_many_lines, reason = "one arm per card type")]
 pub(crate) fn card_layout(
@@ -413,7 +418,7 @@ pub(crate) fn card_layout(
     body: &MessageBody,
     max_width: f32,
 ) -> Option<CardLayout> {
-    let width = max_width.clamp(160.0, CARD_WIDTH);
+    let width = card_width(max_width);
     let text_width = |lead: bool| if lead { width - TILE - 12.0 } else { width };
     let (banner, lead, title, text, footer, target) = match body {
         MessageBody::Link(l) => {
@@ -467,6 +472,23 @@ pub(crate) fn card_layout(
             "Poll".to_owned(),
             poll.question.clone(),
             "Vote on your phone".to_owned(),
+            None,
+        ),
+        MessageBody::BankAccount(b) => (
+            None,
+            Some(Lead::Icon(icons::BANK, Color32::from_rgb(0x0e, 0x7c, 0x66))),
+            if b.bank_name.is_empty() {
+                "Bank account".to_owned()
+            } else {
+                b.bank_name.clone()
+            },
+            [b.account_number.as_str(), b.holder.as_str()]
+                .iter()
+                .filter(|s| !s.is_empty())
+                .copied()
+                .collect::<Vec<_>>()
+                .join(" · "),
+            "Bank account".to_owned(),
             None,
         ),
         MessageBody::Todo(t) => (

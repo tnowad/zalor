@@ -139,7 +139,12 @@ impl UiApp {
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
-            attach: AttachUi::default(),
+            // The composer toolbar drives the attachments and draws the upload chips.
+            attach: {
+                let mut attach = AttachUi::default();
+                attach.show_toolbar = false;
+                attach
+            },
             tools: GroupToolsUi::default(),
             info_open: true,
             info_drawer: false,
@@ -642,8 +647,15 @@ impl UiApp {
                 for action in self.conversation.show(ui, core.state(), conv, chrome) {
                     let command = match action {
                         ConversationAction::Composer(out) => {
+                            let ctx = ui.ctx().clone();
+                            let mut features = crate::composer::Features {
+                                ctx: &ctx,
+                                attach: &mut self.attach,
+                                tools: &mut self.tools,
+                            };
+                            let now = time_fmt::now();
                             if let Some(notice) =
-                                crate::composer::apply(core, conv, *out, time_fmt::now())
+                                crate::composer::apply(core, conv, *out, now, &mut features)
                             {
                                 self.conversation.composer_notice(notice);
                             }
@@ -666,6 +678,11 @@ impl UiApp {
                         ConversationAction::Log(
                             LogAction::ShowReactions(_) | LogAction::Reply(_),
                         ) => None,
+                        ConversationAction::Log(LogAction::Poll { poll, action }) => {
+                            let intent = crate::group_tools::cards::poll_intent(conv, poll, action);
+                            self.tools.handle(core, intent);
+                            None
+                        }
                         ConversationAction::Unpin(msg) => {
                             core.state_mut().set_pinned_id(conv, &msg, false)
                         }

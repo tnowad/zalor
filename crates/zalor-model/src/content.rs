@@ -54,12 +54,15 @@ impl Location {
     }
 }
 
-/// A poll, read-only: a created poll as a card, votes and changes as notices.
+/// A poll message: a created poll as a card (live from the group board when it is loaded),
+/// votes and changes as notices.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Poll {
     pub question: String,
     /// What happened: `None` for a new poll, else the notice line ("X voted ...").
     pub event: Option<String>,
+    /// The poll on the group board ([`crate::group_tools::Board`]), when the message names it.
+    pub poll_id: Option<crate::group_tools::PollId>,
 }
 
 /// Where a picture sits in an album (several photos sent together).

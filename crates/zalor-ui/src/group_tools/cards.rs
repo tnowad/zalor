@@ -3,7 +3,9 @@
 //! them.
 
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, vec2};
-use zalor_model::group_tools::{Note, Poll, PollId, Reminder, ReminderResponse, Repeat};
+use zalor_model::group_tools::{
+    Note, Poll, PollId, PollResults, Reminder, ReminderResponse, Repeat,
+};
 use zalor_model::{ConvId, State, Timestamp};
 
 use super::time::{utc_offset_s, when};
@@ -20,19 +22,8 @@ pub enum PollAction {
     Details,
 }
 
-/// A poll with its options as vote buttons and result bars. Usable in the message log (for
-/// `group.poll` messages) as well as in the info panel.
-#[allow(clippy::too_many_lines, reason = "one widget, drawn in order")]
-pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollAction> {
-    let p = theme::palette(ui);
-    let mut action = None;
-    let open = poll.is_open(now);
-    let results = poll.results();
-    ui.label(
-        RichText::new(&poll.question)
-            .font(theme::semibold(15.0))
-            .color(p.text),
-    );
+/// The line under a poll's question: locked or deadline, choice kind, hidden voters.
+fn poll_tags(poll: &Poll, results: &PollResults, now: Timestamp) -> String {
     let mut tags = Vec::new();
     if poll.closed {
         tags.push("Locked".to_owned());
@@ -57,8 +48,54 @@ pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollActio
     if poll.hide_results && !results.visible {
         tags.push("Results after voting".to_owned());
     }
+    tags.join(" · ")
+}
+
+/// The height [`poll_widget`] takes `width` points wide, so the message log can size a poll
+/// bubble before drawing it. It follows the widget's layout: question, tags, one row per option
+/// and the voter line, with the style's item spacing between them.
+pub fn poll_widget_height(ui: &Ui, poll: &Poll, now: Timestamp, width: f32) -> f32 {
+    let p = theme::palette(ui);
+    let gap = ui.spacing().item_spacing.y;
+    let painter = ui.painter();
+    let results = poll.results();
+    let question = painter
+        .layout(poll.question.clone(), theme::semibold(15.0), p.text, width)
+        .size()
+        .y;
+    let tags = painter
+        .layout(
+            poll_tags(poll, &results, now),
+            FontId::proportional(12.0),
+            p.text_secondary,
+            width,
+        )
+        .size()
+        .y;
+    let rows = f32::from(u16::try_from(results.rows.len()).unwrap_or(u16::MAX));
+    let footer = ui
+        .spacing()
+        .interact_size
+        .y
+        .max(ui.text_style_height(&egui::TextStyle::Body));
+    question + gap + tags + gap + 4.0 + rows * (34.0 + gap + 4.0) + footer
+}
+
+/// A poll with its options as vote buttons and result bars. Usable in the message log (for
+/// `group.poll` messages) as well as in the info panel.
+#[allow(clippy::too_many_lines, reason = "one widget, drawn in order")]
+pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollAction> {
+    let p = theme::palette(ui);
+    let mut action = None;
+    let open = poll.is_open(now);
+    let results = poll.results();
     ui.label(
-        RichText::new(tags.join(" · "))
+        RichText::new(&poll.question)
+            .font(theme::semibold(15.0))
+            .color(p.text),
+    );
+    ui.label(
+        RichText::new(poll_tags(poll, &results, now))
             .size(12.0)
             .color(p.text_secondary),
     );

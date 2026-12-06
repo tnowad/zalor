@@ -201,7 +201,15 @@ pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
             },
             duration_s: c.duration_s,
         }),
-        Content::Poll { question, event } => MessageBody::Poll(Poll { question, event }),
+        Content::Poll {
+            question,
+            event,
+            poll_id,
+        } => MessageBody::Poll(Poll {
+            question,
+            event,
+            poll_id,
+        }),
         Content::Todo(t) => MessageBody::Todo(t),
         Content::Notice(t) => MessageBody::Notice(t),
         Content::Recalled => MessageBody::Recalled,

@@ -3,7 +3,7 @@
 //! The icon font is installed by [`crate::fonts::install`] as the last proportional fallback, so
 //! these strings render inline in any text (`format!("{} Search", icons::MAGNIFYING_GLASS)`).
 //! Names and code points match <https://phosphoricons.com> and the egui-phosphor crate. Add new
-//! icons here and to [`ALL`]; a test checks that the font has every one.
+//! icons here and to `ALL` (test-only); a test checks that the font has every one.
 
 pub const CHAT_CIRCLE: &str = "\u{E168}";
 pub const CHAT_CIRCLE_DOTS: &str = "\u{E16C}";
@@ -58,6 +58,7 @@ pub const WIFI_SLASH: &str = "\u{E4F2}";
 pub const PENCIL_SIMPLE: &str = "\u{E3B4}";
 // Message content (docs/re/message-types.md).
 pub const MAP_PIN: &str = "\u{E316}";
+pub const BANK: &str = "\u{E0B4}";
 pub const CHART_BAR: &str = "\u{E150}";
 pub const LIST_CHECKS: &str = "\u{EADC}";
 pub const MAGNIFYING_GLASS_PLUS: &str = "\u{E310}";
@@ -122,6 +123,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("WIFI_SLASH", WIFI_SLASH),
     ("PENCIL_SIMPLE", PENCIL_SIMPLE),
     ("MAP_PIN", MAP_PIN),
+    ("BANK", BANK),
     ("CHART_BAR", CHART_BAR),
     ("LIST_CHECKS", LIST_CHECKS),
     ("MAGNIFYING_GLASS_PLUS", MAGNIFYING_GLASS_PLUS),

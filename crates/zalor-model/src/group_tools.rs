@@ -729,6 +729,11 @@ impl GroupTools {
         self.boards.get(conv)
     }
 
+    /// The poll `id` on whichever loaded board has it (poll ids are server-wide).
+    pub fn find_poll(&self, id: PollId) -> Option<&Poll> {
+        self.boards.values().find_map(|b| b.poll(id))
+    }
+
     pub fn rev(&self) -> u64 {
         self.rev
     }

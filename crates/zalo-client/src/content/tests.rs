@@ -314,14 +314,16 @@ fn polls_notices_todos() {
         content(&poll("create", "Lan created a poll: Ăn gì?")),
         Content::Poll {
             question: "Lan created a poll: Ăn gì?".into(),
-            event: None
+            event: None,
+            poll_id: Some(3),
         }
     );
     assert_eq!(
         content(&poll("vote", "An voted in the poll")),
         Content::Poll {
             question: String::new(),
-            event: Some("An voted in the poll".into())
+            event: Some("An voted in the poll".into()),
+            poll_id: Some(3),
         }
     );
     let system = synced(
@@ -491,7 +493,8 @@ fn official_account_list_and_poll_question() {
         content(&poll),
         Content::Poll {
             question: "Ăn gì?".into(),
-            event: None
+            event: None,
+            poll_id: Some(1),
         }
     );
 }

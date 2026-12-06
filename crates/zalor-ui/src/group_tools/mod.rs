@@ -26,13 +26,6 @@ use forms::{NoteForm, Outcome, PollForm, ReminderForm};
 use time::{Quick, TimeInput};
 
 /// Which tool to create.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "used from the composer's more menu (ComposerAction) once merged"
-    )
-)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ToolKind {
     Poll,
@@ -180,13 +173,6 @@ impl GroupToolsUi {
 
     /// Opens the creation dialog of `kind` for `conv` (the composer's "more" menu). Returns
     /// `false` (and opens nothing) for a poll or note outside a group.
-    #[cfg_attr(
-        not(test),
-        expect(
-            dead_code,
-            reason = "called from the composer's more menu (ComposerAction) once merged"
-        )
-    )]
     pub fn open(&mut self, core: &ModelCore, kind: ToolKind, conv: &ConvId) -> bool {
         let group = core
             .state()

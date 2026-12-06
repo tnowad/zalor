@@ -35,10 +35,12 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, ScrollArea, Sense, Stroke,
     TextFormat, Ui, Vec2, vec2,
 };
+use zalor_model::group_tools::PollId;
 use zalor_model::{
     AttachmentKind, ConvId, DeliveryStatus, LocalId, Message, MessageBody, MessageWindow, State,
 };
 
+use crate::group_tools::cards::{self, PollAction};
 use crate::log_geometry::{Anchor, Geometry};
 use crate::message_parts::{self as parts, CardLayout, QUOTE_GAP, QUOTE_HEIGHT};
 use crate::reactions::{self, Pick};
@@ -75,6 +77,11 @@ pub enum LogAction {
     },
     /// Reply to the message with this row id (the composer shows a quote chip).
     Reply(u64),
+    /// A vote, unvote or "details" on a poll bubble (`group_tools::cards::poll_widget`).
+    Poll {
+        poll: PollId,
+        action: PollAction,
+    },
 }
 
 const HEADER: f32 = 32.0;
@@ -128,6 +135,8 @@ struct HeightKey {
     hidden: bool,
     /// `f32::to_bits` of the rounded width.
     width: u32,
+    /// The group-tools revision for a live poll bubble (its size follows the board), else 0.
+    board: u64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -160,7 +169,7 @@ struct RowSpec {
 }
 
 impl RowSpec {
-    fn key(&self, m: &Message, width: f32) -> HeightKey {
+    fn key(&self, m: &Message, width: f32, board: u64) -> HeightKey {
         HeightKey {
             uid: m.uid,
             rev: m.rev,
@@ -177,6 +186,11 @@ impl RowSpec {
             album: self.album,
             hidden: self.hidden,
             width: width.round().to_bits(),
+            board: if live_poll_id(&m.body).is_some() {
+                board
+            } else {
+                0
+            },
         }
     }
 }
@@ -254,7 +268,8 @@ impl Visual {
             | MessageBody::Contact(_)
             | MessageBody::Location(_)
             | MessageBody::Poll(_)
-            | MessageBody::Todo(_) => Self::Card { size: Vec2::ZERO },
+            | MessageBody::Todo(_)
+            | MessageBody::BankAccount(_) => Self::Card { size: Vec2::ZERO },
             MessageBody::Text(_)
             | MessageBody::RichText(_)
             | MessageBody::Call(_)
@@ -306,6 +321,9 @@ struct RowLayout {
     card: Option<CardLayout>,
     /// A reply quote block above the body.
     quote: bool,
+    /// A created poll drawn live from the group board ([`cards::poll_widget`]) in the
+    /// [`Visual::Card`] area instead of the static card.
+    live_poll: Option<PollId>,
     bubble: Vec2,
 }
 
@@ -335,6 +353,8 @@ struct Rows {
     rev: u64,
     group: bool,
     width_bits: u32,
+    /// The group-tools revision the poll bubbles were sized for.
+    board: u64,
     specs: Vec<RowSpec>,
     uids: Vec<u64>,
     keys: Vec<HeightKey>,
@@ -354,6 +374,7 @@ impl Rows {
         messages: &[&Message],
         group: bool,
         width: f32,
+        board: u64,
         cache: &HashMap<HeightKey, f32>,
     ) -> Self {
         let specs = row_specs(messages, group);
@@ -361,7 +382,7 @@ impl Rows {
         let keys: Vec<HeightKey> = messages
             .iter()
             .zip(&specs)
-            .map(|(m, spec)| spec.key(m, width))
+            .map(|(m, spec)| spec.key(m, width, board))
             .collect();
         let mut measured = Vec::with_capacity(keys.len());
         let heights: Vec<f32> = keys
@@ -379,6 +400,7 @@ impl Rows {
             rev: window.rev(),
             group,
             width_bits: width.round().to_bits(),
+            board,
             unscanned: specs.len(),
             specs,
             uids,
@@ -389,11 +411,19 @@ impl Rows {
         }
     }
 
-    fn is_for(&self, conv: &ConvId, window: &MessageWindow, group: bool, width: f32) -> bool {
+    fn is_for(
+        &self,
+        conv: &ConvId,
+        window: &MessageWindow,
+        group: bool,
+        width: f32,
+        board: u64,
+    ) -> bool {
         self.conv == *conv
             && self.rev == window.rev()
             && self.group == group
             && self.width_bits == width.round().to_bits()
+            && self.board == board
     }
 
     /// Records the measured height of `row`. Returns whether it differs from what the geometry
@@ -460,10 +490,11 @@ impl MessageLog {
         if self.heights.len() > MAX_CACHED_HEIGHTS {
             self.heights.clear();
         }
+        let board = state.group_tools().rev();
         if !self
             .rows
             .as_ref()
-            .is_some_and(|r| r.is_for(conv, window, is_group, width))
+            .is_some_and(|r| r.is_for(conv, window, is_group, width, board))
         {
             self.rows = Some(Rows::build(
                 conv,
@@ -471,6 +502,7 @@ impl MessageLog {
                 &messages,
                 is_group,
                 width,
+                board,
                 &self.heights,
             ));
         }
@@ -971,7 +1003,15 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         }
         _ => (painter.layout_job(LayoutJob::default()), Vec::new()),
     };
-    let card = if let Visual::Card { .. } = visual {
+    // A poll the group board has is drawn live (votes, results); otherwise the static card.
+    let live = live_poll_id(&m.body).and_then(|id| state.group_tools().find_poll(id));
+    let live_poll = live.map(|poll| poll.id);
+    let card = if let Some(poll) = live {
+        let w = parts::card_width(inner_max);
+        let h = cards::poll_widget_height(ui, poll, time_fmt::now(), w);
+        visual = Visual::Card { size: vec2(w, h) };
+        None
+    } else if let Visual::Card { .. } = visual {
         let card = parts::card_layout(painter, p, &m.body, inner_max);
         visual = Visual::Card {
             size: card.as_ref().map_or(Vec2::ZERO, |c| c.size),
@@ -1000,6 +1040,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
             status: None,
             card: None,
             quote: false,
+            live_poll: None,
             bubble,
         };
     }
@@ -1073,6 +1114,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         status,
         card,
         quote,
+        live_poll,
         bubble,
     }
 }
@@ -1201,6 +1243,38 @@ fn paint_row(
     actions
 }
 
+/// The id of the poll a created-poll message names, if any.
+fn live_poll_id(body: &MessageBody) -> Option<PollId> {
+    match body {
+        MessageBody::Poll(zalor_model::Poll {
+            event: None,
+            poll_id: Some(id),
+            ..
+        }) => Some(*id),
+        _ => None,
+    }
+}
+
+/// A poll bubble's live widget in `rect`, in a child ui of its own.
+fn paint_live_poll(
+    ui: &Ui,
+    m: &Message,
+    poll: &zalor_model::group_tools::Poll,
+    rect: Rect,
+) -> Option<LogAction> {
+    let mut child = Ui::new(
+        ui.ctx().clone(),
+        ui.scope_id().with(("poll", m.uid)),
+        egui::UiBuilder::new()
+            .layer_id(ui.layer_id())
+            .max_rect(rect),
+    );
+    child.set_clip_rect(rect.intersect(ui.clip_rect()));
+    let id = poll.id;
+    cards::poll_widget(&mut child, poll, time_fmt::now())
+        .map(|action| LogAction::Poll { poll: id, action })
+}
+
 /// The sender name, body (text with clickable links, a picture or a file card) and time or retry
 /// line inside `bubble`.
 fn paint_bubble_text(
@@ -1265,14 +1339,13 @@ fn paint_bubble_text(
             text_y += size.y + 4.0;
         }
         Visual::Card { size } => {
-            if let Some(card) = &layout.card {
-                parts::paint_card(
-                    ui,
-                    state,
-                    card,
-                    Rect::from_min_size(body_pos, size),
-                    response,
-                );
+            let rect = Rect::from_min_size(body_pos, size);
+            if let Some(id) = layout.live_poll
+                && let Some(poll) = state.group_tools().find_poll(id)
+            {
+                actions.extend(paint_live_poll(ui, m, poll, rect));
+            } else if let Some(card) = &layout.card {
+                parts::paint_card(ui, state, card, rect, response);
             }
             text_y += size.y + 4.0;
         }
@@ -1738,12 +1811,12 @@ mod tests {
         };
         assert!(specs(&messages, false).iter().all(|s| !s.status));
         // The status is in the height key, so the pill moving re-measures both rows.
-        let a = specs(&messages[..1], false)[0].key(&messages[0], 500.0);
+        let a = specs(&messages[..1], false)[0].key(&messages[0], 500.0, 0);
         let b = RowSpec {
             status: false,
             ..specs(&messages[..1], false)[0]
         }
-        .key(&messages[0], 500.0);
+        .key(&messages[0], 500.0, 0);
         assert_ne!(a, b);
     }
 
@@ -1878,10 +1951,12 @@ mod tests {
             MessageBody::Poll(Poll {
                 question: "Ăn gì?".into(),
                 event: None,
+                poll_id: Some(1),
             }),
             MessageBody::Poll(Poll {
                 question: String::new(),
                 event: Some("An voted".into()),
+                poll_id: Some(1),
             }),
             MessageBody::Todo("Mua sữa".into()),
             MessageBody::Notice("Lan added An to the group".into()),
@@ -1906,6 +1981,69 @@ mod tests {
                 m
             })
             .collect()
+    }
+
+    /// A created poll the group board has is drawn live (`poll_widget`) and sized to it; the
+    /// board changing (a new option) re-sizes the row. Without the board it is the static card.
+    #[test]
+    fn poll_bubble_is_live_when_the_board_has_it() {
+        use zalor_model::group_tools::{Poll as BoardPoll, PollOption, ToolEvent};
+        let conv = ConvId::new("g");
+        let mut m = msg(1, "lan", 1, false);
+        m.body = MessageBody::Poll(zalor_model::Poll {
+            question: "Ăn gì?".into(),
+            event: None,
+            poll_id: Some(7),
+        });
+        let spec = specs(std::slice::from_ref(&m), true)[0];
+        let option = |id: i64| PollOption {
+            id,
+            content: format!("Món {id}"),
+            ..PollOption::default()
+        };
+        let board = |options: Vec<PollOption>| {
+            zalor_model::ClientEvent::GroupTools(ToolEvent::Loaded {
+                conv: conv.clone(),
+                polls: Some(vec![BoardPoll {
+                    id: 7,
+                    conv: conv.clone(),
+                    question: "Ăn gì?".into(),
+                    options,
+                    ..BoardPoll::default()
+                }]),
+                reminders: None,
+                notes: None,
+            })
+        };
+        let mut state = State::new();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let mut heights = Vec::new();
+        for step in 0..3 {
+            match step {
+                1 => drop(state.apply(board(vec![option(1), option(2)]))),
+                2 => drop(state.apply(board(vec![option(1), option(2), option(3)]))),
+                _ => {}
+            }
+            let key = spec.key(&m, 600.0, state.group_tools().rev());
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let layout = layout_row(ui, &state, &m, spec, 600.0);
+                assert_eq!(layout.live_poll.is_some(), step > 0);
+                assert_eq!(
+                    layout.card.is_some(),
+                    step == 0,
+                    "the static card without a board"
+                );
+                let rect = Rect::from_min_size(Pos2::ZERO, vec2(600.0, layout.height()));
+                assert!(paint_row(ui, &state, &conv, &[&m], spec, &layout, rect).is_empty());
+                heights.push((key, layout.height()));
+            });
+            out.textures_delta.clear();
+        }
+        // One more option is one more row; each board revision has its own height key.
+        assert!(heights[2].1 > heights[1].1);
+        assert_ne!(heights[1].0, heights[2].0);
     }
 
     /// Every body type is sized before anything loads, and lays out and paints headless in both

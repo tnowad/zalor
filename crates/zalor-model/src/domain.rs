@@ -208,6 +208,9 @@ pub enum MessageBody {
     Poll(Poll),
     /// A to-do assigned in the chat.
     Todo(String),
+    /// A bank account card the account sent ("send bank account", `crate::attach`). The
+    /// server's copy comes back as a web card; this is the pending message's body.
+    BankAccount(crate::attach::BankCard),
     /// A system line (member joined, group renamed, ...), drawn centred without a bubble.
     Notice(String),
     /// The sender recalled the message.
@@ -258,6 +261,7 @@ impl MessageBody {
                 None => tagged("Poll", &p.question),
             },
             Self::Todo(t) => tagged("To-do", t),
+            Self::BankAccount(b) => tagged("Bank account", &b.bank_name),
             Self::Notice(t) => first(t),
             Self::Recalled => RECALLED_TEXT.to_owned(),
             Self::Unsupported { msg_type } => unsupported_text(msg_type),
