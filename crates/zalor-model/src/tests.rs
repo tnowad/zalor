@@ -633,6 +633,7 @@ fn preview_text_per_body() {
         name: "báo cáo.pdf".into(),
         size: 1,
         url: None,
+        ..Attachment::default()
     });
     assert_eq!(file.preview_text(), "[File] báo cáo.pdf");
     let sticker = MessageBody::Sticker(Sticker {
@@ -641,6 +642,126 @@ fn preview_text_per_body() {
         url: None,
     });
     assert_eq!(sticker.preview_text(), "[Sticker]");
+    let video = MessageBody::Attachment(Attachment {
+        kind: AttachmentKind::Video {
+            width: 1,
+            height: 1,
+        },
+        thumb_url: Some("t".into()),
+        url: Some("v".into()),
+        ..Attachment::default()
+    });
+    assert_eq!(video.preview_text(), "[Video]");
+    let MessageBody::Attachment(a) = &video else {
+        unreachable!()
+    };
+    assert_eq!((a.preview_url(), a.viewer_url()), (Some("t"), Some("v")));
+    let link = MessageBody::Link(LinkPreview {
+        url: "https://x.test".into(),
+        ..LinkPreview::default()
+    });
+    assert_eq!(link.preview_text(), "[Link] https://x.test");
+    assert_eq!(MessageBody::Recalled.preview_text(), RECALLED_TEXT);
+    let notice = MessageBody::Notice("An joined".into());
+    assert!(notice.is_notice() && notice.text().is_none());
+    assert_eq!(
+        MessageBody::Unsupported {
+            msg_type: "chat.x".into()
+        }
+        .preview_text(),
+        "Unsupported message (type chat.x)"
+    );
+    let rich = MessageBody::Rich(RichText {
+        text: "a\nb".into(),
+        ..RichText::default()
+    });
+    assert_eq!(
+        (rich.preview_text().as_str(), rich.text()),
+        ("a", Some("a\nb"))
+    );
+}
+
+#[test]
+fn recalls_replace_the_body_and_the_preview() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "secret"),
+    });
+    s.apply(ClientEvent::ReactionChanged {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        user: UserId::new("bob"),
+        emoji: Some("❤".into()),
+    });
+    s.apply(ClientEvent::MessageRecalled {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+    });
+    let m = s.messages(&conv("a")).unwrap().last().unwrap();
+    assert_eq!(m.body, MessageBody::Recalled);
+    assert!(m.reactions.is_empty());
+    let preview = s.conversation(&conv("a")).unwrap().last_message.clone();
+    assert_eq!(preview.map(|p| p.text).as_deref(), Some(RECALLED_TEXT));
+    // An unknown target changes nothing.
+    s.apply(ClientEvent::MessageRecalled {
+        conv: conv("a"),
+        msg: MsgId::new("nope"),
+    });
+}
+
+#[test]
+fn downloads_are_tracked_until_answered() {
+    let mut s = State::new();
+    assert_eq!(s.open_file("https://f.test/a", "a.pdf"), None, "signed out");
+    let mut s2 = signed_in();
+    std::mem::swap(&mut s, &mut s2);
+    let url = "https://f.test/a";
+    assert_eq!(
+        s.save_file(url, "a.pdf"),
+        Some(Command::SaveFile {
+            url: url.into(),
+            name: "a.pdf".into()
+        })
+    );
+    assert!(s.is_downloading(url));
+    assert_eq!(s.open_file(url, "a.pdf"), None, "already downloading");
+    s.apply(ClientEvent::FileDownloaded {
+        url: url.into(),
+        path: "/d/a.pdf".into(),
+        opened: false,
+    });
+    assert!(!s.is_downloading(url));
+    assert_eq!(s.info(), Some("Saved to /d/a.pdf"));
+    s.dismiss_info();
+    assert!(matches!(
+        s.open_file(url, "a.pdf"),
+        Some(Command::OpenFile { .. })
+    ));
+    s.apply(ClientEvent::FileFailed {
+        url: url.into(),
+        reason: "HTTP 404".into(),
+    });
+    assert_eq!(s.info(), None);
+    assert_eq!(s.last_error(), Some("Download failed: HTTP 404"));
+}
+
+#[test]
+fn notices_are_not_cursors() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "hi"),
+    });
+    let mut notice = incoming("ev:1", "alice", 400, "");
+    notice.body = MessageBody::Notice("An joined".into());
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: notice,
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert_eq!(w.newest_server_id(), Some(&MsgId::new("m1")));
+    assert_eq!(w.oldest_server_id(), Some(&MsgId::new("m1")));
 }
 
 #[test]

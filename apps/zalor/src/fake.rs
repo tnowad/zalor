@@ -154,6 +154,7 @@ fn abort(task: &mut Option<JoinHandle<()>>) {
 }
 
 impl Backend for FakeBackend {
+    #[expect(clippy::too_many_lines, reason = "one arm per command")]
     async fn run(self, mut commands: UnboundedReceiver<Command>, events: EventSink) {
         let shared = Arc::new(Shared {
             script: self.script,
@@ -219,6 +220,12 @@ impl Backend for FakeBackend {
                     shared.emit(ClientEvent::MediaFailed {
                         url,
                         reason: "no media in the demo backend".into(),
+                    });
+                }
+                Command::OpenFile { url, .. } | Command::SaveFile { url, .. } => {
+                    shared.emit(ClientEvent::FileFailed {
+                        url,
+                        reason: "no files in the demo backend".into(),
                     });
                 }
                 Command::React { conv, msg, emoji } => {
@@ -728,6 +735,7 @@ fn history_message(conv: &FakeConv, i: u32, epoch: i64) -> IncomingMessage {
             name: format!("báo-cáo-{i}.pdf"),
             size: 180_000 + u64::from(i) * 1_000,
             url: None,
+            ..Attachment::default()
         }),
         11 => MessageBody::Sticker(Sticker {
             id: u64::from(i),

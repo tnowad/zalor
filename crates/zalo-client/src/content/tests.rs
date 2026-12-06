@@ -1,0 +1,535 @@
+//! Per-type parse tests. The JSON follows the shapes recorded in docs/re/message-types.md (web
+//! `groupMsgs[]` items and synced messages); values are made up.
+
+// The fixture builders take `json!` values by value so call sites stay short.
+#![allow(clippy::needless_pass_by_value)]
+
+use serde_json::{Value, json};
+
+use super::*;
+use crate::api::from_value_lenient;
+use crate::sync2::{SyncedConversation, SyncedMessage, to_group_msg};
+
+fn web(msg_type: &str, content: Value) -> GroupMsg {
+    web_with(msg_type, content, json!({}))
+}
+
+/// A web item with extra top-level keys (`quote`, `mentions`, `textProperties`, ...).
+fn web_with(msg_type: &str, content: Value, extra: Value) -> GroupMsg {
+    let mut v = json!({
+        "msgId": "9001", "cliMsgId": "1700000000001", "uidFrom": "42", "idTo": "g1",
+        "msgType": msg_type, "content": content, "ts": "1700000000000",
+    });
+    if let (Value::Object(o), Value::Object(e)) = (&mut v, extra) {
+        o.extend(e);
+    }
+    from_value_lenient(v).unwrap()
+}
+
+fn content(m: &GroupMsg) -> Content {
+    parse(m).content
+}
+
+/// A synced message of the phone's `msg_type` with one attachment, through the sync convert.
+fn synced(msg_type: i32, label: &str, attach: Value, meta_extra: Value) -> GroupMsg {
+    let mut meta = json!({"attachs": [attach]});
+    if let (Value::Object(o), Value::Object(e)) = (&mut meta, meta_extra) {
+        o.extend(e);
+    }
+    let conv = SyncedConversation {
+        partition: "group/g".into(),
+        global_id: "g".into(),
+        group: true,
+        thread_id: Some("1".into()),
+        last_ts: 0,
+        last_msg_id: "0".into(),
+        responded_by_me: false,
+        messages: Vec::new(),
+    };
+    let m = SyncedMessage {
+        msg_id: "5".into(),
+        cli_msg_id: "6".into(),
+        uid_from: Some("42".into()),
+        sender_gid: String::new(),
+        ts: 1,
+        msg_type,
+        status: 4,
+        content: label.into(),
+        meta: Some(meta),
+    };
+    to_group_msg(&conv, &m, "me")
+}
+
+#[test]
+fn jxl_photos_are_fetched_as_jpeg() {
+    assert_eq!(
+        displayable_url("https://photo-stal-1.zdn.vn/gr/jxl/a/b.jxl"),
+        "https://photo-stal-1.zdn.vn/gr/jpg/a/b.jpg"
+    );
+    assert_eq!(
+        displayable_url("https://f2-zpg-r.zdn.vn/jxl/a/b.jxl?x=1"),
+        "https://f2-zpg-r.zdn.vn/jpg/a/b.jpg?x=1"
+    );
+    let jpg = "https://f2-zpg-r.zdn.vn/a/b.jpg";
+    assert_eq!(displayable_url(jpg), jpg);
+}
+
+#[test]
+fn web_photo() {
+    let m = web(
+        "chat.photo",
+        json!({
+            "title": "bữa trưa", "description": "", "href": "https://p.test/jxl/a/full.jxl",
+            "thumb": "https://p.test/jxl/a/thumb.jxl", "childnumber": 0, "action": "", "type": "",
+            "params": "{\"width\":1280,\"height\":960,\"hd\":\"https://p.test/jxl/a/hd.jxl\",\"convertible\":\"jxl\"}",
+        }),
+    );
+    let Content::Photo(p) = content(&m) else {
+        panic!("not a photo")
+    };
+    assert_eq!(p.url, "https://p.test/jpg/a/full.jpg");
+    assert_eq!(p.thumb, "https://p.test/jpg/a/thumb.jpg");
+    assert_eq!(p.hd, "https://p.test/jpg/a/hd.jpg");
+    assert_eq!((p.width, p.height), (1280, 960));
+    assert_eq!(p.caption, "bữa trưa");
+    assert_eq!(p.album, None);
+}
+
+#[test]
+fn synced_album_photo() {
+    let m = synced(
+        3,
+        "[Photo] ",
+        json!({
+            "type": "", "title": "", "href": "https://p.test/gr/jxl/a/1.jxl",
+            "thumb": "https://p.test/gr/jxl/a/1.jxl", "description": "", "action": "",
+            "params": "{\"width\":720,\"height\":1280,\"hd\":\"https://p.test/gr/jxl/a/1.jxl\",\
+                       \"is_group_layout\":1,\"group_layout_id\":777,\"id_in_group\":2,\
+                       \"total_item_in_group\":4}",
+        }),
+        json!({}),
+    );
+    let Content::Photo(p) = content(&m) else {
+        panic!("not a photo")
+    };
+    assert_eq!(p.url, "https://p.test/gr/jpg/a/1.jpg");
+    assert_eq!(p.hd, "", "same as url");
+    assert_eq!((p.width, p.height), (720, 1280));
+    assert_eq!(
+        p.album,
+        Some(AlbumPos {
+            id: "777".into(),
+            index: 2,
+            total: 4
+        })
+    );
+}
+
+#[test]
+fn video_with_rotation() {
+    let m = synced(
+        19,
+        "[Video]",
+        json!({
+            "href": "https://video.test/no/a/b", "thumb": "https://p.test/no/a/b.jpg",
+            "params": "{\"duration\":12500,\"video_width\":1920,\"video_height\":1080,\
+                       \"video_rotation\":90,\"fileSize\":5000000}",
+        }),
+        json!({}),
+    );
+    let Content::Video(v) = content(&m) else {
+        panic!("not a video")
+    };
+    assert_eq!(v.url, "https://video.test/no/a/b");
+    assert_eq!(v.thumb, "https://p.test/no/a/b.jpg");
+    assert_eq!((v.width, v.height), (1080, 1920));
+    assert_eq!(v.duration_ms, 12_500);
+    assert_eq!(v.size, 5_000_000);
+}
+
+#[test]
+fn gif_voice_and_file() {
+    let gif = web(
+        "chat.gif",
+        json!({"href": "https://g.test/a.gif", "thumb": "https://g.test/a.png",
+               "params": "{\"width\":400,\"height\":300}"}),
+    );
+    let Content::Gif(g) = content(&gif) else {
+        panic!("not a gif")
+    };
+    assert_eq!(
+        (g.url.as_str(), g.thumb.as_str()),
+        ("https://g.test/a.gif", "https://g.test/a.png")
+    );
+    assert_eq!((g.width, g.height), (400, 300));
+
+    let voice = web(
+        "chat.voice",
+        json!({"href": "https://v.test/a.aac", "params": "{\"duration\":4200,\"fileSize\":9000}"}),
+    );
+    let Content::Voice(v) = content(&voice) else {
+        panic!("not a voice message")
+    };
+    assert_eq!(
+        (v.url.as_str(), v.duration_ms),
+        ("https://v.test/a.aac", 4200)
+    );
+
+    let file = synced(
+        22,
+        "[File] Báo cáo.xlsx",
+        json!({"title": "Báo cáo.xlsx", "href": "https://f.test/gr/a/b",
+               "params": "{\"fileSize\":\"14096\",\"fileExt\":\"XLSX\",\"checksum\":\"x\"}"}),
+        json!({}),
+    );
+    assert_eq!(
+        content(&file),
+        Content::File(FileInfo {
+            name: "Báo cáo.xlsx".into(),
+            size: 14_096,
+            ext: "xlsx".into(),
+            url: "https://f.test/gr/a/b".into(),
+            thumb: String::new(),
+        })
+    );
+}
+
+#[test]
+fn stickers_by_url_or_id() {
+    let web_sticker = web("chat.sticker", json!({"id": 21, "catId": 7, "type": 7}));
+    assert_eq!(
+        content(&web_sticker),
+        Content::Sticker(StickerRef {
+            id: 21,
+            cat_id: 7,
+            url: sticker_url(21)
+        })
+    );
+    let synced_sticker = synced(
+        10,
+        "[Sticker]",
+        json!({"type": "7", "id": 5, "catId": 3}),
+        json!({}),
+    );
+    let Content::Sticker(s) = content(&synced_sticker) else {
+        panic!("not a sticker")
+    };
+    assert_eq!((s.id, s.cat_id), (5, 3));
+}
+
+#[test]
+fn recommended_link_contact_and_calls() {
+    let link = synced(
+        12,
+        "[Link] Tin mới",
+        json!({"action": "recommened.link", "title": "Tin mới", "description": "Mô tả",
+               "href": "https://www.example.vn/a", "thumb": "https://p.test/t.jpg",
+               "params": "{\"src\":\"example.vn\",\"mediaTitle\":\"\"}"}),
+        json!({}),
+    );
+    assert_eq!(
+        content(&link),
+        Content::Link(Link {
+            url: "https://www.example.vn/a".into(),
+            title: "Tin mới".into(),
+            description: "Mô tả".into(),
+            thumb: "https://p.test/t.jpg".into(),
+            site: "example.vn".into(),
+        })
+    );
+    let card = web(
+        "chat.recommended",
+        json!({"action": "recommened.user", "title": "Lan", "description": "0900000000",
+               "thumb": "https://ava.test/a.jpg", "href": "https://zaloapp.com/qr/p/x",
+               "params": "{\"contactUid\":\"77\"}"}),
+    );
+    assert_eq!(
+        content(&card),
+        Content::Contact(Contact {
+            uid: "77".into(),
+            name: "Lan".into(),
+            avatar: "https://ava.test/a.jpg".into(),
+            detail: "0900000000".into(),
+        })
+    );
+    let call = synced(
+        12,
+        "Video call",
+        json!({"action": "recommened.calltime", "title": "Video call",
+               "params": "{\"callId\":1,\"calltype\":1,\"duration\":65,\"isCaller\":1}"}),
+        json!({}),
+    );
+    assert_eq!(
+        content(&call),
+        Content::Call(CallLog {
+            video: true,
+            missed: false,
+            group: false,
+            duration_s: 65
+        })
+    );
+    let missed = synced(
+        12,
+        "Missed call",
+        json!({"action": "recommened.misscall", "params": "{\"calltype\":0,\"reason\":2}"}),
+        json!({}),
+    );
+    assert!(matches!(
+        content(&missed),
+        Content::Call(CallLog {
+            missed: true,
+            video: false,
+            ..
+        })
+    ));
+}
+
+#[test]
+fn location() {
+    let m = web(
+        "chat.location.new",
+        json!({"title": "Hồ Gươm", "params": "{\"latitude\":21.0285,\"longitude\":105.8542}"}),
+    );
+    assert_eq!(
+        content(&m),
+        Content::Location(Location {
+            lat: "21.0285".into(),
+            lng: "105.8542".into(),
+            label: "Hồ Gươm".into()
+        })
+    );
+}
+
+#[test]
+fn polls_notices_todos() {
+    let poll = |action: &str, label: &str| {
+        synced(
+            26,
+            label,
+            json!({"action": action, "params": "{\"pollId\":\"3\",\"actions\":[]}"}),
+            json!({}),
+        )
+    };
+    assert_eq!(
+        content(&poll("create", "Lan created a poll: Ăn gì?")),
+        Content::Poll {
+            question: "Lan created a poll: Ăn gì?".into(),
+            event: None
+        }
+    );
+    assert_eq!(
+        content(&poll("vote", "An voted in the poll")),
+        Content::Poll {
+            question: String::new(),
+            event: Some("An voted in the poll".into())
+        }
+    );
+    let system = synced(
+        20,
+        "",
+        json!({"action": "msginfo.actionlist",
+               "params": "{\"msg\":{\"vi\":\"Lan đã thêm An\",\"en\":\"Lan added An\"}}"}),
+        json!({}),
+    );
+    assert_eq!(content(&system), Content::Notice("Lan added An".into()));
+    let custom = synced(
+        24,
+        "",
+        json!({"params": "{\"customMsg\":{\"msg\":{\"vi\":\"Chào\",\"en\":\"Welcome\"}},\"item\":{}}"}),
+        json!({}),
+    );
+    assert_eq!(content(&custom), Content::Notice("Welcome".into()));
+    let deleted = synced(
+        33,
+        "",
+        json!({"params": "{\"is_deleted\":true,\"custom_message\":\"{\\\"msg\\\":{\\\"en\\\":\\\"A message was removed\\\"}}\"}"}),
+        json!({}),
+    );
+    assert_eq!(
+        content(&deleted),
+        Content::Notice("A message was removed".into())
+    );
+    let todo = web(
+        "chat.todo",
+        json!({"title": "", "params": "{\"item\":{\"content\":\"Mua sữa\"}}"}),
+    );
+    assert_eq!(content(&todo), Content::Todo("Mua sữa".into()));
+}
+
+#[test]
+fn recalls() {
+    let undo = web(
+        "chat.undo",
+        json!({"globalMsgId": 1, "cliMsgId": 2, "deleteMsg": 1}),
+    );
+    assert_eq!(content(&undo), Content::Recalled);
+    let mut synced_undo = synced(36, "", json!({}), json!({}));
+    synced_undo.extra.insert("recalled".into(), json!(true));
+    assert_eq!(content(&synced_undo), Content::Recalled);
+}
+
+#[test]
+fn text_with_styles_mentions_and_quote() {
+    // "😀 @Lan xin chào": the emoji is two UTF-16 units, so the mention at UTF-16 3 is char 2.
+    let text = "😀 @Lan xin chào";
+    let m = web_with(
+        "webchat",
+        json!(text),
+        json!({
+            "mentions": [{"uid": "77", "pos": 3, "len": 4, "type": 0},
+                         {"uid": "-1", "pos": 0, "len": 2, "type": 1}],
+            "textProperties": "{\"styles\":[{\"start\":8,\"len\":3,\"st\":\"b,c_db342e\"},{\"start\":12,\"len\":4,\"st\":\"lst_1\"}],\"ver\":0}",
+            "quote": {"ownerId": "42", "globalMsgId": 8000, "cliMsgId": 1, "msg": "",
+                      "attach": "{\"thumbUrl\":\"https://p.test/jxl/q.jxl\"}", "ts": 1},
+        }),
+    );
+    let parsed = parse(&m);
+    let Content::Text { text: t, spans } = parsed.content else {
+        panic!("not text")
+    };
+    assert_eq!(t, text);
+    assert_eq!(
+        spans,
+        vec![
+            Span {
+                start: 7,
+                len: 3,
+                style: SpanStyle::Bold
+            },
+            Span {
+                start: 7,
+                len: 3,
+                style: SpanStyle::Color(0xdb_34_2e)
+            },
+            Span {
+                start: 2,
+                len: 4,
+                style: SpanStyle::Mention(Some("77".into()))
+            },
+            Span {
+                start: 0,
+                len: 1,
+                style: SpanStyle::Mention(None)
+            },
+        ]
+    );
+    assert_eq!(
+        parsed.quote,
+        Some(Quote {
+            owner: "42".into(),
+            msg_id: "8000".into(),
+            text: "[Photo]".into(),
+            thumb: "https://p.test/jpg/q.jpg".into(),
+        })
+    );
+}
+
+#[test]
+fn synced_formatted_text_keeps_styles_mentions_and_quote() {
+    let mut m = synced(
+        0,
+        "",
+        json!({"action": "rtf", "params": "{\"styles\":[{\"start\":0,\"len\":2,\"st\":\"i\"}],\"ver\":0}"}),
+        json!({
+            "mentions": [{"uid": "77", "pos": 3, "len": 2, "type": 0}],
+            "quote": {"ownerId": "42", "globalMsgId": "1", "cliMsgId": "2", "msg": "trước", "attach": "", "ts": 1},
+        }),
+    );
+    m.content = json!("hi @A");
+    let parsed = parse(&m);
+    let Content::Text { spans, .. } = parsed.content else {
+        panic!("not text")
+    };
+    assert_eq!(spans.len(), 2);
+    assert_eq!(parsed.quote.map(|q| q.text).as_deref(), Some("trước"));
+}
+
+#[test]
+fn jxl_status_query_is_dropped() {
+    assert_eq!(
+        displayable_url("https://p.test/jxl/a/b.jxl?jxlstatus=1"),
+        "https://p.test/jpg/a/b.jpg"
+    );
+    assert_eq!(
+        displayable_url("https://p.test/jxl/a/b.jxl?x=1&jxlstatus=1"),
+        "https://p.test/jpg/a/b.jpg?x=1"
+    );
+}
+
+#[test]
+fn contact_card_with_the_uid_as_params() {
+    let m = web(
+        "chat.recommended",
+        json!({"action": "recommened.user", "title": "Lan", "params": "77",
+               "description": "{\"phone\":\"0900\",\"qrCodeUrl\":\"https://q.test/x\"}"}),
+    );
+    let Content::Contact(c) = content(&m) else {
+        panic!("not a contact")
+    };
+    assert_eq!((c.uid.as_str(), c.detail.as_str()), ("77", "0900"));
+}
+
+#[test]
+fn official_account_list_and_poll_question() {
+    let m = web(
+        "chat.list.action",
+        json!([{"type": "l.a.header.full", "title": "Ưu đãi", "description": "Giảm 10%",
+                "href": "https://oa.test/p", "thumb": "https://p.test/t.jpg"}]),
+    );
+    let Content::Link(l) = content(&m) else {
+        panic!("not a card")
+    };
+    assert_eq!(
+        (l.title.as_str(), l.url.as_str()),
+        ("Ưu đãi", "https://oa.test/p")
+    );
+    let poll = web(
+        "group.poll",
+        json!({"action": "create", "params": "{\"pollId\":1,\"question\":\"Ăn gì?\"}"}),
+    );
+    assert_eq!(
+        content(&poll),
+        Content::Poll {
+            question: "Ăn gì?".into(),
+            event: None
+        }
+    );
+}
+
+#[test]
+fn group_events_become_lines() {
+    let names = |uid: &str| (uid == "1").then(|| "Lan".to_owned());
+    let join = json!({"groupId": "g", "sourceId": "1",
+                      "updateMembers": [{"id": "2", "dName": "An"}, {"id": "3", "dName": "Bình"}]});
+    assert_eq!(group_event_group(&join).as_deref(), Some("g"));
+    assert_eq!(group_event_actor(&join), "1");
+    assert_eq!(
+        group_event_text("join", &join, names).as_deref(),
+        Some("An, Bình joined the group")
+    );
+    assert_eq!(
+        group_event_text("remove_member", &join, names).as_deref(),
+        Some("Lan removed An, Bình from the group")
+    );
+    let rename = json!({"group_id": "g", "sourceId": "9", "groupName": "Nhà"});
+    assert_eq!(
+        group_event_text("update", &rename, names).as_deref(),
+        Some("Someone renamed the group to \u{201c}Nhà\u{201d}")
+    );
+    assert_eq!(group_event_text("join_request", &rename, names), None);
+}
+
+#[test]
+fn unknown_types_are_unsupported() {
+    assert_eq!(
+        content(&web("chat.zinstant.v9", json!({"foo": 1}))),
+        Content::Unsupported {
+            msg_type: "chat.zinstant.v9".into()
+        }
+    );
+    // A string content stays readable, whatever the type.
+    assert!(matches!(
+        content(&web("chat.newthing", json!("xin chào"))),
+        Content::Text { .. }
+    ));
+}

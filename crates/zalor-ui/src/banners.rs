@@ -17,6 +17,7 @@ pub enum BannerAction {
     DismissError,
     CancelSync,
     DismissSync,
+    DismissInfo,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -106,6 +107,16 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             tone: Tone::Warn,
             button: None,
             close: Some((BannerAction::DismissError, "Dismiss")),
+        });
+    }
+    if let Some(info) = state.info() {
+        out.push(Banner {
+            icon: Some(icons::CHECK),
+            text: info.to_owned(),
+            hover: Some(info.to_owned()),
+            tone: Tone::Normal,
+            button: None,
+            close: Some((BannerAction::DismissInfo, "Dismiss")),
         });
     }
     if let Some(sync) = state.sync_status() {

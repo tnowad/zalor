@@ -33,6 +33,7 @@ use zalor_model::{
 };
 
 use crate::log_geometry::{Anchor, Geometry};
+use crate::message_parts::{self as parts, CardLayout, QUOTE_GAP, QUOTE_HEIGHT};
 use crate::theme::{self, Palette};
 use crate::{avatar, emoji_picker, icons, media, time_fmt};
 
@@ -45,6 +46,16 @@ pub enum LogAction {
     React {
         uid: u64,
         emoji: String,
+    },
+    /// Download a video, voice message or file and open it with the system's app.
+    OpenFile {
+        url: String,
+        name: String,
+    },
+    /// Download a file or picture into the downloads folder.
+    SaveFile {
+        url: String,
+        name: String,
     },
 }
 
@@ -89,6 +100,8 @@ struct HeightKey {
     avatar: bool,
     time: bool,
     status: bool,
+    album: u8,
+    hidden: bool,
     /// `f32::to_bits` of the rounded width.
     width: u32,
 }
@@ -115,6 +128,11 @@ struct RowSpec {
     time: bool,
     /// The delivery-status pill: the newest outgoing message.
     status: bool,
+    /// The first photo of an album: the number of photos (this and the next rows) its grid
+    /// shows; 0 otherwise.
+    album: u8,
+    /// A later photo of an album, drawn in the first one's grid: no height of its own.
+    hidden: bool,
 }
 
 impl RowSpec {
@@ -132,6 +150,8 @@ impl RowSpec {
             avatar: self.avatar,
             time: self.time,
             status: self.status,
+            album: self.album,
+            hidden: self.hidden,
             width: width.round().to_bits(),
         }
     }
@@ -146,25 +166,56 @@ enum Visual {
         size: Vec2,
         sticker: bool,
     },
-    /// A file or video card.
+    /// The grid of an album's photos.
+    Album {
+        size: Vec2,
+    },
+    /// A video poster with a play button.
+    Video {
+        size: Vec2,
+    },
+    /// A file or voice-message card.
     File {
         size: Vec2,
     },
+    /// A link, contact, location, poll or to-do card ([`parts::card_layout`]).
+    Card {
+        size: Vec2,
+    },
+    /// A centred system line without a bubble.
+    Notice,
+    /// A later photo of an album, drawn by the album's first row.
+    Hidden,
 }
 
 impl Visual {
-    fn of(body: &MessageBody, max_bubble: f32) -> Self {
+    fn of(body: &MessageBody, spec: RowSpec, max_bubble: f32) -> Self {
+        if spec.hidden {
+            return Self::Hidden;
+        }
+        if body.is_notice() {
+            return Self::Notice;
+        }
+        let media_max = (max_bubble - 2.0 * MEDIA_PAD).min(MAX_PICTURE);
         match body {
+            MessageBody::Attachment(_) if spec.album > 1 => Self::Album {
+                size: parts::album_size(usize::from(spec.album), max_bubble - 2.0 * MEDIA_PAD),
+            },
             MessageBody::Attachment(a) => match a.kind {
-                AttachmentKind::Image { width, height } => Self::Picture {
-                    size: fit_picture(
-                        width,
-                        height,
-                        (max_bubble - 2.0 * MEDIA_PAD).min(MAX_PICTURE),
-                    ),
-                    sticker: false,
+                AttachmentKind::Image { width, height } | AttachmentKind::Gif { width, height } => {
+                    Self::Picture {
+                        size: fit_picture(width, height, media_max),
+                        sticker: false,
+                    }
+                }
+                AttachmentKind::Video { width, height } => Self::Video {
+                    size: if width == 0 || height == 0 {
+                        vec2(media_max, (media_max * 9.0 / 16.0).round())
+                    } else {
+                        fit_picture(width, height, media_max)
+                    },
                 },
-                AttachmentKind::Video | AttachmentKind::File => Self::File {
+                AttachmentKind::Voice | AttachmentKind::File => Self::File {
                     size: vec2(
                         (max_bubble - 2.0 * PAD.x).min(FILE_CARD_WIDTH),
                         FILE_CARD_HEIGHT,
@@ -175,14 +226,27 @@ impl Visual {
                 size: Vec2::splat(STICKER),
                 sticker: true,
             },
-            MessageBody::Text(_) | MessageBody::Call(_) => Self::Text,
+            MessageBody::Link(_)
+            | MessageBody::Contact(_)
+            | MessageBody::Location(_)
+            | MessageBody::Poll(_)
+            | MessageBody::Todo(_) => Self::Card { size: Vec2::ZERO },
+            MessageBody::Text(_)
+            | MessageBody::Rich(_)
+            | MessageBody::Call(_)
+            | MessageBody::Notice(_)
+            | MessageBody::Recalled
+            | MessageBody::Unsupported { .. } => Self::Text,
         }
     }
 
     fn pad(self) -> Vec2 {
         match self {
-            Self::Text | Self::File { .. } => PAD,
-            Self::Picture { .. } => Vec2::splat(MEDIA_PAD),
+            Self::Text | Self::File { .. } | Self::Card { .. } => PAD,
+            Self::Picture { .. } | Self::Album { .. } | Self::Video { .. } => {
+                Vec2::splat(MEDIA_PAD)
+            }
+            Self::Notice | Self::Hidden => Vec2::ZERO,
         }
     }
 }
@@ -213,11 +277,18 @@ struct RowLayout {
     meta: Option<Arc<Galley>>,
     reactions: Option<Arc<Galley>>,
     status: Option<Arc<Galley>>,
+    /// The card of a [`Visual::Card`] body.
+    card: Option<CardLayout>,
+    /// A reply quote block above the body.
+    quote: bool,
     bubble: Vec2,
 }
 
 impl RowLayout {
     fn height(&self) -> f32 {
+        if self.visual == Visual::Hidden {
+            return 0.0;
+        }
         let mut h = self.top_gap + self.bubble.y;
         if self.separator.is_some() {
             h += SEPARATOR;
@@ -288,9 +359,14 @@ impl MessageLog {
                     origin + vec2(0.0, geometry.top(row)),
                     vec2(width, geometry.height(row)),
                 );
+                if specs[row].hidden {
+                    continue;
+                }
                 let m = messages[row];
                 let layout = layout_row(ui, state, m, specs[row], width);
-                actions.extend(paint_row(ui, state, m, specs[row], &layout, rect));
+                let album = usize::from(specs[row].album).max(1);
+                let group = &messages[row..(row + album).min(messages.len())];
+                actions.extend(paint_row(ui, state, group, specs[row], &layout, rect));
             }
         });
 
@@ -321,17 +397,24 @@ fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
         } else {
             None
         };
+        let notice = m.body.is_notice();
+        // System lines stand alone: they end the run before them and start a new one after.
         let new_run = new_day
             || separator.is_some()
             || pause > RUN_BREAK_MS
-            || prev.is_none_or(|(p, _)| p.sender != m.sender || p.outgoing != m.outgoing);
+            || notice
+            || prev.is_none_or(|(p, _)| {
+                p.sender != m.sender || p.outgoing != m.outgoing || p.body.is_notice()
+            });
         specs.push(RowSpec {
             separator,
             new_run,
-            sender: is_group && !m.outgoing && new_run,
-            avatar: !m.outgoing && new_run,
-            time: true,
+            sender: is_group && !m.outgoing && new_run && !notice,
+            avatar: !m.outgoing && new_run && !notice,
+            time: !notice,
             status: false,
+            album: 0,
+            hidden: false,
         });
         prev = Some((m, date));
     }
@@ -341,29 +424,66 @@ fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
             specs[i - 1].time = false;
         }
     }
-    if let Some(i) = messages.iter().rposition(|m| m.outgoing)
+    group_albums(messages, &mut specs);
+    if let Some(mut i) = messages.iter().rposition(|m| m.outgoing)
         && !matches!(messages[i].status, DeliveryStatus::Failed { .. })
         && !matches!(messages[i].body, MessageBody::Call(_))
     {
+        // A later album photo shows its status on the album.
+        while i > 0 && specs[i].hidden {
+            i -= 1;
+        }
         specs[i].status = true;
     }
     specs
 }
 
-fn body_text(body: &MessageBody) -> String {
+/// Consecutive photos of one album from one sender become one grid: the first row draws it
+/// (`album` = the count), the others are hidden. The grid shows the time if its last photo did.
+fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
+    let mut i = 0;
+    while i < messages.len() {
+        let Some(id) = parts::album_id(messages[i]) else {
+            i += 1;
+            continue;
+        };
+        let mut end = i + 1;
+        while end < messages.len()
+            && end - i < usize::from(u8::MAX)
+            && parts::album_id(messages[end]) == Some(id)
+            && messages[end].sender == messages[i].sender
+        {
+            end += 1;
+        }
+        if end - i > 1 {
+            specs[i].album = u8::try_from(end - i).unwrap_or(u8::MAX);
+            specs[i].time = specs[end - 1].time;
+            for spec in &mut specs[i + 1..end] {
+                *spec = RowSpec {
+                    separator: None,
+                    new_run: false,
+                    sender: false,
+                    avatar: false,
+                    time: false,
+                    status: false,
+                    album: 0,
+                    hidden: true,
+                };
+            }
+        }
+        i = end;
+    }
+}
+
+/// The text of a [`Visual::Text`] body, and whether it is a muted (italic, grey) line.
+fn body_text(body: &MessageBody) -> (String, bool) {
     match body {
-        MessageBody::Text(t) => t.clone(),
-        MessageBody::Attachment(a) => match a.kind {
-            AttachmentKind::Image { width, height } => {
-                format!("{} {} ({width}×{height})", icons::IMAGE, a.name)
-            }
-            AttachmentKind::Video => format!("{} {}", icons::VIDEO, a.name),
-            AttachmentKind::File => {
-                format!("{} {} · {}", icons::FILE, a.name, human_size(a.size))
-            }
-        },
-        MessageBody::Sticker(_) => format!("{} Sticker", icons::STICKER),
-        MessageBody::Call(c) => format!("{} {}", icons::PHONE, c.describe()),
+        MessageBody::Text(t) => (t.clone(), false),
+        MessageBody::Rich(r) => (r.text.clone(), false),
+        MessageBody::Call(c) => (format!("{} {}", icons::PHONE, c.describe()), false),
+        MessageBody::Recalled => (zalor_model::RECALLED_TEXT.to_owned(), true),
+        MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
+        other => (other.preview_text(), false),
     }
 }
 
@@ -509,6 +629,10 @@ fn reaction_chip(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "measures every part of a row in one place"
+)]
 fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) -> RowLayout {
     let painter = ui.painter();
     let p = theme::palette(ui);
@@ -537,15 +661,68 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         job.wrap.break_anywhere = true;
         painter.layout_job(job)
     });
-    let visual = Visual::of(&m.body, max_bubble);
+    let mut visual = Visual::of(&m.body, spec, max_bubble);
     let pad = visual.pad();
-    let text = if visual == Visual::Text {
-        body_text(&m.body)
-    } else {
-        String::new()
+    let (body, links) = match (visual, &m.body) {
+        (Visual::Notice, body) => (
+            parts::notice_galley(
+                painter,
+                p,
+                parts::notice_text(body).unwrap_or_default(),
+                width,
+            ),
+            Vec::new(),
+        ),
+        (Visual::Text, MessageBody::Rich(r)) => {
+            let (job, links) = parts::rich_job(&r.text, &r.spans, p, inner_max);
+            (painter.layout_job(job), links)
+        }
+        (Visual::Text, body) => {
+            let (text, muted) = body_text(body);
+            if muted {
+                (
+                    painter.layout_job(parts::muted_job(&text, p, inner_max)),
+                    Vec::new(),
+                )
+            } else {
+                let (job, links) = body_job(&text, p, inner_max);
+                (painter.layout_job(job), links)
+            }
+        }
+        _ => (painter.layout_job(LayoutJob::default()), Vec::new()),
     };
-    let (job, links) = body_job(&text, p, inner_max);
-    let body = painter.layout_job(job);
+    let card = if let Visual::Card { .. } = visual {
+        let card = parts::card_layout(painter, p, &m.body, inner_max);
+        visual = Visual::Card {
+            size: card.as_ref().map_or(Vec2::ZERO, |c| c.size),
+        };
+        card
+    } else {
+        None
+    };
+    let quote = visual == Visual::Text && parts::quote_of(&m.body).is_some();
+    if matches!(visual, Visual::Notice | Visual::Hidden) {
+        let bubble = if visual == Visual::Notice {
+            body.size() + vec2(20.0, 8.0)
+        } else {
+            Vec2::ZERO
+        };
+        return RowLayout {
+            top_gap: GAP_NEW_RUN,
+            visual,
+            pad,
+            separator,
+            sender: None,
+            body,
+            links,
+            meta: None,
+            reactions: None,
+            status: None,
+            card: None,
+            quote: false,
+            bubble,
+        };
+    }
     let meta = if let DeliveryStatus::Failed { .. } = m.status {
         Some(painter.layout(
             format!("{} Not sent · Retry", icons::WARNING_CIRCLE),
@@ -572,8 +749,17 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
 
     let mut inner = match visual {
         Visual::Text => body.size(),
-        Visual::Picture { size, .. } | Visual::File { size } => size,
+        Visual::Picture { size, .. }
+        | Visual::Album { size }
+        | Visual::Video { size }
+        | Visual::File { size }
+        | Visual::Card { size } => size,
+        Visual::Notice | Visual::Hidden => Vec2::ZERO,
     };
+    if quote {
+        inner.x = inner.x.max(inner_max.min(260.0));
+        inner.y += QUOTE_HEIGHT + QUOTE_GAP;
+    }
     if let Some(s) = &sender {
         inner.x = inner.x.max(s.size().x);
         inner.y += s.size().y + 4.0;
@@ -605,6 +791,8 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
         meta,
         reactions,
         status,
+        card,
+        quote,
         bubble,
     }
 }
@@ -644,14 +832,17 @@ fn paint_pill(ui: &Ui, galley: &Arc<Galley>, center: Pos2, height: f32, fill: Co
     pill
 }
 
+/// Paints the row of `group[0]`; `group` is the row's message and, for an album, the rows its
+/// grid shows.
 fn paint_row(
     ui: &Ui,
     state: &State,
-    m: &Message,
+    group: &[&Message],
     spec: RowSpec,
     layout: &RowLayout,
     rect: Rect,
 ) -> Vec<LogAction> {
+    let m = group[0];
     let p = theme::palette(ui);
     let painter = ui.painter();
     let mut y = rect.min.y + layout.top_gap;
@@ -664,6 +855,23 @@ fn paint_row(
             p.day_pill,
         );
         y += SEPARATOR;
+    }
+    match layout.visual {
+        Visual::Hidden => return Vec::new(),
+        Visual::Notice => {
+            let pill = Rect::from_center_size(
+                Pos2::new(rect.center().x, y + layout.bubble.y / 2.0),
+                layout.bubble,
+            );
+            painter.rect_filled(pill, CornerRadius::same(10), p.day_pill);
+            painter.galley(
+                pill.center() - layout.body.size() / 2.0,
+                layout.body.clone(),
+                Color32::PLACEHOLDER,
+            );
+            return Vec::new();
+        }
+        _ => {}
     }
 
     let x = if m.outgoing {
@@ -706,7 +914,7 @@ fn paint_row(
         ui.scope_id().with(("bubble", m.uid)),
         Sense::click(),
     );
-    let mut actions = paint_bubble_text(ui, state, m, layout, bubble, &response);
+    let mut actions = paint_bubble_text(ui, state, group, layout, bubble, &response);
     paint_below(ui, m, layout, bubble);
     actions.extend(hover_actions(ui, m, bubble, &response));
     actions
@@ -717,11 +925,12 @@ fn paint_row(
 fn paint_bubble_text(
     ui: &Ui,
     state: &State,
-    m: &Message,
+    group: &[&Message],
     layout: &RowLayout,
     bubble: Rect,
     response: &egui::Response,
 ) -> Vec<LogAction> {
+    let m = group[0];
     let painter = ui.painter();
     let pad = layout.pad;
     let mut actions = Vec::new();
@@ -734,6 +943,16 @@ fn paint_bubble_text(
         );
         text_y += sender.size().y + 4.0;
     }
+    if layout.quote
+        && let Some(quote) = parts::quote_of(&m.body)
+    {
+        let rect = Rect::from_min_size(
+            Pos2::new(bubble.min.x + pad.x, text_y),
+            vec2(bubble.width() - 2.0 * pad.x, QUOTE_HEIGHT),
+        );
+        parts::paint_quote(ui, state, quote, rect);
+        text_y += QUOTE_HEIGHT + QUOTE_GAP;
+    }
     let body_pos = Pos2::new(bubble.min.x + pad.x, text_y);
     match layout.visual {
         Visual::Text => {
@@ -745,10 +964,38 @@ fn paint_bubble_text(
             paint_picture(ui, state, m, Rect::from_min_size(body_pos, size), response);
             text_y += size.y + 4.0;
         }
-        Visual::File { size } => {
-            paint_file_card(ui, m, Rect::from_min_size(body_pos, size));
+        Visual::Album { size } => {
+            parts::paint_album(ui, state, group, Rect::from_min_size(body_pos, size), m.uid);
             text_y += size.y + 4.0;
         }
+        Visual::Video { size } => {
+            let rect = Rect::from_min_size(body_pos, size);
+            actions.extend(parts::paint_video(ui, state, m, rect, response));
+            text_y += size.y + 4.0;
+        }
+        Visual::File { size } => {
+            actions.extend(paint_file_card(
+                ui,
+                state,
+                m,
+                Rect::from_min_size(body_pos, size),
+                response,
+            ));
+            text_y += size.y + 4.0;
+        }
+        Visual::Card { size } => {
+            if let Some(card) = &layout.card {
+                parts::paint_card(
+                    ui,
+                    state,
+                    card,
+                    Rect::from_min_size(body_pos, size),
+                    response,
+                );
+            }
+            text_y += size.y + 4.0;
+        }
+        Visual::Notice | Visual::Hidden => {}
     }
 
     if let Some(meta) = &layout.meta {
@@ -787,17 +1034,17 @@ fn open_links(ui: &Ui, layout: &RowLayout, body_pos: Pos2, response: &egui::Resp
     }
 }
 
-/// The URL of a picture or file body.
+/// The picture a picture body shows inline.
 fn media_url(body: &MessageBody) -> Option<&str> {
     match body {
-        MessageBody::Attachment(a) => a.url.as_deref(),
+        MessageBody::Attachment(a) => a.preview_url(),
         MessageBody::Sticker(s) => s.url.as_deref(),
-        MessageBody::Text(_) | MessageBody::Call(_) => None,
+        _ => None,
     }
 }
 
-/// An image or sticker: the picture once loaded, a placeholder until then. A click opens the
-/// original in the browser.
+/// An image, GIF or sticker: the picture once loaded, a placeholder until then. A click on a
+/// photo opens the image viewer.
 fn paint_picture(ui: &Ui, state: &State, m: &Message, rect: Rect, response: &egui::Response) {
     let p = theme::palette(ui);
     let url = media_url(&m.body);
@@ -808,7 +1055,10 @@ fn paint_picture(ui: &Ui, state: &State, m: &Message, rect: Rect, response: &egu
     } else {
         ui.painter()
             .rect_filled(rect, CornerRadius::same(6), p.input_bg);
-        let icon = if matches!(m.body, MessageBody::Sticker(_)) {
+        let failed = url.is_some_and(|u| media::failed(ui.ctx(), state, u));
+        let icon = if failed {
+            icons::WARNING_CIRCLE
+        } else if matches!(m.body, MessageBody::Sticker(_)) {
             icons::STICKER
         } else {
             icons::IMAGE
@@ -821,12 +1071,13 @@ fn paint_picture(ui: &Ui, state: &State, m: &Message, rect: Rect, response: &egu
             p.text_secondary,
         );
     }
-    if let Some(url) = url
+    if let MessageBody::Attachment(a) = &m.body
+        && a.viewer_url().is_some()
         && response.hovered()
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if response.clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            parts::open_viewer(ui, state, a);
         }
     }
 }
@@ -845,13 +1096,27 @@ fn file_tile_color(ext: &str) -> Color32 {
     }
 }
 
-/// A file or video card: type tile, name, size, and a button that opens it in the browser.
-fn paint_file_card(ui: &Ui, m: &Message, rect: Rect) {
+/// A file or voice-message card: type tile, name, size or duration, and a save button. A click
+/// on the card downloads the file and opens it with the system's app (a voice message plays in
+/// the default player).
+#[expect(
+    clippy::too_many_lines,
+    reason = "one card: tile, name, detail and two click targets"
+)]
+fn paint_file_card(
+    ui: &Ui,
+    state: &State,
+    m: &Message,
+    rect: Rect,
+    response: &egui::Response,
+) -> Vec<LogAction> {
+    let mut actions = Vec::new();
     let MessageBody::Attachment(a) = &m.body else {
-        return;
+        return actions;
     };
     let p = theme::palette(ui);
     let painter = ui.painter();
+    let voice = a.kind == AttachmentKind::Voice;
     let ext = a
         .name
         .rsplit_once('.')
@@ -859,29 +1124,43 @@ fn paint_file_card(ui: &Ui, m: &Message, rect: Rect) {
         .filter(|e| e.len() <= 4)
         .unwrap_or_default();
     let tile = Rect::from_min_size(rect.min + vec2(0.0, 3.0), Vec2::splat(38.0));
-    let video = a.kind == AttachmentKind::Video;
-    painter.rect_filled(
-        tile,
-        CornerRadius::same(8),
-        file_tile_color(if video { "mp4" } else { &ext }),
-    );
-    let label = if video {
-        icons::PLAY.to_owned()
-    } else if ext.is_empty() {
-        icons::FILE.to_owned()
+    let downloading = a.url.as_deref().is_some_and(|u| state.is_downloading(u));
+    if voice {
+        painter.circle_filled(tile.center(), tile.width() / 2.0, p.primary);
     } else {
-        ext.to_uppercase()
-    };
-    painter.text(
-        tile.center(),
-        Align2::CENTER_CENTER,
-        label,
-        theme::semibold(if ext.len() > 3 { 10.0 } else { 11.0 }),
-        Color32::WHITE,
-    );
+        painter.rect_filled(tile, CornerRadius::same(8), file_tile_color(&ext));
+    }
+    if downloading {
+        egui::Spinner::new()
+            .color(Color32::WHITE)
+            .paint_at(ui, Rect::from_center_size(tile.center(), Vec2::splat(20.0)));
+    } else {
+        let (label, font) = if voice {
+            (icons::PLAY.to_owned(), FontId::proportional(18.0))
+        } else if ext.is_empty() {
+            (icons::FILE.to_owned(), FontId::proportional(18.0))
+        } else {
+            (
+                ext.to_uppercase(),
+                theme::semibold(if ext.len() > 3 { 10.0 } else { 11.0 }),
+            )
+        };
+        painter.text(
+            tile.center(),
+            Align2::CENTER_CENTER,
+            label,
+            font,
+            Color32::WHITE,
+        );
+    }
     let text_left = tile.max.x + 10.0;
     let text_width = (rect.max.x - 34.0 - text_left).max(20.0);
-    let mut name = LayoutJob::simple_singleline(a.name.clone(), theme::semibold(14.0), p.text);
+    let heading = if voice {
+        format!("{} Voice message", icons::WAVEFORM)
+    } else {
+        a.name.clone()
+    };
+    let mut name = LayoutJob::simple_singleline(heading, theme::semibold(14.0), p.text);
     name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let name = painter.layout_job(name);
     painter.galley(
@@ -889,41 +1168,52 @@ fn paint_file_card(ui: &Ui, m: &Message, rect: Rect) {
         name,
         Color32::PLACEHOLDER,
     );
-    let kind = if video { "Video" } else { "File" };
     painter.text(
         Pos2::new(text_left, rect.max.y - 2.0),
         Align2::LEFT_BOTTOM,
-        format!("{} · {kind}", human_size(a.size)),
+        parts::file_detail(a),
         theme::regular(13.0),
         p.text_secondary,
     );
-    if let Some(url) = &a.url {
-        let button = Rect::from_center_size(
-            Pos2::new(rect.max.x - 14.0, rect.center().y),
-            Vec2::splat(28.0),
-        );
-        let response = ui
-            .interact(
-                button,
-                ui.scope_id().with(("download", m.uid)),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("Open in the browser");
-        if response.hovered() {
-            painter.rect_filled(button, CornerRadius::same(6), p.row_hover);
-        }
-        painter.text(
-            button.center(),
-            Align2::CENTER_CENTER,
-            icons::DOWNLOAD_SIMPLE,
-            FontId::proportional(18.0),
-            p.text_secondary,
-        );
+    let Some(url) = &a.url else {
+        return actions;
+    };
+    let button = Rect::from_center_size(
+        Pos2::new(rect.max.x - 14.0, rect.center().y),
+        Vec2::splat(28.0),
+    );
+    let save = ui
+        .interact(button, ui.scope_id().with(("save", m.uid)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text("Save to Downloads");
+    if save.hovered() {
+        painter.rect_filled(button, CornerRadius::same(6), p.row_hover);
+    }
+    painter.text(
+        button.center(),
+        Align2::CENTER_CENTER,
+        icons::DOWNLOAD_SIMPLE,
+        FontId::proportional(18.0),
+        p.text_secondary,
+    );
+    if save.clicked() {
+        actions.push(LogAction::SaveFile {
+            url: url.clone(),
+            name: a.name.clone(),
+        });
+    } else if response.hovered()
+        && ui.rect_contains_pointer(rect)
+        && !ui.rect_contains_pointer(button)
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if response.clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            actions.push(LogAction::OpenFile {
+                url: url.clone(),
+                name: a.name.clone(),
+            });
         }
     }
+    actions
 }
 
 /// The reaction chip on the bubble's bottom-right corner and the delivery-status pill under it.
@@ -1035,11 +1325,36 @@ fn hover_actions(ui: &Ui, m: &Message, bubble: Rect, response: &egui::Response) 
             });
             ui.close();
         }
-        if let MessageBody::Text(text) = &m.body
+        if let Some(text) = m.body.text()
             && ui.button("Copy text").clicked()
         {
-            ui.ctx().copy_text(text.clone());
+            ui.ctx().copy_text(text.to_owned());
             ui.close();
+        }
+        if let MessageBody::Attachment(a) = &m.body
+            && let Some(url) = a.viewer_url()
+        {
+            let name = if a.name.is_empty() || a.kind.picture_size().is_some() {
+                url.split(['?', '#'])
+                    .next()
+                    .and_then(|p| p.rsplit('/').next())
+                    .filter(|n| n.contains('.'))
+                    .unwrap_or("download")
+                    .to_owned()
+            } else {
+                a.name.clone()
+            };
+            if ui.button("Save to Downloads").clicked() {
+                actions.push(LogAction::SaveFile {
+                    url: url.to_owned(),
+                    name,
+                });
+                ui.close();
+            }
+            if ui.button("Open in the browser").clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                ui.close();
+            }
         }
     });
     actions
@@ -1197,65 +1512,241 @@ mod tests {
         assert_eq!(fit_picture(0, 0, 320.0), vec2(320.0, 240.0));
     }
 
-    /// Picture, sticker and file rows have a fixed size before anything loads.
-    #[test]
-    fn media_rows_are_sized_up_front() {
-        use zalor_model::{Attachment, Sticker};
-        let mut image = msg(1, "lan", 0, false);
-        image.body = MessageBody::Attachment(Attachment {
-            kind: AttachmentKind::Image {
-                width: 800,
-                height: 600,
+    /// One message of every body type, for the render tests.
+    #[expect(clippy::too_many_lines, reason = "one literal per body type")]
+    fn every_body() -> Vec<Message> {
+        use zalor_model::{
+            Album, Attachment, CallOutcome, CallRecord, ContactCard, LinkPreview, Location, Poll,
+            Quote, RichText, Sticker, TextSpan, TextStyle,
+        };
+        let photo = |i: u32| {
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Image {
+                    width: 800,
+                    height: 600,
+                },
+                url: Some(format!("https://cdn.test/{i}.jpg")),
+                album: Some(Album {
+                    id: "al".into(),
+                    index: i,
+                    total: 3,
+                }),
+                ..Attachment::default()
+            })
+        };
+        let bodies = vec![
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Image {
+                    width: 800,
+                    height: 600,
+                },
+                name: "a.jpg".into(),
+                url: Some("https://cdn.test/a.jpg".into()),
+                ..Attachment::default()
+            }),
+            MessageBody::Sticker(Sticker {
+                id: 1,
+                category: 2,
+                url: None,
+            }),
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::File,
+                name: "báo cáo.pdf".into(),
+                size: 3 * 1024 * 1024,
+                url: Some("https://cdn.test/b.pdf".into()),
+                ..Attachment::default()
+            }),
+            photo(0),
+            photo(1),
+            photo(2),
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Video {
+                    width: 1080,
+                    height: 1920,
+                },
+                name: "v.mp4".into(),
+                url: Some("https://cdn.test/v".into()),
+                thumb_url: Some("https://cdn.test/v.jpg".into()),
+                duration_ms: 65_000,
+                ..Attachment::default()
+            }),
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Gif {
+                    width: 400,
+                    height: 300,
+                },
+                url: Some("https://cdn.test/g.gif".into()),
+                ..Attachment::default()
+            }),
+            MessageBody::Attachment(Attachment {
+                kind: AttachmentKind::Voice,
+                name: "voice.m4a".into(),
+                url: Some("https://cdn.test/voice".into()),
+                duration_ms: 4_000,
+                ..Attachment::default()
+            }),
+            MessageBody::Rich(RichText {
+                text: "Chào @Lan, xem https://ví.dụ".into(),
+                spans: vec![
+                    TextSpan {
+                        start: 0,
+                        len: 4,
+                        style: TextStyle::Bold,
+                    },
+                    TextSpan {
+                        start: 5,
+                        len: 4,
+                        style: TextStyle::Mention(Some(UserId::new("lan"))),
+                    },
+                ],
+                quote: Some(Quote {
+                    sender: Some(UserId::new("an")),
+                    msg: None,
+                    text: "[Photo]".into(),
+                    thumb_url: Some("https://cdn.test/q.jpg".into()),
+                }),
+            }),
+            MessageBody::Link(LinkPreview {
+                url: "https://example.vn/a".into(),
+                title: "Tin mới".into(),
+                description: "Mô tả".into(),
+                thumb_url: Some("https://cdn.test/t.jpg".into()),
+                site: "example.vn".into(),
+            }),
+            MessageBody::Contact(ContactCard {
+                user_id: Some(UserId::new("77")),
+                name: "Lan".into(),
+                avatar_url: None,
+                detail: "0900".into(),
+            }),
+            MessageBody::Location(Location {
+                lat: "21.02".into(),
+                lng: "105.85".into(),
+                label: "Hồ Gươm".into(),
+            }),
+            MessageBody::Poll(Poll {
+                question: "Ăn gì?".into(),
+                event: None,
+            }),
+            MessageBody::Poll(Poll {
+                question: String::new(),
+                event: Some("An voted".into()),
+            }),
+            MessageBody::Todo("Mua sữa".into()),
+            MessageBody::Notice("Lan added An to the group".into()),
+            MessageBody::Recalled,
+            MessageBody::Unsupported {
+                msg_type: "chat.zinstant".into(),
             },
-            name: "a.jpg".into(),
-            size: 1000,
-            url: Some("https://cdn.test/a.jpg".into()),
-        });
-        let mut sticker = msg(2, "lan", 1, false);
-        sticker.body = MessageBody::Sticker(Sticker {
-            id: 1,
-            category: 2,
-            url: None,
-        });
-        let mut file = msg(3, "me", 2, true);
-        file.body = MessageBody::Attachment(Attachment {
-            kind: AttachmentKind::File,
-            name: "báo cáo.pdf".into(),
-            size: 3 * 1024 * 1024,
-            url: Some("https://cdn.test/b.pdf".into()),
-        });
-        let messages = [image, sticker, file];
-        let specs = specs(&messages, false);
+            MessageBody::Call(CallRecord {
+                outgoing: true,
+                video: false,
+                outcome: CallOutcome::Completed,
+                duration_s: 30,
+            }),
+        ];
+        bodies
+            .into_iter()
+            .enumerate()
+            .map(|(i, body)| {
+                let i = i as u64 + 1;
+                let mut m = msg(i, "lan", i.cast_signed(), false);
+                m.body = body;
+                m
+            })
+            .collect()
+    }
+
+    /// Every body type is sized before anything loads, and lays out and paints headless in both
+    /// themes; album photos fold into one grid row and notices into centred lines.
+    #[test]
+    fn every_body_type_is_sized_and_drawn() {
+        let messages = every_body();
+        let specs = specs(&messages, true);
+        // The three album photos (rows 3..6): the first draws a grid of three.
+        assert_eq!(specs[3].album, 3);
+        assert!(specs[4].hidden && specs[5].hidden);
+        // Notices stand alone: no avatar or name, and the row after starts a new run.
+        let notice = messages
+            .iter()
+            .position(|m| matches!(m.body, MessageBody::Notice(_)))
+            .unwrap();
+        assert!(!specs[notice].avatar && !specs[notice].sender);
+        assert!(specs[notice + 1].new_run);
         let state = State::new();
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
-        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
-            let layouts: Vec<RowLayout> = messages
-                .iter()
-                .zip(&specs)
-                .map(|(m, spec)| layout_row(ui, &state, m, *spec, 900.0))
-                .collect();
-            assert_eq!(
-                layouts[0].visual,
-                Visual::Picture {
-                    size: vec2(320.0, 240.0),
-                    sticker: false
+        theme::apply(&ctx);
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(theme);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let layouts: Vec<RowLayout> = messages
+                    .iter()
+                    .zip(&specs)
+                    .map(|(m, spec)| layout_row(ui, &state, m, *spec, 900.0))
+                    .collect();
+                let visual = |i: usize| layouts[i].visual;
+                assert_eq!(
+                    visual(0),
+                    Visual::Picture {
+                        size: vec2(320.0, 240.0),
+                        sticker: false
+                    }
+                );
+                assert!(layouts[0].bubble.y >= 240.0 + 2.0 * MEDIA_PAD);
+                assert!(matches!(visual(1), Visual::Picture { sticker: true, .. }));
+                assert!(matches!(visual(2), Visual::File { .. }));
+                assert!(matches!(visual(3), Visual::Album { size } if size.x > size.y));
+                assert_eq!((visual(4), layouts[4].height()), (Visual::Hidden, 0.0));
+                // A portrait video keeps its ratio.
+                assert!(matches!(visual(6), Visual::Video { size } if size.y > size.x));
+                assert!(matches!(visual(7), Visual::Picture { sticker: false, .. }));
+                assert!(matches!(visual(8), Visual::File { .. }));
+                assert!(visual(9) == Visual::Text && layouts[9].quote);
+                assert!(layouts[9].bubble.y > QUOTE_HEIGHT);
+                assert_eq!(layouts[9].links.len(), 1);
+                for i in 10..=13 {
+                    assert!(
+                        matches!(visual(i), Visual::Card { size } if size.y > 0.0),
+                        "row {i} is a card"
+                    );
                 }
-            );
-            assert!(layouts[0].bubble.y >= 240.0 + 2.0 * MEDIA_PAD);
-            assert!(matches!(
-                layouts[1].visual,
-                Visual::Picture { sticker: true, .. }
-            ));
-            assert!(matches!(layouts[2].visual, Visual::File { .. }));
-            let mut y = 0.0;
-            for ((m, spec), layout) in messages.iter().zip(&specs).zip(&layouts) {
-                let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(900.0, layout.height()));
-                assert!(paint_row(ui, &state, m, *spec, layout, rect).is_empty());
-                y += layout.height();
-            }
+                assert_eq!(visual(14), Visual::Notice, "a poll vote is a notice");
+                assert!(matches!(visual(15), Visual::Card { .. }));
+                assert_eq!(visual(16), Visual::Notice);
+                for i in 17..=19 {
+                    assert_eq!(visual(i), Visual::Text);
+                }
+                let mut y = 0.0;
+                for (row, ((spec, layout), m)) in
+                    specs.iter().zip(&layouts).zip(&messages).enumerate()
+                {
+                    let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(900.0, layout.height()));
+                    let album = usize::from(spec.album).max(1);
+                    let group: Vec<&Message> = messages[row..(row + album).min(messages.len())]
+                        .iter()
+                        .collect();
+                    assert_eq!(group[0].uid, m.uid);
+                    assert!(paint_row(ui, &state, &group, *spec, layout, rect).is_empty());
+                    y += layout.height();
+                }
+            });
+            out.textures_delta.clear();
+        }
+    }
+
+    /// Recalled and unsupported rows read as muted lines, never as raw tags.
+    #[test]
+    fn recalled_and_unsupported_texts() {
+        assert_eq!(
+            body_text(&MessageBody::Recalled),
+            (zalor_model::RECALLED_TEXT.to_owned(), true)
+        );
+        let (text, muted) = body_text(&MessageBody::Unsupported {
+            msg_type: "chat.x".into(),
         });
-        out.textures_delta.clear();
+        assert_eq!(text, "Unsupported message (type chat.x)");
+        assert!(muted);
     }
 
     #[test]
@@ -1319,7 +1810,7 @@ mod tests {
                     let height = layout.height();
                     assert!(height >= layout.bubble.y + layout.top_gap);
                     let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(600.0, height));
-                    assert!(paint_row(ui, &state, m, *spec, &layout, rect).is_empty());
+                    assert!(paint_row(ui, &state, &[m], *spec, &layout, rect).is_empty());
                     y += height;
                 }
                 // The reaction chip and the status pill add room under their bubbles.

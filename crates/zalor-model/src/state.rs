@@ -1,6 +1,6 @@
 //! The app state and its reducer.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use crate::domain::{
@@ -77,6 +77,10 @@ pub struct State {
     sync: Option<SyncStatus>,
     call: Option<Call>,
     media: HashMap<String, Media>,
+    /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
+    downloads: HashSet<String>,
+    /// A one-off message for the user (a file was saved).
+    info: Option<String>,
     qr_generation: u64,
     next_uid: u64,
     last_local_id: u64,
@@ -276,6 +280,85 @@ impl State {
 
     pub fn dismiss_error(&mut self) {
         self.last_error = None;
+    }
+
+    /// A one-off message for the user ("Saved to ..."), until dismissed.
+    pub fn info(&self) -> Option<&str> {
+        self.info.as_deref()
+    }
+
+    pub fn dismiss_info(&mut self) {
+        self.info = None;
+    }
+
+    /// Whether a download of `url` ([`Self::open_file`], [`Self::save_file`]) is running.
+    pub fn is_downloading(&self, url: &str) -> bool {
+        self.downloads.contains(url)
+    }
+
+    /// Opens the file at `url` with the system's default app (after downloading it). `None`
+    /// when signed out, the URL is empty or a download of it is running.
+    pub fn open_file(&mut self, url: &str, name: &str) -> Option<Command> {
+        self.start_download(url).then(|| Command::OpenFile {
+            url: url.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Saves the file at `url` into the downloads folder. `None` as for [`Self::open_file`].
+    pub fn save_file(&mut self, url: &str, name: &str) -> Option<Command> {
+        self.start_download(url).then(|| Command::SaveFile {
+            url: url.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    fn start_download(&mut self, url: &str) -> bool {
+        !url.is_empty() && self.account().is_some() && self.downloads.insert(url.to_owned())
+    }
+
+    /// [`ClientEvent::FileDownloaded`] and [`ClientEvent::FileFailed`].
+    fn apply_download(&mut self, event: ClientEvent) {
+        match event {
+            ClientEvent::FileDownloaded { url, path, opened } => {
+                self.downloads.remove(&url);
+                if !opened {
+                    self.info = Some(format!("Saved to {path}"));
+                }
+            }
+            ClientEvent::FileFailed { url, reason } => {
+                self.downloads.remove(&url);
+                self.last_error = Some(format!("Download failed: {reason}"));
+            }
+            _ => {}
+        }
+    }
+
+    /// The sender recalled `msg`.
+    fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_server(msg) else {
+            return;
+        };
+        let updated = window
+            .update(uid, |m| {
+                m.body = MessageBody::Recalled;
+                m.reactions.clear();
+            })
+            .cloned();
+        if let Some(m) = updated
+            && let Some(c) = self.conversations.get_mut(conv)
+            && c.last_message.as_ref().is_some_and(|p| p.ts == m.ts)
+        {
+            c.last_message = Some(Preview {
+                sender: m.sender.clone(),
+                text: m.body.preview_text(),
+                ts: m.ts,
+            });
+            c.rev += 1;
+        }
     }
 
     /// Starts a "sync messages from phone" run. `None` when signed out or one is running.
@@ -629,9 +712,11 @@ impl State {
             }
             ClientEvent::Terminated { reason } => self.set_terminated(reason),
             ClientEvent::Error { message } => self.last_error = Some(message),
-            event @ (ClientEvent::MediaLoaded { .. } | ClientEvent::MediaFailed { .. }) => {
-                self.apply_media(event);
-            }
+            event @ (ClientEvent::MediaLoaded { .. }
+            | ClientEvent::MediaFailed { .. }
+            | ClientEvent::FileDownloaded { .. }
+            | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            ClientEvent::MessageRecalled { conv, msg } => self.message_recalled(&conv, &msg),
             event @ (ClientEvent::CallStarted { .. }
             | ClientEvent::CallIncoming { .. }
             | ClientEvent::CallPhase { .. }
@@ -653,7 +738,7 @@ impl State {
         let (url, media) = match event {
             ClientEvent::MediaLoaded { url, bytes } => (url, Media::Loaded(bytes.into())),
             ClientEvent::MediaFailed { url, reason: _ } => (url, Media::Failed),
-            _ => return,
+            event => return self.apply_download(event),
         };
         if let Some(slot) = self.media.get_mut(&url) {
             *slot = media;
@@ -979,6 +1064,8 @@ impl State {
         self.windows.clear();
         self.profiles.clear();
         self.media.clear();
+        self.downloads.clear();
+        self.info = None;
         self.active = None;
     }
 

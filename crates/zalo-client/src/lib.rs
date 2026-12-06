@@ -27,6 +27,7 @@ pub mod api;
 pub mod call;
 pub mod codec;
 pub mod compose;
+pub mod content;
 pub mod endpoints;
 pub mod error;
 pub mod hosts;

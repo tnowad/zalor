@@ -21,7 +21,7 @@ use crate::message_log::LogAction;
 use crate::model::{ModelCore, SharedModel};
 use crate::rail::{self, RailAction, Section};
 use crate::shell::{Desktop, ShellRequest, ShellStatus};
-use crate::{brand, media, theme, time_fmt};
+use crate::{brand, image_viewer, media, theme, time_fmt};
 
 /// The document viewport that holds the UI under a windowless root.
 pub(crate) fn document_id() -> ViewportId {
@@ -344,6 +344,12 @@ impl UiApp {
                     }
                 });
         }
+        if let Some(image_viewer::ViewerAction::Save { url, name }) =
+            image_viewer::show(ui.ctx(), core.state())
+        {
+            let command = core.state_mut().save_file(&url, &name);
+            core.dispatch_all(command);
+        }
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
     }
@@ -369,6 +375,7 @@ impl UiApp {
             BannerAction::Reconnect => core.dispatch(Command::Reconnect),
             BannerAction::DismissError => core.state_mut().dismiss_error(),
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
+            BannerAction::DismissInfo => core.state_mut().dismiss_info(),
             BannerAction::CancelSync => {
                 if let Some(c) = core.state_mut().cancel_sync() {
                     core.dispatch(c);
@@ -488,6 +495,12 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::React { uid, emoji }) => {
                             core.state().react(&conv, uid, &emoji)
+                        }
+                        ConversationAction::Log(LogAction::OpenFile { url, name }) => {
+                            core.state_mut().open_file(&url, &name)
+                        }
+                        ConversationAction::Log(LogAction::SaveFile { url, name }) => {
+                            core.state_mut().save_file(&url, &name)
                         }
                         ConversationAction::SyncFromPhone => core.state_mut().start_sync(),
                         ConversationAction::Call => core.state_mut().start_call(&conv),

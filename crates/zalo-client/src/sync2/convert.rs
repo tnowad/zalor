@@ -1,7 +1,7 @@
 //! Synced messages in the [`GroupMsg`] shape that history and realtime messages already use, so
 //! the apps show them with their existing code.
 
-use serde_json::{Value, json};
+use serde_json::Value;
 
 use super::run::{SyncedConversation, SyncedMessage};
 use super::store::StoredConversation;
@@ -121,13 +121,16 @@ fn content(m: &SyncedMessage, text: bool) -> Value {
         .and_then(Value::as_array)
         .and_then(|a| a.first())
     {
-        let field = |k: &str| a.get(k).cloned().unwrap_or(Value::Null);
-        return json!({
-            "title": if m.content.is_empty() { field("title") } else { json!(m.content) },
-            "href": field("href"),
-            "thumb": field("thumb"),
-            "description": field("description"),
-        });
+        // The attachment as the web sends it (`title`, `href`, `thumb`, `params`, `action`,
+        // sticker `id`/`catId`, ...), plus the phone's one-line rendering of the message as
+        // `label` ("[Photo] caption", or the text of a system line).
+        let mut v = a.clone();
+        if let Value::Object(o) = &mut v {
+            if !m.content.is_empty() {
+                o.insert("label".to_owned(), Value::String(m.content.clone()));
+            }
+            return v;
+        }
     }
     Value::String(m.content.clone())
 }
@@ -173,6 +176,25 @@ pub fn to_group_msg(conv: &SyncedConversation, m: &SyncedMessage, self_uid: &str
     let mut extra = serde_json::Map::new();
     if recalled {
         extra.insert("recalled".to_owned(), Value::Bool(true));
+    } else if let Some(meta) = &m.meta {
+        // Where the web has them: top-level `quote` and `mentions`, and the styles of formatted
+        // text (an `rtf` attachment's `params`) as `textProperties`.
+        for key in ["quote", "mentions"] {
+            if let Some(v) = meta.get(key) {
+                extra.insert(key.to_owned(), v.clone());
+            }
+        }
+        if let Some(rtf) = meta
+            .get("attachs")
+            .and_then(Value::as_array)
+            .and_then(|a| {
+                a.iter()
+                    .find(|a| a.get("action").and_then(Value::as_str) == Some("rtf"))
+            })
+            .and_then(|a| a.get("params"))
+        {
+            extra.insert("textProperties".to_owned(), rtf.clone());
+        }
     }
     GroupMsg {
         msg_id: m.key().into(),

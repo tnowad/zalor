@@ -181,6 +181,19 @@ impl Platform for TestPlatform {
             ..RetryPolicy::default()
         };
     }
+
+    fn downloads_dir(&self) -> Option<PathBuf> {
+        Some(self.sync_root.join("Downloads"))
+    }
+
+    fn open_dir(&self) -> PathBuf {
+        self.sync_root.join("open")
+    }
+
+    /// Nothing is launched in tests; the file in [`Self::open_dir`] is the evidence.
+    fn open_path(&self, _: &std::path::Path) -> Result<(), String> {
+        Ok(())
+    }
 }
 
 struct Harness {
@@ -863,6 +876,100 @@ fn media_is_downloaded_with_the_session_transport() {
         Some(&zalor_model::Media::Failed)
     );
     assert!(!h.http.downloads().iter().any(|u| u.starts_with("file:")));
+}
+
+/// A photo stored as JPEG XL on Zalo's CDN is fetched as JPEG: history in the live shape gives
+/// an image body whose URL the fake transport serves as JPEG bytes.
+#[test]
+fn jxl_photos_are_fetched_as_jpeg() {
+    let (mut h, _conn) = restored();
+    let jpeg = "https://photo.test/gr/jpg/a/p.jpg";
+    h.http.serve_bytes(jpeg, 200, vec![0xff, 0xd8, 0xff, 0xe0]);
+    h.http.push_ok(
+        &url::<GetGroupRecent>(),
+        200,
+        &live_shaped_page(
+            &[live_shaped_item(
+                "5003",
+                "u2",
+                &json!({"title": "", "href": "https://photo.test/gr/jxl/a/p.jxl",
+                        "thumb": "https://photo.test/gr/jxl/a/p.jxl",
+                        "params": "{\"width\":640,\"height\":480,\"convertible\":\"jxl\"}"}),
+                "chat.photo",
+            )],
+            0,
+            0,
+            "5003",
+        ),
+    );
+    open(&mut h, &g1());
+    h.run_until("history", |s, _| {
+        s.messages(&g1()).is_some_and(|w| w.len() == 1)
+    });
+    let window = h.state.messages(&g1()).unwrap();
+    let zalor_model::MessageBody::Attachment(a) = &window.last().unwrap().body else {
+        panic!("the photo is an attachment")
+    };
+    assert_eq!(
+        a.kind,
+        zalor_model::AttachmentKind::Image {
+            width: 640,
+            height: 480
+        }
+    );
+    let preview = a.preview_url().unwrap().to_owned();
+    assert_eq!(preview, jpeg);
+    let command = h.state.request_media(&preview).expect("a fetch command");
+    h.send(command);
+    h.run_until("photo loaded", |s, _| {
+        matches!(s.media(jpeg), Some(zalor_model::Media::Loaded(_)))
+    });
+    assert!(h.http.downloads().iter().all(|u| !u.contains(".jxl")));
+}
+
+/// Open downloads into the open folder (and would hand the file to the system); Save into the
+/// downloads folder under a unique, safe name; failures become errors.
+#[test]
+fn files_are_opened_and_saved() {
+    let (mut h, _conn) = restored();
+    let video = "https://video.test/no/a/b";
+    let gone = "https://file.test/gone";
+    h.http.serve_bytes(video, 200, b"mp4 bytes".to_vec());
+    h.http.serve_bytes(gone, 404, Vec::new());
+    let open = h
+        .state
+        .open_file(video, "video.mp4")
+        .expect("an open command");
+    assert_eq!(
+        h.state.open_file(video, "video.mp4"),
+        None,
+        "one download at a time"
+    );
+    assert!(h.state.is_downloading(video));
+    h.send(open);
+    h.run_until("opened", |s, _| !s.is_downloading(video));
+    let opened = h.dir.path().join("open").join("video.mp4");
+    assert_eq!(std::fs::read(&opened).unwrap(), b"mp4 bytes");
+    assert_eq!(h.state.info(), None, "opening says nothing");
+
+    let save = h
+        .state
+        .save_file(video, "../báo cáo.mp4")
+        .expect("a save command");
+    h.send(save);
+    h.run_until("saved", |s, _| !s.is_downloading(video));
+    let saved = h.dir.path().join("Downloads").join("_báo cáo.mp4");
+    assert_eq!(std::fs::read(&saved).unwrap(), b"mp4 bytes");
+    assert!(h.state.info().is_some_and(|i| i.contains("báo cáo.mp4")));
+
+    let failing = h.state.save_file(gone, "x.pdf").expect("a save command");
+    h.send(failing);
+    h.run_until("failed", |s, _| !s.is_downloading(gone));
+    assert!(
+        h.state
+            .last_error()
+            .is_some_and(|e| e.contains("no longer on Zalo"))
+    );
 }
 
 #[test]

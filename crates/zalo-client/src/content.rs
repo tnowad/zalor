@@ -1,0 +1,827 @@
+//! Typed content of a message in the [`GroupMsg`] shape, the one shape that history
+//! (`getrecentv2`), realtime (cmd 501/521) and synced messages ([`crate::sync2::to_group_msg`])
+//! share. The mapping from wire `msgType` and `content` keys is in docs/re/message-types.md.
+//!
+//! Parsing never fails: a type this module does not know becomes [`Content::Unsupported`], and
+//! missing keys become empty fields.
+
+use serde_json::{Map, Value};
+
+use crate::api::GroupMsg;
+
+/// What a message shows.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Content {
+    /// Text, with styled and mentioned ranges.
+    Text {
+        text: String,
+        spans: Vec<Span>,
+    },
+    Photo(Media),
+    Video(Media),
+    Gif(Media),
+    Voice(Media),
+    File(FileInfo),
+    Sticker(StickerRef),
+    Link(Link),
+    Contact(Contact),
+    Location(Location),
+    Call(CallLog),
+    /// A poll was created (`event` `None`), or voted on, changed or closed (`event` the line).
+    Poll {
+        question: String,
+        event: Option<String>,
+    },
+    Todo(String),
+    /// A system line: member and group changes, pins, reminders, ...
+    Notice(String),
+    Recalled,
+    Unsupported {
+        msg_type: String,
+    },
+}
+
+/// A message's content and its reply quote.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Parsed {
+    pub content: Content,
+    pub quote: Option<Quote>,
+}
+
+/// A styled or mentioned range of a text, in `char`s (converted from Zalo's UTF-16 units).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Span {
+    pub start: usize,
+    pub len: usize,
+    pub style: SpanStyle,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SpanStyle {
+    Bold,
+    Italic,
+    Underline,
+    Strike,
+    /// `0xRRGGBB`.
+    Color(u32),
+    Size(u8),
+    /// A mentioned user; `None` for @All.
+    Mention(Option<String>),
+}
+
+/// A photo, video, GIF or voice message.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Media {
+    /// The content (for photos the picture shown inline, as JPEG).
+    pub url: String,
+    /// The small picture (photo thumbnail, video poster, GIF first frame).
+    pub thumb: String,
+    /// The full-size picture of a photo.
+    pub hd: String,
+    pub width: u32,
+    pub height: u32,
+    /// Milliseconds (videos and voice).
+    pub duration_ms: u32,
+    pub size: u64,
+    /// Caption.
+    pub caption: String,
+    pub album: Option<AlbumPos>,
+}
+
+/// A photo's place in an album.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AlbumPos {
+    pub id: String,
+    pub index: u32,
+    pub total: u32,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileInfo {
+    pub name: String,
+    pub size: u64,
+    pub ext: String,
+    pub url: String,
+    pub thumb: String,
+}
+
+/// A sticker. `url` is the picture to show.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StickerRef {
+    pub id: u64,
+    pub cat_id: u64,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Link {
+    pub url: String,
+    pub title: String,
+    pub description: String,
+    pub thumb: String,
+    /// Site name or host.
+    pub site: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Contact {
+    pub uid: String,
+    pub name: String,
+    pub avatar: String,
+    pub detail: String,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Location {
+    pub lat: String,
+    pub lng: String,
+    pub label: String,
+}
+
+/// A call log line.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct CallLog {
+    pub video: bool,
+    pub missed: bool,
+    pub group: bool,
+    pub duration_s: u32,
+}
+
+/// The message a reply quotes.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Quote {
+    pub owner: String,
+    pub msg_id: String,
+    pub text: String,
+    pub thumb: String,
+}
+
+// ---- JSON helpers ------------------------------------------------------------------------------
+
+/// `v[key]` as a string; numbers are formatted.
+fn s(v: &Value, key: &str) -> String {
+    match v.get(key) {
+        Some(Value::String(s)) => s.clone(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => String::new(),
+    }
+}
+
+/// The first non-empty of `keys`.
+fn first(v: &Value, keys: &[&str]) -> String {
+    keys.iter()
+        .map(|k| s(v, k))
+        .find(|x| !x.is_empty())
+        .unwrap_or_default()
+}
+
+/// `a`, or `b` when `a` is empty.
+fn or(a: String, b: String) -> String {
+    if a.is_empty() { b } else { a }
+}
+
+/// `v[key]` as a number; numeric strings and floats (truncated) too.
+#[expect(
+    clippy::cast_sign_loss,
+    reason = "negative floats are filtered out first"
+)]
+fn n(v: &Value, key: &str) -> Option<u64> {
+    match v.get(key)? {
+        Value::Number(n) => n
+            .as_u64()
+            .or_else(|| n.as_f64().filter(|f| *f >= 0.0).map(|f| f as u64)),
+        Value::String(s) => s.trim().parse().ok(),
+        Value::Bool(b) => Some(u64::from(*b)),
+        _ => None,
+    }
+}
+
+fn n_any(v: &Value, keys: &[&str]) -> Option<u64> {
+    keys.iter().find_map(|k| n(v, k).filter(|x| *x != 0))
+}
+
+fn u32_any(v: &Value, keys: &[&str]) -> u32 {
+    n_any(v, keys).map_or(0, |x| u32::try_from(x).unwrap_or(u32::MAX))
+}
+
+/// A value that may be a JSON object or a string holding one.
+fn object(v: Option<&Value>) -> Value {
+    match v {
+        Some(o @ Value::Object(_)) => o.clone(),
+        Some(Value::String(s)) if s.trim_start().starts_with('{') => {
+            serde_json::from_str::<Value>(s).unwrap_or(Value::Null)
+        }
+        _ => Value::Null,
+    }
+}
+
+/// A localised `{vi, en, ...}` object: English, else Vietnamese, else any.
+fn localised(v: &Value) -> String {
+    match v {
+        Value::String(s) => s.clone(),
+        Value::Object(o) => ["en", "vi"]
+            .iter()
+            .filter_map(|k| o.get(*k).and_then(Value::as_str))
+            .chain(o.values().filter_map(Value::as_str))
+            .find(|s| !s.is_empty())
+            .unwrap_or_default()
+            .to_owned(),
+        _ => String::new(),
+    }
+}
+
+/// Photos on Zalo's CDN are stored as JPEG XL (`/jxl/<..>.jxl`), which `image` (and most
+/// decoders) cannot read. The CDN serves the same picture as JPEG under `/jpg/<..>.jpg`
+/// (checked live, docs/re/message-types.md §3); other URLs are returned unchanged.
+pub fn displayable_url(url: &str) -> String {
+    let (path, query) = url.split_once('?').map_or((url, ""), |(p, q)| (p, q));
+    let Some(stem) = path.strip_suffix(".jxl") else {
+        return url.to_owned();
+    };
+    let mut out = stem.replacen("/jxl/", "/jpg/", 1);
+    out.push_str(".jpg");
+    // The PC client asks for JPEG XL with `?jxlstatus=1`; it goes with the conversion.
+    let query: Vec<&str> = query
+        .split('&')
+        .filter(|kv| !kv.is_empty() && !kv.starts_with("jxlstatus="))
+        .collect();
+    if !query.is_empty() {
+        out.push('?');
+        out.push_str(&query.join("&"));
+    }
+    out
+}
+
+/// A non-empty URL made displayable.
+fn pic(url: String) -> String {
+    if url.is_empty() {
+        url
+    } else {
+        displayable_url(&url)
+    }
+}
+
+/// `pos` UTF-16 units into `text`, in chars.
+fn utf16_to_chars(text: &str, pos: usize) -> usize {
+    let mut units = 0;
+    for (i, c) in text.chars().enumerate() {
+        if units >= pos {
+            return i;
+        }
+        units += c.len_utf16();
+    }
+    text.chars().count()
+}
+
+/// A UTF-16 `[pos, pos + len)` range of `text` as a char range, clamped to the text.
+fn char_range(text: &str, pos: u64, len: u64) -> Option<(usize, usize)> {
+    let (pos, len) = (usize::try_from(pos).ok()?, usize::try_from(len).ok()?);
+    let start = utf16_to_chars(text, pos);
+    let end = utf16_to_chars(text, pos.saturating_add(len));
+    (end > start).then_some((start, end - start))
+}
+
+// ---- text --------------------------------------------------------------------------------------
+
+/// Mentions: `[{uid, pos, len, type}]` (`type` 1 / uid `-1` is @All), as an array or a JSON
+/// string of one.
+fn mention_spans(text: &str, mentions: Option<&Value>) -> Vec<Span> {
+    let list = match mentions {
+        Some(Value::Array(a)) => a.clone(),
+        Some(Value::String(s)) => serde_json::from_str::<Vec<Value>>(s).unwrap_or_default(),
+        _ => Vec::new(),
+    };
+    list.iter()
+        .filter_map(|m| {
+            let (start, len) = char_range(text, n(m, "pos")?, n(m, "len")?)?;
+            let uid = s(m, "uid");
+            let all = uid == "-1" || n(m, "type") == Some(1);
+            Some(Span {
+                start,
+                len,
+                style: SpanStyle::Mention((!all && !uid.is_empty()).then_some(uid)),
+            })
+        })
+        .collect()
+}
+
+/// Styles: `{styles: [{start, len, st}]}` where `st` is a comma list of `b`, `i`, `u`, `s`,
+/// `c_<rrggbb>`, `f_<size>` (lists and indents are ignored).
+fn style_spans(text: &str, props: &Value) -> Vec<Span> {
+    let Some(styles) = props.get("styles").and_then(Value::as_array) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for st in styles {
+        let Some((start, len)) =
+            char_range(text, n(st, "start").unwrap_or(0), n(st, "len").unwrap_or(0))
+        else {
+            continue;
+        };
+        for code in s(st, "st").split(',').map(str::trim) {
+            let style = match code {
+                "b" => SpanStyle::Bold,
+                "i" => SpanStyle::Italic,
+                "u" => SpanStyle::Underline,
+                "s" => SpanStyle::Strike,
+                c => {
+                    if let Some(hex) = c.strip_prefix("c_")
+                        && let Ok(rgb) = u32::from_str_radix(hex, 16)
+                    {
+                        SpanStyle::Color(rgb)
+                    } else if let Some(size) = c.strip_prefix("f_")
+                        && let Ok(size) = size.parse()
+                    {
+                        SpanStyle::Size(size)
+                    } else {
+                        continue;
+                    }
+                }
+            };
+            out.push(Span { start, len, style });
+        }
+    }
+    out
+}
+
+/// The text properties: top-level `textProperties` (web), or in `propertyExt` / `content.params`
+/// (formatted text the phone synced).
+fn text_properties(m: &GroupMsg) -> Value {
+    let top = object(m.extra.get("textProperties"));
+    if !top.is_null() {
+        return top;
+    }
+    let ext = m.property_ext.as_ref().map_or(Value::Null, |p| {
+        let o = object(p.get("textProperties"));
+        if o.is_null() { object(p.get("ext")) } else { o }
+    });
+    if ext.get("styles").is_some() {
+        return ext;
+    }
+    object(m.content.get("params"))
+}
+
+fn text(m: &GroupMsg, text: String) -> Content {
+    let mut spans = style_spans(&text, &text_properties(m));
+    let mentions = m.extra.get("mentions").filter(|v| !v.is_null());
+    spans.extend(mention_spans(&text, mentions));
+    Content::Text { text, spans }
+}
+
+// ---- quote -------------------------------------------------------------------------------------
+
+/// `quote: {ownerId, globalMsgId, cliMsgId, msg, attach (JSON string), ts, cliMsgType}`.
+fn quote(m: &GroupMsg) -> Option<Quote> {
+    let q = object(m.extra.get("quote"));
+    if q.is_null() {
+        return None;
+    }
+    let attach = object(q.get("attach"));
+    let thumb = pic(first(&attach, &["thumbUrl", "thumb", "hdUrl", "normalUrl"]));
+    let mut text = s(&q, "msg");
+    if text.is_empty() {
+        text = s(&attach, "title");
+    }
+    if text.is_empty() {
+        let placeholder = if thumb.is_empty() {
+            "[Attachment]"
+        } else {
+            "[Photo]"
+        };
+        placeholder.clone_into(&mut text);
+    }
+    let msg_id = s(&q, "globalMsgId");
+    Some(Quote {
+        owner: s(&q, "ownerId"),
+        msg_id: if msg_id == "0" { String::new() } else { msg_id },
+        text,
+        thumb,
+    })
+}
+
+// ---- attachments ---------------------------------------------------------------------------------
+
+fn photo(c: &Value, p: &Value) -> Media {
+    let url = pic(first(c, &["href", "oriUrl", "normalUrl", "hdUrl"]));
+    let hd = pic(or(first(p, &["hd"]), first(c, &["hdUrl"])));
+    let grouped = n_any(p, &["is_group_layout", "isGroupLayout"]).is_some();
+    let album_id = first(p, &["group_layout_id", "groupLayoutId"]);
+    let album = (grouped && !album_id.is_empty() && album_id != "0").then(|| AlbumPos {
+        id: album_id,
+        index: u32_any(p, &["id_in_group", "idInGroup"]),
+        total: u32_any(p, &["total_item_in_group", "totalItemInGroup"]),
+    });
+    Media {
+        thumb: pic(first(c, &["thumb", "thumbUrl"])),
+        hd: if hd == url { String::new() } else { hd },
+        url,
+        width: u32_any(p, &["width"]),
+        height: u32_any(p, &["height"]),
+        size: n_any(p, &["fileSize", "hdSize"]).unwrap_or(0),
+        caption: s(c, "title"),
+        album,
+        ..Media::default()
+    }
+}
+
+fn video(c: &Value, p: &Value) -> Media {
+    // A video shot in portrait is stored landscape with a 90/270 rotation.
+    let rotated = matches!(n(p, "video_rotation"), Some(90 | 270));
+    let (w, h) = (
+        u32_any(p, &["video_width", "width", "video_original_width"]),
+        u32_any(p, &["video_height", "height", "video_original_height"]),
+    );
+    let (width, height) = if rotated { (h, w) } else { (w, h) };
+    Media {
+        url: first(c, &["href", "videoUrl"]),
+        thumb: pic(first(c, &["thumb", "thumbUrl"])),
+        width,
+        height,
+        duration_ms: u32_any(p, &["duration", "duration_raw"]),
+        size: n_any(p, &["fileSize", "video_file_size"]).unwrap_or(0),
+        caption: s(c, "title"),
+        ..Media::default()
+    }
+}
+
+fn gif(c: &Value, p: &Value) -> Media {
+    Media {
+        url: first(c, &["href"]),
+        thumb: pic(first(c, &["thumb"])),
+        width: u32_any(p, &["width"]),
+        height: u32_any(p, &["height"]),
+        size: n_any(p, &["fileSize"]).unwrap_or(0),
+        ..Media::default()
+    }
+}
+
+fn voice(c: &Value, p: &Value) -> Media {
+    Media {
+        url: first(c, &["href", "m4aUrl", "voiceUrl"]),
+        duration_ms: u32_any(p, &["duration"]),
+        size: n_any(p, &["fileSize"]).unwrap_or(0),
+        ..Media::default()
+    }
+}
+
+fn file(c: &Value, p: &Value) -> FileInfo {
+    let name = first(c, &["title", "fileName"]);
+    let mut ext = first(p, &["fileExt"]);
+    if ext.is_empty() {
+        ext = name
+            .rsplit_once('.')
+            .map(|(_, e)| e.to_owned())
+            .unwrap_or_default();
+    }
+    FileInfo {
+        name,
+        size: n_any(p, &["fileSize", "totalSize"]).unwrap_or(0),
+        ext: ext.to_ascii_lowercase(),
+        url: first(c, &["href", "fileUrl"]),
+        thumb: pic(first(c, &["thumb"])),
+    }
+}
+
+/// The sticker picture: the URL the message carries, else Zalo's sticker service by id
+/// (the PC client's `stickerUrl` config, `https://api.<domain>/api/emoticon/sticker/webpc`,
+/// which answers a PNG without cookies; checked live). Animated stickers show a still frame.
+pub fn sticker_url(id: u64) -> String {
+    format!("https://api.zaloapp.com/api/emoticon/sticker/webpc?eid={id}&size=130")
+}
+
+fn sticker(c: &Value) -> StickerRef {
+    let id = n(c, "id").or_else(|| n(c, "stickerId")).unwrap_or(0);
+    let cat_id = n(c, "catId").or_else(|| n(c, "cateId")).unwrap_or(0);
+    let mut url = first(c, &["stickerWebpUrl", "stickerUrl", "href", "thumb"]);
+    if url.is_empty() && id != 0 {
+        url = sticker_url(id);
+    }
+    StickerRef { id, cat_id, url }
+}
+
+fn host(url: &str) -> String {
+    url.split("://")
+        .nth(1)
+        .and_then(|rest| rest.split(['/', '?', '#']).next())
+        .map(|h| h.trim_start_matches("www.").to_owned())
+        .unwrap_or_default()
+}
+
+fn link(c: &Value, p: &Value) -> Link {
+    let url = or(first(c, &["href"]), first(p, &["href", "redirect_url"]));
+    let mut site = first(p, &["mediaTitle", "brand_name"]);
+    if site.is_empty() {
+        site = first(p, &["src"]);
+    }
+    if site.is_empty() {
+        site = host(&url);
+    }
+    Link {
+        title: s(c, "title"),
+        description: s(c, "description"),
+        thumb: pic(first(c, &["thumb"])),
+        site,
+        url,
+    }
+}
+
+/// `recommened.user` / `.vip`: `params` is the user id itself (or an object with one),
+/// `description` a JSON `{phone, qrCodeUrl}` (or plain text).
+fn contact(c: &Value, p: &Value) -> Contact {
+    let uid = match c.get("params") {
+        Some(Value::String(s)) if !s.trim_start().starts_with('{') => s.trim().to_owned(),
+        Some(Value::Number(n)) => n.to_string(),
+        _ => first(p, &["contactUid", "uid", "userId"]),
+    };
+    let description = s(c, "description");
+    let desc = object(c.get("description"));
+    let detail = if desc.is_null() {
+        description
+    } else {
+        first(&desc, &["phone", "oaShortLink"])
+    };
+    Contact {
+        uid,
+        name: first(c, &["title"]),
+        avatar: pic(first(c, &["thumb"])),
+        detail: or(first(p, &["phone"]), detail),
+    }
+}
+
+/// `chat.list.action` (Official Account templates): an item list, or one object; the first
+/// item with a title becomes a card.
+fn list_action(content: &Value) -> Option<Link> {
+    let items: Vec<&Value> = match content {
+        Value::Array(a) => a.iter().collect(),
+        Value::Object(o) => o
+            .get("items")
+            .and_then(Value::as_array)
+            .map_or_else(|| vec![content], |a| a.iter().collect()),
+        _ => Vec::new(),
+    };
+    let item = items.into_iter().find(|i| !s(i, "title").is_empty())?;
+    let p = object(item.get("params"));
+    Some(link(item, &p))
+}
+
+/// `content.params` (or `content`) `{latitude, longitude}` / `{lat, long}`.
+fn location(c: &Value, p: &Value) -> Location {
+    let pick = |keys: &[&str]| {
+        let v = first(p, keys);
+        if v.is_empty() { first(c, keys) } else { v }
+    };
+    Location {
+        lat: pick(&["latitude", "lat"]),
+        lng: pick(&["longitude", "long", "lng"]),
+        label: first(c, &["title", "description"]),
+    }
+}
+
+fn call_log(p: &Value, action: &str) -> CallLog {
+    CallLog {
+        // `calltype` 1 is video (`recommened.calltime` / `.misscall` params).
+        video: n(p, "calltype") == Some(1),
+        missed: action.ends_with("misscall"),
+        group: action.ends_with("groupcall"),
+        duration_s: u32_any(p, &["duration"]),
+    }
+}
+
+/// The text of a system or custom line: the phone's rendered label, else the localised `msg`
+/// (`params.msg`, `params.customMsg.msg`, `params.custom_message.msg`).
+fn notice_text(m: &GroupMsg, c: &Value, p: &Value) -> String {
+    let label = s(c, "label");
+    if !label.is_empty() {
+        return label;
+    }
+    for v in [
+        p.get("msg"),
+        p.get("customMsg").and_then(|x| x.get("msg")),
+        object(p.get("custom_message")).get("msg"),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        let t = localised(v);
+        if !t.is_empty() {
+            return t;
+        }
+    }
+    let title = first(c, &["title", "description"]);
+    if !title.is_empty() {
+        return title;
+    }
+    m.text().unwrap_or_default().to_owned()
+}
+
+/// Whether `p` carries a system line (`msg` or `customMsg.msg` objects).
+fn is_custom_notice(p: &Value) -> bool {
+    p.get("msg").is_some_and(Value::is_object)
+        || p.get("customMsg")
+            .and_then(|x| x.get("msg"))
+            .is_some_and(Value::is_object)
+}
+
+/// The group a group control event (`act_type` `group`, cmd 601) is about.
+pub fn group_event_group(data: &Value) -> Option<String> {
+    let id = first(data, &["groupId", "group_id", "grid"]);
+    (!id.is_empty()).then_some(id)
+}
+
+/// Who did a group control event (`sourceId`), empty when unknown.
+pub fn group_event_actor(data: &Value) -> String {
+    s(data, "sourceId")
+}
+
+/// A group control event as a system line ("Lan joined the group"), from the PC client's
+/// `act` names and `data` (`sourceId` the actor, `updateMembers[].dName` the members,
+/// `groupName`). `name` looks up a display name by uid. `None` for events the chat does not
+/// show (join requests, settings sync, ...).
+pub fn group_event_text(
+    act: &str,
+    data: &Value,
+    name: impl Fn(&str) -> Option<String>,
+) -> Option<String> {
+    let actor_id = s(data, "sourceId");
+    let actor = name(&actor_id)
+        .filter(|n| !n.is_empty())
+        .unwrap_or_else(|| "Someone".to_owned());
+    let members: Vec<String> = data
+        .get("updateMembers")
+        .and_then(Value::as_array)
+        .map(|list| {
+            list.iter()
+                .filter_map(|m| {
+                    let n = or(s(m, "dName"), name(&s(m, "id")).unwrap_or_default());
+                    (!n.is_empty()).then_some(n)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let members = if members.is_empty() {
+        actor.clone()
+    } else {
+        members.join(", ")
+    };
+    Some(match act {
+        "join" => format!("{members} joined the group"),
+        "leave" => format!("{members} left the group"),
+        "remove_member" => format!("{actor} removed {members} from the group"),
+        "block_member" => format!("{actor} blocked {members} from the group"),
+        "update" => {
+            let group = s(data, "groupName");
+            if group.is_empty() {
+                format!("{actor} updated the group")
+            } else {
+                format!("{actor} renamed the group to \u{201c}{group}\u{201d}")
+            }
+        }
+        "update_avatar" => format!("{actor} changed the group photo"),
+        "add_admin" => format!("{actor} made {members} an admin"),
+        "remove_admin" => format!("{actor} removed {members} as admin"),
+        "new_link" => format!("{actor} created a new group link"),
+        "update_setting" => format!("{actor} changed the group settings"),
+        "new_pin_topic" | "pin_message" => format!("{actor} pinned a message"),
+        "unpin_topic" => format!("{actor} unpinned a message"),
+        "update_pin_topic" => format!("{actor} updated a pinned message"),
+        "update_board" | "update_topic" => format!("{actor} updated the group board"),
+        _ => return None,
+    })
+}
+
+/// The content of `m`. See the module docs.
+pub fn parse(m: &GroupMsg) -> Parsed {
+    let quote = quote(m);
+    let content = parse_content(m);
+    Parsed { content, quote }
+}
+
+fn unsupported(kind: &str) -> Content {
+    Content::Unsupported {
+        msg_type: kind.to_owned(),
+    }
+}
+
+fn parse_content(m: &GroupMsg) -> Content {
+    let kind = m.msg_type.as_str();
+    if m.extra.get("recalled").and_then(Value::as_bool) == Some(true) || kind == "chat.undo" {
+        return Content::Recalled;
+    }
+    if kind == "chat.delete" {
+        // A message removed by an admin: the phone keeps a line saying so.
+        let params = object(m.content.get("params"));
+        let line = localised(
+            object(params.get("custom_message"))
+                .get("msg")
+                .unwrap_or(&Value::Null),
+        );
+        return if line.is_empty() {
+            Content::Recalled
+        } else {
+            Content::Notice(line)
+        };
+    }
+    if kind == "chat.list.action" && !m.content.is_string() {
+        return list_action(&m.content).map_or_else(|| unsupported(kind), Content::Link);
+    }
+    match &m.content {
+        Value::String(body) => match kind {
+            // Plain text, whatever the type says (some types carry a caption only).
+            "" | "webchat" | "chat.text" => text(m, body.clone()),
+            _ if body.trim_start().starts_with('{') => {
+                let parsed = object(Some(&m.content));
+                if parsed.is_null() {
+                    return text(m, body.clone());
+                }
+                let mut inner = m.clone();
+                inner.content = parsed;
+                parse_content(&inner)
+            }
+            "chat.todo" => Content::Todo(body.clone()),
+            "chat.system" => Content::Notice(body.clone()),
+            _ if body.is_empty() => unsupported(kind),
+            _ => text(m, body.clone()),
+        },
+        Value::Number(x) => text(m, x.to_string()),
+        Value::Object(_) => parse_object(m, kind, &m.content),
+        _ => parse_object(m, kind, &Value::Object(Map::new())),
+    }
+}
+
+/// A message whose `content` is an object (attachments, cards, system lines).
+fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
+    let params = object(content.get("params"));
+    match kind {
+        "webchat" | "chat.text" => text(m, first(content, &["title", "msg", "description"])),
+        "chat.photo" | "chat.doodle" => Content::Photo(photo(content, &params)),
+        "chat.video.msg" | "chat.video" => Content::Video(video(content, &params)),
+        "chat.gif" => Content::Gif(gif(content, &params)),
+        "chat.voice" => Content::Voice(voice(content, &params)),
+        "share.file" | "chat.file" => Content::File(file(content, &params)),
+        "chat.sticker" | "chat.sticker.ext" => Content::Sticker(sticker(content)),
+        "chat.location.new" | "chat.location" => Content::Location(location(content, &params)),
+        "chat.todo" => {
+            let item = params.get("item").cloned().unwrap_or(Value::Null);
+            Content::Todo(or(first(&item, &["content"]), s(content, "title")))
+        }
+        "group.poll" | "chat.poll" => poll(m, content, &params),
+        "chat.recommended" | "chat.link" | "chat.webcontent" | "chat.ecard" => {
+            recommended(m, kind, content, &params)
+        }
+        "chat.system" | "chat.group" => Content::Notice(notice_text(m, content, &params)),
+        other if other.starts_with("group.") || is_custom_notice(&params) => {
+            let line = notice_text(m, content, &params);
+            if line.is_empty() {
+                unsupported(kind)
+            } else {
+                Content::Notice(line)
+            }
+        }
+        _ => unsupported(kind),
+    }
+}
+
+/// `group.poll`: `create` is a card with the question; votes and changes are lines.
+fn poll(m: &GroupMsg, content: &Value, params: &Value) -> Content {
+    let action = s(content, "action");
+    let label = notice_text(m, content, params);
+    if action == "create" || action.is_empty() && s(content, "label").is_empty() {
+        Content::Poll {
+            question: or(
+                first(params, &["question"]),
+                or(first(content, &["title", "description"]), label),
+            ),
+            event: None,
+        }
+    } else {
+        Content::Poll {
+            question: String::new(),
+            event: Some(label),
+        }
+    }
+}
+
+/// `chat.recommended` (by `action`), links, e-cards and zinstant cards.
+fn recommended(m: &GroupMsg, kind: &str, content: &Value, params: &Value) -> Content {
+    let action = s(content, "action");
+    match action.as_str() {
+        "recommened.user" | "recommend.user" | "recommened.vip" => {
+            Content::Contact(contact(content, params))
+        }
+        "recommened.misscall"
+        | "recommened.calltime"
+        | "recommened.groupcall"
+        | "recommened.calling"
+        | "recommened.receivecall" => Content::Call(call_log(params, &action)),
+        _ if is_custom_notice(params) => Content::Notice(notice_text(m, content, params)),
+        _ if !first(content, &["href"]).is_empty() || !s(content, "title").is_empty() => {
+            Content::Link(link(content, params))
+        }
+        // Phone-only card layouts (zinstant): the phone's own one-line rendering.
+        _ if !s(content, "label").is_empty() => Content::Notice(s(content, "label")),
+        _ => unsupported(kind),
+    }
+}
+
+#[cfg(test)]
+mod tests;
