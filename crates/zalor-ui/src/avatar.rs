@@ -384,6 +384,12 @@ impl<'a> Avatar<'a> {
         self
     }
 
+    /// A corner badge (the slot [`paint_badge`] fills), such as a group role's.
+    pub fn badge(mut self, badge: Option<Badge>) -> Self {
+        self.badge = badge;
+        self
+    }
+
     /// Paints the avatar as a `diameter` circle centred on `center`.
     pub fn paint(&self, ui: &Ui, state: &State, center: Pos2, diameter: f32) {
         let rect = Rect::from_center_size(center, Vec2::splat(diameter));
@@ -569,6 +575,22 @@ pub fn paint_badge(ui: &Ui, center: Pos2, diameter: f32, badge: Badge) {
                 Align2::CENTER_CENTER,
                 icons::CHECK,
                 egui::FontId::proportional(((r - 1.5) * 1.4).round().max(4.0)),
+                Color32::WHITE,
+            );
+        }
+        Badge::Owner | Badge::Deputy => {
+            // The owner's key is gold, the deputy's shield blue; white glyph on the colour.
+            let (fill, glyph) = match badge {
+                Badge::Owner => (rgb(0xf5_a623), crate::group_admin::glyphs::KEY),
+                _ => (rgb(0x00_68ff), crate::group_admin::glyphs::SHIELD),
+            };
+            painter.circle_filled(at, r, look.surface);
+            painter.circle_filled(at, (r - 1.5).max(1.0), fill);
+            painter.text(
+                at,
+                Align2::CENTER_CENTER,
+                glyph,
+                egui::FontId::proportional(((r - 1.5) * 1.3).round().max(4.0)),
                 Color32::WHITE,
             );
         }

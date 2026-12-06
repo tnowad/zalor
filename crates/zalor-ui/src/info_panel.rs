@@ -127,6 +127,7 @@ impl InfoPanel {
     }
 
     /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
+    #[expect(clippy::too_many_lines, reason = "the panel top to bottom")]
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
         let p = theme::palette(ui);
         let mut intents = Vec::new();
@@ -199,9 +200,15 @@ impl InfoPanel {
                     });
                 });
             }
+            if group {
+                self.section(ui, t("gadmin.section"), |ui| {
+                    crate::group_admin::rows(ui, state, conv);
+                });
+            }
             intents.extend(self.tool_sections(ui, state, conv, group));
             self.section(ui, t("info.photos_videos"), |ui| {
                 media_grid(ui, state, &shared.media);
+                crate::group_admin::storage_link(ui, conv, crate::group_admin::StorageTab::Media);
             });
             self.section(ui, t("info.files"), |ui| {
                 list(
@@ -211,6 +218,7 @@ impl InfoPanel {
                     }),
                     t("info.no_files"),
                 );
+                crate::group_admin::storage_link(ui, conv, crate::group_admin::StorageTab::Files);
             });
             self.section(ui, t("info.links"), |ui| {
                 list(
@@ -221,6 +229,7 @@ impl InfoPanel {
                         .map(|url| (icons::LINK, url.clone(), Some(url.as_str()))),
                     t("info.no_links"),
                 );
+                crate::group_admin::storage_link(ui, conv, crate::group_admin::StorageTab::Links);
             });
             ui.add_space(16.0);
             self.shared = Some((conv.clone(), rev, shared));

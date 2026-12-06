@@ -1,0 +1,253 @@
+//! The group link (get, create, revoke, copy) and joining a group by link.
+
+use egui::{Context, RichText, Ui};
+use zalor_model::group_admin::{Action, JoinOutcome, parse_group_link};
+use zalor_model::{AdminCommand, ConvId, State};
+
+use super::glyphs;
+use super::{Out, error_line};
+use crate::i18n::{t, tf};
+use crate::{modal, theme};
+
+pub struct LinkDialog {
+    pub conv: ConvId,
+    copied: bool,
+}
+
+impl LinkDialog {
+    pub fn new(conv: ConvId) -> Self {
+        Self {
+            conv,
+            copied: false,
+        }
+    }
+
+    pub(super) fn show(&mut self, ctx: &Context, state: &State, error: Option<&str>) -> Out {
+        let mut out = Out::default();
+        let ((), closed) = modal::show(
+            ctx,
+            "group-admin-link",
+            t("gadmin.link_title"),
+            440.0,
+            true,
+            |ui| {
+                self.body(ui, state, error, &mut out);
+            },
+        );
+        out.close |= closed;
+        out
+    }
+
+    fn body(&mut self, ui: &mut Ui, state: &State, error: Option<&str>, out: &mut Out) {
+        let p = theme::palette(ui);
+        let admin = state.may(&self.conv, Action::Manage);
+        let info = state.group_admin().info(&self.conv);
+        let link = info.and_then(|i| i.link.as_ref());
+        let approval = info.is_some_and(|i| i.settings.join_appr);
+        let conv = self.conv.clone();
+        ui.add_space(12.0);
+        error_line(ui, error);
+        pad(ui, |ui| {
+            ui.set_max_width(ui.available_width() - 16.0);
+            match (info.is_some_and(|i| i.loaded), link) {
+                (false, None) => {
+                    ui.weak(t("common.loading"));
+                }
+                (_, Some(l)) if l.enabled && l.url.is_some() => {
+                    ui.label(t(if approval {
+                        "gadmin.link_on_approval"
+                    } else {
+                        "gadmin.link_on"
+                    }));
+                }
+                _ => {
+                    ui.label(RichText::new(t("gadmin.link_off")).color(p.text_secondary));
+                }
+            }
+        });
+        ui.add_space(8.0);
+        if let Some(url) = link.filter(|l| l.enabled).and_then(|l| l.url.as_deref()) {
+            pad(ui, |ui| {
+                let mut shown = url.to_owned();
+                ui.add(
+                    egui::TextEdit::singleline(&mut shown)
+                        .desired_width(ui.available_width() - 120.0)
+                        .interactive(true),
+                );
+                if ui
+                    .button(format!("{} {}", glyphs::COPY, t("gadmin.copy_link")))
+                    .clicked()
+                {
+                    ui.ctx().copy_text(url.to_owned());
+                    self.copied = true;
+                }
+            });
+            if self.copied {
+                pad(ui, |ui| {
+                    ui.label(RichText::new(t("gadmin.copied")).color(p.primary));
+                });
+            }
+            ui.add_space(8.0);
+        }
+        if admin {
+            pad(ui, |ui| {
+                let enabled = link.is_some_and(|l| l.enabled);
+                if enabled {
+                    if ui.button(t("gadmin.new_link")).clicked() {
+                        self.copied = false;
+                        out.admin
+                            .push(AdminCommand::EnableLink { conv: conv.clone() });
+                    }
+                    let red = theme::palette(ui).error;
+                    if ui
+                        .button(RichText::new(t("gadmin.turn_off_link")).color(red))
+                        .clicked()
+                    {
+                        out.admin
+                            .push(AdminCommand::DisableLink { conv: conv.clone() });
+                    }
+                } else if ui.button(t("gadmin.turn_on_link")).clicked() {
+                    out.admin
+                        .push(AdminCommand::EnableLink { conv: conv.clone() });
+                }
+            });
+            if link.is_some_and(|l| l.enabled) {
+                pad(ui, |ui| {
+                    ui.label(RichText::new(t("gadmin.new_link_note")).color(p.text_secondary));
+                });
+            }
+        } else {
+            pad(ui, |ui| {
+                ui.label(RichText::new(t("gadmin.link_admin_only")).color(p.text_secondary));
+            });
+        }
+        ui.add_space(12.0);
+    }
+}
+
+/// "Join a group by link".
+pub struct JoinDialog {
+    input: String,
+    /// The link that was looked up or sent last.
+    asked: Option<String>,
+    sent: bool,
+}
+
+impl JoinDialog {
+    pub fn new(link: Option<String>) -> Self {
+        Self {
+            input: link.unwrap_or_default(),
+            asked: None,
+            sent: false,
+        }
+    }
+
+    /// The link in the field, when it is one.
+    pub fn link(&self) -> Option<String> {
+        parse_group_link(&self.input)
+    }
+
+    pub(super) fn show(&mut self, ctx: &Context, state: &State, error: Option<&str>) -> Out {
+        let mut out = Out::default();
+        let ((), closed) = modal::show(
+            ctx,
+            "group-admin-join",
+            t("gadmin.join_title"),
+            420.0,
+            true,
+            |ui| {
+                self.body(ui, state, error, &mut out);
+            },
+        );
+        out.close |= closed;
+        out
+    }
+
+    fn body(&mut self, ui: &mut Ui, state: &State, error: Option<&str>, out: &mut Out) {
+        let p = theme::palette(ui);
+        let link = self.link();
+        if error.is_some() {
+            // A failed join can be tried again.
+            self.sent = false;
+        }
+        ui.add_space(12.0);
+        pad(ui, |ui| {
+            let field = ui.add(
+                egui::TextEdit::singleline(&mut self.input)
+                    .hint_text(t("gadmin.join_hint"))
+                    .desired_width(ui.available_width() - 110.0),
+            );
+            let go = ui
+                .add_enabled(link.is_some(), egui::Button::new(t("gadmin.join_lookup")))
+                .clicked()
+                || (field.lost_focus()
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                    && link.is_some());
+            if go && let Some(l) = &link {
+                self.asked = Some(l.clone());
+                self.sent = false;
+                out.admin
+                    .push(AdminCommand::PreviewLink { link: l.clone() });
+            }
+        });
+        if !self.input.trim().is_empty() && link.is_none() {
+            pad(ui, |ui| {
+                ui.label(RichText::new(t("gadmin.err_link")).color(p.error));
+            });
+        }
+        error_line(ui, error);
+        let admin = state.group_admin();
+        let preview = admin
+            .join_preview()
+            .filter(|pv| Some(&pv.link) == self.asked.as_ref());
+        if let Some(pv) = preview {
+            ui.add_space(8.0);
+            pad(ui, |ui| {
+                ui.vertical(|ui| {
+                    ui.label(RichText::new(&pv.name).font(theme::semibold(15.0)));
+                    ui.label(
+                        RichText::new(tf("gadmin.join_members", &[("n", &pv.members.to_string())]))
+                            .color(p.text_secondary),
+                    );
+                    if !pv.description.is_empty() {
+                        ui.label(&pv.description);
+                    }
+                });
+            });
+            ui.add_space(6.0);
+            pad(ui, |ui| {
+                let join =
+                    egui::Button::new(RichText::new(t("gadmin.join_confirm")).color(p.on_primary))
+                        .fill(p.primary);
+                if ui.add_enabled(!self.sent, join).clicked() {
+                    self.sent = true;
+                    out.admin.push(AdminCommand::JoinLink {
+                        link: pv.link.clone(),
+                    });
+                }
+            });
+        }
+        if self.sent
+            && let Some((l, outcome)) = admin.join_outcome()
+            && Some(l) == self.asked.as_ref()
+        {
+            ui.add_space(6.0);
+            pad(ui, |ui| {
+                let (text, color) = match outcome {
+                    JoinOutcome::Joined => (t("gadmin.join_done"), p.primary),
+                    JoinOutcome::Waiting => (t("gadmin.join_waiting"), p.text),
+                    JoinOutcome::Blocked => (t("gadmin.join_blocked"), p.error),
+                };
+                ui.label(RichText::new(text).color(color));
+            });
+        }
+        ui.add_space(12.0);
+    }
+}
+
+fn pad(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
+    ui.horizontal(|ui| {
+        ui.add_space(16.0);
+        body(ui);
+    });
+}

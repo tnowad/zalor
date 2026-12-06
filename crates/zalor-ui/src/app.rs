@@ -22,6 +22,7 @@ use crate::contacts::ContactsView;
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
 use crate::dialogs::{self, Dialog, DialogAction, DialogContext, Page};
 use crate::frame_stats::FrameStats;
+use crate::group_admin::GroupAdminUi;
 use crate::group_tools::GroupToolsUi;
 use crate::i18n::Lang;
 use crate::info_panel::{self, InfoPanel};
@@ -102,6 +103,7 @@ pub struct UiApp {
     attach: AttachUi,
     /// Poll, reminder and note dialogs.
     tools: GroupToolsUi,
+    admin: GroupAdminUi,
     /// The docked info panel's toggle (wide layout).
     info_open: bool,
     /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
@@ -182,6 +184,7 @@ impl UiApp {
                 attach
             },
             tools: GroupToolsUi::default(),
+            admin: GroupAdminUi::default(),
             info_open: true,
             info_drawer: false,
             mode: LayoutMode::Wide,
@@ -840,6 +843,7 @@ impl UiApp {
         }
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
+        self.admin.show(&ctx, core);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.

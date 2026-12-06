@@ -66,6 +66,8 @@ pub enum MenuItem {
     Mute {
         muted: bool,
     },
+    /// Leave a group: opens the confirmation of `group_admin`.
+    LeaveGroup(ConvId),
     Separator,
 }
 
@@ -119,8 +121,14 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     } else {
         items.push(action(t("list.hide"), ListIntent::Hide(conv.clone(), true)));
     }
-    if c.last_message.is_some() {
+    if c.is_group() {
         items.push(MenuItem::Separator);
+        items.push(MenuItem::LeaveGroup(conv.clone()));
+    }
+    if c.last_message.is_some() {
+        if !c.is_group() {
+            items.push(MenuItem::Separator);
+        }
         items.push(MenuItem::ConfirmDelete(conv.clone()));
     }
     items
@@ -155,6 +163,14 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
                 let label = egui::RichText::new(t("list.delete")).color(red);
                 if ui.button(label).clicked() {
                     out.confirm_delete = Some(c);
+                    ui.close();
+                }
+            }
+            MenuItem::LeaveGroup(c) => {
+                let red = theme::palette(ui).error;
+                let label = egui::RichText::new(t("gadmin.row_leave")).color(red);
+                if ui.button(label).clicked() {
+                    crate::group_admin::request(ui.ctx(), crate::group_admin::Request::Leave(c));
                     ui.close();
                 }
             }
@@ -489,6 +505,7 @@ mod tests {
             .filter_map(|i| match i {
                 MenuItem::Action { label, .. } => Some(*label),
                 MenuItem::ConfirmDelete(_) => Some(t("list.delete")),
+                MenuItem::LeaveGroup(_) => Some(t("gadmin.row_leave")),
                 MenuItem::Labels => Some(t("list.label")),
                 MenuItem::Mute { muted: false } => Some(t("mute.mute")),
                 MenuItem::Mute { muted: true } => Some(t("mute.turn_on")),

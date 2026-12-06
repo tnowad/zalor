@@ -107,6 +107,10 @@ pub enum Badge {
     Online,
     /// The verified tick of an Official Account: 16 px, bottom right.
     Verified,
+    /// A group's owner (the key): 16 px, bottom right.
+    Owner,
+    /// A group's deputy (the shield): 16 px, bottom right.
+    Deputy,
 }
 
 /// The square a badge occupies on an avatar of `diameter` centred on `center`: the official
@@ -115,7 +119,7 @@ pub enum Badge {
 pub fn badge_rect(badge: Badge, center: Pos2, diameter: f32) -> Rect {
     let (full, max_share) = match badge {
         Badge::Online => (12.0, 0.3),
-        Badge::Verified => (16.0, 0.4),
+        Badge::Verified | Badge::Owner | Badge::Deputy => (16.0, 0.4),
     };
     let side = f32::min(full, (diameter * max_share).max(6.0));
     let corner = center + Vec2::splat(diameter / 2.0);
