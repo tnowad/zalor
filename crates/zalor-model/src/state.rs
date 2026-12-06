@@ -9,6 +9,7 @@ use crate::domain::{
     QrImage, Reaction, SyncPhase, SyncStatus,
 };
 use crate::event::{ClientEvent, Command};
+use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::window::MessageWindow;
 
@@ -80,6 +81,7 @@ pub struct State {
     qr_generation: u64,
     next_uid: u64,
     last_local_id: u64,
+    group_tools: GroupTools,
 }
 
 impl State {
@@ -154,6 +156,15 @@ impl State {
     }
 
     /// The running call, if any.
+    /// Polls, reminders and notes.
+    pub fn group_tools(&self) -> &GroupTools {
+        &self.group_tools
+    }
+
+    pub fn group_tools_mut(&mut self) -> &mut GroupTools {
+        &mut self.group_tools
+    }
+
     pub fn call(&self) -> Option<&Call> {
         self.call.as_ref()
     }
@@ -590,6 +601,7 @@ impl State {
             | ClientEvent::CallPhase { .. }
             | ClientEvent::CallPeerMuted { .. }
             | ClientEvent::CallEnded { .. }) => self.apply_call(event),
+            ClientEvent::GroupTools(event) => self.group_tools.apply(event),
         }
         follow_ups
     }
@@ -931,6 +943,7 @@ impl State {
         self.windows.clear();
         self.profiles.clear();
         self.media.clear();
+        self.group_tools.clear();
         self.active = None;
     }
 

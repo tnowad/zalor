@@ -11,6 +11,7 @@
 
 mod domain;
 mod event;
+pub mod group_tools;
 mod ids;
 mod state;
 pub mod text;
@@ -23,6 +24,7 @@ pub use domain::{
     Profile, QrImage, Reaction, Sticker, SyncPhase, SyncStatus,
 };
 pub use event::{ClientEvent, Command};
+pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use state::{HISTORY_PAGE, Media, QrLogin, QrPhase, Session, State};
 pub use window::MessageWindow;

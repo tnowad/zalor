@@ -4,6 +4,7 @@ use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus,
 };
+use crate::group_tools::{ToolCommand, ToolEvent};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 
 /// Something the client (network side) reports. Applied with [`crate::State::apply`].
@@ -145,6 +146,8 @@ pub enum ClientEvent {
         duration_s: u32,
         ts: Timestamp,
     },
+    /// Polls, reminders and notes ([`crate::group_tools`]).
+    GroupTools(ToolEvent),
 }
 
 /// Something the UI asks the client to do.
@@ -200,6 +203,8 @@ pub enum Command {
     FetchMedia {
         url: String,
     },
+    /// Polls, reminders and notes ([`crate::group_tools`]).
+    GroupTools(ToolCommand),
     /// The app is closing.
     Shutdown,
 }
