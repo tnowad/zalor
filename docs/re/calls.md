@@ -1,8 +1,9 @@
-# 1-1 calls: signalling and media
+# Calls: signalling and media
 
 Stage 3. How a Zalo 1-1 voice/video call is offered, answered, declined and ended, how the
-relay, session and keys are handed out, and how audio and video are carried (video: §9). It also maps each step to the
-zalor code in `crates/zalo-call` and `crates/zalo-call-media`.
+relay, session and keys are handed out, and how audio and video are carried (video: §9; group
+calls: §10). It also maps each step to the zalor code in `crates/zalo-call` and
+`crates/zalo-call-media`.
 
 ## 0. Sources and markers
 
@@ -314,7 +315,22 @@ Relays must be IP literals (no DNS).
   **[V-engine]**
 - Muted: keep sending encoded silence. The mute state goes to the phone through 12006.
   **[V-engine]**
-- zcall runs echo cancellation and noise suppression through PipeWire. zalor does none yet.
+- zcall runs echo cancellation and noise suppression through PipeWire (WebRTC's). zalor runs its
+  own on the 16 kHz mic frames (`zalo_call_media::apm::AudioProcessor`, between the mic queue and
+  the encoder; every frame sent to the speaker is its echo reference), in 1-1 and group calls:
+  - AEC: the bulk speaker-to-mic delay from a cross-correlation (up to 500 ms), then a block
+    frequency-domain adaptive filter (64 ms tail; one filter adapts, the other cancels and takes
+    its coefficients when they do better), slower adaptation in double talk, and a per-band
+    residual echo suppressor. On synthetic echo (100 ms, -6 dB) it removes 36 dB; with a
+    near-end talker 32 dB of the echo goes while the talker keeps -1.2 dB (correlation 0.97).
+  - NS: RNNoise through `nnnoiseless` (BSD-3-Clause, pure Rust), at 48 kHz by exact 3x
+    resampling; -38 dB on white noise with the speech level kept.
+  - AGC: target -18 dBFS, at most +20 dB, learned on speech only, limiter at -1 dBFS.
+  - Feature `audio-processing` of `zalo-call-media` (on by default) brings in NS; without it AEC
+    and AGC still run. About 0.6 ms of CPU per 20 ms frame (0.2 ms without NS). The app can turn
+    parts off (`CallDriver::with_audio_processing`; the loopback tests do, since their fake relay
+    echoes our own tone). `webrtc-audio-processing` was not used: its bundled build needs meson,
+    ninja, libclang and a download of abseil.
 
 zalor, `crates/zalo-call-media`:
 
@@ -333,14 +349,10 @@ loopback runs a 48 kHz stereo fake mic through Opus, `RelaySession` SRTP, a fake
 1/17 of packets and swaps pairs, and the jitter buffer, out to a 44.1 kHz fake speaker. It checks
 that the 440 Hz tone survives and that no device is opened.
 
-## 6. Group calls (not implemented)
+## 6. Group calls
 
-Group calls use separate signalling: 12433 `group/requestcall`, 12434 `group/request`, 12436
-answer, 12437 cancel, 12438 endcall, 12439 ringring, 12445 state, 12446 finish, 12097 ping,
-12098 broadcast, 12043 join, 12044 sharescreen. Their controls are `group_*`. They also use an SFU
-(port 3000, ZaviPing, per-member SSRC, `zrtcConfig.srtpKey` or plain RTP). **[V-bundle]** for
-the paths and keys, **[V-engine]** for the flow. `CallEngine` ignores `CallControl::Group`, and
-`zalo_call::zrtp` already has the group packet builders.
+See §10. `CallEngine` ignores `CallControl::Group`; the app hands those controls to
+`zalo_call::group_call::GroupCallEngine`.
 
 ## 7. Wiring calls into the app (not done here)
 
@@ -383,7 +395,8 @@ the paths and keys, **[V-engine]** for the flow. `CallEngine` ignores `CallContr
 - Video (§9.10): whether the phone answers our NACKs with retransmissions, whether it accepts
   our retransmissions (we resend the identical SRTP packet), what `requestaudio2video` (12056)
   does, and the send-side bandwidth estimator (we stay on the start rung).
-- Echo cancellation and noise suppression for the cpal path.
+- Echo cancellation and noise suppression: done in zalor's own pipeline (§5); how it fares
+  against a real room and speakers is not measured.
 
 ## 9. Video
 
@@ -462,7 +475,20 @@ of a video call either.
   and the decoder follows the SPS. **[I]**
 - zalor: `zalo_call::video::plan_from_zrtc_config` reads the ladder (rungs under 100 kb/s are
   dropped, as zcall does) and starts on the highest rung at or under `startupBitrate`: 640x360,
-  15 fps, 300 kb/s with the defaults. **It does not adapt yet** (no bandwidth estimator).
+  15 fps, 300 kb/s with the defaults.
+- zalor adapts (`zalo_call::bwe::RateController`, in `RelaySession`): every packet we send is
+  recorded by its transport-wide sequence; the peer's transport-cc gives the loss and the
+  queueing delay (the median of arrival − send over the last second, minus its minimum over
+  15 s), its report blocks a fallback loss. Once a second: loss above `bweSendSideHighLoss`
+  (10 %), a queue above 150 ms or no transport-cc for 2 s while sending video steps one rung
+  down (two at 30 % loss), at most every 2 s; 4 clean seconds in a row (loss under
+  `bweSendSideLowLoss`, queue under 40 ms, at least 10 packets of transport-cc) step one rung
+  up, not within a backoff after a step down (10 s, doubled up to 60 s when a step up is
+  followed by a step down within 15 s). Report blocks alone never step up. Each change is a
+  `RelayEvent::VideoRung`; the app restarts the encoder at the rung's size, frame rate and
+  bitrate, so the next frame is a key frame. The thresholds are zcall's (`send-rate.js`), the
+  code is zalor's. **[I]** that the phone copes with mid-call size changes (the decoder follows
+  the SPS, §9.4).
 
 ### 9.5 RTCP feedback
 
@@ -510,19 +536,35 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
 - The incoming notice offers "answer without camera": 402 as usual, then 12006 `isOnCam` 0.
   **[V-engine]**
 - Voice to video in the middle of a call: the official desktop client greys the camera button in
-  a voice call (zcall copies this). **[V-engine]** The unused 12056 `requestaudio2video` (§9.1)
-  may be the phones' way; not implemented. **[I]**
+  a voice call (zcall copies this). **[V-engine]** 12056 `requestaudio2video` is only an entry
+  in the bundle's API table: no `sendSignal` case, no wrapper with keys, and no control that
+  could be its counterpart (`audio2video` appears nowhere else in the bundle; zcall never sends
+  or receives it). **[V-bundle]** How the phone app switches (it does, from its in-call camera
+  button) is therefore unknown: its request keys, whether the peer must accept, and whether the
+  1-1 relay session then carries video without renegotiating `extendData.callType` cannot be
+  told from these sources. zalor implements only what is verifiable: the camera button of a
+  voice call is shown greyed out with an explanation, as Zalo PC does. A capture of a phone
+  upgrading a call is needed (§9.10).
 
-### 9.8 Screen sharing (not implemented)
+### 9.8 Screen sharing
 
 - 1-1: 12064 `/api/voicecall/requestsharescreen` `{uidTo, callId, status}` (1 start, 0 stop).
   **[V-bundle]** (wrapper and keys) The screen then **replaces the camera** in the same video
   stream (same SSRC, PT 97 / 98, the same packetization; zcall encodes it at level 4.0, up to
   1280 px, 10 fps, 1.5 Mb/s). **[V-engine]** The peer's `share_screen` control is assumed to be
   `params.type` 1 / 0 like `onoff_camera`. **[I]**
-- Group calls use 12044 and a separate share peer (UID = `shareScreenId`). **[V-engine]**
-- In zalor it would be a screen source in place of the camera (`xcap` is already in `zalor-ui`)
-  plus 12064; left out to keep this change to the camera path.
+- Group calls use 12044 and a separate share peer (UID = `shareScreenId`). **[V-engine]** zalor
+  shares on its camera stream instead (§10.5). **[I]**
+- zalor: `CallEngine::set_sharing` sends 12064 (connected calls only); the app swaps the camera
+  for a screen source (`apps/zalor/src/video.rs` `ScreenCamera`, profile `screen_config`: up to
+  1280x720, 10 fps, `maxShrScreenBr` or 1.5 Mb/s, a key frame at least every 5 s) and back. The
+  source is picked in the call (screens, then windows, listed with `xcap`). A monitor streams
+  through xcap's video recorder: X11, or on Wayland the xdg-desktop-portal screencast over
+  PipeWire (the portal asks the user which screen to share; no extra crate). A window is grabbed
+  10 times a second with `xcap::Window::capture_image` (X11; Wayland compositors do not let
+  clients capture other windows, so pick a screen there). While sharing, the call shows "You are
+  sharing …" with a stop button. Feature `screen-share` (on by default; `cargo dev` leaves it
+  out). The rate controller's rung changes do not touch the screen's profile.
 
 ### 9.9 zalor's code
 
@@ -538,7 +580,9 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
 | test pattern with a frame counter | `zalo_call_media::video::pattern::TestPattern` |
 | camera (feature `camera`) | `zalo_call_media::video::camera` (nokhwa) |
 | camera / decode threads, preview, fake peer | `apps/zalor/src/video.rs` |
-| driver wiring | `apps/zalor/src/real/call.rs` (`CallInput::{Dial{video}, Camera}`) |
+| driver wiring | `apps/zalor/src/real/call.rs` (`CallInput::{Dial{video}, Camera, ShareScreen}`) |
+| send-side rate control on the ladder | `zalo_call::bwe::RateController` (in `RelaySession`, `RelayEvent::VideoRung`) |
+| camera preview while ringing (outgoing, and the incoming prompt); closed on decline | `apps/zalor/src/real/call.rs` (`start_preview`), `zalor_ui::call_bar` |
 | pictures to the UI | `zalor_model::VideoFeed` (latest RGBA per source) |
 | stage, picture-in-picture, controls, corner window, incoming prompt | `zalor_ui` `video_view.rs`, `call_bar.rs` |
 
@@ -555,5 +599,178 @@ simulated video call), `crates/zalor-ui/src/video_tests.rs` (headless UI).
 - A capture of a zalor video call with a phone: the phone's resolution and frame rate with our
   feedback, its RTCP, and whether it NACKs or retransmits.
 - What the phone does with our retransmitted packets (zcall never sent any).
-- The bandwidth estimator (we stay on the start rung, 300 kb/s by default).
-- 12056 `requestaudio2video`, and 1-1 screen sharing on the wire.
+- How the rate controller (§9.4) behaves on real networks; whether the phone retransmits so our
+  NACK-driven loss figures are lower than the transport-cc ones.
+- 12056 `requestaudio2video` (a capture of a phone turning a voice call into a video call), and
+  1-1 screen sharing on the wire (the phone's `share_screen` control).
+
+## 10. Group calls
+
+Group voice and video calls, and how zalor makes them. Sources as in §0: the PC bundle's
+`/api/voicecall/group/*` wrappers and `sendSignal` switch (**[V-bundle]**: paths, keys and their
+order), and zcall-native's `engine-core.js`, `backends/zrtc-media.js`, `rtp.js`,
+`zrtp-packet.js` and `video.js` (**[V-engine]**: the values the macOS `ZaloCall` helper puts in
+those keys, the flow and the media, checked by the zcall authors against a capture of Zalo for
+macOS (2026-10-08) and in live calls with phones (2026-10-01 to 2026-11-28)). **[I]** is
+inferred. zalor has made **no group call** yet; everything here is second-hand or inferred.
+
+### 10.1 Asking for a group call
+
+- The bundle's `makeCall(partners, video, isGroup, cb, groupInfo)` sends the helper `type`
+  5 (voice) / 6 (video), `partner[]` (the invited members' Zalo ids, names, avatars, without
+  us) and `groupInfo {id, name, avatar, maxUsers}` (`id` = the group's Zalo id,
+  `maxUsers` = `group_call_max_users`). The group's header opens a member picker first
+  (`GROUP_CALL` modal). **[V-bundle]**
+- The helper does not repeat the type in 12433: `typeRequest` is the constant 1 for voice and
+  video; the kind goes in 12434's `callType` (0 voice, 1 video). **[V-engine]**
+
+### 10.2 Requests
+
+All are `GET {voice_call domain}{path}?{common params}&params=<AES(JSON)>` like the 1-1 ones; the
+signal number equals the API id. Key order is the bundle's (`JSON.stringify` of the wrapper's
+object); keys the helper leaves undefined are dropped by `JSON.stringify`, so they are not sent.
+`data` values are JsonCpp text (sorted keys, no spaces, trailing `\n`). **[V-bundle]** keys,
+**[V-engine]** values.
+
+| # | path | `params` keys as sent | values |
+|---|---|---|---|
+| 12433 | `group/requestcall` | `groupId, callId, typeRequest, data, partners` | `typeRequest` 1; `data` = `{extraData "", groupAvatar, groupId, groupName, maxUsers, noiseId: JsonCpp([ids])}`; `partners` = JsonCpp of the invited Zalo ids |
+| 12434 | `group/request` | `callId, callType, data, session, partners, groupId` (no `calleeId`) | `data` = `{codec "", data: JsonCpp{groupAvatar, groupName, hostCall, maxUsers, noiseId [ids]}, extendData "", rtcpAddress, rtcpAddressIPv6, rtpAddress, rtpAddressIPv6}` (the SFU in use); without `partners` nobody rang (live 2026-10-01) |
+| 12435 | `group/adduser` | `calleeId, callId, callType, hostCall, data, session, partners` | invite into a running call. zalor fills `data` like 12434's inner data **[I]** and leaves `calleeId` out |
+| 12436 | `group/answer` | `callId, hostCall, data` | `data` = `{callType, codec "", extendData "", groupId, status}`; status 0 accept, 3 decline |
+| 12437 | `group/cancel` | `callId, hostCall, data` | `data` = `{callType, duration 0, extraData "", groupId}` |
+| 12438 | `group/endcall` | `callId, hostCall, data` | `data` = `{callType, duration, extraData "", groupId, status 0}` |
+| 12439 | `group/ringring` | `callId, hostCall, data` | `data` = `{callType 1, extraData "", status 1}` |
+| 12445 | `group/state` | `callId, hostCall, callType` | not sent by the helper; answer not seen |
+| 12446 | `group/finish` | `callId, callType, data, duration, hostCall, status, joinTime` | `data` = JSON `{Codec, RxTotalPkt, TxTotalPkt, sysInfo}`; `status` 50 connected; `joinTime` ms |
+| 12447 | `group/notify` | `callId, hostCall, callType, status, data` | not used |
+| 12097 | `group/ping` | `callId, hostCall, userId, callstate, audiostate, videostate` | every `interval` (9-10 s); lower-case keys on the wire |
+| 12098 | `group/broadcast` | same | our state: `callstate` 3, `audiostate` 1 muted, `videostate` **1 camera off** (the inverse) |
+| 12043 | `group/join` | `userId, callId, hostCall, status, srcJoinCall, audiostate, videostate, data` | **not sent by zcall; values unknown.** zalor has the shape but does not send it |
+| 12044 | `group/sharescreen` | `userId, callId, hostCall, status, audiostate, videostate, data` | `data` = `{shareScreenId}`; the answer names the share peer's UID |
+
+Answers:
+
+- 12433: `status`, `msg`, `callId`, `hostCall` (**our** media UID as the host), `groupId` (a
+  number; kept when it is below 2^31), `interval` (the 12097 period, seconds when small),
+  `callSetting {servers[], session, zrtcConfig}`, `toId` (the UIDs being rung), `noise` (the
+  Zalo ids, as a list in `toId` order or a map) and `failedId`. They come in `data` or in a
+  nested `data` / `params` string. Refused or incomplete (no session, SFU or `hostCall`): no
+  call. **[V-engine]**
+- 12434: `toId` again (the UIDs rung). **[V-engine]**
+- 12097: `error` -3 "List incall empty" is normal while our own call still rings; any other
+  error (e.g. -1 "uid invalid timestamp": we left on another device) ends the call, but only
+  once no media came for 10 s, because the error also came 36 s into a call whose media kept
+  flowing (live 2026-10-01). **[V-engine]**
+
+### 10.3 Controls
+
+| `act` | `data` (fields read) | meaning | |
+|---|---|---|---|
+| `group_request` | `id` (callId), `hostCall`, `groupId`, `receiverId` (our UID), `callType` (1 video), `callSetting` (JSON text: `servers, session, zrtcConfig`), `partnerInfo[] {userId, name, avatar, callState (3 in call), audioState, videoState}`, `interval`, `groupName`, `groupAvatar`, `Dname` | a group call rings us | [V-engine] |
+| `group_answer` | `id`, `userId` / `fromId` | someone joined; our own UID: we answered on another device | [V-engine] |
+| `group_ring_ring` | `id`, `fromId` (the member rung) | | [V-engine] |
+| `group_end_call` / `group_cancel` | `id`, `userId` / `fromId` | a member left; before we answered, from the host or with our UID: the call is over for us (cancelled, or handled on another device); in the call, our UID: we were dropped | [V-engine] |
+| `group_broadcast` | `id`, `userId`, `callState`, `audioState`, `videoState` | a member's state, every few seconds | [V-engine] |
+
+The bundle treats `group_request` like `request` (call notifications off: dropped; a call
+running: `inCallStatus: "zalo"`). **[V-bundle]**
+
+### 10.4 Flow
+
+```
+outgoing: 12433 -> answer {callSetting, hostCall, toId, noise}
+          group InitZRTP (cmd 11, host) to callSetting.servers
+          -> 12434 (Zalo rings the members) -> 12098 -> 12097 every interval
+          nobody in the call after 60 s -> 12437; we leave -> 12438 + 12446
+incoming: group_request -> 12439 -> ring
+          accept: group InitZRTP (cmd 12) -> 12436 status 0 -> 12098 -> 12097 ...
+          decline: 12436 status 3
+```
+
+**[V-engine]** throughout. Details:
+
+- **Members.** The invited are known by Zalo id until UIDs show up. 12433's `toId` / `noise`
+  pair them when the lists line up; a single invitee is whoever answers; with several and no
+  pairing the UIDs replace them nameless (zcall's 3-person call of 2026-11-28). A member is in
+  the call from `group_answer`, a `group_broadcast` with `callState` 3, their first audio, or
+  the SFU's room list. **[V-engine]**
+- **Greeting.** A member who joins after our mic / camera change never saw that 12098, so ours
+  is broadcast again when someone joins and once more 2 s later (live 2026-10-08). **[V-engine]**
+- **Alone.** Everyone else gone (left, or never answered while we were the only one), the
+  helper ends the call (`_countIncallPartner`). **[V-engine]**
+- **Join later.** The PC bundle has no "group call in progress" banner and no join button: the
+  12043 wrapper exists, but nothing in the bundle or zcall sends it, and its `status` /
+  `srcJoinCall` values are unknown. Phones show such a banner. zalor remembers a group call that
+  rang here and was not taken (declined, missed, or rung while in a 1-1 call) for up to 10
+  minutes after the last control about it, unless its host cancelled it, and offers to join it.
+  Joining runs the accept path (group `InitZRTP`, 12436 status 0) with the stored
+  `group_request`. That the server accepts a late 12436 is **[I]**; if the SFU refuses, zalor
+  says so and keeps offering the call.
+
+### 10.5 Media (SFU)
+
+- **Servers.** `callSetting.servers` are SFUs (port 3000), not 1-1 relays. **[V-engine]**
+- **Joining.** Group `InitZRTP`: cmd 11 (host) / 12, sub 4 or 6, payload `u32, u32, session,
+  extra [0, 5, video on, 1]`. Which of four payload layouts the SFU wants is **not settled**
+  (zalo_call::zrtp::GroupInitLayout); a refusal moves on to the next one. The reply has the token
+  but no public address (12 bytes). No P2P. **[V-engine]**
+- **Keep-alive.** `ZaviPing` (cmd 0x33 sub 1, extra `[0, 5, video on]`; the bit tells the SFU we
+  send video) every 5 s (the helper's period is not known). With it: the `VidQual` request
+  (cmd 32 sub 13, `count, (uid, quality id)*`: which layer of each member's camera we want; id
+  0xff without a layer table) and our layer table (sub 12). **[V-engine]**
+- **Per member.** Each member's audio comes down as type 4 and video as 14, SSRC = their UID,
+  each with its own sequence and ROC. The SFU sends cmd 50 with the UIDs in the room, and cmd 3
+  when someone leaves (header UID = who; our UID with reason 1 = the host ended the call, 2 = we
+  were kicked; others ignored, as the helper does). **[V-engine]**
+- **Keys.** `zrtcConfig.srtpKey` only (no fallback to the session as in 1-1); empty means plain
+  RTP (a live call of 2026-10-01 had none). `srtpNoSeq` / `audSrtpNoSeq` switch to AES-CM at
+  index 0 with no tag (`srtp::unprotect_rtp_no_seq`). **[V-engine]** One key for all members:
+  there is no per-participant key.
+- **Our audio.** RTP extensions: audio level (RFC 6464, id 2) and capture time (id 13, NTP);
+  **no transport-cc** (the SFU's feedback only follows video). **[V-engine]**
+- **Our camera.** Simulcast exists (the Mac sends two layers at once: 480x240 / 100 kb/s and
+  720x360 / 300 kb/s, 12 fps), but zalor, like zcall, sends **one layer**: the second spatial
+  row of `zrtcConfig.groupcall.spatialLayers` (sizes = `maxWidth` / `maxHeight` x
+  `factorNum / factorDen`), announced as layer 0 in sub 12. Announcing 0 / 3 / 6 while sending
+  only one froze our tile on the phone (live 2026-10-08). Extensions: abs-send-time (3),
+  transport-cc (5), the SFU layer (12 short / 14 long by `groupcall.codec`: 60/61 short, 4 none)
+  with a per-layer packet counter, capture time (13). PT 98 key / 97 delta. Paced 8 packets per
+  ms. **[V-engine]**
+- **Members' video.** Key frames are told by their NAL units (the group PT is not settled), and
+  the SVC NAL units (14, 15, 20) are dropped so the base layer decodes as AVC. **[V-engine]**
+  zalor asks for the lowest layer (it does not report tile sizes yet). **[I]**
+- **Speaking.** From each member's audio level: on when 4 of the last 10 packets are at or
+  under -50 dBov, off 600 ms after the last such packet. **[V-engine]**
+- **Feedback.** transport-cc (type 5) about the video we receive, every 50 ms; without
+  feedback the SFU kept us on the members' lowest layer. PLI (type 15) per member, at most one a
+  second. **[V-engine]**
+- **Screen.** The helper shares the screen on a second peer (its own socket, `InitZRTP`
+  (`[0, 0xff, 1, 0]`), `ZaviPing`, SSRC = the `shareScreenId` of 12044's answer). zalor does not
+  open that peer: in a group call the screen replaces our camera on our own stream and 12044 is
+  not sent. **[I]** (other clients show it as our camera).
+
+### 10.6 zalor's code
+
+| piece | where |
+|---|---|
+| requests, controls, answers (12433 / 12044 / 12097), `callSetting` | `zalo_call::group` |
+| the state machine: dialling, ringing, accept / decline, members, greeting, ping, alone, cancel / leave / finish, joinable calls, invites | `zalo_call::group_call::GroupCallEngine` |
+| the SFU session: group `InitZRTP` with layout fallback, `ZaviPing`, `VidQual`, room / left, per-member SRTP or plain audio and video, speaking, our audio and paced camera, PLI, transport-cc | `zalo_call::group_media::GroupSession` |
+| driver: signals of both families on one worker, one jitter buffer and decoder per member mixed to the speaker, one decode thread per member's camera | `apps/zalor/src/real/call_group.rs` |
+| model: `Call::group` (members, speaking), `OngoingGroupCall`, `CallCommand` / `CallUpdate` | `zalor_model::call`, `state/call_group.rs` |
+| UI: the header's call buttons start a group call in a group; the incoming group prompt (group, inviter, who is in it, our camera's preview); the grid (tiles, names, muted, ringing, a green ring while speaking); "group call in progress" banner with Join / Join with video | `zalor_ui` `call_bar.rs`, `video_view.rs` |
+
+Tests: `crates/zalo-call/tests/group.rs` (request shapes byte for byte, answers and controls,
+the engine through outgoing / incoming / decline / join later / busy / cancel / ping errors /
+invites, and the session against a fake SFU: layout fallback, retries, per-member decryption,
+plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/call_group.rs`,
+`zalor-ui` `video_tests.rs` (grid, prompts, banner).
+
+### 10.7 Open questions
+
+- A capture of a zalor group call: which `InitZRTP` layout the SFU takes, whether a late 12436
+  is accepted, the `ZaviPing` period.
+- 12043 `group/join` values and when the official clients send it; 12445 `group/state`'s answer
+  (a better way to know whether a missed call is still going on).
+- The member tile size → layer request (`VidQual` ids) and the share peer.
