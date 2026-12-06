@@ -18,6 +18,19 @@ pub enum ConversationAction {
     Call,
     /// The header's info-panel button.
     ToggleInfoPanel,
+    /// The header's back button (single-pane layout): back to the chat list.
+    Back,
+}
+
+/// How the conversation fits the window's layout.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Chrome {
+    /// The info panel is shown (the header toggle's state).
+    pub info_open: bool,
+    /// A back button before the avatar (single-pane layout).
+    pub back: bool,
+    /// Narrow window: the header leaves out the buttons that do nothing yet.
+    pub compact: bool,
 }
 
 const HEADER_HEIGHT: f32 = 68.0;
@@ -25,27 +38,48 @@ const HEADER_AVATAR: f32 = 48.0;
 
 /// The header (docs/ui-reference.md §2 S3): avatar, name and subtitle, then icon buttons: voice
 /// and video call (1-1 chats), add member (groups), search and the info-panel toggle.
-fn header(
-    ui: &mut Ui,
-    state: &State,
-    c: &Conversation,
-    info_open: bool,
-) -> Vec<ConversationAction> {
+fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<ConversationAction> {
     let mut actions = Vec::new();
     let p = crate::theme::palette(ui);
-    let rect = ui.max_rect();
-    let center = egui::pos2(rect.min.x + HEADER_AVATAR / 2.0, rect.center().y);
+    let mut rect = ui.max_rect();
+    if chrome.back {
+        let button = egui::Rect::from_center_size(
+            egui::pos2(rect.min.x + 16.0, rect.center().y),
+            egui::Vec2::splat(32.0),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
+        if crate::widgets::icon_button(
+            &mut child,
+            crate::icons::CARET_LEFT,
+            32.0,
+            "Back to the chat list",
+            true,
+            false,
+        )
+        .clicked()
+        {
+            actions.push(ConversationAction::Back);
+        }
+        rect.min.x += 40.0;
+    }
+    let avatar = if chrome.compact { 40.0 } else { HEADER_AVATAR };
+    let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
     crate::avatar::show(
         ui,
         state,
         center,
-        HEADER_AVATAR,
+        avatar,
         (&c.name, c.id.as_str()),
         c.avatar_url.as_deref(),
     );
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
-    let buttons = if direct { 4.0 } else { 3.0 } * 40.0;
-    let text_left = rect.min.x + HEADER_AVATAR + 12.0;
+    let buttons = match (chrome.compact, direct) {
+        (true, true) => 2.0,
+        (true, false) => 1.0,
+        (false, true) => 4.0,
+        (false, false) => 3.0,
+    } * 40.0;
+    let text_left = rect.min.x + avatar + 12.0;
     let text_width = (rect.max.x - buttons - text_left - 8.0).max(40.0);
     let mut name = egui::text::LayoutJob::simple_singleline(
         c.name.clone(),
@@ -78,18 +112,19 @@ fn header(
         );
     }
 
-    actions.extend(header_buttons(ui, state, direct, info_open));
+    actions.extend(header_buttons(ui, state, direct, chrome));
     actions
 }
 
 /// The header's icon buttons, right to left: info panel, search, then voice and video call
-/// (1-1 chats) or add member (groups).
+/// (1-1 chats) or add member (groups). Compact headers keep only the info panel and the call.
 fn header_buttons(
     ui: &mut Ui,
     state: &State,
     direct: bool,
-    info_open: bool,
+    chrome: Chrome,
 ) -> Vec<ConversationAction> {
+    let info_open = chrome.info_open;
     let mut actions = Vec::new();
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         use crate::widgets::icon_button;
@@ -111,14 +146,16 @@ fn header_buttons(
         {
             actions.push(ConversationAction::ToggleInfoPanel);
         }
-        icon_button(
-            ui,
-            crate::icons::MAGNIFYING_GLASS,
-            32.0,
-            "Search in this conversation: coming soon",
-            false,
-            false,
-        );
+        if !chrome.compact {
+            icon_button(
+                ui,
+                crate::icons::MAGNIFYING_GLASS,
+                32.0,
+                "Search in this conversation: coming soon",
+                false,
+                false,
+            );
+        }
         if direct {
             let idle = state.call().is_none();
             let hint = if idle {
@@ -129,6 +166,9 @@ fn header_buttons(
             if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
                 actions.push(ConversationAction::Call);
             }
+            if chrome.compact {
+                return;
+            }
             icon_button(
                 ui,
                 crate::icons::VIDEO_CAMERA,
@@ -137,7 +177,7 @@ fn header_buttons(
                 false,
                 false,
             );
-        } else {
+        } else if !chrome.compact {
             icon_button(
                 ui,
                 crate::icons::USER_PLUS,
@@ -164,13 +204,13 @@ pub struct ConversationView {
 }
 
 impl ConversationView {
-    /// Shows `conv`. `info_open` is whether the info panel is shown (the header's toggle).
+    /// Shows `conv`, fitted to the window's layout by `chrome`.
     pub fn show(
         &mut self,
         ui: &mut Ui,
         state: &State,
         conv: &ConvId,
-        info_open: bool,
+        chrome: Chrome,
     ) -> Vec<ConversationAction> {
         let mut actions = Vec::new();
         let Some(c) = state.conversation(conv) else {
@@ -182,9 +222,12 @@ impl ConversationView {
             .frame(
                 egui::Frame::new()
                     .fill(crate::theme::palette(ui).surface)
-                    .inner_margin(egui::Margin::symmetric(16, 0)),
+                    .inner_margin(egui::Margin::symmetric(
+                        if chrome.compact { 8 } else { 16 },
+                        0,
+                    )),
             )
-            .show(ui, |ui| actions.extend(header(ui, state, c, info_open)));
+            .show(ui, |ui| actions.extend(header(ui, state, c, chrome)));
 
         egui::Panel::bottom("zalor-composer-panel").show(ui, |ui| {
             ui.add_space(6.0);

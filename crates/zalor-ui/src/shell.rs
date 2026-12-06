@@ -115,6 +115,10 @@ pub trait DesktopHooks {
     /// The status changed since the last call. Also called while the window is closed.
     fn status_changed(&mut self, _status: &ShellStatus) {}
 
+    /// The layout preferences (zoom, chat-list width) changed; store them for the next launch
+    /// ([`crate::LaunchOptions::prefs`]). Not called while a splitter is being dragged.
+    fn prefs_changed(&mut self, _prefs: &crate::UiPrefs) {}
+
     /// The user closed the window. Return `true` to close it to the tray (the process, tray,
     /// notifier and client keep running) instead of quitting.
     fn close_to_tray(&mut self) -> bool {

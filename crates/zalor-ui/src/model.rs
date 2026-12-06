@@ -19,6 +19,10 @@ use zalor_model::{ClientEvent, Command, State};
 use crate::shell::{CallNotice, MessageNotice, PendingNotice, ShellStatus};
 use crate::wiring::{CommandSink, Waker};
 
+/// The longest one batch holds the model lock applying queued events (the first event of a batch
+/// always applies, however long it takes).
+const MAX_BATCH_TIME: Duration = Duration::from_millis(4);
+
 #[derive(Clone, Debug)]
 pub struct ModelOptions {
     /// At most this many client events are applied under one lock, so a large sync does not
@@ -253,7 +257,10 @@ impl ModelCore {
             pump.applied += 1;
             notices.extend(self.apply(event));
         }
-        while pump.applied < cap {
+        // Also bounded in time: a burst of heavy events (history pages during a sync) must not
+        // hold the lock the UI draws under for longer than a frame's slice.
+        let started = Instant::now();
+        while pump.applied < cap && started.elapsed() < MAX_BATCH_TIME {
             match events.try_recv() {
                 Ok(event) => {
                     pump.applied += 1;
@@ -355,6 +362,11 @@ impl ModelThread {
                     if pump.disconnected {
                         log::debug!("model thread finished");
                         return;
+                    }
+                    if pump.more_pending {
+                        // The mutex is not fair: let a waiting UI frame take the lock before the
+                        // next batch does.
+                        thread::yield_now();
                     }
                 }
             })?;

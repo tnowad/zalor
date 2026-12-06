@@ -1,0 +1,383 @@
+//! Headless tests of the responsive layout (docs: [`crate::layout`]) and of the message log's
+//! scrolling: which panes show at a width, the single-pane navigation, the info drawer, modals
+//! in small windows, the remembered list width and zoom, and the scroll position when history
+//! is prepended or new messages arrive.
+
+use std::sync::mpsc;
+
+use egui::{Event, Pos2, vec2};
+use zalor_model::{
+    Account, ClientEvent, Command, ConvId, Conversation, ConversationKind, IncomingMessage,
+    MessageBody, MsgId, Profile, Timestamp, UserId,
+};
+
+use crate::dialogs::{Dialog, Page};
+use crate::layout::{LayoutMode, UiPrefs};
+use crate::model::{ModelOptions, SharedModel};
+use crate::perf_tests::Bench;
+use crate::rail::Section;
+use crate::{icons, layout};
+
+fn texts(output: &egui::FullOutput) -> Vec<String> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    for s in &output.shapes {
+        walk(&s.shape, &mut out);
+    }
+    out
+}
+
+/// The centre of the first painted text equal to `want`.
+fn text_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
+    fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == want => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
+            _ => None,
+        }
+    }
+    output.shapes.iter().find_map(|s| walk(&s.shape, want))
+}
+
+fn painted(output: &egui::FullOutput, want: &str) -> bool {
+    texts(output).iter().any(|t| t == want)
+}
+
+/// A few frames without input; returns the last one's output.
+fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
+    let mut last = None;
+    for _ in 0..n {
+        last = Some(bench.run(Vec::new()).0);
+    }
+    last.expect("at least one frame")
+}
+
+/// Clicks the painted text `label`; returns the output of a frame after the click.
+fn click(bench: &mut Bench, label: &str) -> egui::FullOutput {
+    let output = frames(bench, 1);
+    let pos = text_at(&output, label)
+        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", texts(&output)));
+    click_at(bench, pos)
+}
+
+fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![Event::PointerMoved(pos), button(true)]);
+    bench.run(vec![button(false)]);
+    // Modals and drawers measure themselves on their first frame.
+    frames(bench, 2)
+}
+
+fn message(i: i64, sender: &str) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new(format!("m{i}")),
+        local_id: None,
+        sender: UserId::new(sender),
+        ts: Timestamp(1_700_000_000_000 + i * 60_000),
+        body: MessageBody::Text(format!("tin nhắn số {i}")),
+        reactions: Vec::new(),
+    }
+}
+
+/// Signed in with a group "Nhóm" (`g:1`) of `history` messages (ids `first..first+history`)
+/// and a 1-1 chat with Lan; nothing open.
+fn model(first: i64, history: i64) -> (SharedModel, mpsc::Receiver<Command>) {
+    let (tx, commands) = mpsc::channel();
+    let model = SharedModel::new(
+        Box::new(tx),
+        &ModelOptions {
+            auto_start_login: false,
+            ..ModelOptions::default()
+        },
+    );
+    {
+        let mut core = model.lock();
+        core.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        core.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+            user_id: UserId::new("lan"),
+            display_name: "Nguyễn Lan".into(),
+            avatar_url: None,
+        }]));
+        core.apply(ClientEvent::ConversationsLoaded(vec![
+            Conversation::new(
+                ConvId::new("g:1"),
+                ConversationKind::Group { member_count: 7 },
+                "Nhóm",
+            ),
+            Conversation::new(
+                ConvId::new("u:lan"),
+                ConversationKind::Direct {
+                    peer: UserId::new("lan"),
+                },
+                "Lan",
+            ),
+        ]));
+        if history > 0 {
+            core.apply(ClientEvent::HistoryLoaded {
+                conv: ConvId::new("g:1"),
+                messages: (first..first + history)
+                    .map(|i| message(i, if i % 2 == 0 { "me" } else { "lan" }))
+                    .collect(),
+                has_older: true,
+            });
+        }
+    }
+    (model, commands)
+}
+
+/// The group's chat-list row text: the group icon, then the name.
+fn group_row() -> String {
+    format!("{} Nhóm", icons::USERS)
+}
+
+fn open(bench: &Bench, conv: &str) {
+    let mut core = bench.app.model().lock();
+    let commands = core.state_mut().open_conversation(&ConvId::new(conv));
+    core.dispatch_all(commands);
+}
+
+fn active(bench: &Bench) -> Option<ConvId> {
+    bench.app.model().lock().state().active().cloned()
+}
+
+#[test]
+fn layout_mode_follows_the_window_width() {
+    for (width, mode) in [
+        (480.0, LayoutMode::Narrow),
+        (1000.0, LayoutMode::Medium),
+        (1920.0, LayoutMode::Wide),
+    ] {
+        let (model, _commands) = model(0, 0);
+        let mut bench = Bench::new(model, vec2(width, 800.0));
+        open(&bench, "g:1");
+        let output = frames(&mut bench, 3);
+        assert_eq!(bench.app.mode(), mode, "at {width}");
+        // The docked info panel shows only when wide; narrow has a back button instead of the
+        // rail; the others have the rail and the chat list beside the conversation.
+        assert_eq!(painted(&output, "Group info"), mode == LayoutMode::Wide);
+        assert_eq!(
+            painted(&output, icons::CARET_LEFT),
+            mode == LayoutMode::Narrow
+        );
+        assert_eq!(
+            painted(&output, icons::CHAT_CIRCLE_DOTS),
+            mode != LayoutMode::Narrow
+        );
+        assert_eq!(
+            painted(&output, "Lan"),
+            mode != LayoutMode::Narrow,
+            "chat list"
+        );
+    }
+}
+
+/// Narrow: the list fills the window with a bottom nav bar; opening a chat replaces it with
+/// the conversation and a back button; back returns to the list. Contacts skip the nav column.
+#[test]
+fn narrow_single_pane_navigation() {
+    let (model, _commands) = model(0, 3);
+    let mut bench = Bench::new(model, vec2(480.0, 800.0));
+    let output = frames(&mut bench, 2);
+    assert!(painted(&output, &group_row()) && painted(&output, "Lan"));
+    let bar = text_at(&output, icons::CHAT_CIRCLE_DOTS).expect("bottom bar");
+    assert!(
+        bar.y > 800.0 - layout::NAV_BAR_HEIGHT,
+        "the bar is at the bottom: {bar:?}"
+    );
+    assert!(!painted(&output, "Welcome to zalor"));
+
+    let output = click(&mut bench, &group_row());
+    assert_eq!(active(&bench), Some(ConvId::new("g:1")));
+    assert!(painted(&output, icons::CARET_LEFT), "back button");
+    assert!(painted(&output, "tin nhắn số 2"));
+    assert!(!painted(&output, "Lan"), "the list is gone");
+    assert!(
+        !painted(&output, icons::CHAT_CIRCLE_DOTS),
+        "no nav bar in a chat"
+    );
+
+    let output = click(&mut bench, icons::CARET_LEFT);
+    assert_eq!(active(&bench), None);
+    assert!(painted(&output, &group_row()) && painted(&output, "Lan"));
+
+    // Contacts from the bar: the friends list, without the nav column.
+    let output = click(&mut bench, icons::ADDRESS_BOOK);
+    assert_eq!(bench.app.section(), Section::Contacts);
+    assert!(painted(&output, "Nguyễn Lan"));
+    assert!(!painted(&output, "Groups and communities"));
+    // The bar's settings tile opens the settings modal, which fits the window.
+    let output = click(&mut bench, icons::GEAR_SIX);
+    assert_eq!(bench.app.dialog(), Some(Dialog::Settings(Page::General)));
+    for tab in ["General", "Sync", "About", "Zoom"] {
+        let at = text_at(&output, tab).unwrap_or_else(|| panic!("{tab:?}: {:?}", texts(&output)));
+        assert!(
+            at.x > 0.0 && at.x < 480.0,
+            "{tab:?} at {at:?} is off screen"
+        );
+    }
+}
+
+/// Medium: the info panel is a drawer the header opens and Escape closes.
+#[test]
+fn info_drawer_in_medium_layout() {
+    let (model, _commands) = model(0, 3);
+    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+    open(&bench, "g:1");
+    let output = frames(&mut bench, 2);
+    assert!(!painted(&output, "Group info"));
+    let output = click(&mut bench, icons::SIDEBAR_SIMPLE);
+    assert!(painted(&output, "Group info"), "{:?}", texts(&output));
+    let title = text_at(&output, "Group info").unwrap();
+    assert!(
+        title.x > 1000.0 - crate::info_panel::WIDTH,
+        "on the right: {title:?}"
+    );
+    let escape = Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![escape]);
+    let output = frames(&mut bench, 2);
+    assert!(!painted(&output, "Group info"));
+    // Going wide docks it (open by default there).
+    bench.size = vec2(1600.0, 900.0);
+    let output = frames(&mut bench, 2);
+    assert!(painted(&output, "Group info"));
+}
+
+/// The list's width and the zoom reach the desktop hooks as preferences; saved ones apply.
+#[test]
+fn prefs_are_applied_and_reported() {
+    let (model, _commands) = model(0, 0);
+    let mut bench = Bench::new(model, vec2(1200.0, 800.0));
+    let saved = UiPrefs {
+        zoom: 1.0,
+        chat_list_width: 400.0,
+    };
+    bench.app = crate::UiApp::new(bench.app.model().clone()).with_prefs(saved);
+    frames(&mut bench, 2);
+    assert_eq!(bench.app.prefs(), saved);
+    let ctrl_plus = Event::Key {
+        key: egui::Key::Plus,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::COMMAND,
+    };
+    bench.run(vec![ctrl_plus]);
+    frames(&mut bench, 1);
+    assert!((bench.app.prefs().zoom - 1.1).abs() < 1e-4);
+    assert!((bench.ctx.zoom_factor() - 1.1).abs() < 1e-4);
+}
+
+/// Older history arriving above keeps the message the user is reading where it was.
+#[test]
+fn prepended_history_keeps_the_scroll_position() {
+    let (model, _commands) = model(100, 200);
+    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+    open(&bench, "g:1");
+    bench.settle(500);
+    let wheel = |delta: f32| {
+        vec![
+            Event::PointerMoved(egui::pos2(700.0, 350.0)),
+            Event::MouseWheel {
+                unit: egui::MouseWheelUnit::Point,
+                delta: vec2(0.0, delta),
+                phase: egui::TouchPhase::Move,
+                source: egui::MouseWheelSource::Unknown,
+                modifiers: egui::Modifiers::NONE,
+            },
+        ]
+    };
+    // Scroll up a few screens, away from the top, so no page is requested.
+    for _ in 0..4 {
+        bench.run(wheel(600.0));
+    }
+    // Let the smooth scrolling finish.
+    bench.settle(500);
+    let output = frames(&mut bench, 1);
+    let probe = (100..300)
+        .map(|i| format!("tin nhắn số {i}"))
+        .find(|t| text_at(&output, t).is_some_and(|p| p.y > 200.0 && p.y < 500.0))
+        .expect("a message mid-screen");
+    let before = text_at(&output, &probe).unwrap();
+
+    bench.app.model().lock().apply(ClientEvent::HistoryLoaded {
+        conv: ConvId::new("g:1"),
+        messages: (0..100).map(|i| message(i, "lan")).collect(),
+        has_older: false,
+    });
+    bench.settle(500);
+    let output = frames(&mut bench, 2);
+    let after = text_at(&output, &probe).expect("still on screen");
+    assert!(
+        (after.y - before.y).abs() < 2.0,
+        "{probe:?} moved from {before:?} to {after:?}"
+    );
+
+    // Scrolled up, a new message from someone else does not move the view...
+    bench
+        .app
+        .model()
+        .lock()
+        .apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("g:1"),
+            message: message(1000, "lan"),
+        });
+    let output = frames(&mut bench, 3);
+    let still = text_at(&output, &probe).expect("still on screen");
+    assert!((still.y - before.y).abs() < 2.0);
+    assert!(!painted(&output, "tin nhắn số 1000"));
+    // ...but one the user sends brings it to the bottom.
+    let sent = bench.app.model().lock().state_mut().send_text(
+        &ConvId::new("g:1"),
+        "vừa gửi",
+        Timestamp(1_800_000_000_000),
+    );
+    assert!(sent.is_some());
+    let output = frames(&mut bench, 3);
+    assert!(painted(&output, "vừa gửi"), "{:?}", texts(&output));
+}
+
+/// At the bottom, new messages keep the log pinned to the newest.
+#[test]
+fn new_messages_follow_when_at_the_bottom() {
+    let (model, _commands) = model(0, 100);
+    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+    open(&bench, "g:1");
+    bench.settle(500);
+    assert!(painted(&frames(&mut bench, 1), "tin nhắn số 99"));
+    for i in 0..3 {
+        bench
+            .app
+            .model()
+            .lock()
+            .apply(ClientEvent::MessageReceived {
+                conv: ConvId::new("g:1"),
+                message: message(500 + i, "lan"),
+            });
+        let output = frames(&mut bench, 2);
+        assert!(painted(&output, &format!("tin nhắn số {}", 500 + i)));
+    }
+}

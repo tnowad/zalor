@@ -2,7 +2,7 @@
 //! avatar and name, quick actions, then collapsible sections for members, photos and videos,
 //! files and links found in the loaded messages.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, Vec2, vec2};
 use zalor_model::{
@@ -21,40 +21,46 @@ const SHOWN: usize = 8;
 pub struct InfoPanel {
     /// Collapsed sections, by title.
     collapsed: HashMap<&'static str, bool>,
+    /// What [`collect`] found, for the conversation and window revision it was built from:
+    /// scanning every loaded message for links each frame was a hot spot with long histories.
+    shared: Option<(ConvId, u64, Shared)>,
 }
 
-/// Pictures, files and links of the loaded messages, newest first.
+/// Pictures (name, url, video), files and links of the loaded messages, newest first.
 #[derive(Default)]
-struct Shared<'a> {
-    media: Vec<(&'a str, Option<&'a str>, bool)>,
-    files: Vec<(&'a str, u64)>,
+struct Shared {
+    media: Vec<(String, Option<String>, bool)>,
+    files: Vec<(String, u64)>,
     links: Vec<String>,
 }
 
-fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared<'a> {
+fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared {
     let mut shared = Shared::default();
+    let mut seen = HashSet::new();
     for m in messages.rev() {
         match &m.body {
             MessageBody::Attachment(a) => match a.kind {
                 AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } => {
-                    shared.media.push((&a.name, a.preview_url(), false));
+                    let url = a.preview_url().map(str::to_owned);
+                    shared.media.push((a.name.clone(), url, false));
                 }
                 AttachmentKind::Video { .. } => {
-                    shared.media.push((&a.name, a.preview_url(), true));
+                    let url = a.preview_url().map(str::to_owned);
+                    shared.media.push((a.name.clone(), url, true));
                 }
                 AttachmentKind::File | AttachmentKind::Voice => {
-                    shared.files.push((&a.name, a.size));
+                    shared.files.push((a.name.clone(), a.size));
                 }
             },
             MessageBody::Link(l) => {
-                if !shared.links.contains(&l.url) {
+                if seen.insert(l.url.clone()) {
                     shared.links.push(l.url.clone());
                 }
             }
             MessageBody::Text(text) | MessageBody::Rich(zalor_model::RichText { text, .. }) => {
                 for range in find_links(text) {
                     let url = link_url(&text[range]);
-                    if !shared.links.contains(&url) {
+                    if seen.insert(url.clone()) {
                         shared.links.push(url);
                     }
                 }
@@ -66,6 +72,39 @@ fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared
 }
 
 impl InfoPanel {
+    /// The panel as a drawer over the window's right edge, above a scrim (medium and narrow
+    /// layouts). Returns whether the user closed it: its close button, a click on the scrim or
+    /// Escape.
+    pub fn drawer(&mut self, ctx: &egui::Context, state: &State, conv: &ConvId) -> bool {
+        let screen = ctx.content_rect();
+        let size = vec2(WIDTH.min(screen.width()), screen.height());
+        let style = ctx.style_of(ctx.theme());
+        let p = theme::palette_of(style.visuals.dark_mode);
+        let id = egui::Id::unique("zalor-info-drawer");
+        let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, Vec2::ZERO);
+        let mut close = false;
+        let response = egui::Modal::new(id)
+            .area(area)
+            .backdrop_color(p.scrim)
+            .frame(
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .shadow(style.visuals.window_shadow),
+            )
+            .show(ctx, |ui| {
+                ui.set_min_size(size);
+                ui.set_max_size(size);
+                let top = ui.max_rect().right_top();
+                self.show(ui, state, conv);
+                let button = Rect::from_min_size(top + vec2(-44.0, 18.0), Vec2::splat(32.0));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
+                close =
+                    crate::widgets::icon_button(&mut child, icons::X, 32.0, "Close", true, false)
+                        .clicked();
+            });
+        close || response.should_close()
+    }
+
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) {
         let p = theme::palette(ui);
         let Some(c) = state.conversation(conv) else {
@@ -112,12 +151,19 @@ impl InfoPanel {
             quick_actions(ui, group, c.is_pinned());
             ui.add_space(12.0);
 
-            let shared = collect(
-                state
-                    .messages(conv)
-                    .into_iter()
-                    .flat_map(MessageWindow::iter),
-            );
+            let rev = state.messages(conv).map_or(0, MessageWindow::rev);
+            if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {
+                let shared = collect(
+                    state
+                        .messages(conv)
+                        .into_iter()
+                        .flat_map(MessageWindow::iter),
+                );
+                self.shared = Some((conv.clone(), rev, shared));
+            }
+            let Some((_, _, shared)) = self.shared.take() else {
+                return;
+            };
             if let ConversationKind::Group { member_count } = c.kind {
                 self.section(ui, "Members", |ui| {
                     ui.horizontal(|ui| {
@@ -152,6 +198,7 @@ impl InfoPanel {
                 );
             });
             ui.add_space(16.0);
+            self.shared = Some((conv.clone(), rev, shared));
         });
     }
 
@@ -235,7 +282,7 @@ fn quick_actions(ui: &mut Ui, group: bool, pinned: bool) {
 }
 
 #[expect(clippy::cast_precision_loss, reason = "at most eight tiles")]
-fn media_grid(ui: &mut Ui, state: &State, media: &[(&str, Option<&str>, bool)]) {
+fn media_grid(ui: &mut Ui, state: &State, media: &[(String, Option<String>, bool)]) {
     let p = theme::palette(ui);
     if media.is_empty() {
         empty(ui, "No photos or videos in the loaded messages");
@@ -259,6 +306,7 @@ fn media_grid(ui: &mut Ui, state: &State, media: &[(&str, Option<&str>, bool)]) 
             ),
             Vec2::splat(side),
         );
+        let url = url.as_deref();
         let texture = url.and_then(|u| media::texture(ui, state, u));
         if let Some(texture) = texture.filter(|_| !video) {
             egui::Image::new(&texture)
@@ -278,13 +326,13 @@ fn media_grid(ui: &mut Ui, state: &State, media: &[(&str, Option<&str>, bool)]) 
         }
         let response = ui
             .interact(tile, ui.scope_id().with(("media", i)), Sense::click())
-            .on_hover_text(*name);
+            .on_hover_text(name.as_str());
         if let Some(url) = url
             && response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
         {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
     }
     more(ui, media.len());
@@ -413,9 +461,9 @@ mod tests {
             message(5, MessageBody::Text("again https://x.test".into())),
         ];
         let shared = collect(messages.iter());
-        let media: Vec<(&str, bool)> = shared.media.iter().map(|m| (m.0, m.2)).collect();
+        let media: Vec<(&str, bool)> = shared.media.iter().map(|m| (m.0.as_str(), m.2)).collect();
         assert_eq!(media, [("c.mp4", true), ("a.jpg", false)]);
-        assert_eq!(shared.files, [("b.pdf", 2048)]);
+        assert_eq!(shared.files, [("b.pdf".to_owned(), 2048)]);
         assert_eq!(shared.links, ["https://x.test", "https://www.y.test"]);
     }
 }

@@ -2,7 +2,7 @@
 //! to the UI. New-message notices reach the [`Notifier`] from the model thread instead
 //! ([`zalor_ui::NoticeSink`]), so they do not depend on the window.
 
-use zalor_ui::{DesktopHooks, ShellSender, ShellStatus};
+use zalor_ui::{DesktopHooks, ShellSender, ShellStatus, UiPrefs};
 
 use crate::notify::Notifier;
 use crate::settings::SharedSettings;
@@ -54,6 +54,10 @@ impl DesktopHooks for DesktopIntegration {
             notifier.attended();
         }
         self.attended = attended;
+    }
+
+    fn prefs_changed(&mut self, prefs: &UiPrefs) {
+        self.settings.update(|s| s.set_ui_prefs(*prefs));
     }
 
     fn close_to_tray(&mut self) -> bool {

@@ -5,16 +5,20 @@
 //! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
 //! status to the desktop hooks on every pass, with or without a window.
 
+use std::time::Instant;
+
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
-use zalor_model::{Command, Session, State};
+use zalor_model::{Command, ConvId, Session, State};
 
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
 use crate::chat_list::ChatList;
 use crate::contacts::ContactsView;
-use crate::conversation::{ConversationAction, ConversationView};
+use crate::conversation::{Chrome, ConversationAction, ConversationView};
 use crate::dialogs::{self, Dialog, DialogAction, Page};
+use crate::frame_stats::FrameStats;
 use crate::info_panel::{self, InfoPanel};
+use crate::layout::{self, LayoutMode, UiPrefs};
 use crate::lifecycle::{Effect, Lifecycle, Surface};
 use crate::login::{LoginAction, LoginScreen};
 use crate::message_log::LogAction;
@@ -30,8 +34,6 @@ pub(crate) fn document_id() -> ViewportId {
 
 /// The login page background (light theme): a pale tint of the brand indigo.
 const LOGIN_BG: Color32 = Color32::from_rgb(0xee, 0xf0, 0xff);
-/// The narrowest the conversation gets before the info panel hides.
-const MIN_CONVERSATION: f32 = 420.0;
 
 /// The empty state when no conversation is open: the zalor icon and a hint.
 fn empty_state(ui: &mut Ui) {
@@ -71,7 +73,7 @@ impl WindowSpec {
             .with_title(&self.title)
             .with_app_id(&self.app_id)
             .with_inner_size(size.unwrap_or(Self::DEFAULT_SIZE))
-            .with_min_inner_size([760.0, 480.0])
+            .with_min_inner_size(layout::MIN_WINDOW)
     }
 }
 
@@ -82,10 +84,17 @@ pub struct UiApp {
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
-    /// The info panel's toggle. Until the user uses it, the panel hides while the window is too
-    /// narrow for it (`info_chosen`).
+    /// The docked info panel's toggle (wide layout).
     info_open: bool,
-    info_chosen: bool,
+    /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
+    info_drawer: bool,
+    /// The layout of the last drawn frame.
+    mode: LayoutMode,
+    /// Zoom and chat-list width: applied at start, kept current, and reported to the desktop
+    /// hooks when they change (`reported_prefs`).
+    prefs: UiPrefs,
+    reported_prefs: UiPrefs,
+    stats: FrameStats,
     section: Section,
     dialog: Option<Dialog>,
     lifecycle: Lifecycle,
@@ -125,7 +134,11 @@ impl UiApp {
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
             info_open: true,
-            info_chosen: false,
+            info_drawer: false,
+            mode: LayoutMode::Wide,
+            prefs: UiPrefs::default(),
+            reported_prefs: UiPrefs::default(),
+            stats: FrameStats::from_env(),
             section: Section::default(),
             dialog: None,
             lifecycle: Lifecycle::new(surface),
@@ -144,6 +157,20 @@ impl UiApp {
     pub fn with_desktop(mut self, desktop: Desktop) -> Self {
         self.desktop = Some(desktop);
         self
+    }
+
+    /// Starts with the layout preferences the app saved. The caller applies the zoom to the
+    /// egui context ([`crate::launch`] does).
+    #[must_use]
+    pub fn with_prefs(mut self, prefs: UiPrefs) -> Self {
+        self.prefs = prefs.sanitized();
+        self.reported_prefs = self.prefs;
+        self
+    }
+
+    /// The current layout preferences.
+    pub fn prefs(&self) -> UiPrefs {
+        self.prefs
     }
 
     pub fn model(&self) -> &SharedModel {
@@ -192,6 +219,12 @@ impl UiApp {
         {
             desktop.hooks.status_changed(&status);
             self.last_status = Some(status);
+        }
+        if let Some(desktop) = &mut self.desktop
+            && self.reported_prefs != self.prefs
+        {
+            desktop.hooks.prefs_changed(&self.prefs);
+            self.reported_prefs = self.prefs;
         }
     }
 
@@ -321,8 +354,11 @@ impl UiApp {
 
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
+        let started = Instant::now();
+        layout::zoom_keys(ui.ctx());
         let model = self.model.clone();
         let mut core = model.lock();
+        let lock_wait = started.elapsed();
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.main_screen(ui, &mut core);
         } else {
@@ -352,6 +388,27 @@ impl UiApp {
         }
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
+        drop(core);
+        self.prefs.zoom = ui.ctx().zoom_factor();
+        let time = ui.input(|i| i.time);
+        self.stats.record(time, started.elapsed(), lock_wait);
+        self.stats.show(ui.ctx());
+    }
+
+    /// The layout of the last drawn frame.
+    #[cfg(test)]
+    pub(crate) fn mode(&self) -> LayoutMode {
+        self.mode
+    }
+
+    #[cfg(test)]
+    pub(crate) fn section(&self) -> Section {
+        self.section
+    }
+
+    #[cfg(test)]
+    pub(crate) fn dialog(&self) -> Option<Dialog> {
+        self.dialog
     }
 
     /// Errors while signed out (a failed login, a stopped client) above the login screen.
@@ -416,13 +473,30 @@ impl UiApp {
 
     fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let p = theme::palette(ui);
-        let rail_action = egui::Panel::left("zalor-rail")
-            .exact_size(rail::WIDTH)
-            .resizable(false)
-            .show_separator_line(false)
-            .frame(egui::Frame::new().fill(p.rail_bg))
-            .show(ui, |ui| rail::show(ui, core.state(), self.section))
-            .inner;
+        let mode = LayoutMode::for_width(ui.max_rect().width());
+        self.mode = mode;
+        let in_conversation = self.section == Section::Messages && core.state().active().is_some();
+        let rail_action = if !mode.single_pane() {
+            egui::Panel::left("zalor-rail")
+                .exact_size(rail::WIDTH)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(p.rail_bg))
+                .show(ui, |ui| rail::show(ui, core.state(), self.section))
+                .inner
+        } else if !in_conversation {
+            // Single pane: the rail becomes a bottom bar under the lists; an open
+            // conversation has its back button instead.
+            egui::Panel::bottom("zalor-nav-bar")
+                .exact_size(layout::NAV_BAR_HEIGHT)
+                .resizable(false)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(p.rail_bg))
+                .show(ui, |ui| rail::show_bar(ui, core.state(), self.section))
+                .inner
+        } else {
+            None
+        };
         match rail_action {
             Some(RailAction::Section(section)) => self.section = section,
             Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
@@ -431,8 +505,8 @@ impl UiApp {
         }
         Self::call_bar(ui, core);
         match self.section {
-            Section::Messages => self.messages_section(ui, core),
-            Section::Contacts => self.contacts_section(ui, core),
+            Section::Messages => self.messages_section(ui, core, mode),
+            Section::Contacts => self.contacts_section(ui, core, mode),
         }
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state()) {
             Self::dialog_action(core, action);
@@ -446,55 +520,118 @@ impl UiApp {
             .inner_margin(egui::Margin::symmetric(8, 12))
     }
 
-    fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
-        egui::Panel::left("zalor-chat-list")
+    /// Banners and the chat list (the left column, or the whole window in narrow mode).
+    fn chat_list_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let gone = core.client_gone();
+        if let Some(action) = banners::show(ui, core.state(), gone) {
+            Self::banner_action(core, action);
+        }
+        if let Some(conv) = self.chat_list.show(ui, core.state()) {
+            let commands = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(commands);
+        }
+    }
+
+    /// The resizable left column of the medium and wide layouts. Its width is remembered
+    /// ([`UiPrefs::chat_list_width`]) once a drag ends.
+    fn left_column(&mut self, ui: &mut Ui, id: &str, mode: LayoutMode) -> egui::Panel {
+        let range = layout::list_range(mode, ui.max_rect().width());
+        egui::Panel::left(id.to_owned())
             .resizable(true)
-            .default_size(320.0)
-            .size_range(260.0..=480.0)
+            .default_size(self.prefs.chat_list_width.clamp(range.min, range.max))
+            .size_range(range)
             .frame(Self::list_frame(ui))
-            .show(ui, |ui| {
-                let gone = core.client_gone();
-                if let Some(action) = banners::show(ui, core.state(), gone) {
-                    Self::banner_action(core, action);
+    }
+
+    /// Remembers the left column's width, unless the user is still dragging it.
+    fn note_column_width(&mut self, ui: &Ui, width: f32) {
+        if !ui.input(|i| i.pointer.any_down()) && (width - self.prefs.chat_list_width).abs() >= 1.0
+        {
+            self.prefs.chat_list_width = width.round();
+        }
+    }
+
+    fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
+        let active = core.state().active().cloned();
+        if mode.single_pane() {
+            // One pane: the list, or the open conversation with a back button.
+            match active {
+                None => {
+                    egui::CentralPanel::default()
+                        .frame(Self::list_frame(ui))
+                        .show(ui, |ui| self.chat_list_pane(ui, core));
                 }
-                if let Some(conv) = self.chat_list.show(ui, core.state()) {
-                    let commands = core.state_mut().open_conversation(&conv);
-                    core.dispatch_all(commands);
+                Some(conv) => self.conversation_pane(ui, core, &conv, mode),
+            }
+        } else {
+            let width = self
+                .left_column(ui, "zalor-left-column", mode)
+                .show(ui, |ui| self.chat_list_pane(ui, core))
+                .response
+                .rect
+                .width();
+            self.note_column_width(ui, width);
+            match active {
+                None => {
+                    egui::CentralPanel::default()
+                        .frame(egui::Frame::new().fill(theme::palette(ui).chat_bg))
+                        .show(ui, empty_state);
                 }
-            });
-        let Some(conv) = core.state().active().cloned() else {
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(theme::palette(ui).chat_bg))
-                .show(ui, empty_state);
-            return;
-        };
-        // Until the user toggles it, the info panel shows only while the conversation keeps a
-        // usable width.
-        let wide = ui.available_width() >= info_panel::WIDTH + MIN_CONVERSATION;
-        let show_info = self.info_open && (wide || self.info_chosen);
-        if show_info {
+                Some(conv) => self.conversation_pane(ui, core, &conv, mode),
+            }
+        }
+        if mode.info_docked() || core.state().active().is_none() {
+            self.info_drawer = false;
+        }
+        if self.info_drawer
+            && let Some(conv) = core.state().active().cloned()
+            && self.info.drawer(ui.ctx(), core.state(), &conv)
+        {
+            self.info_drawer = false;
+        }
+    }
+
+    /// The open conversation, with the docked info panel in the wide layout.
+    fn conversation_pane(
+        &mut self,
+        ui: &mut Ui,
+        core: &mut ModelCore,
+        conv: &ConvId,
+        mode: LayoutMode,
+    ) {
+        let docked = mode.info_docked() && self.info_open;
+        if docked {
             egui::Panel::right("zalor-info")
                 .exact_size(info_panel::WIDTH)
                 .resizable(false)
                 .frame(egui::Frame::new().fill(theme::palette(ui).surface))
-                .show(ui, |ui| self.info.show(ui, core.state(), &conv));
+                .show(ui, |ui| self.info.show(ui, core.state(), conv));
         }
+        let chrome = Chrome {
+            info_open: if mode.info_docked() {
+                self.info_open
+            } else {
+                self.info_drawer
+            },
+            back: mode.single_pane(),
+            compact: mode.single_pane(),
+        };
         egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(ui, |ui| {
-                for action in self.conversation.show(ui, core.state(), &conv, show_info) {
+                for action in self.conversation.show(ui, core.state(), conv, chrome) {
                     let command = match action {
                         ConversationAction::Send(text) => {
-                            core.state_mut().send_text(&conv, &text, time_fmt::now())
+                            core.state_mut().send_text(conv, &text, time_fmt::now())
                         }
                         ConversationAction::Log(LogAction::LoadOlder) => {
-                            core.state_mut().request_older(&conv)
+                            core.state_mut().request_older(conv)
                         }
                         ConversationAction::Log(LogAction::Retry(local_id)) => {
-                            core.state_mut().retry_send(&conv, local_id)
+                            core.state_mut().retry_send(conv, local_id)
                         }
                         ConversationAction::Log(LogAction::React { uid, emoji }) => {
-                            core.state().react(&conv, uid, &emoji)
+                            core.state().react(conv, uid, &emoji)
                         }
                         ConversationAction::Log(LogAction::OpenFile { url, name }) => {
                             core.state_mut().open_file(&url, &name)
@@ -503,10 +640,18 @@ impl UiApp {
                             core.state_mut().save_file(&url, &name)
                         }
                         ConversationAction::SyncFromPhone => core.state_mut().start_sync(),
-                        ConversationAction::Call => core.state_mut().start_call(&conv),
+                        ConversationAction::Call => core.state_mut().start_call(conv),
                         ConversationAction::ToggleInfoPanel => {
-                            self.info_open = !show_info;
-                            self.info_chosen = true;
+                            if mode.info_docked() {
+                                self.info_open = !self.info_open;
+                            } else {
+                                self.info_drawer = !self.info_drawer;
+                            }
+                            None
+                        }
+                        ConversationAction::Back => {
+                            core.state_mut().close_conversation();
+                            self.info_drawer = false;
                             None
                         }
                     };
@@ -515,13 +660,17 @@ impl UiApp {
             });
     }
 
-    fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
-        egui::Panel::left("zalor-contacts-nav")
-            .resizable(true)
-            .default_size(320.0)
-            .size_range(260.0..=480.0)
-            .frame(Self::list_frame(ui))
-            .show(ui, ContactsView::nav);
+    fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
+        // The nav column has one working entry so far; narrow windows go straight to it.
+        if !mode.single_pane() {
+            let width = self
+                .left_column(ui, "zalor-left-column", mode)
+                .show(ui, ContactsView::nav)
+                .response
+                .rect
+                .width();
+            self.note_column_width(ui, width);
+        }
         let open = egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(ui, |ui| self.contacts.show(ui, core.state()))
