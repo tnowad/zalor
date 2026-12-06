@@ -1,0 +1,210 @@
+//! [`DesktopIntegration`]: the app's [`DesktopHooks`], tying the tray, notifications and settings
+//! to the UI. New-message notices reach the [`Notifier`] from the model thread instead
+//! ([`zalor_ui::NoticeSink`]), so they do not depend on the window.
+
+use zalor_ui::{DesktopHooks, ShellSender, ShellStatus};
+
+use crate::notify::Notifier;
+use crate::settings::SharedSettings;
+use crate::tray::{self, Tray, TrayActions, TrayModel, TrayPresence};
+
+pub struct DesktopIntegration {
+    settings: SharedSettings,
+    shell: ShellSender,
+    notifier: Option<Notifier>,
+    tray: Option<Box<dyn Tray>>,
+    presence: TrayPresence,
+    attended: bool,
+    warned_no_tray: bool,
+}
+
+impl DesktopIntegration {
+    pub fn new(settings: SharedSettings, shell: ShellSender, notifier: Option<Notifier>) -> Self {
+        Self {
+            settings,
+            shell,
+            notifier,
+            tray: None,
+            presence: TrayPresence::default(),
+            attended: true,
+            warned_no_tray: false,
+        }
+    }
+}
+
+impl DesktopHooks for DesktopIntegration {
+    fn started(&mut self) {
+        // On the main thread with the event loop running: what tray-icon needs on macOS.
+        let actions = TrayActions {
+            shell: self.shell.clone(),
+            settings: self.settings.clone(),
+        };
+        self.tray = tray::start(actions, &self.presence);
+    }
+
+    fn status_changed(&mut self, status: &ShellStatus) {
+        if let Some(tray) = &mut self.tray {
+            tray.update(&TrayModel::from_status(status));
+        }
+        let attended = status.attended();
+        if attended
+            && !self.attended
+            && let Some(notifier) = &self.notifier
+        {
+            notifier.attended();
+        }
+        self.attended = attended;
+    }
+
+    fn close_to_tray(&mut self) -> bool {
+        if !self.settings.get().close_to_tray {
+            return false;
+        }
+        if self.presence.get() {
+            return true;
+        }
+        if !self.warned_no_tray {
+            self.warned_no_tray = true;
+            log::info!("close-to-tray is on, but no tray icon is shown; quitting instead");
+        }
+        false
+    }
+
+    fn exiting(&mut self) {
+        if let Some(tray) = &mut self.tray {
+            tray.shutdown();
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zalor_ui::{Waker, shell_channel};
+
+    use super::*;
+    use crate::settings::Settings;
+
+    #[test]
+    fn close_to_tray_needs_a_tray() {
+        let (shell, _rx) = shell_channel(&Waker::new());
+        let settings = SharedSettings::new(Settings::default(), None);
+        let mut desktop = DesktopIntegration::new(settings.clone(), shell, None);
+        // No tray started.
+        assert!(!desktop.close_to_tray());
+        desktop.presence.set(true);
+        assert!(desktop.close_to_tray());
+        settings.update(|s| s.close_to_tray = false);
+        assert!(!desktop.close_to_tray());
+    }
+
+    /// With no UI at all (the window closed to the tray), the model thread applies the fake
+    /// backend's group pings: unread counts grow, notices carry resolved names and a status that
+    /// says nobody is looking, and a burst becomes coalesced notifications. Pings into the open
+    /// conversation also count as unread and notify while the window is closed.
+    #[test]
+    fn pings_become_notifications_while_closed() {
+        use std::sync::{Arc, Mutex};
+        use std::time::{Duration, Instant};
+
+        use zalor_model::{Command, ConvId};
+        use zalor_ui::{
+            MessageNotice, ModelOptions, ModelThread, NoticeSink, SharedModel, event_channel,
+        };
+
+        use crate::backend::ClientThread;
+        use crate::fake::{FakeBackend, FakeScript};
+        use crate::notify::{CoalesceLimits, Coalescer, Toast, should_notify};
+
+        type Seen = Arc<Mutex<Vec<(MessageNotice, ShellStatus)>>>;
+        struct Record(Seen);
+        impl NoticeSink for Record {
+            fn message_arrived(&mut self, notice: MessageNotice, status: &ShellStatus) {
+                self.0.lock().unwrap().push((notice, status.clone()));
+            }
+        }
+        let count = |seen: &Seen| seen.lock().unwrap().len();
+
+        let ms = Duration::from_millis;
+        let script = FakeScript {
+            expire_first_qr: false,
+            qr_lifetime: Duration::from_mins(1),
+            scan_after: ms(5),
+            confirm_after: ms(5),
+            history_delay: ms(5),
+            ack_after: ms(5),
+            reply_after: ms(5),
+            ping_every: ms(30),
+            ..FakeScript::default()
+        };
+        let (sink, events) = event_channel();
+        let (client, commands) = ClientThread::spawn(FakeBackend::new(script), sink).unwrap();
+        let model = SharedModel::new(Box::new(commands), &ModelOptions::default());
+        let seen = Seen::default();
+        let thread = ModelThread::spawn(
+            model.clone(),
+            events,
+            Waker::new(),
+            Some(Box::new(Record(seen.clone()))),
+        )
+        .unwrap();
+        let wait_for = |n: usize| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while count(&seen) < n {
+                assert!(Instant::now() < deadline, "no pings from the fake backend");
+                std::thread::sleep(ms(5));
+            }
+        };
+        wait_for(3);
+
+        {
+            let seen = seen.lock().unwrap();
+            let (first, status) = &seen[0];
+            assert_eq!(first.conv.as_str(), "nhom-gia-dinh");
+            assert_eq!(first.conv_name, "Nhóm Gia Đình");
+            assert!(first.group);
+            assert_eq!(first.sender_name, "Mẹ");
+            assert!(first.preview.starts_with("Tin nhắn mới số 1"));
+            assert!(!status.attended());
+            // The fake starts with 2 + 5 unread; each ping in the group adds one.
+            assert_eq!(status.unread, 8);
+            assert_eq!(seen[1].1.unread, 9);
+
+            // Closed, so the burst becomes one notification and one "N new messages".
+            let settings = Settings::default();
+            let mut coalescer = Coalescer::new(CoalesceLimits::default());
+            let t0 = Instant::now();
+            let mut toasts = Vec::new();
+            for (notice, status) in seen.iter().take(3) {
+                assert!(should_notify(&settings, status));
+                toasts.extend(coalescer.push(notice.clone(), t0));
+            }
+            toasts.extend(coalescer.poll(t0 + Duration::from_secs(5)));
+            assert_eq!(toasts.len(), 2);
+            assert!(matches!(&toasts[1], Toast::Conversation { count, .. } if *count == 2));
+        }
+
+        // The group was open when the window closed: its pings still count and notify.
+        let group = ConvId::new("nhom-gia-dinh");
+        {
+            let mut core = model.lock();
+            let open = core.state_mut().open_conversation(&group);
+            core.dispatch_all(open);
+            core.set_presence(false, false);
+        }
+        let before = count(&seen);
+        wait_for(before + 2);
+        {
+            let core = model.lock();
+            assert_eq!(core.state().active(), Some(&group));
+            assert!(core.state().conversation(&group).unwrap().unread >= 2);
+            let seen = seen.lock().unwrap();
+            let (notice, status) = seen.last().unwrap();
+            assert_eq!(notice.conv, group);
+            assert!(!status.attended());
+        }
+
+        model.lock().dispatch(Command::Shutdown);
+        assert!(client.join(Duration::from_secs(5)));
+        assert!(thread.join(Duration::from_secs(5)));
+    }
+}

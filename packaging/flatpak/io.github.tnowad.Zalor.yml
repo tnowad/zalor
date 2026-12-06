@@ -1,0 +1,59 @@
+# Flatpak manifest for the zalor desktop app (docs/packaging.md, "Flatpak").
+#
+# Builds offline, as Flathub requires: cargo-sources.json lists every crate and the storytold
+# egui/winit git checkouts from Cargo.lock. Generate it first with generate-sources.sh (it is
+# not committed).
+#
+# The `zalor` source below is the local checkout. A Flathub submission replaces it with
+#   - type: git
+#     url: https://github.com/tnowad/zalor.git
+#     tag: vX.Y.Z
+#     commit: <sha>
+id: io.github.tnowad.Zalor
+runtime: org.freedesktop.Platform
+runtime-version: '26.08'
+sdk: org.freedesktop.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.rust-stable
+command: zalor-desktop
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  # wgpu (Vulkan or GL).
+  - --device=dri
+  # Call audio (playback and microphone). cpal uses ALSA; the runtime's alsa-lib sends the
+  # default device to PulseAudio (PipeWire's pulse server on most hosts), so this socket is all
+  # ALSA needs: no --device=all or --filesystem for /dev/snd. It also grants the microphone.
+  - --socket=pulseaudio
+  # notify-rust talks to the notification server directly.
+  - --talk-name=org.freedesktop.Notifications
+  # Tray (ksni, StatusNotifierItem). ksni owns org.kde.StatusNotifierItem-<pid>-<n>; the app is
+  # pid 2 inside the sandbox and creates one tray.
+  - --talk-name=org.kde.StatusNotifierWatcher
+  - --own-name=org.kde.StatusNotifierItem-2-1
+  # Session secrets go to the Secret Service (keyring crate, zalo-client).
+  - --talk-name=org.freedesktop.secrets
+build-options:
+  append-path: /usr/lib/sdk/rust-stable/bin
+  env:
+    CARGO_HOME: /run/build/zalor/cargo
+    CARGO_NET_OFFLINE: 'true'
+modules:
+  - name: zalor
+    buildsystem: simple
+    build-commands:
+      - cargo --offline fetch --manifest-path Cargo.toml --verbose
+      - cargo --offline build --release --locked -p zalor
+      - packaging/linux/install-files.sh --no-cli target/release /app
+    sources:
+      - type: dir
+        path: ../..
+        skip:
+          - target
+          - scratch
+          - .flatpak-builder
+          - packaging/flatpak/build-dir
+          - packaging/flatpak/repo
+      - cargo-sources.json

@@ -1,0 +1,52 @@
+[package]
+name = "zalo-client"
+description = "Zalo session: login, device trust, message sync"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# Authors of the ported code (README.md, "Third-party notices").
+authors = ["RFS-ADRENO", "truong9c2208", "JustKemForFun", "ctdoteam1110 / thanhdo1110"]
+
+[features]
+default = ["keyring"]
+# Keep session secrets (zpw_enk, cookies, refresh token) in the OS keyring.
+# Without it they are stored in the 0600 session file.
+keyring = ["dep:keyring"]
+# Typed calls whose shapes were NOT captured on the wire (1-1 send, stickers,
+# reactions, recall); taken from the endpoints table and zca-js. See
+# src/api/unverified.rs.
+unverified-api = []
+# `zalo_client::testing`: the scripted transport and other test doubles, for
+# tests in dependent crates.
+testing = []
+
+[dependencies]
+zalo-proto.workspace = true
+# zalo-realtime does not depend on zalo-client; the glue lives here (src/realtime.rs).
+zalo-realtime.workspace = true
+# Sync V2 crypto, framing and payload decoding (src/sync2).
+zalo-sync.workspace = true
+base64.workspace = true
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+directories.workspace = true
+log.workspace = true
+getrandom = "0.2"
+# Linux uses the blocking Secret Service client (needs libdbus at build time).
+keyring = { version = "3", optional = true, features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+md-5.workspace = true
+# Only for `install_crypto_provider`; the same version and provider reqwest uses.
+rustls = { workspace = true, features = ["ring", "std"] }
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "cookies", "http2", "charset"] }
+serde.workspace = true
+serde_json = { workspace = true, features = ["raw_value"] }
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "sync", "time"] }
+url = "2"
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt", "time", "test-util"] }
+
+[lints]
+workspace = true

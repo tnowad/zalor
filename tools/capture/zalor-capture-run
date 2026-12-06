@@ -1,0 +1,111 @@
+#!/usr/bin/env bash
+# Start the patched official client (zalo-for-linux, `npm start`) with capture on.
+#
+#   tools/capture/zalor-capture-run [--raw] [--session NAME] [--zfl DIR]
+#                                   [--profile DIR | --real-profile] [-- electron args]
+#
+# --raw           keep secrets (session keys, cookies, message text). Local test vectors only.
+# --session NAME  capture session name (default: current date-time)
+# --zfl DIR       zalo-for-linux checkout (default: $ZALO_FOR_LINUX or ~/Projects/zalo-for-linux)
+# --profile DIR   Zalo profile for the throwaway account, used as XDG_CONFIG_HOME so the
+#                 client keeps its data in DIR/ZaloData (default: ~/.local/share/zalor-capture-profile)
+# --real-profile  use your normal ~/.config/ZaloData instead (not recommended)
+#
+# Output: ${ZALOR_CAPTURE_DIR:-${XDG_DATA_HOME:-~/.local/share}/zalor-capture}/<session>/
+# This script only sets environment variables and runs the client; it sends nothing itself.
+# It refuses to start (exit 1) when app/ lacks the Linux native modules (unpatched
+# zalo-for-linux tree) or when the capture patch is missing or outdated (--status).
+set -euo pipefail
+
+raw=0
+session=""
+zfl="${ZALO_FOR_LINUX:-$HOME/Projects/zalo-for-linux}"
+data_home="${XDG_DATA_HOME:-$HOME/.local/share}"
+profile="$data_home/zalor-capture-profile"
+real_profile=0
+while [ $# -gt 0 ]; do
+  case "$1" in
+    --raw) raw=1; shift ;;
+    --session) session="${2:?--session needs a name}"; shift 2 ;;
+    --zfl) zfl="${2:?--zfl needs a directory}"; shift 2 ;;
+    --profile) profile="${2:?--profile needs a directory}"; shift 2 ;;
+    --real-profile) real_profile=1; shift ;;
+    -h|--help) sed -n '2,18p' "$0"; exit 0 ;;
+    --) shift; break ;;
+    *) echo "unknown option: $1" >&2; exit 2 ;;
+  esac
+done
+
+here="$(cd "$(dirname "$0")" && pwd)"
+app="$zfl/app"
+preload="$app/main-dist/preload-render.js"
+if [ ! -f "$preload" ]; then
+  echo "error: $preload not found (run npm run extract and npm run apply-patches in $zfl first)" >&2
+  exit 1
+fi
+
+# An extracted but unpatched app logs in, then stalls in the DB migration
+# forever, because the Linux sqlite3 / db-cross-v4 natives are missing
+# (docs/re/zalo-for-linux-post-login-stall.md). Refuse to start on such a tree.
+case "$(uname -m)" in
+  x86_64|amd64) arch=x64 ;;
+  aarch64|arm64) arch=arm64 ;;
+  armv7l) arch=arm ;;
+  *) arch="$(uname -m)" ;;
+esac
+libs="$app/native/nativelibs"
+missing=0
+for f in "$libs/sqlite3/binding/napi-v6-linux-$arch/node_sqlite3.node" \
+         "$libs/db-cross-v4/prebuilt/linux/electron/$arch/db-cross-v4-native.node"; do
+  if [ ! -f "$f" ]; then
+    echo "error: missing ${f#"$zfl/"}" >&2
+    missing=1
+  fi
+done
+if [ "$missing" = 1 ]; then
+  echo "error: $app is not patched for Linux (missing native modules); the client would stall after login." >&2
+  echo "  Run in $zfl: npm run build:native && npm run prepare-app, then re-apply the capture patch:" >&2
+  echo "  node $here/patch-zalor-capture.js $app" >&2
+  exit 1
+fi
+
+# The capture patch must be installed, and current: an outdated sink would
+# redact with old rules.
+if ! status_out="$(node "$here/patch-zalor-capture.js" --status "$app" 2>&1)"; then
+  printf '%s\n' "$status_out" >&2
+  echo "error: capture patch not installed or outdated. Run:" >&2
+  echo "  node $here/patch-zalor-capture.js $app" >&2
+  exit 1
+fi
+
+umask 077
+base="${ZALOR_CAPTURE_DIR:-$data_home/zalor-capture}"
+mkdir -p "$base"
+chmod 700 "$base"
+session="${session:-$(date +%Y%m%d-%H%M%S)}"
+[ "$raw" = 1 ] && session="$session-raw"
+
+if [ "$real_profile" = 1 ]; then
+  # Same profile as the normal client: a running instance would swallow this launch.
+  if pgrep -f "$zfl/node_modules/electron" >/dev/null 2>&1; then
+    echo "error: the client is already running; quit it from the tray first" >&2
+    exit 1
+  fi
+else
+  mkdir -p "$profile"
+  chmod 700 "$profile"
+  export XDG_CONFIG_HOME="$profile"
+  echo "profile: $profile/ZaloData (throwaway account only)" >&2
+fi
+
+export ZALOR_CAPTURE=1
+export ZALOR_CAPTURE_SESSION="$session"
+export ZALOR_CAPTURE_DIR="$base"
+if [ "$raw" = 1 ]; then
+  export ZALOR_CAPTURE_RAW=1
+  echo "RAW capture: the output will contain live session secrets. Keep it local." >&2
+fi
+echo "capture session: $base/$session" >&2
+
+cd "$zfl"
+exec npm start -- "$@"

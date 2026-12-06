@@ -1,0 +1,89 @@
+[package]
+name = "zalor"
+description = "zalor desktop app (egui)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[[bin]]
+name = "zalor-desktop"
+path = "src/main.rs"
+
+[dependencies]
+zalor-model.workspace = true
+zalor-ui.workspace = true
+zalo-client.workspace = true
+zalo-realtime.workspace = true
+# 1-1 voice calls (docs/re/calls.md §7): the sans-IO engine and relay session, and the audio
+# pipeline with real devices through cpal (ALSA on Linux: building needs libasound2-dev).
+zalo-call.workspace = true
+zalo-call-media = { path = "../../crates/zalo-call-media", features = ["cpal"] }
+base64.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
+log.workspace = true
+qrcode.workspace = true
+env_logger.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+# Parses picture URLs for Command::FetchMedia (the transport takes a url::Url).
+url = "2"
+# Desktop integration (docs/stage2-ui.md §4.4 step 6): single instance, settings, notifications,
+# tray. All pure Rust on Linux (zbus, no libdbus or GTK).
+interprocess = "2.2"
+directories.workspace = true
+# 4.18 is the last release on zbus 5, which accesskit_unix and ksni already use; 4.19 moved to
+# zbus 6 and would build a second D-Bus stack.
+notify-rust = "~4.18"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+
+[target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
+tray-icon = { version = "0.28", default-features = false }
+
+# build.rs embeds packaging/icons/zalor.ico into the Windows exe (MIT).
+[target.'cfg(windows)'.build-dependencies]
+winresource = { version = "0.1", default-features = false }
+
+[dev-dependencies]
+zalo-client = { workspace = true, features = ["testing"] }
+zalo-realtime = { workspace = true, features = ["testing"] }
+# The phone side of Sync V2 for the end-to-end sync test.
+zalo-sync.workspace = true
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+
+[lints]
+workspace = true
+
+# cargo-packager (https://github.com/crabnebula-dev/cargo-packager) builds the Windows NSIS
+# installer and the macOS .app (packaging/macos/build-macos.sh, .github/workflows/release.yml).
+# Paths are relative to this file. Linux packages use the recipes in packaging/ instead; see
+# docs/packaging.md.
+[package.metadata.packager]
+product-name = "zalor"
+identifier = "io.github.tnowad.Zalor"
+description = "Unofficial native Zalo client"
+homepage = "https://github.com/tnowad/zalor"
+publisher = "zalor contributors"
+authors = ["zalor contributors"]
+copyright = "Copyright (c) zalor contributors. Not affiliated with Zalo or VNG."
+category = "SocialNetworking"
+license-file = "../../LICENSE"
+icons = [
+    "../../packaging/icons/zalor.icns",
+    "../../packaging/icons/zalor.ico",
+    "../../packaging/icons/png/32x32.png",
+    "../../packaging/icons/png/128x128.png",
+    "../../packaging/icons/png/256x256.png",
+]
+binaries = [{ path = "zalor-desktop", main = true }]
+
+[package.metadata.packager.macos]
+minimum-system-version = "11.0"
+info-plist-path = "../../packaging/macos/Info.plist"
+
+[package.metadata.packager.nsis]
+installer-icon = "../../packaging/icons/zalor.ico"
+installer-mode = "currentUser"

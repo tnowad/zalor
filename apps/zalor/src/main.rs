@@ -1,0 +1,176 @@
+//! zalor desktop app.
+//!
+//! Bootstrap: logging, single instance, settings, the client thread with its tokio runtime, the
+//! model thread that applies client events, desktop integration (tray, notifications,
+//! close-to-tray) and the UI on the main thread through `zalor_ui::launch`. The client is
+//! [`real::RealBackend`] (zalo-client and zalo-realtime); `--fake` or `ZALOR_FAKE=1` selects the
+//! scripted [`fake::FakeBackend`] instead, for development without an account.
+//!
+//! The process outlives the window: with close-to-tray on, closing the window destroys it (or, on
+//! X11, unmaps it) while the tray, the notifier, the model thread and the client keep running.
+//! `launch` returns only when the app quits (docs/stage2-ui.md §5).
+//!
+//! Not done yet (docs/stage2-ui.md §4.4): window placement, keyring session, start guard, start on
+//! login.
+
+mod backend;
+mod desktop;
+mod fake;
+mod notify;
+mod real;
+mod settings;
+mod single_instance;
+mod tray;
+
+use std::process::ExitCode;
+use std::time::Duration;
+
+use zalor_model::Command;
+
+use backend::ClientThread;
+use desktop::DesktopIntegration;
+use fake::{FakeBackend, FakeScript};
+use notify::{CoalesceLimits, Notifier, SystemToaster};
+use real::{RealBackend, SystemPlatform};
+use settings::{AppDirs, SharedSettings};
+use single_instance::{Instance, InstancePaths};
+use zalor_ui::{
+    Desktop, LaunchOptions, ModelOptions, ModelThread, NoticeSink, SharedModel, ShellRequest,
+    Waker, event_channel, shell_channel,
+};
+
+/// `--fake` or `ZALOR_FAKE=1`: run on the scripted fake backend.
+fn use_fake_backend() -> bool {
+    std::env::args().skip(1).any(|a| a == "--fake")
+        || std::env::var("ZALOR_FAKE").is_ok_and(|v| v == "1")
+}
+
+/// Starts the client thread on the real backend, or the fake one.
+fn spawn_client(
+    fake: bool,
+    events: zalor_ui::EventSink,
+) -> std::io::Result<(ClientThread, backend::TokioCommandSink)> {
+    if fake {
+        log::info!("using the fake backend (--fake / ZALOR_FAKE=1)");
+        ClientThread::spawn(FakeBackend::new(FakeScript::from_env()), events)
+    } else {
+        ClientThread::spawn(RealBackend::new(SystemPlatform), events)
+    }
+}
+
+fn main() -> ExitCode {
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    zalo_client::install_crypto_provider();
+    let fake = use_fake_backend();
+
+    let waker = Waker::new();
+    let (shell, shell_requests) = shell_channel(&waker);
+    let dirs = AppDirs::locate();
+
+    // Single instance first: a second launch only has to knock and leave.
+    let _instance = if let Some(dirs) = &dirs {
+        let paths = InstancePaths::in_dir(&dirs.runtime, "zalor");
+        let activate = shell.clone();
+        let token = single_instance::launch_token();
+        match single_instance::acquire(&paths, token.as_deref(), move |a| {
+            log::info!(
+                "another launch asked to show the window (token: {:?})",
+                a.token
+            );
+            activate.send(ShellRequest::Show);
+        }) {
+            Ok(Instance::Primary(guard)) => Some(guard),
+            Ok(Instance::Secondary) => {
+                log::info!("zalor is already running; asked it to show its window");
+                return ExitCode::SUCCESS;
+            }
+            Err(e @ single_instance::InstanceError::NoAnswer(_)) => {
+                log::error!("{e}");
+                return ExitCode::FAILURE;
+            }
+            Err(e) => {
+                log::warn!("{e}; continuing without single-instance support");
+                None
+            }
+        }
+    } else {
+        log::warn!("no home directory; settings are not saved and single instance is off");
+        None
+    };
+
+    let config_dir = dirs.as_ref().map(|d| d.config.clone());
+    let loaded = config_dir
+        .as_deref()
+        .map(settings::load)
+        .unwrap_or_default();
+    log::info!("settings: {loaded:?}");
+    let settings = SharedSettings::new(loaded, config_dir);
+
+    let notifier = Notifier::spawn(
+        settings.clone(),
+        CoalesceLimits::default(),
+        SystemToaster::new(shell.clone()),
+    )
+    .map_err(|e| log::warn!("notifications are off: cannot start their thread: {e}"))
+    .ok();
+    let desktop = Desktop {
+        hooks: Box::new(DesktopIntegration::new(settings, shell, notifier.clone())),
+        requests: shell_requests,
+    };
+
+    let (events_tx, events_rx) = event_channel();
+    let (client, commands) = match spawn_client(fake, events_tx) {
+        Ok(pair) => pair,
+        Err(e) => {
+            log::error!("cannot start the client thread: {e}");
+            return ExitCode::FAILURE;
+        }
+    };
+    // The real backend decides on its own: a stored session signs in, otherwise it starts the QR
+    // login. The fake one waits to be asked.
+    let model_options = ModelOptions {
+        auto_start_login: fake,
+        ..ModelOptions::default()
+    };
+    let model = SharedModel::new(Box::new(commands), &model_options);
+    let model_thread = match ModelThread::spawn(
+        model.clone(),
+        events_rx,
+        waker.clone(),
+        notifier.map(|n| Box::new(n) as Box<dyn NoticeSink>),
+    ) {
+        Ok(thread) => thread,
+        Err(e) => {
+            log::error!("cannot start the model thread: {e}");
+            model.lock().dispatch(Command::Shutdown);
+            client.join(Duration::from_secs(3));
+            return ExitCode::FAILURE;
+        }
+    };
+
+    let options = LaunchOptions {
+        // Wayland app_id / X11 WM_CLASS: the desktop file's name (packaging/linux), so the
+        // compositor matches the window, its icon and its notifications to it.
+        app_id: notify::DESKTOP_ENTRY.into(),
+        title: "zalor".into(),
+    };
+    let result = zalor_ui::launch(&options, &waker, model.clone(), Some(desktop));
+
+    // Quit (from the tray or the window): `UiApp::on_exit` sent `Command::Shutdown`. Send it again
+    // in case the UI never started. The client thread ends and drops its event sender, which ends
+    // the model thread.
+    model.lock().dispatch(Command::Shutdown);
+    client.join(Duration::from_secs(3));
+    model_thread.join(Duration::from_secs(1));
+
+    match result {
+        Ok(surface) => {
+            log::debug!("quit ({surface:?})");
+            ExitCode::SUCCESS
+        }
+        Err(e) => {
+            log::error!("cannot open the window: {e}");
+            ExitCode::FAILURE
+        }
+    }
+}

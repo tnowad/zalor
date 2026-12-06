@@ -1,0 +1,80 @@
+[workspace]
+members = ["crates/*", "apps/*"]
+resolver = "3"
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.95"
+license = "BSD-3-Clause"
+
+[workspace.dependencies]
+zalo-backup = { path = "crates/zalo-backup" }
+zalo-proto = { path = "crates/zalo-proto" }
+zalo-client = { path = "crates/zalo-client" }
+zalo-realtime = { path = "crates/zalo-realtime" }
+zalo-sync = { path = "crates/zalo-sync" }
+zalo-call = { path = "crates/zalo-call" }
+thiserror = "2.0.12"
+anyhow = "1"
+clap = { version = "4", features = ["derive", "env"] }
+aes = "0.9"
+cbc = { version = "0.2", features = ["alloc"] }
+aes-gcm = { version = "0.11", default-features = false, features = ["aes", "alloc"] }
+md-5 = "0.11"
+base64 = "0.22.1"
+flate2 = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1.0.140"
+lzma-rs = "0.3"
+directories = "6"
+# Features are chosen per crate; zalo-client and zalo-realtime both use the ring provider.
+rustls = { version = "0.23", default-features = false }
+# Stage 2 desktop app (docs/stage2-ui.md). egui/eframe resolve to the storytold fork through
+# [patch.crates-io] below.
+zalor-model = { path = "crates/zalor-model" }
+zalor-ui = { path = "crates/zalor-ui" }
+egui = { version = "0.37", default-features = false }
+eframe = { version = "0.37", default-features = false }
+tokio = { version = "1", default-features = false }
+log = "0.4"
+chrono = { version = "0.4", default-features = false }
+image = { version = "0.25", default-features = false }
+qrcode = { version = "0.14", default-features = false }
+env_logger = { version = "0.11", default-features = false }
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+unused_must_use = "deny"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+pedantic = { level = "warn", priority = -1 }
+module_name_repetitions = "allow"
+missing_errors_doc = "allow"
+missing_panics_doc = "allow"
+must_use_candidate = "allow"
+cast_possible_truncation = "allow"
+
+# The storytold egui/winit fork that craft-libs pins (craft-libs@80a65f84 Cargo.toml), for its
+# Vietnamese IME patches. [patch] only applies at the workspace root; keep this block identical to
+# craft-libs' at the pinned rev (docs/stage2-ui.md §1.2), except that entries for crates not in
+# zalor's Cargo.lock are left out because cargo warns about unused patches. Add them back from
+# craft-libs when they appear: egui_extras, egui_kittest, egui_system_font_provider,
+# egui_demo_lib, egui_inspection.
+[patch.crates-io]
+ecolor = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+emath = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+epaint = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+epaint_default_fonts = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui-winit = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui-wgpu = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+egui_glow = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+eframe = { git = "https://github.com/storytold/egui.git", rev = "399fc6e0ea65059e37de680f11ebbd177bf7d4ff" }
+winit = { git = "https://github.com/storytold/winit.git", rev = "3fd7ae64762f82a73b78bd24f453f82c4291067d" }

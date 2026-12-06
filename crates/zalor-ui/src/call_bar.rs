@@ -1,0 +1,193 @@
+//! The call UI: the incoming-call prompt (a modal with accept and decline) and, during a call,
+//! the in-call bar with the peer, the state or duration, mute and hang up. Drawn while
+//! [`zalor_model::State::call`] is set.
+
+use egui::{Button, Color32, RichText, Ui, vec2};
+use zalor_model::{Call, CallPhase, Timestamp, format_duration};
+
+use crate::{avatar, icons, modal, theme};
+
+/// What the user asked for in the call bar.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallAction {
+    Answer,
+    Decline,
+    HangUp,
+    Mute(bool),
+}
+
+const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
+const RED: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
+
+/// The state line: "Calling…", "Ringing…", "1:05", ...
+pub fn status_text(call: &Call, now: Timestamp) -> String {
+    let kind = if call.video { "video call" } else { "call" };
+    match call.phase {
+        CallPhase::Dialing => "Calling…".to_owned(),
+        CallPhase::Ringing => "Ringing…".to_owned(),
+        CallPhase::Incoming => format!("Incoming {kind}"),
+        CallPhase::Connecting => "Connecting…".to_owned(),
+        CallPhase::Connected => format_duration(call.elapsed_secs(now)),
+        CallPhase::Ending => "Ending…".to_owned(),
+    }
+}
+
+fn filled(text: &str, fill: Color32) -> Button<'static> {
+    Button::new(
+        RichText::new(text.to_owned())
+            .color(Color32::WHITE)
+            .font(theme::semibold(14.0)),
+    )
+    .fill(fill)
+    .corner_radius(16)
+    .min_size(vec2(96.0, 32.0))
+}
+
+/// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
+/// as a top panel of `ui` (docs/ui-reference.md §5 step 0).
+pub fn show(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+    let action = if call.phase == CallPhase::Incoming {
+        incoming(ui.ctx(), call, now)
+    } else {
+        bar(ui, call, now)
+    };
+    // The duration (and the ringing state) change without client events.
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(500));
+    action
+}
+
+/// The in-call bar: accent fill, white text, mute and hang up.
+fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    egui::Panel::top("zalor-call-bar")
+        .exact_size(44.0)
+        .frame(
+            egui::Frame::new()
+                .fill(p.primary)
+                .inner_margin(egui::Margin::symmetric(16, 0)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                let on = p.on_primary;
+                ui.label(RichText::new(icons::PHONE).size(18.0).color(on));
+                ui.label(
+                    RichText::new(&call.peer_name)
+                        .font(theme::semibold(15.0))
+                        .color(on),
+                );
+                ui.label(RichText::new(status_text(call, now)).color(on));
+                if call.peer_muted && call.phase == CallPhase::Connected {
+                    ui.label(
+                        RichText::new(format!("{} muted", icons::MICROPHONE_SLASH))
+                            .color(on.gamma_multiply(0.8)),
+                    )
+                    .on_hover_text("They muted their microphone");
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if call.phase == CallPhase::Ending {
+                        ui.spinner();
+                        return;
+                    }
+                    if ui.add(filled("Hang up", RED)).clicked() {
+                        action = Some(CallAction::HangUp);
+                    }
+                    let (label, fill) = if call.muted {
+                        ("Unmute", Color32::from_black_alpha(90))
+                    } else {
+                        ("Mute", Color32::from_white_alpha(40))
+                    };
+                    if ui
+                        .add(filled(label, fill))
+                        .on_hover_text("Mute or unmute your microphone")
+                        .clicked()
+                    {
+                        action = Some(CallAction::Mute(!call.muted));
+                    }
+                });
+            });
+        });
+    action
+}
+
+/// The incoming-call prompt: who calls, accept and decline.
+fn incoming(ctx: &egui::Context, call: &Call, now: Timestamp) -> Option<CallAction> {
+    let mut action = None;
+    modal::show(
+        ctx,
+        "zalor-incoming-call",
+        "Incoming call",
+        360.0,
+        false,
+        |ui| {
+            let p = theme::palette(ui);
+            ui.add_space(20.0);
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), egui::Sense::hover());
+                avatar::paint(
+                    ui.painter(),
+                    rect.center(),
+                    72.0,
+                    &call.peer_name,
+                    call.conv.as_str(),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    RichText::new(&call.peer_name)
+                        .font(theme::semibold(17.0))
+                        .color(p.text),
+                );
+                ui.add_space(4.0);
+                ui.label(RichText::new(status_text(call, now)).color(p.text_secondary));
+                ui.add_space(20.0);
+                ui.horizontal(|ui| {
+                    let width = 2.0 * 96.0 + 16.0;
+                    ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
+                    ui.spacing_mut().item_spacing.x = 16.0;
+                    if ui.add(filled("Decline", RED)).clicked() {
+                        action = Some(CallAction::Decline);
+                    }
+                    if ui.add(filled("Accept", GREEN)).clicked() {
+                        action = Some(CallAction::Answer);
+                    }
+                });
+                ui.add_space(20.0);
+            });
+        },
+    );
+    action
+}
+
+#[cfg(test)]
+mod tests {
+    use zalor_model::{ConvId, UserId};
+
+    use super::*;
+
+    fn call(phase: CallPhase) -> Call {
+        Call {
+            call_id: Some(1),
+            conv: ConvId::new("u:1"),
+            peer: UserId::new("1"),
+            peer_name: "Lan".into(),
+            outgoing: true,
+            video: false,
+            phase,
+            connected_at: Some(Timestamp(1_000)),
+            muted: false,
+            peer_muted: false,
+        }
+    }
+
+    #[test]
+    fn status_lines() {
+        let now = Timestamp(66_000);
+        assert_eq!(status_text(&call(CallPhase::Dialing), now), "Calling…");
+        assert_eq!(
+            status_text(&call(CallPhase::Incoming), now),
+            "Incoming call"
+        );
+        assert_eq!(status_text(&call(CallPhase::Connected), now), "1:05");
+    }
+}

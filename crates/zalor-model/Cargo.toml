@@ -1,0 +1,13 @@
+[package]
+name = "zalor-model"
+description = "zalor app model: domain types, client events, UI commands and the state reducer (no egui, no async runtime)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+
+[lints]
+workspace = true

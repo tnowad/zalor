@@ -1,0 +1,333 @@
+//! Domain types: accounts, profiles, conversations and messages.
+
+use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+
+/// The signed-in account.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Account {
+    pub user_id: UserId,
+    pub display_name: String,
+    pub phone: Option<String>,
+    pub avatar_url: Option<String>,
+}
+
+/// Another user as the account sees them.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Profile {
+    pub user_id: UserId,
+    /// The name to show: the account's alias for this user if set, else their Zalo name.
+    pub display_name: String,
+    pub avatar_url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ConversationKind {
+    /// A one-to-one chat with `peer`.
+    Direct { peer: UserId },
+    /// A group chat.
+    Group { member_count: u32 },
+}
+
+/// The last message of a conversation, as shown in the chat list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Preview {
+    pub sender: UserId,
+    pub text: String,
+    pub ts: Timestamp,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Conversation {
+    pub id: ConvId,
+    pub kind: ConversationKind,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub last_message: Option<Preview>,
+    /// Sort key of the chat list. Usually the time of the last message.
+    pub last_activity: Timestamp,
+    pub unread: u32,
+    pub pinned: bool,
+    /// Bumped by the model on every change, so views can cache by `(id, rev)`.
+    pub rev: u64,
+}
+
+impl Conversation {
+    pub fn new(id: ConvId, kind: ConversationKind, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            kind,
+            name: name.into(),
+            avatar_url: None,
+            last_message: None,
+            last_activity: Timestamp::default(),
+            unread: 0,
+            pinned: false,
+            rev: 0,
+        }
+    }
+
+    pub fn is_group(&self) -> bool {
+        matches!(self.kind, ConversationKind::Group { .. })
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AttachmentKind {
+    Image { width: u32, height: u32 },
+    Video,
+    File,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Attachment {
+    pub kind: AttachmentKind,
+    pub name: String,
+    pub size: u64,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Sticker {
+    pub id: u64,
+    pub category: u64,
+    pub url: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum MessageBody {
+    Text(String),
+    Attachment(Attachment),
+    Sticker(Sticker),
+    /// A call line ("Outgoing call · 1:05"), added when a call ends.
+    Call(CallRecord),
+}
+
+impl MessageBody {
+    /// One-line text for the chat list and notifications.
+    pub fn preview_text(&self) -> String {
+        match self {
+            Self::Text(text) => text.lines().next().unwrap_or_default().to_owned(),
+            Self::Attachment(a) => match a.kind {
+                AttachmentKind::Image { .. } => "[Image]".to_owned(),
+                AttachmentKind::Video => "[Video]".to_owned(),
+                AttachmentKind::File => format!("[File] {}", a.name),
+            },
+            Self::Sticker(_) => "[Sticker]".to_owned(),
+            Self::Call(c) => c.describe(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DeliveryStatus {
+    /// Sent optimistically, waiting for the server ack.
+    Pending,
+    /// Acknowledged by the server (or received from it).
+    Sent,
+    /// Delivered to the recipient (a delivery receipt arrived).
+    Delivered,
+    /// Read by the recipient (a seen receipt arrived).
+    Seen,
+    /// The send failed; the UI offers a retry.
+    Failed { reason: String },
+}
+
+impl DeliveryStatus {
+    /// The server knows the message: `Pending` and `Failed` become `Sent`; receipts already
+    /// applied are kept.
+    pub(crate) fn settle(&mut self) {
+        if matches!(self, Self::Pending | Self::Failed { .. }) {
+            *self = Self::Sent;
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Reaction {
+    pub user: UserId,
+    pub emoji: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Message {
+    /// Stable row id, assigned by the model. Unlike the server id it exists from the first
+    /// optimistic insert, and unlike the order key it survives reconciliation.
+    pub uid: u64,
+    /// Set for messages sent from this client.
+    pub local_id: Option<LocalId>,
+    /// Set once the server knows the message.
+    pub server_id: Option<MsgId>,
+    pub sender: UserId,
+    /// Sent by the signed-in account.
+    pub outgoing: bool,
+    pub ts: Timestamp,
+    pub body: MessageBody,
+    pub status: DeliveryStatus,
+    pub reactions: Vec<Reaction>,
+    /// Bumped on every change to this message.
+    pub rev: u64,
+}
+
+/// A message as it arrives from the server: realtime, history or the echo of an own send.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IncomingMessage {
+    pub server_id: MsgId,
+    /// The `cliMsgId` the sender attached, if any. Used to reconcile own optimistic sends.
+    pub local_id: Option<LocalId>,
+    pub sender: UserId,
+    pub ts: Timestamp,
+    pub body: MessageBody,
+    pub reactions: Vec<Reaction>,
+}
+
+/// Bytes of a login QR code.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QrImage {
+    /// An encoded image, as Zalo's `reqqr` returns it (base64 PNG, decoded).
+    Png(Vec<u8>),
+    /// A module matrix, row-major, `size * size` entries, `true` = dark.
+    Modules { size: usize, dark: Vec<bool> },
+}
+
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum ConnectionState {
+    #[default]
+    Offline,
+    Connecting,
+    Online,
+}
+
+/// Where a "sync messages from phone" run is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum SyncPhase {
+    /// Working (requesting, receiving, decrypting, saving).
+    Running,
+    /// Waiting for the user to act on the phone (confirm the request, open Zalo).
+    NeedsPhone,
+    Done,
+    Failed,
+}
+
+/// The state of a "sync messages from phone" run, as the UI shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SyncStatus {
+    pub phase: SyncPhase,
+    /// One line for the user.
+    pub text: String,
+}
+
+impl SyncStatus {
+    pub fn is_active(&self) -> bool {
+        matches!(self.phase, SyncPhase::Running | SyncPhase::NeedsPhone)
+    }
+}
+
+/// Where a 1-1 call is, as the UI shows it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallPhase {
+    /// Outgoing: asked the server for the call, the callee does not ring yet.
+    Dialing,
+    /// Outgoing: the callee's device rings.
+    Ringing,
+    /// Incoming: ringing here, waiting for accept or decline.
+    Incoming,
+    /// Incoming, accepted: setting up the media.
+    Connecting,
+    Connected,
+    /// Hang-up or decline asked for; waiting for the client to confirm the end.
+    Ending,
+}
+
+/// The running call (at most one).
+#[allow(clippy::struct_excessive_bools)] // independent flags of one call
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Call {
+    /// The engine's call id; `None` for an outgoing call the client has not started yet.
+    pub call_id: Option<u32>,
+    /// The 1-1 conversation with the peer.
+    pub conv: ConvId,
+    pub peer: UserId,
+    pub peer_name: String,
+    pub outgoing: bool,
+    pub video: bool,
+    pub phase: CallPhase,
+    /// When it connected, for the duration shown in the call bar.
+    pub connected_at: Option<Timestamp>,
+    /// Our microphone is muted.
+    pub muted: bool,
+    /// The peer muted their microphone.
+    pub peer_muted: bool,
+}
+
+impl Call {
+    /// Whole seconds connected at `now` (0 before it connected).
+    pub fn elapsed_secs(&self, now: Timestamp) -> u32 {
+        self.connected_at.map_or(0, |t| {
+            u32::try_from((now.millis() - t.millis()).max(0) / 1000).unwrap_or(u32::MAX)
+        })
+    }
+}
+
+/// How a call ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallOutcome {
+    /// It connected; the record has the duration.
+    Completed,
+    /// Incoming, not answered here (the caller gave up, or another device took it).
+    Missed,
+    /// Incoming, we declined.
+    Declined,
+    /// Outgoing, the callee declined.
+    PeerDeclined,
+    /// Outgoing, nobody answered (or nothing rang).
+    NoAnswer,
+    /// Outgoing, we hung up before the answer.
+    Cancelled,
+    /// Outgoing, the callee was in another call.
+    Busy,
+    Failed(String),
+}
+
+/// A finished call, as a chat line.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct CallRecord {
+    pub outgoing: bool,
+    pub video: bool,
+    pub outcome: CallOutcome,
+    /// Seconds connected; 0 if it never connected.
+    pub duration_s: u32,
+}
+
+/// `m:ss`, or `h:mm:ss` from an hour on.
+pub fn format_duration(secs: u32) -> String {
+    let (h, m, s) = (secs / 3600, secs / 60 % 60, secs % 60);
+    if h > 0 {
+        format!("{h}:{m:02}:{s:02}")
+    } else {
+        format!("{m}:{s:02}")
+    }
+}
+
+impl CallRecord {
+    /// One line: "Outgoing call · 1:05", "Missed call", ...
+    pub fn describe(&self) -> String {
+        let what = if self.video { "video call" } else { "call" };
+        let dir = if self.outgoing {
+            "Outgoing"
+        } else {
+            "Incoming"
+        };
+        match &self.outcome {
+            CallOutcome::Completed => {
+                format!("{dir} {what} · {}", format_duration(self.duration_s))
+            }
+            CallOutcome::Missed => format!("Missed {what}"),
+            CallOutcome::Declined => format!("Declined {what}"),
+            CallOutcome::PeerDeclined => format!("{dir} {what} · declined"),
+            CallOutcome::NoAnswer => format!("{dir} {what} · no answer"),
+            CallOutcome::Cancelled => format!("{dir} {what} · cancelled"),
+            CallOutcome::Busy => format!("{dir} {what} · busy"),
+            CallOutcome::Failed(why) => format!("{dir} {what} · failed ({why})"),
+        }
+    }
+}

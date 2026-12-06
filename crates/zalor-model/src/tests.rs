@@ -1,0 +1,1193 @@
+use crate::*;
+
+fn me() -> UserId {
+    UserId::new("me")
+}
+
+fn account() -> Account {
+    Account {
+        user_id: me(),
+        display_name: "Tôi".into(),
+        phone: None,
+        avatar_url: None,
+    }
+}
+
+fn direct(id: &str, peer: &str, activity: i64) -> Conversation {
+    let mut c = Conversation::new(
+        ConvId::new(id),
+        ConversationKind::Direct {
+            peer: UserId::new(peer),
+        },
+        peer,
+    );
+    c.last_activity = Timestamp(activity);
+    c
+}
+
+fn incoming(server: &str, sender: &str, ts: i64, text: &str) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new(server),
+        local_id: None,
+        sender: UserId::new(sender),
+        ts: Timestamp(ts),
+        body: MessageBody::Text(text.into()),
+        reactions: Vec::new(),
+    }
+}
+
+/// Signed in, with conversations `a` (peer alice) and `b` (peer bob).
+fn signed_in() -> State {
+    let mut s = State::new();
+    let follow = s.apply(ClientEvent::LoggedIn(account()));
+    assert_eq!(follow, vec![Command::LoadConversations]);
+    s.apply(ClientEvent::ConversationsLoaded(vec![
+        direct("a", "alice", 100),
+        direct("b", "bob", 200),
+    ]));
+    s
+}
+
+fn conv(id: &str) -> ConvId {
+    ConvId::new(id)
+}
+
+fn texts(s: &State, c: &str) -> Vec<String> {
+    s.messages(&conv(c))
+        .map(|w| {
+            w.iter()
+                .map(|m| match &m.body {
+                    MessageBody::Text(t) => t.clone(),
+                    other => other.preview_text(),
+                })
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn order(s: &State) -> Vec<&str> {
+    s.conversations().map(|c| c.id.as_str()).collect()
+}
+
+fn send(s: &mut State, c: &str, text: &str, now: i64) -> LocalId {
+    match s.send_text(&conv(c), text, Timestamp(now)) {
+        Some(Command::SendText { local_id, .. }) => local_id,
+        other => panic!("expected SendText, got {other:?}"),
+    }
+}
+
+#[test]
+fn qr_login_flow() {
+    let mut s = State::new();
+    assert_eq!(s.start_qr_login(), Command::StartQrLogin);
+    assert!(matches!(
+        s.session(),
+        Session::QrLogin(QrLogin {
+            phase: QrPhase::Requesting,
+            ..
+        })
+    ));
+
+    let image = QrImage::Modules {
+        size: 1,
+        dark: vec![true],
+    };
+    s.apply(ClientEvent::QrReady {
+        image: image.clone(),
+        expires_at: None,
+    });
+    let Session::QrLogin(qr) = s.session() else {
+        panic!()
+    };
+    assert_eq!(qr.generation, 1);
+    assert_eq!(qr.image.as_ref(), Some(&image));
+
+    s.apply(ClientEvent::QrScanned {
+        display_name: "Lan".into(),
+        avatar_url: None,
+    });
+    let Session::QrLogin(qr) = s.session() else {
+        panic!()
+    };
+    assert!(matches!(&qr.phase, QrPhase::Scanned { display_name, .. } if display_name == "Lan"));
+
+    s.apply(ClientEvent::QrExpired);
+    let Session::QrLogin(qr) = s.session() else {
+        panic!()
+    };
+    assert_eq!(qr.phase, QrPhase::Expired);
+
+    s.start_qr_login();
+    s.apply(ClientEvent::QrReady {
+        image,
+        expires_at: None,
+    });
+    let Session::QrLogin(qr) = s.session() else {
+        panic!()
+    };
+    assert_eq!(qr.generation, 2, "a new image gets a new generation");
+
+    let follow = s.apply(ClientEvent::LoggedIn(account()));
+    assert_eq!(follow, vec![Command::LoadConversations]);
+    assert_eq!(s.account().map(|a| &a.user_id), Some(&me()));
+}
+
+#[test]
+fn qr_events_outside_login_are_ignored() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::QrExpired);
+    s.apply(ClientEvent::QrScanned {
+        display_name: "x".into(),
+        avatar_url: None,
+    });
+    assert!(matches!(s.session(), Session::SignedIn(_)));
+    s.apply(ClientEvent::LoginFailed {
+        reason: "boom".into(),
+    });
+    assert_eq!(s.last_error(), Some("boom"));
+}
+
+#[test]
+fn chat_list_orders_pinned_then_newest() {
+    let mut s = signed_in();
+    assert_eq!(order(&s), ["b", "a"]);
+    let mut pinned = direct("c", "carol", 1);
+    pinned.pinned = true;
+    s.apply(ClientEvent::ConversationsLoaded(vec![pinned]));
+    assert_eq!(order(&s), ["c", "b", "a"]);
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "hi"),
+    });
+    assert_eq!(order(&s), ["c", "a", "b"]);
+    let a = s.conversation(&conv("a")).unwrap();
+    assert_eq!(a.last_message.as_ref().unwrap().text, "hi");
+}
+
+#[test]
+fn optimistic_send_then_ack() {
+    let mut s = signed_in();
+    let local = send(&mut s, "a", "Tiếng Việt", 1_000);
+
+    let w = s.messages(&conv("a")).unwrap();
+    let m = w.last().unwrap();
+    assert_eq!(m.status, DeliveryStatus::Pending);
+    assert!(m.outgoing && m.server_id.is_none());
+    let uid = m.uid;
+    assert_eq!(order(&s), ["a", "b"], "sending moves the chat to the top");
+
+    s.apply(ClientEvent::SendAcked {
+        conv: conv("a"),
+        local_id: local,
+        server_id: MsgId::new("srv1"),
+        ts: Timestamp(1_005),
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert_eq!(w.len(), 1);
+    let m = w.last().unwrap();
+    assert_eq!(m.status, DeliveryStatus::Sent);
+    assert_eq!(m.server_id, Some(MsgId::new("srv1")));
+    assert_eq!(m.ts, Timestamp(1_005));
+    assert_eq!(m.uid, uid, "the row id survives reconciliation");
+    assert!(w.by_server_id(&MsgId::new("srv1")).is_some());
+
+    // A late echo of the same message is a duplicate.
+    let mut echo = incoming("srv1", "me", 1_005, "Tiếng Việt");
+    echo.local_id = Some(local);
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: echo,
+    });
+    assert_eq!(s.messages(&conv("a")).unwrap().len(), 1);
+}
+
+#[test]
+fn echo_with_local_id_before_ack_reconciles() {
+    let mut s = signed_in();
+    let local = send(&mut s, "a", "xin chào", 1_000);
+    let mut echo = incoming("srv1", "me", 1_002, "xin chào");
+    echo.local_id = Some(local);
+    let follow = s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: echo,
+    });
+    assert!(follow.is_empty());
+    let w = s.messages(&conv("a")).unwrap();
+    assert_eq!(w.len(), 1);
+    assert_eq!(w.last().unwrap().status, DeliveryStatus::Sent);
+
+    // The ack that follows is idempotent.
+    s.apply(ClientEvent::SendAcked {
+        conv: conv("a"),
+        local_id: local,
+        server_id: MsgId::new("srv1"),
+        ts: Timestamp(1_002),
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert_eq!(w.len(), 1);
+    assert_eq!(
+        s.conversation(&conv("a")).unwrap().unread,
+        0,
+        "own echo is not unread"
+    );
+}
+
+#[test]
+fn echo_without_local_id_is_merged_on_ack() {
+    let mut s = signed_in();
+    let local = send(&mut s, "a", "hello", 1_000);
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("srv1", "me", 1_001, "hello"),
+    });
+    assert_eq!(s.messages(&conv("a")).unwrap().len(), 2);
+    s.apply(ClientEvent::SendAcked {
+        conv: conv("a"),
+        local_id: local,
+        server_id: MsgId::new("srv1"),
+        ts: Timestamp(1_001),
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert_eq!(w.len(), 1);
+    let m = w.last().unwrap();
+    assert_eq!(m.local_id, Some(local));
+    assert_eq!(m.status, DeliveryStatus::Sent);
+}
+
+#[test]
+fn failed_send_and_retry() {
+    let mut s = signed_in();
+    let local = send(&mut s, "a", "oops", 1_000);
+    s.apply(ClientEvent::SendFailed {
+        conv: conv("a"),
+        local_id: local,
+        reason: "network".into(),
+    });
+    let m = s.messages(&conv("a")).unwrap().last().unwrap().clone();
+    assert_eq!(
+        m.status,
+        DeliveryStatus::Failed {
+            reason: "network".into()
+        }
+    );
+
+    let cmd = s.retry_send(&conv("a"), local);
+    assert_eq!(
+        cmd,
+        Some(Command::SendText {
+            conv: conv("a"),
+            local_id: local,
+            text: "oops".into()
+        })
+    );
+    let m = s.messages(&conv("a")).unwrap().last().unwrap();
+    assert_eq!(m.status, DeliveryStatus::Pending);
+    assert_eq!(
+        s.retry_send(&conv("a"), local),
+        None,
+        "only failed messages retry"
+    );
+
+    s.apply(ClientEvent::SendAcked {
+        conv: conv("a"),
+        local_id: local,
+        server_id: MsgId::new("srv9"),
+        ts: Timestamp(2_000),
+    });
+    // A stale failure after the ack does not override Sent.
+    s.apply(ClientEvent::SendFailed {
+        conv: conv("a"),
+        local_id: local,
+        reason: "late".into(),
+    });
+    let m = s.messages(&conv("a")).unwrap().last().unwrap();
+    assert_eq!(m.status, DeliveryStatus::Sent);
+}
+
+#[test]
+fn send_rejects_blank_text_unknown_conv_and_signed_out() {
+    let mut s = signed_in();
+    assert_eq!(s.send_text(&conv("a"), "  \n", Timestamp(1)), None);
+    assert_eq!(s.send_text(&conv("zz"), "hi", Timestamp(1)), None);
+    let mut out = State::new();
+    assert_eq!(out.send_text(&conv("a"), "hi", Timestamp(1)), None);
+}
+
+#[test]
+fn local_ids_are_strictly_increasing() {
+    let mut s = signed_in();
+    let a = send(&mut s, "a", "1", 5_000);
+    let b = send(&mut s, "a", "2", 5_000);
+    let c = send(&mut s, "a", "3", 4_000);
+    assert!(a < b && b < c);
+    assert_eq!(a, LocalId(5_000));
+}
+
+#[test]
+fn unread_counts_and_read_receipts() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "one"),
+    });
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m2", "alice", 301, "two"),
+    });
+    assert_eq!(s.conversation(&conv("a")).unwrap().unread, 2);
+    assert_eq!(s.total_unread(), 2);
+
+    // First open asks for history; the unread badge clears.
+    let cmds = s.open_conversation(&conv("a"));
+    assert_eq!(
+        cmds,
+        vec![Command::LoadHistory {
+            conv: conv("a"),
+            before: None,
+            limit: HISTORY_PAGE
+        }]
+    );
+    assert_eq!(s.conversation(&conv("a")).unwrap().unread, 0);
+
+    // A message into the open conversation is read at once.
+    let follow = s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m3", "alice", 302, "three"),
+    });
+    assert_eq!(
+        follow,
+        vec![Command::MarkRead {
+            conv: conv("a"),
+            up_to: MsgId::new("m3")
+        }]
+    );
+    assert_eq!(s.conversation(&conv("a")).unwrap().unread, 0);
+
+    // Re-opening after new unread sends a receipt instead of reloading.
+    s.close_conversation();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m4", "alice", 303, "four"),
+    });
+    let cmds = s.open_conversation(&conv("a"));
+    assert_eq!(
+        cmds,
+        vec![Command::MarkRead {
+            conv: conv("a"),
+            up_to: MsgId::new("m4")
+        }]
+    );
+}
+
+#[test]
+fn duplicate_realtime_message_is_ignored() {
+    let mut s = signed_in();
+    for _ in 0..2 {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv("b"),
+            message: incoming("m1", "bob", 300, "hi"),
+        });
+    }
+    assert_eq!(texts(&s, "b"), ["hi"]);
+    assert_eq!(s.conversation(&conv("b")).unwrap().unread, 1);
+}
+
+#[test]
+fn history_paging_prepends_and_dedupes() {
+    let mut s = signed_in();
+    s.open_conversation(&conv("a"));
+    assert_eq!(s.request_older(&conv("a")), None, "first page in flight");
+
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![
+            incoming("m3", "alice", 30, "c"),
+            incoming("m4", "me", 40, "d"),
+        ],
+        has_older: true,
+    });
+    assert_eq!(texts(&s, "a"), ["c", "d"]);
+    assert!(s.messages(&conv("a")).unwrap().last().unwrap().outgoing);
+
+    let cmd = s.request_older(&conv("a"));
+    assert_eq!(
+        cmd,
+        Some(Command::LoadHistory {
+            conv: conv("a"),
+            before: Some(MsgId::new("m3")),
+            limit: HISTORY_PAGE
+        })
+    );
+    assert_eq!(s.request_older(&conv("a")), None, "one page at a time");
+
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![
+            incoming("m2", "alice", 20, "b"),
+            incoming("m1", "alice", 10, "a"),
+            incoming("m3", "alice", 30, "c"),
+        ],
+        has_older: false,
+    });
+    assert_eq!(texts(&s, "a"), ["a", "b", "c", "d"]);
+    assert_eq!(s.request_older(&conv("a")), None, "no more history");
+    assert_eq!(
+        s.conversation(&conv("a")).unwrap().unread,
+        0,
+        "history is not unread"
+    );
+}
+
+#[test]
+fn message_for_unknown_conversation_creates_placeholder() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+        user_id: UserId::new("dung"),
+        display_name: "Dũng".into(),
+        avatar_url: None,
+    }]));
+    let follow = s.apply(ClientEvent::MessageReceived {
+        conv: conv("new"),
+        message: incoming("m1", "dung", 999, "chào"),
+    });
+    assert_eq!(follow, vec![Command::LoadConversations]);
+    let c = s.conversation(&conv("new")).unwrap();
+    assert_eq!(c.name, "Dũng");
+    assert_eq!(c.unread, 1);
+    assert_eq!(order(&s)[0], "new");
+}
+
+#[test]
+fn reactions_set_replace_and_clear() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "hi"),
+    });
+    let react = |emoji: Option<&str>| ClientEvent::ReactionChanged {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        user: UserId::new("bob"),
+        emoji: emoji.map(str::to_owned),
+    };
+    let reactions = |s: &State| {
+        s.messages(&conv("a"))
+            .unwrap()
+            .last()
+            .unwrap()
+            .reactions
+            .clone()
+    };
+
+    s.apply(react(Some("❤️")));
+    s.apply(react(Some("😆")));
+    assert_eq!(
+        reactions(&s),
+        vec![Reaction {
+            user: UserId::new("bob"),
+            emoji: "😆".into()
+        }]
+    );
+    s.apply(react(None));
+    assert!(reactions(&s).is_empty());
+}
+
+#[test]
+fn react_toggles_the_own_reaction() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m1", "alice", 300, "hi"),
+    });
+    let uid = s.messages(&conv("a")).unwrap().last().unwrap().uid;
+    let command = |emoji: Option<&str>| Command::React {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        emoji: emoji.map(str::to_owned),
+    };
+    assert_eq!(s.react(&conv("a"), uid, "👍"), Some(command(Some("👍"))));
+    s.apply(ClientEvent::ReactionChanged {
+        conv: conv("a"),
+        msg: MsgId::new("m1"),
+        user: me(),
+        emoji: Some("👍".into()),
+    });
+    // The same emoji again takes it back; another one replaces it.
+    assert_eq!(s.react(&conv("a"), uid, "👍"), Some(command(None)));
+    assert_eq!(s.react(&conv("a"), uid, "❤"), Some(command(Some("❤"))));
+    // Unknown message, unknown conversation, an unsent message.
+    assert_eq!(s.react(&conv("a"), uid + 100, "👍"), None);
+    assert_eq!(s.react(&conv("zz"), uid, "👍"), None);
+    send(&mut s, "a", "pending", 1_000);
+    let pending = s.messages(&conv("a")).unwrap().last().unwrap().uid;
+    assert_eq!(s.react(&conv("a"), pending, "👍"), None);
+}
+
+#[test]
+fn revisions_bump_on_change() {
+    let mut s = signed_in();
+    let rev0 = s.conversation(&conv("a")).unwrap().rev;
+    let local = send(&mut s, "a", "x", 1_000);
+    let rev1 = s.conversation(&conv("a")).unwrap().rev;
+    assert!(rev1 > rev0);
+    let w_rev = s.messages(&conv("a")).unwrap().rev();
+    let m_rev = s.messages(&conv("a")).unwrap().last().unwrap().rev;
+    s.apply(ClientEvent::SendAcked {
+        conv: conv("a"),
+        local_id: local,
+        server_id: MsgId::new("s"),
+        ts: Timestamp(1_000),
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert!(w.rev() > w_rev);
+    assert!(w.last().unwrap().rev > m_rev);
+}
+
+#[test]
+fn logout_clears_account_data() {
+    let mut s = signed_in();
+    s.open_conversation(&conv("a"));
+    s.apply(ClientEvent::LoggedOut {
+        reason: Some("kicked by another session".into()),
+    });
+    assert_eq!(s.session(), &Session::SignedOut);
+    assert_eq!(s.conversations().len(), 0);
+    assert!(s.active().is_none());
+    assert_eq!(s.last_error(), Some("kicked by another session"));
+}
+
+#[test]
+fn display_names() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+        user_id: UserId::new("alice"),
+        display_name: "Ngọc Ánh".into(),
+        avatar_url: None,
+    }]));
+    assert_eq!(s.display_name(&me()), "Tôi");
+    assert_eq!(s.display_name(&UserId::new("alice")), "Ngọc Ánh");
+    assert_eq!(s.display_name(&UserId::new("ghost")), "ghost");
+}
+
+#[test]
+fn preview_text_per_body() {
+    assert_eq!(MessageBody::Text("a\nb".into()).preview_text(), "a");
+    let file = MessageBody::Attachment(Attachment {
+        kind: AttachmentKind::File,
+        name: "báo cáo.pdf".into(),
+        size: 1,
+        url: None,
+    });
+    assert_eq!(file.preview_text(), "[File] báo cáo.pdf");
+    let sticker = MessageBody::Sticker(Sticker {
+        id: 1,
+        category: 2,
+        url: None,
+    });
+    assert_eq!(sticker.preview_text(), "[Sticker]");
+}
+
+#[test]
+fn open_conversation_is_read_only_while_attended() {
+    let mut s = signed_in();
+    assert!(s.is_attended());
+    s.open_conversation(&conv("a"));
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![incoming("m1", "alice", 300, "one")],
+        has_older: false,
+    });
+
+    // The window goes to the tray (or loses focus) with `a` still open.
+    assert_eq!(s.set_attended(false), []);
+    assert!(!s.is_attended());
+    let follow = s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m2", "alice", 301, "two"),
+    });
+    assert_eq!(follow, [], "no read receipt while nobody looks");
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m3", "alice", 302, "three"),
+    });
+    assert_eq!(s.conversation(&conv("a")).unwrap().unread, 2);
+    assert_eq!(s.total_unread(), 2);
+    assert_eq!(s.active(), Some(&conv("a")), "the open chat survives");
+
+    // A conversation list refresh while away keeps the server's count for the open chat.
+    let mut refreshed = direct("a", "alice", 302);
+    refreshed.unread = 2;
+    s.apply(ClientEvent::ConversationsLoaded(vec![refreshed]));
+    assert_eq!(s.conversation(&conv("a")).unwrap().unread, 2);
+
+    // Coming back reads it and sends one receipt up to the newest message.
+    let rev = s.conversation(&conv("a")).unwrap().rev;
+    assert_eq!(
+        s.set_attended(true),
+        [Command::MarkRead {
+            conv: conv("a"),
+            up_to: MsgId::new("m3")
+        }]
+    );
+    assert_eq!(s.conversation(&conv("a")).unwrap().unread, 0);
+    assert!(s.conversation(&conv("a")).unwrap().rev > rev);
+    // Attending again changes nothing.
+    assert_eq!(s.set_attended(true), []);
+
+    // Attended again: messages in the open chat are read at once.
+    let follow = s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("m4", "alice", 303, "four"),
+    });
+    assert_eq!(
+        follow,
+        [Command::MarkRead {
+            conv: conv("a"),
+            up_to: MsgId::new("m4")
+        }]
+    );
+    assert_eq!(s.total_unread(), 0);
+}
+
+#[test]
+fn coming_back_without_unread_or_open_chat_sends_nothing() {
+    let mut s = signed_in();
+    s.set_attended(false);
+    // Unread elsewhere, nothing open.
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("b"),
+        message: incoming("m1", "bob", 300, "hi"),
+    });
+    assert_eq!(s.set_attended(true), []);
+    assert_eq!(s.conversation(&conv("b")).unwrap().unread, 1);
+}
+
+#[test]
+fn receipts_upgrade_own_messages_only() {
+    let mut s = signed_in();
+    let local = send(&mut s, "a", "hi", 1_000);
+    s.apply(ClientEvent::SendAcked {
+        conv: conv("a"),
+        local_id: local,
+        server_id: MsgId::new("s1"),
+        ts: Timestamp(1_001),
+    });
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("s2", "alice", 1_002, "yo"),
+    });
+    let status = |s: &State, id: &str| {
+        s.messages(&conv("a"))
+            .and_then(|w| w.by_server_id(&MsgId::new(id)))
+            .map(|m| m.status.clone())
+    };
+    s.apply(ClientEvent::Receipt {
+        conv: conv("a"),
+        msg: MsgId::new("s1"),
+        seen: false,
+    });
+    assert_eq!(status(&s, "s1"), Some(DeliveryStatus::Delivered));
+    s.apply(ClientEvent::Receipt {
+        conv: conv("a"),
+        msg: MsgId::new("s1"),
+        seen: true,
+    });
+    assert_eq!(status(&s, "s1"), Some(DeliveryStatus::Seen));
+    // A late delivery receipt or a duplicate echo does not move it back.
+    s.apply(ClientEvent::Receipt {
+        conv: conv("a"),
+        msg: MsgId::new("s1"),
+        seen: false,
+    });
+    let mut echo = incoming("s1", "me", 1_001, "hi");
+    echo.local_id = Some(local);
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: echo,
+    });
+    assert_eq!(status(&s, "s1"), Some(DeliveryStatus::Seen));
+    // Incoming messages keep their status.
+    s.apply(ClientEvent::Receipt {
+        conv: conv("a"),
+        msg: MsgId::new("s2"),
+        seen: true,
+    });
+    assert_eq!(status(&s, "s2"), Some(DeliveryStatus::Sent));
+}
+
+#[test]
+fn unread_cleared_elsewhere() {
+    let mut s = signed_in();
+    s.set_attended(false);
+    s.apply(ClientEvent::MessageReceived {
+        conv: conv("b"),
+        message: incoming("x1", "bob", 300, "ping"),
+    });
+    assert_eq!(s.conversation(&conv("b")).unwrap().unread, 1);
+    s.apply(ClientEvent::UnreadCleared { conv: conv("b") });
+    assert_eq!(s.conversation(&conv("b")).unwrap().unread, 0);
+    assert_eq!(s.total_unread(), 0);
+}
+
+#[test]
+fn history_unavailable_is_a_notice() {
+    let mut s = signed_in();
+    let cmds = s.open_conversation(&conv("a"));
+    assert!(matches!(cmds.as_slice(), [Command::LoadHistory { .. }]));
+    s.apply(ClientEvent::HistoryUnavailable {
+        conv: conv("a"),
+        reason: "needs Sync V2".into(),
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert_eq!(w.notice(), Some("needs Sync V2"));
+    assert!(!w.has_older() && !w.is_loading_older());
+    assert_eq!(s.request_older(&conv("a")), None);
+}
+
+#[test]
+fn terminated_is_kept_until_the_next_connection() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::Connection(ConnectionState::Online));
+    s.apply(ClientEvent::Terminated {
+        reason: "another Zalo Web/PC session took over".into(),
+    });
+    assert_eq!(s.connection(), ConnectionState::Offline);
+    assert_eq!(
+        s.terminated(),
+        Some("another Zalo Web/PC session took over")
+    );
+    assert_eq!(s.last_error(), s.terminated());
+    assert!(s.account().is_some(), "still signed in");
+    s.dismiss_error();
+    assert!(
+        s.terminated().is_some(),
+        "dismissing the banner keeps the state"
+    );
+    s.apply(ClientEvent::Connection(ConnectionState::Connecting));
+    assert_eq!(s.terminated(), None);
+}
+
+/// An empty first page that claims older history (the server's `hasMore` with nothing in the
+/// page) gives no cursor: no "older" request that would reload the newest page.
+#[test]
+fn empty_page_does_not_page_from_nothing() {
+    let mut s = signed_in();
+    s.open_conversation(&conv("a"));
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: Vec::new(),
+        has_older: true,
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert!(!w.has_older() && !w.is_loading_older());
+    assert_eq!(s.request_older(&conv("a")), None);
+}
+
+/// Only pending local messages: there is no server id to page back from.
+#[test]
+fn older_needs_a_server_cursor() {
+    let mut s = signed_in();
+    s.open_conversation(&conv("a"));
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![incoming("m1", "alice", 10, "x")],
+        has_older: true,
+    });
+    s.send_text(&conv("b"), "chưa gửi", Timestamp(20));
+    assert!(matches!(
+        s.request_older(&conv("a")),
+        Some(Command::LoadHistory {
+            before: Some(_),
+            ..
+        })
+    ));
+    assert_eq!(s.request_older(&conv("b")), None);
+}
+
+#[test]
+fn sync_status_lifecycle() {
+    let mut signed_out = State::new();
+    assert_eq!(signed_out.start_sync(), None);
+
+    let mut s = signed_in();
+    assert_eq!(s.cancel_sync(), None);
+    assert_eq!(s.start_sync(), Some(Command::SyncFromPhone));
+    assert!(s.sync_status().unwrap().is_active());
+    assert_eq!(s.start_sync(), None, "one run at a time");
+    s.dismiss_sync();
+    assert!(
+        s.sync_status().is_some(),
+        "a running sync cannot be dismissed"
+    );
+    s.apply(ClientEvent::SyncProgress(SyncStatus {
+        phase: SyncPhase::NeedsPhone,
+        text: "confirm on the phone".into(),
+    }));
+    assert_eq!(s.cancel_sync(), Some(Command::CancelSync));
+    s.apply(ClientEvent::SyncProgress(SyncStatus {
+        phase: SyncPhase::Done,
+        text: "done".into(),
+    }));
+    assert_eq!(s.cancel_sync(), None);
+    assert_eq!(
+        s.start_sync(),
+        Some(Command::SyncFromPhone),
+        "again after it ended"
+    );
+    s.apply(ClientEvent::SyncProgress(SyncStatus {
+        phase: SyncPhase::Failed,
+        text: "rejected".into(),
+    }));
+    s.dismiss_sync();
+    assert_eq!(s.sync_status(), None);
+    s.start_sync();
+    s.apply(ClientEvent::LoggedOut { reason: None });
+    assert_eq!(s.sync_status(), None);
+}
+
+#[test]
+fn discovered_conversations_only_add_missing_ones() {
+    let mut s = signed_in();
+    let mut renamed = direct("a", "alice", 999);
+    renamed.name = "Other".into();
+    renamed.unread = 7;
+    s.apply(ClientEvent::ConversationsDiscovered(vec![
+        renamed,
+        direct("z", "zed", 5),
+    ]));
+    let a = s.conversation(&conv("a")).unwrap();
+    assert_ne!(a.name, "Other");
+    assert_eq!(a.unread, 0);
+    assert!(s.conversation(&conv("z")).is_some());
+}
+
+#[test]
+fn synced_history_replaces_the_unavailable_notice_and_moves_previews() {
+    let mut s = signed_in();
+    s.open_conversation(&conv("a"));
+    s.apply(ClientEvent::HistoryUnavailable {
+        conv: conv("a"),
+        reason: "sync from the phone".into(),
+    });
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![incoming("m1", "alice", 5_000, "from the phone")],
+        has_older: false,
+    });
+    let w = s.messages(&conv("a")).unwrap();
+    assert_eq!(w.notice(), None);
+    assert_eq!(texts(&s, "a"), ["from the phone"]);
+    let c = s.conversation(&conv("a")).unwrap();
+    assert_eq!(c.last_message.as_ref().unwrap().text, "from the phone");
+    assert_eq!(c.unread, 0, "history does not count as unread");
+}
+
+// ---- calls ---------------------------------------------------------------------------------
+
+#[test]
+fn outgoing_call_connects_and_leaves_a_line() {
+    let mut s = signed_in();
+    assert_eq!(
+        s.start_call(&conv("a")),
+        Some(Command::StartCall {
+            conv: conv("a"),
+            peer: UserId::new("alice"),
+            video: false
+        })
+    );
+    // One call at a time.
+    assert_eq!(s.start_call(&conv("b")), None);
+    let call = s.call().unwrap();
+    assert_eq!(
+        (call.phase, call.call_id, call.outgoing),
+        (CallPhase::Dialing, None, true)
+    );
+    assert_eq!(call.peer_name, "alice");
+
+    s.apply(ClientEvent::CallStarted {
+        call_id: 7,
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        video: false,
+    });
+    assert_eq!(s.call().unwrap().call_id, Some(7));
+    // Another call's events are ignored.
+    s.apply(ClientEvent::CallPhase {
+        call_id: 8,
+        phase: CallPhase::Ringing,
+        at: Timestamp(1_000),
+    });
+    assert_eq!(s.call().unwrap().phase, CallPhase::Dialing);
+    s.apply(ClientEvent::CallPhase {
+        call_id: 7,
+        phase: CallPhase::Ringing,
+        at: Timestamp(1_000),
+    });
+    assert_eq!(s.call().unwrap().phase, CallPhase::Ringing);
+    s.apply(ClientEvent::CallPhase {
+        call_id: 7,
+        phase: CallPhase::Connected,
+        at: Timestamp(2_000),
+    });
+    let call = s.call().unwrap();
+    assert_eq!(call.phase, CallPhase::Connected);
+    assert_eq!(call.elapsed_secs(Timestamp(67_500)), 65);
+
+    assert_eq!(
+        s.set_call_muted(true),
+        Some(Command::SetCallMuted { muted: true })
+    );
+    assert!(s.call().unwrap().muted);
+    s.apply(ClientEvent::CallPeerMuted {
+        call_id: 7,
+        muted: true,
+    });
+    assert!(s.call().unwrap().peer_muted);
+
+    assert_eq!(s.hang_up(), Some(Command::HangUpCall));
+    assert_eq!(s.call().unwrap().phase, CallPhase::Ending);
+    // Ending sticks until the client confirms.
+    s.apply(ClientEvent::CallPhase {
+        call_id: 7,
+        phase: CallPhase::Connected,
+        at: Timestamp(3_000),
+    });
+    assert_eq!(s.call().unwrap().phase, CallPhase::Ending);
+    assert_eq!(s.hang_up(), None);
+
+    s.apply(ClientEvent::CallEnded {
+        call_id: Some(7),
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        outgoing: true,
+        video: false,
+        outcome: CallOutcome::Completed,
+        duration_s: 65,
+        ts: Timestamp(70_000),
+    });
+    assert!(s.call().is_none());
+    assert_eq!(texts(&s, "a"), ["Outgoing call · 1:05"]);
+    let c = s.conversation(&conv("a")).unwrap();
+    assert_eq!(
+        c.last_message.as_ref().unwrap().text,
+        "Outgoing call · 1:05"
+    );
+    assert_eq!(c.unread, 0);
+    assert_eq!(order(&s), ["a", "b"]);
+    let line = s.messages(&conv("a")).unwrap().last().unwrap();
+    assert!(line.outgoing && line.server_id.is_none());
+}
+
+#[test]
+fn incoming_call_answer_decline_and_missed() {
+    let mut s = signed_in();
+    let ring = |s: &mut State, id: u32| {
+        s.apply(ClientEvent::CallIncoming {
+            call_id: id,
+            conv: conv("b"),
+            peer: UserId::new("bob"),
+            peer_name: "Bob (call)".into(),
+            video: false,
+        });
+    };
+    ring(&mut s, 1);
+    let call = s.call().unwrap().clone();
+    assert_eq!((call.phase, call.outgoing), (CallPhase::Incoming, false));
+    // The conversation's name wins over the name in the call.
+    assert_eq!(call.peer_name, "bob");
+    // A second incoming call while one rings is ignored.
+    ring(&mut s, 2);
+    assert_eq!(s.call().unwrap().call_id, Some(1));
+    assert_eq!(
+        s.set_call_muted(false),
+        Some(Command::SetCallMuted { muted: false })
+    );
+    assert_eq!(s.answer_call(), Some(Command::AnswerCall));
+    assert_eq!(s.call().unwrap().phase, CallPhase::Connecting);
+    assert_eq!(s.answer_call(), None);
+    assert_eq!(s.decline_call(), None);
+
+    // The end of another call does not end this one, but still leaves its line.
+    s.apply(ClientEvent::CallEnded {
+        call_id: Some(99),
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        outgoing: false,
+        video: false,
+        outcome: CallOutcome::Missed,
+        duration_s: 0,
+        ts: Timestamp(500),
+    });
+    assert!(s.call().is_some());
+    assert_eq!(texts(&s, "a"), ["Missed call"]);
+    // Missed calls count as unread.
+    assert_eq!(s.conversation(&conv("a")).unwrap().unread, 1);
+
+    s.apply(ClientEvent::CallEnded {
+        call_id: Some(1),
+        conv: conv("b"),
+        peer: UserId::new("bob"),
+        outgoing: false,
+        video: false,
+        outcome: CallOutcome::Completed,
+        duration_s: 3_725,
+        ts: Timestamp(5_000),
+    });
+    assert!(s.call().is_none());
+    assert_eq!(texts(&s, "b"), ["Incoming call · 1:02:05"]);
+
+    // Ring again and decline.
+    ring(&mut s, 3);
+    assert_eq!(s.decline_call(), Some(Command::DeclineCall));
+    assert_eq!(s.call().unwrap().phase, CallPhase::Ending);
+    s.apply(ClientEvent::CallEnded {
+        call_id: Some(3),
+        conv: conv("b"),
+        peer: UserId::new("bob"),
+        outgoing: false,
+        video: false,
+        outcome: CallOutcome::Declined,
+        duration_s: 0,
+        ts: Timestamp(6_000),
+    });
+    assert_eq!(texts(&s, "b").last().unwrap(), "Declined call");
+
+    // Hanging up a ringing incoming call declines it.
+    ring(&mut s, 4);
+    assert_eq!(s.hang_up(), Some(Command::DeclineCall));
+}
+
+#[test]
+fn calls_need_a_signed_in_direct_chat() {
+    let mut s = State::new();
+    assert_eq!(s.start_call(&conv("a")), None);
+    s.apply(ClientEvent::CallIncoming {
+        call_id: 1,
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        peer_name: String::new(),
+        video: false,
+    });
+    assert!(s.call().is_none());
+
+    let mut s = signed_in();
+    s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+        conv("g"),
+        ConversationKind::Group { member_count: 3 },
+        "Nhóm",
+    )]));
+    assert_eq!(s.start_call(&conv("g")), None);
+    assert_eq!(s.start_call(&conv("zz")), None);
+
+    // A refused dial (no call id) clears the optimistic call.
+    assert!(s.start_call(&conv("a")).is_some());
+    s.apply(ClientEvent::CallEnded {
+        call_id: None,
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        outgoing: true,
+        video: false,
+        outcome: CallOutcome::Failed("offline".into()),
+        duration_s: 0,
+        ts: Timestamp(300),
+    });
+    assert!(s.call().is_none());
+    assert_eq!(texts(&s, "a"), ["Outgoing call · failed (offline)"]);
+
+    // A call from someone without a chat creates one; logging out drops the call.
+    s.apply(ClientEvent::CallIncoming {
+        call_id: 5,
+        conv: conv("u:new"),
+        peer: UserId::new("new"),
+        peer_name: "Người lạ".into(),
+        video: false,
+    });
+    assert_eq!(s.call().unwrap().peer_name, "Người lạ");
+    s.apply(ClientEvent::CallEnded {
+        call_id: Some(5),
+        conv: conv("u:new"),
+        peer: UserId::new("new"),
+        outgoing: false,
+        video: false,
+        outcome: CallOutcome::Missed,
+        duration_s: 0,
+        ts: Timestamp(400),
+    });
+    assert!(s.conversation(&conv("u:new")).is_some());
+    s.apply(ClientEvent::CallIncoming {
+        call_id: 6,
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        peer_name: String::new(),
+        video: false,
+    });
+    s.apply(ClientEvent::LoggedOut { reason: None });
+    assert!(s.call().is_none());
+}
+
+#[test]
+fn call_durations() {
+    assert_eq!(format_duration(0), "0:00");
+    assert_eq!(format_duration(59), "0:59");
+    assert_eq!(format_duration(600), "10:00");
+    assert_eq!(format_duration(3_600), "1:00:00");
+}
+
+#[test]
+fn media_is_fetched_once_and_taken_by_the_ui() {
+    let mut s = State::new();
+    assert_eq!(s.request_media("https://a/x.jpg"), None, "signed out");
+    let mut s = signed_in();
+    let url = "https://a/x.jpg";
+    assert_eq!(
+        s.request_media(url),
+        Some(Command::FetchMedia { url: url.into() })
+    );
+    assert_eq!(s.request_media(url), None, "already pending");
+    assert_eq!(s.media(url), Some(&Media::Pending));
+    assert_eq!(s.take_media(url), None);
+    s.apply(ClientEvent::MediaLoaded {
+        url: url.into(),
+        bytes: vec![1, 2, 3],
+    });
+    assert_eq!(s.take_media(url).as_deref(), Some(&[1, 2, 3][..]));
+    assert_eq!(s.media(url), None);
+    // Asked again after the bytes were taken (the UI evicted the picture).
+    assert!(s.request_media(url).is_some());
+    s.apply(ClientEvent::MediaFailed {
+        url: url.into(),
+        reason: "404".into(),
+    });
+    assert_eq!(s.media(url), Some(&Media::Failed));
+    assert_eq!(s.request_media(url), None, "failed URLs are not retried");
+    // Unasked-for bytes are dropped.
+    s.apply(ClientEvent::MediaLoaded {
+        url: "https://other".into(),
+        bytes: vec![0],
+    });
+    assert_eq!(s.media("https://other"), None);
+}
+
+#[test]
+fn profiles_and_direct_conversations() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::ProfilesLoaded(vec![
+        Profile {
+            user_id: UserId::new("alice"),
+            display_name: "Alice".into(),
+            avatar_url: None,
+        },
+        Profile {
+            user_id: me(),
+            display_name: "Tôi".into(),
+            avatar_url: None,
+        },
+    ]));
+    let names: Vec<&str> = s.profiles().map(|p| p.display_name.as_str()).collect();
+    assert_eq!(names, ["Alice"]);
+    assert_eq!(
+        s.direct_conversation(&UserId::new("alice")),
+        Some(&conv("a"))
+    );
+    assert_eq!(s.direct_conversation(&UserId::new("carol")), None);
+}

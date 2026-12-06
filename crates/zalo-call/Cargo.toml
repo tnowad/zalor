@@ -1,0 +1,21 @@
+[package]
+name = "zalo-call"
+description = "Zalo calls: RTP/RTCP, SRTP AES-CM, ZRTP relay framing, call-v2 IPC framing, 1-1 call signalling and relay media session"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+authors = ["doandat943", "Việt Nam Linux Family"]
+
+[dependencies]
+aes.workspace = true
+cbc.workspace = true
+ctr = "0.10"
+hmac = "0.13"
+serde_json.workspace = true
+sha1 = "0.11"
+thiserror.workspace = true
+
+[lints]
+workspace = true

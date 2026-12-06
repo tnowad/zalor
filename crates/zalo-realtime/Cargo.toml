@@ -1,0 +1,37 @@
+[package]
+name = "zalo-realtime"
+description = "Zalo realtime websocket (zpw_ws) client: handshake, keepalive, reconnect, typed events"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+# Authors of the ported code (README.md, "Third-party notices").
+authors = ["RFS-ADRENO", "truong9c2208", "JustKemForFun", "ctdoteam1110 / thanhdo1110"]
+
+[features]
+# `testing`: an in-memory connector and server-side frame builders
+# (`zalo_realtime::testing`) for tests in dependent crates.
+testing = []
+
+[dependencies]
+zalo-proto.workspace = true
+futures-util = { version = "0.3.31", default-features = false, features = ["sink", "std"] }
+log.workspace = true
+# `ring` matches the provider reqwest already pulls into the workspace; the
+# client config is built explicitly so no process-wide default is needed.
+rustls = { workspace = true, features = ["ring", "std", "tls12", "logging"] }
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["macros", "net", "rt", "sync", "time"] }
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["connect", "rustls-tls-webpki-roots"] }
+webpki-roots = "1"
+
+[dev-dependencies]
+base64.workspace = true
+flate2.workspace = true
+tokio = { workspace = true, features = ["macros", "rt", "sync", "time", "test-util"] }
+
+[lints]
+workspace = true

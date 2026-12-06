@@ -1,0 +1,402 @@
+//! The conversation info panel on the right (docs/ui-reference.md §2 S3/S4, §5 step 9): title,
+//! avatar and name, quick actions, then collapsible sections for members, photos and videos,
+//! files and links found in the loaded messages.
+
+use std::collections::HashMap;
+
+use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense, Ui, Vec2, vec2};
+use zalor_model::{
+    AttachmentKind, ConvId, ConversationKind, Message, MessageBody, MessageWindow, State,
+};
+
+use crate::message_log::{find_links, human_size, link_url};
+use crate::{avatar, icons, media, theme};
+
+pub const WIDTH: f32 = 320.0;
+const HEADER: f32 = 68.0;
+const BAND: f32 = 8.0;
+const SHOWN: usize = 8;
+
+#[derive(Default)]
+pub struct InfoPanel {
+    /// Collapsed sections, by title.
+    collapsed: HashMap<&'static str, bool>,
+}
+
+/// Pictures, files and links of the loaded messages, newest first.
+#[derive(Default)]
+struct Shared<'a> {
+    media: Vec<(&'a str, Option<&'a str>, bool)>,
+    files: Vec<(&'a str, u64)>,
+    links: Vec<String>,
+}
+
+fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Shared<'a> {
+    let mut shared = Shared::default();
+    for m in messages.rev() {
+        match &m.body {
+            MessageBody::Attachment(a) => match a.kind {
+                AttachmentKind::Image { .. } => {
+                    shared.media.push((&a.name, a.url.as_deref(), false));
+                }
+                AttachmentKind::Video => shared.media.push((&a.name, a.url.as_deref(), true)),
+                AttachmentKind::File => shared.files.push((&a.name, a.size)),
+            },
+            MessageBody::Text(text) => {
+                for range in find_links(text) {
+                    let url = link_url(&text[range]);
+                    if !shared.links.contains(&url) {
+                        shared.links.push(url);
+                    }
+                }
+            }
+            MessageBody::Sticker(_) | MessageBody::Call(_) => {}
+        }
+    }
+    shared
+}
+
+impl InfoPanel {
+    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) {
+        let p = theme::palette(ui);
+        let Some(c) = state.conversation(conv) else {
+            return;
+        };
+        let group = c.is_group();
+        let (header, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), HEADER), Sense::hover());
+        ui.painter().text(
+            header.center(),
+            Align2::CENTER_CENTER,
+            if group {
+                "Group info"
+            } else {
+                "Conversation info"
+            },
+            theme::semibold(17.0),
+            p.text,
+        );
+        ui.painter()
+            .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
+
+        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            ui.spacing_mut().item_spacing.y = 0.0;
+            ui.add_space(16.0);
+            ui.vertical_centered(|ui| {
+                let (rect, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
+                avatar::show(
+                    ui,
+                    state,
+                    rect.center(),
+                    56.0,
+                    (&c.name, c.id.as_str()),
+                    c.avatar_url.as_deref(),
+                );
+                ui.add_space(10.0);
+                ui.label(
+                    egui::RichText::new(&c.name)
+                        .font(theme::semibold(16.0))
+                        .color(p.text),
+                );
+            });
+            ui.add_space(16.0);
+            quick_actions(ui, group, c.pinned);
+            ui.add_space(12.0);
+
+            let shared = collect(
+                state
+                    .messages(conv)
+                    .into_iter()
+                    .flat_map(MessageWindow::iter),
+            );
+            if let ConversationKind::Group { member_count } = c.kind {
+                self.section(ui, "Members", |ui| {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        ui.label(
+                            egui::RichText::new(format!("{} {member_count} members", icons::USERS))
+                                .color(p.text),
+                        );
+                    });
+                });
+            }
+            self.section(ui, "Photos/Videos", |ui| {
+                media_grid(ui, state, &shared.media);
+            });
+            self.section(ui, "Files", |ui| {
+                list(
+                    ui,
+                    shared.files.iter().map(|(name, size)| {
+                        (icons::FILE, format!("{name} · {}", human_size(*size)), None)
+                    }),
+                    "No files shared in the loaded messages",
+                );
+            });
+            self.section(ui, "Links", |ui| {
+                list(
+                    ui,
+                    shared
+                        .links
+                        .iter()
+                        .map(|url| (icons::LINK, url.clone(), Some(url.as_str()))),
+                    "No links shared in the loaded messages",
+                );
+            });
+            ui.add_space(16.0);
+        });
+    }
+
+    /// An 8 px band, then a section header with a caret that collapses `body`.
+    fn section(&mut self, ui: &mut Ui, title: &'static str, body: impl FnOnce(&mut Ui)) {
+        let p = theme::palette(ui);
+        let (band, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAND), Sense::hover());
+        ui.painter().rect_filled(band, 0.0, p.page_bg);
+        let (rect, response) =
+            ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+        let collapsed = self.collapsed.entry(title).or_default();
+        if response
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            *collapsed = !*collapsed;
+        }
+        ui.painter().text(
+            Pos2::new(rect.min.x + 16.0, rect.center().y),
+            Align2::LEFT_CENTER,
+            title,
+            theme::semibold(15.0),
+            p.text,
+        );
+        ui.painter().text(
+            Pos2::new(rect.max.x - 20.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            if *collapsed {
+                icons::CARET_RIGHT
+            } else {
+                icons::CARET_DOWN
+            },
+            FontId::proportional(14.0),
+            p.text_secondary,
+        );
+        if !*collapsed {
+            body(ui);
+            ui.add_space(12.0);
+        }
+    }
+}
+
+/// Mute, pin, add members (groups) and settings. None has a model command yet.
+#[expect(clippy::cast_precision_loss, reason = "at most four buttons")]
+fn quick_actions(ui: &mut Ui, group: bool, pinned: bool) {
+    let p = theme::palette(ui);
+    let mut actions = vec![
+        (icons::BELL_SLASH, "Mute"),
+        (icons::PUSH_PIN, if pinned { "Unpin" } else { "Pin" }),
+    ];
+    if group {
+        actions.push((icons::USER_PLUS, "Add members"));
+    }
+    actions.push((icons::GEAR_SIX, "Settings"));
+    let width = ui.available_width();
+    let cell = 72.0;
+    let (rect, _) = ui.allocate_exact_size(vec2(width, 64.0), Sense::hover());
+    let start = rect.center().x - cell * actions.len() as f32 / 2.0;
+    for (i, (icon, label)) in actions.into_iter().enumerate() {
+        let x = start + cell * (i as f32 + 0.5);
+        let circle = Pos2::new(x, rect.min.y + 16.0);
+        ui.painter().circle_filled(circle, 16.0, p.input_bg);
+        ui.painter().text(
+            circle,
+            Align2::CENTER_CENTER,
+            icon,
+            FontId::proportional(16.0),
+            p.text_secondary,
+        );
+        ui.painter().text(
+            Pos2::new(x, rect.min.y + 44.0),
+            Align2::CENTER_CENTER,
+            label,
+            theme::regular(12.0),
+            p.text_secondary,
+        );
+        let hit = Rect::from_center_size(Pos2::new(x, rect.center().y), vec2(cell, 64.0));
+        ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::hover())
+            .on_hover_text(format!("{label}: coming soon"));
+    }
+}
+
+#[expect(clippy::cast_precision_loss, reason = "at most eight tiles")]
+fn media_grid(ui: &mut Ui, state: &State, media: &[(&str, Option<&str>, bool)]) {
+    let p = theme::palette(ui);
+    if media.is_empty() {
+        empty(ui, "No photos or videos in the loaded messages");
+        return;
+    }
+    let gap = 4.0;
+    let inner = ui.available_width() - 32.0;
+    let side = ((inner - 3.0 * gap) / 4.0).floor();
+    let shown = &media[..media.len().min(SHOWN)];
+    let rows = shown.len().div_ceil(4);
+    let (rect, _) = ui.allocate_exact_size(
+        vec2(ui.available_width(), rows as f32 * (side + gap)),
+        Sense::hover(),
+    );
+    for (i, (name, url, video)) in shown.iter().enumerate() {
+        let (row, col) = (i / 4, i % 4);
+        let tile = Rect::from_min_size(
+            Pos2::new(
+                rect.min.x + 16.0 + col as f32 * (side + gap),
+                rect.min.y + row as f32 * (side + gap),
+            ),
+            Vec2::splat(side),
+        );
+        let texture = url.and_then(|u| media::texture(ui, state, u));
+        if let Some(texture) = texture.filter(|_| !video) {
+            egui::Image::new(&texture)
+                .uv(avatar::square_uv(texture.size_vec2()))
+                .corner_radius(6.0)
+                .paint_at(ui, tile);
+        } else {
+            ui.painter()
+                .rect_filled(tile, CornerRadius::same(6), p.input_bg);
+            ui.painter().text(
+                tile.center(),
+                Align2::CENTER_CENTER,
+                if *video { icons::PLAY } else { icons::IMAGE },
+                FontId::proportional(20.0),
+                p.text_secondary,
+            );
+        }
+        let response = ui
+            .interact(tile, ui.scope_id().with(("media", i)), Sense::click())
+            .on_hover_text(*name);
+        if let Some(url) = url
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+        }
+    }
+    more(ui, media.len());
+}
+
+fn list<'a>(
+    ui: &mut Ui,
+    items: impl Iterator<Item = (&'static str, String, Option<&'a str>)>,
+    empty_text: &str,
+) {
+    let p = theme::palette(ui);
+    let items: Vec<_> = items.collect();
+    if items.is_empty() {
+        empty(ui, empty_text);
+        return;
+    }
+    for (icon, text, url) in items.iter().take(SHOWN) {
+        let (rect, response) = ui.allocate_exact_size(
+            vec2(ui.available_width(), 36.0),
+            if url.is_some() {
+                Sense::click()
+            } else {
+                Sense::hover()
+            },
+        );
+        if response.hovered() && url.is_some() {
+            ui.painter().rect_filled(rect, 0.0, p.row_hover);
+        }
+        ui.painter().text(
+            Pos2::new(rect.min.x + 26.0, rect.center().y),
+            Align2::CENTER_CENTER,
+            *icon,
+            FontId::proportional(18.0),
+            p.text_secondary,
+        );
+        let color = if url.is_some() { p.primary } else { p.text };
+        let mut job =
+            egui::text::LayoutJob::simple_singleline(text.clone(), theme::regular(14.0), color);
+        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 60.0);
+        let galley = ui.painter().layout_job(job);
+        ui.painter().galley(
+            Pos2::new(rect.min.x + 44.0, rect.center().y - galley.size().y / 2.0),
+            galley,
+            Color32::PLACEHOLDER,
+        );
+        if let Some(url) = url
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(*url)
+                .clicked()
+        {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(*url));
+        }
+    }
+    more(ui, items.len());
+}
+
+fn more(ui: &mut Ui, total: usize) {
+    if total > SHOWN {
+        ui.add_space(6.0);
+        ui.vertical_centered(|ui| ui.weak(format!("and {} more", total - SHOWN)));
+    }
+}
+
+fn empty(ui: &mut Ui, text: &str) {
+    ui.vertical_centered(|ui| {
+        ui.add_space(4.0);
+        ui.weak(text);
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_model::{Attachment, DeliveryStatus, Timestamp, UserId};
+
+    fn message(uid: u64, body: MessageBody) -> Message {
+        Message {
+            uid,
+            local_id: None,
+            server_id: None,
+            sender: UserId::new("lan"),
+            outgoing: false,
+            ts: Timestamp(i64::try_from(uid).unwrap()),
+            body,
+            status: DeliveryStatus::Sent,
+            reactions: Vec::new(),
+            rev: 0,
+        }
+    }
+
+    #[test]
+    fn shared_items_newest_first_without_duplicate_links() {
+        let attachment = |kind, name: &str| {
+            MessageBody::Attachment(Attachment {
+                kind,
+                name: name.into(),
+                size: 2048,
+                url: Some(format!("https://cdn.test/{name}")),
+            })
+        };
+        let messages = [
+            message(
+                1,
+                attachment(
+                    AttachmentKind::Image {
+                        width: 1,
+                        height: 1,
+                    },
+                    "a.jpg",
+                ),
+            ),
+            message(2, MessageBody::Text("https://x.test and www.y.test".into())),
+            message(3, attachment(AttachmentKind::File, "b.pdf")),
+            message(4, attachment(AttachmentKind::Video, "c.mp4")),
+            message(5, MessageBody::Text("again https://x.test".into())),
+        ];
+        let shared = collect(messages.iter());
+        let media: Vec<(&str, bool)> = shared.media.iter().map(|m| (m.0, m.2)).collect();
+        assert_eq!(media, [("c.mp4", true), ("a.jpg", false)]);
+        assert_eq!(shared.files, [("b.pdf", 2048)]);
+        assert_eq!(shared.links, ["https://x.test", "https://www.y.test"]);
+    }
+}

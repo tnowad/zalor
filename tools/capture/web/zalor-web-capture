@@ -1,0 +1,11 @@
+#!/usr/bin/env bash
+# zalor web capture launcher. See README.md next to this file.
+#   zalor-web-capture --session <name> [--raw] [other launcher.js options]
+set -euo pipefail
+here="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
+if [ ! -d "$here/node_modules/playwright" ]; then
+  echo "zalor-web-capture: run 'npm ci' (and 'npx playwright install chromium') in $here first" >&2
+  exit 1
+fi
+umask 077
+exec node "$here/launcher.js" "$@"

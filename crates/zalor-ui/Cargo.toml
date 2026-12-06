@@ -1,0 +1,22 @@
+[package]
+name = "zalor-ui"
+description = "zalor desktop UI: egui screens and widgets (the only zalor crate that uses egui/eframe)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[dependencies]
+zalor-model.workspace = true
+# The monochrome emoji fonts: without them (or eframe's system_fonts) emoji render as tofu.
+egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
+eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard"] }
+log.workspace = true
+chrono = { workspace = true, features = ["clock", "std"] }
+# PNG for the QR code and the zalor icon; JPEG, WebP and GIF (first frame) for avatars and
+# pictures fetched with Command::FetchMedia.
+image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
+
+[lints]
+workspace = true

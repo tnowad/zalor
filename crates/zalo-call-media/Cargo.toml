@@ -1,0 +1,26 @@
+[package]
+name = "zalo-call-media"
+description = "Audio for Zalo calls: Opus 16 kHz mono, jitter buffer, resampling, capture and playback (cpal)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[features]
+default = []
+# Real capture and playback through cpal (ALSA on Linux: needs libasound headers to build).
+cpal = ["dep:cpal"]
+
+[dependencies]
+# Pure-Rust Opus (no C, no build script), BSD-3-Clause.
+opus-pure = "0.2.6"
+cpal = { version = "0.18", optional = true }
+thiserror.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+zalo-call.workspace = true
+
+[lints]
+workspace = true

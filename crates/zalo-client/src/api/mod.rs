@@ -1,0 +1,116 @@
+//! Typed post-login API calls (`docs/re/web-api-catalog.md` §9).
+//!
+//! Each call is a request struct implementing [`ApiCall`]: its command id,
+//! domain type, path, method, extra query fields, plaintext params (built as
+//! an ordered [`Params`], in the key order the official client sends) and
+//! response type. [`ApiClient::call_api`] sends it with the
+//! [`SessionCodec`] and parses the envelope's `data` into the response.
+//!
+//! Only calls whose request *and* response shapes were captured on the wire
+//! (capture `web-1`) are here by default. The rows the catalogue marks "not
+//! captured" (1-1 send, stickers, reactions, recall) are in
+//! `api::unverified`, behind the off-by-default `unverified-api` feature.
+//!
+//! `imei` is filled from [`ClientInfo`], never by callers.
+
+mod conversation;
+mod group;
+mod models;
+mod profile;
+mod types;
+#[cfg(feature = "unverified-api")]
+pub mod unverified;
+
+#[cfg(test)]
+mod tests;
+
+use serde::de::DeserializeOwned;
+use serde_json::Value;
+
+pub use conversation::{
+    GetLastMsgs, HiddenConvs, LastMsgs, ListHidden, ListPinned, PinnedConvs, SeenResult,
+    SubtabSeen, SubtabSeenInfo, SubtabSeenItem,
+};
+pub use group::{
+    DeliveredInfo, DeliveredItem, GetGroupInfo, GetGroupList, GetGroupMembers, GetGroupRecent,
+    GroupDelivered, GroupInfoResp, GroupList, GroupMembersResp, GroupRecent, GroupTyping,
+    NEWEST_MSG_ID, SendGroupText, SendResult,
+};
+pub use models::{
+    Alias, BizPkg, ClearUnread, GroupInfo, GroupMsg, GroupSetting, MemberProfile, MiniProfile,
+    Mute, OaInfo, ParamsExt, Profile, UserMsg,
+};
+pub use profile::{
+    AliasList, DecryptGlobalIds, GetFriends, GetMe, GetMiniProfiles, GetMute, GetProfilesV2,
+    GlobalIdMap, ListAliases, MeResp, MuteList, ProfilesV2Resp,
+};
+pub use types::{IntOrStr, JsonString, NumStr, from_value_lenient, strip_nulls};
+
+use crate::codec::{Params, SessionCodec};
+use crate::error::Result;
+use crate::hosts::DomainType;
+use crate::http::{ApiClient, ApiRequest, ClientInfo, Method, Target, Transport};
+
+/// `avatar_size` the web client asks for.
+pub const AVATAR_SIZE: u32 = 160;
+
+/// `nretry=0`, appended after `params` on the calls that carry it
+/// (`getfriends`, `alias/list/v2`, `getrecentv2`, `sendmsg`, `subtab/seen`).
+pub const NRETRY: (&str, &str) = ("nretry", "0");
+
+/// One typed session call.
+///
+/// The query is `zpw_ver, zpw_type` ([`crate::http::CommonQuery::Version`]),
+/// then `params` for GET, then [`ApiCall::EXTRA_QUERY`]; POST sends `params`
+/// as a form field.
+pub trait ApiCall {
+    /// The `api.request` command id (logged by the official client, not sent).
+    const COMMAND_ID: u32;
+    const DOMAIN: DomainType;
+    /// Path below the domain's active host.
+    const PATH: &'static str;
+    /// GET puts `params` in the query, POST in the form body.
+    const METHOD: Method;
+    /// Unsigned query fields after `params`, as `(name, value)`.
+    const EXTRA_QUERY: &'static [(&'static str, &'static str)] = &[];
+    /// The envelope's `data`, decrypted.
+    type Response: DeserializeOwned;
+
+    /// The plaintext params object, in wire order; `None` sends no `params`
+    /// at all (`getlg/v4`).
+    fn params(&self, info: &ClientInfo) -> Option<Params>;
+
+    /// The [`ApiRequest`] for this call.
+    fn request(&self, info: &ClientInfo) -> ApiRequest {
+        let mut req = ApiRequest::new(
+            Self::METHOD,
+            Target::Domain(Self::DOMAIN, Self::PATH.to_owned()),
+        );
+        req.params = self.params(info);
+        for (k, v) in Self::EXTRA_QUERY {
+            req = req.query(*k, *v);
+        }
+        req
+    }
+}
+
+impl<T: Transport> ApiClient<T> {
+    /// Sends a typed call and parses its `data`.
+    ///
+    /// `null` members are dropped before parsing so they fall back to the
+    /// field defaults ([`strip_nulls`]).
+    pub async fn call_api<C: ApiCall>(
+        &self,
+        call: &C,
+        codec: &SessionCodec,
+    ) -> Result<C::Response> {
+        let data = self.call_api_raw(call, codec).await?;
+        Ok(from_value_lenient(data)?)
+    }
+
+    /// Sends a typed call and returns its decrypted `data` untouched (for
+    /// `--json` output and for shapes the types do not cover).
+    pub async fn call_api_raw<C: ApiCall>(&self, call: &C, codec: &SessionCodec) -> Result<Value> {
+        self.call(&call.request(self.info()), codec).await
+    }
+}

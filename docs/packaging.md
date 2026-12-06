@@ -1,0 +1,244 @@
+# Packaging and releases
+
+How the desktop app (`apps/zalor`, binary `zalor-desktop`) and the CLI (`apps/zalor-cli`,
+binary `zalor`) are packaged, and how to build each package locally. The release workflow
+(`.github/workflows/release.yml`) runs the same steps.
+
+| Package | Contents | Recipe |
+|---|---|---|
+| AppImage (x86_64, aarch64) | desktop app | `packaging/appimage/build-appimage.sh` |
+| Linux tarball (x86_64, aarch64) | both binaries, desktop file, metainfo, icons | `packaging/linux/install-files.sh` |
+| Flatpak | desktop app | `packaging/flatpak/io.github.tnowad.Zalor.yml` |
+| Arch package | both binaries | `packaging/arch/PKGBUILD` |
+| Windows installer (NSIS, x86_64) | desktop app | cargo-packager, `[package.metadata.packager]` in `apps/zalor/Cargo.toml` |
+| Windows zip (x86_64) | both binaries | release workflow |
+| macOS `.app` and `.dmg` (universal) | desktop app | `packaging/macos/build-macos.sh` (cargo-packager for the `.app`) |
+| macOS CLI tarball (universal) | CLI | `packaging/macos/build-macos.sh` |
+
+## App identity
+
+- **App id: `io.github.tnowad.Zalor`.** Used as the desktop file and metainfo name, the icon
+  name, the Flatpak id and the macOS `CFBundleIdentifier`. It follows the reverse-DNS rule
+  Flathub uses for GitHub-hosted apps (`io.github.<owner>.<App>`) and matches the repository at
+  `github.com/tnowad/zalor` (the URL in the metainfo, the PKGBUILD and `apps/zalor/Cargo.toml`).
+  If the repository ever moves to another owner, Flathub will require the id to change to
+  `io.github.<owner>.Zalor` (rename the files in `packaging/linux/`, the icon names and the
+  `identifier`). The settings directory uses the same prefix
+  (`ProjectDirs::from("io.github", "tnowad", "zalor")`).
+- **Window class.** The app sets its Wayland app_id / X11 `WM_CLASS` to `io.github.tnowad.Zalor`
+  (`apps/zalor/src/main.rs`, `LaunchOptions::app_id`) and its notifications carry the same
+  `desktop-entry` hint (`notify::DESKTOP_ENTRY` in `apps/zalor/src/notify.rs`). Both match the
+  desktop file name exactly, so taskbar icon, notification icon and window grouping work
+  (Flatpak included) without a `StartupWMClass` key. If the app id ever changes, change
+  `DESKTOP_ENTRY` together with the files in `packaging/linux/`.
+- **Icon.** `packaging/icons/io.github.tnowad.Zalor.svg` is original artwork (an indigo-to-teal
+  rounded square, a white "Z" and an amber dot). It deliberately does not use Zalo's logo, colours
+  or wordmark; keep it that way, since zalor is not affiliated with Zalo or VNG.
+
+### Icons
+
+The SVG is the source. `packaging/icons/render.sh` renders everything else and the results are
+committed, so packaging needs no image tools:
+
+```sh
+packaging/icons/render.sh   # needs rsvg-convert (librsvg) and python3
+```
+
+It writes `png/{16,24,32,48,64,128,256,512,1024}x*.png`, `zalor.ico` (Windows, PNG entries) and
+`zalor.icns` (macOS); `pack_icons.py` builds the last two with the Python standard library.
+
+## Prerequisites
+
+Every package starts from a release build:
+
+```sh
+cargo build --release --locked -p zalor -p zalor-cli
+```
+
+On Linux this needs `pkg-config`, the D-Bus headers (`libdbus-1-dev` on Debian/Ubuntu, `dbus`
+on Arch) for the keyring backend and the ALSA headers (`libasound2-dev` / `alsa-lib`) for call
+audio (cpal, via `zalo-call-media`):
+
+```sh
+sudo apt-get install pkg-config libdbus-1-dev libasound2-dev   # Debian, Ubuntu
+sudo pacman -S --needed pkgconf dbus alsa-lib                  # Arch
+```
+
+`zalor-desktop` links only glibc, libgcc, libdbus-1 and libasound; the CLI does not need ALSA.
+winit and wgpu load Wayland, X11, xkbcommon, Vulkan and GL with `dlopen` at runtime. ALSA
+reaches PipeWire or PulseAudio through the host's ALSA plugins (`pipewire-alsa` or
+`pulseaudio-alsa` on Arch, preinstalled on most desktop distributions).
+
+## Linux
+
+### Shared layout
+
+`packaging/linux/install-files.sh [--no-cli] BIN_DIR PREFIX` installs the binaries, the desktop
+file, the metainfo and the hicolor icons under `PREFIX`. The AppImage, Flatpak, PKGBUILD and the
+release tarball all use it.
+
+```sh
+packaging/linux/install-files.sh target/release ~/.local   # a quick per-user install
+```
+
+Validate the metadata (the `packaging lint` job in `ci.yml` runs the same):
+
+```sh
+desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop
+appstreamcli validate --no-net --explain packaging/linux/io.github.tnowad.Zalor.metainfo.xml
+```
+
+### AppImage
+
+```sh
+packaging/appimage/build-appimage.sh                  # -> target/packages/zalor-<ver>-<arch>.AppImage
+packaging/appimage/build-appimage.sh BIN_DIR OUT_DIR  # explicit paths
+```
+
+The script uses `appimagetool` from `PATH` or `$APPIMAGETOOL`, otherwise it downloads the
+continuous build into `~/.cache/zalor-packaging/`. It bundles only `zalor-desktop` (the host
+provides glibc, libdbus, libasound and the graphics stack), so build on an old distribution for
+wide compatibility; CI uses Ubuntu 22.04 (glibc 2.35). `libasound.so.2` is deliberately not
+bundled: it is on the AppImage
+[excludelist](https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist), since it
+loads its plugins and configuration from the host and a bundled copy that does not match them
+loses audio. The script reads the binary's `NEEDED` entries with `readelf` and fails if it links
+anything beyond glibc, libgcc_s, libdbus-1 and libasound, so a new dependency gets bundled (or
+consciously excluded) instead of silently relying on the host. Set `UPDATE_INFO` to embed update information
+for AppImageUpdate, e.g. `gh-releases-zsync|OWNER|REPO|latest|zalor-*-x86_64.AppImage.zsync`.
+
+### Flatpak
+
+```sh
+packaging/flatpak/generate-sources.sh   # writes cargo-sources.json from Cargo.lock (not committed)
+cd packaging/flatpak
+flatpak install --user flathub org.freedesktop.Platform//26.08 org.freedesktop.Sdk//26.08 \
+    org.freedesktop.Sdk.Extension.rust-stable//26.08
+flatpak-builder --user --install --force-clean build-dir io.github.tnowad.Zalor.yml
+flatpak run io.github.tnowad.Zalor
+# A single-file bundle:
+flatpak-builder --repo=repo --force-clean build-dir io.github.tnowad.Zalor.yml
+flatpak build-bundle repo zalor.flatpak io.github.tnowad.Zalor
+```
+
+The build is offline: `generate-sources.sh` runs `flatpak-cargo-generator.py` from
+flatpak-builder-tools (in a venv under `~/.cache/zalor-packaging/`) to vendor every crate and the
+storytold egui/winit git checkouts. Re-run it whenever `Cargo.lock` changes.
+
+Sandbox permissions (`finish-args`): network, Wayland with X11 fallback, DRI, the PulseAudio
+socket for call audio, the notification server, the StatusNotifierItem tray (`org.kde.StatusNotifierWatcher`, and the
+`org.kde.StatusNotifierItem-2-1` name ksni owns: pid 2 inside the sandbox, first tray), and the
+Secret Service for the keyring.
+
+Call audio: cpal uses ALSA, and the Freedesktop runtime's alsa-lib routes the `default` device to
+PulseAudio (on PipeWire hosts, `pipewire-pulse`), so `--socket=pulseaudio` is all ALSA needs;
+`--device=all` (raw `/dev/snd`) is not required. The same socket grants microphone access:
+Flatpak has no separate microphone permission yet, so the app can record whenever the socket is
+granted, and users can revoke it with `flatpak override --user --nosocket=pulseaudio
+io.github.tnowad.Zalor` (or Flatseal), which disables calls. Flathub reviewers expect the socket
+to be justified by a feature, which voice calls are. Lint with
+`flatpak run --command=flatpak-builder-lint org.flatpak.Builder manifest io.github.tnowad.Zalor.yml`.
+
+### Arch Linux
+
+`packaging/arch/PKGBUILD` builds the `v$pkgver` tag tarball from GitHub and installs both
+binaries. To build the current checkout (uncommitted changes included) instead:
+
+```sh
+packaging/arch/build-local.sh            # -> target/packages/arch/zalor-<ver>-1-<arch>.pkg.tar.zst
+packaging/arch/build-local.sh -si        # build and install
+packaging/arch/build-local.sh --nocheck  # skip cargo test
+namcap target/packages/arch/zalor-*.pkg.tar.zst
+```
+
+It packs the working tree as the tarball the PKGBUILD expects, so makepkg skips the download.
+For a release: bump `pkgver`, tag, then `updpkgsums` to replace `SKIP` with the tarball hash.
+The same file works for the AUR once the repository URL is real.
+
+## Windows
+
+The NSIS installer comes from [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
+with the config in `[package.metadata.packager]` (`apps/zalor/Cargo.toml`). On Windows:
+
+```powershell
+cargo install cargo-packager --locked
+cargo build --release --locked -p zalor -p zalor-cli
+cargo packager -p zalor --release --formats nsis --out-dir "$PWD\target\packages\windows"
+```
+
+cargo-packager downloads NSIS itself. The installer is per-user (no administrator rights) and
+uses `zalor.ico`. Pass an absolute `--out-dir`: cargo-packager changes into `apps/zalor/` before
+packaging. `--formats wix` gives an `.msi` instead (needs the WiX toolset).
+
+`apps/zalor/build.rs` embeds `packaging/icons/zalor.ico` and a version resource into
+`zalor-desktop.exe` with the `winresource` crate, so Explorer, the taskbar and the Start menu
+shortcut show the app icon. It needs the Windows resource compiler (`rc.exe` from the Windows SDK,
+present with the MSVC build tools); if it fails the build only prints a warning and the exe falls
+back to the default icon. Re-run `render.sh` and rebuild after changing the icon.
+
+## macOS
+
+On a Mac with both Rust targets and the Xcode command line tools:
+
+```sh
+rustup target add aarch64-apple-darwin x86_64-apple-darwin
+cargo install cargo-packager --locked
+packaging/macos/build-macos.sh   # -> target/packages/macos/
+```
+
+The script builds both architectures, merges them with `lipo` into
+`target/universal-apple-darwin/release/`, makes `zalor.app` with cargo-packager, signs it, builds
+`zalor-<ver>-macos-universal.dmg` with `hdiutil` (the app plus an `/Applications` link) and
+archives the universal CLI. cargo-packager generates the bundle keys of `Info.plist`
+(identifier, version, `LSMinimumSystemVersion` 11.0, category `social-networking`, icon) and
+merges `packaging/macos/Info.plist` on top (Retina, dark mode, localizations,
+`LSMultipleInstancesProhibited`, `NSMicrophoneUsageDescription`, copyright).
+
+Voice calls open the microphone through CoreAudio. macOS asks the user once, showing
+`NSMicrophoneUsageDescription`; without that key the system kills the app on first mic access.
+A Developer ID build also needs the `com.apple.security.device.audio-input` entitlement
+(`packaging/macos/entitlements.plist`) because of the hardened runtime. Users can revoke access
+in System Settings > Privacy & Security > Microphone.
+
+Without a signing identity the app is ad-hoc signed: it runs, but users must approve it once in
+System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Applications/zalor.app`.
+
+## Releasing
+
+1. Bump `version` in `[workspace.package]` (root `Cargo.toml`), `pkgver` in the PKGBUILD and add
+   a `<release>` to the metainfo.
+2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
+3. `release.yml` checks the tag against the workspace version, builds:
+   - Linux x86_64 (`ubuntu-22.04`) and aarch64 (`ubuntu-22.04-arm`): AppImage and tarball;
+   - Flatpak bundle (x86_64; allowed to fail without blocking the release);
+   - macOS universal (`macos-14`): dmg and CLI tarball;
+   - Windows x86_64: NSIS installer and zip;
+   and creates a **draft** release with all files and `SHA256SUMS`, with generated notes.
+   Versions with a `-` suffix (`0.2.0-rc.1`) are marked as pre-releases. Re-running the
+   workflow for an existing release re-uploads the files.
+4. Review the draft and publish it.
+
+A manual run (Actions > Release > Run workflow) builds everything and keeps the files as run
+artifacts without creating a release.
+
+Verify a download: `sha256sum --check --ignore-missing SHA256SUMS`.
+
+## Signing and store submission (not set up)
+
+These need accounts and certificates that belong to the maintainer:
+
+- **macOS:** a Developer ID Application certificate. Add repository secrets
+  `MACOS_CERTIFICATE` (base64 `.p12`), `MACOS_CERTIFICATE_PASSWORD`, `MACOS_SIGNING_IDENTITY`;
+  the workflow then signs with the hardened runtime (`packaging/macos/entitlements.plist`,
+which allows microphone input for calls). Adding
+  `APPLE_ID`, `APPLE_PASSWORD` (app-specific password) and `APPLE_TEAM_ID` also notarizes and
+  staples the dmg.
+- **Windows:** an Authenticode certificate (or Azure Trusted Signing). cargo-packager can sign
+  with `[package.metadata.packager.windows]` (`certificate-thumbprint`, or `sign-command`); add
+  it with the certificate. Unsigned installers trigger SmartScreen warnings.
+- **Flathub:** fork `flathub/flathub`, submit the manifest with the `zalor` source switched to a
+  `git` source (tag and commit) and `cargo-sources.json` committed next to it, and add
+  screenshots to the metainfo (Flathub requires them). The app id must match a GitHub account or
+  organization the maintainer controls (see "App identity").
+- **AUR:** push `PKGBUILD` and `.SRCINFO` (`makepkg --printsrcinfo > .SRCINFO`) to
+  `aur.archlinux.org/zalor.git` with an AUR account.

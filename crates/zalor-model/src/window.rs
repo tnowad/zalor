@@ -1,0 +1,128 @@
+//! The loaded slice of one conversation's history.
+
+use std::collections::{BTreeMap, HashMap};
+
+use crate::domain::Message;
+use crate::ids::{LocalId, MsgId, Timestamp};
+
+/// Order key: time first, then the model's insertion counter for ties.
+type OrderKey = (Timestamp, u64);
+
+/// Messages of one conversation in time order, with lookups by row uid, server id and local id.
+#[derive(Clone, Debug, Default)]
+pub struct MessageWindow {
+    items: BTreeMap<OrderKey, Message>,
+    by_uid: HashMap<u64, OrderKey>,
+    by_server: HashMap<MsgId, u64>,
+    by_local: HashMap<LocalId, u64>,
+    pub(crate) has_older: bool,
+    pub(crate) loading_older: bool,
+    pub(crate) requested: bool,
+    pub(crate) rev: u64,
+    pub(crate) notice: Option<String>,
+}
+
+impl MessageWindow {
+    /// Messages, oldest first.
+    pub fn iter(&self) -> impl DoubleEndedIterator<Item = &Message> + ExactSizeIterator {
+        self.items.values()
+    }
+
+    pub fn len(&self) -> usize {
+        self.items.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.items.is_empty()
+    }
+
+    /// The server has messages older than the oldest loaded one.
+    pub fn has_older(&self) -> bool {
+        self.has_older
+    }
+
+    /// Why history cannot be loaded, if it cannot (shown where older messages would be).
+    pub fn notice(&self) -> Option<&str> {
+        self.notice.as_deref()
+    }
+
+    /// A request for older history is in flight.
+    pub fn is_loading_older(&self) -> bool {
+        self.loading_older
+    }
+
+    /// Bumped on every change in this window (insert, reconcile, status, reaction).
+    pub fn rev(&self) -> u64 {
+        self.rev
+    }
+
+    pub fn last(&self) -> Option<&Message> {
+        self.items.values().next_back()
+    }
+
+    pub fn by_uid(&self, uid: u64) -> Option<&Message> {
+        self.by_uid.get(&uid).and_then(|k| self.items.get(k))
+    }
+
+    pub fn by_server_id(&self, id: &MsgId) -> Option<&Message> {
+        self.by_server.get(id).and_then(|uid| self.by_uid(*uid))
+    }
+
+    pub fn by_local_id(&self, id: LocalId) -> Option<&Message> {
+        self.by_local.get(&id).and_then(|uid| self.by_uid(*uid))
+    }
+
+    /// The oldest message the server knows, used as the cursor for older pages.
+    pub fn oldest_server_id(&self) -> Option<&MsgId> {
+        self.items.values().find_map(|m| m.server_id.as_ref())
+    }
+
+    /// The newest message the server knows, used for read receipts.
+    pub fn newest_server_id(&self) -> Option<&MsgId> {
+        self.items.values().rev().find_map(|m| m.server_id.as_ref())
+    }
+
+    pub(crate) fn uid_for_server(&self, id: &MsgId) -> Option<u64> {
+        self.by_server.get(id).copied()
+    }
+
+    pub(crate) fn uid_for_local(&self, id: LocalId) -> Option<u64> {
+        self.by_local.get(&id).copied()
+    }
+
+    pub(crate) fn insert(&mut self, message: Message) {
+        let key = (message.ts, message.uid);
+        self.by_uid.insert(message.uid, key);
+        if let Some(id) = &message.server_id {
+            self.by_server.insert(id.clone(), message.uid);
+        }
+        if let Some(id) = message.local_id {
+            self.by_local.insert(id, message.uid);
+        }
+        self.items.insert(key, message);
+        self.rev += 1;
+    }
+
+    pub(crate) fn remove(&mut self, uid: u64) -> Option<Message> {
+        let key = self.by_uid.remove(&uid)?;
+        let message = self.items.remove(&key)?;
+        if let Some(id) = &message.server_id {
+            self.by_server.remove(id);
+        }
+        if let Some(id) = message.local_id {
+            self.by_local.remove(&id);
+        }
+        self.rev += 1;
+        Some(message)
+    }
+
+    /// Changes one message in place. The closure may change `ts` and `server_id`; the indexes
+    /// follow. Bumps the message's and the window's `rev`.
+    pub(crate) fn update(&mut self, uid: u64, f: impl FnOnce(&mut Message)) -> Option<&Message> {
+        let mut message = self.remove(uid)?;
+        f(&mut message);
+        message.rev += 1;
+        self.insert(message);
+        self.by_uid(uid)
+    }
+}

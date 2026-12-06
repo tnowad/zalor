@@ -1,0 +1,945 @@
+//! The connection task: connect, handshake, keepalive, reconnect.
+//!
+//! The loop follows the official socket class (`docs/re/pc-network.md` §3.1)
+//! and, for structure, zca-js@7d514b9c1b761521d5763a391858efe64b291430
+//! `src/apis/listen.ts` (MIT, Copyright (c) 2024 - 2025 RFS-ADRENO,
+//! truong9c2208, `JustKemForFun`) and rs-ctdozlite@67fda61ecee3e02009c70bc9716c8a2736b1a7ae
+//! `src/socket.rs` `run_once` (MIT OR Apache-2.0, used under MIT,
+//! Copyright (c) 2026 ctdoteam1110 / thanhdo1110).
+
+use std::collections::{HashMap, VecDeque};
+use std::pin::Pin;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::task::{Context, Poll};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use serde::Serialize;
+use serde_json::Value;
+use tokio::sync::{mpsc, oneshot};
+use tokio::time::{Instant, Interval, MissedTickBehavior, sleep_until, timeout_at};
+use zalo_proto::Frame;
+use zalo_proto::ws::{self, CipherKey, Inbound, QueueId, WsError, cmd};
+
+use crate::config::RealtimeConfig;
+use crate::event::{self, AuthInfo, Body, DisconnectReason, RealtimeEvent, TerminalReason};
+use crate::queue::{LastId, PullBody};
+use crate::socket::{CloseFrame, ConnectRequest, Connector, Socket, SocketError, WsMessage};
+use crate::tungstenite::TungsteniteConnector;
+
+/// Errors from [`RealtimeClient::connect`] / [`RealtimeClient::with_connector`].
+#[derive(Debug, thiserror::Error)]
+pub enum ConfigError {
+    #[error("no zpw_ws URLs")]
+    NoUrls,
+}
+
+/// Errors from [`RealtimeHandle`].
+#[derive(Debug, thiserror::Error)]
+pub enum SendError {
+    #[error("the realtime client has stopped")]
+    Closed,
+    #[error("payload serialization failed: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+/// Errors from [`RealtimeHandle::request`].
+#[derive(Debug, thiserror::Error)]
+pub enum RequestError {
+    /// The client task has ended.
+    #[error("the realtime client has stopped")]
+    Closed,
+    /// Not authenticated right now (connecting or reconnecting). The official
+    /// client also refuses requests unless the socket is open.
+    #[error("the realtime socket is not connected")]
+    NotConnected,
+    /// The socket closed while the request was pending (official
+    /// `RequestSocketClosed`, 1800, for 590).
+    #[error("the realtime socket closed while the request was pending")]
+    SocketClosed,
+    #[error("no answer within {0:?}")]
+    Timeout(Duration),
+    /// The answer's outer or inner `error_code` was non-zero.
+    #[error("server error {code}: {message}")]
+    Server { code: i64, message: String },
+    /// A flat request (see [`wraps_in_data`]) needs a JSON object body.
+    #[error("cmd {0} takes a JSON object body")]
+    BodyNotObject(u16),
+    #[error("payload serialization failed: {0}")]
+    Json(#[from] serde_json::Error),
+}
+
+type Reply = oneshot::Sender<Result<Value, RequestError>>;
+
+enum Command {
+    Send(Frame),
+    Request {
+        frame: Frame,
+        req_id: String,
+        reply: Reply,
+    },
+    Shutdown,
+}
+
+/// `reqId` source shared by the handles and the connection task. Ids are
+/// unique for the client's lifetime, so a late answer from an old
+/// connection cannot match a new request.
+#[derive(Debug)]
+struct ReqIds {
+    prefix: String,
+    next: AtomicU64,
+}
+
+impl ReqIds {
+    fn new(seed: u64) -> Self {
+        const ALPHA: &[u8; 26] = b"abcdefghijklmnopqrstuvwxyz";
+        let prefix = [seed % 26, (seed / 26) % 26]
+            .iter()
+            .map(|i| char::from(ALPHA[*i as usize]))
+            .collect();
+        Self {
+            prefix,
+            next: AtomicU64::new(1),
+        }
+    }
+
+    fn next(&self) -> String {
+        format!(
+            "{}{}",
+            self.prefix,
+            self.next.fetch_add(1, Ordering::Relaxed)
+        )
+    }
+}
+
+/// Cloneable sender into a running client.
+#[derive(Debug, Clone)]
+pub struct RealtimeHandle {
+    tx: mpsc::UnboundedSender<Command>,
+    req_ids: Arc<ReqIds>,
+    request_timeout: Duration,
+}
+
+impl std::fmt::Debug for Command {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        match self {
+            Self::Send(fr) => write!(f, "Send(cmd {} sub {})", fr.cmd, fr.sub_cmd),
+            Self::Request { frame, req_id, .. } => write!(
+                f,
+                "Request(cmd {} sub {} reqId {req_id})",
+                frame.cmd, frame.sub_cmd
+            ),
+            Self::Shutdown => f.write_str("Shutdown"),
+        }
+    }
+}
+
+/// Whether a request body goes under `data` (`{data: body, reqId}`) or gets
+/// `reqId` added next to its own fields.
+///
+/// Wrapped: 590 and 591 (`docs/re/sync-v2-flow.md` §1.1) and every E2EE
+/// request in capture web-1 (540, 541, 543, 545, 563), and by default any
+/// other cmd. Flat: 592 (sync-v2-flow), 537, the queue pulls (510, 511, 515,
+/// 517, 518, 603, 604, 610, 611) and 4, as captured.
+pub fn wraps_in_data(cmd: u16) -> bool {
+    !matches!(
+        cmd,
+        cmd::SYNC_MESSAGE_REQUEST_MOBILE_WAKE_UP
+            | cmd::PULL_LIST_INTERACTIVE_FILE
+            | cmd::PULL_MSG_1_1
+            | cmd::PULL_MSG_GROUP
+            | cmd::PULL_QUEUE_515
+            | cmd::signal::SESSION_OFFLINE_WEB
+            | cmd::signal::OFFLINE_ACK_ONE_ONE
+            | cmd::CTRL_PULL_CTRL
+            | cmd::CTRL_PULL_VOIP
+            | cmd::CTRL_PULL_REACT
+            | cmd::CTRL_PULL_REACT_BIG_GR
+            | cmd::PING_ACTIVE
+    )
+}
+
+/// The request frame for `body`, wrapped per [`wraps_in_data`].
+fn request_frame(cmd: u16, sub_cmd: u8, body: Value, req_id: &str) -> Result<Frame, RequestError> {
+    #[derive(Serialize)]
+    struct Wrapped<'a> {
+        data: Value,
+        #[serde(rename = "reqId")]
+        req_id: &'a str,
+    }
+    if wraps_in_data(cmd) {
+        return Ok(Frame::json(cmd, sub_cmd, &Wrapped { data: body, req_id })?);
+    }
+    let Value::Object(mut o) = body else {
+        return Err(RequestError::BodyNotObject(cmd));
+    };
+    o.insert("reqId".to_owned(), Value::String(req_id.to_owned()));
+    Ok(Frame::json(cmd, sub_cmd, &o)?)
+}
+
+impl RealtimeHandle {
+    /// Send a frame. While not authenticated (connecting, reconnecting, or
+    /// before cmd 1) frames are queued, like the official client, up to
+    /// `max_pending_frames`. A frame handed to a socket that then fails is
+    /// lost; there is no delivery acknowledgement at this layer.
+    pub fn send(&self, frame: Frame) -> Result<(), SendError> {
+        self.tx
+            .send(Command::Send(frame))
+            .map_err(|_| SendError::Closed)
+    }
+
+    /// Send `JSON.stringify(data)` as a version-1 frame.
+    pub fn send_json<T: Serialize + ?Sized>(
+        &self,
+        cmd: u16,
+        sub_cmd: u8,
+        data: &T,
+    ) -> Result<(), SendError> {
+        self.send(Frame::json(cmd, sub_cmd, data)?)
+    }
+
+    /// Send a request and wait for the frame whose decoded `data.reqId`
+    /// matches, up to `request_timeout` from the config. The body is wrapped
+    /// per [`wraps_in_data`] (590/591: `{data, reqId}`; 592: flat).
+    ///
+    /// Returns the answer's `data` with both envelopes stripped (for 590/591:
+    /// `{reqId, err, ts}`; `err` is left to the caller). Answers to requests
+    /// are not emitted as events.
+    pub async fn request(&self, cmd: u16, sub_cmd: u8, body: Value) -> Result<Value, RequestError> {
+        self.request_with_timeout(cmd, sub_cmd, body, self.request_timeout)
+            .await
+    }
+
+    /// [`Self::request`] with an explicit timeout.
+    pub async fn request_with_timeout(
+        &self,
+        cmd: u16,
+        sub_cmd: u8,
+        body: Value,
+        timeout: Duration,
+    ) -> Result<Value, RequestError> {
+        let req_id = self.next_req_id();
+        let frame = request_frame(cmd, sub_cmd, body, &req_id)?;
+        let (reply, rx) = oneshot::channel();
+        self.tx
+            .send(Command::Request {
+                frame,
+                req_id,
+                reply,
+            })
+            .map_err(|_| RequestError::Closed)?;
+        match tokio::time::timeout(timeout, rx).await {
+            Err(_) => Err(RequestError::Timeout(timeout)),
+            // The task dropped the request without answering: its socket went away.
+            Ok(Err(_)) => Err(if self.is_closed() {
+                RequestError::Closed
+            } else {
+                RequestError::SocketClosed
+            }),
+            Ok(Ok(r)) => r,
+        }
+    }
+
+    /// A fresh `reqId` (unique for this client).
+    pub fn next_req_id(&self) -> String {
+        self.req_ids.next()
+    }
+
+    /// cmd 4 keep-active `{at, reqId}` (subCmd 1). The official client sends
+    /// it on user activity; the bare `{}` reply is consumed by the client.
+    pub fn keep_active(&self, at: i64) -> Result<(), SendError> {
+        self.send(Frame::keep_active(at, &self.next_req_id()))
+    }
+
+    /// Close the socket (code 1000) and stop. The last event is
+    /// [`TerminalReason::Shutdown`].
+    pub fn shutdown(&self) {
+        let _ = self.tx.send(Command::Shutdown);
+    }
+
+    /// The client task has ended.
+    pub fn is_closed(&self) -> bool {
+        self.tx.is_closed()
+    }
+}
+
+/// A running realtime connection. Events arrive in order through
+/// [`Self::recv`] or the [`futures_util::Stream`] impl; the channel is
+/// unbounded so a slow consumer cannot stall pongs and trip the ping timeout.
+/// Dropping the client (or the receiver from [`Self::into_parts`]) stops the
+/// task.
+#[derive(Debug)]
+pub struct RealtimeClient {
+    handle: RealtimeHandle,
+    events: mpsc::UnboundedReceiver<RealtimeEvent>,
+}
+
+impl RealtimeClient {
+    /// Connect over the network (tokio-tungstenite + rustls). Must be called
+    /// inside a tokio runtime; the connection runs in a spawned task.
+    pub fn connect(config: RealtimeConfig) -> Result<Self, ConfigError> {
+        Self::with_connector(config, TungsteniteConnector::new())
+    }
+
+    /// Run over any [`Connector`] (tests use an in-memory one).
+    pub fn with_connector<C: Connector>(
+        config: RealtimeConfig,
+        connector: C,
+    ) -> Result<Self, ConfigError> {
+        if config.ws_urls.is_empty() {
+            return Err(ConfigError::NoUrls);
+        }
+        let (ev_tx, ev_rx) = mpsc::unbounded_channel();
+        let (cmd_tx, cmd_rx) = mpsc::unbounded_channel();
+        let seed = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+        let req_ids = Arc::new(ReqIds::new(seed >> 7));
+        let request_timeout = config.request_timeout;
+        let driver = Driver {
+            req_ids: req_ids.clone(),
+            cfg: config,
+            connector,
+            events: ev_tx,
+            cmds: cmd_rx,
+            cmds_open: true,
+            pending: VecDeque::new(),
+            host: 0,
+            rng: seed | 1,
+            last_event_id: 0,
+        };
+        tokio::spawn(driver.run());
+        Ok(Self {
+            handle: RealtimeHandle {
+                tx: cmd_tx,
+                req_ids,
+                request_timeout,
+            },
+            events: ev_rx,
+        })
+    }
+
+    /// Next event; `None` after [`RealtimeEvent::Terminated`].
+    pub async fn recv(&mut self) -> Option<RealtimeEvent> {
+        self.events.recv().await
+    }
+
+    pub fn handle(&self) -> RealtimeHandle {
+        self.handle.clone()
+    }
+
+    pub fn into_parts(self) -> (RealtimeHandle, mpsc::UnboundedReceiver<RealtimeEvent>) {
+        (self.handle, self.events)
+    }
+}
+
+impl futures_util::Stream for RealtimeClient {
+    type Item = RealtimeEvent;
+
+    fn poll_next(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<RealtimeEvent>> {
+        self.get_mut().events.poll_recv(cx)
+    }
+}
+
+/// How one connection attempt ended.
+enum End {
+    Retry {
+        reason: DisconnectReason,
+        authenticated: bool,
+    },
+    Terminal(TerminalReason),
+    /// Nobody is listening any more.
+    Gone,
+}
+
+/// One wake-up of the session loop.
+enum Step {
+    Gone,
+    EstablishTimeout,
+    PingTimeout,
+    Ping,
+    Cmd(Command),
+    Msg(Option<Result<WsMessage, SocketError>>),
+}
+
+struct Driver<C> {
+    cfg: RealtimeConfig,
+    connector: C,
+    events: mpsc::UnboundedSender<RealtimeEvent>,
+    cmds: mpsc::UnboundedReceiver<Command>,
+    cmds_open: bool,
+    /// Frames waiting for authentication.
+    pending: VecDeque<Frame>,
+    host: usize,
+    rng: u64,
+    last_event_id: u64,
+    req_ids: Arc<ReqIds>,
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |d| d.as_millis() as u64)
+}
+
+/// Next command, or never once every handle is gone.
+async fn next_cmd(cmds: &mut mpsc::UnboundedReceiver<Command>, open: &mut bool) -> Command {
+    if *open {
+        if let Some(c) = cmds.recv().await {
+            return c;
+        }
+        *open = false;
+    }
+    std::future::pending().await
+}
+
+async fn tick(ping: &mut Option<Interval>) {
+    match ping {
+        Some(i) => {
+            i.tick().await;
+        }
+        None => std::future::pending().await,
+    }
+}
+
+fn queue(pending: &mut VecDeque<Frame>, max: usize, frame: Frame) {
+    if pending.len() < max {
+        pending.push_back(frame);
+    } else {
+        log::warn!(
+            "realtime: dropping cmd {} frame, pre-auth queue full",
+            frame.cmd
+        );
+    }
+}
+
+fn close_msg(code: u16) -> WsMessage {
+    WsMessage::Close(Some(CloseFrame {
+        code,
+        reason: String::new(),
+    }))
+}
+
+impl<C: Connector> Driver<C> {
+    async fn run(mut self) {
+        let mut failures = 0u32;
+        let mut attempt = 0u32;
+        loop {
+            attempt = attempt.saturating_add(1);
+            let Some(url) = self.cfg.url_for(self.host, now_ms()) else {
+                return; // unreachable: ws_urls is non-empty and host < len
+            };
+            if !self.emit(RealtimeEvent::Connecting {
+                url: url.clone(),
+                attempt,
+            }) {
+                return;
+            }
+            let (reason, authenticated) = match self.session(url).await {
+                End::Gone => return,
+                End::Terminal(r) => {
+                    self.emit(RealtimeEvent::Terminated(r));
+                    return;
+                }
+                End::Retry {
+                    reason,
+                    authenticated,
+                } => (reason, authenticated),
+            };
+            if authenticated {
+                // The host worked; stay on it and restart the backoff.
+                failures = 0;
+            } else {
+                self.host = (self.host + 1) % self.cfg.ws_urls.len();
+            }
+            failures = failures.saturating_add(1);
+            if self.cfg.max_retries.is_some_and(|m| failures > m) {
+                self.emit(RealtimeEvent::Terminated(
+                    TerminalReason::RetriesExhausted { last: reason },
+                ));
+                return;
+            }
+            let rand = self.next_rand();
+            let delay = self.cfg.backoff.delay(failures, rand);
+            log::info!("realtime: disconnected ({reason:?}), retrying in {delay:?}");
+            if !self.emit(RealtimeEvent::Disconnected {
+                reason,
+                retry_in: delay,
+            }) {
+                return;
+            }
+            match self.wait(delay).await {
+                None => {}
+                Some(End::Terminal(r)) => {
+                    self.emit(RealtimeEvent::Terminated(r));
+                    return;
+                }
+                Some(_) => return,
+            }
+        }
+    }
+
+    fn emit(&self, ev: RealtimeEvent) -> bool {
+        self.events.send(ev).is_ok()
+    }
+
+    fn next_rand(&mut self) -> u64 {
+        // xorshift64; only used for backoff jitter.
+        let mut x = self.rng;
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        self.rng = x;
+        x
+    }
+
+    /// Sleep between attempts while still accepting commands.
+    async fn wait(&mut self, delay: Duration) -> Option<End> {
+        let until = Instant::now() + delay;
+        loop {
+            let step = tokio::select! {
+                () = sleep_until(until) => return None,
+                () = self.events.closed() => Step::Gone,
+                c = next_cmd(&mut self.cmds, &mut self.cmds_open) => Step::Cmd(c),
+            };
+            match step {
+                Step::Cmd(Command::Send(f)) => {
+                    queue(&mut self.pending, self.cfg.max_pending_frames, f);
+                }
+                Step::Cmd(Command::Request { reply, .. }) => {
+                    let _ = reply.send(Err(RequestError::NotConnected));
+                }
+                Step::Cmd(Command::Shutdown) => {
+                    return Some(End::Terminal(TerminalReason::Shutdown));
+                }
+                _ => return Some(End::Gone),
+            }
+        }
+    }
+
+    async fn session(&mut self, url: String) -> End {
+        let request = ConnectRequest {
+            url,
+            headers: self.cfg.headers(),
+        };
+        let deadline = Instant::now() + self.cfg.establish_timeout;
+        let sock = match self.open(&request, deadline).await {
+            Ok(s) => s,
+            Err(end) => return end,
+        };
+        let mut conn = Conn {
+            sock,
+            url: request.url,
+            key: None,
+            authed: false,
+            ping: None,
+            pongs: VecDeque::new(),
+            requests: HashMap::new(),
+            pulls: HashMap::new(),
+        };
+        let end = self.session_loop(&mut conn, deadline).await;
+        // Every request still waiting on this socket fails now.
+        for (_, reply) in conn.requests.drain() {
+            let _ = reply.send(Err(RequestError::SocketClosed));
+        }
+        end
+    }
+
+    async fn session_loop(&mut self, conn: &mut Conn<C::Socket>, deadline: Instant) -> End {
+        loop {
+            let pong_deadline = conn.pongs.front().map(|p| p.1);
+            let step = tokio::select! {
+                () = self.events.closed() => Step::Gone,
+                () = sleep_until(deadline), if !conn.authed => Step::EstablishTimeout,
+                () = sleep_until(pong_deadline.unwrap_or(deadline)), if pong_deadline.is_some() => {
+                    Step::PingTimeout
+                }
+                () = tick(&mut conn.ping) => Step::Ping,
+                c = next_cmd(&mut self.cmds, &mut self.cmds_open) => Step::Cmd(c),
+                m = conn.sock.recv() => Step::Msg(m),
+            };
+            if let Some(end) = self.step(conn, step).await {
+                return end;
+            }
+        }
+    }
+
+    /// Connect before `deadline`, still answering commands.
+    async fn open(
+        &mut self,
+        request: &ConnectRequest,
+        deadline: Instant,
+    ) -> Result<C::Socket, End> {
+        let fut = timeout_at(deadline, self.connector.connect(request));
+        tokio::pin!(fut);
+        loop {
+            let step = tokio::select! {
+                r = &mut fut => {
+                    return r.take_ok().map_err(|reason| End::Retry {
+                        reason,
+                        authenticated: false,
+                    });
+                }
+                () = self.events.closed() => Step::Gone,
+                c = next_cmd(&mut self.cmds, &mut self.cmds_open) => Step::Cmd(c),
+            };
+            match step {
+                Step::Cmd(Command::Send(f)) => {
+                    queue(&mut self.pending, self.cfg.max_pending_frames, f);
+                }
+                Step::Cmd(Command::Request { reply, .. }) => {
+                    let _ = reply.send(Err(RequestError::NotConnected));
+                }
+                Step::Cmd(Command::Shutdown) => {
+                    return Err(End::Terminal(TerminalReason::Shutdown));
+                }
+                _ => return Err(End::Gone),
+            }
+        }
+    }
+
+    /// Handle one wake-up; `Some` ends the connection.
+    async fn step(&mut self, conn: &mut Conn<C::Socket>, step: Step) -> Option<End> {
+        let authed = conn.authed;
+        let retry = |reason| {
+            Some(End::Retry {
+                reason,
+                authenticated: authed,
+            })
+        };
+        match step {
+            Step::Gone => {
+                let _ = conn.sock.send(close_msg(1000)).await;
+                Some(End::Gone)
+            }
+            Step::EstablishTimeout => retry(DisconnectReason::EstablishTimeout),
+            Step::PingTimeout => retry(DisconnectReason::PingTimeout),
+            Step::Ping => self.ping(conn).await.err().and_then(retry),
+            Step::Cmd(Command::Shutdown) => {
+                let _ = conn.sock.send(close_msg(1000)).await;
+                Some(End::Terminal(TerminalReason::Shutdown))
+            }
+            Step::Cmd(Command::Send(f)) => {
+                if !authed {
+                    queue(&mut self.pending, self.cfg.max_pending_frames, f);
+                    return None;
+                }
+                conn.send(&f).await.err().and_then(retry)
+            }
+            Step::Cmd(Command::Request {
+                frame,
+                req_id,
+                reply,
+            }) => {
+                if !authed {
+                    let _ = reply.send(Err(RequestError::NotConnected));
+                    return None;
+                }
+                // Drop entries whose caller gave up (timed out).
+                conn.requests.retain(|_, r| !r.is_closed());
+                if let Err(e) = conn.send(&frame).await {
+                    let _ = reply.send(Err(RequestError::SocketClosed));
+                    return retry(e);
+                }
+                conn.requests.insert(req_id, reply);
+                None
+            }
+            Step::Msg(None) => retry(DisconnectReason::Eof),
+            Step::Msg(Some(Err(e))) => retry(DisconnectReason::Io(e.to_string())),
+            Step::Msg(Some(Ok(WsMessage::Text(t)))) => {
+                log::debug!("realtime: ignoring text message ({} bytes)", t.len());
+                None
+            }
+            Step::Msg(Some(Ok(WsMessage::Close(c)))) => {
+                let (code, reason) = c.map_or((None, String::new()), |c| (Some(c.code), c.reason));
+                if let Some(code) = code.filter(|c| self.cfg.terminal_close_codes.contains(c)) {
+                    return Some(End::Terminal(TerminalReason::ServerClosed { code, reason }));
+                }
+                retry(DisconnectReason::Closed { code, reason })
+            }
+            Step::Msg(Some(Ok(WsMessage::Binary(bytes)))) => self.on_binary(conn, &bytes).await,
+        }
+    }
+
+    async fn on_binary(&mut self, conn: &mut Conn<C::Socket>, bytes: &[u8]) -> Option<End> {
+        let retry = |reason| {
+            Some(End::Retry {
+                reason,
+                authenticated: conn.authed,
+            })
+        };
+        let frame = match Frame::decode(bytes) {
+            Ok(f) => f,
+            Err(e) => {
+                self.emit(RealtimeEvent::FrameError {
+                    cmd: None,
+                    sub_cmd: None,
+                    error: e.to_string(),
+                });
+                return None;
+            }
+        };
+        match frame.cmd {
+            cmd::AUTHEN => {
+                let (key, auth) = match handshake(&frame) {
+                    Ok(v) => v,
+                    Err(e) => return retry(DisconnectReason::Handshake(e)),
+                };
+                conn.key = Some(key);
+                if conn.authed {
+                    return None; // a repeated cmd 1 only refreshes the key
+                }
+                conn.authed = true;
+                let info = auth.as_ref().map(AuthInfo::parse).unwrap_or_default();
+                if !self.emit(RealtimeEvent::Connected {
+                    url: conn.url.clone(),
+                    auth,
+                }) {
+                    return Some(End::Gone);
+                }
+                let fail = |reason| {
+                    Some(End::Retry {
+                        reason,
+                        authenticated: true,
+                    })
+                };
+                // The official client pings right after AUTHEN (capture web-1: +6 ms).
+                if let Err(e) = self.ping(conn).await {
+                    return fail(e);
+                }
+                while let Some(f) = self.pending.pop_front() {
+                    if let Err(e) = conn.send(&f).await {
+                        return fail(e);
+                    }
+                }
+                if self.cfg.pull_queues {
+                    for q in info.queues {
+                        if let Err(e) = self.pull(conn, q, true, 0).await {
+                            return fail(e);
+                        }
+                    }
+                }
+                let period = info.ping_interval.unwrap_or(self.cfg.ping_interval);
+                let mut i = tokio::time::interval_at(Instant::now() + period, period);
+                i.set_missed_tick_behavior(MissedTickBehavior::Delay);
+                conn.ping = Some(i);
+                None
+            }
+            cmd::PING => {
+                match pong_event_id(&frame, conn.key.as_ref()) {
+                    Some(id) => conn.pongs.retain(|(p, _)| *p > id),
+                    None => conn.pongs.clear(),
+                }
+                None
+            }
+            cmd::PING_ACTIVE => {
+                // Bare `{}` reply to a keep-active; nothing to correlate.
+                log::trace!("realtime: keep-active reply");
+                None
+            }
+            cmd::MAX_CONNECTION => {
+                let _ = conn.sock.send(close_msg(1000)).await;
+                Some(End::Terminal(TerminalReason::SessionTakenOver))
+            }
+            _ => self.on_data(conn, &frame).await,
+        }
+    }
+
+    /// A non-control frame: answer a pending request, track queue cursors,
+    /// continue pulls, emit events.
+    async fn on_data(&mut self, conn: &mut Conn<C::Socket>, frame: &Frame) -> Option<End> {
+        let error = |e: &WsError| RealtimeEvent::FrameError {
+            cmd: Some(frame.cmd),
+            sub_cmd: Some(frame.sub_cmd),
+            error: e.to_string(),
+        };
+        let (req_id, data) = match event::decode_body(frame, conn.key.as_ref()) {
+            Ok(Body::Bare(v)) => (None, Ok(v)),
+            Ok(Body::Data { req_id, data }) => (req_id, data),
+            Err(e) => return (!self.emit(error(&e))).then_some(End::Gone),
+        };
+        if let Some(reply) = req_id.as_ref().and_then(|r| conn.requests.remove(r)) {
+            if let Ok(d) = &data {
+                self.track_cursors(d);
+            }
+            let _ = reply.send(data.map_err(|e| match e {
+                WsError::Server { code, message } => RequestError::Server { code, message },
+                other => RequestError::Server {
+                    code: -1,
+                    message: other.to_string(),
+                },
+            }));
+            return None;
+        }
+        let data = match data {
+            Ok(d) => d,
+            Err(e) => return (!self.emit(error(&e))).then_some(End::Gone),
+        };
+        self.track_cursors(&data);
+        if let Some(pull) = req_id.as_ref().and_then(|r| conn.pulls.remove(r))
+            && let Err(e) = self.continue_pull(conn, pull, &data).await
+        {
+            return Some(End::Retry {
+                reason: e,
+                authenticated: true,
+            });
+        }
+        for ev in event::classify(frame.cmd, frame.sub_cmd, data) {
+            if !self.emit(ev) {
+                return Some(End::Gone);
+            }
+        }
+        None
+    }
+
+    fn track_cursors(&self, data: &Value) {
+        for (q, last_id) in event::queue_cursors(data) {
+            self.cfg.queue_store.set_last_id(q, &last_id);
+        }
+    }
+
+    async fn ping(&mut self, conn: &mut Conn<C::Socket>) -> Result<(), DisconnectReason> {
+        let id = now_ms().max(self.last_event_id + 1);
+        self.last_event_id = id;
+        conn.send(&Frame::ping(id)).await?;
+        conn.pongs
+            .push_back((id, Instant::now() + self.cfg.pong_timeout));
+        Ok(())
+    }
+
+    /// Send `{first, reqId, lastId, preIds}` on the queue's own cmd/subCmd.
+    async fn pull(
+        &mut self,
+        conn: &mut Conn<C::Socket>,
+        queue: QueueId,
+        first: bool,
+        round: u32,
+    ) -> Result<(), DisconnectReason> {
+        let req_id = self.req_ids.next();
+        let last_id = self.cfg.queue_store.last_id(queue);
+        let body = PullBody {
+            first,
+            req_id: &req_id,
+            last_id: LastId::from_store(last_id.clone()),
+            pre_ids: [],
+        };
+        let frame = Frame::json(queue.cmd, queue.sub_cmd, &body)
+            .map_err(|e| DisconnectReason::Io(e.to_string()))?;
+        conn.send(&frame).await?;
+        conn.pulls.insert(
+            req_id,
+            Pull {
+                queue,
+                round,
+                sent_last_id: last_id,
+            },
+        );
+        Ok(())
+    }
+
+    /// Pull again while the answer says `more` and the cursor moved.
+    async fn continue_pull(
+        &mut self,
+        conn: &mut Conn<C::Socket>,
+        pull: Pull,
+        data: &Value,
+    ) -> Result<(), DisconnectReason> {
+        if !event::flag(data.get("more")) || pull.round >= self.cfg.max_pull_rounds {
+            return Ok(());
+        }
+        let now = self.cfg.queue_store.last_id(pull.queue);
+        if now.is_none() || now == pull.sent_last_id {
+            log::debug!(
+                "realtime: queue {} says more but its cursor did not move",
+                pull.queue
+            );
+            return Ok(());
+        }
+        self.pull(conn, pull.queue, false, pull.round + 1).await
+    }
+}
+
+/// An outstanding queue pull.
+struct Pull {
+    queue: QueueId,
+    round: u32,
+    sent_last_id: Option<String>,
+}
+
+/// State of one open socket.
+struct Conn<S> {
+    sock: S,
+    url: String,
+    key: Option<CipherKey>,
+    /// cmd 1 seen.
+    authed: bool,
+    /// Started after authentication.
+    ping: Option<Interval>,
+    /// Outstanding pings: (eventId, pong deadline), oldest first.
+    pongs: VecDeque<(u64, Instant)>,
+    /// Pending [`RealtimeHandle::request`]s by `reqId`.
+    requests: HashMap<String, Reply>,
+    /// Pending queue pulls by `reqId`.
+    pulls: HashMap<String, Pull>,
+}
+
+impl<S: Socket> Conn<S> {
+    async fn send(&mut self, frame: &Frame) -> Result<(), DisconnectReason> {
+        self.sock
+            .send(WsMessage::Binary(frame.encode()))
+            .await
+            .map_err(|e| DisconnectReason::Io(e.to_string()))
+    }
+}
+
+/// `Result` of `timeout_at(connect)` flattened into a disconnect reason.
+trait TakeOk<S> {
+    fn take_ok(self) -> Result<S, DisconnectReason>;
+}
+
+impl<S> TakeOk<S> for Result<Result<S, SocketError>, tokio::time::error::Elapsed> {
+    fn take_ok(self) -> Result<S, DisconnectReason> {
+        match self {
+            Ok(Ok(s)) => Ok(s),
+            Ok(Err(SocketError::HttpStatus(s))) => Err(DisconnectReason::HttpStatus(s)),
+            Ok(Err(e)) => Err(DisconnectReason::Connect(e.to_string())),
+            Err(_) => Err(DisconnectReason::EstablishTimeout),
+        }
+    }
+}
+
+/// cmd 1: the key is required; the decoded `data` (inner envelope stripped)
+/// is best effort, except that a non-zero `error_code` (outer or inner) fails
+/// the handshake.
+fn handshake(frame: &Frame) -> Result<(CipherKey, Option<Value>), String> {
+    let key = ws::cipher_key_from_auth(frame).map_err(|e| e.to_string())?;
+    let auth = match ws::decode_inbound(frame, Some(&key)) {
+        Ok(Inbound::Data(v)) => Some(v),
+        Ok(Inbound::Bare(_)) => None,
+        Err(e @ WsError::Server { .. }) => return Err(e.to_string()),
+        Err(e) => {
+            log::warn!("realtime: handshake data did not decode: {e}");
+            None
+        }
+    };
+    Ok((key, auth))
+}
+
+/// The pong's `eventId`. On the wire the pong is the bare `{eventId}` that
+/// was sent (capture web-1); an envelope with `eventId` in `data` (zca-js's
+/// assumption) is accepted too. `None` if absent.
+fn pong_event_id(frame: &Frame, key: Option<&CipherKey>) -> Option<u64> {
+    fn find(v: &Value) -> Option<u64> {
+        let id = |v: &Value| match v {
+            Value::Number(n) => n.as_u64(),
+            Value::String(s) => s.parse().ok(),
+            _ => None,
+        };
+        v.get("eventId")
+            .and_then(id)
+            .or_else(|| v.get("data").and_then(|d| d.get("eventId")).and_then(id))
+    }
+    match ws::decode_inbound(frame, key).ok()? {
+        Inbound::Bare(v) | Inbound::Data(v) => find(&v),
+    }
+}

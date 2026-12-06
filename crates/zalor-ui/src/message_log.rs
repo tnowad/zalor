@@ -1,0 +1,1336 @@
+//! `MessageLog`: the virtualised, bottom-pinned message list (docs/stage2-ui.md §3), styled after
+//! docs/ui-reference.md §2 S3/S4.
+//!
+//! - Built on `ScrollArea::vertical().stick_to_bottom(true).show_viewport(..)`; only rows that
+//!   intersect the viewport are laid out and painted.
+//! - Row heights are cached by [`HeightKey`] and summed into a [`Geometry`]. Each row's height
+//!   includes the space above it (6 px inside a sender run, 16 px at a new run), so the geometry
+//!   gap is zero.
+//! - When older history is prepended, the row at the top of the viewport is kept in place
+//!   ([`Anchor`]), so the view does not jump.
+//! - Day separators, and time separators after a long pause, as pills.
+//! - Incoming runs get the sender's avatar beside the first bubble and, in groups, the sender's
+//!   name inside it. The time shows once per cluster, on its last bubble; the newest outgoing
+//!   message gets a delivery-status pill.
+//! - Reactions are a chip on the bubble's bottom-right corner; hovering a bubble shows a like
+//!   button, and right-clicking it offers the quick reactions.
+//! - Links in text are clickable.
+//! - Asks for older history when the viewport nears the top.
+
+use std::collections::HashMap;
+use std::ops::Range;
+use std::sync::Arc;
+
+use chrono::{NaiveDate, NaiveDateTime};
+use egui::text::LayoutJob;
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Galley, Pos2, Rect, ScrollArea, Sense, Stroke,
+    TextFormat, Ui, Vec2, vec2,
+};
+use zalor_model::{
+    AttachmentKind, ConvId, DeliveryStatus, LocalId, Message, MessageBody, MessageWindow, Reaction,
+    State,
+};
+
+use crate::log_geometry::{Anchor, Geometry};
+use crate::theme::{self, Palette};
+use crate::{avatar, emoji_picker, icons, media, time_fmt};
+
+/// What the user asked for while the log was shown.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LogAction {
+    LoadOlder,
+    Retry(LocalId),
+    /// React to the message with this row id (or take the own reaction back if it is the same).
+    React {
+        uid: u64,
+        emoji: String,
+    },
+}
+
+const HEADER: f32 = 32.0;
+const PAD: Vec2 = vec2(12.0, 10.0);
+const RADIUS: u8 = 8;
+/// Space between the log's sides and the bubbles.
+const EDGE: f32 = 12.0;
+const AVATAR: f32 = 40.0;
+/// Avatar plus its gap to the bubble.
+const AVATAR_COLUMN: f32 = AVATAR + 8.0;
+const GAP_IN_RUN: f32 = 6.0;
+const GAP_NEW_RUN: f32 = 16.0;
+const PILL_HEIGHT: f32 = 22.0;
+/// A separator pill and the space under it.
+const SEPARATOR: f32 = PILL_HEIGHT + 12.0;
+const CHIP_HEIGHT: f32 = 20.0;
+const STATUS_HEIGHT: f32 = 18.0;
+const LIKE_SIZE: f32 = 24.0;
+const MAX_PICTURE: f32 = 320.0;
+const MEDIA_PAD: f32 = 4.0;
+const STICKER: f32 = 120.0;
+const FILE_CARD_WIDTH: f32 = 300.0;
+const FILE_CARD_HEIGHT: f32 = 44.0;
+const LOAD_OLDER_WITHIN: f32 = 300.0;
+/// A new sender run starts after this many milliseconds of silence.
+const RUN_BREAK_MS: i64 = 5 * 60 * 1000;
+/// A time separator is drawn after this much silence within a day.
+const TIME_SEPARATOR_MS: i64 = 60 * 60 * 1000;
+const MAX_CACHED_HEIGHTS: usize = 20_000;
+
+/// Everything a row's height depends on besides its content (`uid`, `rev`).
+#[expect(clippy::struct_excessive_bools, reason = "a flat, hashable cache key")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+struct HeightKey {
+    uid: u64,
+    rev: u64,
+    /// 0: none, 1: day, 2: time.
+    separator: u8,
+    new_run: bool,
+    sender: bool,
+    avatar: bool,
+    time: bool,
+    status: bool,
+    /// `f32::to_bits` of the rounded width.
+    width: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Separator {
+    Day(NaiveDate),
+    /// A long pause within a day.
+    Time(NaiveDateTime),
+}
+
+/// Per-row decisions that depend on the neighbours.
+#[expect(clippy::struct_excessive_bools, reason = "independent per-row flags")]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct RowSpec {
+    separator: Option<Separator>,
+    /// First row of a sender run (same sender, same day, < 5 min apart).
+    new_run: bool,
+    /// The sender's name inside the bubble (groups, incoming, first of a run).
+    sender: bool,
+    /// The sender's avatar beside the bubble (incoming, first of a run).
+    avatar: bool,
+    /// The time inside the bubble: the last row of a run.
+    time: bool,
+    /// The delivery-status pill: the newest outgoing message.
+    status: bool,
+}
+
+impl RowSpec {
+    fn key(&self, m: &Message, width: f32) -> HeightKey {
+        HeightKey {
+            uid: m.uid,
+            rev: m.rev,
+            separator: match self.separator {
+                None => 0,
+                Some(Separator::Day(_)) => 1,
+                Some(Separator::Time(_)) => 2,
+            },
+            new_run: self.new_run,
+            sender: self.sender,
+            avatar: self.avatar,
+            time: self.time,
+            status: self.status,
+            width: width.round().to_bits(),
+        }
+    }
+}
+
+/// Non-text content of a bubble, sized before any picture loads so row heights stay valid.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Visual {
+    Text,
+    /// An image thumbnail, or a sticker (drawn without a bubble).
+    Picture {
+        size: Vec2,
+        sticker: bool,
+    },
+    /// A file or video card.
+    File {
+        size: Vec2,
+    },
+}
+
+impl Visual {
+    fn of(body: &MessageBody, max_bubble: f32) -> Self {
+        match body {
+            MessageBody::Attachment(a) => match a.kind {
+                AttachmentKind::Image { width, height } => Self::Picture {
+                    size: fit_picture(
+                        width,
+                        height,
+                        (max_bubble - 2.0 * MEDIA_PAD).min(MAX_PICTURE),
+                    ),
+                    sticker: false,
+                },
+                AttachmentKind::Video | AttachmentKind::File => Self::File {
+                    size: vec2(
+                        (max_bubble - 2.0 * PAD.x).min(FILE_CARD_WIDTH),
+                        FILE_CARD_HEIGHT,
+                    ),
+                },
+            },
+            MessageBody::Sticker(_) => Self::Picture {
+                size: Vec2::splat(STICKER),
+                sticker: true,
+            },
+            MessageBody::Text(_) | MessageBody::Call(_) => Self::Text,
+        }
+    }
+
+    fn pad(self) -> Vec2 {
+        match self {
+            Self::Text | Self::File { .. } => PAD,
+            Self::Picture { .. } => Vec2::splat(MEDIA_PAD),
+        }
+    }
+}
+
+/// A picture of `width`×`height` scaled to fit a `max`-point square (never enlarged past it).
+#[expect(
+    clippy::cast_precision_loss,
+    reason = "picture sides are far below 2^23"
+)]
+fn fit_picture(width: u32, height: u32, max: f32) -> Vec2 {
+    if width == 0 || height == 0 {
+        return vec2(max, max * 0.75).round();
+    }
+    let size = vec2(width as f32, height as f32);
+    let scale = (max / size.x.max(size.y)).min(1.0);
+    (size * scale).max(Vec2::splat(48.0)).round()
+}
+
+struct RowLayout {
+    top_gap: f32,
+    visual: Visual,
+    pad: Vec2,
+    separator: Option<Arc<Galley>>,
+    sender: Option<Arc<Galley>>,
+    body: Arc<Galley>,
+    /// Character ranges of links in `body`, with their URLs.
+    links: Vec<(Range<usize>, String)>,
+    meta: Option<Arc<Galley>>,
+    reactions: Option<Arc<Galley>>,
+    status: Option<Arc<Galley>>,
+    bubble: Vec2,
+}
+
+impl RowLayout {
+    fn height(&self) -> f32 {
+        let mut h = self.top_gap + self.bubble.y;
+        if self.separator.is_some() {
+            h += SEPARATOR;
+        }
+        if self.reactions.is_some() {
+            h += CHIP_HEIGHT / 2.0 + 2.0;
+        }
+        if self.status.is_some() {
+            h += 4.0 + STATUS_HEIGHT;
+        }
+        h
+    }
+}
+
+#[derive(Default)]
+pub struct MessageLog {
+    heights: HashMap<HeightKey, f32>,
+    anchor: Option<(ConvId, Anchor)>,
+}
+
+impl MessageLog {
+    pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<LogAction> {
+        let mut actions = Vec::new();
+        let Some(window) = state.messages(conv) else {
+            ui.centered_and_justified(Ui::spinner);
+            return actions;
+        };
+        let is_group = state
+            .conversation(conv)
+            .is_some_and(zalor_model::Conversation::is_group);
+        let width = ui.available_width();
+        let messages: Vec<&Message> = window.iter().collect();
+        let specs = row_specs(&messages, is_group);
+        let uids: Vec<u64> = messages.iter().map(|m| m.uid).collect();
+
+        if self.heights.len() > MAX_CACHED_HEIGHTS {
+            self.heights.clear();
+        }
+        let heights: Vec<f32> = messages
+            .iter()
+            .zip(&specs)
+            .map(|(m, spec)| {
+                *self
+                    .heights
+                    .entry(spec.key(m, width))
+                    .or_insert_with(|| layout_row(ui, state, m, *spec, width).height())
+            })
+            .collect();
+        let geometry = Geometry::new(HEADER, heights, 0.0);
+
+        let mut area = ScrollArea::vertical()
+            .id_salt(("zalor-log", conv.as_str()))
+            .stick_to_bottom(true)
+            .auto_shrink(false);
+        if let Some((anchor_conv, anchor)) = &self.anchor
+            && anchor_conv == conv
+            && let Some(offset) = anchor.correction(&geometry, &uids)
+        {
+            area = area.vertical_scroll_offset(offset);
+        }
+
+        let output = area.show_viewport(ui, |ui, viewport| {
+            ui.set_min_size(vec2(width, geometry.total_height()));
+            let origin = ui.max_rect().min;
+            paint_header(ui, window, Rect::from_min_size(origin, vec2(width, HEADER)));
+            for row in geometry.visible(viewport.min.y, viewport.max.y) {
+                let rect = Rect::from_min_size(
+                    origin + vec2(0.0, geometry.top(row)),
+                    vec2(width, geometry.height(row)),
+                );
+                let m = messages[row];
+                let layout = layout_row(ui, state, m, specs[row], width);
+                actions.extend(paint_row(ui, state, m, specs[row], &layout, rect));
+            }
+        });
+
+        let offset = output.state.clamped_offset().y;
+        // Do not page before this conversation has been shown for a frame: the area may not
+        // have settled at the bottom yet.
+        let settled = self.anchor.as_ref().is_some_and(|(c, _)| c == conv);
+        self.anchor = Anchor::take(&geometry, &uids, offset).map(|a| (conv.clone(), a));
+        if settled && offset < LOAD_OLDER_WITHIN && window.has_older() && !window.is_loading_older()
+        {
+            actions.push(LogAction::LoadOlder);
+        }
+        actions
+    }
+}
+
+fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
+    let mut specs: Vec<RowSpec> = Vec::with_capacity(messages.len());
+    let mut prev: Option<(&Message, Option<NaiveDate>)> = None;
+    for m in messages {
+        let date = time_fmt::local_date(m.ts);
+        let new_day = prev.is_none_or(|(_, d)| d != date);
+        let pause = prev.map_or(0, |(p, _)| m.ts.millis() - p.ts.millis());
+        let separator = if new_day {
+            date.map(Separator::Day)
+        } else if pause > TIME_SEPARATOR_MS {
+            time_fmt::local_naive(m.ts).map(Separator::Time)
+        } else {
+            None
+        };
+        let new_run = new_day
+            || separator.is_some()
+            || pause > RUN_BREAK_MS
+            || prev.is_none_or(|(p, _)| p.sender != m.sender || p.outgoing != m.outgoing);
+        specs.push(RowSpec {
+            separator,
+            new_run,
+            sender: is_group && !m.outgoing && new_run,
+            avatar: !m.outgoing && new_run,
+            time: true,
+            status: false,
+        });
+        prev = Some((m, date));
+    }
+    // The time shows on the last row of each run.
+    for i in 1..specs.len() {
+        if !specs[i].new_run {
+            specs[i - 1].time = false;
+        }
+    }
+    if let Some(i) = messages.iter().rposition(|m| m.outgoing)
+        && !matches!(messages[i].status, DeliveryStatus::Failed { .. })
+        && !matches!(messages[i].body, MessageBody::Call(_))
+    {
+        specs[i].status = true;
+    }
+    specs
+}
+
+fn body_text(body: &MessageBody) -> String {
+    match body {
+        MessageBody::Text(t) => t.clone(),
+        MessageBody::Attachment(a) => match a.kind {
+            AttachmentKind::Image { width, height } => {
+                format!("{} {} ({width}×{height})", icons::IMAGE, a.name)
+            }
+            AttachmentKind::Video => format!("{} {}", icons::VIDEO, a.name),
+            AttachmentKind::File => {
+                format!("{} {} · {}", icons::FILE, a.name, human_size(a.size))
+            }
+        },
+        MessageBody::Sticker(_) => format!("{} Sticker", icons::STICKER),
+        MessageBody::Call(c) => format!("{} {}", icons::PHONE, c.describe()),
+    }
+}
+
+pub(crate) fn human_size(bytes: u64) -> String {
+    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
+    let mut value = bytes;
+    let mut unit = 0;
+    while value >= 1024 * 10 && unit < UNITS.len() - 1 {
+        value /= 1024;
+        unit += 1;
+    }
+    format!("{value} {}", UNITS[unit])
+}
+
+/// Byte ranges of the links in `text`: `http://`, `https://` and `www.` up to whitespace, without
+/// trailing punctuation.
+pub(crate) fn find_links(text: &str) -> Vec<Range<usize>> {
+    let mut links = Vec::new();
+    let mut start = 0;
+    for word in text.split_inclusive(char::is_whitespace) {
+        let trimmed = word.trim_end();
+        let lower = trimmed.to_ascii_lowercase();
+        let offset = ["https://", "http://", "www."]
+            .iter()
+            .filter_map(|scheme| lower.find(scheme))
+            .min();
+        if let Some(offset) = offset
+            && (offset == 0 || !trimmed.as_bytes()[offset - 1].is_ascii_alphanumeric())
+        {
+            let link = trimmed[offset..]
+                .trim_end_matches(['.', ',', ';', ':', '!', '?', ')', ']', '}', '\'', '"', '>']);
+            let bare = ["https://", "http://", "www."]
+                .iter()
+                .any(|s| link.eq_ignore_ascii_case(s));
+            if !bare {
+                links.push(start + offset..start + offset + link.len());
+            }
+        }
+        start += word.len();
+    }
+    links
+}
+
+/// The URL to open for a link found by [`find_links`].
+pub(crate) fn link_url(link: &str) -> String {
+    if link
+        .get(..4)
+        .is_some_and(|w| w.eq_ignore_ascii_case("www."))
+    {
+        format!("https://{link}")
+    } else {
+        link.to_owned()
+    }
+}
+
+/// Reactions grouped by emoji: most used first, ties in first-seen order.
+fn reaction_summary(reactions: &[Reaction]) -> Vec<(&str, usize)> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for r in reactions {
+        match counts.iter_mut().find(|(e, _)| *e == r.emoji) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((&r.emoji, 1)),
+        }
+    }
+    counts.sort_by_key(|&(_, n)| std::cmp::Reverse(n));
+    counts
+}
+
+/// The chip text: up to three emoji, then the total when more than one person reacted.
+fn reaction_chip_text(reactions: &[Reaction]) -> Option<(String, Option<usize>)> {
+    let summary = reaction_summary(reactions);
+    if summary.is_empty() {
+        return None;
+    }
+    let emoji: String = summary.iter().take(3).map(|(e, _)| *e).collect();
+    let total = reactions.len();
+    Some((emoji, (total > 1).then_some(total)))
+}
+
+fn status_text(status: &DeliveryStatus) -> Option<String> {
+    Some(match status {
+        DeliveryStatus::Pending => format!("{} Sending", icons::CLOCK),
+        DeliveryStatus::Sent => format!("{} Sent", icons::CHECK),
+        DeliveryStatus::Delivered => format!("{} Delivered", icons::CHECKS),
+        DeliveryStatus::Seen => format!("{} Seen", icons::CHECKS),
+        DeliveryStatus::Failed { .. } => return None,
+    })
+}
+
+fn text_format(font: FontId, color: Color32) -> TextFormat {
+    TextFormat {
+        font_id: font,
+        color,
+        ..Default::default()
+    }
+}
+
+/// The body as a layout job, with links in the accent colour and underlined. Returns the job and
+/// the links' character ranges.
+fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<usize>, String)>) {
+    let normal = text_format(theme::regular(15.0), p.text);
+    let link = TextFormat {
+        color: p.primary,
+        underline: Stroke::new(1.0, p.primary),
+        ..normal.clone()
+    };
+    let mut job = LayoutJob::default();
+    let mut links = Vec::new();
+    let mut at = 0;
+    for range in find_links(text) {
+        job.append(&text[at..range.start], 0.0, normal.clone());
+        job.append(&text[range.clone()], 0.0, link.clone());
+        let chars_before = text[..range.start].chars().count();
+        let chars = text[range.clone()].chars().count();
+        links.push((
+            chars_before..chars_before + chars,
+            link_url(&text[range.clone()]),
+        ));
+        at = range.end;
+    }
+    job.append(&text[at..], 0.0, normal);
+    job.wrap.max_width = max_width;
+    (job, links)
+}
+
+/// The reaction chip's text: the top emoji and the total.
+fn reaction_chip(
+    painter: &egui::Painter,
+    p: &Palette,
+    reactions: &[Reaction],
+) -> Option<Arc<Galley>> {
+    reaction_chip_text(reactions).map(|(emoji, total)| {
+        let mut job = LayoutJob::default();
+        job.append(&emoji, 0.0, text_format(FontId::proportional(13.0), p.text));
+        if let Some(total) = total {
+            job.append(
+                &format!(" {total}"),
+                0.0,
+                text_format(theme::regular(12.0), p.text_secondary),
+            );
+        }
+        painter.layout_job(job)
+    })
+}
+
+fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) -> RowLayout {
+    let painter = ui.painter();
+    let p = theme::palette(ui);
+    let column = if m.outgoing { 0.0 } else { AVATAR_COLUMN };
+    let max_bubble = ((width - 2.0 * EDGE - column) * 0.75).max(120.0);
+    let inner_max = max_bubble - 2.0 * PAD.x;
+
+    let separator = spec.separator.map(|sep| {
+        let today = time_fmt::local_date(time_fmt::now());
+        let label = match (sep, today) {
+            (Separator::Day(date), Some(today)) => time_fmt::day_label(date, today),
+            (Separator::Day(date), None) => date.format("%d/%m/%Y").to_string(),
+            (Separator::Time(at), Some(today)) => time_fmt::time_separator(at, today),
+            (Separator::Time(at), None) => at.format("%H:%M %d/%m/%Y").to_string(),
+        };
+        painter.layout_no_wrap(label, theme::regular(12.0), p.day_pill_text)
+    });
+    let sender = spec.sender.then(|| {
+        let mut job = LayoutJob::simple_singleline(
+            state.display_name(&m.sender).to_owned(),
+            theme::regular(13.0),
+            p.text_secondary,
+        );
+        job.wrap.max_width = inner_max;
+        job.wrap.max_rows = 1;
+        job.wrap.break_anywhere = true;
+        painter.layout_job(job)
+    });
+    let visual = Visual::of(&m.body, max_bubble);
+    let pad = visual.pad();
+    let text = if visual == Visual::Text {
+        body_text(&m.body)
+    } else {
+        String::new()
+    };
+    let (job, links) = body_job(&text, p, inner_max);
+    let body = painter.layout_job(job);
+    let meta = if let DeliveryStatus::Failed { .. } = m.status {
+        Some(painter.layout(
+            format!("{} Not sent · Retry", icons::WARNING_CIRCLE),
+            theme::regular(12.0),
+            p.error,
+            inner_max,
+        ))
+    } else {
+        spec.time.then(|| {
+            painter.layout_no_wrap(
+                time_fmt::clock(m.ts),
+                theme::regular(12.0),
+                p.text_secondary,
+            )
+        })
+    };
+    let reactions = reaction_chip(painter, p, &m.reactions);
+    let status = if spec.status {
+        status_text(&m.status)
+            .map(|text| painter.layout_no_wrap(text, theme::regular(11.0), p.day_pill_text))
+    } else {
+        None
+    };
+
+    let mut inner = match visual {
+        Visual::Text => body.size(),
+        Visual::Picture { size, .. } | Visual::File { size } => size,
+    };
+    if let Some(s) = &sender {
+        inner.x = inner.x.max(s.size().x);
+        inner.y += s.size().y + 4.0;
+    }
+    if let Some(meta) = &meta {
+        inner.x = inner.x.max(meta.size().x);
+        inner.y += meta.size().y + 4.0;
+    }
+    if let Some(r) = &reactions {
+        // Leave room for the chip under the text's right end.
+        inner.x = inner.x.max(r.size().x + 12.0);
+    }
+    let mut bubble = inner + 2.0 * pad;
+    if spec.avatar {
+        bubble.y = bubble.y.max(AVATAR);
+    }
+    RowLayout {
+        top_gap: if spec.new_run {
+            GAP_NEW_RUN
+        } else {
+            GAP_IN_RUN
+        },
+        visual,
+        pad,
+        separator,
+        sender,
+        body,
+        links,
+        meta,
+        reactions,
+        status,
+        bubble,
+    }
+}
+
+fn paint_header(ui: &Ui, window: &MessageWindow, rect: Rect) {
+    let text = if let Some(notice) = window.notice() {
+        notice
+    } else if window.is_loading_older() {
+        "Loading older messages…"
+    } else if window.has_older() {
+        ""
+    } else {
+        "Beginning of conversation"
+    };
+    if !text.is_empty() {
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            text,
+            theme::regular(12.0),
+            theme::palette(ui).text_secondary,
+        );
+    }
+}
+
+/// A pill of `height` centred on `center`.
+fn paint_pill(ui: &Ui, galley: &Arc<Galley>, center: Pos2, height: f32, fill: Color32) -> Rect {
+    let size = vec2(galley.size().x + 2.0 * 10.0, height);
+    let pill = Rect::from_center_size(center, size);
+    ui.painter()
+        .rect_filled(pill, CornerRadius::from(height / 2.0), fill);
+    ui.painter().galley(
+        pill.center() - galley.size() / 2.0,
+        galley.clone(),
+        Color32::PLACEHOLDER,
+    );
+    pill
+}
+
+fn paint_row(
+    ui: &Ui,
+    state: &State,
+    m: &Message,
+    spec: RowSpec,
+    layout: &RowLayout,
+    rect: Rect,
+) -> Vec<LogAction> {
+    let p = theme::palette(ui);
+    let painter = ui.painter();
+    let mut y = rect.min.y + layout.top_gap;
+    if let Some(sep) = &layout.separator {
+        paint_pill(
+            ui,
+            sep,
+            Pos2::new(rect.center().x, y + PILL_HEIGHT / 2.0),
+            PILL_HEIGHT,
+            p.day_pill,
+        );
+        y += SEPARATOR;
+    }
+
+    let x = if m.outgoing {
+        rect.max.x - EDGE - layout.bubble.x
+    } else {
+        rect.min.x + EDGE + AVATAR_COLUMN
+    };
+    if spec.avatar {
+        let center = Pos2::new(rect.min.x + EDGE + AVATAR / 2.0, y + AVATAR / 2.0);
+        avatar::show(
+            ui,
+            state,
+            center,
+            AVATAR,
+            (state.display_name(&m.sender), m.sender.as_str()),
+            state
+                .profile(&m.sender)
+                .and_then(|p| p.avatar_url.as_deref()),
+        );
+    }
+
+    let bubble = Rect::from_min_size(Pos2::new(x, y), layout.bubble);
+    let (fill, border) = if m.outgoing {
+        (p.bubble_own, p.bubble_own_border)
+    } else {
+        (p.bubble_other, p.bubble_other_border)
+    };
+    // Stickers float without a bubble.
+    if !matches!(layout.visual, Visual::Picture { sticker: true, .. }) {
+        painter.rect(
+            bubble,
+            CornerRadius::same(RADIUS),
+            fill,
+            border.map_or(Stroke::NONE, |c| Stroke::new(1.0, c)),
+            egui::StrokeKind::Inside,
+        );
+    }
+    let response = ui.interact(
+        bubble,
+        ui.scope_id().with(("bubble", m.uid)),
+        Sense::click(),
+    );
+    let mut actions = paint_bubble_text(ui, state, m, layout, bubble, &response);
+    paint_below(ui, m, layout, bubble);
+    actions.extend(hover_actions(ui, m, bubble, &response));
+    actions
+}
+
+/// The sender name, body (text with clickable links, a picture or a file card) and time or retry
+/// line inside `bubble`.
+fn paint_bubble_text(
+    ui: &Ui,
+    state: &State,
+    m: &Message,
+    layout: &RowLayout,
+    bubble: Rect,
+    response: &egui::Response,
+) -> Vec<LogAction> {
+    let painter = ui.painter();
+    let pad = layout.pad;
+    let mut actions = Vec::new();
+    let mut text_y = bubble.min.y + pad.y;
+    if let Some(sender) = &layout.sender {
+        painter.galley(
+            Pos2::new(bubble.min.x + pad.x.max(8.0), text_y),
+            sender.clone(),
+            Color32::PLACEHOLDER,
+        );
+        text_y += sender.size().y + 4.0;
+    }
+    let body_pos = Pos2::new(bubble.min.x + pad.x, text_y);
+    match layout.visual {
+        Visual::Text => {
+            painter.galley(body_pos, layout.body.clone(), Color32::PLACEHOLDER);
+            text_y += layout.body.size().y + 4.0;
+            open_links(ui, layout, body_pos, response);
+        }
+        Visual::Picture { size, .. } => {
+            paint_picture(ui, state, m, Rect::from_min_size(body_pos, size), response);
+            text_y += size.y + 4.0;
+        }
+        Visual::File { size } => {
+            paint_file_card(ui, m, Rect::from_min_size(body_pos, size));
+            text_y += size.y + 4.0;
+        }
+    }
+
+    if let Some(meta) = &layout.meta {
+        let meta_pos = Pos2::new(bubble.min.x + pad.x.max(8.0), text_y);
+        painter.galley(meta_pos, meta.clone(), Color32::PLACEHOLDER);
+        if let (DeliveryStatus::Failed { reason }, Some(local_id)) = (&m.status, m.local_id) {
+            let retry = ui
+                .interact(
+                    Rect::from_min_size(meta_pos, meta.size()),
+                    ui.scope_id().with(("retry", m.uid)),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(format!("Not sent: {reason}. Click to send again."));
+            if retry.clicked() {
+                actions.push(LogAction::Retry(local_id));
+            }
+        }
+    }
+    actions
+}
+
+/// Links in a text body: pointer cursor on hover, open on click.
+fn open_links(ui: &Ui, layout: &RowLayout, body_pos: Pos2, response: &egui::Response) {
+    if !layout.links.is_empty()
+        && let Some(pointer) = response.hover_pos()
+        && Rect::from_min_size(body_pos, layout.body.size()).contains(pointer)
+    {
+        let index = layout.body.cursor_from_pos(pointer - body_pos).index.0;
+        if let Some((_, url)) = layout.links.iter().find(|(r, _)| r.contains(&index)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+            if response.clicked() {
+                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            }
+        }
+    }
+}
+
+/// The URL of a picture or file body.
+fn media_url(body: &MessageBody) -> Option<&str> {
+    match body {
+        MessageBody::Attachment(a) => a.url.as_deref(),
+        MessageBody::Sticker(s) => s.url.as_deref(),
+        MessageBody::Text(_) | MessageBody::Call(_) => None,
+    }
+}
+
+/// An image or sticker: the picture once loaded, a placeholder until then. A click opens the
+/// original in the browser.
+fn paint_picture(ui: &Ui, state: &State, m: &Message, rect: Rect, response: &egui::Response) {
+    let p = theme::palette(ui);
+    let url = media_url(&m.body);
+    if let Some(texture) = url.and_then(|u| media::texture(ui, state, u)) {
+        egui::Image::new(&texture)
+            .corner_radius(6.0)
+            .paint_at(ui, rect);
+    } else {
+        ui.painter()
+            .rect_filled(rect, CornerRadius::same(6), p.input_bg);
+        let icon = if matches!(m.body, MessageBody::Sticker(_)) {
+            icons::STICKER
+        } else {
+            icons::IMAGE
+        };
+        ui.painter().text(
+            rect.center(),
+            Align2::CENTER_CENTER,
+            icon,
+            FontId::proportional(28.0),
+            p.text_secondary,
+        );
+    }
+    if let Some(url) = url
+        && response.hovered()
+    {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+}
+
+/// The colour of a file-type tile, by extension.
+fn file_tile_color(ext: &str) -> Color32 {
+    match ext {
+        "pdf" => Color32::from_rgb(0xdc, 0x26, 0x26),
+        "doc" | "docx" => Color32::from_rgb(0x25, 0x63, 0xeb),
+        "xls" | "xlsx" | "csv" => Color32::from_rgb(0x16, 0xa3, 0x4a),
+        "ppt" | "pptx" => Color32::from_rgb(0xea, 0x58, 0x0c),
+        "zip" | "rar" | "7z" | "gz" => Color32::from_rgb(0x79, 0x55, 0x48),
+        "mp3" | "aac" | "m4a" | "wav" | "ogg" => Color32::from_rgb(0x0d, 0x94, 0x88),
+        "mp4" | "mov" | "mkv" | "webm" | "avi" => Color32::from_rgb(0x7c, 0x3a, 0xed),
+        _ => Color32::from_rgb(0x64, 0x74, 0x8b),
+    }
+}
+
+/// A file or video card: type tile, name, size, and a button that opens it in the browser.
+fn paint_file_card(ui: &Ui, m: &Message, rect: Rect) {
+    let MessageBody::Attachment(a) = &m.body else {
+        return;
+    };
+    let p = theme::palette(ui);
+    let painter = ui.painter();
+    let ext = a
+        .name
+        .rsplit_once('.')
+        .map(|(_, e)| e.to_ascii_lowercase())
+        .filter(|e| e.len() <= 4)
+        .unwrap_or_default();
+    let tile = Rect::from_min_size(rect.min + vec2(0.0, 3.0), Vec2::splat(38.0));
+    let video = a.kind == AttachmentKind::Video;
+    painter.rect_filled(
+        tile,
+        CornerRadius::same(8),
+        file_tile_color(if video { "mp4" } else { &ext }),
+    );
+    let label = if video {
+        icons::PLAY.to_owned()
+    } else if ext.is_empty() {
+        icons::FILE.to_owned()
+    } else {
+        ext.to_uppercase()
+    };
+    painter.text(
+        tile.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::semibold(if ext.len() > 3 { 10.0 } else { 11.0 }),
+        Color32::WHITE,
+    );
+    let text_left = tile.max.x + 10.0;
+    let text_width = (rect.max.x - 34.0 - text_left).max(20.0);
+    let mut name = LayoutJob::simple_singleline(a.name.clone(), theme::semibold(14.0), p.text);
+    name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+    let name = painter.layout_job(name);
+    painter.galley(
+        Pos2::new(text_left, rect.min.y + 2.0),
+        name,
+        Color32::PLACEHOLDER,
+    );
+    let kind = if video { "Video" } else { "File" };
+    painter.text(
+        Pos2::new(text_left, rect.max.y - 2.0),
+        Align2::LEFT_BOTTOM,
+        format!("{} · {kind}", human_size(a.size)),
+        theme::regular(13.0),
+        p.text_secondary,
+    );
+    if let Some(url) = &a.url {
+        let button = Rect::from_center_size(
+            Pos2::new(rect.max.x - 14.0, rect.center().y),
+            Vec2::splat(28.0),
+        );
+        let response = ui
+            .interact(
+                button,
+                ui.scope_id().with(("download", m.uid)),
+                Sense::click(),
+            )
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Open in the browser");
+        if response.hovered() {
+            painter.rect_filled(button, CornerRadius::same(6), p.row_hover);
+        }
+        painter.text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            icons::DOWNLOAD_SIMPLE,
+            FontId::proportional(18.0),
+            p.text_secondary,
+        );
+        if response.clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        }
+    }
+}
+
+/// The reaction chip on the bubble's bottom-right corner and the delivery-status pill under it.
+fn paint_below(ui: &Ui, m: &Message, layout: &RowLayout, bubble: Rect) {
+    let p = theme::palette(ui);
+    let painter = ui.painter();
+    let mut below = bubble.max.y;
+    if let Some(chip) = &layout.reactions {
+        let size = vec2(chip.size().x + 12.0, CHIP_HEIGHT);
+        let chip_rect = Rect::from_min_size(
+            Pos2::new(
+                bubble.max.x - 8.0 - size.x,
+                bubble.max.y - CHIP_HEIGHT / 2.0,
+            ),
+            size,
+        );
+        painter.rect(
+            chip_rect,
+            CornerRadius::same(10),
+            p.surface,
+            Stroke::new(1.0, p.divider),
+            egui::StrokeKind::Inside,
+        );
+        painter.galley(
+            chip_rect.center() - chip.size() / 2.0,
+            chip.clone(),
+            Color32::PLACEHOLDER,
+        );
+        let hover = reaction_summary(&m.reactions)
+            .iter()
+            .map(|(e, n)| format!("{e} {n}"))
+            .collect::<Vec<_>>()
+            .join("   ");
+        ui.interact(
+            chip_rect,
+            ui.scope_id().with(("reactions", m.uid)),
+            Sense::hover(),
+        )
+        .on_hover_text(hover);
+        below = chip_rect.max.y;
+    }
+    if let Some(status) = &layout.status {
+        let size = vec2(status.size().x + 16.0, STATUS_HEIGHT);
+        let pill = Rect::from_min_size(Pos2::new(bubble.max.x - size.x, below + 4.0), size);
+        painter.rect_filled(pill, CornerRadius::same(9), p.day_pill);
+        painter.galley(
+            pill.center() - status.size() / 2.0,
+            status.clone(),
+            Color32::PLACEHOLDER,
+        );
+    }
+}
+
+/// The like button beside a hovered bubble, and the bubble's context menu (quick reactions,
+/// copy).
+fn hover_actions(ui: &Ui, m: &Message, bubble: Rect, response: &egui::Response) -> Vec<LogAction> {
+    let p = theme::palette(ui);
+    let mut actions = Vec::new();
+    // Reacting needs the server id: pending and failed sends cannot be reacted to.
+    let reactable = m.server_id.is_some();
+    let like = Rect::from_min_size(
+        Pos2::new(
+            if m.outgoing {
+                bubble.min.x - 6.0 - LIKE_SIZE
+            } else {
+                bubble.max.x + 6.0
+            },
+            bubble.max.y - LIKE_SIZE,
+        ),
+        vec2(LIKE_SIZE, LIKE_SIZE),
+    );
+    if reactable && (ui.rect_contains_pointer(bubble.union(like)) || response.context_menu_opened())
+    {
+        let button = ui
+            .interact(like, ui.scope_id().with(("like", m.uid)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text("Like (right-click the message for more)");
+        let (ring, icon) = if button.hovered() {
+            (p.primary, p.primary)
+        } else {
+            (p.divider, p.text_secondary)
+        };
+        let painter = ui.painter();
+        painter.circle(
+            like.center(),
+            LIKE_SIZE / 2.0,
+            p.surface,
+            Stroke::new(1.0, ring),
+        );
+        painter.text(
+            like.center(),
+            Align2::CENTER_CENTER,
+            icons::THUMBS_UP,
+            FontId::proportional(14.0),
+            icon,
+        );
+        if button.clicked() {
+            actions.push(LogAction::React {
+                uid: m.uid,
+                emoji: "👍".to_owned(),
+            });
+        }
+    }
+    response.context_menu(|ui| {
+        if reactable && let Some(emoji) = emoji_picker::reaction_strip(ui) {
+            actions.push(LogAction::React {
+                uid: m.uid,
+                emoji: emoji.to_owned(),
+            });
+            ui.close();
+        }
+        if let MessageBody::Text(text) = &m.body
+            && ui.button("Copy text").clicked()
+        {
+            ui.ctx().copy_text(text.clone());
+            ui.close();
+        }
+    });
+    actions
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_model::{Timestamp, UserId};
+
+    #[test]
+    fn sizes() {
+        assert_eq!(human_size(512), "512 B");
+        assert_eq!(human_size(20 * 1024), "20 KB");
+        assert_eq!(human_size(30 * 1024 * 1024), "30 MB");
+    }
+
+    fn msg(uid: u64, sender: &str, minutes: i64, outgoing: bool) -> Message {
+        // Noon local time on a fixed day, so the minutes never cross midnight.
+        let base = chrono::NaiveDate::from_ymd_opt(2026, 12, 1)
+            .unwrap()
+            .and_hms_opt(12, 0, 0)
+            .unwrap()
+            .and_local_timezone(chrono::Local)
+            .earliest()
+            .unwrap()
+            .timestamp_millis();
+        Message {
+            uid,
+            local_id: None,
+            server_id: Some(zalor_model::MsgId::new(format!("m{uid}"))),
+            sender: UserId::new(sender),
+            outgoing,
+            ts: Timestamp(base + minutes * 60_000),
+            body: MessageBody::Text(format!("message {uid}")),
+            status: DeliveryStatus::Sent,
+            reactions: Vec::new(),
+            rev: 0,
+        }
+    }
+
+    fn specs(messages: &[Message], group: bool) -> Vec<RowSpec> {
+        let refs: Vec<&Message> = messages.iter().collect();
+        row_specs(&refs, group)
+    }
+
+    #[test]
+    fn clusters_show_the_time_once_at_their_end() {
+        let messages = [
+            msg(1, "lan", 0, false),
+            msg(2, "lan", 1, false),
+            msg(3, "lan", 3, false),
+            // Another sender: new run.
+            msg(4, "an", 4, false),
+            // Same sender after more than five minutes: new run.
+            msg(5, "an", 10, false),
+            msg(6, "me", 11, true),
+            msg(7, "me", 12, true),
+        ];
+        let s = specs(&messages, true);
+        let time: Vec<bool> = s.iter().map(|s| s.time).collect();
+        assert_eq!(time, [false, false, true, true, true, false, true]);
+        let new_run: Vec<bool> = s.iter().map(|s| s.new_run).collect();
+        assert_eq!(new_run, [true, false, false, true, true, true, false]);
+        // Names (groups) and avatars only on the first incoming row of a run.
+        let sender: Vec<bool> = s.iter().map(|s| s.sender).collect();
+        assert_eq!(sender, [true, false, false, true, true, false, false]);
+        let avatar: Vec<bool> = s.iter().map(|s| s.avatar).collect();
+        assert_eq!(avatar, sender);
+        // No names in 1-1 chats, but avatars all the same.
+        let direct = specs(&messages, false);
+        assert!(direct.iter().all(|s| !s.sender));
+        assert!(direct[0].avatar);
+        // The first row gets a day separator, nothing else does.
+        assert!(matches!(s[0].separator, Some(Separator::Day(_))));
+        assert!(s[1..].iter().all(|s| s.separator.is_none()));
+    }
+
+    #[test]
+    fn long_pauses_get_a_time_separator() {
+        let messages = [msg(1, "lan", 0, false), msg(2, "lan", 61, false)];
+        let s = specs(&messages, false);
+        assert!(matches!(s[1].separator, Some(Separator::Time(_))));
+        assert!(s[1].new_run);
+        assert!(s[0].time);
+    }
+
+    #[test]
+    fn status_pill_only_on_the_newest_outgoing_message() {
+        let mut messages = vec![
+            msg(1, "me", 0, true),
+            msg(2, "me", 1, true),
+            msg(3, "lan", 2, false),
+        ];
+        let s = specs(&messages, false);
+        let status: Vec<bool> = s.iter().map(|s| s.status).collect();
+        assert_eq!(status, [false, true, false]);
+        // A failed newest message keeps its own retry line instead.
+        messages[1].status = DeliveryStatus::Failed {
+            reason: "offline".into(),
+        };
+        assert!(specs(&messages, false).iter().all(|s| !s.status));
+        // The status is in the height key, so the pill moving re-measures both rows.
+        let a = specs(&messages[..1], false)[0].key(&messages[0], 500.0);
+        let b = RowSpec {
+            status: false,
+            ..specs(&messages[..1], false)[0]
+        }
+        .key(&messages[0], 500.0);
+        assert_ne!(a, b);
+    }
+
+    #[test]
+    fn reaction_chips_group_and_count() {
+        let r = |user: &str, emoji: &str| Reaction {
+            user: UserId::new(user),
+            emoji: emoji.into(),
+        };
+        assert_eq!(reaction_chip_text(&[]), None);
+        assert_eq!(
+            reaction_chip_text(&[r("a", "👍")]),
+            Some(("👍".to_owned(), None))
+        );
+        let many = [
+            r("a", "❤"),
+            r("b", "👍"),
+            r("c", "👍"),
+            r("d", "😆"),
+            r("e", "😮"),
+        ];
+        assert_eq!(
+            reaction_summary(&many),
+            vec![("👍", 2), ("❤", 1), ("😆", 1), ("😮", 1)]
+        );
+        assert_eq!(
+            reaction_chip_text(&many),
+            Some(("👍❤😆".to_owned(), Some(5)))
+        );
+    }
+
+    #[test]
+    fn pictures_fit_their_box_and_keep_their_ratio() {
+        assert_eq!(fit_picture(1600, 1200, 320.0), vec2(320.0, 240.0));
+        assert_eq!(fit_picture(600, 1200, 320.0), vec2(160.0, 320.0));
+        assert_eq!(
+            fit_picture(100, 50, 320.0),
+            vec2(100.0, 50.0),
+            "not enlarged"
+        );
+        assert_eq!(
+            fit_picture(4000, 10, 320.0),
+            vec2(320.0, 48.0),
+            "a minimum height"
+        );
+        assert_eq!(fit_picture(0, 0, 320.0), vec2(320.0, 240.0));
+    }
+
+    /// Picture, sticker and file rows have a fixed size before anything loads.
+    #[test]
+    fn media_rows_are_sized_up_front() {
+        use zalor_model::{Attachment, Sticker};
+        let mut image = msg(1, "lan", 0, false);
+        image.body = MessageBody::Attachment(Attachment {
+            kind: AttachmentKind::Image {
+                width: 800,
+                height: 600,
+            },
+            name: "a.jpg".into(),
+            size: 1000,
+            url: Some("https://cdn.test/a.jpg".into()),
+        });
+        let mut sticker = msg(2, "lan", 1, false);
+        sticker.body = MessageBody::Sticker(Sticker {
+            id: 1,
+            category: 2,
+            url: None,
+        });
+        let mut file = msg(3, "me", 2, true);
+        file.body = MessageBody::Attachment(Attachment {
+            kind: AttachmentKind::File,
+            name: "báo cáo.pdf".into(),
+            size: 3 * 1024 * 1024,
+            url: Some("https://cdn.test/b.pdf".into()),
+        });
+        let messages = [image, sticker, file];
+        let specs = specs(&messages, false);
+        let state = State::new();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let layouts: Vec<RowLayout> = messages
+                .iter()
+                .zip(&specs)
+                .map(|(m, spec)| layout_row(ui, &state, m, *spec, 900.0))
+                .collect();
+            assert_eq!(
+                layouts[0].visual,
+                Visual::Picture {
+                    size: vec2(320.0, 240.0),
+                    sticker: false
+                }
+            );
+            assert!(layouts[0].bubble.y >= 240.0 + 2.0 * MEDIA_PAD);
+            assert!(matches!(
+                layouts[1].visual,
+                Visual::Picture { sticker: true, .. }
+            ));
+            assert!(matches!(layouts[2].visual, Visual::File { .. }));
+            let mut y = 0.0;
+            for ((m, spec), layout) in messages.iter().zip(&specs).zip(&layouts) {
+                let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(900.0, layout.height()));
+                assert!(paint_row(ui, &state, m, *spec, layout, rect).is_empty());
+                y += layout.height();
+            }
+        });
+        out.textures_delta.clear();
+    }
+
+    #[test]
+    fn links_are_found() {
+        let text = "xem https://example.com/a?b=1, và www.zalor.io. (http://x.y) không";
+        let links: Vec<&str> = find_links(text).into_iter().map(|r| &text[r]).collect();
+        assert_eq!(
+            links,
+            ["https://example.com/a?b=1", "www.zalor.io", "http://x.y"]
+        );
+        assert_eq!(link_url("www.zalor.io"), "https://www.zalor.io");
+        assert!(find_links("no links, just https:// and awww.x").is_empty());
+    }
+
+    #[test]
+    fn body_job_marks_link_characters() {
+        let text = "Đây: https://ví.dụ ok";
+        let (job, links) = body_job(text, &theme::LIGHT, 300.0);
+        assert_eq!(job.text, text);
+        assert_eq!(links.len(), 1);
+        let chars: Vec<char> = text.chars().collect();
+        let linked: String = chars[links[0].0.clone()].iter().collect();
+        assert_eq!(linked, "https://ví.dụ");
+    }
+
+    /// Lays out and paints every row variant headless, in both themes, and checks that the
+    /// measured height covers what is painted.
+    #[test]
+    fn rows_draw_headless() {
+        let mut messages = vec![
+            msg(1, "lan", 0, false),
+            msg(2, "lan", 1, false),
+            msg(3, "me", 2, true),
+            msg(4, "me", 70, true),
+        ];
+        messages[1].reactions = vec![
+            Reaction {
+                user: UserId::new("me"),
+                emoji: "👍".into(),
+            },
+            Reaction {
+                user: UserId::new("an"),
+                emoji: "❤".into(),
+            },
+        ];
+        messages[1].body = MessageBody::Text("see https://example.com".into());
+        messages[2].status = DeliveryStatus::Failed {
+            reason: "offline".into(),
+        };
+        let specs = specs(&messages, true);
+        let state = State::new();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        for theme in [egui::Theme::Light, egui::Theme::Dark] {
+            ctx.set_theme(theme);
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+                let mut y = 0.0;
+                for (m, spec) in messages.iter().zip(&specs) {
+                    let layout = layout_row(ui, &state, m, *spec, 600.0);
+                    let height = layout.height();
+                    assert!(height >= layout.bubble.y + layout.top_gap);
+                    let rect = Rect::from_min_size(Pos2::new(0.0, y), vec2(600.0, height));
+                    assert!(paint_row(ui, &state, m, *spec, &layout, rect).is_empty());
+                    y += height;
+                }
+                // The reaction chip and the status pill add room under their bubbles.
+                let plain = layout_row(ui, &state, &messages[0], specs[0], 600.0);
+                let reacted = layout_row(ui, &state, &messages[1], specs[1], 600.0);
+                assert!(reacted.reactions.is_some() && plain.reactions.is_none());
+                assert_eq!(reacted.links.len(), 1);
+                let last = layout_row(ui, &state, &messages[3], specs[3], 600.0);
+                assert!(last.status.is_some() && last.separator.is_some());
+            });
+            out.textures_delta.clear();
+        }
+    }
+}

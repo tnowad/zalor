@@ -1,0 +1,1092 @@
+//! The app state and its reducer.
+
+use std::collections::HashMap;
+use std::sync::Arc;
+
+use crate::domain::{
+    Account, Call, CallOutcome, CallPhase, CallRecord, ConnectionState, Conversation,
+    ConversationKind, DeliveryStatus, IncomingMessage, Message, MessageBody, Preview, Profile,
+    QrImage, Reaction, SyncPhase, SyncStatus,
+};
+use crate::event::{ClientEvent, Command};
+use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+use crate::window::MessageWindow;
+
+/// Messages requested per history page.
+pub const HISTORY_PAGE: u32 = 30;
+
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum Session {
+    #[default]
+    SignedOut,
+    QrLogin(QrLogin),
+    SignedIn(Account),
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct QrLogin {
+    /// Bumped for every new QR image, so the UI can cache the decoded texture.
+    pub generation: u64,
+    pub image: Option<QrImage>,
+    pub phase: QrPhase,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum QrPhase {
+    /// Waiting for the client to produce a QR code.
+    Requesting,
+    Waiting {
+        expires_at: Option<Timestamp>,
+    },
+    Scanned {
+        display_name: String,
+        avatar_url: Option<String>,
+    },
+    Expired,
+    Failed {
+        reason: String,
+    },
+}
+
+/// A picture asked for with [`State::request_media`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Media {
+    Pending,
+    /// The encoded bytes, until the UI takes them ([`State::take_media`]).
+    Loaded(Arc<[u8]>),
+    Failed,
+}
+
+/// The whole app model. Changed by [`State::apply`] for client events and by the intent methods
+/// (`send_text`, `open_conversation`, ...) that return the [`Command`]s to dispatch. The desktop
+/// app keeps it behind a mutex shared by its model thread (which applies events) and the UI.
+#[derive(Clone, Debug, Default)]
+pub struct State {
+    session: Session,
+    connection: ConnectionState,
+    conversations: HashMap<ConvId, Conversation>,
+    order: Vec<ConvId>,
+    windows: HashMap<ConvId, MessageWindow>,
+    profiles: HashMap<UserId, Profile>,
+    active: Option<ConvId>,
+    /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
+    /// open conversation does not count as read. Stored inverted so `Default` means attended.
+    away: bool,
+    last_error: Option<String>,
+    terminated: Option<String>,
+    sync: Option<SyncStatus>,
+    call: Option<Call>,
+    media: HashMap<String, Media>,
+    qr_generation: u64,
+    next_uid: u64,
+    last_local_id: u64,
+}
+
+impl State {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    // ---- read access -------------------------------------------------------------------------
+
+    pub fn session(&self) -> &Session {
+        &self.session
+    }
+
+    pub fn account(&self) -> Option<&Account> {
+        match &self.session {
+            Session::SignedIn(account) => Some(account),
+            _ => None,
+        }
+    }
+
+    pub fn connection(&self) -> ConnectionState {
+        self.connection
+    }
+
+    /// Conversations in chat-list order: pinned first, then by last activity, newest first.
+    pub fn conversations(&self) -> impl ExactSizeIterator<Item = &Conversation> {
+        self.order.iter().map(|id| &self.conversations[id])
+    }
+
+    pub fn conversation(&self, id: &ConvId) -> Option<&Conversation> {
+        self.conversations.get(id)
+    }
+
+    pub fn messages(&self, id: &ConvId) -> Option<&MessageWindow> {
+        self.windows.get(id)
+    }
+
+    pub fn profile(&self, id: &UserId) -> Option<&Profile> {
+        self.profiles.get(id)
+    }
+
+    /// The conversation the user has open.
+    pub fn active(&self) -> Option<&ConvId> {
+        self.active.as_ref()
+    }
+
+    /// Whether the user is looking at the window: it exists, is shown and has focus. Only then
+    /// does a message arriving in the open conversation count as read. `true` for a new
+    /// [`State`]; the UI keeps it current with [`State::set_attended`].
+    pub fn is_attended(&self) -> bool {
+        !self.away
+    }
+
+    /// `conv` is open and the user is looking at it.
+    fn reading(&self, conv: &ConvId) -> bool {
+        !self.away && self.active.as_ref() == Some(conv)
+    }
+
+    pub fn last_error(&self) -> Option<&str> {
+        self.last_error.as_deref()
+    }
+
+    /// Why the connection ended for good, until the next connection or login
+    /// ([`ClientEvent::Terminated`]).
+    pub fn terminated(&self) -> Option<&str> {
+        self.terminated.as_deref()
+    }
+
+    /// The last "sync messages from phone" status, until dismissed.
+    pub fn sync_status(&self) -> Option<&SyncStatus> {
+        self.sync.as_ref()
+    }
+
+    /// The running call, if any.
+    pub fn call(&self) -> Option<&Call> {
+        self.call.as_ref()
+    }
+
+    /// The name to show for `user`.
+    pub fn display_name<'a>(&'a self, user: &'a UserId) -> &'a str {
+        if let Some(account) = self.account().filter(|a| &a.user_id == user) {
+            return &account.display_name;
+        }
+        self.profiles
+            .get(user)
+            .map_or(user.as_str(), |p| p.display_name.as_str())
+    }
+
+    pub fn total_unread(&self) -> u32 {
+        self.conversations.values().map(|c| c.unread).sum()
+    }
+
+    // ---- intents (UI -> model -> commands) ---------------------------------------------------
+
+    /// Every known user except the account, in no particular order.
+    pub fn profiles(&self) -> impl Iterator<Item = &Profile> {
+        let me = self.account().map(|a| &a.user_id);
+        self.profiles
+            .values()
+            .filter(move |p| Some(&p.user_id) != me)
+    }
+
+    /// The 1-1 conversation with `peer`, if there is one.
+    pub fn direct_conversation(&self, peer: &UserId) -> Option<&ConvId> {
+        self.order.iter().find(|id| {
+            matches!(&self.conversations[*id].kind, ConversationKind::Direct { peer: p } if p == peer)
+        })
+    }
+
+    /// Where the picture at `url` is: `None` if nobody asked for it (or its bytes were taken).
+    pub fn media(&self, url: &str) -> Option<&Media> {
+        self.media.get(url)
+    }
+
+    /// Asks for the picture at `url` unless it was asked for already. Returns the command that
+    /// fetches it. `None` when signed out, the URL is empty or it is pending, loaded or failed.
+    pub fn request_media(&mut self, url: &str) -> Option<Command> {
+        if url.is_empty() || self.account().is_none() || self.media.contains_key(url) {
+            return None;
+        }
+        self.media.insert(url.to_owned(), Media::Pending);
+        Some(Command::FetchMedia {
+            url: url.to_owned(),
+        })
+    }
+
+    /// Takes the loaded bytes of `url` out of the model (the UI keeps the decoded picture). A
+    /// later [`Self::request_media`] fetches it again.
+    pub fn take_media(&mut self, url: &str) -> Option<Arc<[u8]>> {
+        match self.media.get(url) {
+            Some(Media::Loaded(_)) => match self.media.remove(url) {
+                Some(Media::Loaded(bytes)) => Some(bytes),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Starts (or restarts, after expiry) QR login.
+    pub fn start_qr_login(&mut self) -> Command {
+        self.session = Session::QrLogin(QrLogin {
+            generation: self.qr_generation,
+            image: None,
+            phase: QrPhase::Requesting,
+        });
+        Command::StartQrLogin
+    }
+
+    pub fn dismiss_error(&mut self) {
+        self.last_error = None;
+    }
+
+    /// Starts a "sync messages from phone" run. `None` when signed out or one is running.
+    pub fn start_sync(&mut self) -> Option<Command> {
+        self.account()?;
+        if self.sync.as_ref().is_some_and(SyncStatus::is_active) {
+            return None;
+        }
+        self.sync = Some(SyncStatus {
+            phase: SyncPhase::Running,
+            text: "Starting the sync…".to_owned(),
+        });
+        Some(Command::SyncFromPhone)
+    }
+
+    /// Stops a running sync. `None` when none runs.
+    pub fn cancel_sync(&mut self) -> Option<Command> {
+        self.sync
+            .as_ref()
+            .is_some_and(SyncStatus::is_active)
+            .then_some(Command::CancelSync)
+    }
+
+    /// Hides a finished sync's status.
+    pub fn dismiss_sync(&mut self) {
+        if !self.sync.as_ref().is_some_and(SyncStatus::is_active) {
+            self.sync = None;
+        }
+    }
+
+    /// Opens `conv`: clears its unread count and asks for history and a read receipt as needed.
+    pub fn open_conversation(&mut self, conv: &ConvId) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let Some(c) = self.conversations.get_mut(conv) else {
+            return commands;
+        };
+        self.active = Some(conv.clone());
+        let had_unread = c.unread > 0;
+        if had_unread {
+            c.unread = 0;
+            c.rev += 1;
+        }
+        let window = self.windows.entry(conv.clone()).or_default();
+        if !window.requested {
+            window.requested = true;
+            window.loading_older = true;
+            commands.push(Command::LoadHistory {
+                conv: conv.clone(),
+                before: None,
+                limit: HISTORY_PAGE,
+            });
+        } else if had_unread && let Some(up_to) = window.newest_server_id() {
+            commands.push(Command::MarkRead {
+                conv: conv.clone(),
+                up_to: up_to.clone(),
+            });
+        }
+        commands
+    }
+
+    pub fn close_conversation(&mut self) {
+        self.active = None;
+    }
+
+    /// The window became attended (shown and focused) or stopped being so. Coming back clears the
+    /// open conversation's unread count and returns the read receipt for it, if one is due.
+    pub fn set_attended(&mut self, attended: bool) -> Vec<Command> {
+        let was = !self.away;
+        self.away = !attended;
+        if was || !attended {
+            return Vec::new();
+        }
+        let Some(conv) = self.active.clone() else {
+            return Vec::new();
+        };
+        let Some(c) = self.conversations.get_mut(&conv) else {
+            return Vec::new();
+        };
+        if c.unread == 0 {
+            return Vec::new();
+        }
+        c.unread = 0;
+        c.rev += 1;
+        self.windows
+            .get(&conv)
+            .and_then(MessageWindow::newest_server_id)
+            .map(|up_to| Command::MarkRead {
+                conv: conv.clone(),
+                up_to: up_to.clone(),
+            })
+            .into_iter()
+            .collect()
+    }
+
+    /// Asks for the page before the oldest loaded message, unless one is in flight, there is none,
+    /// or no loaded message has a server id to page from.
+    pub fn request_older(&mut self, conv: &ConvId) -> Option<Command> {
+        let window = self.windows.get_mut(conv)?;
+        if !window.has_older || window.loading_older {
+            return None;
+        }
+        // Without a server message there is no cursor; `before: None` would load the newest page
+        // again rather than an older one.
+        let before = window.oldest_server_id().cloned()?;
+        window.loading_older = true;
+        Some(Command::LoadHistory {
+            conv: conv.clone(),
+            before: Some(before),
+            limit: HISTORY_PAGE,
+        })
+    }
+
+    /// Inserts `text` as a pending outgoing message and returns the command that sends it.
+    /// Returns `None` when signed out, the conversation is unknown or the text is blank.
+    pub fn send_text(&mut self, conv: &ConvId, text: &str, now: Timestamp) -> Option<Command> {
+        if text.trim().is_empty() || !self.conversations.contains_key(conv) {
+            return None;
+        }
+        let me = self.account()?.user_id.clone();
+        let local_id = self.next_local_id(now);
+        let uid = self.next_uid();
+        let message = Message {
+            uid,
+            local_id: Some(local_id),
+            server_id: None,
+            sender: me,
+            outgoing: true,
+            ts: now,
+            body: MessageBody::Text(text.to_owned()),
+            status: DeliveryStatus::Pending,
+            reactions: Vec::new(),
+            rev: 0,
+        };
+        self.touch_preview(conv, &message);
+        self.windows
+            .entry(conv.clone())
+            .or_default()
+            .insert(message);
+        Some(Command::SendText {
+            conv: conv.clone(),
+            local_id,
+            text: text.to_owned(),
+        })
+    }
+
+    /// Reacts to the message `uid` of `conv` with `emoji`, or takes the own reaction back when it
+    /// already is `emoji`. The change shows once the server confirms it (`ReactionChanged`).
+    /// `None` when signed out or the message is unknown or not on the server yet.
+    pub fn react(&self, conv: &ConvId, uid: u64, emoji: &str) -> Option<Command> {
+        let me = &self.account()?.user_id;
+        let message = self.windows.get(conv)?.by_uid(uid)?;
+        let msg = message.server_id.clone()?;
+        let mine = message.reactions.iter().find(|r| &r.user == me);
+        let emoji = (mine.is_none_or(|r| r.emoji != emoji)).then(|| emoji.to_owned());
+        Some(Command::React {
+            conv: conv.clone(),
+            msg,
+            emoji,
+        })
+    }
+
+    /// Re-sends a failed text message with the same local id.
+    pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
+        let window = self.windows.get_mut(conv)?;
+        let uid = window.uid_for_local(local_id)?;
+        let message = window.by_uid(uid)?;
+        let (DeliveryStatus::Failed { .. }, MessageBody::Text(text)) =
+            (&message.status, &message.body)
+        else {
+            return None;
+        };
+        let text = text.clone();
+        window.update(uid, |m| m.status = DeliveryStatus::Pending);
+        Some(Command::SendText {
+            conv: conv.clone(),
+            local_id,
+            text,
+        })
+    }
+
+    /// Calls the peer of the 1-1 conversation `conv`. `None` when signed out, `conv` is not a
+    /// 1-1 chat, or a call is already running.
+    pub fn start_call(&mut self, conv: &ConvId) -> Option<Command> {
+        self.account()?;
+        if self.call.is_some() {
+            return None;
+        }
+        let c = self.conversations.get(conv)?;
+        let ConversationKind::Direct { peer } = &c.kind else {
+            return None;
+        };
+        let peer = peer.clone();
+        let peer_name = c.name.clone();
+        self.call = Some(Call {
+            call_id: None,
+            conv: conv.clone(),
+            peer: peer.clone(),
+            peer_name,
+            outgoing: true,
+            video: false,
+            phase: CallPhase::Dialing,
+            connected_at: None,
+            muted: false,
+            peer_muted: false,
+        });
+        Some(Command::StartCall {
+            conv: conv.clone(),
+            peer,
+            video: false,
+        })
+    }
+
+    /// Picks up the ringing incoming call.
+    pub fn answer_call(&mut self) -> Option<Command> {
+        let call = self
+            .call
+            .as_mut()
+            .filter(|c| c.phase == CallPhase::Incoming)?;
+        call.phase = CallPhase::Connecting;
+        Some(Command::AnswerCall)
+    }
+
+    /// Declines the ringing incoming call. The call stays (as ending) until the client reports
+    /// its end.
+    pub fn decline_call(&mut self) -> Option<Command> {
+        let call = self
+            .call
+            .as_mut()
+            .filter(|c| c.phase == CallPhase::Incoming)?;
+        call.phase = CallPhase::Ending;
+        Some(Command::DeclineCall)
+    }
+
+    /// Hangs up (or cancels, or declines) the running call.
+    pub fn hang_up(&mut self) -> Option<Command> {
+        let call = self
+            .call
+            .as_mut()
+            .filter(|c| c.phase != CallPhase::Ending)?;
+        let incoming = call.phase == CallPhase::Incoming;
+        call.phase = CallPhase::Ending;
+        Some(if incoming {
+            Command::DeclineCall
+        } else {
+            Command::HangUpCall
+        })
+    }
+
+    /// Mutes or unmutes our microphone in the running call.
+    pub fn set_call_muted(&mut self, muted: bool) -> Option<Command> {
+        let call = self
+            .call
+            .as_mut()
+            .filter(|c| c.phase != CallPhase::Ending)?;
+        call.muted = muted;
+        Some(Command::SetCallMuted { muted })
+    }
+
+    // ---- reducer (client -> model) -----------------------------------------------------------
+
+    /// Applies one client event. Returns follow-up commands the UI should dispatch (for example
+    /// loading conversations after login, or a read receipt for a message arriving in the open
+    /// conversation).
+    pub fn apply(&mut self, event: ClientEvent) -> Vec<Command> {
+        let mut follow_ups = Vec::new();
+        match event {
+            ClientEvent::QrReady { image, expires_at } => {
+                self.qr_generation += 1;
+                self.session = Session::QrLogin(QrLogin {
+                    generation: self.qr_generation,
+                    image: Some(image),
+                    phase: QrPhase::Waiting { expires_at },
+                });
+            }
+            ClientEvent::QrScanned {
+                display_name,
+                avatar_url,
+            } => self.set_qr_phase(QrPhase::Scanned {
+                display_name,
+                avatar_url,
+            }),
+            ClientEvent::QrExpired => self.set_qr_phase(QrPhase::Expired),
+            ClientEvent::LoginFailed { reason } => {
+                if let Session::QrLogin(qr) = &mut self.session {
+                    qr.phase = QrPhase::Failed { reason };
+                } else {
+                    self.last_error = Some(reason);
+                }
+            }
+            ClientEvent::LoggedIn(account) => {
+                if self.account().is_some_and(|a| a.user_id != account.user_id) {
+                    self.clear_account_data();
+                }
+                self.session = Session::SignedIn(account);
+                self.terminated = None;
+                follow_ups.push(Command::LoadConversations);
+            }
+            ClientEvent::LoggedOut { reason } => {
+                self.clear_account_data();
+                self.sync = None;
+                self.call = None;
+                self.session = Session::SignedOut;
+                self.connection = ConnectionState::Offline;
+                self.terminated = None;
+                self.last_error = reason;
+            }
+            ClientEvent::Connection(state) => {
+                if state != ConnectionState::Offline {
+                    self.terminated = None;
+                }
+                self.connection = state;
+            }
+            ClientEvent::ProfilesLoaded(profiles) => {
+                for p in profiles {
+                    self.profiles.insert(p.user_id.clone(), p);
+                }
+            }
+            ClientEvent::ConversationsLoaded(list) => self.merge_conversations(list),
+            ClientEvent::ConversationsDiscovered(list) => self.discover_conversations(list),
+            ClientEvent::SyncProgress(status) => self.sync = Some(status),
+            ClientEvent::HistoryLoaded {
+                conv,
+                messages,
+                has_older,
+            } => self.history_loaded(&conv, messages, has_older),
+            ClientEvent::MessageReceived { conv, message } => {
+                follow_ups = self.message_received(conv, message);
+            }
+            ClientEvent::SendAcked {
+                conv,
+                local_id,
+                server_id,
+                ts,
+            } => self.reconcile(&conv, local_id, server_id, ts),
+            ClientEvent::SendFailed {
+                conv,
+                local_id,
+                reason,
+            } => self.send_failed(&conv, local_id, reason),
+            ClientEvent::ReactionChanged {
+                conv,
+                msg,
+                user,
+                emoji,
+            } => self.reaction_changed(&conv, &msg, user, emoji),
+            ClientEvent::Receipt { conv, msg, seen } => self.receipt(&conv, &msg, seen),
+            ClientEvent::UnreadCleared { conv } => self.unread_cleared(&conv),
+            ClientEvent::HistoryUnavailable { conv, reason } => {
+                self.history_unavailable(conv, reason);
+            }
+            ClientEvent::Terminated { reason } => self.set_terminated(reason),
+            ClientEvent::Error { message } => self.last_error = Some(message),
+            event @ (ClientEvent::MediaLoaded { .. } | ClientEvent::MediaFailed { .. }) => {
+                self.apply_media(event);
+            }
+            event @ (ClientEvent::CallStarted { .. }
+            | ClientEvent::CallIncoming { .. }
+            | ClientEvent::CallPhase { .. }
+            | ClientEvent::CallPeerMuted { .. }
+            | ClientEvent::CallEnded { .. }) => self.apply_call(event),
+        }
+        follow_ups
+    }
+
+    /// The connection ended for good (`ClientEvent::Terminated`).
+    fn set_terminated(&mut self, reason: String) {
+        self.connection = ConnectionState::Offline;
+        self.terminated = Some(reason.clone());
+        self.last_error = Some(reason);
+    }
+
+    /// The media events of [`Self::apply`]. Answers nobody asked for (any more) are dropped.
+    fn apply_media(&mut self, event: ClientEvent) {
+        let (url, media) = match event {
+            ClientEvent::MediaLoaded { url, bytes } => (url, Media::Loaded(bytes.into())),
+            ClientEvent::MediaFailed { url, reason: _ } => (url, Media::Failed),
+            _ => return,
+        };
+        if let Some(slot) = self.media.get_mut(&url) {
+            *slot = media;
+        }
+    }
+
+    /// The call events of [`Self::apply`].
+    fn apply_call(&mut self, event: ClientEvent) {
+        match event {
+            ClientEvent::CallStarted {
+                call_id,
+                conv,
+                peer,
+                video,
+            } => self.call_started(call_id, conv, peer, video),
+            ClientEvent::CallIncoming {
+                call_id,
+                conv,
+                peer,
+                peer_name,
+                video,
+            } => self.call_incoming(call_id, conv, peer, peer_name, video),
+            ClientEvent::CallPhase { call_id, phase, at } => {
+                if let Some(c) = self.call_mut(call_id)
+                    && c.phase != CallPhase::Ending
+                {
+                    c.phase = phase;
+                    if phase == CallPhase::Connected {
+                        c.connected_at.get_or_insert(at);
+                    }
+                }
+            }
+            ClientEvent::CallPeerMuted { call_id, muted } => {
+                if let Some(c) = self.call_mut(call_id) {
+                    c.peer_muted = muted;
+                }
+            }
+            ClientEvent::CallEnded {
+                call_id,
+                conv,
+                peer,
+                outgoing,
+                video,
+                outcome,
+                duration_s,
+                ts,
+            } => {
+                let record = CallRecord {
+                    outgoing,
+                    video,
+                    outcome,
+                    duration_s,
+                };
+                self.call_ended(call_id, &conv, peer, record, ts);
+            }
+            _ => {}
+        }
+    }
+
+    // ---- call events -------------------------------------------------------------------------
+
+    /// The running call if it is `call_id`'s.
+    fn call_mut(&mut self, call_id: u32) -> Option<&mut Call> {
+        self.call.as_mut().filter(|c| c.call_id == Some(call_id))
+    }
+
+    fn call_started(&mut self, call_id: u32, conv: ConvId, peer: UserId, video: bool) {
+        match &mut self.call {
+            Some(c) if c.call_id.is_none() && c.outgoing && c.peer == peer => {
+                c.call_id = Some(call_id);
+            }
+            Some(_) => {}
+            None => {
+                let peer_name = self.display_name(&peer).to_owned();
+                self.call = Some(Call {
+                    call_id: Some(call_id),
+                    conv,
+                    peer,
+                    peer_name,
+                    outgoing: true,
+                    video,
+                    phase: CallPhase::Dialing,
+                    connected_at: None,
+                    muted: false,
+                    peer_muted: false,
+                });
+            }
+        }
+    }
+
+    fn call_incoming(
+        &mut self,
+        call_id: u32,
+        conv: ConvId,
+        peer: UserId,
+        peer_name: String,
+        video: bool,
+    ) {
+        if self.call.is_some() || self.account().is_none() {
+            return;
+        }
+        let known = self
+            .profiles
+            .get(&peer)
+            .map(|p| p.display_name.clone())
+            .or_else(|| self.conversations.get(&conv).map(|c| c.name.clone()));
+        let peer_name = match known {
+            Some(n) => n,
+            None if !peer_name.is_empty() => peer_name,
+            None => peer.as_str().to_owned(),
+        };
+        self.call = Some(Call {
+            call_id: Some(call_id),
+            conv,
+            peer,
+            peer_name,
+            outgoing: false,
+            video,
+            phase: CallPhase::Incoming,
+            connected_at: None,
+            muted: false,
+            peer_muted: false,
+        });
+    }
+
+    fn call_ended(
+        &mut self,
+        call_id: Option<u32>,
+        conv: &ConvId,
+        peer: UserId,
+        record: CallRecord,
+        ts: Timestamp,
+    ) {
+        let ours = self.call.as_ref().is_some_and(|c| match call_id {
+            Some(id) => c.call_id.is_none_or(|own| own == id),
+            None => c.call_id.is_none(),
+        });
+        if ours {
+            self.call = None;
+        }
+        if self.account().is_none() {
+            return;
+        }
+        if !self.conversations.contains_key(conv) {
+            self.insert_placeholder(conv, &peer);
+        }
+        let me = self.my_id().cloned().unwrap_or_else(|| peer.clone());
+        let outgoing = record.outgoing;
+        let missed = record.outcome == CallOutcome::Missed;
+        let uid = self.next_uid();
+        let message = Message {
+            uid,
+            local_id: None,
+            server_id: None,
+            sender: if outgoing { me } else { peer },
+            outgoing,
+            ts,
+            body: MessageBody::Call(record),
+            status: DeliveryStatus::Sent,
+            reactions: Vec::new(),
+            rev: 0,
+        };
+        self.touch_preview(conv, &message);
+        if missed
+            && !self.reading(conv)
+            && let Some(c) = self.conversations.get_mut(conv)
+        {
+            c.unread += 1;
+            c.rev += 1;
+        }
+        self.windows
+            .entry(conv.clone())
+            .or_default()
+            .insert(message);
+    }
+
+    // ---- event handlers ----------------------------------------------------------------------
+
+    fn set_qr_phase(&mut self, phase: QrPhase) {
+        if let Session::QrLogin(qr) = &mut self.session {
+            qr.phase = phase;
+        }
+    }
+
+    fn discover_conversations(&mut self, list: Vec<Conversation>) {
+        let new: Vec<Conversation> = list
+            .into_iter()
+            .filter(|c| !self.conversations.contains_key(&c.id))
+            .collect();
+        if !new.is_empty() {
+            self.merge_conversations(new);
+        }
+    }
+
+    fn history_loaded(&mut self, conv: &ConvId, messages: Vec<IncomingMessage>, has_older: bool) {
+        let window = self.windows.entry(conv.clone()).or_default();
+        window.requested = true;
+        window.loading_older = false;
+        // An empty page cannot be paged back from.
+        window.has_older = has_older && !messages.is_empty();
+        // Messages arrived (for example synced from the phone): an earlier "unavailable" notice no
+        // longer applies.
+        if !messages.is_empty() && window.notice.take().is_some() {
+            window.rev += 1;
+        }
+        for message in messages {
+            self.ingest(conv, message, false);
+        }
+    }
+
+    fn message_received(&mut self, conv: ConvId, message: IncomingMessage) -> Vec<Command> {
+        let mut follow_ups = Vec::new();
+        if !self.conversations.contains_key(&conv) {
+            self.insert_placeholder(&conv, &message.sender);
+            follow_ups.push(Command::LoadConversations);
+        }
+        let server_id = message.server_id.clone();
+        if self.ingest(&conv, message, true) == Ingest::NewIncoming && self.reading(&conv) {
+            follow_ups.push(Command::MarkRead {
+                conv,
+                up_to: server_id,
+            });
+        }
+        follow_ups
+    }
+
+    fn unread_cleared(&mut self, conv: &ConvId) {
+        if let Some(c) = self.conversations.get_mut(conv)
+            && c.unread > 0
+        {
+            c.unread = 0;
+            c.rev += 1;
+        }
+    }
+
+    fn history_unavailable(&mut self, conv: ConvId, reason: String) {
+        let window = self.windows.entry(conv).or_default();
+        window.requested = true;
+        window.loading_older = false;
+        window.has_older = false;
+        window.notice = Some(reason);
+        window.rev += 1;
+    }
+
+    fn receipt(&mut self, conv: &ConvId, msg: &MsgId, seen: bool) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_server(msg) else {
+            return;
+        };
+        let upgrade = window.by_uid(uid).is_some_and(|m| {
+            m.outgoing
+                && match m.status {
+                    DeliveryStatus::Pending | DeliveryStatus::Sent => true,
+                    DeliveryStatus::Delivered => seen,
+                    DeliveryStatus::Seen | DeliveryStatus::Failed { .. } => false,
+                }
+        });
+        if upgrade {
+            window.update(uid, |m| {
+                m.status = if seen {
+                    DeliveryStatus::Seen
+                } else {
+                    DeliveryStatus::Delivered
+                };
+            });
+        }
+    }
+
+    fn send_failed(&mut self, conv: &ConvId, local_id: LocalId, reason: String) {
+        if let Some(window) = self.windows.get_mut(conv)
+            && let Some(uid) = window.uid_for_local(local_id)
+            && window
+                .by_uid(uid)
+                .is_some_and(|m| m.status == DeliveryStatus::Pending)
+        {
+            window.update(uid, |m| m.status = DeliveryStatus::Failed { reason });
+        }
+    }
+
+    fn reaction_changed(
+        &mut self,
+        conv: &ConvId,
+        msg: &MsgId,
+        user: UserId,
+        emoji: Option<String>,
+    ) {
+        if let Some(window) = self.windows.get_mut(conv)
+            && let Some(uid) = window.uid_for_server(msg)
+        {
+            window.update(uid, |m| {
+                m.reactions.retain(|r| r.user != user);
+                if let Some(emoji) = emoji {
+                    m.reactions.push(Reaction { user, emoji });
+                }
+            });
+        }
+    }
+
+    // ---- internals ---------------------------------------------------------------------------
+
+    fn next_uid(&mut self) -> u64 {
+        self.next_uid += 1;
+        self.next_uid
+    }
+
+    /// Zalo's `cliMsgId` is a millisecond timestamp; keep that shape but make it strictly increasing.
+    fn next_local_id(&mut self, now: Timestamp) -> LocalId {
+        let candidate = u64::try_from(now.millis()).unwrap_or(0);
+        self.last_local_id = candidate.max(self.last_local_id + 1);
+        LocalId(self.last_local_id)
+    }
+
+    fn my_id(&self) -> Option<&UserId> {
+        self.account().map(|a| &a.user_id)
+    }
+
+    fn clear_account_data(&mut self) {
+        self.conversations.clear();
+        self.order.clear();
+        self.windows.clear();
+        self.profiles.clear();
+        self.media.clear();
+        self.active = None;
+    }
+
+    fn resort(&mut self) {
+        let convs = &self.conversations;
+        self.order = convs.keys().cloned().collect();
+        self.order.sort_by(|a, b| {
+            let (a, b) = (&convs[a], &convs[b]);
+            b.pinned
+                .cmp(&a.pinned)
+                .then(b.last_activity.cmp(&a.last_activity))
+                .then_with(|| a.id.cmp(&b.id))
+        });
+    }
+
+    fn merge_conversations(&mut self, list: Vec<Conversation>) {
+        for incoming in list {
+            let reading = self.reading(&incoming.id);
+            if let Some(existing) = self.conversations.get_mut(&incoming.id) {
+                existing.kind = incoming.kind;
+                existing.name = incoming.name;
+                existing.avatar_url = incoming.avatar_url;
+                existing.pinned = incoming.pinned;
+                if !reading {
+                    existing.unread = incoming.unread;
+                }
+                if incoming.last_activity >= existing.last_activity {
+                    existing.last_activity = incoming.last_activity;
+                    existing.last_message = incoming.last_message;
+                }
+                existing.rev += 1;
+            } else {
+                let mut c = incoming;
+                c.rev = 1;
+                self.conversations.insert(c.id.clone(), c);
+            }
+        }
+        self.resort();
+    }
+
+    fn insert_placeholder(&mut self, conv: &ConvId, sender: &UserId) {
+        let name = self.display_name(sender).to_owned();
+        let mut c = Conversation::new(
+            conv.clone(),
+            ConversationKind::Direct {
+                peer: sender.clone(),
+            },
+            name,
+        );
+        c.rev = 1;
+        self.conversations.insert(conv.clone(), c);
+        self.resort();
+    }
+
+    /// Moves the conversation's preview forward if `message` is its newest.
+    fn touch_preview(&mut self, conv: &ConvId, message: &Message) {
+        let Some(c) = self.conversations.get_mut(conv) else {
+            return;
+        };
+        if message.ts < c.last_activity {
+            return;
+        }
+        c.last_activity = message.ts;
+        c.last_message = Some(Preview {
+            sender: message.sender.clone(),
+            text: message.body.preview_text(),
+            ts: message.ts,
+        });
+        c.rev += 1;
+        self.resort();
+    }
+
+    /// Adds a server message, deduplicating and reconciling own optimistic sends.
+    fn ingest(&mut self, conv: &ConvId, incoming: IncomingMessage, live: bool) -> Ingest {
+        let window = self.windows.entry(conv.clone()).or_default();
+        if window.uid_for_server(&incoming.server_id).is_some() {
+            return Ingest::Duplicate;
+        }
+        if let Some(local_id) = incoming.local_id
+            && let Some(uid) = window.uid_for_local(local_id)
+        {
+            let ts = incoming.ts;
+            let server_id = incoming.server_id;
+            if let Some(m) = window.update(uid, |m| {
+                m.server_id.get_or_insert(server_id);
+                m.status.settle();
+                m.ts = ts;
+            }) {
+                let m = m.clone();
+                self.touch_preview(conv, &m);
+            }
+            return Ingest::Reconciled;
+        }
+        let outgoing = self.my_id() == Some(&incoming.sender);
+        let uid = self.next_uid();
+        let message = Message {
+            uid,
+            local_id: incoming.local_id,
+            server_id: Some(incoming.server_id),
+            sender: incoming.sender,
+            outgoing,
+            ts: incoming.ts,
+            body: incoming.body,
+            status: DeliveryStatus::Sent,
+            reactions: incoming.reactions,
+            rev: 0,
+        };
+        self.touch_preview(conv, &message);
+        let unread = live && !outgoing && !self.reading(conv);
+        if unread && let Some(c) = self.conversations.get_mut(conv) {
+            c.unread += 1;
+            c.rev += 1;
+        }
+        self.windows
+            .entry(conv.clone())
+            .or_default()
+            .insert(message);
+        if outgoing {
+            Ingest::NewOutgoing
+        } else {
+            Ingest::NewIncoming
+        }
+    }
+
+    /// Applies a server ack to the optimistic copy of an own message.
+    fn reconcile(&mut self, conv: &ConvId, local_id: LocalId, server_id: MsgId, ts: Timestamp) {
+        let Some(window) = self.windows.get_mut(conv) else {
+            return;
+        };
+        let Some(uid) = window.uid_for_local(local_id) else {
+            return;
+        };
+        // The realtime echo may have arrived first without our local id and created a second
+        // row; the optimistic row wins because the UI already shows it.
+        if let Some(dup) = window.uid_for_server(&server_id)
+            && dup != uid
+        {
+            window.remove(dup);
+        }
+        let updated = window
+            .update(uid, |m| {
+                m.server_id = Some(server_id);
+                m.status.settle();
+                m.ts = ts;
+            })
+            .cloned();
+        if let Some(m) = updated {
+            self.touch_preview(conv, &m);
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Ingest {
+    Duplicate,
+    Reconciled,
+    NewIncoming,
+    NewOutgoing,
+}

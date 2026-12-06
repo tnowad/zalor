@@ -1,0 +1,627 @@
+//! The shared model and the thread that applies client events to it.
+//!
+//! Event application does not depend on frames or on a window existing: [`ModelThread`] blocks on
+//! the client's event channel, applies what arrives to the [`State`] inside a [`SharedModel`],
+//! dispatches follow-up commands, hands new-message notices to a [`NoticeSink`] and then wakes the
+//! UI. The UI locks the same model to draw it and to run intents. So unread counts, the tray badge
+//! and notifications stay current while the window is closed to the tray.
+//!
+//! Lock order: the UI thread may call egui while holding the model lock; the model thread never
+//! holds the lock while it wakes the UI or calls the [`NoticeSink`].
+
+use std::sync::mpsc::{Receiver, TryRecvError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::thread::{self, JoinHandle};
+use std::time::{Duration, Instant};
+
+use zalor_model::{ClientEvent, Command, State};
+
+use crate::shell::{CallNotice, MessageNotice, PendingNotice, ShellStatus};
+use crate::wiring::{CommandSink, Waker};
+
+#[derive(Clone, Debug)]
+pub struct ModelOptions {
+    /// At most this many client events are applied under one lock, so a large sync does not
+    /// stall a frame waiting for the model. The rest follow right after.
+    pub max_events_per_batch: usize,
+    /// Request a QR code as soon as the app starts signed out.
+    pub auto_start_login: bool,
+}
+
+impl Default for ModelOptions {
+    fn default() -> Self {
+        Self {
+            max_events_per_batch: 256,
+            auto_start_login: true,
+        }
+    }
+}
+
+/// Result of one batch of event application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Pump {
+    pub applied: usize,
+    /// The batch cap was hit; more events may be waiting.
+    pub more_pending: bool,
+    /// The client side dropped its sender.
+    pub disconnected: bool,
+}
+
+/// Where new-message notices go (the app's notifier). Called on the model thread, without the
+/// model lock held; must not block.
+pub trait NoticeSink: Send {
+    /// A realtime message from someone else arrived. `status` is the window state at the time.
+    fn message_arrived(&mut self, notice: MessageNotice, status: &ShellStatus);
+
+    /// A call rings, or stopped ringing.
+    fn call(&mut self, _notice: CallNotice, _status: &ShellStatus) {}
+}
+
+/// The model plus what the model and UI threads share around it.
+pub struct ModelCore {
+    state: State,
+    commands: Box<dyn CommandSink>,
+    max_events_per_batch: usize,
+    client_gone: bool,
+    /// The window exists, is shown and is not minimized. Set by the UI.
+    visible: bool,
+    /// The window has keyboard focus. Set by the UI.
+    focused: bool,
+    /// Call notices from applied events, for the model thread to hand out.
+    call_notices: Vec<CallNotice>,
+}
+
+impl ModelCore {
+    pub fn state(&self) -> &State {
+        &self.state
+    }
+
+    /// For intents; dispatch what they return with [`Self::dispatch_all`].
+    pub fn state_mut(&mut self) -> &mut State {
+        &mut self.state
+    }
+
+    /// The client side has gone away (its channel closed).
+    pub fn client_gone(&self) -> bool {
+        self.client_gone
+    }
+
+    pub fn dispatch(&mut self, command: Command) {
+        log::debug!("command: {command:?}");
+        if !self.commands.send(command) {
+            self.client_gone = true;
+        }
+    }
+
+    pub fn dispatch_all(&mut self, commands: impl IntoIterator<Item = Command>) {
+        for command in commands {
+            self.dispatch(command);
+        }
+    }
+
+    /// What the desktop side (tray, notifier) sees.
+    pub fn status(&self) -> ShellStatus {
+        ShellStatus {
+            signed_in: self.state.account().is_some(),
+            unread: self.state.total_unread(),
+            visible: self.visible,
+            focused: self.focused,
+            active: self.state.active().cloned(),
+        }
+    }
+
+    /// The UI reports the window: whether it is shown and whether it has focus. Only while both
+    /// hold does the open conversation count as read ([`State::set_attended`]).
+    pub fn set_presence(&mut self, visible: bool, focused: bool) {
+        self.visible = visible;
+        self.focused = visible && focused;
+        let attended = self.visible && self.focused;
+        if attended != self.state.is_attended() {
+            let commands = self.state.set_attended(attended);
+            self.dispatch_all(commands);
+        }
+    }
+
+    /// Applies one event and dispatches its follow-ups. Returns a notice (with the status at the
+    /// time) for a new message from someone else.
+    pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
+        let pending = match &event {
+            ClientEvent::MessageReceived { conv, message } => {
+                PendingNotice::check(&self.state, conv, message)
+            }
+            _ => None,
+        };
+        let target = match &event {
+            ClientEvent::MessageReceived { conv, .. } | ClientEvent::HistoryLoaded { conv, .. } => {
+                Some((conv.clone(), self.state.conversation(conv).is_some()))
+            }
+            _ => None,
+        };
+        let ringing = self.ringing_call_id();
+        self.collect_call_notice(&event, ringing);
+        let follow_ups = self.state.apply(event);
+        if let Some((conv, known)) = target {
+            log::debug!(
+                "applied messages for {conv} (in the chat list before: {known}): {} in its log, \
+                 open conversation {:?}",
+                self.state
+                    .messages(&conv)
+                    .map_or(0, zalor_model::MessageWindow::len),
+                self.state.active().map(zalor_model::ConvId::as_str)
+            );
+        }
+        self.dispatch_all(follow_ups);
+        pending.map(|p| (p.finish(&self.state), self.status()))
+    }
+
+    /// The id of the incoming call that is ringing, if one is.
+    fn ringing_call_id(&self) -> Option<u32> {
+        self.state
+            .call()
+            .filter(|c| c.phase == zalor_model::CallPhase::Incoming && !c.outgoing)
+            .and_then(|c| c.call_id)
+    }
+
+    /// Notices for a call that starts or stops ringing here. `ringing` is the ringing call
+    /// before `event` is applied.
+    fn collect_call_notice(&mut self, event: &ClientEvent, ringing: Option<u32>) {
+        let notice = match event {
+            ClientEvent::CallIncoming {
+                call_id,
+                conv,
+                peer,
+                peer_name,
+                video,
+            } if self.state.call().is_none() && self.state.account().is_some() => {
+                let name = self
+                    .state
+                    .profile(peer)
+                    .map(|p| p.display_name.clone())
+                    .or_else(|| self.state.conversation(conv).map(|c| c.name.clone()))
+                    .filter(|n| !n.is_empty())
+                    .unwrap_or_else(|| {
+                        if peer_name.is_empty() {
+                            peer.to_string()
+                        } else {
+                            peer_name.clone()
+                        }
+                    });
+                CallNotice::Incoming {
+                    call_id: *call_id,
+                    conv: conv.clone(),
+                    peer_name: name,
+                    video: *video,
+                }
+            }
+            ClientEvent::CallEnded {
+                call_id: Some(id),
+                outgoing: false,
+                outcome,
+                ..
+            } if ringing == Some(*id) || ringing.is_none() => {
+                let text = match outcome {
+                    zalor_model::CallOutcome::Missed => "Missed call",
+                    zalor_model::CallOutcome::Declined => "Call declined",
+                    _ => "Call ended",
+                };
+                CallNotice::Over {
+                    call_id: *id,
+                    text: text.to_owned(),
+                }
+            }
+            ClientEvent::CallPhase { call_id, phase, .. }
+                if ringing == Some(*call_id) && *phase != zalor_model::CallPhase::Incoming =>
+            {
+                CallNotice::Over {
+                    call_id: *call_id,
+                    text: "Call answered".to_owned(),
+                }
+            }
+            _ => return,
+        };
+        self.call_notices.push(notice);
+    }
+
+    /// Call notices collected since the last call.
+    pub fn take_call_notices(&mut self) -> Vec<CallNotice> {
+        std::mem::take(&mut self.call_notices)
+    }
+
+    /// Runs a call intent of the model on behalf of the UI or the desktop (a notification
+    /// button) and dispatches its command. Returns whether there was one.
+    pub fn call_intent(&mut self, f: impl FnOnce(&mut State) -> Option<Command>) -> bool {
+        let command = f(&mut self.state);
+        let sent = command.is_some();
+        self.dispatch_all(command);
+        sent
+    }
+
+    /// Applies `first` and then queued events until the batch cap or an empty queue.
+    fn apply_batch(
+        &mut self,
+        first: Option<ClientEvent>,
+        events: &Receiver<ClientEvent>,
+        notices: &mut Vec<(MessageNotice, ShellStatus)>,
+    ) -> Pump {
+        let mut pump = Pump {
+            applied: 0,
+            more_pending: false,
+            disconnected: false,
+        };
+        let cap = self.max_events_per_batch.max(1);
+        if let Some(event) = first {
+            pump.applied += 1;
+            notices.extend(self.apply(event));
+        }
+        while pump.applied < cap {
+            match events.try_recv() {
+                Ok(event) => {
+                    pump.applied += 1;
+                    notices.extend(self.apply(event));
+                }
+                Err(TryRecvError::Empty) => return pump,
+                Err(TryRecvError::Disconnected) => {
+                    pump.disconnected = true;
+                    self.client_gone = true;
+                    return pump;
+                }
+            }
+        }
+        pump.more_pending = true;
+        pump
+    }
+}
+
+/// The model shared by the model thread and the UI.
+#[derive(Clone)]
+pub struct SharedModel(Arc<Mutex<ModelCore>>);
+
+impl SharedModel {
+    /// A signed-out model. With `auto_start_login`, it asks for a QR code right away.
+    pub fn new(commands: Box<dyn CommandSink>, options: &ModelOptions) -> Self {
+        let mut core = ModelCore {
+            state: State::new(),
+            commands,
+            max_events_per_batch: options.max_events_per_batch,
+            client_gone: false,
+            visible: false,
+            focused: false,
+            call_notices: Vec::new(),
+        };
+        // No window yet: nobody is reading.
+        core.set_presence(false, false);
+        if options.auto_start_login {
+            let command = core.state.start_qr_login();
+            core.dispatch(command);
+        }
+        Self(Arc::new(Mutex::new(core)))
+    }
+
+    /// Locks the model. A panic elsewhere while it was locked does not make it unusable.
+    pub fn lock(&self) -> MutexGuard<'_, ModelCore> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Applies queued events (up to the batch cap) on the calling thread and returns their
+    /// notices. [`ModelThread`] does this on its own thread; tests call it directly.
+    pub fn pump(
+        &self,
+        events: &Receiver<ClientEvent>,
+        notices: &mut Vec<(MessageNotice, ShellStatus)>,
+    ) -> Pump {
+        self.lock().apply_batch(None, events, notices)
+    }
+}
+
+/// The thread that applies client events to a [`SharedModel`].
+pub struct ModelThread {
+    handle: JoinHandle<()>,
+}
+
+impl ModelThread {
+    /// Starts applying `events`. The thread ends when the client side drops its sender.
+    pub fn spawn(
+        model: SharedModel,
+        events: Receiver<ClientEvent>,
+        waker: Waker,
+        mut notices: Option<Box<dyn NoticeSink>>,
+    ) -> std::io::Result<Self> {
+        let handle = thread::Builder::new()
+            .name("zalor-model".into())
+            .spawn(move || {
+                let mut batch = Vec::new();
+                loop {
+                    let Ok(first) = events.recv() else {
+                        model.lock().client_gone = true;
+                        waker.wake();
+                        log::debug!("model thread finished");
+                        return;
+                    };
+                    let (pump, calls, status) = {
+                        let mut core = model.lock();
+                        let pump = core.apply_batch(Some(first), &events, &mut batch);
+                        (pump, core.take_call_notices(), core.status())
+                    };
+                    if let Some(sink) = &mut notices {
+                        for (notice, status) in batch.drain(..) {
+                            sink.message_arrived(notice, &status);
+                        }
+                        for notice in calls {
+                            sink.call(notice, &status);
+                        }
+                    }
+                    batch.clear();
+                    waker.wake();
+                    if pump.disconnected {
+                        log::debug!("model thread finished");
+                        return;
+                    }
+                }
+            })?;
+        Ok(Self { handle })
+    }
+
+    /// Waits up to `timeout` for the thread to finish. Returns whether it did.
+    pub fn join(self, timeout: Duration) -> bool {
+        let deadline = Instant::now() + timeout;
+        while !self.handle.is_finished() {
+            if Instant::now() >= deadline {
+                log::warn!("model thread did not stop within {timeout:?}; leaving it");
+                return false;
+            }
+            thread::sleep(Duration::from_millis(10));
+        }
+        self.handle.join().is_ok()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::sync::mpsc;
+
+    use zalor_model::{
+        Account, ConnectionState, ConvId, Conversation, ConversationKind, IncomingMessage,
+        MessageBody, MsgId, Timestamp, UserId,
+    };
+
+    use super::*;
+    use crate::wiring::event_channel;
+
+    fn model(cap: usize) -> (SharedModel, mpsc::Receiver<Command>) {
+        let (tx, rx) = mpsc::channel();
+        let model = SharedModel::new(
+            Box::new(tx),
+            &ModelOptions {
+                max_events_per_batch: cap,
+                auto_start_login: true,
+            },
+        );
+        (model, rx)
+    }
+
+    fn signed_in_with(tx: &crate::EventSink, convs: &[(&str, u32)]) {
+        tx.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        tx.send(ClientEvent::ConversationsLoaded(
+            convs
+                .iter()
+                .map(|(id, unread)| {
+                    let mut c = Conversation::new(
+                        ConvId::new(*id),
+                        ConversationKind::Direct {
+                            peer: UserId::new(*id),
+                        },
+                        *id,
+                    );
+                    c.unread = *unread;
+                    c
+                })
+                .collect(),
+        ));
+    }
+
+    fn message(id: &str, sender: &str) -> IncomingMessage {
+        IncomingMessage {
+            server_id: MsgId::new(id),
+            local_id: None,
+            sender: UserId::new(sender),
+            ts: Timestamp(1_700_000_000_000),
+            body: MessageBody::Text("Ăn cơm chưa?".into()),
+            reactions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn starts_qr_login_without_a_window() {
+        let (model, commands) = model(8);
+        assert_eq!(commands.try_recv(), Ok(Command::StartQrLogin));
+        let core = model.lock();
+        assert!(!core.state().is_attended());
+        assert!(!core.status().visible);
+    }
+
+    #[test]
+    fn pump_is_bounded_per_batch() {
+        let (model, _commands) = model(64);
+        let (tx, rx) = event_channel();
+        for _ in 0..150 {
+            tx.send(ClientEvent::Connection(ConnectionState::Online));
+        }
+        let mut notices = Vec::new();
+        let first = model.pump(&rx, &mut notices);
+        assert_eq!((first.applied, first.more_pending), (64, true));
+        assert_eq!(model.pump(&rx, &mut notices).applied, 64);
+        let last = model.pump(&rx, &mut notices);
+        assert_eq!((last.applied, last.more_pending), (22, false));
+        drop(tx);
+        assert!(model.pump(&rx, &mut notices).disconnected);
+        assert!(model.lock().client_gone());
+    }
+
+    /// The window is closed to the tray with a conversation open: a message there counts as
+    /// unread and becomes a notice, with a status that says nobody is looking.
+    #[test]
+    fn messages_in_the_open_chat_count_while_closed() {
+        let (model, commands) = model(1024);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("lan", 0)]);
+        let mut notices = Vec::new();
+        model.pump(&rx, &mut notices);
+        let lan = ConvId::new("lan");
+        {
+            let mut core = model.lock();
+            core.set_presence(true, true);
+            let open = core.state_mut().open_conversation(&lan);
+            core.dispatch_all(open);
+            // Closed to the tray.
+            core.set_presence(false, false);
+        }
+        commands.try_iter().for_each(drop);
+
+        tx.send(ClientEvent::MessageReceived {
+            conv: lan.clone(),
+            message: message("m1", "lan"),
+        });
+        model.pump(&rx, &mut notices);
+        assert_eq!(notices.len(), 1);
+        let (notice, status) = &notices[0];
+        assert_eq!(notice.conv, lan);
+        assert!(!status.attended());
+        assert_eq!(status.unread, 1);
+        assert_eq!(status.active.as_ref(), Some(&lan));
+        assert!(
+            !commands
+                .try_iter()
+                .any(|c| matches!(c, Command::MarkRead { .. })),
+            "no read receipt while closed"
+        );
+
+        // Shown and focused again: read, with one receipt.
+        model.lock().set_presence(true, true);
+        assert_eq!(model.lock().status().unread, 0);
+        assert_eq!(
+            commands.try_iter().collect::<Vec<_>>(),
+            [Command::MarkRead {
+                conv: lan,
+                up_to: MsgId::new("m1")
+            }]
+        );
+    }
+
+    /// Shown but not focused does not count as reading.
+    #[test]
+    fn visible_without_focus_is_not_attended() {
+        let (model, _commands) = model(1024);
+        let mut core = model.lock();
+        core.set_presence(true, false);
+        assert!(!core.state().is_attended());
+        assert!(core.status().visible && !core.status().attended());
+        // Focus without visibility is not reported.
+        core.set_presence(false, true);
+        assert!(!core.status().focused);
+    }
+
+    #[test]
+    fn model_thread_applies_and_notifies_without_a_ui() {
+        use std::sync::atomic::{AtomicUsize, Ordering};
+
+        struct Count(Arc<AtomicUsize>);
+        impl NoticeSink for Count {
+            fn message_arrived(&mut self, _notice: MessageNotice, status: &ShellStatus) {
+                assert!(!status.attended());
+                self.0.fetch_add(1, Ordering::SeqCst);
+            }
+        }
+
+        let (model, _commands) = model(1024);
+        let (tx, rx) = event_channel();
+        let seen = Arc::new(AtomicUsize::new(0));
+        let thread = ModelThread::spawn(
+            model.clone(),
+            rx,
+            Waker::new(),
+            Some(Box::new(Count(seen.clone()))),
+        )
+        .unwrap();
+        signed_in_with(&tx, &[("a", 2)]);
+        tx.send(ClientEvent::MessageReceived {
+            conv: ConvId::new("a"),
+            message: message("m1", "a"),
+        });
+        drop(tx);
+        assert!(thread.join(Duration::from_secs(5)));
+        assert_eq!(seen.load(Ordering::SeqCst), 1);
+        let core = model.lock();
+        assert_eq!(core.status().unread, 3);
+        assert!(core.client_gone());
+    }
+
+    #[test]
+    fn incoming_calls_become_call_notices() {
+        let (model, _commands) = model(1024);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("u:lan", 0)]);
+        let ring = |id| ClientEvent::CallIncoming {
+            call_id: id,
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("u:lan"),
+            peer_name: "Lan (call)".into(),
+            video: false,
+        };
+        tx.send(ring(1));
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        assert_eq!(
+            core.take_call_notices(),
+            [CallNotice::Incoming {
+                call_id: 1,
+                conv: ConvId::new("u:lan"),
+                peer_name: "u:lan".into(),
+                video: false
+            }]
+        );
+        // Answered here: the notification goes.
+        assert!(core.call_intent(State::answer_call));
+        core.apply(ClientEvent::CallPhase {
+            call_id: 1,
+            phase: zalor_model::CallPhase::Connecting,
+            at: Timestamp(0),
+        });
+        assert!(core.take_call_notices().is_empty(), "no longer ringing");
+        core.apply(ClientEvent::CallEnded {
+            call_id: Some(1),
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("u:lan"),
+            outgoing: false,
+            video: false,
+            outcome: zalor_model::CallOutcome::Completed,
+            duration_s: 3,
+            ts: Timestamp(0),
+        });
+        core.take_call_notices();
+        // Rings, then the caller gives up.
+        core.apply(ring(2));
+        core.apply(ClientEvent::CallEnded {
+            call_id: Some(2),
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("u:lan"),
+            outgoing: false,
+            video: false,
+            outcome: zalor_model::CallOutcome::Missed,
+            duration_s: 0,
+            ts: Timestamp(0),
+        });
+        let notices = core.take_call_notices();
+        assert_eq!(
+            notices.last(),
+            Some(&CallNotice::Over {
+                call_id: 2,
+                text: "Missed call".into()
+            })
+        );
+    }
+}

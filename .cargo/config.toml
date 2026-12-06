@@ -1,0 +1,6 @@
+[net]
+# Fetch git dependencies (the storytold egui/winit fork in the root Cargo.toml [patch.crates-io])
+# with the system `git` instead of cargo's built-in libgit2. A global git config that rewrites
+# https://github.com/ to ssh (url.<base>.insteadOf) is honoured only by the git CLI; libgit2 would
+# fail on the rewritten URL. Harmless where no such rewrite exists, e.g. on the CI runners.
+git-fetch-with-cli = true

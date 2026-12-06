@@ -1,0 +1,311 @@
+//! Zalo PC backup (`ZDB4.0`) decryption.
+//!
+//! Ported from `native/addons/db-cross-v4` in zalo-for-linux, minus the
+//! N-API layer. Container layout after AES-256-CBC decryption:
+//!
+//! ```text
+//! "ZDB4.0" | 8 reserved | u32be file_count | { u32be name_len | name | u32be size }* | XZ/LZMA payload
+//! ```
+//! The decompressed payload is the concatenation of all files in TOC order.
+
+mod crypto;
+
+use std::fs;
+use std::path::{Path, PathBuf};
+
+pub use crypto::derive_key_v2;
+
+const MAGIC: &[u8; 6] = b"ZDB4.0";
+const TOC_OFFSET: usize = 14;
+const SQLITE_MAGIC: &[u8; 16] = b"SQLite format 3\0";
+const XZ_MAGIC: &[u8; 6] = b"\xFD7zXZ\x00";
+const XZ_FOOTER: &[u8; 2] = b"YZ";
+
+#[derive(Debug, thiserror::Error)]
+pub enum BackupError {
+    #[error("I/O error on {path}: {source}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("ciphertext is too small or not AES block aligned")]
+    BadCiphertext,
+    #[error("wrong key or not a ZDB4.0 backup (magic header mismatch)")]
+    BadMagic,
+    #[error("container truncated: {0}")]
+    Truncated(&'static str),
+    #[error("failed to decompress LZMA/XZ payload")]
+    Decompress,
+    #[error("unsafe file name in container: {0:?}")]
+    UnsafeName(String),
+    #[error("no SQLite database found in backup")]
+    NoDatabase,
+}
+
+/// One file stored in a backup container.
+#[derive(Debug, Clone)]
+pub struct Entry {
+    pub name: String,
+    pub data: Vec<u8>,
+}
+
+impl Entry {
+    pub fn is_sqlite(&self) -> bool {
+        self.data.starts_with(SQLITE_MAGIC)
+    }
+}
+
+/// Decrypts and unpacks a backup held in memory.
+pub fn decrypt(ciphertext: &[u8], private_key: &str) -> Result<Vec<Entry>, BackupError> {
+    let pt = decrypt_container(ciphertext, &derive_key_v2(private_key))?;
+    unpack(&pt)
+}
+
+/// Decrypts `input` and writes every contained file into `out_dir`.
+/// `progress` is called with each file name after it is written.
+pub fn decrypt_to_dir(
+    input: &Path,
+    out_dir: &Path,
+    private_key: &str,
+    mut progress: impl FnMut(&str),
+) -> Result<Vec<PathBuf>, BackupError> {
+    let io = |path: &Path| {
+        let path = path.to_path_buf();
+        move |source| BackupError::Io { path, source }
+    };
+    let ct = fs::read(input).map_err(io(input))?;
+    let entries = decrypt(&ct, private_key)?;
+    if !entries.iter().any(|e| has_db_ext(&e.name) && e.is_sqlite()) {
+        return Err(BackupError::NoDatabase);
+    }
+    fs::create_dir_all(out_dir).map_err(io(out_dir))?;
+    let mut written = Vec::with_capacity(entries.len());
+    for e in &entries {
+        let path = out_dir.join(&e.name);
+        fs::write(&path, &e.data).map_err(io(&path))?;
+        progress(&e.name);
+        written.push(path);
+    }
+    Ok(written)
+}
+
+fn has_db_ext(name: &str) -> bool {
+    Path::new(name)
+        .extension()
+        .is_some_and(|x| x.eq_ignore_ascii_case("db"))
+}
+
+/// Zalo writes backups with a few framing variants (optional 4-byte prefix or
+/// trailer, chunked or single-stream CBC). Try each until the magic matches.
+fn decrypt_container(ct: &[u8], key: &[u8; 32]) -> Result<Vec<u8>, BackupError> {
+    let n = ct.len();
+    if n < 16 {
+        return Err(BackupError::BadCiphertext);
+    }
+    let mut spans = Vec::new();
+    if n.is_multiple_of(16) {
+        spans.push(0..n);
+    }
+    if n > 4 && (n - 4).is_multiple_of(16) {
+        spans.push(4..n);
+        spans.push(0..n - 4);
+    }
+    if spans.is_empty() {
+        return Err(BackupError::BadCiphertext);
+    }
+    for span in spans {
+        let slice = &ct[span];
+        let candidates = [
+            crypto::decrypt_nopad_chunked(slice, key),
+            crypto::decrypt_nopad(slice, key, &[0u8; 16]),
+        ];
+        if let Some(pt) = candidates
+            .into_iter()
+            .flatten()
+            .find(|p| p.starts_with(MAGIC))
+        {
+            return Ok(pt);
+        }
+    }
+    Err(BackupError::BadMagic)
+}
+
+fn unpack(pt: &[u8]) -> Result<Vec<Entry>, BackupError> {
+    let mut cur = Cursor {
+        buf: pt,
+        pos: TOC_OFFSET,
+    };
+    let count = cur.u32_be().ok_or(BackupError::Truncated("file count"))? as usize;
+
+    let mut toc = Vec::with_capacity(count.min(4096));
+    for _ in 0..count {
+        let len = cur.u32_be().ok_or(BackupError::Truncated("name length"))? as usize;
+        let raw = cur.bytes(len).ok_or(BackupError::Truncated("name"))?;
+        let size = cur.u32_be().ok_or(BackupError::Truncated("file size"))? as usize;
+        toc.push((sanitize(&String::from_utf8_lossy(raw))?, size));
+    }
+
+    let payload = decompress(&pt[cur.pos..])?;
+    let mut off = 0;
+    toc.into_iter()
+        .map(|(name, size)| {
+            let data = payload
+                .get(off..off + size)
+                .ok_or(BackupError::Truncated("payload"))?
+                .to_vec();
+            off += size;
+            Ok(Entry { name, data })
+        })
+        .collect()
+}
+
+/// Reject names that could escape the output directory.
+fn sanitize(name: &str) -> Result<String, BackupError> {
+    Path::new(name)
+        .file_name()
+        .and_then(|n| n.to_str())
+        .filter(|n| !n.is_empty() && *n != "." && *n != "..")
+        .map(str::to_owned)
+        .ok_or_else(|| BackupError::UnsafeName(name.to_owned()))
+}
+
+fn decompress(data: &[u8]) -> Result<Vec<u8>, BackupError> {
+    let mut out = Vec::new();
+    if data.starts_with(XZ_MAGIC) {
+        // Zalo pads after the XZ footer with random bytes; cut at the last "YZ".
+        let end = data
+            .windows(2)
+            .rposition(|w| w == XZ_FOOTER)
+            .map_or(data.len(), |p| p + 2);
+        if lzma_rs::xz_decompress(&mut &data[..end], &mut out).is_ok() {
+            return Ok(out);
+        }
+        out.clear();
+    }
+    let unpadded = strip_pkcs7(data);
+    if lzma_rs::lzma_decompress(&mut &unpadded[..], &mut out).is_ok() {
+        return Ok(out);
+    }
+    out.clear();
+    if lzma_rs::xz_decompress(&mut &unpadded[..], &mut out).is_ok() {
+        return Ok(out);
+    }
+    Err(BackupError::Decompress)
+}
+
+fn strip_pkcs7(buf: &[u8]) -> &[u8] {
+    match buf.last() {
+        Some(&p) if (1..=16).contains(&p) => {
+            let p = p as usize;
+            if buf.len() >= p && buf[buf.len() - p..].iter().all(|&b| b as usize == p) {
+                &buf[..buf.len() - p]
+            } else {
+                buf
+            }
+        }
+        _ => buf,
+    }
+}
+
+struct Cursor<'a> {
+    buf: &'a [u8],
+    pos: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn bytes(&mut self, len: usize) -> Option<&'a [u8]> {
+        let s = self.buf.get(self.pos..self.pos.checked_add(len)?)?;
+        self.pos += len;
+        Some(s)
+    }
+
+    fn u32_be(&mut self) -> Option<u32> {
+        Some(u32::from_be_bytes(self.bytes(4)?.try_into().ok()?))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sanitize_rejects_traversal() {
+        assert_eq!(sanitize("../../etc/passwd").unwrap(), "passwd");
+        assert!(sanitize("..").is_err());
+        assert!(sanitize("").is_err());
+    }
+
+    #[test]
+    fn short_or_misaligned_input_is_rejected() {
+        assert!(matches!(
+            decrypt(&[0; 8], "k"),
+            Err(BackupError::BadCiphertext)
+        ));
+        assert!(matches!(
+            decrypt(&[0; 17], "k"),
+            Err(BackupError::BadCiphertext)
+        ));
+    }
+
+    /// Build a container the way Zalo does, encrypt it, and decrypt it back.
+    #[test]
+    fn roundtrip_single_and_chunked() {
+        use aes::Aes256;
+        use cbc::cipher::{BlockModeEncrypt, KeyIvInit};
+
+        let files: [(&str, Vec<u8>); 2] = [
+            ("msg.db", [SQLITE_MAGIC.as_slice(), &[7u8; 100]].concat()),
+            ("notes.txt", b"hello".to_vec()),
+        ];
+        let mut payload = Vec::new();
+        for (_, d) in &files {
+            payload.extend_from_slice(d);
+        }
+        let mut xz = Vec::new();
+        lzma_rs::xz_compress(&mut &payload[..], &mut xz).unwrap();
+
+        let mut pt = MAGIC.to_vec();
+        pt.extend_from_slice(&[0u8; 8]);
+        pt.extend_from_slice(&(files.len() as u32).to_be_bytes());
+        for (n, d) in &files {
+            pt.extend_from_slice(&(n.len() as u32).to_be_bytes());
+            pt.extend_from_slice(n.as_bytes());
+            pt.extend_from_slice(&(d.len() as u32).to_be_bytes());
+        }
+        pt.extend_from_slice(&xz);
+        // Trailing junk after the XZ stream, like Zalo writes. Make it span
+        // more than one 64 KiB chunk so chunked and single-stream CBC differ.
+        while pt.len() <= 0x10000 || !pt.len().is_multiple_of(16) {
+            pt.push(0xAB);
+        }
+
+        let key = derive_key_v2("secretkey");
+        let encrypt = |chunk: &[u8]| {
+            let mut buf = chunk.to_vec();
+            let mut enc = cbc::Encryptor::<Aes256>::new((&key).into(), (&[0u8; 16]).into());
+            for b in buf.as_chunks_mut::<16>().0 {
+                enc.encrypt_block(b.into());
+            }
+            buf
+        };
+
+        let single = encrypt(&pt);
+        let chunked: Vec<u8> = pt.chunks(0x10000).flat_map(encrypt).collect();
+        assert_ne!(single, chunked);
+        let mut prefixed = vec![0u8; 4];
+        prefixed.extend_from_slice(&single);
+
+        for ct in [single, chunked, prefixed] {
+            let out = decrypt(&ct, "SECRETKEY").unwrap();
+            assert_eq!(out.len(), 2);
+            assert_eq!(out[0].name, "msg.db");
+            assert!(out[0].is_sqlite());
+            assert_eq!(out[1].data, b"hello");
+        }
+    }
+
+    #[test]
+    fn wrong_key_reports_bad_magic() {
+        assert!(matches!(decrypt(&[0; 64], "k"), Err(BackupError::BadMagic)));
+    }
+}

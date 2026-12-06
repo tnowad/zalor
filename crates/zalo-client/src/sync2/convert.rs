@@ -1,0 +1,263 @@
+//! Synced messages in the [`GroupMsg`] shape that history and realtime messages already use, so
+//! the apps show them with their existing code.
+
+use serde_json::{Value, json};
+
+use super::run::{SyncedConversation, SyncedMessage};
+use super::store::StoredConversation;
+use crate::api::{GroupMsg, Profile};
+use crate::compose::ChatRow;
+
+/// The web's `msgType` string for the phone's numeric type. The numbers come from ctdozlite's
+/// mapping (unverified against a capture); the strings are the ones the web uses for the same
+/// content. Unknown numbers become `sync.<n>`.
+pub fn msg_type_name(msg_type: i32) -> String {
+    match msg_type {
+        0 | 1 => "webchat",
+        2 => "chat.doodle",
+        3 | 4 | 31 => "chat.photo",
+        6 => "chat.voice",
+        10 => "chat.sticker",
+        12 => "chat.recommended",
+        18 => "chat.location.new",
+        19 => "chat.video.msg",
+        20 => "chat.system",
+        21 | 24 | 53 => "chat.link",
+        22 => "share.file",
+        23 => "chat.gif",
+        25 => "chat.live",
+        26 => "group.poll",
+        33 => "chat.delete",
+        36 => "chat.undo",
+        n => return format!("sync.{n}"),
+    }
+    .to_owned()
+}
+
+/// The phone's `msgType` for a recalled ("undo") message.
+pub const RECALLED_MSG_TYPE: i32 = 36;
+
+/// The text a recalled message shows instead of its content.
+pub const RECALLED_TEXT: &str = "This message was recalled";
+
+/// The message a recall row points at, when it names one other than itself: `globalMsgId` /
+/// `cliMsgId` in a JSON `content`, the shape of a realtime recall (`content.deleteMsg`).
+fn recall_target(m: &SyncedMessage) -> Option<(Option<String>, Option<String>)> {
+    let v: Value = serde_json::from_str(&m.content).ok()?;
+    let id = |k: &str| match v.get(k)? {
+        Value::String(s) if !s.is_empty() && s != "0" => Some(s.clone()),
+        Value::Number(n) if n.as_u64().is_some_and(|n| n != 0) => Some(n.to_string()),
+        _ => None,
+    };
+    let (gid, cli) = (id("globalMsgId"), id("cliMsgId"));
+    let own = gid.as_deref() == Some(m.msg_id.as_str())
+        || (gid.is_none() && cli.as_deref() == Some(m.cli_msg_id.as_str()));
+    (!own && (gid.is_some() || cli.is_some())).then_some((gid, cli))
+}
+
+/// Marks `m` recalled: type 36, and its text and attachments dropped.
+fn mark_recalled(m: &mut SyncedMessage) {
+    m.msg_type = RECALLED_MSG_TYPE;
+    m.content.clear();
+    m.meta = None;
+}
+
+/// Applies the recall (type 36) rows of a conversation's messages.
+///
+/// In the phone's data a recalled message comes back as a type-36 row with the recalled
+/// message's own ids (live run: an empty `content`, and `params.original_type`/`is_deleted` in
+/// its attachment), so the row is the target: its text and attachments are dropped. A row that
+/// names another message (`globalMsgId`/`cliMsgId`, as realtime recalls do) marks that message
+/// recalled and is removed; it is kept, as a recalled placeholder, while its target is not in
+/// `msgs`.
+pub fn apply_recalls(msgs: &mut Vec<SyncedMessage>) {
+    let mut applied = vec![false; msgs.len()];
+    for i in 0..msgs.len() {
+        if msgs[i].msg_type != RECALLED_MSG_TYPE {
+            continue;
+        }
+        let Some((gid, cli)) = recall_target(&msgs[i]) else {
+            mark_recalled(&mut msgs[i]);
+            continue;
+        };
+        let target = msgs.iter().position(|t| match &gid {
+            Some(g) => t.msg_id == *g,
+            None => cli.as_deref() == Some(t.cli_msg_id.as_str()),
+        });
+        match target {
+            Some(t) if t != i => {
+                mark_recalled(&mut msgs[t]);
+                applied[i] = true;
+            }
+            _ => mark_recalled(&mut msgs[i]),
+        }
+    }
+    let mut it = applied.into_iter();
+    msgs.retain(|_| !it.next().unwrap_or(false));
+}
+
+/// Whether the account sent `m`. With a resolved sender this is a comparison; without one, a 1-1
+/// message whose sender is not the peer must be ours (the partition is the peer's global id).
+pub fn is_own(conv: &SyncedConversation, m: &SyncedMessage, self_uid: &str) -> bool {
+    match &m.uid_from {
+        Some(uid) => uid == self_uid || uid == "0",
+        None => !conv.group && !m.sender_gid.is_empty() && m.sender_gid != conv.global_id,
+    }
+}
+
+/// `content` for the [`GroupMsg`]: the text for text messages; for others the JSON object the
+/// phone sent, or one built from the first attachment, or the raw string.
+fn content(m: &SyncedMessage, text: bool) -> Value {
+    if text {
+        return Value::String(m.content.clone());
+    }
+    if let Ok(v @ Value::Object(_)) = serde_json::from_str::<Value>(&m.content) {
+        return v;
+    }
+    if let Some(a) = m
+        .meta
+        .as_ref()
+        .and_then(|meta| meta.get("attachs"))
+        .and_then(Value::as_array)
+        .and_then(|a| a.first())
+    {
+        let field = |k: &str| a.get(k).cloned().unwrap_or(Value::Null);
+        return json!({
+            "title": if m.content.is_empty() { field("title") } else { json!(m.content) },
+            "href": field("href"),
+            "thumb": field("thumb"),
+            "description": field("description"),
+        });
+    }
+    Value::String(m.content.clone())
+}
+
+/// `m` as a [`GroupMsg`] of `conv` (for 1-1 conversations too; the realtime path does the same).
+///
+/// A recalled message (type 36, see [`apply_recalls`]) keeps `msgType` `chat.undo` but its
+/// `content` is [`RECALLED_TEXT`], so its preview is that notice, and it carries
+/// `"recalled": true`.
+///
+/// - `msgId`: the global id, or `c<cliMsgId>` when the phone has none.
+/// - `uidFrom`: the resolved sender; `self_uid` for own messages; for an unresolved sender the
+///   peer (1-1) or the global id (group).
+/// - `idTo`: the group, or the other side of the 1-1 chat.
+pub fn to_group_msg(conv: &SyncedConversation, m: &SyncedMessage, self_uid: &str) -> GroupMsg {
+    let own = is_own(conv, m, self_uid);
+    let thread = conv
+        .thread_id
+        .clone()
+        .unwrap_or_else(|| conv.global_id.clone());
+    let uid_from = if own {
+        self_uid.to_owned()
+    } else if let Some(uid) = &m.uid_from {
+        uid.clone()
+    } else if conv.group {
+        m.sender_gid.clone()
+    } else {
+        thread.clone()
+    };
+    let id_to = if conv.group || own {
+        thread.clone()
+    } else {
+        self_uid.to_owned()
+    };
+    let recalled = m.msg_type == RECALLED_MSG_TYPE;
+    let kind = msg_type_name(m.msg_type);
+    let content = if recalled {
+        // Shown as a notice, never as `[chat.undo] ...` or the recalled text.
+        Value::String(RECALLED_TEXT.to_owned())
+    } else {
+        content(m, kind == "webchat")
+    };
+    let mut extra = serde_json::Map::new();
+    if recalled {
+        extra.insert("recalled".to_owned(), Value::Bool(true));
+    }
+    GroupMsg {
+        msg_id: m.key().into(),
+        cli_msg_id: m.cli_msg_id.as_str().into(),
+        content,
+        msg_type: kind,
+        uid_from: uid_from.as_str().into(),
+        id_to: id_to.as_str().into(),
+        ts: m.ts.to_string().as_str().into(),
+        status: i64::from(m.status),
+        extra,
+        ..GroupMsg::default()
+    }
+}
+
+/// Adds the stored synced conversations to a chat list: a conversation the list lacks becomes a
+/// row (named from `friends` when possible, else by id), and a row whose last message is older
+/// than the synced one gets the synced preview. Rows are re-sorted newest first, rows without a
+/// time last.
+pub fn merge_synced_rows(
+    rows: &mut Vec<ChatRow>,
+    stored: &[StoredConversation],
+    self_uid: &str,
+    friends: &[Profile],
+) {
+    for s in stored {
+        let synced = s.to_synced();
+        let last = s
+            .messages
+            .last()
+            .map(|m| to_group_msg(&synced, m, self_uid));
+        let ts = last.as_ref().and_then(GroupMsg::ts_ms).unwrap_or(s.last_ts);
+        let (from, from_uid, preview, msg_id) = match &last {
+            Some(m) => {
+                let own = m.uid_from.as_str() == self_uid;
+                (
+                    if own {
+                        "me".to_owned()
+                    } else {
+                        friends
+                            .iter()
+                            .find(|p| p.user_id.as_str() == m.uid_from.as_str())
+                            .map_or_else(|| m.uid_from.to_string(), |p| p.name().to_owned())
+                    },
+                    m.uid_from.to_string(),
+                    m.preview(),
+                    m.msg_id.as_u64(),
+                )
+            }
+            None => (String::new(), String::new(), String::new(), None),
+        };
+        if let Some(row) = rows
+            .iter_mut()
+            .find(|r| r.group == s.group && r.id == s.thread_id)
+        {
+            if last.is_some() && row.ts.is_none_or(|t| t < ts) {
+                row.ts = Some(ts);
+                row.preview = preview;
+                row.from = from;
+                row.from_uid = from_uid;
+                row.msg_id = msg_id;
+            }
+            continue;
+        }
+        let name = friends
+            .iter()
+            .find(|p| p.user_id.as_str() == s.thread_id)
+            .map_or_else(|| s.thread_id.clone(), |p| p.name().to_owned());
+        rows.push(ChatRow {
+            group: s.group,
+            id: s.thread_id.clone(),
+            name,
+            avatar: friends
+                .iter()
+                .find(|p| p.user_id.as_str() == s.thread_id)
+                .map(|p| p.avatar.clone())
+                .unwrap_or_default(),
+            members: None,
+            ts: (ts != 0).then_some(ts),
+            msg_id,
+            from,
+            from_uid,
+            preview,
+            unread: None,
+        });
+    }
+    rows.sort_by_key(|r| std::cmp::Reverse(r.ts));
+}

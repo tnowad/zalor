@@ -1,0 +1,230 @@
+//! Status strips at the top of the chat-list column (docs/ui-reference.md §2 S2, §5 step 7):
+//! the connection when it is not online, a stopped client, the last error, and the progress of
+//! "sync messages from phone". They replace the old top status bar.
+
+use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
+use zalor_model::{ConnectionState, State, SyncPhase};
+
+use crate::{icons, theme};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BannerAction {
+    DismissError,
+    CancelSync,
+    DismissSync,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tone {
+    Normal,
+    Warn,
+    Error,
+}
+
+/// One banner to draw: icon (or a spinner when `None`), text, hover text and close button.
+struct Banner {
+    icon: Option<&'static str>,
+    text: String,
+    hover: Option<String>,
+    tone: Tone,
+    close: Option<(BannerAction, &'static str)>,
+}
+
+fn banners(state: &State, client_gone: bool) -> Vec<Banner> {
+    let mut out = Vec::new();
+    if client_gone {
+        out.push(Banner {
+            icon: Some(icons::WARNING_CIRCLE),
+            text: "The client stopped. Restart zalor.".into(),
+            hover: None,
+            tone: Tone::Error,
+            close: None,
+        });
+    } else if let Some(reason) = state.terminated() {
+        out.push(Banner {
+            icon: Some(icons::WIFI_SLASH),
+            text: "Disconnected".into(),
+            hover: Some(reason.to_owned()),
+            tone: Tone::Error,
+            close: None,
+        });
+    } else if state.account().is_some() {
+        match state.connection() {
+            ConnectionState::Online => {}
+            ConnectionState::Connecting => out.push(Banner {
+                icon: None,
+                text: "Connecting…".into(),
+                hover: None,
+                tone: Tone::Normal,
+                close: None,
+            }),
+            ConnectionState::Offline => out.push(Banner {
+                icon: Some(icons::WIFI_SLASH),
+                text: "Offline".into(),
+                hover: None,
+                tone: Tone::Warn,
+                close: None,
+            }),
+        }
+    }
+    if let Some(error) = state.last_error()
+        && state.terminated() != Some(error)
+    {
+        out.push(Banner {
+            icon: Some(icons::WARNING_CIRCLE),
+            text: error.to_owned(),
+            hover: Some(error.to_owned()),
+            tone: Tone::Warn,
+            close: Some((BannerAction::DismissError, "Dismiss")),
+        });
+    }
+    if let Some(sync) = state.sync_status() {
+        let active = sync.is_active();
+        out.push(Banner {
+            icon: if active {
+                None
+            } else if sync.phase == SyncPhase::Failed {
+                Some(icons::WARNING_CIRCLE)
+            } else {
+                Some(icons::CHECK)
+            },
+            text: sync.text.clone(),
+            hover: Some(sync.text.clone()),
+            tone: match sync.phase {
+                SyncPhase::NeedsPhone | SyncPhase::Failed => Tone::Warn,
+                _ => Tone::Normal,
+            },
+            close: Some(if active {
+                (BannerAction::CancelSync, "Cancel the sync")
+            } else {
+                (BannerAction::DismissSync, "Dismiss")
+            }),
+        });
+    }
+    out
+}
+
+/// Draws the banners that apply. Returns what the user clicked.
+pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerAction> {
+    let mut action = None;
+    for banner in banners(state, client_gone) {
+        if let Some(a) = draw(ui, &banner) {
+            action = Some(a);
+        }
+        ui.add_space(6.0);
+    }
+    action
+}
+
+fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
+    let p = theme::palette(ui);
+    let (fill, fg) = match banner.tone {
+        Tone::Normal => (p.row_hover, p.text),
+        Tone::Warn => (p.warn.gamma_multiply(0.15), p.text),
+        Tone::Error => (p.error.gamma_multiply(0.15), p.error),
+    };
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
+    let icon_center = Pos2::new(rect.min.x + 16.0, rect.center().y);
+    if let Some(icon) = banner.icon {
+        ui.painter().text(
+            icon_center,
+            Align2::CENTER_CENTER,
+            icon,
+            FontId::proportional(15.0),
+            fg,
+        );
+    } else {
+        let spinner = Rect::from_center_size(icon_center, vec2(14.0, 14.0));
+        egui::Spinner::new()
+            .size(14.0)
+            .color(fg)
+            .paint_at(ui, spinner);
+    }
+    let right = if banner.close.is_some() { 30.0 } else { 8.0 };
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(banner.text.clone(), theme::regular(13.0), fg);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 32.0 - right);
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        Pos2::new(rect.min.x + 30.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    if let Some(hover) = &banner.hover {
+        response.on_hover_text(hover);
+    }
+    let (close, hint) = banner.close?;
+    let x = Rect::from_center_size(
+        Pos2::new(rect.max.x - 16.0, rect.center().y),
+        vec2(22.0, 22.0),
+    );
+    let clicked = ui
+        .interact(
+            x,
+            ui.scope_id().with(("banner-close", hint)),
+            Sense::click(),
+        )
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint)
+        .clicked();
+    ui.painter().text(
+        x.center(),
+        Align2::CENTER_CENTER,
+        icons::X,
+        FontId::proportional(13.0),
+        p.text_secondary,
+    );
+    clicked.then_some(close)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_model::{Account, ClientEvent, SyncStatus, UserId};
+
+    fn signed_in() -> State {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s
+    }
+
+    fn texts(s: &State, gone: bool) -> Vec<String> {
+        banners(s, gone).into_iter().map(|b| b.text).collect()
+    }
+
+    #[test]
+    fn banners_follow_the_state() {
+        let mut s = signed_in();
+        assert_eq!(texts(&s, false), ["Offline"]);
+        s.apply(ClientEvent::Connection(ConnectionState::Online));
+        assert!(texts(&s, false).is_empty());
+        s.apply(ClientEvent::Error {
+            message: "boom".into(),
+        });
+        assert_eq!(texts(&s, false), ["boom"]);
+        assert_eq!(
+            banners(&s, false)[0].close.map(|c| c.0),
+            Some(BannerAction::DismissError)
+        );
+        s.dismiss_error();
+        s.apply(ClientEvent::Terminated {
+            reason: "taken over".into(),
+        });
+        // The reason shows once, as the hover text of "Disconnected".
+        assert_eq!(texts(&s, false), ["Disconnected"]);
+        assert_eq!(texts(&s, true), ["The client stopped. Restart zalor."]);
+        s.apply(ClientEvent::SyncProgress(SyncStatus {
+            phase: SyncPhase::NeedsPhone,
+            text: "Confirm on your phone".into(),
+        }));
+        let sync = banners(&s, false).pop().unwrap();
+        assert_eq!(sync.text, "Confirm on your phone");
+        assert_eq!(sync.close.map(|c| c.0), Some(BannerAction::CancelSync));
+    }
+}

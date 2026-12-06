@@ -1,0 +1,144 @@
+use std::path::PathBuf;
+
+use anyhow::Context as _;
+use clap::{Args, Parser, Subcommand};
+
+mod account;
+mod act;
+mod chat;
+mod login;
+mod qr;
+mod sync;
+mod table;
+mod tail;
+
+#[derive(Parser)]
+#[command(name = "zalor", version, about = "Native Zalo client — CLI tools")]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Log in by scanning a QR code with the Zalo app, and save the session
+    Login(LoginArgs),
+    /// Delete the stored session (local only; the server session is not revoked)
+    Logout,
+    /// Show the stored session's account id and age (no network)
+    Whoami,
+    /// Show your own profile
+    Me(chat::OutputArgs),
+    /// List your friends
+    Friends(chat::OutputArgs),
+    /// List the groups you are in
+    Groups(chat::OutputArgs),
+    /// List conversations (groups and recent 1-1 threads) by last activity
+    Chats(chat::ChatsArgs),
+    /// Show the newest messages of a group, or of a 1-1 chat synced with `zalor sync`
+    History(chat::HistoryArgs),
+    /// Send a text message to a user (1-1; unverified call) or a group
+    Send(act::SendArgs),
+    /// Show "typing..." to a user (unverified call) or a group
+    Typing(act::TypingArgs),
+    /// Mark the newest messages of a 1-1 chat read (read receipts; unverified call). Uses the
+    /// messages synced by `zalor sync`
+    Read(act::ReadArgs),
+    /// React to a message (unverified call). The message type comes from the stored message
+    React(act::ReactArgs),
+    /// Recall (undo) one of your messages (unverified call)
+    Recall(act::RecallArgs),
+    /// Copy the message history from your phone (Zalo's "sync messages"), including 1-1 chats,
+    /// into the local history store. You confirm on the phone; no QR code is needed. Takes over
+    /// the realtime connection of an open Zalo Web/PC session
+    Sync(sync::SyncArgs),
+    /// Follow realtime events (messages, receipts, controls), one line each.
+    /// Takes over the realtime connection of an open Zalo Web/PC session
+    Tail(tail::TailArgs),
+    /// Work with Zalo PC backup files
+    #[command(subcommand)]
+    Backup(BackupCmd),
+}
+
+#[derive(Args)]
+pub struct LoginArgs {
+    /// `zpw_type` / `type` sent to Zalo (23 macOS, 24 Windows, 25 Linux, 30 web).
+    /// Defaults to what Zalo PC sends on this OS.
+    #[arg(long, value_name = "N", default_value_t = zalo_client::http::native_zpw_type())]
+    pub zpw_type: u32,
+    /// User agent to present instead of Zalo PC's own
+    /// `ZaloPC-<platform>-<zpw_type>v<zpw_ver>` (e.g. `ZaloPC-linux-25v698`).
+    /// The device id embeds md5(user agent), so a new one is generated (and,
+    /// unless --dry-run, saved) whenever the user agent differs from the
+    /// stored device's.
+    #[arg(long, value_name = "UA")]
+    pub user_agent: Option<String>,
+    /// Ask the server for the QR payload (`self_g=1`) instead of a PNG.
+    #[arg(long)]
+    pub qr_payload: bool,
+    /// Draw the QR for a light terminal background (dark modules as blocks).
+    #[arg(long)]
+    pub light_terminal: bool,
+    /// Print the first request(s) that would be sent, with secrets redacted,
+    /// and exit without touching the network or saving anything.
+    #[arg(long)]
+    pub dry_run: bool,
+}
+
+#[derive(Subcommand)]
+enum BackupCmd {
+    /// Decrypt a Zalo PC backup and extract its databases
+    Decrypt {
+        /// Encrypted backup file
+        input: PathBuf,
+        /// Directory to write the extracted files into
+        out_dir: PathBuf,
+        /// Backup private key (prefer the env var to keep it out of shell history)
+        #[arg(long, env = "ZALOR_BACKUP_KEY", hide_env_values = true)]
+        key: String,
+    },
+}
+
+fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
+    tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .context("starting the async runtime")
+}
+
+fn main() -> anyhow::Result<()> {
+    // Quiet by default; `RUST_LOG=zalo_client=debug` shows the sync steps.
+    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    zalo_client::install_crypto_provider();
+    match Cli::parse().command {
+        Command::Login(args) => runtime()?.block_on(login::run(&args))?,
+        Command::Logout => account::logout()?,
+        Command::Whoami => account::whoami()?,
+        Command::Me(out) => runtime()?.block_on(chat::me(&chat::Ctx::open()?, &out))?,
+        Command::Friends(out) => runtime()?.block_on(chat::friends(&chat::Ctx::open()?, &out))?,
+        Command::Groups(out) => runtime()?.block_on(chat::groups(&chat::Ctx::open()?, &out))?,
+        Command::Chats(args) => runtime()?.block_on(chat::chats(&chat::Ctx::open()?, &args))?,
+        Command::History(args) => {
+            runtime()?.block_on(chat::history(&chat::Ctx::open()?, &args))?;
+        }
+        Command::Send(args) => runtime()?.block_on(act::send(&chat::Ctx::open()?, &args))?,
+        Command::Typing(args) => runtime()?.block_on(act::typing(&chat::Ctx::open()?, &args))?,
+        Command::Read(args) => runtime()?.block_on(act::read(&chat::Ctx::open()?, &args))?,
+        Command::React(args) => runtime()?.block_on(act::react(&chat::Ctx::open()?, &args))?,
+        Command::Recall(args) => runtime()?.block_on(act::recall(&chat::Ctx::open()?, &args))?,
+        Command::Tail(args) => runtime()?.block_on(tail::run(&chat::Ctx::open()?, &args))?,
+        Command::Sync(args) => runtime()?.block_on(sync::run(&chat::Ctx::open()?, &args))?,
+        Command::Backup(BackupCmd::Decrypt {
+            input,
+            out_dir,
+            key,
+        }) => {
+            let files = zalo_backup::decrypt_to_dir(&input, &out_dir, &key, |name| {
+                println!("extracted {name}");
+            })
+            .with_context(|| format!("decrypting {}", input.display()))?;
+            println!("{} file(s) written to {}", files.len(), out_dir.display());
+        }
+    }
+    Ok(())
+}

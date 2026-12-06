@@ -1,0 +1,1418 @@
+//! `RealBackend`: the [`Backend`] on zalo-client (HTTP) and zalo-realtime (websocket).
+//!
+//! Lifecycle:
+//! - start-up: a stored session signs in right away (`me-v2` for the account, then the
+//!   realtime connection); without one the QR login runs, and its session is saved before the
+//!   account is signed in.
+//! - signed in: commands turn into the verified calls of `docs/re/web-api-catalog.md`, realtime
+//!   events into model events. The mapping is listed in [`map`] and in the table below.
+//! - `Logout` forgets the session locally; the server session is not revoked.
+//!
+//! | Command | Zalo call |
+//! |---|---|
+//! | `StartQrLogin` | `getServerInfo` → `reqqr` → scan/confirm polls → `getLoginInfo` (ignored while signed in) |
+//! | `LoadConversations` | `getlg/v4` + `getmg-v2` + `get-last-msgs` + `getfriends` (as `zalor chats`) |
+//! | `LoadHistory` (group) | `getrecentv2`; an empty newest page falls back to the synced copy, else `HistoryUnavailable` with the reason |
+//! | `LoadHistory` (1-1) | the copy synced from the phone (local store), else `HistoryUnavailable` |
+//! | `SyncFromPhone` | Sync V2 (`zalo_client::sync2`): ws 590/591/592 + 601 controls, batch downloads, `gid/decrypt`; saved to the local store, then `ConversationsDiscovered` + `HistoryLoaded` |
+//! | `CancelSync` | ends the running sync (cmd 591 reason 0) |
+//! | `SendText` (group) | `group/sendmsg` with `clientId` = `local_id`; ack → `SendAcked`, cmd 521 echo reconciles |
+//! | `SendText` (1-1) | none: `SendFailed` (the 1-1 send was not captured) |
+//! | `MarkRead` (group) | `group/deliveredv2` with `seen` 1 for the message (when known) + `subtab/seen` |
+//! | `MarkRead` (1-1) | none (no seen call was captured) |
+//! | `React` | none: an error notice |
+//! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
+//! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
+//!
+//! Realtime controls with `act_type` `"voip"` go to the call task as well.
+//! Every group message that arrives over the websocket (own echoes included) is acknowledged
+//! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
+
+mod call;
+mod map;
+mod platform;
+#[cfg(test)]
+mod tests;
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fmt::Write as _;
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::watch;
+use tokio::task::JoinHandle;
+use zalo_client::api::{GetMe, GroupDelivered, GroupMsg, SendGroupText, SubtabSeen};
+use zalo_client::compose::{Names, fetch_chat_list, fetch_group_history, fetch_names, is_self};
+use zalo_client::imei::DeviceId;
+use zalo_client::login::qr::{QrEvent, QrLogin, QrOutcome};
+use zalo_client::realtime::config_from_session;
+use zalo_client::sync2::{
+    self, HistoryStore, IDENTITY_FILE, LiveSyncIo, StoredConversation, SyncEvent, SyncIdentity,
+    SyncOptions, SyncResult, SyncRun, merge_synced_rows, to_group_msg,
+};
+use zalo_client::{
+    ApiClient, CookieJar, HostMap, LoginCodecs, ParamCodec, Session, SessionCodec,
+    SignedPlainCodec, Transport,
+};
+use zalo_realtime::{RealtimeClient, RealtimeEvent, RealtimeHandle, Sync2Control, ThreadKind};
+use zalor_model::{
+    ClientEvent, Command, ConnectionState, ConvId, Conversation, ConversationKind, LocalId, MsgId,
+    Preview, Profile, SyncPhase, SyncStatus, Timestamp, UserId,
+};
+use zalor_ui::EventSink;
+
+use crate::backend::Backend;
+
+pub use platform::{Platform, SystemPlatform};
+
+/// Most messages `getrecentv2` is asked for (the web uses 50).
+const MAX_HISTORY: u32 = 50;
+/// Group messages kept for read receipts (`deliveredv2` needs the whole item).
+const RECENT_MESSAGES: usize = 500;
+/// How long receipts for arriving group messages are collected before they are sent.
+const RECEIPT_DELAY: Duration = Duration::from_millis(250);
+/// Days of history "Sync messages from phone" asks for.
+const SYNC_DAYS: u32 = 30;
+
+const LOGGED_OUT: &str = "Signed out on this computer. The session was not revoked on Zalo's \
+     servers (server logout is not implemented).";
+
+pub struct RealBackend<P> {
+    platform: Arc<P>,
+}
+
+impl<P: Platform> RealBackend<P> {
+    pub fn new(platform: P) -> Self {
+        Self {
+            platform: Arc::new(platform),
+        }
+    }
+}
+
+impl<P: Platform> Backend for RealBackend<P> {
+    async fn run(self, commands: UnboundedReceiver<Command>, events: EventSink) {
+        Runner::new(self.platform, events).run(commands).await;
+    }
+}
+
+fn emit_to(events: &EventSink, event: ClientEvent) {
+    if !events.send(event) {
+        log::debug!("the model is gone; dropping a client event");
+    }
+}
+
+/// Runs blocking storage work off the runtime.
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> zalo_client::Result<T> + Send + 'static,
+) -> Result<T, String> {
+    match tokio::task::spawn_blocking(f).await {
+        Ok(Ok(v)) => Ok(v),
+        Ok(Err(e)) => Err(e.to_string()),
+        Err(e) => Err(format!("storage task failed: {e}")),
+    }
+}
+
+/// The signed-in account, shared with the tasks that run its calls.
+struct Live<T> {
+    uid: String,
+    /// The device id the session was made on (to check `transfer_msg` controls).
+    imei: String,
+    /// What the phone shows for this computer during a sync (Zalo PC sends the host name).
+    device_name: String,
+    /// See [`Platform::sync_root`]; `None` when there is no data directory.
+    sync_root: Option<PathBuf>,
+    api: ApiClient<T>,
+    codec: SessionCodec,
+    events: EventSink,
+    names: Mutex<Names>,
+    recent: Mutex<VecDeque<GroupMsg>>,
+    receipts: UnboundedSender<GroupMsg>,
+}
+
+impl<T: Transport + 'static> Live<T> {
+    fn emit(&self, event: ClientEvent) {
+        emit_to(&self.events, event);
+    }
+
+    fn history_store(&self) -> Option<HistoryStore> {
+        self.sync_root
+            .as_ref()
+            .map(|root| HistoryStore::open(HistoryStore::dir_in(root, &self.uid)))
+    }
+
+    /// Every synced conversation (none when there is no store or it cannot be read).
+    async fn stored_conversations(&self) -> Vec<StoredConversation> {
+        let Some(store) = self.history_store() else {
+            return Vec::new();
+        };
+        blocking(move || store.list()).await.unwrap_or_else(|e| {
+            log::warn!("cannot read the synced history: {e}");
+            Vec::new()
+        })
+    }
+
+    /// The synced copy of one conversation, as history messages, oldest first.
+    async fn stored_history(&self, group: bool, id: &str) -> Vec<zalor_model::IncomingMessage> {
+        let Some(store) = self.history_store() else {
+            return Vec::new();
+        };
+        let id_owned = id.to_owned();
+        match blocking(move || store.load(group, &id_owned)).await {
+            Ok(Some(stored)) => {
+                let conv = stored.to_synced();
+                stored
+                    .messages
+                    .iter()
+                    .map(|m| map::incoming(&to_group_msg(&conv, m, &self.uid), &self.uid))
+                    .collect()
+            }
+            Ok(None) => Vec::new(),
+            Err(e) => {
+                log::warn!("cannot read the synced history of a conversation: {e}");
+                Vec::new()
+            }
+        }
+    }
+
+    fn sync_progress(&self, phase: SyncPhase, text: impl Into<String>) {
+        self.emit(ClientEvent::SyncProgress(SyncStatus {
+            phase,
+            text: text.into(),
+        }));
+    }
+
+    fn names(&self) -> MutexGuard<'_, Names> {
+        self.names.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn remember<'a>(&self, msgs: impl IntoIterator<Item = &'a GroupMsg>) {
+        let mut recent = self.recent.lock().unwrap_or_else(PoisonError::into_inner);
+        for m in msgs {
+            recent.push_back(m.clone());
+            if recent.len() > RECENT_MESSAGES {
+                recent.pop_front();
+            }
+        }
+    }
+
+    fn find_recent(&self, group: &str, msg: &str) -> Option<GroupMsg> {
+        self.recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .rev()
+            .find(|m| m.id_to.as_str() == group && m.msg_id.as_str() == msg)
+            .cloned()
+    }
+
+    /// Records the senders' `dName`s and emits the new ones as profiles.
+    fn learn_senders<'a>(&self, msgs: impl IntoIterator<Item = &'a GroupMsg>) {
+        let mut new = Vec::new();
+        {
+            let mut names = self.names();
+            for m in msgs {
+                let uid = m.uid_from.as_str();
+                if !is_self(uid, &self.uid) && names.insert_user(uid, &m.d_name) {
+                    new.push(Profile {
+                        user_id: UserId::new(uid),
+                        display_name: m.d_name.clone(),
+                        avatar_url: None,
+                    });
+                }
+            }
+        }
+        if !new.is_empty() {
+            self.emit(ClientEvent::ProfilesLoaded(new));
+        }
+    }
+
+    /// A realtime message: model event, sender name, delivery receipt.
+    fn message(self: &Arc<Self>, thread: ThreadKind, thread_id: &str, g: GroupMsg) {
+        let conv = map::conv_id(thread, thread_id);
+        log::debug!(
+            "realtime message {} ({}, from self: {}) -> conversation {conv}",
+            g.msg_id,
+            g.msg_type,
+            is_self(g.uid_from.as_str(), &self.uid)
+        );
+        self.learn_senders([&g]);
+        let uid = g.uid_from.to_string();
+        if !is_self(&uid, &self.uid) && self.names().user(&uid).is_none() {
+            tokio::spawn(resolve_users(self.clone(), vec![uid]));
+        }
+        self.emit(ClientEvent::MessageReceived {
+            conv,
+            message: map::incoming(&g, &self.uid),
+        });
+        if thread == ThreadKind::Group {
+            self.remember([&g]);
+            let _ = self.receipts.send(g);
+        }
+    }
+}
+
+/// Looks up user names the cache does not have and emits them as profiles.
+async fn resolve_users<T: Transport + 'static>(live: Arc<Live<T>>, uids: Vec<String>) {
+    let (users, _) = live
+        .names()
+        .take_missing(uids.iter().map(String::as_str), []);
+    if users.is_empty() {
+        return;
+    }
+    match fetch_names(&live.api, &live.codec, &users, &[]).await {
+        Ok(found) => {
+            live.names().insert_fetched(&found);
+            let profiles: Vec<Profile> = found
+                .users
+                .into_iter()
+                .map(|(uid, name)| Profile {
+                    user_id: UserId::new(uid),
+                    display_name: name,
+                    avatar_url: None,
+                })
+                .collect();
+            if !profiles.is_empty() {
+                live.emit(ClientEvent::ProfilesLoaded(profiles));
+            }
+        }
+        Err(e) => log::warn!("cannot look up names: {e}"),
+    }
+}
+
+/// Sends `deliveredv2` for arriving group messages, batched per group after [`RECEIPT_DELAY`].
+async fn receipts_loop<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    mut rx: UnboundedReceiver<GroupMsg>,
+) {
+    while let Some(first) = rx.recv().await {
+        let mut batch = vec![first];
+        let deadline = tokio::time::sleep(RECEIPT_DELAY);
+        tokio::pin!(deadline);
+        loop {
+            tokio::select! {
+                () = &mut deadline => break,
+                m = rx.recv() => match m {
+                    Some(m) => batch.push(m),
+                    None => break,
+                },
+            }
+        }
+        let mut by_group: BTreeMap<String, Vec<GroupMsg>> = BTreeMap::new();
+        for m in batch {
+            by_group.entry(m.id_to.to_string()).or_default().push(m);
+        }
+        for (grid, msgs) in by_group {
+            let call = GroupDelivered::delivered(&grid, &msgs);
+            if let Err(e) = live.api.call_api_raw(&call, &live.codec).await {
+                log::warn!("delivery receipt for group {grid} failed: {e}");
+            }
+        }
+    }
+}
+
+async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
+    let list = match fetch_chat_list(&live.api, &live.codec).await {
+        Ok(list) => list,
+        Err(e) => {
+            live.emit(ClientEvent::Error {
+                message: format!("Could not load the chat list: {e}"),
+            });
+            return;
+        }
+    };
+    {
+        let mut names = live.names();
+        names.learn_profiles(&list.friends);
+        names.learn_groups(&list.groups);
+    }
+    live.emit(ClientEvent::ProfilesLoaded(
+        list.friends.iter().map(map::profile).collect(),
+    ));
+    live.learn_senders(list.last.group_msgs.iter().chain(&list.last.msgs));
+    live.remember(&list.last.group_msgs);
+    let mut rows = list.rows(&live.uid);
+    let stored = live.stored_conversations().await;
+    let from_server: std::collections::HashSet<(bool, String)> =
+        rows.iter().map(|r| (r.group, r.id.clone())).collect();
+    merge_synced_rows(&mut rows, &stored, &live.uid, &list.friends);
+    // Synced 1-1 chats with people who are not friends: look their names up first, so the
+    // conversations are not named by uid.
+    let unnamed = |r: &zalo_client::compose::ChatRow| {
+        !r.group && r.name == r.id && !from_server.contains(&(false, r.id.clone()))
+    };
+    let missing: Vec<String> = rows
+        .iter()
+        .filter(|r| unnamed(r))
+        .map(|r| r.id.clone())
+        .collect();
+    if !missing.is_empty() {
+        resolve_users(live.clone(), missing).await;
+        let names = live.names();
+        for r in rows.iter_mut().filter(|r| unnamed(r)) {
+            if let Some(n) = names.user(&r.id) {
+                r.name = n.to_owned();
+            }
+        }
+    }
+    live.emit(ClientEvent::ConversationsLoaded(
+        rows.iter().map(map::conversation).collect(),
+    ));
+}
+
+/// 1-1 history: the copy synced from the phone, or a notice that points at the sync.
+async fn load_synced_history<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    uid: String,
+    before: Option<MsgId>,
+) {
+    if before.is_some() {
+        // The whole synced copy was loaded with the first page.
+        live.emit(ClientEvent::HistoryLoaded {
+            conv,
+            messages: Vec::new(),
+            has_older: false,
+        });
+        return;
+    }
+    let messages = live.stored_history(false, &uid).await;
+    log::debug!("synced history for {conv}: {} message(s)", messages.len());
+    if messages.is_empty() {
+        live.emit(ClientEvent::HistoryUnavailable {
+            conv,
+            reason: map::ONE_TO_ONE_HISTORY.into(),
+        });
+    } else {
+        live.emit(ClientEvent::HistoryLoaded {
+            conv,
+            messages,
+            has_older: false,
+        });
+    }
+}
+
+async fn load_group_history<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    group: String,
+    before: Option<MsgId>,
+    limit: u32,
+) {
+    log::debug!("history request for {conv}: before {before:?}, limit {limit}");
+    let page = fetch_group_history(
+        &live.api,
+        &live.codec,
+        &group,
+        before.as_ref().map(MsgId::as_str),
+        limit.clamp(1, MAX_HISTORY),
+    )
+    .await;
+    match page {
+        Ok(page) => {
+            log::debug!(
+                "history for {conv}: {} message(s), hasMore {}, isFiltered {}",
+                page.group_msgs.len(),
+                page.has_more,
+                page.is_filtered
+            );
+            if page.group_msgs.is_empty() && before.is_none() {
+                // The server hides it; the copy synced from the phone may have it.
+                let synced = live.stored_history(true, &group).await;
+                if !synced.is_empty() {
+                    log::debug!("history for {conv}: {} synced message(s)", synced.len());
+                    live.emit(ClientEvent::HistoryLoaded {
+                        conv,
+                        messages: synced,
+                        has_older: false,
+                    });
+                    return;
+                }
+                // Nothing to show and no cursor to page back from: say why instead of an empty
+                // log that looks like a bug.
+                let reason = if page.is_filtered != 0 {
+                    map::GROUP_HISTORY_HIDDEN
+                } else {
+                    map::GROUP_HISTORY_EMPTY
+                };
+                live.emit(ClientEvent::HistoryUnavailable {
+                    conv,
+                    reason: reason.into(),
+                });
+                return;
+            }
+            live.learn_senders(&page.group_msgs);
+            live.remember(&page.group_msgs);
+            live.emit(ClientEvent::HistoryLoaded {
+                conv,
+                messages: page
+                    .group_msgs
+                    .iter()
+                    .map(|m| map::incoming(m, &live.uid))
+                    .collect(),
+                // An empty page has no oldest message to page back from.
+                has_older: page.has_more != 0 && !page.group_msgs.is_empty(),
+            });
+        }
+        Err(e) => {
+            log::warn!("history for {conv} failed: {e}");
+            live.emit(ClientEvent::HistoryUnavailable {
+                conv,
+                reason: format!("Could not load history: {e}"),
+            });
+        }
+    }
+}
+
+async fn send_group_text<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    group: String,
+    local_id: LocalId,
+    text: String,
+) {
+    let call = SendGroupText {
+        // The model's local ids are millisecond timestamps, the shape of Zalo's clientId.
+        client_id: i64::try_from(local_id.0).unwrap_or(i64::MAX),
+        ..SendGroupText::new(group, text)
+    };
+    match live.api.call_api(&call, &live.codec).await {
+        Ok(sent) if !sent.msg_id.is_empty() => live.emit(ClientEvent::SendAcked {
+            conv,
+            local_id,
+            server_id: MsgId::new(sent.msg_id.as_str()),
+            ts: map::now(),
+        }),
+        Ok(_) => live.emit(ClientEvent::SendFailed {
+            conv,
+            local_id,
+            reason: "the server returned no message id".into(),
+        }),
+        Err(e) => live.emit(ClientEvent::SendFailed {
+            conv,
+            local_id,
+            reason: e.to_string(),
+        }),
+    }
+}
+
+/// Read receipt for a group, as the web sent it when a chat was read (catalogue §0, §4.5):
+/// `deliveredv2` with `seen` 1 for the message, then `subtab/seen`. `seen` 1 and the meaning of
+/// `subtab/seen` are not verified.
+async fn mark_group_read<T: Transport + 'static>(live: Arc<Live<T>>, group: String, up_to: MsgId) {
+    if let Some(m) = live.find_recent(&group, up_to.as_str()) {
+        let mut call = GroupDelivered::delivered(&group, &[m]);
+        call.msg_infos.seen = 1;
+        if let Err(e) = live.api.call_api_raw(&call, &live.codec).await {
+            log::warn!("read receipt for group {group} failed: {e}");
+        }
+    }
+    if let Err(e) = live
+        .api
+        .call_api(&SubtabSeen::new(up_to.as_str()), &live.codec)
+        .await
+    {
+        log::warn!("subtab/seen failed: {e}");
+    }
+}
+
+/// The largest picture [`fetch_media`] passes on; avatars and thumbnails are far smaller.
+const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
+
+/// Downloads a picture for the UI (avatars, thumbnails, stickers) with the session's cookies.
+async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
+    let result = match url::Url::parse(&url) {
+        Ok(parsed) if matches!(parsed.scheme(), "https" | "http") => live
+            .api
+            .transport()
+            .get_bytes(parsed, Duration::from_secs(30))
+            .await
+            .map_err(|e| e.to_string())
+            .and_then(|(status, body)| match status {
+                200..=299 if body.len() <= MAX_MEDIA_BYTES => Ok(body),
+                200..=299 => Err(format!("too large ({} bytes)", body.len())),
+                s => Err(format!("HTTP {s}")),
+            }),
+        Ok(parsed) => Err(format!("unsupported scheme {}", parsed.scheme())),
+        Err(e) => Err(format!("bad URL: {e}")),
+    };
+    live.emit(match result {
+        Ok(bytes) => ClientEvent::MediaLoaded { url, bytes },
+        Err(reason) => {
+            log::debug!("media fetch failed: {reason}");
+            ClientEvent::MediaFailed { url, reason }
+        }
+    });
+}
+
+/// The model's sync status for a progress event.
+fn sync_status_for(event: &SyncEvent) -> (SyncPhase, String) {
+    let phase = match event {
+        SyncEvent::ApprovalNeeded | SyncEvent::WakeUpSent => SyncPhase::NeedsPhone,
+        _ => SyncPhase::Running,
+    };
+    let text = match event {
+        SyncEvent::ApprovalNeeded => "Open Zalo on your phone and confirm the sync.".to_owned(),
+        SyncEvent::Requested { .. } => "Waiting for the phone… keep Zalo open on it.".to_owned(),
+        other => other.describe(),
+    };
+    (phase, text)
+}
+
+/// "Sync messages from phone": runs Sync V2 on the live realtime connection, saves the result
+/// and hands it to the model.
+async fn phone_sync<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    realtime: RealtimeHandle,
+    mut controls: UnboundedReceiver<Sync2Control>,
+    cancel: watch::Receiver<bool>,
+    temp_key: Option<String>,
+) {
+    let Some(root) = live.sync_root.clone() else {
+        live.sync_progress(
+            SyncPhase::Failed,
+            "Cannot sync: there is no data directory to keep the messages in.",
+        );
+        return;
+    };
+    let (path, uid) = (root.join(IDENTITY_FILE), live.uid.clone());
+    let mut identity = match blocking(move || SyncIdentity::load_or_create(path, &uid)).await {
+        Ok(i) => i,
+        Err(e) => {
+            live.sync_progress(SyncPhase::Failed, format!("Cannot load the sync key: {e}"));
+            return;
+        }
+    };
+    let options = SyncOptions {
+        device_name: live.device_name.clone(),
+        temp_key,
+        ..SyncOptions::last_days(SYNC_DAYS, u64::try_from(map::now().millis()).unwrap_or(0))
+    };
+    let io = LiveSyncIo {
+        realtime: &realtime,
+        api: &live.api,
+        codec: &live.codec,
+    };
+    let events = live.events.clone();
+    let result = SyncRun {
+        io: &io,
+        controls: &mut controls,
+        identity: &mut identity,
+        options: &options,
+        cancel: Some(cancel),
+    }
+    .run(move |event| {
+        let (phase, text) = sync_status_for(&event);
+        emit_to(
+            &events,
+            ClientEvent::SyncProgress(SyncStatus { phase, text }),
+        );
+    })
+    .await;
+    let result = match result {
+        Ok(r) => r,
+        Err(sync2::SyncError::Cancelled) => {
+            live.sync_progress(SyncPhase::Failed, "The sync was cancelled.");
+            return;
+        }
+        Err(e) => {
+            log::warn!("sync from phone failed: {e}");
+            live.sync_progress(SyncPhase::Failed, format!("Sync failed: {e}"));
+            return;
+        }
+    };
+    live.sync_progress(SyncPhase::Running, "Saving the synced messages…");
+    let saved = match live.history_store() {
+        Some(store) => {
+            let r = result.clone();
+            let now = u64::try_from(map::now().millis()).unwrap_or(0);
+            blocking(move || store.save(&r, now)).await
+        }
+        None => Err("no data directory".to_owned()),
+    };
+    if let Err(e) = &saved {
+        log::warn!("cannot save the synced history: {e}");
+    }
+    apply_synced(&live, &result).await;
+    let mut text = format!(
+        "Synced {} message(s) in {} conversation(s) from the phone.",
+        result.message_count(),
+        result.conversations.len() - result.unresolved()
+    );
+    if !result.failures.is_empty() {
+        let _ = write!(
+            text,
+            " {} part(s) failed on the phone.",
+            result.failures.len()
+        );
+    }
+    if let Some(why) = &result.incomplete {
+        let _ = write!(text, " Stopped early: {why}.");
+    }
+    if let Err(e) = saved {
+        let _ = write!(text, " Not saved on this computer: {e}.");
+    }
+    live.sync_progress(SyncPhase::Done, text);
+}
+
+/// Hands a sync result to the model: new conversations first (named where possible), then each
+/// conversation's messages as history.
+async fn apply_synced<T: Transport + 'static>(live: &Arc<Live<T>>, result: &SyncResult) {
+    let resolved: Vec<_> = result
+        .conversations
+        .iter()
+        .filter_map(|c| c.thread_id.as_deref().map(|id| (c, id)))
+        .collect();
+    let users: Vec<String> = resolved
+        .iter()
+        .filter(|(c, _)| !c.group)
+        .map(|(_, id)| (*id).to_owned())
+        .collect();
+    resolve_users(live.clone(), users).await;
+    let mut discovered = Vec::new();
+    let mut histories = Vec::new();
+    for (c, id) in resolved {
+        let thread = if c.group {
+            ThreadKind::Group
+        } else {
+            ThreadKind::User
+        };
+        let conv = map::conv_id(thread, id);
+        let messages: Vec<_> = c
+            .messages
+            .iter()
+            .map(|m| map::incoming(&to_group_msg(c, m, &live.uid), &live.uid))
+            .collect();
+        let (kind, name) = {
+            let names = live.names();
+            if c.group {
+                (
+                    ConversationKind::Group { member_count: 0 },
+                    names.group(id).unwrap_or(id).to_owned(),
+                )
+            } else {
+                (
+                    ConversationKind::Direct {
+                        peer: UserId::new(id),
+                    },
+                    names.user(id).unwrap_or(id).to_owned(),
+                )
+            }
+        };
+        let mut conversation = Conversation::new(conv.clone(), kind, name);
+        conversation.last_activity = Timestamp(i64::try_from(c.last_ts).unwrap_or(0));
+        if let Some(last) = messages.last() {
+            conversation.last_activity = conversation.last_activity.max(last.ts);
+            conversation.last_message = Some(Preview {
+                sender: last.sender.clone(),
+                text: last.body.preview_text(),
+                ts: last.ts,
+            });
+        }
+        discovered.push(conversation);
+        if !messages.is_empty() {
+            histories.push((conv, messages));
+        }
+    }
+    log::debug!(
+        "synced: {} conversation(s), {} with messages",
+        discovered.len(),
+        histories.len()
+    );
+    live.emit(ClientEvent::ConversationsDiscovered(discovered));
+    for (conv, messages) in histories {
+        live.emit(ClientEvent::HistoryLoaded {
+            conv,
+            messages,
+            has_older: false,
+        });
+    }
+}
+
+fn on_qr_event(event: &QrEvent, events: &EventSink) {
+    let e = match event {
+        QrEvent::QrReady(code) => match map::qr_image(code) {
+            Ok(image) => ClientEvent::QrReady {
+                image,
+                expires_at: Some(zalor_model::Timestamp(
+                    map::now().millis()
+                        + i64::try_from(code.expires_in.as_millis()).unwrap_or(i64::MAX / 2),
+                )),
+            },
+            Err(reason) => ClientEvent::LoginFailed { reason },
+        },
+        QrEvent::Scanned { name, avatar } => ClientEvent::QrScanned {
+            display_name: if name.is_empty() {
+                "your phone".into()
+            } else {
+                name.clone()
+            },
+            avatar_url: (!avatar.is_empty()).then(|| avatar.clone()),
+        },
+        QrEvent::Confirmed => return,
+        QrEvent::Expired => ClientEvent::QrExpired,
+        QrEvent::Declined => ClientEvent::LoginFailed {
+            reason: "The login was declined on the phone.".into(),
+        },
+    };
+    emit_to(events, e);
+}
+
+/// A finished QR login, handed from its task to the runner.
+struct LoggedIn {
+    session: Box<Session>,
+    device: DeviceId,
+}
+
+async fn qr_flow<P: Platform>(
+    platform: Arc<P>,
+    events: EventSink,
+    done: UnboundedSender<LoggedIn>,
+) {
+    let fail = |reason: String| emit_to(&events, ClientEvent::LoginFailed { reason });
+    let p = platform.clone();
+    let mut device = match blocking(move || p.login_device()).await {
+        Ok(d) => d,
+        Err(e) => return fail(format!("Cannot prepare the device id: {e}")),
+    };
+    let transport = match platform.transport(&device.user_agent, CookieJar::new()) {
+        Ok(t) => t,
+        Err(e) => return fail(format!("Cannot build the HTTP client: {e}")),
+    };
+    let client = ApiClient::new(transport, device.client_info(), HostMap::new());
+    let pre_login = ParamCodec::new(client.info());
+    let codecs = LoginCodecs {
+        pre_login: &pre_login,
+        signed_plain: &SignedPlainCodec,
+    };
+    let outcome = QrLogin::new(&client, codecs, platform.qr_options(&device))
+        .run(|e| on_qr_event(e, &events))
+        .await;
+    let result = match outcome {
+        Ok(QrOutcome::LoggedIn(result)) => result,
+        // The flow already reported these through `on_qr_event`.
+        Ok(QrOutcome::Expired | QrOutcome::Declined) => return,
+        Err(e) => return fail(format!("QR login failed: {e}")),
+    };
+    if let Some(hints) = result.server_hints.filter(|h| *h != device.server_hints) {
+        device.server_hints = hints;
+        let (p, d) = (platform.clone(), device.clone());
+        if let Err(e) = blocking(move || p.save_device(&d)).await {
+            log::warn!("cannot store sp_mtn/bkt in the device file: {e}");
+        }
+    }
+    let session = result.session;
+    let (p, s) = (platform.clone(), session.clone());
+    if let Err(e) = blocking(move || p.save_session(&s)).await {
+        emit_to(
+            &events,
+            ClientEvent::Error {
+                message: format!(
+                    "Signed in, but the session could not be saved ({e}); the next start will \
+                     ask for a QR scan again."
+                ),
+            },
+        );
+    }
+    let _ = done.send(LoggedIn {
+        session: Box::new(session),
+        device,
+    });
+}
+
+/// The backend's main loop and the state it owns.
+struct Runner<P: Platform> {
+    platform: Arc<P>,
+    events: EventSink,
+    logged_in_tx: UnboundedSender<LoggedIn>,
+    logged_in_rx: UnboundedReceiver<LoggedIn>,
+    live: Option<Arc<Live<P::Transport>>>,
+    receipts_task: Option<JoinHandle<()>>,
+    login_task: Option<JoinHandle<()>>,
+    realtime: Option<RealtimeHandle>,
+    realtime_events: Option<UnboundedReceiver<RealtimeEvent>>,
+    connection: ConnectionState,
+    /// The running sync's control feed, cancel switch and task.
+    sync_controls: Option<UnboundedSender<Sync2Control>>,
+    sync_cancel: Option<watch::Sender<bool>>,
+    sync_task: Option<JoinHandle<()>>,
+    /// The latest one-time `temp_key` from a `transfer_msg` control, for the next sync.
+    temp_key: Option<String>,
+    /// The signed-in account's call task ([`call::CallDriver`]).
+    calls: Option<UnboundedSender<call::CallInput>>,
+}
+
+async fn next_realtime(rx: &mut Option<UnboundedReceiver<RealtimeEvent>>) -> Option<RealtimeEvent> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
+}
+
+impl<P: Platform> Runner<P> {
+    fn new(platform: Arc<P>, events: EventSink) -> Self {
+        let (logged_in_tx, logged_in_rx) = mpsc::unbounded_channel();
+        Self {
+            platform,
+            events,
+            logged_in_tx,
+            logged_in_rx,
+            live: None,
+            receipts_task: None,
+            login_task: None,
+            realtime: None,
+            realtime_events: None,
+            connection: ConnectionState::Offline,
+            sync_controls: None,
+            sync_cancel: None,
+            sync_task: None,
+            temp_key: None,
+            calls: None,
+        }
+    }
+
+    fn emit(&self, event: ClientEvent) {
+        emit_to(&self.events, event);
+    }
+
+    async fn run(mut self, mut commands: UnboundedReceiver<Command>) {
+        self.startup().await;
+        loop {
+            tokio::select! {
+                command = commands.recv() => match command {
+                    None | Some(Command::Shutdown) => break,
+                    Some(command) => self.command(command).await,
+                },
+                Some(done) = self.logged_in_rx.recv() => {
+                    self.login_task = None;
+                    self.sign_in(*done.session, done.device, false).await;
+                }
+                event = next_realtime(&mut self.realtime_events) => match event {
+                    Some(event) => self.realtime_event(event),
+                    None => self.realtime_events = None,
+                },
+            }
+        }
+        self.end_session();
+        if let Some(task) = self.login_task.take() {
+            task.abort();
+        }
+    }
+
+    async fn startup(&mut self) {
+        let p = self.platform.clone();
+        match blocking(move || p.load_session()).await {
+            Ok(Some(session)) => {
+                let (p, s) = (self.platform.clone(), session.clone());
+                let device = tokio::task::spawn_blocking(move || p.session_device(&s))
+                    .await
+                    .unwrap_or_else(|_| DeviceId::for_session(None, &session));
+                self.sign_in(session, device, true).await;
+            }
+            Ok(None) => self.start_qr(),
+            Err(e) => {
+                self.emit(ClientEvent::Error {
+                    message: format!("Cannot read the stored session: {e}"),
+                });
+                self.start_qr();
+            }
+        }
+    }
+
+    fn start_qr(&mut self) {
+        if let Some(task) = self.login_task.take() {
+            task.abort();
+        }
+        self.login_task = Some(tokio::spawn(qr_flow(
+            self.platform.clone(),
+            self.events.clone(),
+            self.logged_in_tx.clone(),
+        )));
+    }
+
+    /// A stored session (`restored`) could not be used: say so and fall back to the QR login.
+    /// A fresh login that cannot be used fails the QR screen.
+    fn sign_in_failed(&mut self, restored: bool, reason: String) {
+        if restored {
+            self.emit(ClientEvent::Error {
+                message: format!("{reason}. Sign in again."),
+            });
+            self.start_qr();
+        } else {
+            self.emit(ClientEvent::LoginFailed { reason });
+        }
+    }
+
+    async fn sign_in(&mut self, session: Session, device: DeviceId, restored: bool) {
+        self.end_session();
+        let jar = CookieJar::from_cookies(session.cookies.iter().cloned());
+        let transport = match self.platform.transport(&device.user_agent, jar) {
+            Ok(t) => t,
+            Err(e) => {
+                return self.sign_in_failed(restored, format!("Cannot build the HTTP client: {e}"));
+            }
+        };
+        let codec = match SessionCodec::from_session(&session) {
+            Ok(c) => c,
+            Err(e) => {
+                return self.sign_in_failed(restored, format!("The session key is unusable: {e}"));
+            }
+        };
+        let api = ApiClient::new(transport, device.client_info(), session.hosts.clone());
+        let me = match api.call_api(&GetMe::default(), &codec).await {
+            Ok(me) => Some(me),
+            Err(e) if restored && e.api_code().is_some() => {
+                return self
+                    .sign_in_failed(restored, format!("The stored session was rejected ({e})"));
+            }
+            Err(e) => {
+                log::warn!("me-v2 failed, signing in with the uid only: {e}");
+                None
+            }
+        };
+        let account = map::account(&session.uid, me.as_ref());
+        let (receipts, receipts_rx) = mpsc::unbounded_channel();
+        let p = self.platform.clone();
+        let sync_root = match blocking(move || p.sync_root()).await {
+            Ok(root) => Some(root),
+            Err(e) => {
+                log::warn!("no data directory for synced history: {e}");
+                None
+            }
+        };
+        let live = Arc::new(Live {
+            uid: session.uid.clone(),
+            imei: device.imei.clone(),
+            device_name: if device.computer_name.is_empty() {
+                "zalor".to_owned()
+            } else {
+                device.computer_name.clone()
+            },
+            sync_root,
+            api,
+            codec,
+            events: self.events.clone(),
+            names: Mutex::new(Names::new()),
+            recent: Mutex::new(VecDeque::new()),
+            receipts,
+        });
+        live.names()
+            .insert_user(&session.uid, &account.display_name);
+        self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));
+        self.start_calls(&live);
+        self.live = Some(live);
+        self.emit(ClientEvent::LoggedIn(account));
+        self.connect_realtime(&session, &device);
+    }
+
+    fn connect_realtime(&mut self, session: &Session, device: &DeviceId) {
+        let mut cfg = match config_from_session(session, device, None) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                self.emit(ClientEvent::Error {
+                    message: format!("Realtime updates are unavailable: {e}"),
+                });
+                return;
+            }
+        };
+        cfg.queue_store = self.platform.queue_store(&session.uid);
+        self.platform.tune_realtime(&mut cfg);
+        match RealtimeClient::with_connector(cfg, self.platform.connector()) {
+            Ok(client) => {
+                let (handle, events) = client.into_parts();
+                self.realtime = Some(handle);
+                self.realtime_events = Some(events);
+                self.set_connection(ConnectionState::Connecting);
+            }
+            Err(e) => self.emit(ClientEvent::Error {
+                message: format!("Realtime updates are unavailable: {e}"),
+            }),
+        }
+    }
+
+    /// Starts the account's call task. It ends (hanging up a running call) when its input
+    /// channel closes in [`Self::end_session`].
+    fn start_calls(&mut self, live: &Arc<Live<P::Transport>>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let driver = call::CallDriver::new(
+            live.imei.clone(),
+            self.events.clone(),
+            |id| map::conv_id(ThreadKind::User, id),
+            call::CpalIo,
+        );
+        let signals = Arc::new(call::LiveSignals { live: live.clone() });
+        tokio::spawn(driver.run(signals, rx));
+        self.calls = Some(tx);
+    }
+
+    /// Hands `input` to the call task. Returns `false` when there is none.
+    fn call_input(&self, input: call::CallInput) -> bool {
+        self.calls.as_ref().is_some_and(|tx| tx.send(input).is_ok())
+    }
+
+    /// Stops the realtime client and the account's background tasks.
+    fn end_session(&mut self) {
+        self.calls = None;
+        if let Some(handle) = self.realtime.take() {
+            handle.shutdown();
+        }
+        self.realtime_events = None;
+        if let Some(task) = self.receipts_task.take() {
+            task.abort();
+        }
+        self.stop_sync();
+        self.temp_key = None;
+        self.live = None;
+    }
+
+    /// Ends a running sync (its task is aborted; the phone side times out).
+    fn stop_sync(&mut self) {
+        self.sync_controls = None;
+        self.sync_cancel = None;
+        if let Some(task) = self.sync_task.take()
+            && !task.is_finished()
+        {
+            task.abort();
+            self.emit(ClientEvent::SyncProgress(SyncStatus {
+                phase: SyncPhase::Failed,
+                text: "The sync stopped.".into(),
+            }));
+        }
+    }
+
+    fn start_sync(&mut self) {
+        if self.sync_task.as_ref().is_some_and(|t| !t.is_finished()) {
+            log::info!("a sync is already running");
+            return;
+        }
+        let (Some(live), Some(realtime)) = (self.live.clone(), self.realtime.clone()) else {
+            self.emit(ClientEvent::SyncProgress(SyncStatus {
+                phase: SyncPhase::Failed,
+                text: "Cannot sync while disconnected from Zalo.".into(),
+            }));
+            return;
+        };
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.sync_controls = Some(tx);
+        self.sync_cancel = Some(cancel_tx);
+        log::info!(
+            "sync from phone: starting (one-time key from login: {})",
+            self.temp_key.is_some()
+        );
+        self.sync_task = Some(tokio::spawn(phone_sync(
+            live,
+            realtime,
+            rx,
+            cancel_rx,
+            self.temp_key.take(),
+        )));
+    }
+
+    fn set_connection(&mut self, state: ConnectionState) {
+        if self.connection != state {
+            self.connection = state;
+            self.emit(ClientEvent::Connection(state));
+        }
+    }
+
+    async fn logout(&mut self) {
+        let uid = self.live.as_ref().map(|l| l.uid.clone());
+        self.end_session();
+        if let Some(task) = self.login_task.take() {
+            task.abort();
+        }
+        let p = self.platform.clone();
+        let cleared = blocking(move || {
+            p.clear_queue_store();
+            if let (Some(uid), Ok(root)) = (uid, p.sync_root()) {
+                if let Err(e) = HistoryStore::open(HistoryStore::dir_in(&root, &uid)).clear() {
+                    log::warn!("cannot remove the synced history: {e}");
+                }
+                if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
+                    log::warn!("cannot remove the sync key: {e}");
+                }
+            }
+            p.clear_session()
+        })
+        .await;
+        if let Err(e) = cleared {
+            self.emit(ClientEvent::Error {
+                message: format!("Could not remove the stored session: {e}"),
+            });
+        }
+        self.connection = ConnectionState::Offline;
+        self.emit(ClientEvent::LoggedOut {
+            reason: Some(LOGGED_OUT.into()),
+        });
+    }
+
+    async fn command(&mut self, command: Command) {
+        log::debug!("command: {command:?}");
+        let live = self.live.clone();
+        match command {
+            Command::StartQrLogin if live.is_some() => {
+                log::info!("already signed in; not starting a QR login");
+            }
+            Command::StartQrLogin => self.start_qr(),
+            Command::CancelQrLogin => {
+                if let Some(task) = self.login_task.take() {
+                    task.abort();
+                }
+            }
+            Command::Logout => self.logout().await,
+            Command::LoadConversations => {
+                if let Some(live) = live {
+                    tokio::spawn(load_conversations(live));
+                }
+            }
+            Command::LoadHistory {
+                conv,
+                before,
+                limit,
+            } => match (live, map::parse_conv(&conv)) {
+                (Some(live), Some((ThreadKind::Group, group))) => {
+                    let group = group.to_owned();
+                    tokio::spawn(load_group_history(live, conv, group, before, limit));
+                }
+                (Some(live), Some((ThreadKind::User, uid))) => {
+                    let uid = uid.to_owned();
+                    tokio::spawn(load_synced_history(live, conv, uid, before));
+                }
+                (None, _) => self.emit(ClientEvent::HistoryUnavailable {
+                    conv,
+                    reason: "Not signed in.".into(),
+                }),
+                (_, None) => self.emit(ClientEvent::HistoryUnavailable {
+                    conv,
+                    reason: "Unknown conversation.".into(),
+                }),
+            },
+            Command::SendText {
+                conv,
+                local_id,
+                text,
+            } => match (live, map::parse_conv(&conv)) {
+                (Some(live), Some((ThreadKind::Group, group))) => {
+                    let group = group.to_owned();
+                    tokio::spawn(send_group_text(live, conv, group, local_id, text));
+                }
+                (Some(_), _) => self.emit(ClientEvent::SendFailed {
+                    conv,
+                    local_id,
+                    reason: "sending 1-1 messages is not implemented yet".into(),
+                }),
+                (None, _) => self.emit(ClientEvent::SendFailed {
+                    conv,
+                    local_id,
+                    reason: "not signed in".into(),
+                }),
+            },
+            Command::MarkRead { conv, up_to } => match (live, map::parse_conv(&conv)) {
+                (Some(live), Some((ThreadKind::Group, group))) => {
+                    let group = group.to_owned();
+                    tokio::spawn(mark_group_read(live, group, up_to));
+                }
+                _ => log::debug!("no read receipt for {conv} (1-1 receipts are not implemented)"),
+            },
+            Command::FetchMedia { url } => match live {
+                Some(live) => {
+                    tokio::spawn(fetch_media(live, url));
+                }
+                None => self.emit(ClientEvent::MediaFailed {
+                    url,
+                    reason: "not signed in".into(),
+                }),
+            },
+            Command::React { .. } => self.emit(ClientEvent::Error {
+                message: "Reactions are not supported yet.".into(),
+            }),
+            Command::SyncFromPhone => self.start_sync(),
+            Command::CancelSync => {
+                if let Some(cancel) = &self.sync_cancel {
+                    let _ = cancel.send(true);
+                }
+            }
+            c @ (Command::StartCall { .. }
+            | Command::AnswerCall
+            | Command::DeclineCall
+            | Command::HangUpCall
+            | Command::SetCallMuted { .. }) => self.call_command(c),
+            Command::Shutdown => {}
+        }
+    }
+
+    /// The call commands of [`Self::command`].
+    fn call_command(&mut self, command: Command) {
+        match command {
+            Command::StartCall { conv, peer, video } => {
+                if video {
+                    log::info!("video calls are not supported; calling with voice only");
+                }
+                let input = call::CallInput::Dial {
+                    conv: conv.clone(),
+                    peer: peer.clone(),
+                };
+                if !self.call_input(input) {
+                    self.emit(ClientEvent::CallEnded {
+                        call_id: None,
+                        conv,
+                        peer,
+                        outgoing: true,
+                        video: false,
+                        outcome: zalor_model::CallOutcome::Failed("not signed in".into()),
+                        duration_s: 0,
+                        ts: map::now(),
+                    });
+                }
+            }
+            Command::AnswerCall => {
+                self.call_input(call::CallInput::Answer);
+            }
+            Command::DeclineCall => {
+                self.call_input(call::CallInput::Decline);
+            }
+            Command::HangUpCall => {
+                self.call_input(call::CallInput::HangUp);
+            }
+            Command::SetCallMuted { muted } => {
+                self.call_input(call::CallInput::Mute(muted));
+            }
+            _ => {}
+        }
+    }
+
+    /// Routes the sync controls to the running sync and keeps a login `temp_key`. Returns
+    /// whether `event` was one of those.
+    fn sync_event(&mut self, event: &RealtimeEvent, imei: &str) -> bool {
+        if let Some(control) = sync2::sync_control(event) {
+            let what = match &control {
+                Sync2Control::Status(s) => format!("transfer_status {:?}", s.status),
+                Sync2Control::UploadBatch(b) => {
+                    format!("upload_batch idx {:?} err {}", b.idx, b.err)
+                }
+                Sync2Control::Error(b) => format!("transfer_error idx {:?} err {}", b.idx, b.err),
+                _ => "other".to_owned(),
+            };
+            match &self.sync_controls {
+                Some(tx) if tx.send(control).is_ok() => log::debug!("sync control: {what}"),
+                _ => log::debug!("sync control with no sync running: {what}"),
+            }
+            return true;
+        }
+        if let Some(key) = sync2::temp_key(event, imei, map::now().millis()) {
+            log::info!("a one-time sync key arrived (the phone offered to sync messages)");
+            self.temp_key = Some(key);
+            return true;
+        }
+        false
+    }
+
+    fn realtime_event(&mut self, event: RealtimeEvent) {
+        let Some(live) = self.live.clone() else {
+            return;
+        };
+        if self.sync_event(&event, &live.imei) {
+            return;
+        }
+        match event {
+            RealtimeEvent::Connecting { .. } | RealtimeEvent::Disconnected { .. } => {
+                self.set_connection(ConnectionState::Connecting);
+            }
+            RealtimeEvent::Connected { .. } => self.set_connection(ConnectionState::Online),
+            RealtimeEvent::Terminated(reason) => {
+                self.realtime = None;
+                // A running sync sees its controls end and stops.
+                self.sync_controls = None;
+                match map::terminal_text(&reason) {
+                    Some(text) => {
+                        log::warn!("realtime ended: {text}");
+                        self.connection = ConnectionState::Offline;
+                        self.emit(ClientEvent::Terminated { reason: text });
+                    }
+                    None => self.set_connection(ConnectionState::Offline),
+                }
+            }
+            RealtimeEvent::Message(m) => {
+                let g = map::group_msg(&m);
+                live.message(m.thread, &m.thread_id, g);
+            }
+            RealtimeEvent::Delivered(d) => {
+                if let (Some(thread), Some(msg)) = (&d.thread_id, &d.msg_id) {
+                    self.emit(ClientEvent::Receipt {
+                        conv: map::conv_id(d.thread, thread),
+                        msg: MsgId::new(msg),
+                        seen: d.seen || !d.seen_uids.is_empty(),
+                    });
+                }
+            }
+            RealtimeEvent::Seen(s) => {
+                if let (Some(thread), Some(msg)) = (&s.thread_id, &s.msg_id) {
+                    self.emit(ClientEvent::Receipt {
+                        conv: map::conv_id(s.thread, thread),
+                        msg: MsgId::new(msg),
+                        seen: true,
+                    });
+                }
+            }
+            RealtimeEvent::ClearUnread(c) => {
+                if let Some(thread) = &c.thread_id {
+                    self.emit(ClientEvent::UnreadCleared {
+                        conv: map::conv_id(c.thread, thread),
+                    });
+                }
+            }
+            RealtimeEvent::Reaction(r) => {
+                let conv = map::conv_id(r.thread, &r.thread_id);
+                let user = map::sender(&r.uid_from, &live.uid);
+                let emoji = map::reaction_emoji(&r.icon);
+                let mut targets: Vec<String> = r
+                    .targets
+                    .iter()
+                    .filter_map(|t| t.global_msg_id.clone())
+                    .collect();
+                if targets.is_empty() {
+                    targets.extend(r.msg_id.clone());
+                }
+                for msg in targets {
+                    self.emit(ClientEvent::ReactionChanged {
+                        conv: conv.clone(),
+                        msg: MsgId::new(msg),
+                        user: user.clone(),
+                        emoji: emoji.clone(),
+                    });
+                }
+            }
+            RealtimeEvent::Undo(u) => {
+                log::info!(
+                    "a message was recalled in {}; recalls are not shown yet",
+                    u.thread_id
+                );
+            }
+            RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {
+                let c = *c;
+                if !self.call_input(call::CallInput::Control {
+                    act: c.act,
+                    data: c.data,
+                    ts: c.ts,
+                }) {
+                    log::info!("a voip control arrived with no call task running");
+                }
+            }
+            RealtimeEvent::FrameError { cmd, error, .. } => {
+                log::warn!("realtime frame error (cmd {cmd:?}): {error}");
+            }
+            other => log::debug!("realtime event not mapped: {}", short_name(&other)),
+        }
+    }
+}
+
+fn short_name(event: &RealtimeEvent) -> String {
+    let debug = format!("{event:?}");
+    debug
+        .split(['(', ' ', '{'])
+        .next()
+        .unwrap_or_default()
+        .to_owned()
+}

@@ -1,0 +1,19 @@
+{
+  "name": "zalor-web-capture",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Headed-browser traffic capture for Zalo Web (chat.zalo.me), for zalor",
+  "license": "BSD-3-Clause",
+  "bin": { "zalor-web-capture": "zalor-web-capture" },
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "install-browser": "playwright install chromium"
+  },
+  "dependencies": {
+    "playwright": "1.65.2"
+  },
+  "devDependencies": {
+    "ws": "^8.18.0"
+  },
+  "engines": { "node": ">=20" }
+}

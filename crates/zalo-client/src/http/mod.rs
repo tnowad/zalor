@@ -1,0 +1,678 @@
+//! HTTP layer: the [`Transport`] trait, the shared [`CookieJar`], and
+//! [`ApiClient`], which builds Zalo requests and unwraps the response
+//! envelope.
+//!
+//! Request shape (`docs/re/pc-network.md` §2): `{host}{path}?zpw_ver=..&zpw_type=..`
+//! followed by the codec's fields (`params=...`, or the `ParamCipher` set) for
+//! GET, or with those fields as an `x-www-form-urlencoded` body for POST.
+//! Only post-login session calls (and the quality-of-service upload) carry
+//! `zpw_ver`/`zpw_type`; the
+//! login calls (`getServerInfo`, `reqqr`, `getLoginInfo`) send `type` and
+//! `client_version` inside the signed fields instead
+//! (`docs/re/capture-2026-12-06-qr-login.md` §2.2), see [`CommonQuery`].
+//! Responses are `{error_code, error_message, data}`; when `data` is a string
+//! it is decrypted by the codec and may hold a second envelope
+//! (`zca-js/src/utils.ts` `handleZaloResponse`, MIT, © RFS-ADRENO et al.).
+//! The envelope rules live in [`zalo_proto::session`] ([`parse_envelope`]).
+
+mod cookies;
+mod reqwest_transport;
+
+use std::future::Future;
+use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::time::Duration;
+
+use serde_json::Value;
+use thiserror::Error;
+use url::Url;
+
+pub use cookies::{APP_COOKIE_DOMAINS, APP_COOKIE_TTL_SECS, CookieJar, StoredCookie};
+pub use reqwest_transport::ReqwestTransport;
+
+use zalo_proto::session as envelope;
+
+use crate::codec::{EncodedParams, Params, RequestCodec};
+use crate::endpoints;
+use crate::error::{Error, Result};
+use crate::hosts::{DomainType, HostMap};
+
+/// `zpw_ver` of Zalo PC 26.11.20 (`getClientVersion()`), [`zalo_proto::ZPW_VER`].
+pub const DEFAULT_ZPW_VER: u32 = zalo_proto::ZPW_VER;
+/// `zpw_type` for the web bundle; Zalo PC overrides it per OS.
+pub const ZPW_TYPE_WEB: u32 = 30;
+pub const ZPW_TYPE_MAC: u32 = zalo_proto::ZpwType::Mac.code();
+pub const ZPW_TYPE_WINDOWS: u32 = zalo_proto::ZpwType::Windows.code();
+pub const ZPW_TYPE_LINUX: u32 = zalo_proto::ZpwType::Linux.code();
+
+/// The `zpw_type` Zalo PC uses on this OS (main.js `iqBP`).
+pub fn native_zpw_type() -> u32 {
+    if cfg!(target_os = "macos") {
+        ZPW_TYPE_MAC
+    } else if cfg!(target_os = "windows") {
+        ZPW_TYPE_WINDOWS
+    } else {
+        ZPW_TYPE_LINUX
+    }
+}
+
+/// Identity of this client, sent with every request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ClientInfo {
+    pub zpw_ver: u32,
+    pub zpw_type: u32,
+    /// Device id (see [`crate::imei`]).
+    pub imei: String,
+    /// `os.hostname()` in the official client.
+    pub computer_name: String,
+    /// `vi` or `en`.
+    pub language: String,
+}
+
+impl ClientInfo {
+    pub fn new(imei: impl Into<String>, computer_name: impl Into<String>) -> Self {
+        Self {
+            zpw_ver: DEFAULT_ZPW_VER,
+            zpw_type: native_zpw_type(),
+            imei: imei.into(),
+            computer_name: computer_name.into(),
+            language: "vi".into(),
+        }
+    }
+
+    /// `zpw_ver=..&zpw_type=..` (`_getCommonParams`).
+    pub fn common_query(&self) -> [(String, String); 2] {
+        [
+            ("zpw_ver".into(), self.zpw_ver.to_string()),
+            ("zpw_type".into(), self.zpw_type.to_string()),
+        ]
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Method {
+    Get,
+    Post,
+}
+
+/// A fully built HTTP request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpRequest {
+    pub method: Method,
+    pub url: Url,
+    pub headers: Vec<(String, String)>,
+    /// `application/x-www-form-urlencoded` body fields (POST).
+    pub form: Option<Vec<(String, String)>>,
+    pub timeout: Option<Duration>,
+}
+
+/// A raw HTTP response.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HttpResponse {
+    pub status: u16,
+    pub body: String,
+}
+
+/// Failure below HTTP.
+#[derive(Debug, Clone, Error, PartialEq, Eq)]
+pub enum TransportError {
+    /// DNS, TCP or TLS failure: the request never reached the server.
+    #[error("connect: {0}")]
+    Connect(String),
+    #[error("timed out")]
+    Timeout,
+    #[error("{0}")]
+    Other(String),
+}
+
+/// Sends HTTP requests. Implementations must attach cookies from
+/// [`Transport::cookie_jar`] and store every `Set-Cookie` they receive in it.
+///
+/// [`ReqwestTransport`] is the real one; tests use an in-memory fake.
+pub trait Transport: Send + Sync {
+    fn send(
+        &self,
+        req: HttpRequest,
+    ) -> impl Future<Output = Result<HttpResponse, TransportError>> + Send;
+    fn cookie_jar(&self) -> &CookieJar;
+
+    /// `GET url` and return the status and the raw body bytes, for binary
+    /// downloads (Sync V2 batch files). Cookies from the jar are attached as
+    /// for [`Transport::send`]. Transports that cannot download say so.
+    fn get_bytes(
+        &self,
+        url: Url,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<(u16, Vec<u8>), TransportError>> + Send {
+        let _ = (url, timeout);
+        async {
+            Err(TransportError::Other(
+                "this transport cannot download files".into(),
+            ))
+        }
+    }
+}
+
+/// A shared transport (one connection pool and cookie jar for several
+/// clients, or a test double the test keeps a handle to).
+impl<T: Transport> Transport for std::sync::Arc<T> {
+    fn send(
+        &self,
+        req: HttpRequest,
+    ) -> impl Future<Output = Result<HttpResponse, TransportError>> + Send {
+        T::send(self, req)
+    }
+
+    fn cookie_jar(&self) -> &CookieJar {
+        T::cookie_jar(self)
+    }
+
+    fn get_bytes(
+        &self,
+        url: Url,
+        timeout: Duration,
+    ) -> impl Future<Output = Result<(u16, Vec<u8>), TransportError>> + Send {
+        T::get_bytes(self, url, timeout)
+    }
+}
+
+/// Where a request goes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Target {
+    /// `{active host of domain}{path}`, with failover.
+    Domain(DomainType, String),
+    /// An absolute URL (QR polling URLs, websocket-adjacent URLs).
+    Url(String),
+}
+
+/// The common fields put at the start of the query string.
+///
+/// Observed on the wire (`docs/re/capture-2026-12-06-qr-login.md` §2.2):
+/// the login calls `getServerInfo`, `reqqr` and `getLoginInfo` and the QR
+/// long-polls carry none ([`CommonQuery::None`]); post-login session calls
+/// (`keepalive`, `changefgtobg`, ...) carry `zpw_ver` and `zpw_type`
+/// ([`CommonQuery::Version`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CommonQuery {
+    /// Nothing: the login calls and absolute poll URLs.
+    None,
+    /// `zpw_ver` and `zpw_type` (`_getCommonParams`), the default, for
+    /// post-login session calls.
+    Version,
+    /// `zpw_ver`, `zpw_type` and `imei`. Never seen on the wire: no captured
+    /// call has `imei` next to `zpw_ver`/`zpw_type` (capture ambiguity 4).
+    /// Kept for the anti-censorship path (`pc-network.md` §1.5), unverified.
+    VersionAndImei,
+}
+
+/// One Zalo API call, before encoding.
+#[derive(Debug, Clone, PartialEq)]
+pub struct ApiRequest {
+    pub method: Method,
+    pub target: Target,
+    /// The signkey tag passed to the codec (`reqqr`, `getlogininfo`, ...).
+    pub api: String,
+    /// Plaintext params object, handed to the codec as JSON in field order.
+    /// `None` sends no params.
+    pub params: Option<Params>,
+    /// Extra unsigned query fields, appended after the codec's fields.
+    pub query: Vec<(String, String)>,
+    /// Which common fields start the query string.
+    pub common_query: CommonQuery,
+    /// Decrypt a string `data` with the codec (`false` for plain endpoints).
+    pub encrypted_response: bool,
+    /// Retry on the next host after a 4xx/5xx (connect errors always retry).
+    /// Defaults to `true` for GET and `false` for POST, so a POST that may
+    /// have been processed is never sent twice.
+    pub retry_on_status: bool,
+    pub timeout: Option<Duration>,
+}
+
+impl ApiRequest {
+    pub fn new(method: Method, target: Target) -> Self {
+        Self {
+            method,
+            target,
+            api: String::new(),
+            params: None,
+            query: Vec::new(),
+            common_query: CommonQuery::Version,
+            encrypted_response: true,
+            retry_on_status: method == Method::Get,
+            timeout: None,
+        }
+    }
+
+    pub fn get(domain: DomainType, path: impl Into<String>) -> Self {
+        Self::new(Method::Get, Target::Domain(domain, path.into()))
+    }
+
+    pub fn post(domain: DomainType, path: impl Into<String>) -> Self {
+        Self::new(Method::Post, Target::Domain(domain, path.into()))
+    }
+
+    pub fn get_url(url: impl Into<String>) -> Self {
+        Self::new(Method::Get, Target::Url(url.into()))
+    }
+
+    /// A request for an Appendix A command id.
+    pub fn command(method: Method, command_id: u32) -> Option<Self> {
+        let e = endpoints::by_command(command_id)?;
+        Some(Self::new(
+            method,
+            Target::Domain(e.domain, e.path.to_owned()),
+        ))
+    }
+
+    #[must_use]
+    pub fn api(mut self, api: impl Into<String>) -> Self {
+        self.api = api.into();
+        self
+    }
+
+    #[must_use]
+    pub fn params(mut self, params: Params) -> Self {
+        self.params = Some(params);
+        self
+    }
+
+    #[must_use]
+    pub fn query(mut self, key: impl Into<String>, value: impl Into<String>) -> Self {
+        self.query.push((key.into(), value.into()));
+        self
+    }
+
+    #[must_use]
+    pub fn without_common_query(mut self) -> Self {
+        self.common_query = CommonQuery::None;
+        self
+    }
+
+    /// `zpw_ver`, `zpw_type` and `imei` in the query.
+    #[must_use]
+    pub fn with_imei_query(mut self) -> Self {
+        self.common_query = CommonQuery::VersionAndImei;
+        self
+    }
+
+    #[must_use]
+    pub fn plain_response(mut self) -> Self {
+        self.encrypted_response = false;
+        self
+    }
+
+    #[must_use]
+    pub fn retry_on_status(mut self, retry: bool) -> Self {
+        self.retry_on_status = retry;
+        self
+    }
+
+    #[must_use]
+    pub fn timeout(mut self, timeout: Duration) -> Self {
+        self.timeout = Some(timeout);
+        self
+    }
+}
+
+/// Zalo API client over a [`Transport`].
+pub struct ApiClient<T> {
+    transport: T,
+    info: ClientInfo,
+    hosts: Mutex<HostMap>,
+}
+
+impl<T: Transport> ApiClient<T> {
+    pub fn new(transport: T, info: ClientInfo, hosts: HostMap) -> Self {
+        Self {
+            transport,
+            info,
+            hosts: Mutex::new(hosts),
+        }
+    }
+
+    pub fn info(&self) -> &ClientInfo {
+        &self.info
+    }
+
+    pub fn transport(&self) -> &T {
+        &self.transport
+    }
+
+    pub fn cookie_jar(&self) -> &CookieJar {
+        self.transport.cookie_jar()
+    }
+
+    /// The host map. Do not hold the guard across an `.await`.
+    pub fn hosts(&self) -> MutexGuard<'_, HostMap> {
+        self.hosts.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Sends `req` encoded with `codec` and returns the envelope's `data`,
+    /// decrypted and parsed.
+    pub async fn call(&self, req: &ApiRequest, codec: &dyn RequestCodec) -> Result<Value> {
+        let encoded = match &req.params {
+            Some(p) => codec.encode_params(&req.api, &p.to_json())?,
+            None => EncodedParams::default(),
+        };
+        let resp = self.send_with_failover(req, &encoded).await?;
+        let codec = req.encrypted_response.then_some(codec);
+        parse_envelope(&resp.body, codec, &encoded)
+    }
+
+    /// Sends `req` without params encoding or envelope handling and returns
+    /// the raw response, whatever its status. Used for QR long-polls, where
+    /// HTTP 408 means "still waiting".
+    pub async fn call_raw(&self, req: &ApiRequest) -> Result<HttpResponse> {
+        let url = self.build_url(req, &self.base_for(req)?, &EncodedParams::default())?;
+        let http = Self::http_request(req, url, &EncodedParams::default());
+        Ok(self.transport.send(http).await?)
+    }
+
+    fn base_for(&self, req: &ApiRequest) -> Result<String> {
+        match &req.target {
+            Target::Domain(d, _) => self.hosts().active_host(*d).ok_or(Error::NoHost(*d)),
+            Target::Url(u) => Ok(u.clone()),
+        }
+    }
+
+    async fn send_with_failover(
+        &self,
+        req: &ApiRequest,
+        encoded: &EncodedParams,
+    ) -> Result<HttpResponse> {
+        let attempts = match &req.target {
+            Target::Domain(d, _) => self.hosts().host_count(*d).max(1),
+            Target::Url(_) => 1,
+        };
+        let mut attempt = 0;
+        loop {
+            attempt += 1;
+            let base = self.base_for(req)?;
+            let url = self.build_url(req, &base, encoded)?;
+            let http = Self::http_request(req, url, encoded);
+            let domain = match &req.target {
+                Target::Domain(d, _) => Some(*d),
+                Target::Url(_) => None,
+            };
+            let can_retry = attempt < attempts;
+            match self.transport.send(http).await {
+                Err(TransportError::Connect(msg)) => {
+                    let switched = domain.is_some_and(|d| self.hosts().report_failure(d, &base));
+                    if !(switched && can_retry) {
+                        return Err(TransportError::Connect(msg).into());
+                    }
+                }
+                Err(e) => return Err(e.into()),
+                Ok(resp) if resp.status >= 400 => {
+                    let switched = domain.is_some_and(|d| self.hosts().report_failure(d, &base));
+                    if !(switched && can_retry && req.retry_on_status) {
+                        return Err(Error::Http {
+                            status: resp.status,
+                            body: resp.body,
+                        });
+                    }
+                }
+                Ok(resp) => return Ok(resp),
+            }
+        }
+    }
+
+    fn build_url(&self, req: &ApiRequest, base: &str, encoded: &EncodedParams) -> Result<Url> {
+        let raw = match &req.target {
+            Target::Domain(_, path) => format!("{base}{path}"),
+            Target::Url(_) => base.to_owned(),
+        };
+        let mut url = Url::parse(&raw).map_err(|e| Error::Url(format!("{raw}: {e}")))?;
+        let mut pairs: Vec<(String, String)> = Vec::new();
+        if req.common_query != CommonQuery::None {
+            pairs.extend(self.info.common_query());
+        }
+        if req.common_query == CommonQuery::VersionAndImei {
+            pairs.push(("imei".into(), self.info.imei.clone()));
+        }
+        if req.method == Method::Get {
+            pairs.extend(encoded.fields.iter().cloned());
+        }
+        pairs.extend(req.query.iter().cloned());
+        if !pairs.is_empty() {
+            let mut q = url.query_pairs_mut();
+            for (k, v) in &pairs {
+                q.append_pair(k, v);
+            }
+        }
+        Ok(url)
+    }
+
+    fn http_request(req: &ApiRequest, url: Url, encoded: &EncodedParams) -> HttpRequest {
+        let form = (req.method == Method::Post).then(|| encoded.fields.clone());
+        HttpRequest {
+            method: req.method,
+            url,
+            headers: Vec::new(),
+            form,
+            timeout: req.timeout,
+        }
+    }
+}
+
+/// Unwraps `{error_code, error_message, data}` with
+/// [`zalo_proto::session`]'s decoder.
+///
+/// A non-zero code (`error_code`, a numeric string, or `error` when
+/// `error_code` is absent) becomes [`Error::Api`]. A string `data` is
+/// decrypted with `codec` (when given): an inner envelope is checked the same
+/// way and its `data` returned, other JSON is returned as-is, and text that is
+/// not JSON comes back as a string. Any other `data` is returned as-is.
+pub fn parse_envelope(
+    body: &str,
+    codec: Option<&dyn RequestCodec>,
+    encoded: &EncodedParams,
+) -> Result<Value> {
+    match (envelope::decode_outer(body.as_bytes())?, codec) {
+        (Value::String(s), Some(codec)) => Ok(envelope::decode_inner(
+            &codec.decode_response(encoded, &s)?,
+        )?),
+        (data, _) => Ok(data),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::error::ApiCode;
+    use crate::testing::{FakeSession, ScriptedTransport};
+    use serde_json::json;
+
+    fn client(t: ScriptedTransport, hosts: HostMap) -> ApiClient<ScriptedTransport> {
+        let mut info = ClientInfo::new("imei-1", "box");
+        info.zpw_type = ZPW_TYPE_LINUX;
+        ApiClient::new(t, info, hosts)
+    }
+
+    fn chat_hosts() -> HostMap {
+        HostMap::from_login(&json!({
+            "zpw_service_map_v3": { "chat": ["https://a.chat", "https://b.chat"] }
+        }))
+    }
+
+    #[tokio::test]
+    async fn get_builds_query_and_decodes_two_layer_envelope() {
+        let t = ScriptedTransport::new();
+        let inner = r#"{"error_code":0,"error_message":"","data":{"ok":1}}"#;
+        t.push_ok(
+            "https://a.chat/api/message/typing",
+            200,
+            &json!({
+                "error_code": 0, "error_message": "", "data": format!("s:{inner}")
+            })
+            .to_string(),
+        );
+        let c = client(t, chat_hosts());
+        let req = ApiRequest::get(DomainType::Chat, "/api/message/typing")
+            .params(Params::new().with("toid", "1"))
+            .query("nretry", "0");
+        let data = c.call(&req, &FakeSession).await.unwrap();
+        assert_eq!(data, json!({"ok": 1}));
+        let sent = c.transport().requests();
+        assert_eq!(sent.len(), 1);
+        assert_eq!(
+            sent[0].url.as_str(),
+            "https://a.chat/api/message/typing?zpw_ver=698&zpw_type=25&params=s%3A%7B%22toid%22%3A%221%22%7D&nretry=0"
+        );
+        assert!(sent[0].form.is_none());
+    }
+
+    #[tokio::test]
+    async fn post_puts_params_in_form_body() {
+        let t = ScriptedTransport::new();
+        t.push_ok(
+            "https://a.chat/api/message/sms",
+            200,
+            r#"{"error_code":0,"data":{"msgId":"9"}}"#,
+        );
+        let c = client(t, chat_hosts());
+        let req = ApiRequest::command(Method::Post, 11151)
+            .unwrap()
+            .params(Params::new().with("message", "hi"));
+        let data = c.call(&req, &FakeSession).await.unwrap();
+        assert_eq!(data["msgId"], "9");
+        let sent = c.transport().requests();
+        assert_eq!(
+            sent[0].url.as_str(),
+            "https://a.chat/api/message/sms?zpw_ver=698&zpw_type=25"
+        );
+        assert_eq!(
+            sent[0].form,
+            Some(vec![(
+                "params".to_owned(),
+                r#"s:{"message":"hi"}"#.to_owned()
+            )])
+        );
+    }
+
+    #[tokio::test]
+    async fn outer_and_inner_error_codes_map_to_api_errors() {
+        let t = ScriptedTransport::new();
+        t.push_ok(
+            "https://a.chat/",
+            200,
+            r#"{"error_code":18060,"error_message":"Invalid encryption protocol","data":null}"#,
+        );
+        t.push_ok("https://a.chat/", 200, &json!({
+            "error_code": 0,
+            "data": "s:{\"error_code\":18022,\"error_message\":\"Invalid Signature\",\"data\":null}"
+        }).to_string());
+        t.push_ok("https://a.chat/", 200, "<html>");
+        let c = client(t, chat_hosts());
+        let req = ApiRequest::get(DomainType::Chat, "/x").params(Params::new());
+        let e = c.call(&req, &FakeSession).await.unwrap_err();
+        assert_eq!(e.api_code(), Some(ApiCode::InvalidEncryptionProtocol));
+        let e = c.call(&req, &FakeSession).await.unwrap_err();
+        assert_eq!(e.api_code(), Some(ApiCode::InvalidSignature));
+        let e = c.call(&req, &FakeSession).await.unwrap_err();
+        assert!(matches!(e, Error::Envelope(_)), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn connect_error_fails_over_to_next_host() {
+        let t = ScriptedTransport::new();
+        t.push_err("https://a.chat/", TransportError::Connect("refused".into()));
+        t.push_ok("https://b.chat/", 200, r#"{"error_code":0,"data":{"n":2}}"#);
+        let c = client(t, chat_hosts());
+        let req = ApiRequest::get(DomainType::Chat, "/y");
+        assert_eq!(c.call(&req, &FakeSession).await.unwrap(), json!({"n": 2}));
+        assert_eq!(
+            c.hosts().active_host(DomainType::Chat).as_deref(),
+            Some("https://b.chat")
+        );
+    }
+
+    #[tokio::test]
+    async fn http_5xx_retries_get_but_not_post() {
+        let t = ScriptedTransport::new();
+        t.push_ok("https://a.chat/", 502, "bad gateway");
+        t.push_ok("https://b.chat/", 200, r#"{"error_code":0,"data":1}"#);
+        let c = client(t, chat_hosts());
+        let req = ApiRequest::get(DomainType::Chat, "/z");
+        assert_eq!(c.call(&req, &FakeSession).await.unwrap(), json!(1));
+
+        // POST: the host is switched for later calls, but the request is not resent.
+        let t = ScriptedTransport::new();
+        t.push_ok("https://a.chat/", 500, "oops");
+        let c = client(t, chat_hosts());
+        let req = ApiRequest::post(DomainType::Chat, "/z").params(Params::new());
+        let e = c.call(&req, &FakeSession).await.unwrap_err();
+        assert!(matches!(e, Error::Http { status: 500, .. }), "{e:?}");
+        assert_eq!(
+            c.hosts().active_host(DomainType::Chat).as_deref(),
+            Some("https://b.chat")
+        );
+        assert_eq!(c.transport().requests().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn all_hosts_down_reports_last_error() {
+        let t = ScriptedTransport::new();
+        t.push_err("https://a.chat/", TransportError::Connect("down".into()));
+        t.push_err("https://b.chat/", TransportError::Connect("down".into()));
+        let c = client(t, chat_hosts());
+        let e = c
+            .call(&ApiRequest::get(DomainType::Chat, "/"), &FakeSession)
+            .await
+            .unwrap_err();
+        assert!(
+            matches!(e, Error::Transport(TransportError::Connect(_))),
+            "{e:?}"
+        );
+        assert_eq!(c.transport().requests().len(), 2);
+    }
+
+    #[tokio::test]
+    async fn imei_query_and_raw_calls() {
+        let t = ScriptedTransport::new();
+        t.push_ok(
+            "https://wpa.zaloapp.com/api/login/x?zpw_ver=698&zpw_type=25&imei=imei-1&a=b",
+            408,
+            "",
+        );
+        let c = client(t, HostMap::new());
+        let req = ApiRequest::get(DomainType::Auth, "/api/login/x")
+            .with_imei_query()
+            .query("a", "b");
+        let resp = c.call_raw(&req).await.unwrap();
+        assert_eq!(resp.status, 408);
+    }
+
+    #[tokio::test]
+    async fn unknown_domain_has_no_host() {
+        let c = client(ScriptedTransport::new(), HostMap::new());
+        let e = c
+            .call(&ApiRequest::get(DomainType::Profile, "/p"), &FakeSession)
+            .await
+            .unwrap_err();
+        assert!(matches!(e, Error::NoHost(DomainType::Profile)));
+    }
+
+    #[test]
+    fn plain_data_is_passed_through() {
+        let enc = EncodedParams::default();
+        let v = parse_envelope(r#"{"error_code":0,"data":"plain"}"#, None, &enc).unwrap();
+        assert_eq!(v, json!("plain"));
+        let e = parse_envelope(r#"{"error_code":"19000","error_message":"x"}"#, None, &enc)
+            .unwrap_err();
+        assert_eq!(e.api_code(), Some(ApiCode::EncryptionRefused));
+        // `error` stands in for a missing `error_code` (QR confirm "waiting").
+        let e = parse_envelope(r#"{"error":-10,"errorMsg":"wait"}"#, None, &enc).unwrap_err();
+        assert_eq!(e.api_code(), Some(ApiCode::QrPending));
+        assert_eq!(e.to_string(), "Zalo error -10: wait");
+        let e = parse_envelope(r#"{"data":1}"#, None, &enc).unwrap_err();
+        assert!(matches!(e, Error::Envelope(_)), "{e:?}");
+        // Decrypted text that is not JSON is returned as a string.
+        let v = parse_envelope(
+            r#"{"error_code":0,"data":"s:hello"}"#,
+            Some(&FakeSession),
+            &enc,
+        )
+        .unwrap();
+        assert_eq!(v, json!("hello"));
+    }
+}

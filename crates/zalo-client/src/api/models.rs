@@ -1,0 +1,320 @@
+//! Response types shared by several calls (`docs/re/web-api-catalog.md` §4,
+//! §5.2, §9 "Shared response types").
+//!
+//! Every struct is `#[serde(default)]` and keeps fields it does not name in
+//! `extra`, because many arrays came back empty in capture `web-1` and their
+//! item shapes are only partly known. Ids accept a string or a number
+//! ([`NumStr`]); fields seen as both int and string are [`IntOrStr`].
+
+use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
+
+use super::types::{IntOrStr, NumStr};
+
+/// A user profile (`me-v2` `data.profile`, `getfriends` items,
+/// `getprofiles/v2` `changed_profiles` values), §4.1.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Profile {
+    pub user_id: NumStr,
+    pub username: String,
+    pub display_name: String,
+    pub zalo_name: String,
+    pub avatar: String,
+    pub bgavatar: String,
+    pub cover: String,
+    pub gender: i64,
+    /// A string in `me-v2` / `getprofiles/v2`, an int in `getfriends`.
+    pub dob: IntOrStr,
+    pub sdob: String,
+    pub status: String,
+    pub phone_number: NumStr,
+    pub is_fr: i64,
+    pub is_blocked: i64,
+    pub last_action_time: IntOrStr,
+    pub last_update_time: IntOrStr,
+    pub is_active: i64,
+    pub key: IntOrStr,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    #[serde(rename = "isActivePC")]
+    pub is_active_pc: i64,
+    pub is_active_web: i64,
+    pub is_valid: i64,
+    pub user_key: String,
+    pub account_status: i64,
+    pub oa_info: Option<OaInfo>,
+    #[serde(rename = "user_mode")]
+    pub user_mode: i64,
+    pub global_id: String,
+    pub biz_pkg: Option<BizPkg>,
+    pub created_ts: IntOrStr,
+    pub is_enterprise_account: i64,
+    #[serde(rename = "oa_status")]
+    pub oa_status: Option<Value>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl Profile {
+    /// `displayName`, else `zaloName`, else the uid.
+    pub fn name(&self) -> &str {
+        [&self.display_name, &self.zalo_name]
+            .into_iter()
+            .find(|s| !s.is_empty())
+            .map_or(self.user_id.as_str(), String::as_str)
+    }
+}
+
+/// Official-account info. The middle five fields are `{label, value, icon}`
+/// objects; kept as raw values.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OaInfo {
+    pub description: Value,
+    pub app_url: Value,
+    pub hotline: Value,
+    pub category: Value,
+    pub website: Value,
+    pub address: Value,
+    pub open_time: Value,
+    #[serde(rename = "group_msg")]
+    pub group_msg: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `bizPkg`: `{label: null | {bg_color, VI, title_color, EN}, pkgId}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct BizPkg {
+    pub label: Option<Value>,
+    pub pkg_id: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `getminiprofiles` values.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MiniProfile {
+    pub user_id: NumStr,
+    pub avatar: String,
+    pub global_id: String,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    pub biz_pkg: Option<BizPkg>,
+    pub oa_info: Option<OaInfo>,
+    pub zalo_name: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `social/group/members` `profiles` values.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct MemberProfile {
+    pub display_name: String,
+    pub zalo_name: String,
+    pub avatar: String,
+    pub account_status: i64,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    pub last_update_time: IntOrStr,
+    pub global_id: String,
+    pub id: NumStr,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `getmg-v2` `gridInfoMap` values, §4.2. Members are not inline
+/// (`memberIds` is empty); they come from `memVerList` and
+/// [`super::GetGroupMembers`].
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GroupInfo {
+    pub group_id: NumStr,
+    pub name: String,
+    pub desc: String,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    pub creator_id: NumStr,
+    pub version: NumStr,
+    pub avt: String,
+    pub full_avt: String,
+    pub member_ids: Vec<NumStr>,
+    pub admin_ids: Vec<NumStr>,
+    pub current_mems: Vec<Value>,
+    pub update_mems: Vec<Value>,
+    /// `"<uid>_<version>"` entries; feed them to [`super::GetGroupMembers`].
+    pub mem_ver_list: Vec<String>,
+    pub admins: Vec<Value>,
+    pub has_more_member: i64,
+    pub sub_type: i64,
+    pub total_member: i64,
+    pub max_member: i64,
+    pub setting: Option<GroupSetting>,
+    pub created_time: i64,
+    pub visibility: i64,
+    pub global_id: String,
+    pub e2ee: i64,
+    pub status: i64,
+    pub pending_approve: Option<Value>,
+    pub extra_info: Option<Value>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `GroupInfo.setting` (ints per zca-js `GroupSetting`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GroupSetting {
+    pub block_name: i64,
+    pub sign_admin_msg: i64,
+    pub add_member_only: i64,
+    pub set_topic_only: i64,
+    pub enable_msg_history: i64,
+    pub lock_create_post: i64,
+    pub lock_create_poll: i64,
+    pub join_appr: i64,
+    pub bann_feature: i64,
+    pub dirty_media: i64,
+    pub ban_duration: i64,
+    pub lock_send_msg: i64,
+    pub lock_view_member: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A `getmute` entry.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Mute {
+    pub id: NumStr,
+    pub duration: i64,
+    pub start_time: i64,
+    pub system_time: i64,
+    pub current_time: i64,
+    pub mute_mode: i64,
+    pub advanced: Option<Value>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// An `alias/list/v2` item.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Alias {
+    pub user_id: NumStr,
+    pub alias: String,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A `clearUnreads` entry: the thread `idTo` was read up to `lastMsgId`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ClearUnread {
+    pub action_id: NumStr,
+    pub id_to: NumStr,
+    pub last_msg_id: NumStr,
+    pub is_group: i64,
+    #[serde(rename = "type")]
+    pub kind: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A message, in the websocket cmd 521 `groupMsgs[]` shape (§5.2), which the
+/// bundle also uses for `getrecentv2` and `get-last-msgs` items.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct GroupMsg {
+    pub action_id: NumStr,
+    pub msg_id: NumStr,
+    pub cli_msg_id: NumStr,
+    /// `webchat` for text; other values for stickers, photos, links, ...
+    pub msg_type: String,
+    pub uid_from: NumStr,
+    pub id_to: NumStr,
+    pub d_name: String,
+    /// Milliseconds since the epoch, as a string.
+    pub ts: NumStr,
+    pub status: i64,
+    /// A string for text messages, an object otherwise.
+    pub content: Value,
+    pub notify: NumStr,
+    pub ttl: i64,
+    pub user_id: NumStr,
+    pub uin: NumStr,
+    pub top_out: Value,
+    pub top_out_time_out: Value,
+    pub top_out_impr_time_out: Value,
+    pub property_ext: Option<Value>,
+    pub params_ext: Option<ParamsExt>,
+    pub cmd: i64,
+    pub st: i64,
+    pub at: i64,
+    pub real_msg_id: NumStr,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// A 1-1 message. **Shape not captured** (no cmd 501 in `web-1`); assumed to
+/// be the group shape, as in zca-js `TMessage`.
+pub type UserMsg = GroupMsg;
+
+impl GroupMsg {
+    /// The text of a text message.
+    pub fn text(&self) -> Option<&str> {
+        self.content.as_str()
+    }
+
+    /// A one-line description: the text, or `[msgType] title/href` for
+    /// structured content.
+    pub fn preview(&self) -> String {
+        if let Some(t) = self.text() {
+            return t.to_owned();
+        }
+        let detail = ["title", "description", "href"]
+            .iter()
+            .find_map(|k| {
+                self.content
+                    .get(*k)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+            })
+            .unwrap_or_default();
+        let kind = if self.msg_type.is_empty() {
+            "message"
+        } else {
+            &self.msg_type
+        };
+        if detail.is_empty() {
+            format!("[{kind}]")
+        } else {
+            format!("[{kind}] {detail}")
+        }
+    }
+
+    /// `ts` in milliseconds.
+    pub fn ts_ms(&self) -> Option<u64> {
+        self.ts.as_u64()
+    }
+
+    /// The unread count the server attached (`paramsExt.countUnread`).
+    pub fn count_unread(&self) -> Option<i64> {
+        self.params_ext.as_ref().map(|p| p.count_unread)
+    }
+}
+
+/// `GroupMsg.paramsExt`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct ParamsExt {
+    pub count_unread: i64,
+    pub contain_type: i64,
+    pub platform_type: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}

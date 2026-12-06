@@ -1,0 +1,205 @@
+//! What flows between the client and the UI.
+
+use crate::domain::{
+    Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
+    QrImage, SyncStatus,
+};
+use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+
+/// Something the client (network side) reports. Applied with [`crate::State::apply`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ClientEvent {
+    /// A new login QR code is ready to be scanned.
+    QrReady {
+        image: QrImage,
+        expires_at: Option<Timestamp>,
+    },
+    /// The phone scanned the QR code and waits for the user to confirm.
+    QrScanned {
+        display_name: String,
+        avatar_url: Option<String>,
+    },
+    /// The QR code expired before it was confirmed.
+    QrExpired,
+    LoginFailed {
+        reason: String,
+    },
+    LoggedIn(Account),
+    LoggedOut {
+        reason: Option<String>,
+    },
+    Connection(ConnectionState),
+    ProfilesLoaded(Vec<Profile>),
+    /// The conversation list (or a page of it). Existing conversations are updated in place.
+    ConversationsLoaded(Vec<Conversation>),
+    /// Conversations found elsewhere (history synced from the phone). Only the ones the list does
+    /// not have yet are added; existing ones are left as they are.
+    ConversationsDiscovered(Vec<Conversation>),
+    /// A page of history, older than what is loaded, in any order.
+    HistoryLoaded {
+        conv: ConvId,
+        messages: Vec<IncomingMessage>,
+        has_older: bool,
+    },
+    /// A realtime message, including the echo of one sent from this client.
+    MessageReceived {
+        conv: ConvId,
+        message: IncomingMessage,
+    },
+    /// The server accepted an optimistic send.
+    SendAcked {
+        conv: ConvId,
+        local_id: LocalId,
+        server_id: MsgId,
+        ts: Timestamp,
+    },
+    SendFailed {
+        conv: ConvId,
+        local_id: LocalId,
+        reason: String,
+    },
+    /// `user` set (`Some`) or removed (`None`) their reaction to `msg`.
+    ReactionChanged {
+        conv: ConvId,
+        msg: MsgId,
+        user: UserId,
+        emoji: Option<String>,
+    },
+    /// A delivery (`seen == false`) or read (`seen == true`) receipt for `msg`. Only own
+    /// messages change; a receipt never moves a message back from seen to delivered.
+    Receipt {
+        conv: ConvId,
+        msg: MsgId,
+        seen: bool,
+    },
+    /// The conversation was read elsewhere (another device of the account): its unread count
+    /// goes to zero.
+    UnreadCleared {
+        conv: ConvId,
+    },
+    /// History for `conv` cannot be loaded (for example 1-1 history, which needs Sync V2).
+    /// `reason` is shown where older messages would be, and no older page is requested.
+    HistoryUnavailable {
+        conv: ConvId,
+        reason: String,
+    },
+    /// The connection ended for good and will not come back on its own (for example another
+    /// Zalo Web/PC session took over). The account stays signed in; the state is offline and
+    /// `reason` is kept as [`crate::State::terminated`] until the next connection or login.
+    Terminated {
+        reason: String,
+    },
+    /// Progress of a "sync messages from phone" run.
+    SyncProgress(SyncStatus),
+    /// An error to show to the user that is not tied to one request.
+    Error {
+        message: String,
+    },
+    /// The client started the outgoing call the user asked for ([`Command::StartCall`]).
+    CallStarted {
+        call_id: u32,
+        conv: ConvId,
+        peer: UserId,
+        video: bool,
+    },
+    /// Someone calls us.
+    CallIncoming {
+        call_id: u32,
+        conv: ConvId,
+        peer: UserId,
+        /// The caller's name as the call announced it (may be empty).
+        peer_name: String,
+        video: bool,
+    },
+    /// The running call moved on. `at` is when (for the connected time).
+    CallPhase {
+        call_id: u32,
+        phase: CallPhase,
+        at: Timestamp,
+    },
+    /// The peer muted or unmuted their microphone.
+    CallPeerMuted {
+        call_id: u32,
+        muted: bool,
+    },
+    /// The bytes of a picture asked for with [`Command::FetchMedia`] (an avatar, an image
+    /// thumbnail or a sticker), still encoded (PNG, JPEG, WebP, ...).
+    MediaLoaded {
+        url: String,
+        bytes: Vec<u8>,
+    },
+    /// [`Command::FetchMedia`] failed. The model does not ask for `url` again this session.
+    MediaFailed {
+        url: String,
+        reason: String,
+    },
+    /// The call is over. Adds a call line to `conv`. `call_id` is `None` when the call never
+    /// started (for example [`Command::StartCall`] was refused).
+    CallEnded {
+        call_id: Option<u32>,
+        conv: ConvId,
+        peer: UserId,
+        outgoing: bool,
+        video: bool,
+        outcome: CallOutcome,
+        duration_s: u32,
+        ts: Timestamp,
+    },
+}
+
+/// Something the UI asks the client to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Command {
+    /// Request a new login QR code (also used to refresh an expired one).
+    StartQrLogin,
+    CancelQrLogin,
+    Logout,
+    LoadConversations,
+    /// Load a page of history older than `before` (the newest page when `None`).
+    LoadHistory {
+        conv: ConvId,
+        before: Option<MsgId>,
+        limit: u32,
+    },
+    SendText {
+        conv: ConvId,
+        local_id: LocalId,
+        text: String,
+    },
+    MarkRead {
+        conv: ConvId,
+        up_to: MsgId,
+    },
+    React {
+        conv: ConvId,
+        msg: MsgId,
+        emoji: Option<String>,
+    },
+    /// Copy the message history from the phone (Zalo's "sync messages"). The phone asks the user
+    /// to confirm.
+    SyncFromPhone,
+    /// Stop a running sync.
+    CancelSync,
+    /// Call `peer` (1-1, voice unless `video`).
+    StartCall {
+        conv: ConvId,
+        peer: UserId,
+        video: bool,
+    },
+    /// Pick up the ringing incoming call.
+    AnswerCall,
+    /// Decline the ringing incoming call.
+    DeclineCall,
+    /// End the running call (cancels an outgoing one that has not been answered).
+    HangUpCall,
+    SetCallMuted {
+        muted: bool,
+    },
+    /// Download the picture at `url` (with the session's cookies) and answer with
+    /// [`ClientEvent::MediaLoaded`] or [`ClientEvent::MediaFailed`].
+    FetchMedia {
+        url: String,
+    },
+    /// The app is closing.
+    Shutdown,
+}

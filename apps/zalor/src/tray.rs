@@ -1,0 +1,537 @@
+//! The system tray icon: Show/Hide, the unread count, preference toggles and Quit.
+//!
+//! - Linux: `ksni` (`StatusNotifierItem` over zbus, no GTK). KDE, Xfce, Cinnamon, most tiling
+//!   bars and GNOME with the `AppIndicator` extension show it. Without a `StatusNotifierWatcher` (plain
+//!   GNOME), starting it fails and the app runs without a tray; close-to-tray is then off, so the
+//!   window cannot be lost.
+//! - Windows and macOS: `tray-icon`, created on the main thread once the event loop runs (macOS
+//!   requires that), with menu events forwarded from its global handler.
+//!
+//! The menu and icon contents ([`TrayModel`], [`icon_rgba`]) are plain functions shared by both.
+
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+use zalor_ui::{ShellRequest, ShellSender, ShellStatus};
+
+use crate::settings::SharedSettings;
+
+/// What the tray shows.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrayModel {
+    pub signed_in: bool,
+    pub unread: u32,
+    pub visible: bool,
+}
+
+impl TrayModel {
+    pub fn from_status(status: &ShellStatus) -> Self {
+        Self {
+            signed_in: status.signed_in,
+            unread: status.unread,
+            visible: status.visible,
+        }
+    }
+
+    pub fn toggle_label(&self) -> &'static str {
+        if self.visible {
+            "Hide zalor"
+        } else {
+            "Show zalor"
+        }
+    }
+
+    pub fn unread_label(&self) -> String {
+        match (self.signed_in, self.unread) {
+            (false, _) => "Not signed in".to_owned(),
+            (true, 0) => "No unread messages".to_owned(),
+            (true, 1) => "1 unread message".to_owned(),
+            (true, n) => format!("{n} unread messages"),
+        }
+    }
+
+    pub fn tooltip(&self) -> String {
+        if self.signed_in && self.unread > 0 {
+            format!("zalor: {}", self.unread_label())
+        } else {
+            "zalor".to_owned()
+        }
+    }
+}
+
+/// Something the user picked in the tray.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum TrayAction {
+    ToggleVisible,
+    ToggleCloseToTray,
+    ToggleNotifications,
+    TogglePreview,
+    Quit,
+}
+
+/// Carries out tray actions. Shared with the tray's own thread or event handler.
+#[derive(Clone)]
+pub struct TrayActions {
+    pub shell: ShellSender,
+    pub settings: SharedSettings,
+}
+
+impl TrayActions {
+    pub fn run(&self, action: TrayAction) {
+        match action {
+            TrayAction::ToggleVisible => {
+                self.shell.send(ShellRequest::ToggleVisible);
+            }
+            TrayAction::Quit => {
+                self.shell.send(ShellRequest::Quit);
+            }
+            TrayAction::ToggleCloseToTray => {
+                self.settings.update(|s| s.close_to_tray = !s.close_to_tray);
+            }
+            TrayAction::ToggleNotifications => {
+                self.settings.update(|s| s.notifications = !s.notifications);
+            }
+            TrayAction::TogglePreview => {
+                self.settings.update(|s| s.show_preview = !s.show_preview);
+            }
+        }
+    }
+}
+
+/// A running tray icon.
+pub trait Tray {
+    fn update(&mut self, model: &TrayModel);
+    fn shutdown(&mut self) {}
+}
+
+/// Whether a tray host is showing the icon right now.
+#[derive(Clone, Debug, Default)]
+pub struct TrayPresence(Arc<AtomicBool>);
+
+impl TrayPresence {
+    pub fn get(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+
+    pub fn set(&self, shown: bool) {
+        self.0.store(shown, Ordering::Relaxed);
+    }
+}
+
+/// Starts the platform tray. Returns `None` (after logging why) when there is no tray host.
+pub fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
+    let tray = platform::start(actions, presence);
+    presence.set(tray.is_some());
+    tray
+}
+
+/// Zalo blue.
+const BLUE: [u8; 4] = [0x00, 0x68, 0xff, 0xff];
+const WHITE: [u8; 4] = [0xff, 0xff, 0xff, 0xff];
+const RED: [u8; 4] = [0xe5, 0x39, 0x35, 0xff];
+
+/// A `size`×`size` RGBA icon: a blue rounded square with a white "Z", and a red dot in the top
+/// right corner when `badge` is set.
+pub fn icon_rgba(size: u32, badge: bool) -> Vec<u8> {
+    let s = f64::from(size);
+    let radius = s * 0.22;
+    let stroke = (s * 0.12).max(1.0);
+    let (lo, hi) = (s * 0.28, s * 0.72);
+    let badge_c = (s * 0.80, s * 0.20);
+    let badge_r = s * 0.20;
+
+    let mut out = Vec::with_capacity((size * size * 4) as usize);
+    for y in 0..size {
+        for x in 0..size {
+            let (px, py) = (f64::from(x) + 0.5, f64::from(y) + 0.5);
+            let inside = {
+                // Rounded square: distance from the inner rectangle.
+                let dx = (radius - px).max(px - (s - radius)).max(0.0);
+                let dy = (radius - py).max(py - (s - radius)).max(0.0);
+                dx * dx + dy * dy <= radius * radius
+            };
+            let z = {
+                let top = (py - lo).abs() <= stroke / 2.0 && (lo..=hi).contains(&px);
+                let bottom = (py - hi).abs() <= stroke / 2.0 && (lo..=hi).contains(&px);
+                // The diagonal from (hi, lo) to (lo, hi): x + y = lo + hi.
+                let diag = ((px + py) - (lo + hi)).abs() / std::f64::consts::SQRT_2 <= stroke / 2.0
+                    && (lo..=hi).contains(&py);
+                top || bottom || diag
+            };
+            let in_badge = badge && {
+                let (dx, dy) = (px - badge_c.0, py - badge_c.1);
+                dx * dx + dy * dy <= badge_r * badge_r
+            };
+            let pixel = if in_badge {
+                RED
+            } else if inside && z {
+                WHITE
+            } else if inside {
+                BLUE
+            } else {
+                [0, 0, 0, 0]
+            };
+            out.extend_from_slice(&pixel);
+        }
+    }
+    out
+}
+
+#[cfg(target_os = "linux")]
+mod platform {
+    //! ksni on its own thread; updates go through a channel so the UI thread never waits on
+    //! D-Bus.
+
+    use std::sync::mpsc::{self, Sender};
+    use std::thread;
+
+    use ksni::blocking::TrayMethods;
+    use ksni::menu::{CheckmarkItem, StandardItem};
+    use ksni::{MenuItem, OfflineReason, ToolTip};
+
+    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba};
+
+    struct Sni {
+        model: TrayModel,
+        actions: TrayActions,
+        presence: TrayPresence,
+    }
+
+    fn argb(size: u32, badge: bool) -> ksni::Icon {
+        let mut data = icon_rgba(size, badge);
+        for pixel in data.chunks_exact_mut(4) {
+            pixel.rotate_right(1); // RGBA -> ARGB, network byte order
+        }
+        ksni::Icon {
+            width: size.cast_signed(),
+            height: size.cast_signed(),
+            data,
+        }
+    }
+
+    fn item(label: impl Into<String>, action: TrayAction) -> MenuItem<Sni> {
+        StandardItem {
+            label: label.into(),
+            activate: Box::new(move |t: &mut Sni| t.actions.run(action)),
+            ..Default::default()
+        }
+        .into()
+    }
+
+    fn check(label: &str, checked: bool, action: TrayAction) -> MenuItem<Sni> {
+        CheckmarkItem {
+            label: label.into(),
+            checked,
+            activate: Box::new(move |t: &mut Sni| t.actions.run(action)),
+            ..Default::default()
+        }
+        .into()
+    }
+
+    impl ksni::Tray for Sni {
+        fn id(&self) -> String {
+            "zalor".into()
+        }
+
+        fn title(&self) -> String {
+            "zalor".into()
+        }
+
+        fn icon_pixmap(&self) -> Vec<ksni::Icon> {
+            let badge = self.model.signed_in && self.model.unread > 0;
+            [22, 32, 48, 64]
+                .into_iter()
+                .map(|s| argb(s, badge))
+                .collect()
+        }
+
+        fn tool_tip(&self) -> ToolTip {
+            ToolTip {
+                title: self.model.tooltip(),
+                ..Default::default()
+            }
+        }
+
+        fn activate(&mut self, _x: i32, _y: i32) {
+            self.actions.run(TrayAction::ToggleVisible);
+        }
+
+        fn menu(&self) -> Vec<MenuItem<Self>> {
+            let settings = self.actions.settings.get();
+            vec![
+                item(self.model.toggle_label(), TrayAction::ToggleVisible),
+                StandardItem {
+                    label: self.model.unread_label(),
+                    enabled: false,
+                    ..Default::default()
+                }
+                .into(),
+                MenuItem::Separator,
+                check(
+                    "Close to tray",
+                    settings.close_to_tray,
+                    TrayAction::ToggleCloseToTray,
+                ),
+                check(
+                    "Notifications",
+                    settings.notifications,
+                    TrayAction::ToggleNotifications,
+                ),
+                check(
+                    "Show message preview",
+                    settings.show_preview,
+                    TrayAction::TogglePreview,
+                ),
+                MenuItem::Separator,
+                item("Quit", TrayAction::Quit),
+            ]
+        }
+
+        fn watcher_online(&self) {
+            log::info!("tray host is back");
+            self.presence.set(true);
+        }
+
+        fn watcher_offline(&self, reason: OfflineReason) -> bool {
+            log::warn!("tray host went away ({reason:?}); close-to-tray is off until it returns");
+            self.presence.set(false);
+            true
+        }
+    }
+
+    enum Update {
+        Model(TrayModel),
+        Shutdown,
+    }
+
+    struct KsniTray {
+        tx: Sender<Update>,
+    }
+
+    impl Tray for KsniTray {
+        fn update(&mut self, model: &TrayModel) {
+            let _ = self.tx.send(Update::Model(model.clone()));
+        }
+
+        fn shutdown(&mut self) {
+            let _ = self.tx.send(Update::Shutdown);
+        }
+    }
+
+    pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
+        let sni = Sni {
+            model: TrayModel::default(),
+            actions,
+            presence: presence.clone(),
+        };
+        let handle = match sni.spawn() {
+            Ok(handle) => handle,
+            Err(e) => {
+                log::warn!(
+                    "no system tray ({e}); on GNOME, install the AppIndicator extension. \
+                     Running without a tray icon."
+                );
+                return None;
+            }
+        };
+        let (tx, rx) = mpsc::channel();
+        let spawned = thread::Builder::new()
+            .name("zalor-tray".into())
+            .spawn(move || {
+                for update in rx {
+                    match update {
+                        Update::Model(model) => {
+                            if handle.update(|t: &mut Sni| t.model = model).is_none() {
+                                return;
+                            }
+                        }
+                        Update::Shutdown => {
+                            handle.shutdown().wait();
+                            return;
+                        }
+                    }
+                }
+            });
+        if let Err(e) = spawned {
+            log::warn!("cannot start the tray update thread: {e}");
+            return None;
+        }
+        log::info!("tray icon registered (StatusNotifierItem)");
+        Some(Box::new(KsniTray { tx }))
+    }
+}
+
+#[cfg(any(target_os = "windows", target_os = "macos"))]
+mod platform {
+    //! tray-icon, living on the main (UI) thread.
+
+    use std::sync::Arc;
+
+    use tray_icon::menu::{CheckMenuItem, Menu, MenuEvent, MenuId, MenuItem, PredefinedMenuItem};
+    use tray_icon::{
+        Icon, MouseButton, MouseButtonState, TrayIcon, TrayIconBuilder, TrayIconEvent,
+    };
+
+    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba};
+
+    const ICON_SIZE: u32 = 32;
+
+    struct NativeTray {
+        icon: TrayIcon,
+        toggle: MenuItem,
+        unread: MenuItem,
+        badge: bool,
+    }
+
+    fn icon(badge: bool) -> Option<Icon> {
+        Icon::from_rgba(icon_rgba(ICON_SIZE, badge), ICON_SIZE, ICON_SIZE)
+            .map_err(|e| log::warn!("bad tray icon: {e}"))
+            .ok()
+    }
+
+    impl Tray for NativeTray {
+        fn update(&mut self, model: &TrayModel) {
+            self.toggle.set_text(model.toggle_label());
+            self.unread.set_text(model.unread_label());
+            if let Err(e) = self.icon.set_tooltip(Some(model.tooltip())) {
+                log::debug!("cannot set the tray tooltip: {e}");
+            }
+            let badge = model.signed_in && model.unread > 0;
+            if badge != self.badge {
+                self.badge = badge;
+                if let Err(e) = self.icon.set_icon(icon(badge)) {
+                    log::debug!("cannot set the tray icon: {e}");
+                }
+            }
+        }
+    }
+
+    pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
+        match build(actions) {
+            Ok(tray) => {
+                log::info!("tray icon created");
+                Some(Box::new(tray))
+            }
+            Err(e) => {
+                presence.set(false);
+                log::warn!("no system tray ({e}); running without a tray icon");
+                None
+            }
+        }
+    }
+
+    fn build(actions: TrayActions) -> Result<NativeTray, Box<dyn std::error::Error>> {
+        let settings = actions.settings.get();
+        let toggle = MenuItem::new("Hide zalor", true, None);
+        let unread = MenuItem::new("Not signed in", false, None);
+        let close = CheckMenuItem::new("Close to tray", true, settings.close_to_tray, None);
+        let notify = CheckMenuItem::new("Notifications", true, settings.notifications, None);
+        let preview = CheckMenuItem::new("Show message preview", true, settings.show_preview, None);
+        let quit = MenuItem::new("Quit", true, None);
+        let menu = Menu::new();
+        menu.append(&toggle)?;
+        menu.append(&unread)?;
+        menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&close)?;
+        menu.append(&notify)?;
+        menu.append(&preview)?;
+        menu.append(&PredefinedMenuItem::separator())?;
+        menu.append(&quit)?;
+
+        let ids: Vec<(MenuId, TrayAction)> = vec![
+            (toggle.id().clone(), TrayAction::ToggleVisible),
+            (close.id().clone(), TrayAction::ToggleCloseToTray),
+            (notify.id().clone(), TrayAction::ToggleNotifications),
+            (preview.id().clone(), TrayAction::TogglePreview),
+            (quit.id().clone(), TrayAction::Quit),
+        ];
+        let menu_actions = actions.clone();
+        MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
+            if let Some((_, action)) = ids.iter().find(|(id, _)| *id == event.id) {
+                menu_actions.run(*action);
+            }
+        })));
+        TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                actions.run(TrayAction::ToggleVisible);
+            }
+        }));
+
+        let mut builder = TrayIconBuilder::new()
+            .with_menu(Box::new(menu))
+            .with_tooltip("zalor")
+            .with_menu_on_left_click(false);
+        if let Some(icon) = icon(false) {
+            builder = builder.with_icon(icon);
+        }
+        Ok(NativeTray {
+            icon: builder.build()?,
+            toggle,
+            unread,
+            badge: false,
+        })
+    }
+}
+
+#[cfg(not(any(target_os = "linux", target_os = "windows", target_os = "macos")))]
+mod platform {
+    use super::{Tray, TrayActions, TrayPresence};
+
+    pub(super) fn start(_actions: TrayActions, _presence: &TrayPresence) -> Option<Box<dyn Tray>> {
+        log::info!("no system tray support on this platform");
+        None
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn labels_follow_the_status() {
+        let mut model = TrayModel::from_status(&ShellStatus {
+            signed_in: true,
+            unread: 0,
+            visible: true,
+            focused: true,
+            active: None,
+        });
+        assert_eq!(model.toggle_label(), "Hide zalor");
+        assert_eq!(model.unread_label(), "No unread messages");
+        assert_eq!(model.tooltip(), "zalor");
+        model.unread = 1;
+        assert_eq!(model.unread_label(), "1 unread message");
+        model.unread = 12;
+        model.visible = false;
+        assert_eq!(model.unread_label(), "12 unread messages");
+        assert_eq!(model.tooltip(), "zalor: 12 unread messages");
+        assert_eq!(model.toggle_label(), "Show zalor");
+        model.signed_in = false;
+        assert_eq!(model.unread_label(), "Not signed in");
+    }
+
+    fn pixel(data: &[u8], size: u32, x: u32, y: u32) -> [u8; 4] {
+        let i = ((y * size + x) * 4) as usize;
+        data[i..i + 4].try_into().unwrap()
+    }
+
+    #[test]
+    fn icon_has_badge_only_when_asked() {
+        let size = 32;
+        let plain = icon_rgba(size, false);
+        let badged = icon_rgba(size, true);
+        assert_eq!(plain.len(), (size * size * 4) as usize);
+        // Corners are transparent, the middle edge is blue, the "Z" bar is white.
+        assert_eq!(pixel(&plain, size, 0, 0)[3], 0);
+        assert_eq!(pixel(&plain, size, 2, 16), BLUE);
+        assert_eq!(pixel(&plain, size, 16, 9), WHITE);
+        // The badge sits in the top right.
+        assert_eq!(pixel(&badged, size, 25, 6), RED);
+        assert_ne!(pixel(&plain, size, 25, 6), RED);
+    }
+}

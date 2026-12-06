@@ -1,0 +1,70 @@
+# Maintainer: zalor contributors
+#
+# Release PKGBUILD for zalor: the desktop app (zalor-desktop) and the CLI (zalor).
+# Builds the v$pkgver tag tarball. After bumping pkgver, run `updpkgsums`.
+# packaging/arch/build-local.sh builds the current checkout with this file instead.
+
+pkgname=zalor
+pkgver=0.1.0
+pkgrel=1
+pkgdesc='Unofficial native Zalo client (desktop app and CLI)'
+arch=(x86_64 aarch64)
+url='https://github.com/tnowad/zalor'
+license=(BSD-3-Clause)
+# libdbus-1 (keyring Secret Service backend) and libasound (cpal, call audio) are linked. winit
+# and wgpu dlopen the rest: Wayland
+# or X11, xkbcommon, and a Vulkan or GL driver, so namcap reports those as "may not be needed".
+depends=(
+  alsa-lib
+  dbus
+  libgcc
+  glibc
+  hicolor-icon-theme
+  libx11
+  libxcursor
+  libxi
+  libxkbcommon
+  libxkbcommon-x11
+  libxrandr
+  wayland
+)
+makedepends=(cargo git)
+optdepends=(
+  'vulkan-driver: Vulkan rendering'
+  'libglvnd: OpenGL rendering when Vulkan is unavailable'
+  'org.freedesktop.secrets: keep the login session in the keyring'
+  'notification-daemon: desktop notifications'
+  'pipewire-alsa: route call audio through PipeWire'
+  'pulseaudio-alsa: route call audio through PulseAudio'
+)
+# The workspace release profile already uses LTO and strips the binaries: makepkg's -flto for
+# the C parts (ring) only adds build time, and a debug package would be empty.
+options=(!lto !debug)
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+prepare() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  cargo fetch --locked --target "$(rustc -vV | sed -n 's/host: //p')"
+}
+
+build() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo build --frozen --release -p zalor -p zalor-cli
+}
+
+check() {
+  cd "$pkgname-$pkgver"
+  export RUSTUP_TOOLCHAIN=stable
+  export CARGO_TARGET_DIR=target
+  cargo test --frozen --release -p zalor -p zalor-cli
+}
+
+package() {
+  cd "$pkgname-$pkgver"
+  packaging/linux/install-files.sh target/release "$pkgdir/usr"
+  install -Dm644 LICENSE "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+}

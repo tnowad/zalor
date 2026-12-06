@@ -1,0 +1,172 @@
+//! zalor desktop UI.
+//!
+//! The only zalor crate that depends on egui or eframe (docs/stage2-ui.md §4.1). The app crate
+//! creates a [`SharedModel`] (a [`zalor_model::State`] behind a mutex) and a [`ModelThread`] that
+//! applies [`zalor_model::ClientEvent`]s to it, then calls [`launch`], which runs [`UiApp`] on the
+//! main thread. [`zalor_model::Command`]s go out through a [`CommandSink`]. The app crate never
+//! touches egui types.
+//!
+//! egui and eframe come from the storytold fork pinned in the root `Cargo.toml`
+//! (`[patch.crates-io]`), for its Vietnamese IME patches and its windowless root, which is what
+//! lets the window close to the tray on Wayland.
+
+mod app;
+mod avatar;
+mod banners;
+mod brand;
+mod call_bar;
+mod chat_list;
+mod contacts;
+mod conversation;
+mod dialogs;
+mod emoji_picker;
+pub mod fonts;
+pub mod icons;
+mod info_panel;
+mod lifecycle;
+mod log_geometry;
+mod login;
+mod media;
+mod message_log;
+mod modal;
+mod model;
+mod qr;
+mod rail;
+mod shell;
+pub mod theme;
+mod time_fmt;
+mod widgets;
+mod wiring;
+
+pub use app::UiApp;
+pub use lifecycle::Surface;
+pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
+pub use shell::{
+    CallNotice, Desktop, DesktopHooks, MessageNotice, ShellRequest, ShellSender, ShellStatus,
+    shell_channel,
+};
+pub use wiring::{CommandSink, EventSink, Waker, event_channel};
+
+use app::WindowSpec;
+use eframe::RootViewportMode;
+
+/// The error [`launch`] returns when the window cannot be created.
+pub type LaunchError = eframe::Error;
+
+#[derive(Clone, Debug)]
+pub struct LaunchOptions {
+    /// Wayland app id / X11 WM class, matching the `.desktop` file.
+    pub app_id: String,
+    pub title: String,
+}
+
+impl Default for LaunchOptions {
+    fn default() -> Self {
+        Self {
+            app_id: "zalor".to_owned(),
+            title: "zalor".to_owned(),
+        }
+    }
+}
+
+/// Runs the UI on the calling (main) thread until the app quits. Returns the [`Surface`] it ran
+/// with.
+///
+/// The window can close to the tray and come back while the process keeps running
+/// (docs/stage2-ui.md §5). For that, eframe's root viewport is **windowless** where the fork
+/// supports it (Wayland, Windows, macOS): the root keeps the event loop, the tray and the shell
+/// logic alive without a window, and the UI is a document viewport whose native window is created
+/// on Show and destroyed on close. Where it is not supported, this uses a windowed root that is
+/// hidden with `Visible(false)`: on an X11 session it goes there directly, and if the windowless
+/// root fails to start anyway (eframe reports that before the app is created, for example a GPU
+/// that cannot start without a surface), it falls back. A windowed root on Wayland cannot be
+/// hidden, so there closing the window quits.
+///
+/// `waker` is attached to the egui context here, so the model thread and the shell channel start
+/// waking the UI from the first pass on.
+pub fn launch(
+    options: &LaunchOptions,
+    waker: &Waker,
+    model: SharedModel,
+    desktop: Option<Desktop>,
+) -> Result<Surface, LaunchError> {
+    let window = WindowSpec {
+        title: options.title.clone(),
+        app_id: options.app_id.clone(),
+    };
+    let mut parts = Some((model, desktop));
+    let wayland = wayland_session(|var| std::env::var_os(var));
+    let attempts = [
+        (RootViewportMode::Windowless, Surface::Document),
+        (
+            RootViewportMode::Windowed,
+            Surface::Root { can_hide: !wayland },
+        ),
+    ];
+    // eframe's windowless root needs Wayland on Linux/BSD; on X11 it would only log an error.
+    let skip = usize::from(cfg!(all(unix, not(target_os = "macos"))) && !wayland);
+    let mut last = None;
+    for (root, surface) in attempts.into_iter().skip(skip) {
+        let mut created = false;
+        let native = eframe::NativeOptions {
+            viewport: window.builder(None),
+            root_viewport_mode: root,
+            // Lets a failed windowless start return here and try the windowed root.
+            run_and_return: true,
+            ..Default::default()
+        };
+        let result = eframe::run_native(
+            &options.title,
+            native,
+            Box::new(|cc| {
+                created = true;
+                fonts::install(&cc.egui_ctx);
+                theme::apply(&cc.egui_ctx);
+                waker.attach(&cc.egui_ctx);
+                let (model, desktop) = parts.take().ok_or("the UI was already created")?;
+                let app = UiApp::with_surface(model, surface, window.clone());
+                log::info!("window surface: {surface:?}");
+                Ok(Box::new(match desktop {
+                    Some(desktop) => app.with_desktop(desktop),
+                    None => app,
+                }))
+            }),
+        );
+        match result {
+            Err(e) if !created && root == RootViewportMode::Windowless => {
+                log::info!("no windowless root here ({e}); the window is the root viewport");
+                last = Some(e);
+            }
+            Err(e) => return Err(e),
+            Ok(()) => return Ok(surface),
+        }
+    }
+    Err(last.unwrap_or_else(|| {
+        eframe::Error::UnsupportedConfiguration("no window surface could be started".into())
+    }))
+}
+
+/// Whether winit will connect to Wayland: it does when `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is
+/// set. Only used for the windowed fallback, where a Wayland toplevel cannot be hidden.
+fn wayland_session(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
+    let set = |var: &str| env(var).is_some_and(|v| !v.is_empty());
+    cfg!(all(unix, not(target_os = "macos"))) && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wayland_session_follows_the_environment() {
+        let wayland = |var: &str| (var == "WAYLAND_DISPLAY").then(|| "wayland-1".into());
+        let x11 = |var: &str| (var == "DISPLAY").then(|| ":0".into());
+        let empty = |var: &str| (var == "WAYLAND_DISPLAY").then(std::ffi::OsString::new);
+        assert_eq!(
+            wayland_session(wayland),
+            cfg!(all(unix, not(target_os = "macos")))
+        );
+        assert!(!wayland_session(x11));
+        assert!(!wayland_session(empty));
+    }
+}

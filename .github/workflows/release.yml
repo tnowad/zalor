@@ -1,0 +1,271 @@
+name: Release
+
+# Builds the release packages and attaches them, with SHA256SUMS, to a draft GitHub release.
+# docs/packaging.md describes each package and how to build it locally.
+#
+# Trigger: push a tag vX.Y.Z matching the workspace version in Cargo.toml. A manual run
+# (workflow_dispatch) builds everything and keeps the artifacts on the run, without a release.
+#
+# Optional secrets (packages are unsigned without them; see docs/packaging.md, "Signing"):
+#   MACOS_CERTIFICATE (base64 .p12), MACOS_CERTIFICATE_PASSWORD, MACOS_SIGNING_IDENTITY,
+#   APPLE_ID, APPLE_PASSWORD, APPLE_TEAM_ID
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  meta:
+    name: version
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      prerelease: ${{ steps.version.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read the version and check it against the tag
+        id: version
+        shell: bash
+        env:
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version *= *"\(.*\)"/\1/p' Cargo.toml)
+          if [ -z "$version" ]; then
+            echo "::error::workspace version not found in Cargo.toml"
+            exit 1
+          fi
+          if [ "$REF_TYPE" = tag ] && [ "$REF_NAME" != "v$version" ]; then
+            echo "::error::tag $REF_NAME does not match the workspace version $version"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          case "$version" in
+            *-*) echo "prerelease=true" >> "$GITHUB_OUTPUT" ;;
+            *) echo "prerelease=false" >> "$GITHUB_OUTPUT" ;;
+          esac
+
+  linux:
+    name: linux (${{ matrix.arch }})
+    needs: meta
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # Ubuntu 22.04 (glibc 2.35) so the binaries and AppImage run on older distributions.
+          - arch: x86_64
+            runner: ubuntu-22.04
+          - arch: aarch64
+            runner: ubuntu-22.04-arm
+    runs-on: ${{ matrix.runner }}
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
+        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
+        # The desktop stack loads Wayland, X11, xkbcommon, Vulkan and GL with dlopen at runtime.
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-${{ matrix.arch }}
+      - name: Build
+        run: cargo build --release --locked -p zalor -p zalor-cli
+      - name: AppImage
+        env:
+          ARCH: ${{ matrix.arch }}
+        run: packaging/appimage/build-appimage.sh target/release dist
+      - name: Tarball (both binaries, desktop file, metainfo, icons)
+        run: |
+          name="zalor-$VERSION-linux-${{ matrix.arch }}"
+          packaging/linux/install-files.sh target/release "stage/$name"
+          cp LICENSE README.md "stage/$name/"
+          tar -C stage -czf "dist/$name.tar.gz" "$name"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          path: dist/*
+          if-no-files-found: error
+
+  flatpak-sources:
+    name: flatpak cargo sources
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - name: Generate cargo-sources.json
+        run: packaging/flatpak/generate-sources.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flatpak-cargo-sources
+          path: packaging/flatpak/cargo-sources.json
+          if-no-files-found: error
+
+  flatpak:
+    name: flatpak (x86_64)
+    needs: [meta, flatpak-sources]
+    runs-on: ubuntu-latest
+    # The Flatpak bundle is a convenience; a failure here does not hold back the release (the
+    # release job only requires the other packages).
+    continue-on-error: true
+    container:
+      image: ghcr.io/flathub-infra/flatpak-github-actions:freedesktop-26.08
+      options: --privileged
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/download-artifact@v5
+        with:
+          name: flatpak-cargo-sources
+          path: packaging/flatpak
+      - uses: flatpak/flatpak-github-actions/flatpak-builder@v6
+        with:
+          manifest-path: packaging/flatpak/io.github.tnowad.Zalor.yml
+          bundle: zalor-${{ needs.meta.outputs.version }}-x86_64.flatpak
+          cache-key: flatpak-builder-${{ github.sha }}
+          upload-artifact: true
+
+  macos:
+    name: macos (universal)
+    needs: meta
+    runs-on: macos-14
+    env:
+      MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
+      MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-macos
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - name: Import the signing certificate
+        if: env.MACOS_CERTIFICATE != ''
+        run: |
+          keychain="$RUNNER_TEMP/signing.keychain-db"
+          keychain_password=$(openssl rand -hex 16)
+          echo "$MACOS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$keychain_password" "$keychain"
+          security set-keychain-settings -lut 3600 "$keychain"
+          security unlock-keychain -p "$keychain_password" "$keychain"
+          security import "$RUNNER_TEMP/cert.p12" -k "$keychain" -P "$MACOS_CERTIFICATE_PASSWORD" \
+            -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple: -s -k "$keychain_password" "$keychain"
+          security list-keychains -d user -s "$keychain" login.keychain
+          rm "$RUNNER_TEMP/cert.p12"
+      - name: Build the app, dmg and CLI archive
+        env:
+          MACOS_SIGNING_IDENTITY: ${{ secrets.MACOS_SIGNING_IDENTITY }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: packaging/macos/build-macos.sh "$PWD/target/packages/macos"
+      - name: Collect
+        run: |
+          mkdir -p dist
+          cp target/packages/macos/*.dmg target/packages/macos/*.tar.gz dist/
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-universal
+          path: dist/*
+          if-no-files-found: error
+
+  windows:
+    name: windows (x86_64)
+    needs: meta
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.meta.outputs.version }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: release-windows
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-packager@0.11.8
+      - name: Build
+        run: cargo build --release --locked -p zalor -p zalor-cli
+      - name: NSIS installer
+        # cargo-packager downloads NSIS itself. Config: [package.metadata.packager] in
+        # apps/zalor/Cargo.toml.
+        run: |
+          cargo packager -p zalor --release --formats nsis --out-dir "$(cygpath -w "$PWD/target/packages/windows")"
+          mkdir -p dist
+          cp target/packages/windows/*-setup.exe "dist/zalor-$VERSION-windows-x86_64-setup.exe"
+      - name: Portable zip (both binaries)
+        run: |
+          name="zalor-$VERSION-windows-x86_64"
+          mkdir -p "stage/$name"
+          cp target/release/zalor-desktop.exe target/release/zalor.exe LICENSE README.md "stage/$name/"
+          (cd stage && 7z a -tzip "../dist/$name.zip" "$name")
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x86_64
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    name: draft release
+    needs: [meta, linux, flatpak, macos, windows]
+    if: >-
+      !cancelled() && github.ref_type == 'tag' &&
+      needs.linux.result == 'success' && needs.macos.result == 'success' &&
+      needs.windows.result == 'success'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          path: dist
+          # Package artifacts only; flatpak-cargo-sources is a build input.
+          pattern: "{linux-*,macos-*,windows-*,zalor-*}"
+          merge-multiple: true
+      - name: Checksums
+        working-directory: dist
+        run: |
+          ls -l
+          sha256sum -- * > SHA256SUMS
+          cat SHA256SUMS
+      - name: Create or update the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.meta.outputs.version }}
+          PRERELEASE: ${{ needs.meta.outputs.prerelease }}
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" dist/* --clobber
+          else
+            flags=(--draft --verify-tag --generate-notes --title "zalor $VERSION")
+            if [ "$PRERELEASE" = true ]; then
+              flags+=(--prerelease)
+            fi
+            gh release create "$TAG" "${flags[@]}" dist/*
+          fi

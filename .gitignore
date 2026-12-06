@@ -1,0 +1,27 @@
+/target
+*.zbak
+/scratch
+
+# Captured fixtures (tools/capture/to_fixtures convert) stay out of git until they have been
+# reviewed; see crates/*/tests/fixtures/README.md. Add a reviewed set with `git add -f`.
+crates/*/tests/fixtures/captured/
+
+# Logs, local environment and scratch files.
+*.log
+.env
+.env.*
+*.tmp
+*.swp
+*~
+.DS_Store
+__pycache__/
+node_modules/
+
+# Live-session material must never be committed: capture salts, cookies, sessions, keyring
+# dumps and synced history.
+salt
+*.salt
+*cookies*.json
+*session*.json
+sync2.json
+*.har

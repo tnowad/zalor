@@ -1,0 +1,199 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: "0"
+  RUST_BACKTRACE: "1"
+
+jobs:
+  fmt:
+    name: rustfmt
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt
+      - run: cargo fmt --all --check
+
+  clippy:
+    name: clippy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - name: Install Linux build dependencies
+        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
+        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
+        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
+        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
+        # notify-rust talk D-Bus through zbus (pure Rust).
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      # Non-default feature sets of the library crates.
+      - run: cargo clippy -p zalo-client --all-targets --locked --features unverified-api -- -D warnings
+      - run: cargo clippy -p zalo-client --all-targets --locked --no-default-features -- -D warnings
+      - run: cargo clippy -p zalo-client -p zalo-realtime --all-targets --locked --features testing -- -D warnings
+
+  doc:
+    name: rustdoc
+    runs-on: ubuntu-latest
+    env:
+      RUSTDOCFLAGS: -D warnings
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
+        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
+        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
+        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
+        # notify-rust talk D-Bus through zbus (pure Rust).
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo doc --workspace --no-deps --locked
+
+  test:
+    name: test (${{ matrix.os }})
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Linux build dependencies
+        if: runner.os == 'Linux'
+        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
+        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
+        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
+        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
+        # notify-rust talk D-Bus through zbus (pure Rust).
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo test --workspace --all-targets --locked
+      - run: cargo test --workspace --doc --locked
+
+  # Builds on the workspace `rust-version` (root Cargo.toml, currently 1.95, required by the
+  # storytold egui/winit fork). The version is read from Cargo.toml, so bumping it there is enough.
+  msrv:
+    name: msrv
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read workspace rust-version
+        id: msrv
+        shell: bash
+        run: |
+          version=$(sed -n 's/^rust-version[[:space:]]*=[[:space:]]*"\([^"]*\)".*/\1/p' Cargo.toml | head -n1)
+          if [ -z "$version" ]; then
+            echo "::error::rust-version not found in root Cargo.toml"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: ${{ steps.msrv.outputs.version }}
+      - name: Install Linux build dependencies
+        # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
+        # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
+        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
+        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
+        # notify-rust talk D-Bus through zbus (pure Rust).
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo check --workspace --all-targets --locked
+
+  deny:
+    name: cargo-deny
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: EmbarkStudios/cargo-deny-action@v2
+        with:
+          command: check
+          arguments: --all-features
+
+  capture-tools:
+    name: capture tools (node, python)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: tools/capture/web/package-lock.json
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.x"
+      - name: node --check
+        run: |
+          for f in tools/capture/*.js tools/capture/hooks/*.js tools/capture/lib/*.js tools/capture/test/*.js \
+                   tools/capture/web/*.js tools/capture/web/hooks/*.js tools/capture/web/lib/*.js \
+                   tools/capture/web/test/*.js tools/capture/web/test/helpers/*.js; do
+            node --check "$f"
+          done
+      - name: Desktop capture tests (redaction, sink, patch, hooks)
+        run: node --test tools/capture/test/*.test.js
+      - name: Fixture converter tests (Python)
+        run: python3 -m unittest discover -s tools/capture/to_fixtures -p 'test_*.py'
+      - name: Install web capture dependencies
+        working-directory: tools/capture/web
+        # No browser download: the headless end-to-end test uses the runner's preinstalled
+        # Google Chrome and is skipped when no Chromium is found.
+        run: npm ci
+        env:
+          PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
+      - name: Web capture tests (headless)
+        working-directory: tools/capture/web
+        run: node --test test/*.test.js
+
+  # Desktop file, AppStream metainfo, plists and packaging scripts (docs/packaging.md).
+  packaging:
+    name: packaging lint
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - name: Install linters
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends appstream desktop-file-utils libxml2-utils shellcheck
+      - run: desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop
+      - run: appstreamcli validate --no-net --explain packaging/linux/io.github.tnowad.Zalor.metainfo.xml
+      - run: xmllint --noout packaging/macos/Info.plist packaging/macos/entitlements.plist packaging/icons/io.github.tnowad.Zalor.svg
+      - run: shellcheck packaging/*/*.sh
+      # PKGBUILD variables are read by makepkg, and its functions run in $srcdir.
+      - run: shellcheck --shell=bash --exclude=SC2034,SC2154,SC2164 packaging/arch/PKGBUILD
+      - name: Rendered icons are present
+        # packaging/icons/render.sh writes these from the SVG; they are committed.
+        shell: python3 {0}
+        run: |
+          import struct, sys
+          from pathlib import Path
+          icons = Path("packaging/icons")
+          for size in (16, 24, 32, 48, 64, 128, 256, 512, 1024):
+              data = (icons / "png" / f"{size}x{size}.png").read_bytes()
+              if struct.unpack(">II", data[16:24]) != (size, size):
+                  sys.exit(f"png/{size}x{size}.png has the wrong size; run packaging/icons/render.sh")
+          if (icons / "zalor.ico").read_bytes()[:4] != b"\0\0\1\0":
+              sys.exit("zalor.ico is not an icon file")
+          if (icons / "zalor.icns").read_bytes()[:4] != b"icns":
+              sys.exit("zalor.icns is not an icns file")

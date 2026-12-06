@@ -1,0 +1,278 @@
+//! Hooks for desktop integration: tray, notifications, single instance and close-to-tray.
+//!
+//! The app crate implements [`DesktopHooks`] and talks back through a [`ShellSender`]. Neither
+//! side exposes egui types, so the app crate does not depend on egui. The hooks run on the UI
+//! (main) thread from [`eframe::App::logic`] of the root viewport, which runs whether or not the
+//! window exists (see [`crate::launch`]). New-message notices do not go through the hooks: the
+//! model thread hands them to a [`crate::NoticeSink`], so they never wait for a frame.
+
+use std::sync::mpsc::{self, Receiver, Sender};
+
+use zalor_model::{ConvId, IncomingMessage, State, Timestamp, UserId};
+
+use crate::wiring::Waker;
+
+/// Something the desktop side asks the window to do.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ShellRequest {
+    /// Open (or raise and focus) the window (tray "Show", a second launch).
+    Show,
+    /// Close the window to the tray.
+    Hide,
+    /// Tray icon click.
+    ToggleVisible,
+    /// Open the window and this conversation (notification click).
+    OpenConversation(ConvId),
+    /// Quit the app, even if close-to-tray is on.
+    Quit,
+    /// Pick up incoming call `call_id` and show the window (notification "Accept").
+    AnswerCall { call_id: u32 },
+    /// Decline incoming call `call_id` (notification "Decline").
+    DeclineCall { call_id: u32 },
+}
+
+/// The desktop side's handle for sending [`ShellRequest`]s. Wakes the UI after each send.
+#[derive(Clone, Debug)]
+pub struct ShellSender {
+    tx: Sender<ShellRequest>,
+    waker: Waker,
+}
+
+impl ShellSender {
+    /// Returns `false` once the UI is gone.
+    pub fn send(&self, request: ShellRequest) -> bool {
+        let ok = self.tx.send(request).is_ok();
+        self.waker.wake();
+        ok
+    }
+}
+
+/// Creates the desktop → UI request channel.
+pub fn shell_channel(waker: &Waker) -> (ShellSender, Receiver<ShellRequest>) {
+    let (tx, rx) = mpsc::channel();
+    (
+        ShellSender {
+            tx,
+            waker: waker.clone(),
+        },
+        rx,
+    )
+}
+
+/// What the window looks like to the desktop side. Reported whenever it changes.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ShellStatus {
+    pub signed_in: bool,
+    /// [`State::total_unread`].
+    pub unread: u32,
+    /// The window exists, is shown and is not minimized.
+    pub visible: bool,
+    /// The window has keyboard focus.
+    pub focused: bool,
+    /// The open conversation.
+    pub active: Option<ConvId>,
+}
+
+impl ShellStatus {
+    /// The user is looking at the window.
+    pub fn attended(&self) -> bool {
+        self.visible && self.focused
+    }
+}
+
+/// A new message from someone else, for a desktop notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageNotice {
+    pub conv: ConvId,
+    pub conv_name: String,
+    pub group: bool,
+    pub sender_name: String,
+    /// One line of text ([`zalor_model::MessageBody::preview_text`]).
+    pub preview: String,
+    pub ts: Timestamp,
+}
+
+/// A call event for a desktop notification.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallNotice {
+    /// Someone calls: ring, with accept and decline.
+    Incoming {
+        call_id: u32,
+        conv: ConvId,
+        peer_name: String,
+        video: bool,
+    },
+    /// The incoming call stopped ringing (answered, declined, missed). `text` says how.
+    Over { call_id: u32, text: String },
+}
+
+/// Implemented by the app crate. Every method runs on the UI thread and must not block.
+pub trait DesktopHooks {
+    /// Called once, on the first root pass, on the main thread with the event loop running.
+    /// Tray libraries that need the main thread (tray-icon on macOS) start here.
+    fn started(&mut self) {}
+
+    /// The status changed since the last call. Also called while the window is closed.
+    fn status_changed(&mut self, _status: &ShellStatus) {}
+
+    /// The user closed the window. Return `true` to close it to the tray (the process, tray,
+    /// notifier and client keep running) instead of quitting.
+    fn close_to_tray(&mut self) -> bool {
+        false
+    }
+
+    /// The app is about to exit.
+    fn exiting(&mut self) {}
+}
+
+/// What [`crate::launch`] needs for desktop integration.
+pub struct Desktop {
+    pub hooks: Box<dyn DesktopHooks>,
+    pub requests: Receiver<ShellRequest>,
+}
+
+/// The parts of a [`zalor_model::ClientEvent::MessageReceived`] needed for a notice, taken
+/// before the event is applied, if it is a new message from someone else.
+pub(crate) struct PendingNotice {
+    conv: ConvId,
+    sender: UserId,
+    preview: String,
+    ts: Timestamp,
+}
+
+impl PendingNotice {
+    /// Checks against the state **before** applying: not our own message, not a duplicate, not
+    /// the echo of an optimistic send.
+    pub(crate) fn check(state: &State, conv: &ConvId, message: &IncomingMessage) -> Option<Self> {
+        let me = state.account().map(|a| &a.user_id);
+        if me.is_none_or(|me| me == &message.sender) {
+            return None;
+        }
+        if let Some(window) = state.messages(conv)
+            && (window.by_server_id(&message.server_id).is_some()
+                || message
+                    .local_id
+                    .is_some_and(|id| window.by_local_id(id).is_some()))
+        {
+            return None;
+        }
+        Some(Self {
+            conv: conv.clone(),
+            sender: message.sender.clone(),
+            preview: message.body.preview_text(),
+            ts: message.ts,
+        })
+    }
+
+    /// Builds the notice from the state **after** applying, which knows the conversation even if
+    /// the message created it.
+    pub(crate) fn finish(self, state: &State) -> MessageNotice {
+        let conversation = state.conversation(&self.conv);
+        let sender_name = state.display_name(&self.sender).to_owned();
+        MessageNotice {
+            conv_name: conversation.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
+            group: conversation.is_some_and(zalor_model::Conversation::is_group),
+            sender_name,
+            preview: self.preview,
+            ts: self.ts,
+            conv: self.conv,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use zalor_model::{
+        Account, ClientEvent, Conversation, ConversationKind, MessageBody, MsgId, Profile,
+    };
+
+    use super::*;
+
+    fn state() -> State {
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        state.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+            user_id: UserId::new("lan"),
+            display_name: "Lan".into(),
+            avatar_url: None,
+        }]));
+        state.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("g"),
+            ConversationKind::Group { member_count: 3 },
+            "Nhóm Gia Đình",
+        )]));
+        state
+    }
+
+    fn incoming(id: &str, sender: &str) -> IncomingMessage {
+        IncomingMessage {
+            server_id: MsgId::new(id),
+            local_id: None,
+            sender: UserId::new(sender),
+            ts: Timestamp(1_700_000_000_000),
+            body: MessageBody::Text("Ăn cơm chưa?\nline two".into()),
+            reactions: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn notices_only_new_messages_from_others() {
+        let mut state = state();
+        let conv = ConvId::new("g");
+        let message = incoming("m1", "lan");
+        let pending = PendingNotice::check(&state, &conv, &message).expect("new incoming");
+        state.apply(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: message.clone(),
+        });
+        let notice = pending.finish(&state);
+        assert_eq!(notice.conv_name, "Nhóm Gia Đình");
+        assert_eq!(notice.sender_name, "Lan");
+        assert_eq!(notice.preview, "Ăn cơm chưa?");
+        assert!(notice.group);
+
+        // The same server id again is a duplicate.
+        assert!(PendingNotice::check(&state, &conv, &message).is_none());
+        // Our own messages (sent from another device) are not notified.
+        assert!(PendingNotice::check(&state, &conv, &incoming("m2", "me")).is_none());
+    }
+
+    #[test]
+    fn echo_of_own_send_is_not_noticed() {
+        let mut state = state();
+        let conv = ConvId::new("g");
+        let Some(zalor_model::Command::SendText { local_id, .. }) =
+            state.send_text(&conv, "hi", Timestamp(1_700_000_000_000))
+        else {
+            panic!("send_text");
+        };
+        let mut echo = incoming("m9", "other-device");
+        echo.local_id = Some(local_id);
+        assert!(PendingNotice::check(&state, &conv, &echo).is_none());
+    }
+
+    #[test]
+    fn unknown_conversation_falls_back_to_sender_name() {
+        let mut state = state();
+        let conv = ConvId::new("new-direct");
+        let message = incoming("m1", "lan");
+        let pending = PendingNotice::check(&state, &conv, &message).expect("new incoming");
+        state.apply(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message,
+        });
+        let notice = pending.finish(&state);
+        assert_eq!((notice.conv_name.as_str(), notice.group), ("Lan", false));
+    }
+
+    #[test]
+    fn signed_out_messages_are_not_noticed() {
+        let state = State::new();
+        assert!(PendingNotice::check(&state, &ConvId::new("g"), &incoming("m1", "lan")).is_none());
+    }
+}

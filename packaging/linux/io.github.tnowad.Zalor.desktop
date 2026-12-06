@@ -1,0 +1,14 @@
+[Desktop Entry]
+Type=Application
+Name=zalor
+GenericName=Messenger
+GenericName[vi]=Ứng dụng nhắn tin
+Comment=Unofficial native Zalo client
+Comment[vi]=Ứng dụng Zalo không chính thức
+Exec=zalor-desktop
+Icon=io.github.tnowad.Zalor
+Terminal=false
+Categories=Network;InstantMessaging;Chat;
+Keywords=Zalo;chat;message;IM;
+StartupNotify=true
+SingleMainWindow=true

@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<!-- Extra Info.plist entries for zalor.app. cargo-packager generates the bundle keys
+     (CFBundleIdentifier, CFBundleExecutable, versions, icon, LSMinimumSystemVersion,
+     LSApplicationCategoryType) from [package.metadata.packager] in apps/zalor/Cargo.toml and
+     merges these on top. -->
+<plist version="1.0">
+<dict>
+    <key>CFBundleDevelopmentRegion</key>
+    <string>en</string>
+    <key>CFBundleLocalizations</key>
+    <array>
+        <string>en</string>
+        <string>vi</string>
+    </array>
+    <key>NSPrincipalClass</key>
+    <string>NSApplication</string>
+    <key>NSHighResolutionCapable</key>
+    <true/>
+    <key>NSSupportsAutomaticGraphicsSwitching</key>
+    <true/>
+    <key>NSRequiresAquaSystemAppearance</key>
+    <false/>
+    <!-- The app keeps one instance itself (apps/zalor/src/single_instance.rs); this stops
+         LaunchServices from starting a second copy too. -->
+    <key>LSMultipleInstancesProhibited</key>
+    <true/>
+    <!-- Shown in the microphone permission prompt the first time a call opens the input
+         device (cpal, CoreAudio). Without it macOS terminates the app on mic access. -->
+    <key>NSMicrophoneUsageDescription</key>
+    <string>zalor uses the microphone for voice calls.</string>
+    <key>NSHumanReadableCopyright</key>
+    <string>Copyright (c) zalor contributors. Not affiliated with Zalo or VNG.</string>
+</dict>
+</plist>

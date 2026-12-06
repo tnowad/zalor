@@ -1,0 +1,1295 @@
+//! [`UiApp`]: the eframe app. Draws the shared model, runs intents and drives the window
+//! lifecycle (open, close to tray, show, quit).
+//!
+//! Client events are applied by the model thread ([`crate::ModelThread`]), not here, so nothing
+//! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
+//! status to the desktop hooks on every pass, with or without a window.
+
+use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
+use zalor_model::{Command, Session, State};
+
+use crate::banners::{self, BannerAction};
+use crate::call_bar::{self, CallAction};
+use crate::chat_list::ChatList;
+use crate::contacts::ContactsView;
+use crate::conversation::{ConversationAction, ConversationView};
+use crate::dialogs::{self, Dialog, DialogAction, Page};
+use crate::info_panel::{self, InfoPanel};
+use crate::lifecycle::{Effect, Lifecycle, Surface};
+use crate::login::{LoginAction, LoginScreen};
+use crate::message_log::LogAction;
+use crate::model::{ModelCore, SharedModel};
+use crate::rail::{self, RailAction, Section};
+use crate::shell::{Desktop, ShellRequest, ShellStatus};
+use crate::{brand, media, theme, time_fmt};
+
+/// The document viewport that holds the UI under a windowless root.
+pub(crate) fn document_id() -> ViewportId {
+    ViewportId::from_hash_of("zalor-main-window")
+}
+
+/// The login page background (light theme): a pale tint of the brand indigo.
+const LOGIN_BG: Color32 = Color32::from_rgb(0xee, 0xf0, 0xff);
+/// The narrowest the conversation gets before the info panel hides.
+const MIN_CONVERSATION: f32 = 420.0;
+
+/// The empty state when no conversation is open: the zalor icon and a hint.
+fn empty_state(ui: &mut Ui) {
+    let p = theme::palette(ui);
+    ui.vertical_centered(|ui| {
+        ui.add_space((ui.available_height() / 2.0 - 110.0).max(16.0));
+        if let Some(icon) = brand::icon(ui.ctx()) {
+            ui.add(egui::Image::new(&icon).fit_to_exact_size(Vec2::splat(96.0)));
+        }
+        ui.add_space(16.0);
+        ui.label(
+            egui::RichText::new("Welcome to zalor")
+                .font(theme::semibold(22.0))
+                .color(p.text),
+        );
+        ui.add_space(6.0);
+        ui.label(
+            egui::RichText::new("Pick a conversation on the left to start chatting.")
+                .color(p.text_secondary),
+        );
+    });
+}
+
+/// Title, app id and size of the window.
+#[derive(Clone, Debug)]
+pub(crate) struct WindowSpec {
+    pub title: String,
+    pub app_id: String,
+}
+
+impl WindowSpec {
+    const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);
+
+    /// The builder for a new window, `size` points large (the default if `None`).
+    pub fn builder(&self, size: Option<Vec2>) -> ViewportBuilder {
+        ViewportBuilder::default()
+            .with_title(&self.title)
+            .with_app_id(&self.app_id)
+            .with_inner_size(size.unwrap_or(Self::DEFAULT_SIZE))
+            .with_min_inner_size([760.0, 480.0])
+    }
+}
+
+pub struct UiApp {
+    model: SharedModel,
+    login: LoginScreen,
+    chat_list: ChatList,
+    conversation: ConversationView,
+    contacts: ContactsView,
+    info: InfoPanel,
+    /// The info panel's toggle. Until the user uses it, the panel hides while the window is too
+    /// narrow for it (`info_chosen`).
+    info_open: bool,
+    info_chosen: bool,
+    section: Section,
+    dialog: Option<Dialog>,
+    lifecycle: Lifecycle,
+    window: WindowSpec,
+    /// The builder of the open document window, kept unchanged while it is open so egui does not
+    /// resize it every pass. `None` while closed.
+    document: Option<ViewportBuilder>,
+    /// The window's last inner size, for the next window after a close to the tray.
+    last_size: Option<Vec2>,
+    /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
+    desktop: Option<Desktop>,
+    started: bool,
+    last_status: Option<ShellStatus>,
+    /// Effects decided outside a pass (a failed window open), applied by the next `logic`.
+    pending: Vec<Effect>,
+}
+
+impl UiApp {
+    /// A UI over `model`, drawing into a document viewport under a windowless root.
+    pub fn new(model: SharedModel) -> Self {
+        Self::with_surface(
+            model,
+            Surface::Document,
+            WindowSpec {
+                title: "zalor".to_owned(),
+                app_id: "zalor".to_owned(),
+            },
+        )
+    }
+
+    pub(crate) fn with_surface(model: SharedModel, surface: Surface, window: WindowSpec) -> Self {
+        Self {
+            model,
+            login: LoginScreen::default(),
+            chat_list: ChatList::default(),
+            conversation: ConversationView::default(),
+            contacts: ContactsView::default(),
+            info: InfoPanel::default(),
+            info_open: true,
+            info_chosen: false,
+            section: Section::default(),
+            dialog: None,
+            lifecycle: Lifecycle::new(surface),
+            window,
+            document: None,
+            last_size: None,
+            desktop: None,
+            started: false,
+            last_status: None,
+            pending: Vec::new(),
+        }
+    }
+
+    /// Adds desktop integration: the app's [`crate::DesktopHooks`] and its request channel.
+    #[must_use]
+    pub fn with_desktop(mut self, desktop: Desktop) -> Self {
+        self.desktop = Some(desktop);
+        self
+    }
+
+    pub fn model(&self) -> &SharedModel {
+        &self.model
+    }
+
+    /// Whether the window is open (declared document, or mapped root window).
+    pub fn window_open(&self) -> bool {
+        self.lifecycle.is_open()
+    }
+
+    /// Whether quitting was requested.
+    pub fn quitting(&self) -> bool {
+        self.lifecycle.is_quitting()
+    }
+
+    fn close_to_tray(desktop: &mut Option<Desktop>) -> bool {
+        desktop.as_mut().is_some_and(|d| d.hooks.close_to_tray())
+    }
+
+    /// Carries out lifecycle effects and asks for another root pass, which (un)declares the
+    /// document to match.
+    fn apply_effects(&self, ctx: &egui::Context, effects: Vec<Effect>) {
+        let target = match self.lifecycle.surface() {
+            Surface::Document => document_id(),
+            Surface::Root { .. } => ViewportId::ROOT,
+        };
+        for effect in effects {
+            match effect {
+                Effect::Window(command) => ctx.send_viewport_cmd_to(target, command),
+                Effect::Exit => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
+            }
+        }
+        ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// Tells the model whether anyone is looking, and the hooks the status if it changed.
+    fn sync(&mut self) {
+        let status = {
+            let mut core = self.model.lock();
+            core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
+            core.status()
+        };
+        if let Some(desktop) = &mut self.desktop
+            && self.last_status.as_ref() != Some(&status)
+        {
+            desktop.hooks.status_changed(&status);
+            self.last_status = Some(status);
+        }
+    }
+
+    /// Runs the desktop side on every root pass: requests from the tray, notifications and other
+    /// instances, the root window's close, and the status report.
+    fn shell_logic(&mut self, ctx: &egui::Context) {
+        if !self.started {
+            self.started = true;
+            if let Some(desktop) = &mut self.desktop {
+                desktop.hooks.started();
+            }
+        }
+        let mut effects = std::mem::take(&mut self.pending);
+        let was_open = self.lifecycle.is_open();
+
+        if let Surface::Root { .. } = self.lifecycle.surface() {
+            let (focused, minimized, close_requested) = ctx.input(|i| {
+                let viewport = i.viewport();
+                (
+                    viewport.focused,
+                    viewport.minimized,
+                    viewport.close_requested(),
+                )
+            });
+            self.lifecycle.observe(focused, minimized);
+            if close_requested {
+                let desktop = &mut self.desktop;
+                effects.extend(
+                    self.lifecycle
+                        .close_requested(|| Self::close_to_tray(desktop)),
+                );
+            }
+        }
+        // Under a windowless root, a root close only comes from our own `Effect::Exit`; it is
+        // never cancelled.
+
+        let mut open = None;
+        let requests: Vec<_> = self
+            .desktop
+            .as_ref()
+            .map(|d| d.requests.try_iter().collect())
+            .unwrap_or_default();
+        for request in requests {
+            log::debug!("shell request: {request:?}");
+            self.call_request(&request);
+            let (more, conv) = self.lifecycle.request(request);
+            effects.extend(more);
+            open = conv.or(open);
+        }
+        if let Some(conv) = open {
+            let mut core = self.model.lock();
+            let follow_ups = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(follow_ups);
+        }
+        // Also when only `open` changed: the next full root pass (un)declares the document.
+        if !effects.is_empty() || self.lifecycle.is_open() != was_open {
+            self.apply_effects(ctx, effects);
+        }
+        self.sync();
+    }
+
+    /// A notification button for a call: answer or decline it, if it still rings.
+    fn call_request(&self, request: &ShellRequest) {
+        let (id, answer) = match request {
+            ShellRequest::AnswerCall { call_id } => (*call_id, true),
+            ShellRequest::DeclineCall { call_id } => (*call_id, false),
+            _ => return,
+        };
+        let mut core = self.model.lock();
+        if core.state().call().and_then(|c| c.call_id) != Some(id) {
+            log::debug!("call {id} no longer rings; ignoring the notification button");
+            return;
+        }
+        if answer {
+            core.call_intent(State::answer_call);
+        } else {
+            core.call_intent(State::decline_call);
+        }
+    }
+
+    /// Declares the document window while the lifecycle says it is open.
+    fn show_document(&mut self, ctx: &egui::Context) {
+        if !self.lifecycle.is_open() {
+            if self.document.take().is_some() {
+                log::debug!("main window closed; the app stays in the tray");
+            }
+            return;
+        }
+        let builder = self
+            .document
+            .get_or_insert_with(|| self.window.builder(self.last_size))
+            .clone();
+        // `None` while eframe has blocked a failed open; `on_viewport_open_failed` handles it.
+        let _ = ctx.try_show_viewport_immediate(document_id(), builder, |ui, _class| {
+            self.document_ui(ui);
+        });
+    }
+
+    fn document_ui(&mut self, ui: &mut Ui) {
+        let (focused, minimized, close_requested, size) = ui.input(|i| {
+            let viewport = i.viewport();
+            (
+                viewport.focused.unwrap_or(i.focused),
+                viewport.minimized,
+                viewport.close_requested(),
+                viewport.inner_rect.map(|r| r.size()),
+            )
+        });
+        if let Some(size) = size.filter(|s| s.x > 0.0 && s.y > 0.0) {
+            self.last_size = Some(size);
+        }
+        self.lifecycle.observe(Some(focused), minimized);
+        if close_requested {
+            let desktop = &mut self.desktop;
+            let effects = self
+                .lifecycle
+                .close_requested(|| Self::close_to_tray(desktop));
+            self.apply_effects(ui.ctx(), effects);
+            self.sync();
+            if !self.lifecycle.is_open() {
+                return;
+            }
+        }
+        self.sync();
+        self.draw(ui);
+    }
+
+    /// Draws the whole window.
+    pub fn draw(&mut self, ui: &mut Ui) {
+        let model = self.model.clone();
+        let mut core = model.lock();
+        if matches!(core.state().session(), Session::SignedIn(_)) {
+            self.main_screen(ui, &mut core);
+        } else {
+            self.dialog = None;
+            Self::signed_out_banners(ui, &mut core);
+            let fill = if ui.visuals().dark_mode {
+                theme::DARK.chat_bg
+            } else {
+                LOGIN_BG
+            };
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(fill))
+                .show(ui, |ui| {
+                    if self.login.show(ui, core.state(), time_fmt::now())
+                        == Some(LoginAction::StartQr)
+                    {
+                        let command = core.state_mut().start_qr_login();
+                        core.dispatch(command);
+                    }
+                });
+        }
+        let fetches = media::after_frame(ui.ctx(), core.state_mut());
+        core.dispatch_all(fetches);
+    }
+
+    /// Errors while signed out (a failed login, a stopped client) above the login screen.
+    fn signed_out_banners(ui: &mut Ui, core: &mut ModelCore) {
+        if core.state().last_error().is_none() && !core.client_gone() {
+            return;
+        }
+        let gone = core.client_gone();
+        egui::Panel::top("zalor-login-banners")
+            .show_separator_line(false)
+            .frame(egui::Frame::new().inner_margin(egui::Margin::same(8)))
+            .show(ui, |ui| {
+                if banners::show(ui, core.state(), gone) == Some(BannerAction::DismissError) {
+                    core.state_mut().dismiss_error();
+                }
+            });
+    }
+
+    fn banner_action(core: &mut ModelCore, action: BannerAction) {
+        match action {
+            BannerAction::DismissError => core.state_mut().dismiss_error(),
+            BannerAction::DismissSync => core.state_mut().dismiss_sync(),
+            BannerAction::CancelSync => {
+                if let Some(c) = core.state_mut().cancel_sync() {
+                    core.dispatch(c);
+                }
+            }
+        }
+    }
+
+    fn dialog_action(core: &mut ModelCore, action: DialogAction) {
+        let command = match action {
+            DialogAction::Logout => Some(Command::Logout),
+            DialogAction::StartSync => core.state_mut().start_sync(),
+            DialogAction::CancelSync => core.state_mut().cancel_sync(),
+            DialogAction::DismissSync => {
+                core.state_mut().dismiss_sync();
+                None
+            }
+        };
+        core.dispatch_all(command);
+    }
+
+    /// The incoming-call prompt or the in-call bar, while there is a call.
+    fn call_bar(ui: &mut Ui, core: &mut ModelCore) {
+        let Some(call) = core.state().call().cloned() else {
+            return;
+        };
+        let Some(action) = call_bar::show(ui, &call, time_fmt::now()) else {
+            return;
+        };
+        log::info!("call bar: {action:?}");
+        core.call_intent(|state| match action {
+            CallAction::Answer => state.answer_call(),
+            CallAction::Decline => state.decline_call(),
+            CallAction::HangUp => state.hang_up(),
+            CallAction::Mute(muted) => state.set_call_muted(muted),
+        });
+    }
+
+    fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let p = theme::palette(ui);
+        let rail_action = egui::Panel::left("zalor-rail")
+            .exact_size(rail::WIDTH)
+            .resizable(false)
+            .show_separator_line(false)
+            .frame(egui::Frame::new().fill(p.rail_bg))
+            .show(ui, |ui| rail::show(ui, core.state(), self.section))
+            .inner;
+        match rail_action {
+            Some(RailAction::Section(section)) => self.section = section,
+            Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
+            Some(RailAction::Settings) => self.dialog = Some(Dialog::Settings(Page::default())),
+            None => {}
+        }
+        Self::call_bar(ui, core);
+        match self.section {
+            Section::Messages => self.messages_section(ui, core),
+            Section::Contacts => self.contacts_section(ui, core),
+        }
+        for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state()) {
+            Self::dialog_action(core, action);
+        }
+    }
+
+    /// The left column's frame: `list_bg`, an 8 px margin.
+    fn list_frame(ui: &Ui) -> egui::Frame {
+        egui::Frame::new()
+            .fill(theme::palette(ui).list_bg)
+            .inner_margin(egui::Margin::symmetric(8, 12))
+    }
+
+    fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        egui::Panel::left("zalor-chat-list")
+            .resizable(true)
+            .default_size(320.0)
+            .size_range(260.0..=480.0)
+            .frame(Self::list_frame(ui))
+            .show(ui, |ui| {
+                let gone = core.client_gone();
+                if let Some(action) = banners::show(ui, core.state(), gone) {
+                    Self::banner_action(core, action);
+                }
+                if let Some(conv) = self.chat_list.show(ui, core.state()) {
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                }
+            });
+        let Some(conv) = core.state().active().cloned() else {
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(theme::palette(ui).chat_bg))
+                .show(ui, empty_state);
+            return;
+        };
+        // Until the user toggles it, the info panel shows only while the conversation keeps a
+        // usable width.
+        let wide = ui.available_width() >= info_panel::WIDTH + MIN_CONVERSATION;
+        let show_info = self.info_open && (wide || self.info_chosen);
+        if show_info {
+            egui::Panel::right("zalor-info")
+                .exact_size(info_panel::WIDTH)
+                .resizable(false)
+                .frame(egui::Frame::new().fill(theme::palette(ui).surface))
+                .show(ui, |ui| self.info.show(ui, core.state(), &conv));
+        }
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| {
+                for action in self.conversation.show(ui, core.state(), &conv, show_info) {
+                    let command = match action {
+                        ConversationAction::Send(text) => {
+                            core.state_mut().send_text(&conv, &text, time_fmt::now())
+                        }
+                        ConversationAction::Log(LogAction::LoadOlder) => {
+                            core.state_mut().request_older(&conv)
+                        }
+                        ConversationAction::Log(LogAction::Retry(local_id)) => {
+                            core.state_mut().retry_send(&conv, local_id)
+                        }
+                        ConversationAction::Log(LogAction::React { uid, emoji }) => {
+                            core.state().react(&conv, uid, &emoji)
+                        }
+                        ConversationAction::SyncFromPhone => core.state_mut().start_sync(),
+                        ConversationAction::Call => core.state_mut().start_call(&conv),
+                        ConversationAction::ToggleInfoPanel => {
+                            self.info_open = !show_info;
+                            self.info_chosen = true;
+                            None
+                        }
+                    };
+                    core.dispatch_all(command);
+                }
+            });
+    }
+
+    fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        egui::Panel::left("zalor-contacts-nav")
+            .resizable(true)
+            .default_size(320.0)
+            .size_range(260.0..=480.0)
+            .frame(Self::list_frame(ui))
+            .show(ui, ContactsView::nav);
+        let open = egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| self.contacts.show(ui, core.state()))
+            .inner;
+        if let Some(conv) = open {
+            self.section = Section::Messages;
+            let commands = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(commands);
+        }
+    }
+}
+
+impl eframe::App for UiApp {
+    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        self.shell_logic(ctx);
+    }
+
+    fn ui(&mut self, ui: &mut Ui, _frame: &mut eframe::Frame) {
+        match self.lifecycle.surface() {
+            Surface::Document => {
+                let ctx = ui.ctx().clone();
+                self.show_document(&ctx);
+            }
+            Surface::Root { .. } => {
+                // The pass that closed the window to the tray still draws; skip it.
+                if self.lifecycle.is_open() {
+                    self.draw(ui);
+                }
+            }
+        }
+    }
+
+    fn on_viewport_open_failed(&mut self, failure: &eframe::ViewportOpenFailure) {
+        if failure.viewport_id != document_id() {
+            return;
+        }
+        log::error!(
+            "cannot open the window ({:?}): {}",
+            failure.stage,
+            failure.error
+        );
+        self.document = None;
+        let has_tray = Self::close_to_tray(&mut self.desktop);
+        let effects = self.lifecycle.open_failed(has_tray);
+        if has_tray {
+            log::warn!("zalor stays in the tray; use Show to try again");
+        }
+        self.pending.extend(effects);
+    }
+
+    fn on_exit(&mut self) {
+        if let Some(desktop) = &mut self.desktop {
+            desktop.hooks.exiting();
+        }
+        self.model.lock().dispatch(Command::Shutdown);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+    use std::sync::mpsc;
+
+    use zalor_model::{
+        Account, ClientEvent, ConvId, Conversation, ConversationKind, IncomingMessage, MessageBody,
+        MsgId, Timestamp, UserId,
+    };
+
+    use super::*;
+    use crate::model::ModelOptions;
+    use crate::shell::{DesktopHooks, ShellRequest, ShellSender, shell_channel};
+    use crate::wiring::{EventSink, Waker, event_channel};
+
+    struct Rig {
+        app: UiApp,
+        events: EventSink,
+        rx: mpsc::Receiver<ClientEvent>,
+        commands: mpsc::Receiver<Command>,
+    }
+
+    impl Rig {
+        fn new() -> Self {
+            let (cmd_tx, commands) = mpsc::channel();
+            let model = SharedModel::new(Box::new(cmd_tx), &ModelOptions::default());
+            let (events, rx) = event_channel();
+            Self {
+                app: UiApp::new(model),
+                events,
+                rx,
+                commands,
+            }
+        }
+
+        /// What the model thread does, on this thread.
+        fn pump(&self) {
+            self.app.model().pump(&self.rx, &mut Vec::new());
+        }
+
+        fn signed_in(&self) {
+            self.events.send(ClientEvent::LoggedIn(Account {
+                user_id: UserId::new("me"),
+                display_name: "Tôi".into(),
+                phone: None,
+                avatar_url: None,
+            }));
+        }
+    }
+
+    /// Runs frames of a [`UiApp`]'s window content without a window or GPU.
+    struct Headless {
+        ctx: egui::Context,
+        time: f64,
+    }
+
+    impl Headless {
+        fn new() -> Self {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            Self { ctx, time: 0.0 }
+        }
+
+        fn frame(&mut self, rig: &mut Rig, events: Vec<egui::Event>) {
+            rig.pump();
+            self.time += 0.05;
+            let input = egui::RawInput {
+                events,
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                time: Some(self.time),
+                ..Default::default()
+            };
+            let mut output = self.ctx.run_ui(input, |ui| rig.app.draw(ui));
+            // No renderer here; the fork asserts that texture deltas are consumed.
+            output.textures_delta.clear();
+        }
+    }
+
+    fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
+        commands
+            .try_iter()
+            .filter(|c| {
+                matches!(
+                    c,
+                    Command::LoadHistory {
+                        before: Some(_),
+                        ..
+                    }
+                )
+            })
+            .collect()
+    }
+
+    #[test]
+    fn login_screens_draw_headless() {
+        use zalor_model::QrImage;
+
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        assert_eq!(rig.commands.try_recv(), Ok(Command::StartQrLogin));
+        h.frame(&mut rig, Vec::new());
+        rig.events.send(ClientEvent::QrReady {
+            image: QrImage::Modules {
+                size: 21,
+                dark: (0..21 * 21).map(|i| i % 3 == 0).collect(),
+            },
+            expires_at: Some(Timestamp(i64::MAX / 2)),
+        });
+        h.frame(&mut rig, Vec::new());
+        rig.events.send(ClientEvent::QrScanned {
+            display_name: "Lan".into(),
+            avatar_url: None,
+        });
+        h.frame(&mut rig, Vec::new());
+        rig.events.send(ClientEvent::QrExpired);
+        h.frame(&mut rig, Vec::new());
+        rig.signed_in();
+        h.frame(&mut rig, Vec::new());
+        assert!(rig.app.model().lock().state().account().is_some());
+        assert_eq!(
+            rig.commands.try_iter().last(),
+            Some(Command::LoadConversations)
+        );
+    }
+
+    /// Draws the chat list and a long conversation, then scrolls the log to the top.
+    #[test]
+    fn message_log_pages_on_scroll_to_top() {
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        let conv = ConvId::new("g");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 3 },
+                "Nhóm Gia Đình",
+            )]));
+        h.frame(&mut rig, Vec::new());
+        assert!(
+            !rig.app
+                .model()
+                .lock()
+                .state_mut()
+                .open_conversation(&conv)
+                .is_empty()
+        );
+        rig.events.send(ClientEvent::HistoryLoaded {
+            conv: conv.clone(),
+            messages: (0..200)
+                .map(|i| IncomingMessage {
+                    server_id: MsgId::new(format!("m{i}")),
+                    local_id: None,
+                    sender: UserId::new(if i % 2 == 0 { "me" } else { "lan" }),
+                    ts: Timestamp(1_700_000_000_000 + i * 600_000),
+                    body: MessageBody::Text(format!("Tiếng Việt ổ ạ ữ #{i}")),
+                    reactions: Vec::new(),
+                })
+                .collect(),
+            has_older: true,
+        });
+        for _ in 0..5 {
+            h.frame(&mut rig, Vec::new());
+        }
+        // The log starts pinned to the bottom, so it does not page older history on its own.
+        assert_eq!(older_pages(&rig.commands), []);
+
+        let wheel_up = || {
+            vec![
+                egui::Event::PointerMoved(egui::pos2(650.0, 350.0)),
+                egui::Event::MouseWheel {
+                    unit: egui::MouseWheelUnit::Point,
+                    delta: egui::vec2(0.0, 100_000.0),
+                    phase: egui::TouchPhase::Move,
+                    source: egui::MouseWheelSource::Unknown,
+                    modifiers: egui::Modifiers::NONE,
+                },
+            ]
+        };
+        for _ in 0..10 {
+            h.frame(&mut rig, wheel_up());
+        }
+        // One page, even though the view stays at the top for several frames.
+        assert_eq!(
+            older_pages(&rig.commands),
+            [Command::LoadHistory {
+                conv: conv.clone(),
+                before: Some(MsgId::new("m0")),
+                limit: zalor_model::HISTORY_PAGE,
+            }]
+        );
+
+        assert!(
+            rig.app
+                .model()
+                .lock()
+                .state_mut()
+                .send_text(&conv, "xin chào", Timestamp(1_800_000_000_000))
+                .is_some()
+        );
+        h.frame(&mut rig, Vec::new());
+    }
+
+    /// Texts of the galleys painted in `shapes` (recursively).
+    fn painted_texts(shapes: &[egui::epaint::ClippedShape]) -> Vec<String> {
+        fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+            match shape {
+                egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for s in shapes {
+            walk(&s.shape, &mut out);
+        }
+        out
+    }
+
+    /// A short conversation (history plus a live message) is painted, text included.
+    #[test]
+    fn open_conversation_paints_its_messages() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut rig = Rig::new();
+        rig.signed_in();
+        let conv = ConvId::new("g:1");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 3 },
+                "Nhóm",
+            )]));
+        rig.pump();
+        let open = rig.app.model().lock().state_mut().open_conversation(&conv);
+        assert!(!open.is_empty());
+        let msg = |id: &str, text: &str, ts: i64| IncomingMessage {
+            server_id: MsgId::new(id),
+            local_id: None,
+            sender: UserId::new("lan"),
+            ts: Timestamp(ts),
+            body: MessageBody::Text(text.into()),
+            reactions: Vec::new(),
+        };
+        rig.events.send(ClientEvent::HistoryLoaded {
+            conv: conv.clone(),
+            messages: vec![msg("1", "lịch sử một", 1_700_000_000_000)],
+            has_older: false,
+        });
+        rig.events.send(ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: msg("2", "tin mới hai", 1_700_000_100_000),
+        });
+        let mut texts = Vec::new();
+        for i in 0..4 {
+            rig.pump();
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 700.0),
+                )),
+                time: Some(f64::from(i) * 0.05),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| rig.app.draw(ui));
+            output.textures_delta.clear();
+            texts = painted_texts(&output.shapes);
+        }
+        for want in ["lịch sử một", "tin mới hai"] {
+            assert!(
+                texts.iter().any(|t| t == want),
+                "{want:?} not painted; painted: {texts:?}"
+            );
+        }
+    }
+
+    #[derive(Default)]
+    struct Recorded {
+        statuses: Vec<ShellStatus>,
+        started: u32,
+        exiting: u32,
+    }
+
+    struct Record {
+        seen: Rc<RefCell<Recorded>>,
+        close_to_tray: bool,
+    }
+
+    impl DesktopHooks for Record {
+        fn started(&mut self) {
+            self.seen.borrow_mut().started += 1;
+        }
+        fn status_changed(&mut self, status: &ShellStatus) {
+            self.seen.borrow_mut().statuses.push(status.clone());
+        }
+        fn close_to_tray(&mut self) -> bool {
+            self.close_to_tray
+        }
+        fn exiting(&mut self) {
+            self.seen.borrow_mut().exiting += 1;
+        }
+    }
+
+    fn with_desktop(rig: Rig) -> (Rig, ShellSender, Rc<RefCell<Recorded>>) {
+        let seen = Rc::new(RefCell::new(Recorded::default()));
+        let (shell, requests) = shell_channel(&Waker::new());
+        let Rig {
+            app,
+            events,
+            rx,
+            commands,
+        } = rig;
+        let app = app.with_desktop(Desktop {
+            hooks: Box::new(Record {
+                seen: seen.clone(),
+                close_to_tray: true,
+            }),
+            requests,
+        });
+        (
+            Rig {
+                app,
+                events,
+                rx,
+                commands,
+            },
+            shell,
+            seen,
+        )
+    }
+
+    fn conv(id: &str, unread: u32) -> Conversation {
+        let mut c = Conversation::new(
+            ConvId::new(id),
+            ConversationKind::Direct {
+                peer: UserId::new(id),
+            },
+            id,
+        );
+        c.unread = unread;
+        c
+    }
+
+    fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {
+        seen.borrow().statuses.last().cloned().unwrap()
+    }
+
+    /// The document window opens, closes to the tray, reopens on a notification click with the
+    /// conversation open, and quits from the tray; the hooks see each step.
+    #[test]
+    fn window_lifecycle_reaches_model_and_hooks() {
+        let h = Headless::new();
+        let (mut rig, shell, seen) = with_desktop(Rig::new());
+        rig.signed_in();
+        rig.events.send(ClientEvent::ConversationsLoaded(vec![
+            conv("a", 2),
+            conv("b", 3),
+        ]));
+        rig.pump();
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(seen.borrow().started, 1);
+        assert_eq!(last_status(&seen).unread, 5);
+        assert!(rig.app.window_open());
+        // Open but not focused yet.
+        assert!(!last_status(&seen).attended());
+        rig.app.lifecycle.observe(Some(true), Some(false));
+        rig.app.sync();
+        assert!(last_status(&seen).attended());
+
+        // The user closes the window with close-to-tray on: it is no longer declared.
+        let effects = rig.app.lifecycle.close_requested(|| true);
+        rig.app.apply_effects(&h.ctx, effects);
+        rig.app.sync();
+        assert!(!rig.app.window_open() && !rig.app.quitting());
+        let status = last_status(&seen);
+        assert!(!status.visible && !status.attended());
+        assert!(!rig.app.model().lock().state().is_attended());
+
+        // While closed, events are still applied and reported.
+        rig.events.send(ClientEvent::MessageReceived {
+            conv: ConvId::new("b"),
+            message: IncomingMessage {
+                server_id: MsgId::new("m1"),
+                local_id: None,
+                sender: UserId::new("b"),
+                ts: Timestamp(1_700_000_000_000),
+                body: MessageBody::Text("alo".into()),
+                reactions: Vec::new(),
+            },
+        });
+        rig.pump();
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(last_status(&seen).unread, 6);
+
+        // A notification click reopens the window and opens the conversation.
+        assert!(shell.send(ShellRequest::OpenConversation(ConvId::new("b"))));
+        rig.app.shell_logic(&h.ctx);
+        assert!(rig.app.window_open());
+        let status = last_status(&seen);
+        assert_eq!((status.unread, status.active), (2, Some(ConvId::new("b"))));
+        assert!(status.visible);
+
+        // Quit from the tray.
+        assert!(shell.send(ShellRequest::Quit));
+        rig.app.shell_logic(&h.ctx);
+        assert!(rig.app.quitting());
+        eframe::App::on_exit(&mut rig.app);
+        assert_eq!(seen.borrow().exiting, 1);
+        assert_eq!(rig.commands.try_iter().last(), Some(Command::Shutdown));
+    }
+
+    /// A second launch while the window is closed reopens it.
+    #[test]
+    fn activation_while_closed_reopens() {
+        let h = Headless::new();
+        let (mut rig, shell, seen) = with_desktop(Rig::new());
+        rig.app.shell_logic(&h.ctx);
+        assert!(shell.send(ShellRequest::Hide));
+        rig.app.shell_logic(&h.ctx);
+        assert!(!rig.app.window_open());
+        assert!(!last_status(&seen).visible);
+        assert!(shell.send(ShellRequest::Show));
+        rig.app.shell_logic(&h.ctx);
+        assert!(rig.app.window_open());
+        assert!(last_status(&seen).visible);
+    }
+
+    /// A failed window open stays in the tray when there is one, and Show tries again.
+    #[test]
+    fn failed_open_with_tray_stays_running() {
+        let h = Headless::new();
+        let (mut rig, shell, _seen) = with_desktop(Rig::new());
+        let failure = eframe::ViewportOpenFailure {
+            viewport_id: document_id(),
+            stage: eframe::ViewportOpenStage::Surface,
+            error: eframe::Error::UnsupportedConfiguration("test".into()),
+        };
+        eframe::App::on_viewport_open_failed(&mut rig.app, &failure);
+        rig.app.shell_logic(&h.ctx);
+        assert!(!rig.app.window_open() && !rig.app.quitting());
+        shell.send(ShellRequest::Show);
+        rig.app.shell_logic(&h.ctx);
+        assert!(rig.app.window_open());
+    }
+
+    /// The centre of the first painted text equal to `want`.
+    fn text_center(shapes: &[egui::epaint::ClippedShape], want: &str) -> Option<egui::Pos2> {
+        fn walk(shape: &egui::Shape, want: &str) -> Option<egui::Pos2> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == want => {
+                    Some(t.pos + t.galley.rect.center().to_vec2())
+                }
+                egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
+                _ => None,
+            }
+        }
+        shapes.iter().find_map(|s| walk(&s.shape, want))
+    }
+
+    /// Runs one frame and returns what it painted.
+    fn frame_shapes(
+        ctx: &egui::Context,
+        rig: &mut Rig,
+        time: f64,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        rig.pump();
+        let input = egui::RawInput {
+            events,
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1000.0, 700.0),
+            )),
+            time: Some(time),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| rig.app.draw(ui));
+        output.textures_delta.clear();
+        output.shapes
+    }
+
+    /// Clicks the painted text `label` over two frames; returns the shapes after.
+    fn click(
+        ctx: &egui::Context,
+        rig: &mut Rig,
+        time: &mut f64,
+        label: &str,
+    ) -> Vec<egui::epaint::ClippedShape> {
+        let shapes = frame_shapes(ctx, rig, *time, Vec::new());
+        let pos = text_center(&shapes, label)
+            .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", painted_texts(&shapes)));
+        let button = |pressed| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        *time += 0.05;
+        frame_shapes(
+            ctx,
+            rig,
+            *time,
+            vec![egui::Event::PointerMoved(pos), button(true)],
+        );
+        *time += 0.05;
+        frame_shapes(ctx, rig, *time, vec![button(false)])
+    }
+
+    /// The call button dials; the call bar shows ringing, then the duration with mute and
+    /// hang up; a call line is left in the chat. An incoming call shows accept and decline.
+    #[test]
+    #[allow(clippy::too_many_lines)] // one scripted call, step by step
+    fn call_bar_headless() {
+        use zalor_model::{CallOutcome, CallPhase};
+
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut time = 0.0;
+        let mut rig = Rig::new();
+        rig.signed_in();
+        let lan = ConvId::new("u:lan");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                lan.clone(),
+                ConversationKind::Direct {
+                    peer: UserId::new("lan"),
+                },
+                "Lan",
+            )]));
+        rig.pump();
+        rig.app.model().lock().state_mut().open_conversation(&lan);
+        rig.commands.try_iter().for_each(drop);
+
+        // The header's call button.
+        let shapes = click(&ctx, &mut rig, &mut time, crate::icons::PHONE);
+        assert_eq!(
+            rig.commands.try_iter().collect::<Vec<_>>(),
+            [Command::StartCall {
+                conv: lan.clone(),
+                peer: UserId::new("lan"),
+                video: false
+            }]
+        );
+        let _ = shapes;
+        time += 0.05;
+        let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        assert!(texts.iter().any(|t| t == "Calling…"), "{texts:?}");
+
+        rig.events.send(ClientEvent::CallStarted {
+            call_id: 42,
+            conv: lan.clone(),
+            peer: UserId::new("lan"),
+            video: false,
+        });
+        rig.events.send(ClientEvent::CallPhase {
+            call_id: 42,
+            phase: CallPhase::Ringing,
+            at: time_fmt::now(),
+        });
+        time += 0.05;
+        let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        assert!(texts.iter().any(|t| t == "Ringing…"), "{texts:?}");
+
+        rig.events.send(ClientEvent::CallPhase {
+            call_id: 42,
+            phase: CallPhase::Connected,
+            at: Timestamp(time_fmt::now().millis() - 65_000),
+        });
+        let shapes = click(&ctx, &mut rig, &mut time, "Mute");
+        assert_eq!(
+            rig.commands.try_iter().collect::<Vec<_>>(),
+            [Command::SetCallMuted { muted: true }]
+        );
+        let texts = painted_texts(&shapes);
+        assert!(
+            texts.iter().any(|t| t.starts_with("1:0")),
+            "no duration: {texts:?}"
+        );
+        click(&ctx, &mut rig, &mut time, "Hang up");
+        assert_eq!(
+            rig.commands.try_iter().collect::<Vec<_>>(),
+            [Command::HangUpCall]
+        );
+        rig.events.send(ClientEvent::CallEnded {
+            call_id: Some(42),
+            conv: lan.clone(),
+            peer: UserId::new("lan"),
+            outgoing: true,
+            video: false,
+            outcome: CallOutcome::Completed,
+            duration_s: 65,
+            ts: time_fmt::now(),
+        });
+        let mut texts = Vec::new();
+        for _ in 0..3 {
+            time += 0.05;
+            texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        }
+        assert!(
+            // The log draws its own call icon before the text.
+            texts.iter().any(|t| t.ends_with("Outgoing call · 1:05")),
+            "no call line: {texts:?}"
+        );
+        assert!(!texts.iter().any(|t| t == "Hang up"));
+
+        // Incoming: accept and decline; Accept answers.
+        rig.events.send(ClientEvent::CallIncoming {
+            call_id: 43,
+            conv: lan.clone(),
+            peer: UserId::new("lan"),
+            peer_name: String::new(),
+            video: false,
+        });
+        // The prompt is a modal: its first frame only measures it.
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            time += 0.05;
+            texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        }
+        for want in ["Incoming call", "Accept", "Decline"] {
+            assert!(texts.iter().any(|t| t == want), "{want:?}: {texts:?}");
+        }
+        click(&ctx, &mut rig, &mut time, "Accept");
+        assert_eq!(
+            rig.commands.try_iter().collect::<Vec<_>>(),
+            [Command::AnswerCall]
+        );
+        let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time + 0.05, Vec::new()));
+        assert!(texts.iter().any(|t| t == "Connecting…"), "{texts:?}");
+    }
+
+    /// The rail switches to contacts and back, the header toggles the info panel, and the
+    /// rail's settings tile opens the settings dialog.
+    #[test]
+    fn rail_info_panel_and_dialogs_headless() {
+        use zalor_model::Profile;
+
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut time = 0.0;
+        let mut rig = Rig::new();
+        rig.signed_in();
+        let g = ConvId::new("g:1");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                g.clone(),
+                ConversationKind::Group { member_count: 7 },
+                "Nhóm",
+            )]));
+        rig.events.send(ClientEvent::ProfilesLoaded(vec![Profile {
+            user_id: UserId::new("lan"),
+            display_name: "Nguyễn Lan".into(),
+            avatar_url: None,
+        }]));
+        rig.pump();
+        rig.app.model().lock().state_mut().open_conversation(&g);
+
+        // 1000 px leave too little room: the panel starts hidden; the header's toggle opens it,
+        // and closes it again.
+        let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        assert!(!texts.iter().any(|t| t == "Group info"), "{texts:?}");
+        // The click lands while the panels are laid out; the next frame shows the change.
+        let toggle = |rig: &mut Rig, time: &mut f64| {
+            click(&ctx, rig, time, crate::icons::SIDEBAR_SIMPLE);
+            *time += 0.05;
+            painted_texts(&frame_shapes(&ctx, rig, *time, Vec::new()))
+        };
+        let texts = toggle(&mut rig, &mut time);
+        assert!(texts.iter().any(|t| t == "Group info"), "{texts:?}");
+        assert!(texts.iter().any(|t| t.ends_with("7 members")), "{texts:?}");
+        let texts = toggle(&mut rig, &mut time);
+        assert!(!texts.iter().any(|t| t == "Group info"), "{texts:?}");
+
+        click(&ctx, &mut rig, &mut time, crate::icons::ADDRESS_BOOK);
+        time += 0.05;
+        let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        assert!(texts.iter().any(|t| t == "Friends (1)"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Nguyễn Lan"), "{texts:?}");
+        click(&ctx, &mut rig, &mut time, crate::icons::CHAT_CIRCLE_DOTS);
+        assert_eq!(rig.app.section, Section::Messages);
+
+        click(&ctx, &mut rig, &mut time, crate::icons::GEAR_SIX);
+        assert_eq!(rig.app.dialog, Some(Dialog::Settings(Page::General)));
+        let mut texts = Vec::new();
+        for _ in 0..2 {
+            time += 0.05;
+            texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        }
+        for want in ["Settings", "Appearance", "Theme"] {
+            assert!(texts.iter().any(|t| t == want), "{want:?}: {texts:?}");
+        }
+        click(&ctx, &mut rig, &mut time, "Sync");
+        assert_eq!(rig.app.dialog, Some(Dialog::Settings(Page::Sync)));
+    }
+
+    /// A notification's Decline reaches the model only for the call that rings.
+    #[test]
+    fn call_notification_buttons() {
+        let h = Headless::new();
+        let (mut rig, shell, _seen) = with_desktop(Rig::new());
+        rig.signed_in();
+        rig.events.send(ClientEvent::CallIncoming {
+            call_id: 9,
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            peer_name: "Lan".into(),
+            video: false,
+        });
+        rig.pump();
+        rig.commands.try_iter().for_each(drop);
+        shell.send(ShellRequest::DeclineCall { call_id: 8 });
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(rig.commands.try_iter().count(), 0);
+        shell.send(ShellRequest::AnswerCall { call_id: 9 });
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(
+            rig.commands.try_iter().collect::<Vec<_>>(),
+            [Command::AnswerCall]
+        );
+        assert!(rig.app.window_open());
+    }
+}

@@ -1,0 +1,18 @@
+[package]
+name = "zalo-backup"
+description = "Decrypt and unpack Zalo PC ZDB4.0 backup containers"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+authors = ["ngxccc <https://github.com/ngxccc>", "Việt Nam Linux Family"]
+
+[dependencies]
+aes.workspace = true
+cbc.workspace = true
+lzma-rs.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

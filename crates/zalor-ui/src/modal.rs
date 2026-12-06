@@ -1,0 +1,59 @@
+//! The shared modal frame (docs/ui-reference.md §5 step 11): a centred card with an 8 px radius
+//! and a soft shadow over a dark scrim, a 48 px header with the title and a close button.
+
+use egui::{Align, Align2, Context, CornerRadius, Frame, Id, Layout, Margin, Sense, Ui, vec2};
+
+use crate::{icons, theme, widgets};
+
+/// Shows a modal titled `title`, `width` points wide. `closable` adds the × button and lets
+/// Escape and the scrim close it. Returns what `body` returned and whether the modal was closed
+/// (the close button, Escape or a click on the scrim).
+pub fn show<T>(
+    ctx: &Context,
+    id: &str,
+    title: &str,
+    width: f32,
+    closable: bool,
+    body: impl FnOnce(&mut Ui) -> T,
+) -> (T, bool) {
+    let style = ctx.style_of(ctx.theme());
+    let p = theme::palette_of(style.visuals.dark_mode);
+    let frame = Frame::new()
+        .fill(p.surface)
+        .corner_radius(CornerRadius::same(8))
+        .shadow(style.visuals.window_shadow)
+        .inner_margin(Margin::ZERO);
+    let mut close_button = false;
+    let response = egui::Modal::new(Id::unique(id))
+        .backdrop_color(p.scrim)
+        .frame(frame)
+        .show(ctx, |ui| {
+            ui.set_width(width);
+            ui.spacing_mut().item_spacing.y = 0.0;
+            let (header, _) = ui.allocate_exact_size(vec2(width, 48.0), Sense::hover());
+            ui.painter().text(
+                header.left_center() + vec2(16.0, 0.0),
+                Align2::LEFT_CENTER,
+                title,
+                theme::semibold(16.0),
+                p.text,
+            );
+            if closable {
+                let button = header.shrink2(vec2(10.0, 8.0));
+                let mut child = ui.new_child(
+                    egui::UiBuilder::new()
+                        .max_rect(button)
+                        .layout(Layout::right_to_left(Align::Center)),
+                );
+                close_button =
+                    widgets::icon_button(&mut child, icons::X, 32.0, "Close", true, false)
+                        .clicked();
+            }
+            ui.painter()
+                .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
+            ui.spacing_mut().item_spacing.y = 6.0;
+            body(ui)
+        });
+    let closed = close_button || (closable && response.should_close());
+    (response.inner, closed)
+}
