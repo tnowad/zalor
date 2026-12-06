@@ -11,6 +11,7 @@
 
 pub mod attach;
 pub mod compose;
+pub mod contacts;
 mod content;
 mod domain;
 pub mod emoji;
@@ -31,6 +32,10 @@ pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,
     StickerInfo, StickerPack, StyleKind, TextStyle,
 };
+pub use contacts::{
+    Birthday, BirthdayEntry, BlockedUser, Contacts, ContactsCommand, ContactsEvent, Date, Details,
+    FriendRequest, Gender, Lookup, PersonCard, Relation, Resolution,
+};
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
@@ -50,6 +55,7 @@ pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, OnlineStatus, ReceiptLabel,
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
+pub use state::contacts::direct_conv_id;
 pub use state::{
     CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
     Snapshot, State,
@@ -62,3 +68,6 @@ pub use window::MessageWindow;
 mod tests;
 #[cfg(test)]
 mod top_members_tests;
+
+#[cfg(test)]
+mod contacts_tests;

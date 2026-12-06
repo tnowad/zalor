@@ -1,6 +1,7 @@
 //! The app state and its reducer.
 
 mod attach;
+pub(crate) mod contacts;
 mod snapshot;
 pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
 
@@ -107,6 +108,7 @@ pub struct State {
     uploads: BTreeMap<LocalId, crate::attach::Upload>,
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
+    contacts: crate::contacts::Contacts,
     /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
     emoji_sheet: Option<crate::emoji::EmojiSheet>,
     presence: Presence,
@@ -1010,6 +1012,7 @@ impl State {
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
+            ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
             ClientEvent::GroupCreated { conversation, open } => {
                 let id = conversation.id.clone();
@@ -1379,6 +1382,7 @@ impl State {
         self.pending_stickers.clear();
         self.uploads.clear();
         self.group_tools.clear();
+        self.contacts.clear();
         self.active = None;
         self.presence = Presence::default();
     }
@@ -1401,6 +1405,7 @@ impl State {
                 | ClientEvent::TypingStopped { .. }
                 | ClientEvent::SeenBy { .. }
                 | ClientEvent::LastOnline { .. }
+                | ClientEvent::Contacts(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
@@ -1410,7 +1415,12 @@ impl State {
 
     fn resort(&mut self) {
         let convs = &self.conversations;
-        self.order = convs.keys().cloned().collect();
+        let drafts = &self.contacts.drafts;
+        self.order = convs
+            .iter()
+            .filter(|(id, c)| !(c.last_message.is_none() && drafts.contains(*id)))
+            .map(|(id, _)| id.clone())
+            .collect();
         self.order.sort_by(|a, b| {
             let (a, b) = (&convs[a], &convs[b]);
             b.pin_ts
