@@ -300,13 +300,24 @@ async fn signal_worker<S: SignalTransport>(
         );
         let result = transport.send(command.api_id(), params).await;
         match &result {
-            Ok(data) => log::info!(
-                "call {}: {} answered (status {})",
-                signal.call_id(),
-                command.path(),
-                data.get("status")
-                    .map_or_else(|| "-".to_owned(), Value::to_string)
-            ),
+            Ok(data) => {
+                log::info!(
+                    "call {}: {} answered (status {})",
+                    signal.call_id(),
+                    command.path(),
+                    data.get("status")
+                        .map_or_else(|| "-".to_owned(), Value::to_string)
+                );
+                // "-": the server's `data` has no status. The envelope said
+                // error_code 0 (otherwise this is an Err); only 401's answer
+                // carries a body the engine reads.
+                log::debug!(
+                    "call {}: {} answer data: {}",
+                    signal.call_id(),
+                    command.path(),
+                    value_shape(data)
+                );
+            }
             Err(e) => log::warn!("call {}: {} failed: {e}", signal.call_id(), command.path()),
         }
         if answers.send((command, result)).is_err() {
@@ -485,6 +496,9 @@ impl<A: AudioIo> CallDriver<A> {
                             .or_else(|| data.get("id"))
                             .map_or_else(|| "?".to_owned(), Value::to_string)
                     );
+                    if act == "request" {
+                        log::debug!("call: request control shape: {}", request_shape(&data));
+                    }
                     self.engine.on_control(control, wall_ms(), now);
                 }
                 Err(e) => log::warn!("call: cannot parse voip control {act}: {e}"),
@@ -874,6 +888,16 @@ impl<A: AudioIo> CallDriver<A> {
                         s.retransmits,
                         s.key_requests
                     );
+                    log::info!(
+                        "call: media rx detail: key from {}; of the bad: {} not RTP, {} with a foreign SSRC; {} replayed, {} rescued (other key / ROC), {} other relay packets, {} from non-relay addresses",
+                        m.relay.key_source(),
+                        s.rx_not_rtp,
+                        s.rx_foreign_ssrc,
+                        s.rx_dup,
+                        s.rx_rescued,
+                        s.rx_other,
+                        s.rx_foreign_addr
+                    );
                 }
             }
             other => log::debug!("call: media command not handled: {other:?}"),
@@ -1077,6 +1101,68 @@ fn outcome(reason: &EndReason, caller: bool, connected: bool) -> CallOutcome {
         EndReason::MediaTimeout => CallOutcome::Failed("no audio from the other side".into()),
         EndReason::MediaFailed(why) => CallOutcome::Failed(why.clone()),
     }
+}
+
+/// The keys of a JSON value and the kind of each value (no values: they
+/// carry ids, names and the session).
+fn value_shape(v: &Value) -> String {
+    match v {
+        Value::Object(m) => {
+            let keys: Vec<String> = m
+                .iter()
+                .map(|(k, v)| format!("{k}:{}", kind_of(v)))
+                .collect();
+            format!("{{{}}}", keys.join(", "))
+        }
+        other => kind_of(other).to_owned(),
+    }
+}
+
+fn kind_of(v: &Value) -> &'static str {
+    match v {
+        Value::Null => "null",
+        Value::Bool(_) => "bool",
+        Value::Number(_) => "number",
+        Value::String(s) if s.is_empty() => "empty string",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// An object, or JSON text of one (as the controls nest them).
+fn maybe_json(v: Option<&Value>) -> serde_json::Map<String, Value> {
+    match v {
+        Some(Value::Object(m)) => m.clone(),
+        Some(Value::String(s)) => match serde_json::from_str(s) {
+            Ok(Value::Object(m)) => m,
+            _ => serde_json::Map::new(),
+        },
+        _ => serde_json::Map::new(),
+    }
+}
+
+/// What the `request` control carries for the SRTP keys and SSRCs: where the
+/// session is, its length, whether `session` and `params.sessId` agree, and
+/// the `zrtc_config` keys. No session bytes or ids.
+fn request_shape(data: &Value) -> String {
+    let params = maybe_json(data.get("params"));
+    let len = |v: Option<&Value>| v.and_then(Value::as_str).map(str::len);
+    let session = data.get("session").and_then(Value::as_str);
+    let params_sess = params.get("sessId").and_then(Value::as_str);
+    let cfg = params.get("zrtc_config").map_or_else(
+        || "absent".to_owned(),
+        |c| value_shape(&Value::Object(maybe_json(Some(c)))),
+    );
+    format!(
+        "keys {}; session {:?} chars, params.sessId {:?} chars, same {}; uidFrom {}, uidTo {}; zrtc_config {cfg}",
+        value_shape(data),
+        len(data.get("session")),
+        len(params.get("sessId")),
+        session.is_some() && session == params_sess,
+        data.get("uidFrom").map_or("absent", kind_of),
+        data.get("uidTo").map_or("absent", kind_of),
+    )
 }
 
 /// The real [`SignalTransport`]: [`zalo_client::call::send_voice_call_signal`] with the session.
