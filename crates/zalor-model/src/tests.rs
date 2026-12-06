@@ -1597,3 +1597,66 @@ fn sent_cards_are_card_bodies() {
         ["[Contact] Bob", "[Bank account] Vietcombank"]
     );
 }
+#[test]
+fn snapshot_restores_the_chat_list_and_messages_without_a_network_round() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+        user_id: UserId::new("alice"),
+        display_name: "Alice".into(),
+        avatar_url: Some("https://cdn.test/a.jpg".into()),
+    }]));
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: (0..80)
+            .map(|i| incoming(&format!("m{i}"), "alice", 1000 + i, &format!("t{i}")))
+            .collect(),
+        has_older: true,
+    });
+    let snapshot = s.snapshot(50).expect("signed in");
+    let json = serde_json::to_string(&snapshot).unwrap();
+    let snapshot: Snapshot = serde_json::from_str(&json).unwrap();
+
+    // A fresh start: no events, no commands.
+    let mut fresh = State::new();
+    fresh.apply(ClientEvent::Restored(Box::new(snapshot)));
+    assert_eq!(fresh.account().map(|a| a.user_id.clone()), Some(me()));
+    assert_eq!(order(&fresh), order(&s));
+    assert_eq!(fresh.display_name(&UserId::new("alice")), "Alice");
+    assert_eq!(texts(&fresh, "a").len(), 50, "the latest page only");
+    assert_eq!(texts(&fresh, "a").last().map(String::as_str), Some("t79"));
+    assert!(fresh.messages(&conv("b")).is_none());
+
+    // Opening still asks for the fresh page; it merges without duplicates.
+    let commands = fresh.open_conversation(&conv("a"));
+    assert!(
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::LoadHistory { before: None, .. }))
+    );
+    fresh.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: (30..90)
+            .map(|i| incoming(&format!("m{i}"), "alice", 1000 + i, &format!("t{i}")))
+            .collect(),
+        has_older: true,
+    });
+    let after = texts(&fresh, "a");
+    assert_eq!(after.len(), 60);
+    assert_eq!(after.last().map(String::as_str), Some("t89"));
+    let mut sorted = after.clone();
+    sorted.sort_by_key(|t| t[1..].parse::<u32>().unwrap());
+    assert_eq!(after, sorted, "no reordering");
+}
+
+#[test]
+fn snapshot_of_another_account_is_ignored() {
+    let s = signed_in();
+    let snapshot = s.snapshot(50).unwrap();
+    let mut other = State::new();
+    other.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("someone"),
+        ..account()
+    }));
+    other.apply(ClientEvent::Restored(Box::new(snapshot)));
+    assert_eq!(other.conversations().len(), 0);
+}

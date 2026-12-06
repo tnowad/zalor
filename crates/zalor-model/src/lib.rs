@@ -39,7 +39,10 @@ pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;
-pub use state::{HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, Session, State};
+pub use state::{
+    CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
+    Snapshot, State,
+};
 pub use window::MessageWindow;
 
 #[cfg(test)]

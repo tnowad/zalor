@@ -20,7 +20,7 @@ const MAX_PENDING: usize = 200;
 
 /// The reactions on one message: icon (an emoji, or Zalo's icon text when it has no emoji) →
 /// user → how many times they reacted with it.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Reactions {
     by_icon: BTreeMap<String, BTreeMap<UserId, u32>>,
     /// Each user's latest icon (Zalo's `currentIcon` for the account).
