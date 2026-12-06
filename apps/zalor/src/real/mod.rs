@@ -29,6 +29,7 @@
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
 mod call;
+mod connection;
 mod map;
 mod platform;
 #[cfg(test)]
@@ -56,7 +57,7 @@ use zalo_client::{
     ApiClient, CookieJar, HostMap, LoginCodecs, ParamCodec, Session, SessionCodec,
     SignedPlainCodec, Transport,
 };
-use zalo_realtime::{RealtimeClient, RealtimeEvent, RealtimeHandle, Sync2Control, ThreadKind};
+use zalo_realtime::{RealtimeEvent, RealtimeHandle, Sync2Control, ThreadKind};
 use zalor_model::{
     ClientEvent, Command, ConnectionState, ConvId, Conversation, ConversationKind, LocalId, MsgId,
     Preview, Profile, SyncPhase, SyncStatus, Timestamp, UserId,
@@ -833,6 +834,8 @@ struct Runner<P: Platform> {
     realtime: Option<RealtimeHandle>,
     realtime_events: Option<UnboundedReceiver<RealtimeEvent>>,
     connection: ConnectionState,
+    /// The realtime config (for restarts) and the resume check ([`connection`]).
+    link: Option<connection::Link>,
     /// The running sync's control feed, cancel switch and task.
     sync_controls: Option<UnboundedSender<Sync2Control>>,
     sync_cancel: Option<watch::Sender<bool>>,
@@ -864,6 +867,7 @@ impl<P: Platform> Runner<P> {
             realtime: None,
             realtime_events: None,
             connection: ConnectionState::Offline,
+            link: None,
             sync_controls: None,
             sync_cancel: None,
             sync_task: None,
@@ -878,6 +882,7 @@ impl<P: Platform> Runner<P> {
 
     async fn run(mut self, mut commands: UnboundedReceiver<Command>) {
         self.startup().await;
+        let mut resume = connection::resume_timer();
         loop {
             tokio::select! {
                 command = commands.recv() => match command {
@@ -892,6 +897,7 @@ impl<P: Platform> Runner<P> {
                     Some(event) => self.realtime_event(event),
                     None => self.realtime_events = None,
                 },
+                _ = resume.tick() => self.check_resume(),
             }
         }
         self.end_session();
@@ -1018,17 +1024,7 @@ impl<P: Platform> Runner<P> {
         };
         cfg.queue_store = self.platform.queue_store(&session.uid);
         self.platform.tune_realtime(&mut cfg);
-        match RealtimeClient::with_connector(cfg, self.platform.connector()) {
-            Ok(client) => {
-                let (handle, events) = client.into_parts();
-                self.realtime = Some(handle);
-                self.realtime_events = Some(events);
-                self.set_connection(ConnectionState::Connecting);
-            }
-            Err(e) => self.emit(ClientEvent::Error {
-                message: format!("Realtime updates are unavailable: {e}"),
-            }),
-        }
+        self.start_realtime(cfg);
     }
 
     /// Starts the account's call task. It ends (hanging up a running call) when its input
@@ -1058,6 +1054,7 @@ impl<P: Platform> Runner<P> {
             handle.shutdown();
         }
         self.realtime_events = None;
+        self.link = None;
         if let Some(task) = self.receipts_task.take() {
             task.abort();
         }
@@ -1229,6 +1226,7 @@ impl<P: Platform> Runner<P> {
                 message: "Reactions are not supported yet.".into(),
             }),
             Command::SyncFromPhone => self.start_sync(),
+            Command::Reconnect => self.reconnect_now(),
             Command::CancelSync => {
                 if let Some(cancel) = &self.sync_cancel {
                     let _ = cancel.send(true);
@@ -1313,27 +1311,10 @@ impl<P: Platform> Runner<P> {
         let Some(live) = self.live.clone() else {
             return;
         };
-        if self.sync_event(&event, &live.imei) {
+        if self.connection_event(&event) || self.sync_event(&event, &live.imei) {
             return;
         }
         match event {
-            RealtimeEvent::Connecting { .. } | RealtimeEvent::Disconnected { .. } => {
-                self.set_connection(ConnectionState::Connecting);
-            }
-            RealtimeEvent::Connected { .. } => self.set_connection(ConnectionState::Online),
-            RealtimeEvent::Terminated(reason) => {
-                self.realtime = None;
-                // A running sync sees its controls end and stops.
-                self.sync_controls = None;
-                match map::terminal_text(&reason) {
-                    Some(text) => {
-                        log::warn!("realtime ended: {text}");
-                        self.connection = ConnectionState::Offline;
-                        self.emit(ClientEvent::Terminated { reason: text });
-                    }
-                    None => self.set_connection(ConnectionState::Offline),
-                }
-            }
             RealtimeEvent::Message(m) => {
                 let g = map::group_msg(&m);
                 live.message(m.thread, &m.thread_id, g);
