@@ -42,14 +42,14 @@ fn info() -> ClientInfo {
 
 /// What the fake server saw.
 #[derive(Debug)]
-struct Sent {
+pub(super) struct Sent {
     method: Method,
     /// `https://host/path`, no query.
     base: String,
     query: Vec<String>,
     form: Vec<String>,
     /// The decrypted `params`, keys in order.
-    plain: Option<Params>,
+    pub(super) plain: Option<Params>,
     plain_text: Option<String>,
 }
 
@@ -104,7 +104,7 @@ async fn roundtrip<C: ApiCall>(call: &C, data: Value) -> (Value, Sent) {
 }
 
 /// `roundtrip` plus the typed parse.
-async fn typed<C: ApiCall>(call: &C, data: Value) -> (C::Response, Sent) {
+pub(super) async fn typed<C: ApiCall>(call: &C, data: Value) -> (C::Response, Sent) {
     let (raw, sent) = roundtrip(call, data).await;
     let parsed = from_value_lenient(raw).expect("typed parse");
     (parsed, sent)
@@ -115,7 +115,7 @@ fn keys(p: Option<&Params>) -> Vec<&str> {
 }
 
 /// Checks method, URL, query names, form names and plaintext key order.
-fn expect<C: ApiCall>(sent: &Sent, query: &[&str], plain: &[&str]) {
+pub(super) fn expect<C: ApiCall>(sent: &Sent, query: &[&str], plain: &[&str]) {
     assert_eq!(sent.method, C::METHOD, "{}", C::PATH);
     assert_eq!(sent.base, format!("{}{}", host(C::DOMAIN), C::PATH));
     assert_eq!(sent.query, query, "{}", C::PATH);
@@ -133,8 +133,8 @@ fn expect<C: ApiCall>(sent: &Sent, query: &[&str], plain: &[&str]) {
     }
 }
 
-const GET_Q: &[&str] = &["zpw_ver", "zpw_type", "params"];
-const POST_Q: &[&str] = &["zpw_ver", "zpw_type"];
+pub(super) const GET_Q: &[&str] = &["zpw_ver", "zpw_type", "params"];
+pub(super) const POST_Q: &[&str] = &["zpw_ver", "zpw_type"];
 
 fn profile_json(uid: &str, string_times: bool) -> Value {
     let t = |n: i64| {
