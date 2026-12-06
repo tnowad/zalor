@@ -41,6 +41,7 @@ mod known;
 mod map;
 mod photo;
 mod platform;
+mod presence;
 mod social;
 #[cfg(test)]
 mod tests;
@@ -145,7 +146,9 @@ struct Live<T> {
     events: EventSink,
     names: Mutex<Names>,
     recent: Mutex<VecDeque<GroupMsg>>,
-    receipts: UnboundedSender<GroupMsg>,
+    receipts: UnboundedSender<(ThreadKind, GroupMsg)>,
+    /// Per 1-1 peer: the newest message id a read receipt already covered.
+    seen_sent: Mutex<std::collections::HashMap<String, u64>>,
     /// Messages handed to the model, for reactions and pins ([`known`]).
     known: Mutex<known::KnownMessages>,
     /// Pin boards and seen reactions ([`social`]).
@@ -258,6 +261,36 @@ impl<T: Transport + 'static> Live<T> {
             .cloned()
     }
 
+    /// The remembered 1-1 messages from `peer` up to `up_to` that no read receipt covered yet,
+    /// oldest first. Marks them as covered.
+    fn unacked_from(&self, peer: &str, up_to: &str) -> Vec<GroupMsg> {
+        let limit = up_to.parse::<u64>().unwrap_or(u64::MAX);
+        let mut sent = self
+            .seen_sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let done = sent.get(peer).copied().unwrap_or(0);
+        let mut msgs: Vec<GroupMsg> = self
+            .recent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .iter()
+            .filter(|m| m.uid_from.as_str() == peer)
+            .filter(|m| {
+                m.msg_id
+                    .as_str()
+                    .parse::<u64>()
+                    .is_ok_and(|id| id > done && id <= limit)
+            })
+            .cloned()
+            .collect();
+        msgs.sort_by_key(|m| m.msg_id.as_str().parse::<u64>().unwrap_or(0));
+        if let Some(newest) = msgs.last().and_then(|m| m.msg_id.as_str().parse().ok()) {
+            sent.insert(peer.to_owned(), newest);
+        }
+        msgs
+    }
+
     /// Records the senders' `dName`s and emits the new ones as profiles.
     fn learn_senders<'a>(&self, msgs: impl IntoIterator<Item = &'a GroupMsg>) {
         let mut new = Vec::new();
@@ -337,9 +370,9 @@ impl<T: Transport + 'static> Live<T> {
             conv,
             message: map::incoming(&g, &self.uid),
         });
-        if thread == ThreadKind::Group {
+        if thread == ThreadKind::Group || !is_self(g.uid_from.as_str(), &self.uid) {
             self.remember([&g]);
-            let _ = self.receipts.send(g);
+            let _ = self.receipts.send((thread, g));
         }
     }
 }
@@ -381,7 +414,7 @@ async fn look_up_users<T: Transport + 'static>(live: &Arc<Live<T>>, users: &[Str
 /// Sends `deliveredv2` for arriving group messages, batched per group after [`RECEIPT_DELAY`].
 async fn receipts_loop<T: Transport + 'static>(
     live: Arc<Live<T>>,
-    mut rx: UnboundedReceiver<GroupMsg>,
+    mut rx: UnboundedReceiver<(ThreadKind, GroupMsg)>,
 ) {
     while let Some(first) = rx.recv().await {
         let mut batch = vec![first];
@@ -397,9 +430,15 @@ async fn receipts_loop<T: Transport + 'static>(
             }
         }
         let mut by_group: BTreeMap<String, Vec<GroupMsg>> = BTreeMap::new();
-        for m in batch {
-            by_group.entry(m.id_to.to_string()).or_default().push(m);
+        let mut direct = Vec::new();
+        for (thread, m) in batch {
+            if thread == ThreadKind::Group {
+                by_group.entry(m.id_to.to_string()).or_default().push(m);
+            } else {
+                direct.push(m);
+            }
         }
+        presence::send_user_delivered(&live, &direct).await;
         for (grid, msgs) in by_group {
             let call = GroupDelivered::delivered(&grid, &msgs);
             if let Err(e) = live.api.call_api_raw(&call, &live.codec).await {
@@ -430,6 +469,9 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::ProfilesLoaded(
         list.friends.iter().map(map::profile).collect(),
     ));
+    live.emit(ClientEvent::LastOnline {
+        users: presence::friend_activity(&list.friends),
+    });
     live.learn_senders(list.last.group_msgs.iter().chain(&list.last.msgs));
     live.remember(&list.last.group_msgs);
     let mut rows = list.rows(&live.uid);
@@ -1154,6 +1196,7 @@ impl<P: Platform> Runner<P> {
             names: Mutex::new(Names::new()),
             recent: Mutex::new(VecDeque::new()),
             receipts,
+            seen_sent: Mutex::default(),
             known: Mutex::default(),
             social: Mutex::default(),
             pin_fetch: tokio::sync::Mutex::default(),
@@ -1374,8 +1417,21 @@ impl<P: Platform> Runner<P> {
                     let group = group.to_owned();
                     tokio::spawn(mark_group_read(live, group, up_to));
                 }
-                _ => log::debug!("no read receipt for {conv} (1-1 receipts are not implemented)"),
+                (Some(live), Some((ThreadKind::User, peer))) => {
+                    tokio::spawn(presence::mark_user_read(live, peer.to_owned(), up_to));
+                }
+                _ => log::debug!("no read receipt for {conv}"),
             },
+            Command::SendTyping { conv } => {
+                if let Some(live) = live {
+                    tokio::spawn(presence::send_typing(live, conv));
+                }
+            }
+            Command::LoadLastOnline { user } => {
+                if let Some(live) = live {
+                    tokio::spawn(presence::load_last_online(live, user));
+                }
+            }
             Command::FetchMedia { url } => match live {
                 Some(live) => {
                     tokio::spawn(fetch_media(live, url));
@@ -1533,22 +1589,12 @@ impl<P: Platform> Runner<P> {
                 let g = map::group_msg(&m);
                 live.message(m.thread, &m.thread_id, g);
             }
-            RealtimeEvent::Delivered(d) => {
-                if let (Some(thread), Some(msg)) = (&d.thread_id, &d.msg_id) {
-                    self.emit(ClientEvent::Receipt {
-                        conv: map::conv_id(d.thread, thread),
-                        msg: MsgId::new(msg),
-                        seen: d.seen || !d.seen_uids.is_empty(),
-                    });
-                }
-            }
-            RealtimeEvent::Seen(s) => {
-                if let (Some(thread), Some(msg)) = (&s.thread_id, &s.msg_id) {
-                    self.emit(ClientEvent::Receipt {
-                        conv: map::conv_id(s.thread, thread),
-                        msg: MsgId::new(msg),
-                        seen: true,
-                    });
+            e @ (RealtimeEvent::Delivered(_)
+            | RealtimeEvent::Seen(_)
+            | RealtimeEvent::Typing(_)
+            | RealtimeEvent::OnlineStatus(_)) => {
+                for event in presence::realtime_events(&e, &live.uid, map::now()) {
+                    self.emit(event);
                 }
             }
             RealtimeEvent::ClearUnread(c) => {

@@ -267,6 +267,7 @@ impl Backend for FakeBackend {
                 | Command::DeclineCall
                 | Command::HangUpCall
                 | Command::SetCallMuted { .. }) => fake_call_command(&shared, &call, c),
+                Command::SendTyping { .. } | Command::LoadLastOnline { .. } => {}
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));
                 }

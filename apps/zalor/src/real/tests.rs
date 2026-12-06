@@ -1747,7 +1747,7 @@ fn one_to_one_reactions_use_the_message_call() {
 
 /// A pinned-message topic as the server sends it.
 fn topic(id: &str, msg: &str, title: &str) -> Value {
-    json!({"id": id, "type": 2, "creatorId": "u5", "createTime": 1_800_000_000_000_i64,
+    json!({"id": id, "type": 2, "creatorId": "u5", "createTime": 1_900_000_000_000_i64,
            "params": json!({"client_msg_id": "1", "global_msg_id": msg, "senderUid": "u5",
                             "senderName": "Năm", "title": title, "msg_type": 1}).to_string()})
 }
@@ -2010,4 +2010,92 @@ fn one_to_one_send_and_retry() {
         assert_eq!(p["clientId"], json!(local_id.0));
     }
     assert!(sent[0].url.as_str().contains("nretry="), "{}", sent[0].url);
+}
+
+#[test]
+fn presence_events_and_calls() {
+    use zalo_client::api::unverified::{SeenV2, UserDelivered, UserTyping};
+    use zalo_client::api::{GetLastOnline, GroupTyping};
+    let (mut h, conn) = restored();
+    for call_url in [
+        url::<UserTyping>(),
+        url::<SeenV2>(),
+        url::<UserDelivered>(),
+        url::<GroupTyping>(),
+    ] {
+        h.http
+            .route(&call_url, |_| Ok(reply(ok(&json!({"status": 0})))));
+    }
+    h.http.route(&url::<GetLastOnline>(), |_| {
+        Ok(reply(encrypted(
+            &json!({"lastOnline": 1_900_000_000_000_i64}),
+        )))
+    });
+
+    // Typing, 1-1 and group, and an online-status push.
+    conn.push(
+        602,
+        0,
+        &json!({"actions": [
+            {"act_type": "typing", "act": "typing", "data": "\"uid\":\"u3\",\"ts\":\"1\",\"isPC\":0"},
+            {"act_type": "typing", "act": "gtyping", "data": "\"uid\":\"u5\",\"gid\":\"g1\",\"ts\":\"1\""},
+            {"act_type": "profile", "act": "online_status",
+             "data": "{\"uid\":\"u7\",\"lastOnline\":1800000000123}"}
+        ]}),
+    );
+    // The model stamps the indicators with the wall clock of the backend.
+    let soon = Timestamp(super::map::now().millis() + 1);
+    h.run_until("typing", |s, _| {
+        s.typers(&u3(), soon).len() == 1
+            && s.typers(&g1(), soon).len() == 1
+            && s.last_active(&UserId::new("u7")).is_some()
+    });
+    assert_eq!(
+        h.state.last_active(&UserId::new("u7")),
+        Some(Timestamp(1_800_000_000_123))
+    );
+
+    // Group seen receipt: who has read.
+    conn.push(
+        522,
+        0,
+        &json!({"delivereds": [{"msgId": "900", "seen": 1, "deliveredUids": [],
+            "seenUids": ["u2", "u5"], "groupId": "g1", "mSTs": 2}]}),
+    );
+    h.run_until("seen by", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::SeenBy { users, .. } if users.len() == 2))
+    });
+
+    // 1-1 incoming message: delivered receipt, then a read receipt on MarkRead.
+    conn.push(
+        501,
+        0,
+        &json!({"msgs": [{"msgId": "80", "cliMsgId": "3", "uidFrom": "u3", "idTo": "100",
+            "msgType": "webchat", "content": "hi", "ts": "1800000000080"}]}),
+    );
+    h.requests_to(&url::<UserDelivered>(), 1);
+    h.send(Command::MarkRead {
+        conv: u3(),
+        up_to: MsgId::new("80"),
+    });
+    let seen = h.requests_to(&url::<SeenV2>(), 1);
+    let infos: Value =
+        serde_json::from_str(params(&seen[0])["msgInfos"].as_str().unwrap()).unwrap();
+    assert_eq!(infos["senderId"], "u3");
+    assert_eq!(infos["data"][0]["gmi"], "80");
+
+    // Own typing and the last-online lookup.
+    h.send(Command::SendTyping { conv: u3() });
+    h.send(Command::SendTyping { conv: g1() });
+    let typing = h.requests_to(&url::<UserTyping>(), 1);
+    assert_eq!(params(&typing[0])["toid"], "u3");
+    let typing = h.requests_to(&url::<GroupTyping>(), 1);
+    assert_eq!(params(&typing[0])["grid"], "g1");
+    h.send(Command::LoadLastOnline {
+        user: UserId::new("u3"),
+    });
+    h.run_until("last online", |s, _| {
+        s.last_active(&UserId::new("u3")) == Some(Timestamp(1_900_000_000_000))
+    });
 }

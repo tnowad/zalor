@@ -6,18 +6,14 @@
 
 use std::sync::Arc;
 
+use zalo_client::Transport;
 use zalo_client::api::unverified::{SeenV2, UserDelivered, UserTyping};
 use zalo_client::api::{GetLastOnline, GroupMsg, GroupTyping, Profile as ApiProfile};
 use zalo_client::compose::is_self;
-use zalo_client::Transport;
 use zalo_realtime::{RealtimeEvent, ThreadKind, TypingActivity};
 use zalor_model::{Activity, ClientEvent, ConvId, MsgId, Timestamp, UserId};
 
 use super::{Live, map};
-
-/// Most recently seen 1-1 messages kept per peer for read receipts is bounded by
-/// [`super::RECENT_MESSAGES`]; one `seenv2` request carries at most this many.
-const SEEN_BATCH: usize = zalo_client::api::unverified::MAX_SEEN_ITEMS;
 
 /// Model events for a receipt, typing or online-status event; empty for any other event.
 pub(super) fn realtime_events(
@@ -187,10 +183,7 @@ pub(super) async fn load_last_online<T: Transport + 'static>(live: Arc<Live<T>>,
 }
 
 /// `deliveredv2` for 1-1 messages that arrived (`seen` 0, no `imei`).
-pub(super) async fn send_user_delivered<T: Transport + 'static>(
-    live: &Live<T>,
-    msgs: &[GroupMsg],
-) {
+pub(super) async fn send_user_delivered<T: Transport + 'static>(live: &Live<T>, msgs: &[GroupMsg]) {
     if msgs.is_empty() {
         return;
     }
@@ -200,7 +193,7 @@ pub(super) async fn send_user_delivered<T: Transport + 'static>(
     }
 }
 
-/// `seenv2` for the 1-1 messages `peer` sent up to `up_to`, newest [`SEEN_BATCH`] at most.
+/// `seenv2` for the 1-1 messages `peer` sent up to `up_to`, in requests of at most `MAX_SEEN_ITEMS`.
 pub(super) async fn mark_user_read<T: Transport + 'static>(
     live: Arc<Live<T>>,
     peer: String,
@@ -216,5 +209,4 @@ pub(super) async fn mark_user_read<T: Transport + 'static>(
             log::warn!("1-1 read receipt failed: {e}");
         }
     }
-    debug_assert!(msgs.len() <= SEEN_BATCH * 4);
 }
