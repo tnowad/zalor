@@ -726,6 +726,16 @@ impl State {
     /// Calls the peer of the 1-1 conversation `conv`. `None` when signed out, `conv` is not a
     /// 1-1 chat, or a call is already running.
     pub fn start_call(&mut self, conv: &ConvId) -> Option<Command> {
+        self.begin_call(conv, false)
+    }
+
+    /// A video call to the peer of the 1-1 conversation `conv`, camera on. `None` as for
+    /// [`Self::start_call`].
+    pub fn start_video_call(&mut self, conv: &ConvId) -> Option<Command> {
+        self.begin_call(conv, true)
+    }
+
+    fn begin_call(&mut self, conv: &ConvId, video: bool) -> Option<Command> {
         self.account()?;
         if self.call.is_some() {
             return None;
@@ -742,16 +752,18 @@ impl State {
             peer: peer.clone(),
             peer_name,
             outgoing: true,
-            video: false,
+            video,
             phase: CallPhase::Dialing,
             connected_at: None,
             muted: false,
             peer_muted: false,
+            camera_on: video,
+            peer_camera_on: video,
         });
         Some(Command::StartCall {
             conv: conv.clone(),
             peer,
-            video: false,
+            video,
         })
     }
 
@@ -799,6 +811,16 @@ impl State {
             .filter(|c| c.phase != CallPhase::Ending)?;
         call.muted = muted;
         Some(Command::SetCallMuted { muted })
+    }
+
+    /// Turns our camera on or off in the running video call (also before answering it).
+    pub fn set_call_camera(&mut self, on: bool) -> Option<Command> {
+        let call = self
+            .call
+            .as_mut()
+            .filter(|c| c.video && c.phase != CallPhase::Ending)?;
+        call.camera_on = on;
+        Some(Command::SetCallCamera { on })
     }
 
     // ---- reducer (client -> model) -----------------------------------------------------------
@@ -906,6 +928,7 @@ impl State {
             | ClientEvent::CallIncoming { .. }
             | ClientEvent::CallPhase { .. }
             | ClientEvent::CallPeerMuted { .. }
+            | ClientEvent::CallPeerCamera { .. }
             | ClientEvent::CallEnded { .. }) => self.apply_call(event),
             event @ (ClientEvent::GroupMembersLoaded { .. }
             | ClientEvent::StickerPacksLoaded(_)
@@ -969,6 +992,11 @@ impl State {
                     c.peer_muted = muted;
                 }
             }
+            ClientEvent::CallPeerCamera { call_id, on } => {
+                if let Some(c) = self.call_mut(call_id) {
+                    c.peer_camera_on = on;
+                }
+            }
             ClientEvent::CallEnded {
                 call_id,
                 conv,
@@ -1002,6 +1030,7 @@ impl State {
         match &mut self.call {
             Some(c) if c.call_id.is_none() && c.outgoing && c.peer == peer => {
                 c.call_id = Some(call_id);
+                c.video = video;
             }
             Some(_) => {}
             None => {
@@ -1017,6 +1046,8 @@ impl State {
                     connected_at: None,
                     muted: false,
                     peer_muted: false,
+                    camera_on: video,
+                    peer_camera_on: video,
                 });
             }
         }
@@ -1054,6 +1085,8 @@ impl State {
             connected_at: None,
             muted: false,
             peer_muted: false,
+            camera_on: video,
+            peer_camera_on: video,
         });
     }
 

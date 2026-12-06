@@ -1242,6 +1242,69 @@ fn synced_history_replaces_the_unavailable_notice_and_moves_previews() {
 // ---- calls ---------------------------------------------------------------------------------
 
 #[test]
+fn video_call_camera_state() {
+    let mut s = signed_in();
+    assert_eq!(
+        s.start_video_call(&conv("a")),
+        Some(Command::StartCall {
+            conv: conv("a"),
+            peer: UserId::new("alice"),
+            video: true
+        })
+    );
+    let call = s.call().unwrap();
+    assert!(call.video && call.camera_on && call.peer_camera_on);
+    s.apply(ClientEvent::CallStarted {
+        call_id: 3,
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        video: true,
+    });
+    assert_eq!(
+        s.set_call_camera(false),
+        Some(Command::SetCallCamera { on: false })
+    );
+    assert!(!s.call().unwrap().camera_on);
+    s.apply(ClientEvent::CallPeerCamera {
+        call_id: 3,
+        on: false,
+    });
+    assert!(!s.call().unwrap().peer_camera_on);
+    // Another call's camera is not ours.
+    s.apply(ClientEvent::CallPeerCamera {
+        call_id: 4,
+        on: true,
+    });
+    assert!(!s.call().unwrap().peer_camera_on);
+    assert_eq!(s.hang_up(), Some(Command::HangUpCall));
+    assert_eq!(s.set_call_camera(true), None, "ending");
+
+    // A voice call has no camera to switch.
+    let mut s = signed_in();
+    s.start_call(&conv("a"));
+    assert!(!s.call().unwrap().camera_on);
+    assert_eq!(s.set_call_camera(true), None);
+
+    // An incoming video call can be answered without the camera.
+    let mut s = signed_in();
+    s.apply(ClientEvent::CallIncoming {
+        call_id: 9,
+        conv: conv("a"),
+        peer: UserId::new("alice"),
+        peer_name: String::new(),
+        video: true,
+    });
+    assert!(s.call().unwrap().camera_on);
+    assert_eq!(
+        s.set_call_camera(false),
+        Some(Command::SetCallCamera { on: false })
+    );
+    assert_eq!(s.answer_call(), Some(Command::AnswerCall));
+    let call = s.call().unwrap();
+    assert!(call.video && !call.camera_on);
+}
+
+#[test]
 fn outgoing_call_connects_and_leaves_a_line() {
     let mut s = signed_in();
     assert_eq!(

@@ -14,7 +14,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use zalor_model::{ClientEvent, Command, State};
+use zalor_model::{ClientEvent, Command, State, VideoFeed};
 
 use crate::shell::{CallNotice, MessageNotice, PendingNotice, ShellStatus};
 use crate::wiring::{CommandSink, Waker};
@@ -30,6 +30,8 @@ pub struct ModelOptions {
     pub max_events_per_batch: usize,
     /// Request a QR code as soon as the app starts signed out.
     pub auto_start_login: bool,
+    /// The pictures of a video call; the app's media side publishes into the same feed.
+    pub video: VideoFeed,
 }
 
 impl Default for ModelOptions {
@@ -37,6 +39,7 @@ impl Default for ModelOptions {
         Self {
             max_events_per_batch: 256,
             auto_start_login: true,
+            video: VideoFeed::new(),
         }
     }
 }
@@ -73,9 +76,15 @@ pub struct ModelCore {
     focused: bool,
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
+    video: VideoFeed,
 }
 
 impl ModelCore {
+    /// The pictures of the running video call.
+    pub fn video(&self) -> &VideoFeed {
+        &self.video
+    }
+
     pub fn state(&self) -> &State {
         &self.state
     }
@@ -332,6 +341,7 @@ impl SharedModel {
             visible: false,
             focused: false,
             call_notices: Vec::new(),
+            video: options.video.clone(),
         };
         // No window yet: nobody is reading.
         core.set_presence(false, false);
@@ -444,6 +454,7 @@ mod tests {
             &ModelOptions {
                 max_events_per_batch: cap,
                 auto_start_login: true,
+                ..ModelOptions::default()
             },
         );
         (model, rx)

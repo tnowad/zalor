@@ -24,7 +24,7 @@
 //! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
 //! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
-//! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio |
+//! | `StartCall` / `AnswerCall` / `DeclineCall` / `HangUpCall` / `SetCallMuted` / `SetCallCamera` | the call task ([`call`]): `/api/voicecall/*` on the `voice_call` domain, relay UDP, audio and video |
 //! | `GroupTools` | polls, reminders and notes ([`group_tools`]) |
 //!
 //! Realtime controls with `act_type` `"voip"` go to the call task as well.
@@ -96,19 +96,30 @@ const LOGGED_OUT: &str = "Signed out on this computer. The session was not revok
 
 pub struct RealBackend<P> {
     platform: Arc<P>,
+    video: zalor_model::VideoFeed,
 }
 
 impl<P: Platform> RealBackend<P> {
     pub fn new(platform: P) -> Self {
         Self {
             platform: Arc::new(platform),
+            video: zalor_model::VideoFeed::new(),
         }
+    }
+
+    /// Where the pictures of video calls go (the UI's feed).
+    #[must_use]
+    pub fn with_video(mut self, feed: zalor_model::VideoFeed) -> Self {
+        self.video = feed;
+        self
     }
 }
 
 impl<P: Platform> Backend for RealBackend<P> {
     async fn run(self, commands: UnboundedReceiver<Command>, events: EventSink) {
-        Runner::new(self.platform, events).run(commands).await;
+        let mut runner = Runner::new(self.platform, events);
+        runner.video = self.video;
+        runner.run(commands).await;
     }
 }
 
@@ -995,6 +1006,8 @@ struct Runner<P: Platform> {
     temp_key: Option<String>,
     /// The signed-in account's call task ([`call::CallDriver`]).
     calls: Option<UnboundedSender<call::CallInput>>,
+    /// Where the pictures of video calls go.
+    video: zalor_model::VideoFeed,
 }
 
 async fn next_realtime(rx: &mut Option<UnboundedReceiver<RealtimeEvent>>) -> Option<RealtimeEvent> {
@@ -1024,6 +1037,7 @@ impl<P: Platform> Runner<P> {
             sync_task: None,
             temp_key: None,
             calls: None,
+            video: zalor_model::VideoFeed::new(),
         }
     }
 
@@ -1194,7 +1208,8 @@ impl<P: Platform> Runner<P> {
             self.events.clone(),
             |id| map::conv_id(ThreadKind::User, id),
             call::CpalIo,
-        );
+        )
+        .with_video(self.video.clone(), crate::video::SystemCamera);
         let signals = Arc::new(call::LiveSignals { live: live.clone() });
         tokio::spawn(driver.run(signals, rx));
         self.calls = Some(tx);
@@ -1405,7 +1420,8 @@ impl<P: Platform> Runner<P> {
             | Command::AnswerCall
             | Command::DeclineCall
             | Command::HangUpCall
-            | Command::SetCallMuted { .. }) => self.call_command(c),
+            | Command::SetCallMuted { .. }
+            | Command::SetCallCamera { .. }) => self.call_command(c),
             Command::Attach(c) => match live {
                 Some(live) => attach::command(&live, c),
                 None => attach::refuse(&self.events, c, "not signed in"),
@@ -1458,12 +1474,10 @@ impl<P: Platform> Runner<P> {
     fn call_command(&mut self, command: Command) {
         match command {
             Command::StartCall { conv, peer, video } => {
-                if video {
-                    log::info!("video calls are not supported; calling with voice only");
-                }
                 let input = call::CallInput::Dial {
                     conv: conv.clone(),
                     peer: peer.clone(),
+                    video,
                 };
                 if !self.call_input(input) {
                     self.emit(ClientEvent::CallEnded {
@@ -1471,7 +1485,7 @@ impl<P: Platform> Runner<P> {
                         conv,
                         peer,
                         outgoing: true,
-                        video: false,
+                        video,
                         outcome: zalor_model::CallOutcome::Failed("not signed in".into()),
                         duration_s: 0,
                         ts: map::now(),
@@ -1489,6 +1503,9 @@ impl<P: Platform> Runner<P> {
             }
             Command::SetCallMuted { muted } => {
                 self.call_input(call::CallInput::Mute(muted));
+            }
+            Command::SetCallCamera { on } => {
+                self.call_input(call::CallInput::Camera(on));
             }
             _ => {}
         }

@@ -1,6 +1,8 @@
 //! The call task end to end without Zalo: a fake signal server (answers `requestcall`, turns
 //! 416 into `ring_ring` + `answer` controls), a fake relay on a localhost UDP socket (answers
-//! `InitZRTP`, echoes audio back down) and [`FakeDevice`] sound cards.
+//! `InitZRTP`, echoes audio and video back down and passes RTCP through) and [`FakeDevice`] sound
+//! cards. Video calls use the test-pattern camera, so the "peer" picture is our own camera after
+//! the real encoder, relay session, decoder and feed.
 
 use std::net::SocketAddr;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -16,7 +18,7 @@ use zalo_call::signal::{
 use zalo_call::zrtp::{self, ControlHeader, Packet, command, msg_type};
 use zalo_call_media::PcmQueue;
 use zalo_call_media::device::FakeDevice;
-use zalor_model::{CallOutcome, CallPhase, ClientEvent, ConvId, UserId};
+use zalor_model::{CallOutcome, CallPhase, ClientEvent, ConvId, UserId, VideoFeed, VideoSource};
 
 use super::{AudioGuard, AudioIo, CallDriver, CallInput, SignalTransport};
 
@@ -28,7 +30,8 @@ fn conv_for(id: &str) -> ConvId {
     ConvId::new(format!("u:{id}"))
 }
 
-/// Answers `InitZRTP` with a token and sends audio (type 3) back down (type 4).
+/// Answers `InitZRTP` with a token, sends audio (type 3) and video (13) back down (4, 14), and
+/// RTCP (5, 15) back as it is.
 async fn fake_relay() -> SocketAddr {
     let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
     let addr = socket.local_addr().unwrap();
@@ -55,14 +58,22 @@ async fn fake_relay() -> SocketAddr {
                     b
                 }
                 Some(Packet::Media {
-                    msg_type: msg_type::AUDIO_RTP,
+                    msg_type: up @ (msg_type::AUDIO_RTP | msg_type::VIDEO_RTP),
                     payload,
                     ..
                 }) => {
-                    let mut down = vec![msg_type::AUDIO_RTP_DOWN];
+                    let mut down = vec![if up == msg_type::AUDIO_RTP {
+                        msg_type::AUDIO_RTP_DOWN
+                    } else {
+                        msg_type::VIDEO_DOWN
+                    }];
                     down.extend_from_slice(payload);
                     down
                 }
+                Some(Packet::Media {
+                    msg_type: msg_type::AUDIO_FEC | msg_type::VIDEO_FEC,
+                    ..
+                }) => buf[..n].to_vec(),
                 _ => continue,
             };
             let _ = socket.send_to(&reply, from).await;
@@ -170,6 +181,7 @@ struct Rig {
     tick: usize,
     played: Vec<f32>,
     relay: SocketAddr,
+    feed: VideoFeed,
 }
 
 impl Rig {
@@ -183,7 +195,15 @@ impl Rig {
             sent: Mutex::new(Vec::new()),
         });
         let audio = FakeAudio::default();
-        let driver = CallDriver::new("imei-1".into(), sink, conv_for, audio.clone());
+        let feed = VideoFeed::new();
+        let camera = crate::video::PatternCamera {
+            width: 640,
+            height: 360,
+            fps: 15,
+            tint: 0,
+        };
+        let driver = CallDriver::new("imei-1".into(), sink, conv_for, audio.clone())
+            .with_video(feed.clone(), camera);
         tokio::spawn(driver.run(signals.clone(), rx));
         Self {
             signals,
@@ -194,6 +214,7 @@ impl Rig {
             tick: 0,
             played: Vec::new(),
             relay,
+            feed,
         }
     }
 
@@ -273,6 +294,7 @@ async fn outgoing_call_rings_connects_carries_audio_and_hangs_up() {
         .send(CallInput::Dial {
             conv: conv_for("42"),
             peer: peer.clone(),
+            video: false,
         })
         .unwrap();
     let seen = rig.until(phase_is(CallPhase::Connected)).await;
@@ -320,6 +342,117 @@ async fn outgoing_call_rings_connects_carries_audio_and_hangs_up() {
     let log = &sent.last().unwrap().1;
     assert_eq!(log["status"], 50);
     assert!(log["logdata"].as_str().unwrap().contains("TxTotalPkt"));
+}
+
+/// Plays the sound card until `done` holds, at most `secs` seconds.
+async fn wait_for(rig: &mut Rig, secs: u64, done: impl Fn(&Rig) -> bool) -> bool {
+    for _ in 0..secs * 50 {
+        if done(rig) {
+            return true;
+        }
+        rig.play_sound_card();
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    false
+}
+
+/// A video call with the test-pattern camera: 401 says video, the camera state goes out with
+/// 12006, our pictures go up as H.264 and come back down through the echoing relay, decoded into
+/// the feed next to the preview; the camera turns off and on; hanging up clears the pictures.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn video_call_carries_pictures_both_ways_and_toggles_the_camera() {
+    let mut rig = Rig::new().await;
+    rig.inputs
+        .send(CallInput::Dial {
+            conv: conv_for("42"),
+            peer: UserId::new("42"),
+            video: true,
+        })
+        .unwrap();
+    let seen = rig.until(phase_is(CallPhase::Connected)).await;
+    assert!(
+        matches!(
+            seen.first(),
+            Some(ClientEvent::CallStarted { video: true, .. })
+        ),
+        "{seen:?}"
+    );
+    let sent = rig.signals.sent();
+    assert_eq!(sent[0].1["typeRequest"], 3, "a video call");
+    let ext = sent[1].1["extendData"].as_str().unwrap();
+    assert!(
+        ext.contains("\"callType\":1") && ext.contains("h264"),
+        "{ext}"
+    );
+
+    // Our camera's preview, and the "peer" picture (our pattern after H.264 and the relay).
+    let feed = rig.feed.clone();
+    let both = wait_for(&mut rig, 15, |_| {
+        feed.latest(VideoSource::Local).1.is_some() && feed.latest(VideoSource::Remote).1.is_some()
+    })
+    .await;
+    assert!(both, "no pictures: {:?}", rig.feed);
+    let remote = rig.feed.latest(VideoSource::Remote).1.unwrap();
+    assert_eq!((remote.width, remote.height), (640, 360));
+    let preview = rig.feed.latest(VideoSource::Local).1.unwrap();
+    assert!(preview.width <= 480);
+    // The camera state went to the peer (12006 isOnCam 1).
+    assert!(
+        rig.signals
+            .sent()
+            .iter()
+            .any(|(id, p)| *id == 12006 && p["isOnCam"] == 1)
+    );
+    // Pictures keep coming.
+    let (generation, _) = rig.feed.latest(VideoSource::Remote);
+    let feed = rig.feed.clone();
+    assert!(
+        wait_for(&mut rig, 5, |_| feed.latest(VideoSource::Remote).0
+            > generation + 5)
+        .await
+    );
+
+    // Camera off: the preview goes, 12006 isOnCam 0; on again: it comes back.
+    rig.inputs.send(CallInput::Camera(false)).unwrap();
+    let feed = rig.feed.clone();
+    assert!(wait_for(&mut rig, 5, |_| feed.latest(VideoSource::Local).1.is_none()).await);
+    assert!(
+        rig.signals
+            .sent()
+            .iter()
+            .any(|(id, p)| *id == 12006 && p["isOnCam"] == 0)
+    );
+    rig.inputs.send(CallInput::Camera(true)).unwrap();
+    let feed = rig.feed.clone();
+    assert!(
+        wait_for(&mut rig, 10, |_| feed
+            .latest(VideoSource::Local)
+            .1
+            .is_some())
+        .await
+    );
+
+    rig.inputs.send(CallInput::HangUp).unwrap();
+    let seen = rig.until(is_ended).await;
+    assert!(
+        matches!(
+            seen.last(),
+            Some(ClientEvent::CallEnded {
+                video: true,
+                outcome: CallOutcome::Completed,
+                ..
+            })
+        ),
+        "{seen:?}"
+    );
+    let feed = rig.feed.clone();
+    assert!(
+        wait_for(&mut rig, 5, |_| {
+            feed.latest(VideoSource::Local).1.is_none()
+                && feed.latest(VideoSource::Remote).1.is_none()
+        })
+        .await
+    );
 }
 
 fn incoming(rig: &Rig, call_id: u32) {

@@ -49,6 +49,9 @@ mod responsive_tests;
 mod shell;
 pub mod theme;
 mod time_fmt;
+#[cfg(test)]
+mod video_tests;
+mod video_view;
 mod widgets;
 mod wiring;
 

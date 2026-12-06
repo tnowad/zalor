@@ -20,6 +20,7 @@ mod pins;
 mod reactions;
 mod state;
 pub mod text;
+pub mod video;
 mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
@@ -40,6 +41,7 @@ pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;
 pub use state::{HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, Session, State};
+pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use window::MessageWindow;
 
 #[cfg(test)]

@@ -21,11 +21,12 @@ mod real;
 mod settings;
 mod single_instance;
 mod tray;
+mod video;
 
 use std::process::ExitCode;
 use std::time::Duration;
 
-use zalor_model::Command;
+use zalor_model::{Command, VideoFeed};
 
 use backend::ClientThread;
 use desktop::DesktopIntegration;
@@ -49,12 +50,34 @@ fn use_fake_backend() -> bool {
 fn spawn_client(
     fake: bool,
     events: zalor_ui::EventSink,
+    video: &VideoFeed,
 ) -> std::io::Result<(ClientThread, backend::TokioCommandSink)> {
     if fake {
         log::info!("using the fake backend (--fake / ZALOR_FAKE=1)");
-        ClientThread::spawn(FakeBackend::new(FakeScript::from_env()), events)
+        let backend = FakeBackend::new(FakeScript::from_env()).with_video(video.clone());
+        ClientThread::spawn(backend, events)
     } else {
-        ClientThread::spawn(RealBackend::new(SystemPlatform), events)
+        let backend = RealBackend::new(SystemPlatform).with_video(video.clone());
+        ClientThread::spawn(backend, events)
+    }
+}
+
+/// The pictures of video calls: the call threads publish, the UI draws. A new picture wakes the
+/// UI.
+fn video_feed(waker: &Waker) -> VideoFeed {
+    let video = VideoFeed::new();
+    let waker = waker.clone();
+    video.set_notify(move || waker.wake());
+    video
+}
+
+fn model_options(fake: bool, video: &VideoFeed) -> ModelOptions {
+    // The real backend decides on its own: a stored session signs in, otherwise it starts the QR
+    // login. The fake one waits to be asked.
+    ModelOptions {
+        auto_start_login: fake,
+        video: video.clone(),
+        ..ModelOptions::default()
     }
 }
 
@@ -64,6 +87,7 @@ fn main() -> ExitCode {
     let fake = use_fake_backend();
 
     let waker = Waker::new();
+    let video = video_feed(&waker);
     let (shell, shell_requests) = shell_channel(&waker);
     let dirs = AppDirs::locate();
 
@@ -120,20 +144,14 @@ fn main() -> ExitCode {
     };
 
     let (events_tx, events_rx) = event_channel();
-    let (client, commands) = match spawn_client(fake, events_tx) {
+    let (client, commands) = match spawn_client(fake, events_tx, &video) {
         Ok(pair) => pair,
         Err(e) => {
             log::error!("cannot start the client thread: {e}");
             return ExitCode::FAILURE;
         }
     };
-    // The real backend decides on its own: a stored session signs in, otherwise it starts the QR
-    // login. The fake one waits to be asked.
-    let model_options = ModelOptions {
-        auto_start_login: fake,
-        ..ModelOptions::default()
-    };
-    let model = SharedModel::new(Box::new(commands), &model_options);
+    let model = SharedModel::new(Box::new(commands), &model_options(fake, &video));
     let model_thread = match ModelThread::spawn(
         model.clone(),
         events_rx,

@@ -157,6 +157,11 @@ pub enum ClientEvent {
         call_id: u32,
         muted: bool,
     },
+    /// The peer turned their camera on or off (video calls).
+    CallPeerCamera {
+        call_id: u32,
+        on: bool,
+    },
     /// The bytes of a picture asked for with [`Command::FetchMedia`] (an avatar, an image
     /// thumbnail or a sticker), still encoded (PNG, JPEG, WebP, ...).
     MediaLoaded {
@@ -322,6 +327,11 @@ pub enum Command {
     HangUpCall,
     SetCallMuted {
         muted: bool,
+    },
+    /// Turns our camera on or off in a video call. Sent before [`Command::AnswerCall`], it
+    /// answers a video call without the camera.
+    SetCallCamera {
+        on: bool,
     },
     /// Reconnect to Zalo now: skip the wait before the next retry, or take the realtime
     /// connection back after it stopped (another Zalo Web/PC session took it over).

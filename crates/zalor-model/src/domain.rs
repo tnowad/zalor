@@ -425,6 +425,10 @@ pub struct Call {
     pub muted: bool,
     /// The peer muted their microphone.
     pub peer_muted: bool,
+    /// Video call: our camera is on.
+    pub camera_on: bool,
+    /// Video call: the peer's camera is on (`onoff_camera`).
+    pub peer_camera_on: bool,
 }
 
 impl Call {

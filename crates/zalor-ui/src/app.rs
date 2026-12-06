@@ -27,6 +27,7 @@ use crate::message_log::LogAction;
 use crate::model::{ModelCore, SharedModel};
 use crate::rail::{self, RailAction, Section};
 use crate::shell::{Desktop, ShellRequest, ShellStatus};
+use crate::video_view::VideoView;
 use crate::{brand, image_viewer, media, theme, time_fmt};
 
 /// The document viewport that holds the UI under a windowless root.
@@ -116,6 +117,8 @@ pub struct UiApp {
     last_status: Option<ShellStatus>,
     /// Effects decided outside a pass (a failed window open), applied by the next `logic`.
     pending: Vec<Effect>,
+    /// The pictures of a video call.
+    video: VideoView,
 }
 
 impl UiApp {
@@ -162,6 +165,7 @@ impl UiApp {
             started: false,
             last_status: None,
             pending: Vec::new(),
+            video: VideoView::default(),
         }
     }
 
@@ -188,6 +192,11 @@ impl UiApp {
 
     pub fn model(&self) -> &SharedModel {
         &self.model
+    }
+
+    #[cfg(test)]
+    pub(crate) fn video_view(&self) -> &VideoView {
+        &self.video
     }
 
     /// Whether the window is open (declared document, or mapped root window).
@@ -475,13 +484,38 @@ impl UiApp {
         let Some(action) = call_bar::show(ui, &call, time_fmt::now()) else {
             return;
         };
-        log::info!("call bar: {action:?}");
+        Self::call_action(core, action);
+    }
+
+    fn call_action(core: &mut ModelCore, action: CallAction) {
+        log::info!("call: {action:?}");
+        if action == CallAction::AnswerVoiceOnly {
+            core.call_intent(|state| state.set_call_camera(false));
+        }
         core.call_intent(|state| match action {
-            CallAction::Answer => state.answer_call(),
+            CallAction::Answer | CallAction::AnswerVoiceOnly => state.answer_call(),
             CallAction::Decline => state.decline_call(),
             CallAction::HangUp => state.hang_up(),
             CallAction::Mute(muted) => state.set_call_muted(muted),
+            CallAction::Camera(on) => state.set_call_camera(on),
         });
+    }
+
+    /// The video call's stage over the whole content area. Returns whether it was drawn.
+    fn video_stage(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        let call = core.state().call().cloned();
+        self.video.sync(ui.ctx(), call.as_ref(), core.video());
+        let Some(call) = call.filter(|c| self.video.takes_window(Some(c))) else {
+            return false;
+        };
+        let action = egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| self.video.show(ui, &call, time_fmt::now()))
+            .inner;
+        if let Some(action) = action {
+            Self::call_action(core, action);
+        }
+        true
     }
 
     fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
@@ -517,9 +551,19 @@ impl UiApp {
             None => {}
         }
         Self::call_bar(ui, core);
-        match self.section {
-            Section::Messages => self.messages_section(ui, core, mode),
-            Section::Contacts => self.contacts_section(ui, core, mode),
+        if !self.video_stage(ui, core) {
+            match self.section {
+                Section::Messages => self.messages_section(ui, core, mode),
+                Section::Contacts => self.contacts_section(ui, core, mode),
+            }
+            if let Some(call) = core
+                .state()
+                .call()
+                .filter(|c| c.video && c.phase != zalor_model::CallPhase::Incoming)
+            {
+                let call = call.clone();
+                self.video.show_mini(ui.ctx(), &call, time_fmt::now());
+            }
         }
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state()) {
             Self::dialog_action(core, action);
@@ -694,6 +738,7 @@ impl UiApp {
                         }
                         ConversationAction::SyncFromPhone => core.state_mut().start_sync(),
                         ConversationAction::Call => core.state_mut().start_call(conv),
+                        ConversationAction::VideoCall => core.state_mut().start_video_call(conv),
                         ConversationAction::ToggleInfoPanel => {
                             if mode.info_docked() {
                                 self.info_open = !self.info_open;

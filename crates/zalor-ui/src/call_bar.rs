@@ -1,6 +1,7 @@
-//! The call UI: the incoming-call prompt (a modal with accept and decline) and, during a call,
-//! the in-call bar with the peer, the state or duration, mute and hang up. Drawn while
-//! [`zalor_model::State::call`] is set.
+//! The call UI: the incoming-call prompt (a modal with accept and decline, and "voice only" for a
+//! video call) and, during a call, the in-call bar with the peer, the state or duration, the
+//! camera (video calls), mute and hang up. Drawn while [`zalor_model::State::call`] is set; the
+//! pictures of a video call are [`crate::video_view`].
 
 use egui::{Button, Color32, RichText, Ui, vec2};
 use zalor_model::{Call, CallPhase, Timestamp, format_duration};
@@ -11,13 +12,17 @@ use crate::{avatar, icons, modal, theme};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CallAction {
     Answer,
+    /// Answer a video call with the camera off.
+    AnswerVoiceOnly,
     Decline,
     HangUp,
     Mute(bool),
+    /// Our camera on or off (video calls).
+    Camera(bool),
 }
 
-const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
-const RED: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
+pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
+pub(crate) const RED: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
 
 /// The state line: "Calling…", "Ringing…", "1:05", ...
 pub fn status_text(call: &Call, now: Timestamp) -> String {
@@ -32,7 +37,7 @@ pub fn status_text(call: &Call, now: Timestamp) -> String {
     }
 }
 
-fn filled(text: &str, fill: Color32) -> Button<'static> {
+pub(crate) fn filled(text: &str, fill: Color32) -> Button<'static> {
     Button::new(
         RichText::new(text.to_owned())
             .color(Color32::WHITE)
@@ -71,7 +76,12 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
                 let on = p.on_primary;
-                ui.label(RichText::new(icons::PHONE).size(18.0).color(on));
+                let icon = if call.video {
+                    icons::VIDEO_CAMERA
+                } else {
+                    icons::PHONE
+                };
+                ui.label(RichText::new(icon).size(18.0).color(on));
                 ui.label(
                     RichText::new(&call.peer_name)
                         .font(theme::semibold(15.0))
@@ -105,6 +115,20 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     {
                         action = Some(CallAction::Mute(!call.muted));
                     }
+                    if call.video {
+                        let (label, fill) = if call.camera_on {
+                            ("Camera off", Color32::from_white_alpha(40))
+                        } else {
+                            ("Camera on", Color32::from_black_alpha(90))
+                        };
+                        if ui
+                            .add(filled(label, fill))
+                            .on_hover_text("Turn your camera on or off")
+                            .clicked()
+                        {
+                            action = Some(CallAction::Camera(!call.camera_on));
+                        }
+                    }
                 });
             });
         });
@@ -114,11 +138,16 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
 /// The incoming-call prompt: who calls, accept and decline.
 fn incoming(ctx: &egui::Context, call: &Call, now: Timestamp) -> Option<CallAction> {
     let mut action = None;
+    let title = if call.video {
+        "Incoming video call"
+    } else {
+        "Incoming call"
+    };
     modal::show(
         ctx,
         "zalor-incoming-call",
-        "Incoming call",
-        360.0,
+        title,
+        if call.video { 400.0 } else { 360.0 },
         false,
         |ui| {
             let p = theme::palette(ui);
@@ -142,11 +171,20 @@ fn incoming(ctx: &egui::Context, call: &Call, now: Timestamp) -> Option<CallActi
                 ui.label(RichText::new(status_text(call, now)).color(p.text_secondary));
                 ui.add_space(20.0);
                 ui.horizontal(|ui| {
-                    let width = 2.0 * 96.0 + 16.0;
+                    let buttons = if call.video { 3.0 } else { 2.0 };
+                    let width = buttons * 96.0 + (buttons - 1.0) * 16.0;
                     ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
                     ui.spacing_mut().item_spacing.x = 16.0;
                     if ui.add(filled("Decline", RED)).clicked() {
                         action = Some(CallAction::Decline);
+                    }
+                    if call.video
+                        && ui
+                            .add(filled("Voice only", Color32::from_rgb(0x47, 0x55, 0x69)))
+                            .on_hover_text("Answer with your camera off")
+                            .clicked()
+                    {
+                        action = Some(CallAction::AnswerVoiceOnly);
                     }
                     if ui.add(filled("Accept", GREEN)).clicked() {
                         action = Some(CallAction::Answer);
@@ -177,6 +215,8 @@ mod tests {
             connected_at: Some(Timestamp(1_000)),
             muted: false,
             peer_muted: false,
+            camera_on: false,
+            peer_camera_on: false,
         }
     }
 

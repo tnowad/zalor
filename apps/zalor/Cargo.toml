@@ -19,10 +19,12 @@ zalor-ui.workspace = true
 # quick messages (zalo_client::api::composer, docs/re/rich-text.md).
 zalo-client = { workspace = true, features = ["unverified-api"] }
 zalo-realtime.workspace = true
-# 1-1 voice calls (docs/re/calls.md §7): the sans-IO engine and relay session, and the audio
-# pipeline with real devices through cpal (ALSA on Linux: building needs libasound2-dev).
+# 1-1 voice and video calls (docs/re/calls.md §7, §9): the sans-IO engine and relay session, the
+# audio pipeline with real devices through cpal (ALSA on Linux: building needs libasound2-dev),
+# and H.264 video (OpenH264) with the camera through nokhwa (V4L2 on Linux: building needs
+# libclang for its bindings).
 zalo-call.workspace = true
-zalo-call-media = { path = "../../crates/zalo-call-media", features = ["cpal"] }
+zalo-call-media = { path = "../../crates/zalo-call-media", features = ["cpal", "camera"] }
 base64.workspace = true
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
 log.workspace = true

@@ -1,4 +1,5 @@
-//! 1-1 voice calls: the `zalo_call` engine wired to the app (`docs/re/calls.md` §7).
+//! 1-1 voice and video calls: the `zalo_call` engine wired to the app (`docs/re/calls.md` §7
+//! and §9).
 //!
 //! [`CallDriver`] runs as one task per signed-in account. It owns the sans-IO
 //! [`CallEngine`] and, during a call, a [`RelaySession`] on a UDP socket and the audio pipeline:
@@ -17,6 +18,12 @@
 //!
 //! The sound card is behind [`AudioIo`]: [`CpalIo`] opens the default devices on a thread of its
 //! own (cpal streams are not `Send` everywhere), tests use [`zalo_call_media::device::FakeDevice`].
+//!
+//! Video calls add the threads of [`crate::video`]: the camera ([`CameraIo`]; the app opens the
+//! system camera, tests a test pattern) is previewed and encoded on its thread, and the encoded
+//! frames come back here for [`RelaySession::send_video_frame`]; the peer's packets go to a decode
+//! thread, whose pictures land in the [`VideoFeed`] the UI draws. The peer's key frame requests
+//! (PLI / FIR) reach the encoder; the decoder's go out as a PLI.
 
 use std::future::Future;
 use std::hash::{BuildHasher, Hasher};
@@ -32,13 +39,18 @@ use zalo_call::call::{
     CallConfig, CallEngine, CallEvent, EndReason, MediaCommand, MediaEvent, Output, Peer, Phase,
     call_id_from_random,
 };
-use zalo_call::relay::{RelayConfig, RelayEvent, RelaySession};
+use zalo_call::relay::{KeyRequest, RelayConfig, RelayEvent, RelaySession};
 use zalo_call::signal::{CallKind, OutgoingSignal, PeerEnd, PeerMedia, SignalCommand, VoipControl};
+use zalo_call::video::{VideoPlan, plan_from_zrtc_config};
 use zalo_call_media::codec::EncoderConfig;
 use zalo_call_media::jitter::JitterConfig;
+use zalo_call_media::video::EncodedFrame;
+use zalo_call_media::video::pipeline::SenderConfig;
 use zalo_call_media::{AudioReceiver, AudioSender, FRAME_SAMPLES, PcmQueue};
-use zalor_model::{CallOutcome, CallPhase, ClientEvent, ConvId, UserId};
+use zalor_model::{CallOutcome, CallPhase, ClientEvent, ConvId, UserId, VideoFeed};
 use zalor_ui::EventSink;
+
+use crate::video::{CameraIo, Downlink, PatternCamera, Uplink};
 
 /// Something the backend hands the call task.
 #[derive(Debug)]
@@ -52,11 +64,14 @@ pub enum CallInput {
     Dial {
         conv: ConvId,
         peer: UserId,
+        video: bool,
     },
     Answer,
     Decline,
     HangUp,
     Mute(bool),
+    /// Our camera on or off (video calls; before answering, it answers without the camera).
+    Camera(bool),
 }
 
 /// Sends one signal: `api_id` is [`SignalCommand::api_id`], `params` the plaintext JSON of
@@ -145,6 +160,22 @@ struct Media {
     audio: Option<Audio>,
 }
 
+/// The video of a running video call.
+struct Video {
+    /// The peer's pictures (decode thread).
+    downlink: Option<Downlink>,
+    /// Our camera, while on.
+    uplink: Option<Uplink>,
+    frames_tx: UnboundedSender<EncodedFrame>,
+    frames_rx: UnboundedReceiver<EncodedFrame>,
+    want_key_rx: UnboundedReceiver<()>,
+    /// How to encode (the start rung of the call's ladder).
+    sender: SenderConfig,
+    /// Frames handed to the relay, packets out, for the stats line.
+    sent_frames: u64,
+    stats_at: Instant,
+}
+
 /// What the app knows about the running call beyond the engine.
 #[derive(Clone, Debug)]
 struct Current {
@@ -175,6 +206,15 @@ pub struct CallDriver<A> {
     signals: Option<UnboundedSender<OutgoingSignal>>,
     audio_errors_tx: UnboundedSender<String>,
     audio_errors: UnboundedReceiver<String>,
+    feed: VideoFeed,
+    camera_io: Box<dyn CameraIo>,
+    /// Our camera, as the user wants it (video calls).
+    camera_on: bool,
+    /// The video plan of the negotiated call (video calls).
+    video_plan: Option<VideoPlan>,
+    video: Option<Video>,
+    video_errors_tx: UnboundedSender<String>,
+    video_errors: UnboundedReceiver<String>,
 }
 
 /// Wall-clock milliseconds.
@@ -200,6 +240,19 @@ enum Step {
     Tick,
     Timer,
     AudioError(Option<String>),
+    VideoError(Option<String>),
+    /// An encoded frame of our camera.
+    Encoded(EncodedFrame),
+    /// The decoder wants a key frame from the peer.
+    PeerKey,
+}
+
+/// The next message of an optional channel (pending when there is none).
+async fn recv_opt<T>(rx: Option<&mut UnboundedReceiver<T>>) -> Option<T> {
+    match rx {
+        Some(rx) => rx.recv().await,
+        None => std::future::pending().await,
+    }
 }
 
 async fn recv_datagram(
@@ -265,6 +318,7 @@ async fn signal_worker<S: SignalTransport>(
 impl<A: AudioIo> CallDriver<A> {
     pub fn new(imei: String, events: EventSink, conv_for: ConvFor, audio_io: A) -> Self {
         let (audio_errors_tx, audio_errors) = mpsc::unbounded_channel();
+        let (video_errors_tx, video_errors) = mpsc::unbounded_channel();
         Self {
             engine: CallEngine::new(CallConfig::default()),
             imei,
@@ -280,7 +334,28 @@ impl<A: AudioIo> CallDriver<A> {
             signals: None,
             audio_errors_tx,
             audio_errors,
+            feed: VideoFeed::new(),
+            // Without a camera: a test pattern (tests never open a device).
+            camera_io: Box::new(PatternCamera {
+                width: 640,
+                height: 360,
+                fps: 15,
+                tint: 0,
+            }),
+            camera_on: false,
+            video_plan: None,
+            video: None,
+            video_errors_tx,
+            video_errors,
         }
+    }
+
+    /// Where video pictures go, and which camera to open.
+    #[must_use]
+    pub fn with_video(mut self, feed: VideoFeed, camera: impl CameraIo) -> Self {
+        self.feed = feed;
+        self.camera_io = Box::new(camera);
+        self
     }
 
     /// Runs until `inputs` closes (sign-out or shutdown), hanging up a running call first.
@@ -301,6 +376,10 @@ impl<A: AudioIo> CallDriver<A> {
         let mut buf = vec![0u8; 2048];
         loop {
             let deadline = self.deadline();
+            let (frames_rx, want_key_rx) = match self.video.as_mut() {
+                Some(v) => (Some(&mut v.frames_rx), Some(&mut v.want_key_rx)),
+                None => (None, None),
+            };
             let step = tokio::select! {
                 i = inputs.recv() => Step::Input(i),
                 r = answers.recv() => Step::Response(r),
@@ -308,6 +387,9 @@ impl<A: AudioIo> CallDriver<A> {
                 () = tick(self.ticker.as_mut()) => Step::Tick,
                 () = sleep_until(deadline) => Step::Timer,
                 e = self.audio_errors.recv() => Step::AudioError(e),
+                e = self.video_errors.recv() => Step::VideoError(e),
+                Some(f) = recv_opt(frames_rx) => Step::Encoded(f),
+                Some(()) = recv_opt(want_key_rx) => Step::PeerKey,
             };
             let now = Instant::now();
             self.sync_stats();
@@ -340,7 +422,21 @@ impl<A: AudioIo> CallDriver<A> {
                         message: format!("Call audio: {e}"),
                     });
                 }
-                Step::Response(None) | Step::AudioError(None) => {}
+                Step::VideoError(Some(e)) => {
+                    log::warn!("call video: {e}");
+                    self.emit(ClientEvent::Error {
+                        message: format!("Call video: {e}"),
+                    });
+                }
+                Step::Encoded(frame) => self.send_video(&frame, now),
+                Step::PeerKey => {
+                    if let Some(m) = &mut self.media
+                        && m.relay.request_key_frame(now)
+                    {
+                        log::info!("call video: PLI sent (the picture needs a key frame)");
+                    }
+                }
+                Step::Response(None) | Step::AudioError(None) | Step::VideoError(None) => {}
             }
             self.pump(now);
         }
@@ -393,14 +489,14 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Err(e) => log::warn!("call: cannot parse voip control {act}: {e}"),
             },
-            CallInput::Dial { conv, peer } => {
+            CallInput::Dial { conv, peer, video } => {
                 if self.engine.call_id().is_some() {
                     self.emit(ClientEvent::CallEnded {
                         call_id: None,
                         conv,
                         peer,
                         outgoing: true,
-                        video: false,
+                        video,
                         outcome: CallOutcome::Failed("already in a call".into()),
                         duration_s: 0,
                         ts: super::map::now(),
@@ -409,27 +505,36 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 let call_id = call_id_from_random(random_u32());
                 self.muted = false;
+                self.camera_on = video;
                 let target = Peer {
                     id: peer.to_string(),
                     name: String::new(),
                 };
-                if let Err(e) = self.engine.dial(target, CallKind::Voice, call_id, now) {
+                let kind = if video {
+                    CallKind::Video
+                } else {
+                    CallKind::Voice
+                };
+                if let Err(e) = self.engine.dial(target, kind, call_id, now) {
                     log::warn!("call: cannot dial: {e}");
                     return;
                 }
-                log::info!("call {call_id}: dialling {peer}");
+                log::info!(
+                    "call {call_id}: dialling {peer} ({})",
+                    if video { "video" } else { "voice" }
+                );
                 self.current = Some(Current {
                     call_id: Some(call_id),
                     conv: conv.clone(),
                     peer: peer.clone(),
-                    video: false,
+                    video,
                     connected: false,
                 });
                 self.emit(ClientEvent::CallStarted {
                     call_id,
                     conv,
                     peer,
-                    video: false,
+                    video,
                 });
             }
             CallInput::Answer => {
@@ -451,6 +556,122 @@ impl<A: AudioIo> CallDriver<A> {
                 self.muted = muted;
                 self.engine.set_muted(muted);
             }
+            CallInput::Camera(on) => self.set_camera(on),
+        }
+    }
+
+    /// Our camera on or off in a video call: tell the peer (12006) and open or close it.
+    fn set_camera(&mut self, on: bool) {
+        if !self.current.as_ref().is_some_and(|c| c.video) {
+            log::debug!("call: camera {on} outside a video call");
+            return;
+        }
+        log::info!("call video: camera {}", if on { "on" } else { "off" });
+        self.camera_on = on;
+        self.engine.set_camera(on);
+        let Some(v) = &mut self.video else { return };
+        if !on {
+            v.uplink = None;
+        } else if v.uplink.is_none() {
+            v.uplink = Some(Uplink::start(
+                self.camera_io.as_mut(),
+                v.sender,
+                self.feed.clone(),
+                v.frames_tx.clone(),
+                self.video_errors_tx.clone(),
+            ));
+        }
+    }
+
+    /// Video starts for a video call: the decode thread and, with the camera on, the camera.
+    fn start_video(&mut self) {
+        if self.video.is_some() || !self.current.as_ref().is_some_and(|c| c.video) {
+            return;
+        }
+        let plan = self
+            .video_plan
+            .clone()
+            .unwrap_or_else(|| plan_from_zrtc_config(&Value::Null));
+        let sender = SenderConfig::from_plan(&plan);
+        let (frames_tx, frames_rx) = mpsc::unbounded_channel();
+        let (want_key_tx, want_key_rx) = mpsc::unbounded_channel();
+        let downlink = match Downlink::start(self.feed.clone(), want_key_tx.clone()) {
+            Ok(d) => Some(d),
+            Err(e) => {
+                log::warn!("call video: cannot start the decode thread: {e}");
+                None
+            }
+        };
+        let uplink = self.camera_on.then(|| {
+            Uplink::start(
+                self.camera_io.as_mut(),
+                sender,
+                self.feed.clone(),
+                frames_tx.clone(),
+                self.video_errors_tx.clone(),
+            )
+        });
+        log::info!(
+            "call video: started (ladder {:?}, camera {})",
+            plan.ladder
+                .iter()
+                .map(|r| format!("{}:{}x{}@{}/{}k", r.id, r.width, r.height, r.fps, r.kbps))
+                .collect::<Vec<_>>(),
+            if self.camera_on { "on" } else { "off" }
+        );
+        self.video = Some(Video {
+            downlink,
+            uplink,
+            frames_tx,
+            frames_rx,
+            want_key_rx,
+            sender,
+            sent_frames: 0,
+            stats_at: Instant::now(),
+        });
+    }
+
+    /// One encoded frame of our camera to the relay.
+    fn send_video(&mut self, frame: &EncodedFrame, now: Instant) {
+        let Some(m) = &mut self.media else { return };
+        if !m.relay.is_started() {
+            return;
+        }
+        match m.relay.send_video_frame(&frame.data, frame.key, now) {
+            Ok(0) => {}
+            Ok(_) => {
+                if let Some(v) = &mut self.video {
+                    v.sent_frames += 1;
+                    if v.sent_frames == 1 {
+                        log::info!(
+                            "call video: first frame sent ({}x{}, {} bytes, key {})",
+                            frame.width,
+                            frame.height,
+                            frame.data.len(),
+                            frame.key
+                        );
+                    }
+                    if now.saturating_duration_since(v.stats_at) >= Duration::from_secs(5) {
+                        v.stats_at = now;
+                        let s = m.relay.stats();
+                        let r = m.relay.rtcp_counters();
+                        log::info!(
+                            "call video relay: tx {} pkts ({} resent), rx {} pkts ({} bad, {} PT 100), peer key requests {}; rtcp sent twcc {} reports {} nack {} pli {}",
+                            s.video_tx,
+                            s.retransmits,
+                            s.video_rx,
+                            s.video_rx_bad,
+                            s.video_rx_fec,
+                            s.key_requests,
+                            r.twcc,
+                            r.reports,
+                            r.nack,
+                            r.pli
+                        );
+                    }
+                }
+            }
+            Err(e) => log::debug!("call video: frame not sent: {e}"),
         }
     }
 
@@ -508,6 +729,19 @@ impl<A: AudioIo> CallDriver<A> {
                     a.receiver.push(p.index, p.payload, now);
                 }
             }
+            RelayEvent::Video(p) => {
+                if let Some(d) = self.video.as_ref().and_then(|v| v.downlink.as_ref()) {
+                    d.push(p);
+                }
+            }
+            RelayEvent::KeyFrameRequest(why) => {
+                if why != KeyRequest::Start {
+                    log::info!("call video: the peer asked for a key frame ({why:?})");
+                }
+                if let Some(u) = self.video.as_ref().and_then(|v| v.uplink.as_ref()) {
+                    u.request_key();
+                }
+            }
             RelayEvent::Media(e) => {
                 log::info!("call: media event {e:?}");
                 self.engine.on_media_event(e, now);
@@ -523,6 +757,9 @@ impl<A: AudioIo> CallDriver<A> {
         self.muted = params.muted;
         let seq = random_u32() as u16;
         let ts = random_u32();
+        self.video = None;
+        self.video_plan =
+            (params.kind == CallKind::Video).then(|| plan_from_zrtc_config(&params.zrtc_config));
         let relay = match RelaySession::new(params, self.relay_config, seq, ts) {
             Ok(r) => r,
             Err(e) => {
@@ -558,6 +795,9 @@ impl<A: AudioIo> CallDriver<A> {
             .and_then(Value::as_u64)
             .filter(|ms| (20..=1000).contains(ms))
             .map(Duration::from_millis);
+        let mut relay = relay;
+        #[allow(clippy::cast_precision_loss)] // milliseconds since 1970 fit in 52 bits
+        relay.set_wall_clock(now, wall_ms() as f64);
         self.socket = Some(socket);
         self.media = Some(Media {
             relay,
@@ -578,6 +818,8 @@ impl<A: AudioIo> CallDriver<A> {
                 let Some(m) = &mut self.media else { return };
                 log::info!("call: media start (callee's relay {rtp_ser_ip:?})");
                 m.relay.start(rtp_ser_ip.as_deref(), now);
+                self.start_video();
+                let Some(m) = &mut self.media else { return };
                 if m.audio.is_none() {
                     match start_audio(
                         m.min_delay,
@@ -606,6 +848,10 @@ impl<A: AudioIo> CallDriver<A> {
             }
             MediaCommand::Stop => {
                 self.ticker = None;
+                if self.video.take().is_some() {
+                    log::info!("call video: stopped");
+                }
+                self.feed.clear_all();
                 let socket = self.socket.take();
                 if let Some(mut m) = self.media.take() {
                     let s = m.relay.stats();
@@ -618,10 +864,15 @@ impl<A: AudioIo> CallDriver<A> {
                     }
                     let jitter = m.audio.as_ref().map(|a| a.receiver.stats());
                     log::info!(
-                        "call: media stopped: tx {} rx {} rx_bad {}; jitter {jitter:?}",
+                        "call: media stopped: tx {} rx {} rx_bad {}; video tx {} rx {} rx_bad {} resent {} key requests {}; jitter {jitter:?}",
                         s.tx,
                         s.rx,
-                        s.rx_bad
+                        s.rx_bad,
+                        s.video_tx,
+                        s.video_rx,
+                        s.video_rx_bad,
+                        s.retransmits,
+                        s.key_requests
                     );
                 }
             }
@@ -674,6 +925,7 @@ impl<A: AudioIo> CallDriver<A> {
                     inc.server.rtp_addr
                 );
                 self.muted = false;
+                self.camera_on = video;
                 self.current = Some(Current {
                     call_id: Some(inc.call_id),
                     conv: conv.clone(),
@@ -711,8 +963,14 @@ impl<A: AudioIo> CallDriver<A> {
             }
             CallEvent::PeerMedia { call_id, change } => {
                 log::info!("call {call_id}: peer {change:?}");
-                if let PeerMedia::Mic { muted } = change {
-                    self.emit(ClientEvent::CallPeerMuted { call_id, muted });
+                match change {
+                    PeerMedia::Mic { muted } => {
+                        self.emit(ClientEvent::CallPeerMuted { call_id, muted });
+                    }
+                    PeerMedia::Camera { on } => {
+                        self.emit(ClientEvent::CallPeerCamera { call_id, on });
+                    }
+                    PeerMedia::Screen { .. } => {}
                 }
             }
             CallEvent::Ended {

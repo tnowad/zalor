@@ -5,13 +5,16 @@
 //! handful of conversations with paged history, acks for sends (text containing "fail" fails),
 //! an echo plus a reply in direct chats, and a periodic message in a group. Calls are simulated:
 //! an outgoing call rings, then the peer picks up (a peer whose name has "bận" is busy); an
-//! incoming call can be scripted.
+//! incoming call can be scripted. A video call shows real pictures without a camera or network:
+//! our "camera" is a test pattern, and the peer's is another one that goes through the real
+//! H.264 encoder, packetizer, frame assembler and decoder (`crate::video::FakePeerVideo`).
 //!
 //! Environment knobs:
 //! - `ZALOR_FAKE_EXPIRE_QR=1`: the first QR code expires, to show the refresh flow.
 //! - `ZALOR_FAKE_FAST=1`: shorten every delay.
 //! - `ZALOR_FAKE_INCOMING_CALL=<seconds>`: Lan calls this many seconds after the chat list
 //!   loads (missed after `call_missed_after` without an answer).
+//! - `ZALOR_FAKE_INCOMING_VIDEO=1`: that call is a video call.
 
 mod attach;
 
@@ -64,6 +67,8 @@ pub struct FakeScript {
     pub call_missed_after: Duration,
     /// An incoming call this long after the chat list loads.
     pub incoming_call_after: Option<Duration>,
+    /// The scripted incoming call is a video call.
+    pub incoming_call_video: bool,
 }
 
 impl Default for FakeScript {
@@ -81,6 +86,7 @@ impl Default for FakeScript {
             call_answer_after: Duration::from_secs(3),
             call_missed_after: Duration::from_secs(30),
             incoming_call_after: None,
+            incoming_call_video: false,
         }
     }
 }
@@ -94,6 +100,7 @@ impl FakeScript {
                 .ok()
                 .and_then(|v| v.parse::<u64>().ok())
                 .map(Duration::from_secs),
+            incoming_call_video: on("ZALOR_FAKE_INCOMING_VIDEO"),
             ..Self::default()
         };
         if on("ZALOR_FAKE_FAST") {
@@ -111,11 +118,22 @@ impl FakeScript {
 
 pub struct FakeBackend {
     script: FakeScript,
+    video: zalor_model::VideoFeed,
 }
 
 impl FakeBackend {
     pub fn new(script: FakeScript) -> Self {
-        Self { script }
+        Self {
+            script,
+            video: zalor_model::VideoFeed::new(),
+        }
+    }
+
+    /// Where the pictures of simulated video calls go (the UI's feed).
+    #[must_use]
+    pub fn with_video(mut self, feed: zalor_model::VideoFeed) -> Self {
+        self.video = feed;
+        self
     }
 }
 
@@ -123,6 +141,7 @@ impl FakeBackend {
 struct Shared {
     script: FakeScript,
     events: EventSink,
+    video: zalor_model::VideoFeed,
     /// History is laid out backwards from this time.
     epoch: i64,
     next_server_id: AtomicU64,
@@ -162,6 +181,7 @@ impl Backend for FakeBackend {
         let shared = Arc::new(Shared {
             script: self.script,
             events,
+            video: self.video,
             epoch: now().millis(),
             next_server_id: AtomicU64::new(1),
             qr_count: AtomicU64::new(0),
@@ -266,7 +286,8 @@ impl Backend for FakeBackend {
                 | Command::AnswerCall
                 | Command::DeclineCall
                 | Command::HangUpCall
-                | Command::SetCallMuted { .. }) => fake_call_command(&shared, &call, c),
+                | Command::SetCallMuted { .. }
+                | Command::SetCallCamera { .. }) => fake_call_command(&shared, &call, c),
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));
                 }
@@ -528,21 +549,22 @@ fn scripted_incoming_call(shared: &Arc<Shared>, slot: &Arc<CallSlot>) -> Option<
         *slot
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
-        let call = FakeCall::new(&shared, "lan", false);
+        let mut call = FakeCall::new(&shared, "lan", false);
+        call.video = shared.script.incoming_call_video;
         call_flow(shared, call, rx).await;
     }))
 }
 
 /// Starts a simulated outgoing call, or hands a command to the running one.
 fn fake_call_command(shared: &Arc<Shared>, slot: &CallSlot, command: Command) {
-    if let Command::StartCall { conv, peer, .. } = command {
+    if let Command::StartCall { conv, peer, video } = command {
         if call_busy(slot) {
             shared.emit(ClientEvent::CallEnded {
                 call_id: None,
                 conv,
                 peer,
                 outgoing: true,
-                video: false,
+                video,
                 outcome: CallOutcome::Failed("already in a call".into()),
                 duration_s: 0,
                 ts: now(),
@@ -555,6 +577,7 @@ fn fake_call_command(shared: &Arc<Shared>, slot: &CallSlot, command: Command) {
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(tx);
         let mut fake = FakeCall::new(shared, peer.as_str(), true);
         fake.conv = conv;
+        fake.video = video;
         tokio::spawn(call_flow(shared.clone(), fake, rx));
         return;
     }
@@ -577,6 +600,7 @@ struct FakeCall {
     peer: UserId,
     peer_name: String,
     outgoing: bool,
+    video: bool,
 }
 
 static NEXT_CALL: AtomicU64 = AtomicU64::new(1_000_000_001);
@@ -592,6 +616,7 @@ impl FakeCall {
             peer: UserId::new(peer),
             peer_name: entry.map_or_else(|| peer.to_owned(), |c| c.name.to_owned()),
             outgoing,
+            video: false,
         }
     }
 }
@@ -620,18 +645,19 @@ async fn call_flow(shared: Arc<Shared>, call: FakeCall, mut rx: UnboundedReceive
         conv: call.conv.clone(),
         peer: call.peer.clone(),
         outgoing: call.outgoing,
-        video: false,
+        video: call.video,
         outcome,
         duration_s,
         ts: now(),
     };
     let script = shared.script.clone();
+    let mut camera = call.video;
     if call.outgoing {
         shared.emit(ClientEvent::CallStarted {
             call_id: id,
             conv: call.conv.clone(),
             peer: call.peer.clone(),
-            video: false,
+            video: call.video,
         });
         shared.emit(phase(CallPhase::Dialing));
         if let Some(c) = next_call_command(&mut rx, script.call_ring_after).await {
@@ -652,13 +678,14 @@ async fn call_flow(shared: Arc<Shared>, call: FakeCall, mut rx: UnboundedReceive
             conv: call.conv.clone(),
             peer: call.peer.clone(),
             peer_name: call.peer_name.clone(),
-            video: false,
+            video: call.video,
         });
         shared.emit(phase(CallPhase::Incoming));
         loop {
             match next_call_command(&mut rx, script.call_missed_after).await {
                 None | Some(None) => return shared.emit(end(CallOutcome::Missed, 0)),
                 Some(Some(Command::AnswerCall)) => break,
+                Some(Some(Command::SetCallCamera { on })) => camera = on,
                 Some(Some(Command::SetCallMuted { .. })) => {}
                 Some(Some(_)) => return shared.emit(end(CallOutcome::Declined, 0)),
             }
@@ -668,16 +695,93 @@ async fn call_flow(shared: Arc<Shared>, call: FakeCall, mut rx: UnboundedReceive
     }
     shared.emit(phase(CallPhase::Connected));
     let t0 = std::time::Instant::now();
+    let mut video = call.video.then(|| FakeVideo::start(&shared.video, camera));
     loop {
         match rx.recv().await {
             Some(Command::SetCallMuted { muted }) => {
                 log::info!("fake call: muted {muted}");
             }
+            Some(Command::SetCallCamera { on }) => {
+                log::info!("fake call: camera {on}");
+                if let Some(v) = &mut video {
+                    v.camera(&shared.video, on);
+                }
+            }
             other => {
                 log::info!("fake call: {other:?}, ending");
+                drop(video);
+                shared.video.clear_all();
                 let secs = u32::try_from(t0.elapsed().as_secs()).unwrap_or(u32::MAX);
                 return shared.emit(end(CallOutcome::Completed, secs));
             }
+        }
+    }
+}
+
+/// The pictures of a simulated video call: our test-pattern "camera" (encoded too, as in a real
+/// call, then dropped) and the peer's video through the real H.264 path.
+struct FakeVideo {
+    peer: Option<crate::video::FakePeerVideo>,
+    ours: Option<crate::video::Uplink>,
+    /// Our encoded frames (nobody to send them to).
+    drain: Option<JoinHandle<()>>,
+}
+
+impl FakeVideo {
+    fn start(feed: &zalor_model::VideoFeed, camera: bool) -> Self {
+        let peer = match crate::video::FakePeerVideo::start(feed) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                log::warn!("fake call: no peer video: {e}");
+                None
+            }
+        };
+        let mut v = Self {
+            peer,
+            ours: None,
+            drain: None,
+        };
+        v.camera(feed, camera);
+        v
+    }
+
+    fn camera(&mut self, feed: &zalor_model::VideoFeed, on: bool) {
+        if !on {
+            self.ours = None;
+            if let Some(d) = self.drain.take() {
+                d.abort();
+            }
+            return;
+        }
+        if self.ours.is_some() {
+            return;
+        }
+        let (frames_tx, mut frames_rx) = mpsc::unbounded_channel();
+        let (errors_tx, _errors_rx) = mpsc::unbounded_channel();
+        self.ours = Some(crate::video::Uplink::start(
+            &mut crate::video::PatternCamera {
+                width: 640,
+                height: 360,
+                fps: 15,
+                tint: 0,
+            },
+            zalo_call_media::video::pipeline::SenderConfig::default(),
+            feed.clone(),
+            frames_tx,
+            errors_tx,
+        ));
+        self.drain = Some(tokio::spawn(async move {
+            while frames_rx.recv().await.is_some() {}
+        }));
+    }
+}
+
+impl Drop for FakeVideo {
+    fn drop(&mut self) {
+        self.ours = None;
+        self.peer = None;
+        if let Some(d) = self.drain.take() {
+            d.abort();
         }
     }
 }
@@ -1092,6 +1196,85 @@ mod tests {
             "Incoming call · 0:00"
         );
 
+        send(Command::Shutdown);
+        assert!(client.join(Duration::from_secs(5)));
+    }
+
+    /// A simulated video call: both pictures appear in the feed (the peer's through the real
+    /// H.264 path), the camera button removes and restores ours, hanging up clears both.
+    #[test]
+    fn simulated_video_call_shows_pictures() {
+        use zalor_model::{State, VideoFeed, VideoSource};
+
+        let ms = Duration::from_millis;
+        let script = FakeScript {
+            scan_after: ms(10),
+            confirm_after: ms(10),
+            history_delay: ms(1),
+            call_ring_after: ms(50),
+            call_answer_after: ms(50),
+            ping_every: Duration::from_hours(1),
+            ..FakeScript::default()
+        };
+        let feed = VideoFeed::new();
+        let (sink, events) = zalor_ui::event_channel();
+        let (client, commands) = crate::backend::ClientThread::spawn(
+            FakeBackend::new(script).with_video(feed.clone()),
+            sink,
+        )
+        .unwrap();
+        let mut state = State::new();
+        let send = |c: Command| assert!(zalor_ui::CommandSink::send(&commands, c));
+        let run_until = |state: &mut State, done: &dyn Fn(&State) -> bool| {
+            while !done(state) {
+                let event = events
+                    .recv_timeout(Duration::from_secs(5))
+                    .expect("fake backend stalled");
+                for c in state.apply(event) {
+                    send(c);
+                }
+            }
+        };
+        let wait_feed = |done: &dyn Fn() -> bool| {
+            for _ in 0..500 {
+                if done() {
+                    return true;
+                }
+                std::thread::sleep(ms(20));
+            }
+            false
+        };
+        send(state.start_qr_login());
+        run_until(&mut state, &|s| s.conversations().len() == 5);
+        let lan = ConvId::new("lan");
+        send(state.start_video_call(&lan).unwrap());
+        run_until(&mut state, &|s| {
+            s.call().is_some_and(|c| c.phase == CallPhase::Connected)
+        });
+        assert!(wait_feed(&|| {
+            feed.latest(VideoSource::Remote).1.is_some()
+                && feed.latest(VideoSource::Local).1.is_some()
+        }));
+        let remote = feed.latest(VideoSource::Remote).1.unwrap();
+        assert_eq!((remote.width, remote.height), (640, 360));
+
+        send(state.set_call_camera(false).unwrap());
+        assert!(wait_feed(&|| feed.latest(VideoSource::Local).1.is_none()));
+        send(state.set_call_camera(true).unwrap());
+        assert!(wait_feed(&|| feed.latest(VideoSource::Local).1.is_some()));
+
+        send(state.hang_up().unwrap());
+        run_until(&mut state, &|s| s.call().is_none());
+        assert!(wait_feed(&|| {
+            feed.latest(VideoSource::Remote).1.is_none()
+                && feed.latest(VideoSource::Local).1.is_none()
+        }));
+        let line = state.messages(&lan).unwrap().last().unwrap();
+        assert!(
+            line.body.preview_text().starts_with("Outgoing video call"),
+            "{}",
+            line.body.preview_text()
+        );
         send(Command::Shutdown);
         assert!(client.join(Duration::from_secs(5)));
     }

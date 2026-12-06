@@ -17,6 +17,8 @@ pub enum ConversationAction {
     SyncFromPhone,
     /// The call button of a 1-1 chat.
     Call,
+    /// The video call button of a 1-1 chat.
+    VideoCall,
     /// The header's info-panel button.
     ToggleInfoPanel,
     /// Unpin the pinned message with this server id (from the pin banner).
@@ -77,10 +79,9 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     );
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
     let buttons = match (chrome.compact, direct) {
-        (true, true) => 2.0,
         (true, false) => 1.0,
         (false, true) => 4.0,
-        (false, false) => 3.0,
+        (true, true) | (false, false) => 3.0,
     } * 40.0;
     let text_left = rect.min.x + avatar + 12.0;
     let text_width = (rect.max.x - buttons - text_left - 8.0).max(40.0);
@@ -120,7 +121,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
 }
 
 /// The header's icon buttons, right to left: info panel, search, then voice and video call
-/// (1-1 chats) or add member (groups). Compact headers keep only the info panel and the call.
+/// (1-1 chats) or add member (groups). Compact headers keep only the info panel and the calls.
 fn header_buttons(
     ui: &mut Ui,
     state: &State,
@@ -169,17 +170,14 @@ fn header_buttons(
             if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
                 actions.push(ConversationAction::Call);
             }
-            if chrome.compact {
-                return;
+            let hint = if idle {
+                "Video call"
+            } else {
+                "A call is already running"
+            };
+            if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
+                actions.push(ConversationAction::VideoCall);
             }
-            icon_button(
-                ui,
-                crate::icons::VIDEO_CAMERA,
-                32.0,
-                "Video calls are not supported yet",
-                false,
-                false,
-            );
         } else if !chrome.compact {
             icon_button(
                 ui,
