@@ -68,11 +68,22 @@ pub const ARROW_SQUARE_OUT: &str = "\u{E5DE}";
 pub const FLOPPY_DISK: &str = "\u{E248}";
 pub const WAVEFORM: &str = "\u{E802}";
 pub const ARROW_BEND_UP_LEFT: &str = "\u{E024}";
+// The video player.
+pub const PAUSE: &str = "\u{E39E}";
+pub const SPEAKER_HIGH: &str = "\u{E44A}";
+pub const SPEAKER_X: &str = "\u{E45C}";
+pub const ARROWS_OUT_SIMPLE: &str = "\u{E0A6}";
+pub const ARROWS_IN_SIMPLE: &str = "\u{E09E}";
 
 /// Every icon above, for the coverage test.
 #[cfg(test)]
 pub const ALL: &[(&str, &str)] = &[
     ("CHAT_CIRCLE", CHAT_CIRCLE),
+    ("PAUSE", PAUSE),
+    ("SPEAKER_HIGH", SPEAKER_HIGH),
+    ("SPEAKER_X", SPEAKER_X),
+    ("ARROWS_OUT_SIMPLE", ARROWS_OUT_SIMPLE),
+    ("ARROWS_IN_SIMPLE", ARROWS_IN_SIMPLE),
     ("CHAT_CIRCLE_DOTS", CHAT_CIRCLE_DOTS),
     ("ADDRESS_BOOK", ADDRESS_BOOK),
     ("GEAR_SIX", GEAR_SIX),

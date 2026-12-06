@@ -7661,6 +7661,7 @@ dependencies = [
  "xcap",
  "zalor-audio",
  "zalor-model",
+ "zalor-video",
 ]
 
 [[package]]

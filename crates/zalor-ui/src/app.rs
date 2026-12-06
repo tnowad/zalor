@@ -520,6 +520,14 @@ impl UiApp {
             let command = core.state_mut().save_file(&url, &name);
             core.dispatch_all(command);
         }
+        match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
+            Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
+            Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
+                let command = core.state_mut().open_file(&url, &name);
+                core.dispatch_all(command);
+            }
+            None => {}
+        }
         if self.contacts.dialog(ui.ctx(), &mut core).is_some() {
             self.section = Section::Messages;
         }
@@ -1052,6 +1060,9 @@ impl UiApp {
                         }
                         ConversationAction::Unpin(msg) => {
                             core.state_mut().set_pinned_id(conv, &msg, false)
+                        }
+                        ConversationAction::Log(LogAction::PlayVideo { url, name }) => {
+                            crate::video_viewer::open(ui.ctx(), core.state_mut(), &url, &name)
                         }
                         ConversationAction::Log(LogAction::OpenFile { url, name }) => {
                             core.state_mut().open_file(&url, &name)

@@ -71,6 +71,11 @@ pub enum LogAction {
         uid: u64,
         pin: bool,
     },
+    /// Play the video in the app (it downloads to a temporary file first).
+    PlayVideo {
+        url: String,
+        name: String,
+    },
     /// Download a video, voice message or file and open it with the system's app.
     OpenFile {
         url: String,
@@ -2388,6 +2393,9 @@ fn menu_items(
         } else {
             a.name.clone()
         };
+        if matches!(a.kind, AttachmentKind::Video { .. }) {
+            video_menu(ui, url, &name, actions);
+        }
         if ui.button(t("common.save_downloads")).clicked() {
             actions.push(LogAction::SaveFile {
                 url: url.to_owned(),
@@ -2413,6 +2421,24 @@ fn menu_items(
             actions.push(LogAction::DeleteForMe(m.uid));
             ui.close();
         }
+    }
+}
+
+/// A video's "Play" and "Open in system player" menu items.
+fn video_menu(ui: &mut Ui, url: &str, name: &str, actions: &mut Vec<LogAction>) {
+    if ui.button(t("video.play")).clicked() {
+        actions.push(LogAction::PlayVideo {
+            url: url.to_owned(),
+            name: name.to_owned(),
+        });
+        ui.close();
+    }
+    if ui.button(t("video.open_system")).clicked() {
+        actions.push(LogAction::OpenFile {
+            url: url.to_owned(),
+            name: name.to_owned(),
+        });
+        ui.close();
     }
 }
 

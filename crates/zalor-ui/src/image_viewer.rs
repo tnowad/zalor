@@ -40,9 +40,9 @@ struct Viewer {
 
 const MIN_ZOOM: f32 = 0.25;
 const MAX_ZOOM: f32 = 8.0;
-const BUTTON: f32 = 40.0;
+pub(crate) const BUTTON: f32 = 40.0;
 
-fn id() -> Id {
+pub(crate) fn id() -> Id {
     Id::unique("zalor-image-viewer")
 }
 
@@ -98,7 +98,7 @@ impl Viewer {
 }
 
 /// A round button on the dark backdrop.
-fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) -> bool {
+pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) -> bool {
     let response = ui
         .interact(rect, id().with(salt), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)

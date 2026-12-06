@@ -1,0 +1,656 @@
+//! The in-app video player: a full-window overlay like the picture viewer. Clicking a video in
+//! the log opens it; the video downloads to a temporary file (a progress bar meanwhile), then
+//! plays through a [`zalor_video::VideoPlayer`] with a controls bar: play/pause, the time, a seek
+//! bar, volume and full screen. Space, the arrows, M and F work from the keyboard; Escape closes
+//! (leaving full screen first). "Open in system player" hands the video to the desktop's app.
+//!
+//! The player lives on the UI thread ([`VIEWER`]); decoding runs on its own thread and only
+//! wakes the UI when a new picture is ready.
+
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::Arc;
+use std::time::Duration;
+
+use egui::{
+    Align2, Color32, ColorImage, Context, CornerRadius, Key, Order, Pos2, Rect, Sense,
+    TextureHandle, TextureOptions, Vec2, ViewportCommand, pos2, vec2,
+};
+use zalor_audio::Output;
+use zalor_model::{Command, State, VideoLoad, format_duration};
+use zalor_video::VideoPlayer;
+
+use crate::i18n::{t, tf};
+use crate::image_viewer::{BUTTON, button, id};
+use crate::{icons, theme};
+
+/// What the overlay asks the app to do.
+#[derive(Clone, Debug, PartialEq)]
+pub enum VideoAction {
+    /// Send this command (the download, again).
+    Command(Box<Command>),
+    /// Download the video and open it with the system's app.
+    OpenExternally { url: String, name: String },
+}
+
+/// How far the arrow keys seek.
+const SKIP_MS: u64 = 5_000;
+/// How much each volume key press changes the volume.
+const VOLUME_STEP: f32 = 0.1;
+const BAR_HEIGHT: f32 = 64.0;
+
+struct Session {
+    url: String,
+    name: String,
+    player: Option<VideoPlayer>,
+    /// Why the video cannot play (the player would not open it).
+    error: Option<String>,
+    texture: Option<TextureHandle>,
+    shown_generation: u64,
+    fullscreen: bool,
+    volume: f32,
+    muted: bool,
+}
+
+struct Viewer {
+    session: Option<Session>,
+    make_output: Rc<dyn Fn() -> Box<dyn Output>>,
+}
+
+thread_local! {
+    static VIEWER: RefCell<Viewer> = RefCell::new(Viewer {
+        session: None,
+        make_output: Rc::new(zalor_audio::default_output),
+    });
+}
+
+/// Makes the players of this thread play through `make` (tests use [`zalor_audio::FakeOutput`]).
+#[cfg(test)]
+pub(crate) fn use_output(make: impl Fn() -> Box<dyn Output> + 'static) {
+    VIEWER.with(|v| v.borrow_mut().make_output = Rc::new(make));
+}
+
+/// Whether the video overlay is open.
+#[cfg(test)]
+pub(crate) fn is_open() -> bool {
+    VIEWER.with(|v| v.borrow().session.is_some())
+}
+
+/// Runs `f` on the open overlay's player.
+#[cfg(test)]
+pub(crate) fn with_player<T>(f: impl FnOnce(&mut VideoPlayer) -> T) -> Option<T> {
+    VIEWER.with(|v| {
+        v.borrow_mut()
+            .session
+            .as_mut()
+            .and_then(|s| s.player.as_mut())
+            .map(f)
+    })
+}
+
+/// Opens the overlay on the video at `url` and returns the command that downloads it (none when
+/// it is downloaded already or signed out). Another video that was open is closed first.
+pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<Command> {
+    close(ctx, state);
+    // Keys belong to the player now, not to a text field behind it.
+    if let Some(focus) = ctx.memory(egui::Memory::focused) {
+        ctx.memory_mut(|m| m.surrender_focus(focus));
+    }
+    VIEWER.with(|v| {
+        v.borrow_mut().session = Some(Session {
+            url: url.to_owned(),
+            name: name.to_owned(),
+            player: None,
+            error: None,
+            texture: None,
+            shown_generation: 0,
+            fullscreen: false,
+            volume: 1.0,
+            muted: false,
+        });
+    });
+    state.request_video(url)
+}
+
+/// Closes the overlay: stops the player and deletes the temporary file.
+pub fn close(ctx: &Context, state: &mut State) {
+    let session = VIEWER.with(|v| v.borrow_mut().session.take());
+    if let Some(session) = session {
+        finish(ctx, state, session);
+    }
+}
+
+fn finish(ctx: &Context, state: &mut State, session: Session) {
+    let Session {
+        url,
+        player,
+        fullscreen,
+        ..
+    } = session;
+    // The decoder thread has the file open: stop it before deleting.
+    drop(player);
+    if fullscreen {
+        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+    }
+    if let Some(path) = state.forget_video(&url) {
+        let _ = std::fs::remove_file(path);
+    }
+}
+
+/// The keys of one frame.
+#[derive(Clone, Copy, Debug, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "one flag per key")]
+struct Keys {
+    escape: bool,
+    fullscreen: bool,
+    mute: bool,
+    up: bool,
+    down: bool,
+    toggle: bool,
+    forward: bool,
+    back: bool,
+}
+
+/// Where everything of the overlay goes.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Layout {
+    /// The picture is fitted into this.
+    pub area: Rect,
+    pub bar: Rect,
+    pub play: Rect,
+    pub time: Pos2,
+    pub seek: Rect,
+    pub mute: Rect,
+    pub volume: Rect,
+    pub fullscreen: Rect,
+}
+
+pub(crate) fn layout(screen: Rect) -> Layout {
+    let bar = Rect::from_min_max(pos2(screen.min.x, screen.max.y - BAR_HEIGHT), screen.max);
+    let mid = bar.center().y;
+    let square = |x: f32| Rect::from_center_size(pos2(x, mid), Vec2::splat(BUTTON));
+    let play = square(bar.min.x + 16.0 + BUTTON / 2.0);
+    let time = pos2(play.max.x + 12.0, mid);
+    let fullscreen = square(bar.max.x - 16.0 - BUTTON / 2.0);
+    let volume =
+        Rect::from_center_size(pos2(fullscreen.min.x - 12.0 - 40.0, mid), vec2(80.0, 24.0));
+    let mute = square(volume.min.x - 8.0 - BUTTON / 2.0);
+    // The time text is about 90 points wide.
+    let seek = Rect::from_min_max(
+        pos2(time.x + 100.0, mid - 12.0),
+        pos2(mute.min.x - 16.0, mid + 12.0),
+    );
+    Layout {
+        area: Rect::from_min_max(
+            pos2(screen.min.x + 24.0, screen.min.y + 56.0),
+            pos2(screen.max.x - 24.0, bar.min.y - 8.0),
+        ),
+        bar,
+        play,
+        time,
+        seek,
+        mute,
+        volume,
+        fullscreen,
+    }
+}
+
+/// `x` along `track` as 0.0..=1.0.
+pub(crate) fn fraction_at(track: Rect, x: f32) -> f32 {
+    if track.width() <= 0.0 {
+        return 0.0;
+    }
+    ((x - track.min.x) / track.width()).clamp(0.0, 1.0)
+}
+
+/// `size` scaled to fill `area` as far as it goes, keeping the ratio (it may be enlarged).
+pub(crate) fn fit(size: Vec2, area: Vec2) -> Vec2 {
+    if size.x <= 0.0 || size.y <= 0.0 {
+        return Vec2::ZERO;
+    }
+    size * (area.x / size.x).min(area.y / size.y)
+}
+
+/// `done / total` as 0.0..=1.0.
+#[expect(clippy::cast_precision_loss, reason = "a progress fraction")]
+fn ratio(done: u64, total: u64) -> f32 {
+    if total == 0 {
+        0.0
+    } else {
+        (done as f32 / total as f32).clamp(0.0, 1.0)
+    }
+}
+
+fn text_size(bytes: u64) -> String {
+    crate::message_log::human_size(bytes)
+}
+
+/// Draws the overlay if it is open. Returns what the user asked of the app.
+#[expect(
+    clippy::too_many_lines,
+    reason = "the overlay: backdrop, picture, progress, controls and keys"
+)]
+pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
+    let (mut session, make_output) = VIEWER.with(|v| {
+        let mut v = v.borrow_mut();
+        (v.session.take(), v.make_output.clone())
+    });
+    let mut s = session.take()?;
+    let mut action = None;
+    let mut closed = false;
+
+    // The download finished: open the player.
+    if s.player.is_none()
+        && s.error.is_none()
+        && let Some(VideoLoad::Ready(path)) = state.video(&s.url)
+    {
+        let wake = {
+            let ctx = ctx.clone();
+            Arc::new(move || ctx.request_repaint())
+        };
+        match VideoPlayer::open(std::path::Path::new(path), make_output(), wake) {
+            Ok(mut p) => {
+                p.play();
+                s.player = Some(p);
+            }
+            Err(e) => s.error = Some(e.to_string()),
+        }
+    }
+    if let Some(p) = &mut s.player {
+        p.poll();
+    }
+
+    let screen = ctx.content_rect();
+    let lay = layout(screen);
+    // Upload the newest picture.
+    if let Some(p) = &s.player
+        && p.generation() != s.shown_generation
+        && let Some(frame) = p.frame()
+    {
+        s.shown_generation = frame.generation;
+        let image = ColorImage::from_rgba_unmultiplied(
+            [frame.width as usize, frame.height as usize],
+            &frame.rgba,
+        );
+        match &mut s.texture {
+            Some(h) if h.size() == image.size => h.set(image, TextureOptions::LINEAR),
+            _ => {
+                let loaded =
+                    crate::texture::load(ctx, "video-frame", image, TextureOptions::LINEAR);
+                s.texture = loaded;
+            }
+        }
+    }
+    if let Some(p) = &s.player
+        && p.is_playing()
+    {
+        ctx.request_repaint_after(Duration::from_millis(33));
+    }
+
+    egui::Area::new(id().with("video-area"))
+        .order(Order::Foreground)
+        .fixed_pos(screen.min)
+        .show(ctx, |ui| {
+            ui.set_min_size(screen.size());
+            let backdrop = ui.interact(screen, id().with("video-backdrop"), Sense::click());
+            ui.painter()
+                .rect_filled(screen, CornerRadius::ZERO, Color32::BLACK);
+
+            // Keys. Read them first: the context is locked while `input` runs, so nothing that
+            // sends a viewport command or touches the player may happen inside it.
+            let keys = ui.input(|i| Keys {
+                escape: i.key_pressed(Key::Escape),
+                fullscreen: i.key_pressed(Key::F),
+                mute: i.key_pressed(Key::M),
+                up: i.key_pressed(Key::ArrowUp),
+                down: i.key_pressed(Key::ArrowDown),
+                toggle: i.key_pressed(Key::Space) || i.key_pressed(Key::K),
+                forward: i.key_pressed(Key::ArrowRight),
+                back: i.key_pressed(Key::ArrowLeft),
+            });
+            if keys.escape {
+                if s.fullscreen {
+                    s.fullscreen = false;
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
+                } else {
+                    closed = true;
+                }
+            }
+            if keys.fullscreen {
+                s.fullscreen = !s.fullscreen;
+                ctx.send_viewport_cmd(ViewportCommand::Fullscreen(s.fullscreen));
+            }
+            if keys.mute {
+                s.muted = !s.muted;
+            }
+            if keys.up {
+                s.volume = (s.volume + VOLUME_STEP).min(1.0);
+                s.muted = false;
+            }
+            if keys.down {
+                s.volume = (s.volume - VOLUME_STEP).max(0.0);
+            }
+            if let Some(p) = &mut s.player {
+                if keys.toggle {
+                    p.toggle();
+                }
+                if keys.forward {
+                    p.seek_ms(p.position_ms().saturating_add(SKIP_MS));
+                }
+                if keys.back {
+                    p.seek_ms(p.position_ms().saturating_sub(SKIP_MS));
+                }
+            }
+
+            // The picture or what stands in for it.
+            let centre = lay.area.center();
+            let message = match (&s.player, &s.error, state.video(&s.url)) {
+                (None, Some(e), _) => Some(tf("video.failed", &[("reason", e)])),
+                (None, None, Some(VideoLoad::Failed(r))) => {
+                    Some(tf("video.failed", &[("reason", r)]))
+                }
+                _ => None,
+            };
+            let failed = message.is_some();
+            if let Some(texture) = &s.texture {
+                let rect =
+                    Rect::from_center_size(centre, fit(texture.size_vec2(), lay.area.size()));
+                egui::Image::new(texture).paint_at(ui, rect);
+                let picture = ui.interact(rect, id().with("video-picture"), Sense::click());
+                if picture.double_clicked() {
+                    s.fullscreen = !s.fullscreen;
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(s.fullscreen));
+                } else if picture.clicked()
+                    && let Some(p) = &mut s.player
+                {
+                    p.toggle();
+                }
+            } else if let Some(message) = message {
+                ui.painter().text(
+                    centre - vec2(0.0, 24.0),
+                    Align2::CENTER_CENTER,
+                    message,
+                    theme::regular(15.0),
+                    Color32::WHITE,
+                );
+                let retry = Rect::from_center_size(centre + vec2(-96.0, 28.0), vec2(160.0, 32.0));
+                if text_button(ui, retry, t("video.retry"), "retry")
+                    && let Some(c) = state.request_video(&s.url)
+                {
+                    s.error = None;
+                    action = Some(VideoAction::Command(Box::new(c)));
+                }
+            } else if s.player.is_none() {
+                let (text, fraction) = match state.video(&s.url) {
+                    Some(VideoLoad::Downloading {
+                        done,
+                        total: Some(total),
+                    }) if *total > 0 => (
+                        tf(
+                            "video.downloading",
+                            &[("done", &text_size(*done)), ("total", &text_size(*total))],
+                        ),
+                        Some(ratio(*done, *total)),
+                    ),
+                    Some(VideoLoad::Downloading { done, .. }) => (
+                        tf("video.downloading_unknown", &[("done", &text_size(*done))]),
+                        None,
+                    ),
+                    _ => (
+                        tf("video.downloading_unknown", &[("done", &text_size(0))]),
+                        None,
+                    ),
+                };
+                ui.painter().text(
+                    centre - vec2(0.0, 24.0),
+                    Align2::CENTER_CENTER,
+                    text,
+                    theme::regular(15.0),
+                    Color32::WHITE,
+                );
+                let track = Rect::from_center_size(centre + vec2(0.0, 8.0), vec2(280.0, 6.0));
+                ui.painter().rect_filled(
+                    track,
+                    CornerRadius::same(3),
+                    Color32::from_white_alpha(40),
+                );
+                match fraction {
+                    Some(f) => {
+                        let fill = Rect::from_min_size(track.min, vec2(track.width() * f, 6.0));
+                        ui.painter()
+                            .rect_filled(fill, CornerRadius::same(3), Color32::WHITE);
+                    }
+                    None => {
+                        egui::Spinner::new().color(Color32::WHITE).paint_at(
+                            ui,
+                            Rect::from_center_size(centre + vec2(0.0, 40.0), Vec2::splat(24.0)),
+                        );
+                    }
+                }
+            }
+
+            // Top bar: the name, open in the system player, close.
+            ui.painter().text(
+                screen.min + vec2(20.0, 28.0),
+                Align2::LEFT_CENTER,
+                &s.name,
+                theme::regular(14.0),
+                Color32::WHITE,
+            );
+            let mut x = screen.max.x - 16.0 - BUTTON;
+            let mut next_button = |icon: &str, hint: &str, salt: &str| {
+                let rect =
+                    Rect::from_min_size(Pos2::new(x, screen.min.y + 8.0), Vec2::splat(BUTTON));
+                x -= BUTTON + 8.0;
+                button(ui, rect, icon, hint, salt)
+            };
+            if next_button(icons::X, t("viewer.close"), "video-close") {
+                closed = true;
+            }
+            if next_button(
+                icons::ARROW_SQUARE_OUT,
+                t("video.open_system"),
+                "video-external",
+            ) {
+                action = Some(VideoAction::OpenExternally {
+                    url: s.url.clone(),
+                    name: s.name.clone(),
+                });
+            }
+
+            // The controls.
+            if let Some(p) = &mut s.player {
+                ui.painter().rect_filled(
+                    lay.bar,
+                    CornerRadius::ZERO,
+                    Color32::from_black_alpha(190),
+                );
+                let playing = p.is_playing();
+                let (icon, hint) = if playing {
+                    (icons::PAUSE, t("video.pause"))
+                } else {
+                    (icons::PLAY, t("video.play"))
+                };
+                if button(ui, lay.play, icon, hint, "video-play") {
+                    p.toggle();
+                }
+                let total = p.duration_ms();
+                let shown = p.position_ms().min(total);
+                ui.painter().text(
+                    lay.time,
+                    Align2::LEFT_CENTER,
+                    format!(
+                        "{} / {}",
+                        format_duration(u32::try_from(shown / 1000).unwrap_or(0)),
+                        format_duration(u32::try_from(total / 1000).unwrap_or(0))
+                    ),
+                    theme::regular(13.0),
+                    Color32::WHITE,
+                );
+                // The seek bar.
+                let seek = ui
+                    .interact(lay.seek, id().with("video-seek"), Sense::click_and_drag())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(t("video.seek"));
+                if let Some(pos) = seek.interact_pointer_pos()
+                    && (seek.clicked() || seek.dragged() || seek.drag_started())
+                {
+                    p.seek_fraction(fraction_at(lay.seek, pos.x));
+                }
+                let progress = if total == 0 { 0.0 } else { ratio(shown, total) };
+                let track = Rect::from_center_size(lay.seek.center(), vec2(lay.seek.width(), 4.0));
+                ui.painter().rect_filled(
+                    track,
+                    CornerRadius::same(2),
+                    Color32::from_white_alpha(60),
+                );
+                let fill = Rect::from_min_size(track.min, vec2(track.width() * progress, 4.0));
+                ui.painter()
+                    .rect_filled(fill, CornerRadius::same(2), Color32::WHITE);
+                ui.painter().circle_filled(
+                    pos2(fill.max.x, track.center().y),
+                    if seek.hovered() || seek.dragged() {
+                        7.0
+                    } else {
+                        5.0
+                    },
+                    Color32::WHITE,
+                );
+                // Volume.
+                let (icon, hint) = if s.muted || s.volume <= 0.0 {
+                    (icons::SPEAKER_X, t("video.unmute"))
+                } else {
+                    (icons::SPEAKER_HIGH, t("video.mute"))
+                };
+                if button(ui, lay.mute, icon, hint, "video-mute") {
+                    s.muted = !s.muted;
+                    if !s.muted && s.volume <= 0.0 {
+                        s.volume = 0.5;
+                    }
+                }
+                let vol = ui
+                    .interact(
+                        lay.volume,
+                        id().with("video-volume"),
+                        Sense::click_and_drag(),
+                    )
+                    .on_hover_text(t("video.volume"));
+                if let Some(pos) = vol.interact_pointer_pos()
+                    && (vol.clicked() || vol.dragged() || vol.drag_started())
+                {
+                    s.volume = fraction_at(lay.volume, pos.x);
+                    s.muted = false;
+                }
+                let level = if s.muted { 0.0 } else { s.volume };
+                let track =
+                    Rect::from_center_size(lay.volume.center(), vec2(lay.volume.width(), 4.0));
+                ui.painter().rect_filled(
+                    track,
+                    CornerRadius::same(2),
+                    Color32::from_white_alpha(60),
+                );
+                let fill = Rect::from_min_size(track.min, vec2(track.width() * level, 4.0));
+                ui.painter()
+                    .rect_filled(fill, CornerRadius::same(2), Color32::WHITE);
+                ui.painter()
+                    .circle_filled(pos2(fill.max.x, track.center().y), 5.0, Color32::WHITE);
+                p.set_volume(level);
+                // Full screen.
+                let (icon, hint) = if s.fullscreen {
+                    (icons::ARROWS_IN_SIMPLE, t("video.exit_fullscreen"))
+                } else {
+                    (icons::ARROWS_OUT_SIMPLE, t("video.fullscreen"))
+                };
+                if button(ui, lay.fullscreen, icon, hint, "video-fullscreen") {
+                    s.fullscreen = !s.fullscreen;
+                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(s.fullscreen));
+                }
+                if !p.info().has_audio {
+                    ui.painter().text(
+                        pos2(lay.bar.center().x, lay.bar.min.y - 14.0),
+                        Align2::CENTER_CENTER,
+                        t("video.no_sound"),
+                        theme::regular(12.0),
+                        Color32::from_white_alpha(170),
+                    );
+                }
+            } else if failed {
+                // The retry button above carries the page; nothing more to draw.
+            }
+            let _ = backdrop;
+        });
+
+    if closed {
+        finish(ctx, state, s);
+    } else {
+        VIEWER.with(|v| v.borrow_mut().session = Some(s));
+    }
+    action
+}
+
+/// A text button on the dark backdrop. `true` when clicked.
+fn text_button(ui: &egui::Ui, rect: Rect, label: &str, salt: &str) -> bool {
+    let response = ui
+        .interact(rect, id().with(salt), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    let fill = if response.hovered() {
+        Color32::from_white_alpha(60)
+    } else {
+        Color32::from_white_alpha(28)
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        label,
+        theme::regular(14.0),
+        Color32::WHITE,
+    );
+    response.clicked()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_layout_fits_the_window_and_keeps_controls_apart() {
+        for size in [vec2(1280.0, 800.0), vec2(640.0, 480.0)] {
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let l = layout(screen);
+            assert!(screen.contains_rect(l.bar) && l.area.min.y > 40.0);
+            assert!(l.area.max.y <= l.bar.min.y);
+            // Left to right: play, time, seek, mute, volume, full screen; none overlap.
+            assert!(l.play.max.x < l.time.x);
+            assert!(l.time.x + 90.0 <= l.seek.min.x);
+            assert!(l.seek.max.x < l.mute.min.x);
+            assert!(l.mute.max.x <= l.volume.min.x);
+            assert!(l.volume.max.x < l.fullscreen.min.x);
+            assert!(l.seek.width() > 100.0, "{}", l.seek.width());
+        }
+    }
+
+    #[test]
+    fn a_click_along_the_seek_bar_is_a_fraction() {
+        let track = Rect::from_min_max(pos2(100.0, 0.0), pos2(300.0, 20.0));
+        assert!(fraction_at(track, 100.0).abs() < 1e-6);
+        assert!((fraction_at(track, 200.0) - 0.5).abs() < 1e-6);
+        assert!((fraction_at(track, 300.0) - 1.0).abs() < 1e-6);
+        assert!(fraction_at(track, 50.0).abs() < 1e-6);
+        assert!((fraction_at(track, 999.0) - 1.0).abs() < 1e-6);
+        assert!(fraction_at(Rect::from_min_size(Pos2::ZERO, Vec2::ZERO), 5.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn video_fits_the_area_and_may_grow() {
+        assert_eq!(
+            fit(vec2(64.0, 48.0), vec2(640.0, 640.0)),
+            vec2(640.0, 480.0)
+        );
+        assert_eq!(
+            fit(vec2(1920.0, 1080.0), vec2(960.0, 960.0)),
+            vec2(960.0, 540.0)
+        );
+        assert_eq!(fit(Vec2::ZERO, vec2(10.0, 10.0)), Vec2::ZERO);
+    }
+}

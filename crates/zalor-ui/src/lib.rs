@@ -74,8 +74,11 @@ mod texture;
 pub mod theme;
 mod time_fmt;
 #[cfg(test)]
+mod video_player_tests;
+#[cfg(test)]
 mod video_tests;
 mod video_view;
+mod video_viewer;
 mod voice;
 mod widget_card;
 mod widgets;

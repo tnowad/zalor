@@ -319,8 +319,8 @@ fn duration_pill(ui: &Ui, anchor: Pos2, text: &str) {
         .galley(rect.min + vec2(6.0, 2.0), galley, Color32::PLACEHOLDER);
 }
 
-/// A video: the poster, a play button and the duration. A click downloads the video and opens
-/// it in the system's player.
+/// A video: the poster, a play button and the duration. A click plays it in the app (the menu
+/// has "Open in system player").
 pub(crate) fn paint_video(
     ui: &Ui,
     state: &State,
@@ -365,7 +365,7 @@ pub(crate) fn paint_video(
     {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if response.clicked() {
-            actions.push(LogAction::OpenFile {
+            actions.push(LogAction::PlayVideo {
                 url: url.clone(),
                 name: a.name.clone(),
             });

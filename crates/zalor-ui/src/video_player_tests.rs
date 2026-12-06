@@ -1,0 +1,392 @@
+//! Headless tests of the in-app video player: a click on a video in the log opens the overlay,
+//! the download's progress, the player with its controls (pause, seek bar, mute, full screen),
+//! keys, closing (the temporary file goes away), a failed download and "open in system player".
+//! Sound goes to a `FakeOutput`; no window, no network, no sound card.
+
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use egui::{Event, Key, Pos2, vec2};
+use zalor_audio::FakeOutput;
+use zalor_model::{
+    Account, Attachment, AttachmentKind, ClientEvent, Command, ConvId, Conversation,
+    ConversationKind, IncomingMessage, MessageBody, MsgId, Timestamp, UserId,
+};
+use zalor_video::testing::{TempClip, sample_clip};
+
+use crate::model::{ModelOptions, SharedModel};
+use crate::perf_tests::Bench;
+use crate::{icons, video_viewer};
+
+const URL: &str = "https://cdn.test/clip.mp4";
+
+fn walk_texts(shape: &egui::Shape, out: &mut Vec<(String, Pos2)>) {
+    match shape {
+        egui::Shape::Text(t) => out.push((
+            t.galley.text().to_owned(),
+            t.pos + t.galley.rect.center().to_vec2(),
+        )),
+        egui::Shape::Vec(v) => v.iter().for_each(|s| walk_texts(s, out)),
+        _ => {}
+    }
+}
+
+/// Every painted text with its centre, last painted last.
+fn texts(output: &egui::FullOutput) -> Vec<(String, Pos2)> {
+    let mut out = Vec::new();
+    output
+        .shapes
+        .iter()
+        .for_each(|s| walk_texts(&s.shape, &mut out));
+    out
+}
+
+fn last_at(output: &egui::FullOutput, want: &str) -> Option<Pos2> {
+    texts(output)
+        .into_iter()
+        .rev()
+        .find(|(t, _)| t == want)
+        .map(|(_, p)| p)
+}
+
+fn painted_containing(output: &egui::FullOutput, part: &str) -> bool {
+    texts(output).iter().any(|(t, _)| t.contains(part))
+}
+
+fn textured(output: &egui::FullOutput) -> bool {
+    fn walk(shape: &egui::Shape) -> bool {
+        match shape {
+            egui::Shape::Mesh(m) => m.texture_id != egui::TextureId::default(),
+            egui::Shape::Rect(r) => r.fill_texture_id() != egui::TextureId::default(),
+            egui::Shape::Vec(v) => v.iter().any(walk),
+            _ => false,
+        }
+    }
+    output.shapes.iter().any(|s| walk(&s.shape))
+}
+
+fn frames(bench: &mut Bench, n: usize) -> egui::FullOutput {
+    let mut last = None;
+    for _ in 0..n {
+        last = Some(bench.run(Vec::new()).0);
+    }
+    last.expect("one frame")
+}
+
+fn click_at(bench: &mut Bench, pos: Pos2) -> egui::FullOutput {
+    let button = |pressed| Event::PointerButton {
+        pos,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![Event::PointerMoved(pos), button(true)]);
+    bench.run(vec![button(false)]);
+    frames(bench, 2)
+}
+
+fn key(bench: &mut Bench, key: Key) -> egui::FullOutput {
+    let event = |pressed| Event::Key {
+        key,
+        physical_key: None,
+        pressed,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![event(true)]);
+    bench.run(vec![event(false)]);
+    frames(bench, 2)
+}
+
+/// Runs frames until `done` holds for the output (the decode thread needs real time).
+fn until(
+    bench: &mut Bench,
+    what: &str,
+    done: impl Fn(&egui::FullOutput) -> bool,
+) -> egui::FullOutput {
+    let end = Instant::now() + Duration::from_secs(8);
+    loop {
+        let out = frames(bench, 1);
+        if done(&out) {
+            return out;
+        }
+        assert!(Instant::now() < end, "timed out waiting for {what}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+fn setup() -> (Bench, mpsc::Receiver<Command>, FakeOutput) {
+    let out = FakeOutput::default();
+    let device = out.clone();
+    video_viewer::use_output(move || Box::new(device.clone()));
+    let (tx, commands) = mpsc::channel();
+    let model = SharedModel::new(
+        Box::new(tx),
+        &ModelOptions {
+            auto_start_login: false,
+            ..ModelOptions::default()
+        },
+    );
+    {
+        let mut core = model.lock();
+        core.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        core.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("u:lan"),
+            ConversationKind::Direct {
+                peer: UserId::new("lan"),
+            },
+            "Lan",
+        )]));
+        let follow = core.state_mut().open_conversation(&ConvId::new("u:lan"));
+        core.dispatch_all(follow);
+        core.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("u:lan"),
+            message: IncomingMessage {
+                server_id: MsgId::new("v1"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_700_000_000_000),
+                body: MessageBody::Attachment(Attachment {
+                    kind: AttachmentKind::Video {
+                        width: 64,
+                        height: 48,
+                    },
+                    name: "clip.mp4".into(),
+                    url: Some(URL.into()),
+                    duration_ms: 500,
+                    ..Attachment::default()
+                }),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+    }
+    let mut bench = Bench::new(model, vec2(1000.0, 700.0));
+    frames(&mut bench, 3);
+    commands.try_iter().for_each(drop);
+    (bench, commands, out)
+}
+
+fn fetches(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
+    commands
+        .try_iter()
+        .filter(|c| matches!(c, Command::FetchVideo { .. } | Command::OpenFile { .. }))
+        .collect()
+}
+
+fn apply(bench: &Bench, event: ClientEvent) {
+    bench.app.model().lock().apply(event);
+}
+
+/// Opens the overlay by clicking the video's play button in the log.
+fn open_by_click(bench: &mut Bench) {
+    let out = frames(bench, 1);
+    let play = last_at(&out, icons::PLAY).expect("the video's play button");
+    click_at(bench, play);
+    assert!(video_viewer::is_open(), "the click did not open the player");
+}
+
+#[test]
+#[expect(clippy::too_many_lines, reason = "one walk through the whole player")]
+fn a_click_opens_the_player_which_downloads_then_plays_with_controls() {
+    let (mut bench, commands, out) = setup();
+    open_by_click(&mut bench);
+    assert_eq!(
+        fetches(&commands),
+        vec![Command::FetchVideo { url: URL.into() }]
+    );
+    // Downloading: the text, then the progress.
+    let shown = frames(&mut bench, 2);
+    assert!(
+        painted_containing(&shown, "Downloading video"),
+        "{:?}",
+        texts(&shown)
+    );
+    apply(
+        &bench,
+        ClientEvent::VideoProgress {
+            url: URL.into(),
+            done: 5_000,
+            total: Some(20_000),
+        },
+    );
+    let shown = frames(&mut bench, 2);
+    assert!(painted_containing(&shown, "4 KB of 19 KB") || painted_containing(&shown, " of "));
+    assert!(video_viewer::with_player(|_| ()).is_none(), "no player yet");
+
+    // The file arrives: the player opens, plays and shows the picture.
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    let path = clip.path().display().to_string();
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: path.clone(),
+        },
+    );
+    let shown = until(&mut bench, "the first picture", textured);
+    assert!(
+        last_at(&shown, icons::PAUSE).is_some(),
+        "controls: pause shown while playing"
+    );
+    assert!(painted_containing(&shown, " / "), "time label");
+    assert!(last_at(&shown, icons::SPEAKER_HIGH).is_some());
+    assert!(last_at(&shown, icons::ARROWS_OUT_SIMPLE).is_some());
+    assert!(!painted_containing(&shown, "No sound"));
+    assert_eq!(out.opens(), 1, "the sound card opened");
+
+    // Pause with the button; play with Space.
+    let pause = last_at(&shown, icons::PAUSE).unwrap();
+    let after = click_at(&mut bench, pause);
+    assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(false));
+    assert!(last_at(&after, icons::PLAY).is_some());
+    key(&mut bench, Key::Space);
+    // (it plays on to the end of a 0.5 s clip quickly: only the flag matters here)
+    assert!(video_viewer::with_player(|p| p.is_playing() || p.ended()).unwrap());
+
+    // The seek bar: a click in the middle seeks there.
+    let lay = video_viewer::layout(egui::Rect::from_min_size(Pos2::ZERO, bench.size));
+    video_viewer::with_player(|p| {
+        p.pause();
+        p.seek_ms(0);
+    });
+    frames(&mut bench, 3);
+    click_at(&mut bench, lay.seek.center());
+    let end = Instant::now() + Duration::from_secs(5);
+    while video_viewer::with_player(|p| p.position_ms()).unwrap() < 200 && Instant::now() < end {
+        frames(&mut bench, 1);
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    let pos = video_viewer::with_player(|p| p.position_ms()).unwrap();
+    assert!((200..=350).contains(&pos), "sought to {pos} ms");
+
+    // Mute with M, volume with the arrows; full screen with F.
+    assert_eq!(video_viewer::with_player(|p| p.volume()), Some(1.0));
+    key(&mut bench, Key::M);
+    assert_eq!(video_viewer::with_player(|p| p.volume()), Some(0.0));
+    key(&mut bench, Key::M);
+    assert_eq!(video_viewer::with_player(|p| p.volume()), Some(1.0));
+    key(&mut bench, Key::ArrowDown);
+    let v = video_viewer::with_player(|p| p.volume()).unwrap();
+    assert!((v - 0.9).abs() < 0.01, "{v}");
+    bench.run(vec![Event::Key {
+        key: Key::F,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    }]);
+    bench.run(Vec::new());
+    // Escape leaves full screen first, then closes, and the temp file is deleted.
+    let escape = |bench: &mut Bench| {
+        let (o, _) = bench.run(vec![Event::Key {
+            key: Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        }]);
+        o
+    };
+    let o = escape(&mut bench);
+    let fullscreen_cmds: Vec<bool> = o
+        .viewport_output
+        .values()
+        .flat_map(|v| v.commands.iter())
+        .filter_map(|c| match c {
+            egui::ViewportCommand::Fullscreen(b) => Some(*b),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(fullscreen_cmds, vec![false], "leaves full screen first");
+    assert!(video_viewer::is_open());
+    escape(&mut bench);
+    assert!(!video_viewer::is_open());
+    assert!(
+        !clip.path().exists(),
+        "the temporary file is deleted on close"
+    );
+    assert_eq!(
+        bench.app.model().lock().state().video(URL),
+        None,
+        "the model forgot it"
+    );
+}
+
+#[test]
+fn a_failed_download_offers_retry_and_the_system_player() {
+    let (mut bench, commands, _out) = setup();
+    open_by_click(&mut bench);
+    fetches(&commands);
+    apply(
+        &bench,
+        ClientEvent::VideoFailed {
+            url: URL.into(),
+            reason: "too large".into(),
+        },
+    );
+    let shown = frames(&mut bench, 2);
+    assert!(
+        painted_containing(&shown, "cannot be played here: too large"),
+        "{:?}",
+        texts(&shown)
+    );
+    // Retry asks for the download again.
+    let retry = last_at(&shown, "Try again").expect("a retry button");
+    click_at(&mut bench, retry);
+    assert_eq!(
+        fetches(&commands),
+        vec![Command::FetchVideo { url: URL.into() }]
+    );
+    apply(
+        &bench,
+        ClientEvent::VideoFailed {
+            url: URL.into(),
+            reason: "HTTP 500".into(),
+        },
+    );
+    let shown = frames(&mut bench, 2);
+    // "Open in system player" (the top-right icon) falls back to the old behaviour.
+    let external = last_at(&shown, icons::ARROW_SQUARE_OUT).expect("the system player button");
+    click_at(&mut bench, external);
+    assert_eq!(
+        fetches(&commands),
+        vec![Command::OpenFile {
+            url: URL.into(),
+            name: "clip.mp4".into()
+        }]
+    );
+    // The close button.
+    let shown = frames(&mut bench, 1);
+    let close = last_at(&shown, icons::X).expect("the close button");
+    click_at(&mut bench, close);
+    assert!(!video_viewer::is_open());
+}
+
+#[test]
+fn a_video_that_cannot_be_opened_says_so() {
+    let (mut bench, commands, _out) = setup();
+    open_by_click(&mut bench);
+    fetches(&commands);
+    let junk = TempClip::new(b"this is not an mp4 file, only text, but long enough");
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: junk.path().display().to_string(),
+        },
+    );
+    let shown = frames(&mut bench, 3);
+    assert!(
+        painted_containing(&shown, "cannot be played here"),
+        "{:?}",
+        texts(&shown)
+    );
+    assert!(video_viewer::with_player(|_| ()).is_none());
+    key(&mut bench, Key::Escape);
+    assert!(!video_viewer::is_open());
+}

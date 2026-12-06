@@ -16,6 +16,7 @@ zalo-realtime = { path = "crates/zalo-realtime" }
 zalo-sync = { path = "crates/zalo-sync" }
 zalo-call = { path = "crates/zalo-call" }
 zalor-audio = { path = "crates/zalor-audio" }
+zalor-video = { path = "crates/zalor-video" }
 zalo-e2ee = { path = "crates/zalo-e2ee" }
 thiserror = "2.0.12"
 anyhow = "1"
