@@ -17,6 +17,7 @@
 //! - `ZALOR_FAKE_INCOMING_VIDEO=1`: that call is a video call.
 
 mod attach;
+mod contacts;
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -294,6 +295,7 @@ impl Backend for FakeBackend {
                 }
                 Command::Attach(c) => attach::command(&shared, c),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
+                Command::Contacts(c) => contacts::command(&shared, c),
                 Command::CreateGroup(group) => {
                     // A local group: the scripted backend has no server to ask.
                     let name = if group.name.trim().is_empty() {

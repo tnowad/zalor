@@ -1,0 +1,595 @@
+//! Contacts on the real client (`docs/re/contacts.md`).
+//!
+//! | Command | Zalo call |
+//! |---|---|
+//! | `Load` | `recommendsv2/list` (requests received), `requested/list` (sent), `blocklistv2` |
+//! | `LoadBlocked` | `blocklistv2` |
+//! | `FindByPhone` | `friend/profile/get`, then `reqstatus` for the relation |
+//! | `SendRequest` | `sendreq` |
+//! | `Accept` / `Decline` / `Undo` | `accept` / `reject` / `undo` |
+//! | `Block` / `Unblock` | `block` / `unblock` |
+//! | `SetFeedBlocked` | `feed/block` |
+//! | `LoadDetails` | `getprofiles/v2` and `group/related` |
+//!
+//! Realtime: the `fr` controls (`req_v2`, `reject`, `undo_req`, `add`, `remove`, `block`,
+//! `unblock`) refresh the lists; a `req_v2` from someone else raises a request notice.
+//! Birthdays come with every friend list ([`birthdays`]).
+
+use std::sync::Arc;
+
+use serde_json::Value;
+use zalo_client::Transport;
+use zalo_client::api::contacts::{
+    AcceptFriend, BlockFeed, BlockUser, FindUser, FoundUser, GetRequestStatus, ListBlocked,
+    ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups,
+    SRC_GLOBAL_PHONE, SendFriendRequest, UndoFriendRequest, UnblockUser, normalize_phone,
+};
+use zalo_client::api::{GetFriends, GetProfilesV2, Profile as ApiProfile};
+use zalo_realtime::{ControlEvent, ThreadKind};
+use zalor_model::{
+    Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
+    Gender, PersonCard, Relation, Resolution, Timestamp, UserId,
+};
+
+use super::{Live, map};
+
+fn non_empty(s: &str) -> Option<String> {
+    (!s.is_empty()).then(|| s.to_owned())
+}
+
+fn seconds(t: i64) -> Option<Timestamp> {
+    (t > 0).then(|| Timestamp(t * 1000))
+}
+
+/// The friends' birthdays (`sdob`, else `dob`), for [`ContactsEvent::BirthdaysLoaded`].
+pub(super) fn birthdays(friends: &[ApiProfile]) -> Vec<(UserId, Birthday)> {
+    friends
+        .iter()
+        .filter_map(|p| {
+            let b = Birthday::parse(&p.sdob, p.dob.as_i64().unwrap_or(0))?;
+            Some((UserId::new(p.user_id.as_str()), b))
+        })
+        .collect()
+}
+
+fn gender(g: i64) -> Option<Gender> {
+    match g {
+        0 => Some(Gender::Male),
+        1 => Some(Gender::Female),
+        _ => None,
+    }
+}
+
+fn card_of_found(f: &FoundUser, typed: &str) -> PersonCard {
+    PersonCard {
+        user: UserId::new(f.uid.as_str()),
+        name: f.name().to_owned(),
+        avatar_url: non_empty(&f.avatar),
+        phone: non_empty(f.phone_number.as_str()).or_else(|| non_empty(typed)),
+        birthday: Birthday::parse(&f.sdob, f.dob.as_i64().unwrap_or(0)),
+        gender: gender(f.gender),
+        status: f.status.clone(),
+    }
+}
+
+fn card_of_profile(p: &ApiProfile) -> PersonCard {
+    PersonCard {
+        user: UserId::new(p.user_id.as_str()),
+        name: p.name().to_owned(),
+        avatar_url: non_empty(&p.avatar),
+        phone: non_empty(p.phone_number.as_str()),
+        birthday: Birthday::parse(&p.sdob, p.dob.as_i64().unwrap_or(0)),
+        gender: gender(p.gender),
+        status: p.status.clone(),
+    }
+}
+
+/// The group ids in a `group/related` answer. The shape is not known: the ids under the
+/// person's key, else under `groups`/`data`, as strings, numbers or objects with an id.
+pub(super) fn related_group_ids(v: &Value, uid: &str) -> Vec<String> {
+    fn ids(v: &Value, out: &mut Vec<String>) {
+        match v {
+            Value::String(s) if !s.is_empty() => out.push(s.clone()),
+            Value::Number(n) => out.push(n.to_string()),
+            Value::Array(items) => items.iter().for_each(|i| ids(i, out)),
+            Value::Object(o) => {
+                if let Some(id) = ["groupId", "grid", "id"].iter().find_map(|k| o.get(*k)) {
+                    ids(id, out);
+                } else if let Some(inner) = ["groups", "grids", "group_ids"]
+                    .iter()
+                    .find_map(|k| o.get(*k))
+                {
+                    ids(inner, out);
+                }
+            }
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    if let Some(v) = v.get(uid) {
+        ids(v, &mut out);
+    } else if let Some(inner) = ["data", "groups", "related"]
+        .iter()
+        .find_map(|k| v.get(*k))
+    {
+        match inner.get(uid) {
+            Some(v) => ids(v, &mut out),
+            None => ids(inner, &mut out),
+        }
+    }
+    out.sort();
+    out.dedup();
+    out
+}
+
+impl<T: Transport + 'static> Live<T> {
+    fn contact(&self, event: ContactsEvent) {
+        self.emit(ClientEvent::Contacts(event));
+    }
+
+    fn contact_failed(&self, user: &str, what: &str, e: &zalo_client::Error) {
+        log::warn!("{what} failed: {e}");
+        self.contact(ContactsEvent::ActionFailed {
+            user: UserId::new(user),
+            reason: format!("Could not {what}: {e}"),
+        });
+    }
+}
+
+/// Runs one [`ContactsCommand`] in its own task.
+pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsCommand) {
+    tokio::spawn(run(live, command));
+}
+
+async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsCommand) {
+    let call_err = |u: &str, what: &str, e: &zalo_client::Error| live.contact_failed(u, what, e);
+    match command {
+        ContactsCommand::Load => {
+            load_requests(&live, None).await;
+            load_blocked(&live).await;
+            reload_friends(&live).await;
+        }
+        ContactsCommand::LoadBlocked => load_blocked(&live).await,
+        ContactsCommand::FindByPhone { phone } => find(&live, phone).await,
+        ContactsCommand::SendRequest { user, message } => {
+            let call = SendFriendRequest {
+                to: user.to_string(),
+                message,
+                req_src: SRC_GLOBAL_PHONE,
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => {
+                    live.contact(ContactsEvent::RequestResolved {
+                        user: user.clone(),
+                        resolution: Resolution::Sent,
+                        request: Some(FriendRequest {
+                            user: user.clone(),
+                            name: sent_name(&live, &user),
+                            avatar_url: None,
+                            message: call.message.clone(),
+                            at: Some(map::now()),
+                        }),
+                    });
+                    load_requests(&live, None).await;
+                }
+                Err(e) => call_err(user.as_str(), "send the friend request", &e),
+            }
+        }
+        ContactsCommand::Accept { user } => {
+            let call = AcceptFriend {
+                from: user.to_string(),
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => {
+                    live.contact(ContactsEvent::RequestResolved {
+                        user,
+                        resolution: Resolution::Accepted,
+                        request: None,
+                    });
+                    reload_friends(&live).await;
+                }
+                Err(e) => call_err(user.as_str(), "accept the friend request", &e),
+            }
+        }
+        ContactsCommand::Decline { user } => {
+            let call = RejectFriend {
+                from: user.to_string(),
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::RequestResolved {
+                    user,
+                    resolution: Resolution::Declined,
+                    request: None,
+                }),
+                Err(e) => call_err(user.as_str(), "decline the friend request", &e),
+            }
+        }
+        ContactsCommand::Undo { user } => {
+            let call = UndoFriendRequest {
+                to: user.to_string(),
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::RequestResolved {
+                    user,
+                    resolution: Resolution::Undone,
+                    request: None,
+                }),
+                Err(e) => call_err(user.as_str(), "cancel the friend request", &e),
+            }
+        }
+        ContactsCommand::Block { user } => {
+            let call = BlockUser {
+                uid: user.to_string(),
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => {
+                    live.contact(ContactsEvent::BlockChanged {
+                        user: user.clone(),
+                        blocked: true,
+                        who: Some(BlockedUser {
+                            name: sent_name(&live, &user),
+                            user,
+                            avatar_url: None,
+                        }),
+                    });
+                    load_blocked(&live).await;
+                }
+                Err(e) => call_err(user.as_str(), "block this person", &e),
+            }
+        }
+        ContactsCommand::Unblock { user } => {
+            let call = UnblockUser {
+                uid: user.to_string(),
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::BlockChanged {
+                    user,
+                    blocked: false,
+                    who: None,
+                }),
+                Err(e) => call_err(user.as_str(), "unblock this person", &e),
+            }
+        }
+        ContactsCommand::SetFeedBlocked { user, blocked } => {
+            let call = BlockFeed {
+                uid: user.to_string(),
+                block: blocked,
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::FeedBlockChanged { user, blocked }),
+                Err(e) => call_err(user.as_str(), "change who sees your diary", &e),
+            }
+        }
+        ContactsCommand::LoadDetails { user } => details(&live, user).await,
+    }
+}
+
+/// The name the account has for `user`, for rows made before the lists arrive.
+fn sent_name<T: Transport + 'static>(live: &Live<T>, user: &UserId) -> String {
+    live.names()
+        .user(user.as_str())
+        .map_or_else(|| user.to_string(), str::to_owned)
+}
+
+/// Loads both request lists. `announce`: a person whose request just arrived, shown as news.
+async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Option<&str>) {
+    let (recs, sent) = tokio::join!(
+        live.api.call_api(&ListRecommendations, &live.codec),
+        live.api.call_api(&ListSentRequests, &live.codec),
+    );
+    let (recs, sent) = match (recs, sent) {
+        (Ok(r), Ok(s)) => (Some(r), Some(s)),
+        (Ok(r), Err(e)) => {
+            log::warn!("cannot load sent friend requests: {e}");
+            (Some(r), None)
+        }
+        (Err(e), Ok(s)) => {
+            log::warn!("cannot load received friend requests: {e}");
+            (None, Some(s))
+        }
+        (Err(e), Err(_)) => {
+            live.emit(ClientEvent::Error {
+                message: format!("Could not load friend requests: {e}"),
+            });
+            return;
+        }
+    };
+    let received: Vec<FriendRequest> = recs
+        .as_ref()
+        .map(|r| {
+            r.received()
+                .into_iter()
+                .map(|d| FriendRequest {
+                    user: UserId::new(d.user_id.as_str()),
+                    name: [&d.display_name, &d.zalo_name]
+                        .into_iter()
+                        .find(|s| !s.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| d.user_id.to_string()),
+                    avatar_url: non_empty(&d.avatar),
+                    message: d
+                        .recomm_info
+                        .as_ref()
+                        .map(|i| i.message.clone())
+                        .unwrap_or_default(),
+                    at: seconds(d.recomm_time.as_i64().unwrap_or(0)),
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let sent: Vec<FriendRequest> = sent
+        .map(|m| {
+            let mut v: Vec<FriendRequest> = m
+                .into_values()
+                .map(|s| FriendRequest {
+                    user: UserId::new(s.user_id.as_str()),
+                    name: [&s.display_name, &s.zalo_name]
+                        .into_iter()
+                        .find(|n| !n.is_empty())
+                        .cloned()
+                        .unwrap_or_else(|| s.user_id.to_string()),
+                    avatar_url: non_empty(&s.avatar),
+                    message: s
+                        .f_req_info
+                        .as_ref()
+                        .map(|i| i.message.clone())
+                        .unwrap_or_default(),
+                    at: s.f_req_info.as_ref().and_then(|i| seconds(i.time)),
+                })
+                .collect();
+            v.sort_by_key(|r| std::cmp::Reverse(r.at));
+            v
+        })
+        .unwrap_or_default();
+    if recs.is_none() {
+        // Keep the received list the model has: only the sent half is known.
+        return;
+    }
+    log::info!(
+        "friend requests: {} received, {} sent",
+        received.len(),
+        sent.len()
+    );
+    let new = announce.and_then(|a| received.iter().find(|r| r.user.as_str() == a).cloned());
+    let received_for_list: Vec<FriendRequest> = received
+        .iter()
+        .filter(|r| new.as_ref().is_none_or(|n| n.user != r.user))
+        .cloned()
+        .collect();
+    live.contact(ContactsEvent::RequestsLoaded {
+        received: received_for_list,
+        sent,
+    });
+    if let Some(request) = new {
+        live.contact(ContactsEvent::RequestReceived(request));
+    }
+}
+
+async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    match live.api.call_api(&ListBlocked::default(), &live.codec).await {
+        Ok(list) => {
+            log::info!("blocked: {}", list.profiles.len());
+            live.contact(ContactsEvent::BlockedLoaded(
+                list.profiles
+                    .into_iter()
+                    .filter(|b| !b.user_id.as_str().is_empty())
+                    .map(|b| BlockedUser {
+                        name: [&b.display_name, &b.zalo_name]
+                            .into_iter()
+                            .find(|s| !s.is_empty())
+                            .cloned()
+                            .unwrap_or_else(|| b.user_id.to_string()),
+                        user: UserId::new(b.user_id.as_str()),
+                        avatar_url: non_empty(&b.avatar),
+                    })
+                    .collect(),
+            ));
+        }
+        Err(e) => log::warn!("cannot load the block list: {e}"),
+    }
+}
+
+/// Fetches the friend list again (after one was added) and emits profiles and birthdays.
+async fn reload_friends<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    match live.api.call_api(&GetFriends::default(), &live.codec).await {
+        Ok(friends) => {
+            live.names().learn_profiles(&friends);
+            live.emit(ClientEvent::ProfilesLoaded(
+                friends.iter().map(map::profile).collect(),
+            ));
+            live.contact(ContactsEvent::BirthdaysLoaded(birthdays(&friends)));
+        }
+        Err(e) => log::warn!("cannot reload friends: {e}"),
+    }
+}
+
+async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
+    let Some(phone) = normalize_phone(&typed) else {
+        return live.contact(ContactsEvent::LookupFailed {
+            phone: typed,
+            reason: "Enter a valid phone number.".into(),
+        });
+    };
+    let found = match live.api.call_api(&FindUser::new(phone), &live.codec).await {
+        Ok(f) => f,
+        Err(e) => {
+            log::warn!("phone lookup failed: {e}");
+            return live.contact(ContactsEvent::LookupFailed {
+                phone: typed,
+                reason: e.to_string(),
+            });
+        }
+    };
+    if found.uid.as_str().is_empty() || found.uid.as_str() == "0" {
+        return live.contact(ContactsEvent::LookupDone {
+            phone: typed,
+            card: None,
+            relation: Relation::Stranger,
+        });
+    }
+    let card = card_of_found(&found, "");
+    let relation = if found.is_fr == 1 {
+        Relation::Friend
+    } else {
+        match live
+            .api
+            .call_api(
+                &GetRequestStatus {
+                    uid: found.uid.to_string(),
+                },
+                &live.codec,
+            )
+            .await
+        {
+            Ok(s) if s.is_friend == 1 => Relation::Friend,
+            Ok(s) if s.is_requested == 1 => Relation::RequestSent,
+            Ok(s) if s.is_requesting == 1 => Relation::RequestReceived,
+            Ok(_) => Relation::Stranger,
+            Err(e) => {
+                log::debug!("request status unavailable: {e}");
+                Relation::Stranger
+            }
+        }
+    };
+    live.names().insert_user(found.uid.as_str(), &card.name);
+    live.contact(ContactsEvent::LookupDone {
+        phone: typed,
+        card: Some(card),
+        relation,
+    });
+}
+
+async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
+    let uid = user.to_string();
+    let profile_call = GetProfilesV2::for_uids(&[uid.as_str()]);
+    let related_call = RelatedGroups {
+        friend_ids: vec![uid.clone()],
+    };
+    let (profiles, related) = tokio::join!(
+        live.api.call_api(&profile_call, &live.codec),
+        live.api.call_api_raw(&related_call, &live.codec),
+    );
+    let card = match profiles {
+        Ok(r) => r.changed_profiles.get(&uid).map(card_of_profile),
+        Err(e) => {
+            log::debug!("profile details unavailable: {e}");
+            None
+        }
+    };
+    let mutual_groups = match related {
+        Ok(v) => related_group_ids(&v, &uid)
+            .iter()
+            .map(|g| map::conv_id(ThreadKind::Group, g))
+            .collect(),
+        Err(e) => {
+            log::debug!("related groups unavailable: {e}");
+            Vec::new()
+        }
+    };
+    live.contact(ContactsEvent::DetailsLoaded {
+        user,
+        details: Details {
+            card,
+            mutual_groups,
+            loaded: true,
+        },
+    });
+}
+
+/// Whether [`control`] handles `c`.
+pub(super) fn handles(c: &ControlEvent) -> bool {
+    c.act_type == "fr"
+}
+
+/// The two ends of a request control (`fromUid`, `toUid`; PC `_preFormatData`).
+fn ends(d: &Value) -> (Option<String>, Option<String>) {
+    let get = |k: &str| {
+        d.get(k).and_then(|v| match v {
+            Value::String(s) if !s.is_empty() => Some(s.clone()),
+            Value::Number(n) => Some(n.to_string()),
+            _ => None,
+        })
+    };
+    (get("fromUid"), get("toUid"))
+}
+
+/// An `fr` control: friend events (shapes from the PC bundle and zca-js; unverified).
+pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
+    let live = live.clone();
+    let (from, to) = ends(&c.data);
+    let me = live.uid.clone();
+    let other = if from.as_deref() == Some(me.as_str()) {
+        to.clone()
+    } else {
+        from.clone()
+    };
+    let act = c.act.clone();
+    log::info!("friend event: {act}");
+    tokio::spawn(async move {
+        match act.as_str() {
+            "req_v2" | "req" => {
+                let incoming = from.filter(|f| *f != me);
+                load_requests(&live, incoming.as_deref()).await;
+            }
+            "reject" | "undo_req" => load_requests(&live, None).await,
+            "add" => {
+                if let Some(user) = other {
+                    live.contact(ContactsEvent::FriendshipChanged {
+                        user: UserId::new(user),
+                        friends: true,
+                    });
+                }
+                load_requests(&live, None).await;
+                reload_friends(&live).await;
+            }
+            "remove" => {
+                if let Some(user) = other {
+                    live.contact(ContactsEvent::FriendshipChanged {
+                        user: UserId::new(user),
+                        friends: false,
+                    });
+                }
+            }
+            "block" | "unblock" => load_blocked(&live).await,
+            _ => log::debug!("friend event not handled: {act}"),
+        }
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::*;
+
+    #[test]
+    fn birthdays_come_from_the_friend_list() {
+        let friends: Vec<ApiProfile> = serde_json::from_value(json!([
+            {"userId": "1", "sdob": "05/03/1990", "dob": 0},
+            {"userId": "2", "sdob": "", "dob": 636_595_200},
+            {"userId": "3", "sdob": "", "dob": 0}
+        ]))
+        .unwrap();
+        let list = birthdays(&friends);
+        assert_eq!(list.len(), 2);
+        assert_eq!(list[0].0, UserId::new("1"));
+        assert_eq!(list[1].1.day, 5);
+    }
+
+    #[test]
+    fn related_groups_are_read_from_a_few_shapes() {
+        let by_user = json!({"7": [{"groupId": "1"}, 2, "3"]});
+        assert_eq!(related_group_ids(&by_user, "7"), ["1", "2", "3"]);
+        let wrapped = json!({"data": {"7": {"groups": ["5", "5"]}}});
+        assert_eq!(related_group_ids(&wrapped, "7"), ["5"]);
+        assert!(related_group_ids(&json!({}), "7").is_empty());
+    }
+
+    #[test]
+    fn friend_controls_name_both_ends() {
+        let d = json!({"fromUid": "1", "toUid": 2});
+        assert_eq!(ends(&d), (Some("1".into()), Some("2".into())));
+        assert_eq!(ends(&json!("x")), (None, None));
+    }
+
+}
