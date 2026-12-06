@@ -1285,6 +1285,7 @@ impl State {
                 existing.pin_ts = incoming.pin_ts;
                 existing.tab = incoming.tab;
                 existing.stranger = incoming.stranger;
+                existing.special = incoming.special;
                 if !reading {
                     existing.unread = incoming.unread;
                     existing.marked_unread = incoming.marked_unread;

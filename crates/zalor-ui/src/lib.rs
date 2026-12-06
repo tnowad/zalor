@@ -48,6 +48,8 @@ mod reactions;
 #[cfg(test)]
 mod responsive_tests;
 mod shell;
+mod special_chat;
+mod template_card;
 pub mod theme;
 mod time_fmt;
 mod widgets;

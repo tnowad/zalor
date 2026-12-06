@@ -9,6 +9,9 @@ use serde_json::{Map, Value};
 
 use crate::api::GroupMsg;
 
+mod template;
+pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
+
 /// What a message shows.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Content {
@@ -35,6 +38,8 @@ pub enum Content {
         poll_id: Option<i64>,
     },
     Todo(String),
+    /// An Official Account list, e-card, widget or other card ([`Template`]).
+    Template(Template),
     /// A system line: member and group changes, pins, reminders, ...
     Notice(String),
     Recalled,
@@ -550,22 +555,6 @@ fn contact(c: &Value, p: &Value) -> Contact {
     }
 }
 
-/// `chat.list.action` (Official Account templates): an item list, or one object; the first
-/// item with a title becomes a card.
-fn list_action(content: &Value) -> Option<Link> {
-    let items: Vec<&Value> = match content {
-        Value::Array(a) => a.iter().collect(),
-        Value::Object(o) => o
-            .get("items")
-            .and_then(Value::as_array)
-            .map_or_else(|| vec![content], |a| a.iter().collect()),
-        _ => Vec::new(),
-    };
-    let item = items.into_iter().find(|i| !s(i, "title").is_empty())?;
-    let p = object(item.get("params"));
-    Some(link(item, &p))
-}
-
 /// `content.params` (or `content`) `{latitude, longitude}` / `{lat, long}`.
 fn location(c: &Value, p: &Value) -> Location {
     let pick = |keys: &[&str]| {
@@ -596,17 +585,18 @@ fn notice_text(m: &GroupMsg, c: &Value, p: &Value) -> String {
     if !label.is_empty() {
         return label;
     }
-    for v in [
-        p.get("msg"),
-        p.get("customMsg").and_then(|x| x.get("msg")),
-        object(p.get("custom_message")).get("msg"),
-    ]
-    .into_iter()
-    .flatten()
-    {
-        let t = localised(v);
-        if !t.is_empty() {
-            return t;
+    let custom = p.get("customMsg").cloned().unwrap_or(Value::Null);
+    let admin = object(p.get("custom_message"));
+    for (found, highlights) in [
+        (p.get("msg"), p.get("highLightsV2")),
+        (custom.get("msg"), custom.get("highLightsV2")),
+        (admin.get("msg"), admin.get("highLightsV2")),
+    ] {
+        let Some(msg) = found else { continue };
+        // `%1$s` placeholders name users and times (`highLightsV2`).
+        let line = template::substitute(&localised(msg), highlights, &|_| "Someone".to_owned());
+        if !line.is_empty() {
+            return line;
         }
     }
     let title = first(c, &["title", "description"]);
@@ -724,7 +714,7 @@ fn parse_content(m: &GroupMsg) -> Content {
         };
     }
     if kind == "chat.list.action" && !m.content.is_string() {
-        return list_action(&m.content).map_or_else(|| unsupported(kind), Content::Link);
+        return template::oa_list(&m.content).map_or_else(|| unsupported(kind), Content::Template);
     }
     match &m.content {
         Value::String(body) => match kind {
@@ -754,6 +744,10 @@ fn parse_content(m: &GroupMsg) -> Content {
 fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
     let params = object(content.get("params"));
     match kind {
+        // A system line in a text message (`msginfo.actionlist`, MSG_INFO_CHAT).
+        "webchat" | "chat.text" if s(content, "action") == "msginfo.actionlist" => {
+            Content::Notice(notice_text(m, content, &params))
+        }
         "webchat" | "chat.text" => text(m, first(content, &["title", "msg", "description"])),
         "chat.photo" | "chat.doodle" => Content::Photo(photo(content, &params)),
         "chat.video.msg" | "chat.video" => Content::Video(video(content, &params)),
@@ -767,9 +761,16 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
             Content::Todo(or(first(&item, &["content"]), s(content, "title")))
         }
         "group.poll" | "chat.poll" => poll(m, content, &params),
-        "chat.recommended" | "chat.link" | "chat.webcontent" | "chat.ecard" => {
-            recommended(m, kind, content, &params)
+        "chat.ecard" => Content::Template(template::ecard(content, &params)),
+        "chat.webcontent" | "chat.webcontent.v2" => {
+            // Text only: a system line, as the phone shows it; with buttons, a card.
+            match template::widget(content, &params, &|_| "Someone".to_owned()) {
+                Some(t) if t.buttons.is_empty() => Content::Notice(t.preview),
+                Some(t) => Content::Template(t),
+                None => unsupported(kind),
+            }
         }
+        "chat.recommended" | "chat.link" => recommended(m, kind, content, &params),
         "chat.system" | "chat.group" => Content::Notice(notice_text(m, content, &params)),
         other if other.starts_with("group.") || is_custom_notice(&params) => {
             let line = notice_text(m, content, &params);
@@ -779,7 +780,10 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value) -> Content {
                 Content::Notice(line)
             }
         }
-        _ => unsupported(kind),
+        // An unknown type: its title, text, picture and buttons as a card, if it has any.
+        _ => {
+            template::generic(content, &params).map_or_else(|| unsupported(kind), Content::Template)
+        }
     }
 }
 

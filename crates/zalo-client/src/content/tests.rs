@@ -478,11 +478,12 @@ fn official_account_list_and_poll_question() {
         json!([{"type": "l.a.header.full", "title": "Ưu đãi", "description": "Giảm 10%",
                 "href": "https://oa.test/p", "thumb": "https://p.test/t.jpg"}]),
     );
-    let Content::Link(l) = content(&m) else {
+    let Content::Template(t) = content(&m) else {
         panic!("not a card")
     };
+    let h = t.header.unwrap();
     assert_eq!(
-        (l.title.as_str(), l.url.as_str()),
+        (h.title.as_str(), h.url.as_str()),
         ("Ưu đãi", "https://oa.test/p")
     );
     let poll = web(
@@ -536,3 +537,5 @@ fn unknown_types_are_unsupported() {
         Content::Text { .. }
     ));
 }
+
+mod templates;

@@ -67,14 +67,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     }
     let avatar = if chrome.compact { 40.0 } else { HEADER_AVATAR };
     let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
-    crate::avatar::show(
-        ui,
-        state,
-        center,
-        avatar,
-        (&c.name, c.id.as_str()),
-        c.avatar_url.as_deref(),
-    );
+    crate::special_chat::avatar(ui, state, c, center, avatar);
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
     let buttons = match (chrome.compact, direct) {
         (true, true) => 2.0,
@@ -97,7 +90,10 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
             crate::theme::regular(13.0),
             p.text_secondary,
         )),
-        ConversationKind::Direct { .. } => None,
+        ConversationKind::Direct { .. } => crate::special_chat::subtitle(c).map(|s| {
+            ui.painter()
+                .layout_no_wrap(s.to_owned(), crate::theme::regular(13.0), p.text_secondary)
+        }),
     };
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + 2.0);
     let mut y = rect.center().y - total / 2.0;

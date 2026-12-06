@@ -12,7 +12,7 @@ use zalor_model::text::matches_search;
 use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, State, Timestamp};
 
 use crate::theme::{self, Palette};
-use crate::{avatar, icons, time_fmt};
+use crate::{icons, time_fmt};
 
 const ROW_HEIGHT: f32 = 72.0;
 const AVATAR: f32 = 48.0;
@@ -358,14 +358,7 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     }
 
     let center = Pos2::new(fill_rect.min.x + 8.0 + AVATAR / 2.0, rect.center().y);
-    avatar::show(
-        ui,
-        state,
-        center,
-        AVATAR,
-        (&conv.name, conv.id.as_str()),
-        conv.avatar_url.as_deref(),
-    );
+    crate::special_chat::avatar(ui, state, conv, center, AVATAR);
 
     let unread = conv.has_unread();
     let text_left = center.x + AVATAR / 2.0 + 12.0;
