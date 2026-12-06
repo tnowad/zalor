@@ -14,6 +14,7 @@ pub mod compose;
 pub mod contacts;
 mod content;
 mod domain;
+pub mod e2ee;
 pub mod emoji;
 mod event;
 pub mod group_create;
@@ -46,6 +47,7 @@ pub use domain::{
     TopMember,
 };
 pub use domain::{RECALLED_TEXT, format_duration, unsupported_text};
+pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
 pub use group_create::NewGroup;

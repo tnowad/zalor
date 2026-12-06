@@ -120,7 +120,13 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         (true, true) | (false, false) => 3.0,
     } * 40.0;
     let text_left = rect.min.x + avatar + 12.0;
-    let text_width = (rect.max.x - buttons - text_left - 8.0).max(40.0);
+    // Room for the end-to-end encryption lock after the name.
+    let lock_room = if state.e2ee(&c.id).is_some() {
+        24.0
+    } else {
+        0.0
+    };
+    let text_width = (rect.max.x - buttons - text_left - 8.0 - lock_room).max(40.0);
     let mut name = egui::text::LayoutJob::simple_singleline(
         c.name.clone(),
         crate::theme::semibold(17.0),
@@ -158,6 +164,13 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         egui::pos2(text_left, y),
         name.clone(),
         egui::Color32::PLACEHOLDER,
+    );
+    crate::e2ee::header_lock(
+        ui,
+        state,
+        &c.id,
+        text_left + name.size().x,
+        y + name.size().y / 2.0,
     );
     y += name.size().y + 2.0;
     if let Some(subtitle) = subtitle {
@@ -326,6 +339,7 @@ impl ConversationView {
             }
         }
         self.log.set_highlight(self.search.highlight());
+        crate::e2ee::notice(ui, state, conv);
 
         if PinBanner::has_pins(state, conv) {
             let pin_actions = egui::Panel::top("zalor-pin-banner")

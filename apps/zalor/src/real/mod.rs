@@ -17,7 +17,7 @@
 //! | `SyncFromPhone` | Sync V2 (`zalo_client::sync2`): ws 590/591/592 + 601 controls, batch downloads, `gid/decrypt`; saved to the local store, then `ConversationsDiscovered` + `HistoryLoaded` |
 //! | `CancelSync` | ends the running sync (cmd 591 reason 0) |
 //! | `SendText` (group) | `group/sendmsg` with `clientId` = `local_id`; ack → `SendAcked`, cmd 521 echo reconciles |
-//! | `SendText` (1-1) | `message/sms` (`SendText`, request matched against PC; docs/re/api-verification.md) |
+//! | `SendText` (1-1) | `message/sms` (`SendText`, request matched against PC; docs/re/api-verification.md); to an end-to-end encrypted peer `/api/e2ee/pc/message/sms` ([`e2ee`], docs/re/e2ee.md) |
 //! | `MarkRead` (group) | `group/deliveredv2` with `seen` 1 for the message (when known) + `subtab/seen` |
 //! | `MarkRead` (1-1) | none (no seen call was captured) |
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
@@ -38,6 +38,7 @@ mod chat_list;
 mod composer;
 mod connection;
 mod contacts;
+mod e2ee;
 mod emoji;
 mod files;
 mod group_avatars;
@@ -177,6 +178,8 @@ struct Live<T> {
     attachments: attach::Attachments,
     /// Reminders watched for the local "due" notice.
     tools: group_tools::Tools,
+    /// End-to-end encrypted chats ([`e2ee`]).
+    e2ee: e2ee::E2ee,
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -799,7 +802,7 @@ async fn send_user_text<T: Transport + 'static>(
 ) {
     let call = SendText {
         client_id: i64::try_from(local_id.0).unwrap_or(i64::MAX),
-        ..SendText::new(peer, text)
+        ..SendText::new(peer.as_str(), text)
     };
     let event = match live.api.call_api(&call, &live.codec).await {
         Ok(sent) if !sent.msg_id.is_empty() => ClientEvent::SendAcked {
@@ -814,9 +817,9 @@ async fn send_user_text<T: Transport + 'static>(
             reason: "the server returned no message id".into(),
         },
         Err(e) => ClientEvent::SendFailed {
+            reason: e2ee::on_plain_send_error(&live, &peer, &e),
             conv,
             local_id,
-            reason: e.to_string(),
         },
     };
     live.emit(event);
@@ -1358,6 +1361,7 @@ impl<P: Platform> Runner<P> {
                 None
             }
         };
+        let e2ee = e2ee::E2ee::open(sync_root.as_deref(), &session.uid);
         let live = Arc::new(Live {
             uid: session.uid.clone(),
             imei: device.imei.clone(),
@@ -1380,6 +1384,7 @@ impl<P: Platform> Runner<P> {
             pin_fetch: tokio::sync::Mutex::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
+            e2ee,
         });
         group_tools::spawn_timer(&live);
         live.names()
@@ -1608,7 +1613,7 @@ impl<P: Platform> Runner<P> {
                 }
                 (Some(live), Some((ThreadKind::User, peer))) => {
                     let peer = peer.to_owned();
-                    tokio::spawn(send_user_text(live, conv, peer, local_id, text));
+                    tokio::spawn(e2ee::send_user_text(live, conv, peer, local_id, text));
                 }
                 (Some(_), None) => self.emit(ClientEvent::SendFailed {
                     conv,
@@ -1815,11 +1820,17 @@ impl<P: Platform> Runner<P> {
         let Some(live) = self.live.clone() else {
             return;
         };
+        if matches!(event, RealtimeEvent::Connected { .. }) {
+            e2ee::connected(&live, self.realtime.clone());
+        }
         if self.connection_event(&event) || self.sync_event(&event, &live.imei) {
             return;
         }
         match event {
-            RealtimeEvent::Message(m) => {
+            RealtimeEvent::Message(mut m) => {
+                if !e2ee::incoming(&live, &mut m) {
+                    return;
+                }
                 group_tools::on_message(&live, &m);
                 let g = map::group_msg(&m);
                 live.message(m.thread, &m.thread_id, g);
@@ -1897,6 +1908,7 @@ impl<P: Platform> Runner<P> {
             RealtimeEvent::Control(c) if group_tools::handles(&c) => {
                 group_tools::control(&live, &c);
             }
+            RealtimeEvent::E2eeSession(s) => e2ee::session_event(&live, &s),
             RealtimeEvent::FrameError { cmd, error, .. } => {
                 log::warn!("realtime frame error (cmd {cmd:?}): {error}");
             }

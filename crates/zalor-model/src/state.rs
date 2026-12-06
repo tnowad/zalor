@@ -126,6 +126,8 @@ pub struct State {
     presence: Presence,
     /// Mentions, hidden chats, labels and the in-flight list actions ([`crate::list_actions`]).
     list: crate::list_actions::ListMeta,
+    /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
+    e2ee: HashMap<ConvId, crate::E2eeStatus>,
     /// See [`State::changes`].
     changes: u64,
 }
@@ -146,6 +148,11 @@ impl State {
             Session::SignedIn(account) => Some(account),
             _ => None,
         }
+    }
+
+    /// Whether `conv` is end-to-end encrypted, and what this computer can do there.
+    pub fn e2ee(&self, conv: &ConvId) -> Option<&crate::E2eeStatus> {
+        self.e2ee.get(conv)
     }
 
     pub fn connection(&self) -> ConnectionState {
@@ -1089,6 +1096,14 @@ impl State {
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
+            ClientEvent::E2eeStatus { conv, status } => match status {
+                Some(status) => {
+                    self.e2ee.insert(conv, status);
+                }
+                None => {
+                    self.e2ee.remove(&conv);
+                }
+            },
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
             ClientEvent::List(event) => self.apply_list(event),
             ClientEvent::GroupCreated { conversation, open } => {
@@ -1492,6 +1507,7 @@ impl State {
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
+                | ClientEvent::E2eeStatus { .. }
         )
     }
 

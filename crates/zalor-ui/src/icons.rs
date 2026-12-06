@@ -48,6 +48,7 @@ pub const PLAY: &str = "\u{E3D0}";
 pub const LINK: &str = "\u{E2E2}";
 pub const CLOCK: &str = "\u{E19A}";
 pub const WARNING_CIRCLE: &str = "\u{E4E2}";
+pub const LOCK: &str = "\u{E2FA}";
 pub const SIGN_OUT: &str = "\u{E42A}";
 pub const INFO: &str = "\u{E2CE}";
 pub const MICROPHONE: &str = "\u{E326}";
@@ -107,6 +108,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("THUMBS_UP", THUMBS_UP),
     ("PAPER_PLANE_RIGHT", PAPER_PLANE_RIGHT),
     ("ARROW_CLOCKWISE", ARROW_CLOCKWISE),
+    ("LOCK", LOCK),
     ("X", X),
     ("DOWNLOAD_SIMPLE", DOWNLOAD_SIMPLE),
     ("FILE", FILE),

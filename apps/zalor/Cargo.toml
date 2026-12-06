@@ -28,6 +28,9 @@ zalor-ui.workspace = true
 # quick messages (zalo_client::api::composer, docs/re/rich-text.md).
 zalo-client = { workspace = true, features = ["unverified-api"] }
 zalo-realtime.workspace = true
+# End-to-end encrypted 1-1 chats (docs/re/e2ee.md, src/real/e2ee.rs).
+zalo-e2ee.workspace = true
+rand_core = { version = "0.6.4", features = ["getrandom"] }
 # 1-1 voice and video calls (docs/re/calls.md §7, §9): the sans-IO engine and relay session, the
 # audio pipeline with real devices through cpal (ALSA on Linux: building needs libasound2-dev),
 # and H.264 video (OpenH264) with the camera through nokhwa (V4L2 on Linux: building needs
