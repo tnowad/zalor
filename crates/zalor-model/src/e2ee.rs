@@ -28,6 +28,11 @@ impl E2eeStatus {
     }
 }
 
+/// Shown in place of an encrypted group message this computer cannot decrypt (no sender key
+/// from that member yet).
+pub const GROUP_UNREADABLE_TEXT: &str = "Encrypted group message: this computer has no key \
+     from this member yet. Open it on your phone.";
+
 /// Shown in place of an encrypted message this computer cannot decrypt.
 pub const UNREADABLE_TEXT: &str = "Encrypted message: this computer cannot read it. Open it on \
      your phone.";

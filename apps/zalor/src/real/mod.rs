@@ -573,7 +573,10 @@ async fn receipts_loop<T: Transport + 'static>(
                 direct.push(m);
             }
         }
+        let (encrypted, direct): (Vec<GroupMsg>, Vec<GroupMsg>) =
+            direct.into_iter().partition(e2ee::is_e2ee_msg);
         presence::send_user_delivered(&live, &direct).await;
+        e2ee::send_delivered(&live, &encrypted).await;
         for (grid, msgs) in by_group {
             let call = GroupDelivered::delivered(&grid, &msgs);
             if let Err(e) = live.api.call_api_raw(&call, &live.codec).await {
@@ -850,7 +853,12 @@ const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
 
 /// Downloads a picture for the UI (avatars, thumbnails, stickers) with the session's cookies.
 async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
-    let result = match url::Url::parse(&url) {
+    // An E2EE file URL is fetched without its key and decrypted with it.
+    let (target, key) = match e2ee::media_target(&url) {
+        Ok(t) => t,
+        Err(reason) => return live.emit(ClientEvent::MediaFailed { url, reason }),
+    };
+    let result = match url::Url::parse(&target) {
         Ok(parsed) if matches!(parsed.scheme(), "https" | "http") => live
             .api
             .transport()
@@ -864,7 +872,8 @@ async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
             }),
         Ok(parsed) => Err(format!("unsupported scheme {}", parsed.scheme())),
         Err(e) => Err(format!("bad URL: {e}")),
-    };
+    }
+    .and_then(|body| e2ee::media_plain(key.as_ref(), body));
     live.emit(match result {
         Ok(bytes) => ClientEvent::MediaLoaded { url, bytes },
         Err(reason) => {
@@ -1361,7 +1370,15 @@ impl<P: Platform> Runner<P> {
                 None
             }
         };
-        let e2ee = e2ee::E2ee::open(sync_root.as_deref(), &session.uid);
+        let keyring = self.platform.e2ee_keyring();
+        let uid = session.uid.clone();
+        let root = sync_root.clone();
+        // The keyring and the store file block.
+        let e2ee = tokio::task::spawn_blocking(move || {
+            e2ee::E2ee::open(root.as_deref(), &uid, keyring.as_deref())
+        })
+        .await
+        .unwrap_or_else(|_| e2ee::E2ee::open(None, &session.uid, None));
         let live = Arc::new(Live {
             uid: session.uid.clone(),
             imei: device.imei.clone(),
@@ -1609,7 +1626,7 @@ impl<P: Platform> Runner<P> {
             } => match (live, map::parse_conv(&conv)) {
                 (Some(live), Some((ThreadKind::Group, group))) => {
                     let group = group.to_owned();
-                    tokio::spawn(send_group_text(live, conv, group, local_id, text));
+                    tokio::spawn(e2ee::group::send_text(live, conv, group, local_id, text));
                 }
                 (Some(live), Some((ThreadKind::User, peer))) => {
                     let peer = peer.to_owned();
@@ -1934,6 +1951,7 @@ impl<P: Platform> Runner<P> {
                 if c.act == "join" {
                     group_create::joined(&live, &c.data);
                 }
+                e2ee::group::on_group_control(&live, &c);
                 live.group_event(&c);
             }
             RealtimeEvent::Control(c) | RealtimeEvent::Action(c) if c.act_type == "voip" => {
@@ -1953,6 +1971,7 @@ impl<P: Platform> Runner<P> {
                 group_tools::control(&live, &c);
             }
             RealtimeEvent::E2eeSession(s) => e2ee::session_event(&live, &s),
+            RealtimeEvent::Unknown { cmd: 550, json, .. } => e2ee::unsupported(&live, &json),
             RealtimeEvent::FrameError { cmd, error, .. } => {
                 log::warn!("realtime frame error (cmd {cmd:?}): {error}");
             }

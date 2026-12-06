@@ -305,12 +305,21 @@ async fn send_one_photo<T: Transport + 'static>(
         CHUNK_SIZE,
         album.is_some(),
     );
+    // An E2EE chat: the photo is encrypted before upload (docs/re/e2ee.md §5.4).
+    let e2ee_peer = super::e2ee::attach::peer(live, dest);
+    let (data, key) = if e2ee_peer.is_some() {
+        let (c, k) = super::e2ee::attach::encrypt_file(&p.data);
+        (c, Some(k))
+    } else {
+        (p.data, None)
+    };
     let job = UploadJob {
+        e2ee: e2ee_peer.is_some(),
         kind: UploadKind::Photo,
         dest: dest.clone(),
         file_name: p.file_name,
         client_id: client_id(item.local_id),
-        data: p.data.into(),
+        data: data.into(),
         chunk_size: CHUNK_SIZE,
     };
     let uploaded = upload::upload(
@@ -335,6 +344,30 @@ async fn send_one_photo<T: Transport + 'static>(
         urls.file_size,
         urls.hd_size,
     );
+    if let (Some(peer), Some(key)) = (&e2ee_peer, &key) {
+        let (url, full_url) = super::e2ee::attach::keyed_photo_urls(&urls, key);
+        live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
+            conv: conv.clone(),
+            local_id: item.local_id,
+            url: url.clone(),
+            thumb_url: url,
+            full_url,
+        }));
+        let id = super::e2ee::attach::send_photo(
+            live,
+            peer,
+            job.client_id,
+            photo_id,
+            p.width,
+            p.height,
+            &urls,
+            key,
+        )
+        .await?;
+        return Ok(Outcome {
+            msg_id: Some(id.as_str().to_owned()),
+        });
+    }
     // The optimistic row shows the picture from now on.
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
         conv: conv.clone(),
@@ -422,8 +455,18 @@ async fn send_one_file<T: Transport + 'static>(
             .await
             .map_err(|e| e.to_string())?
     };
+    // An E2EE chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
+    let e2ee_peer = super::e2ee::attach::peer(live, &dest);
+    let plain_size = data.len() as u64;
+    let (data, key) = if e2ee_peer.is_some() {
+        let (c, k) = super::e2ee::attach::encrypt_file(&data);
+        (c.into(), Some(k))
+    } else {
+        (data, None)
+    };
     // PC normalizes the name to NFC; names from the file system are left as they are here.
     let job = UploadJob {
+        e2ee: e2ee_peer.is_some(),
         kind: UploadKind::File,
         dest: dest.clone(),
         file_name: name.clone(),
@@ -444,6 +487,20 @@ async fn send_one_file<T: Transport + 'static>(
     let Uploaded::File { file_id, url } = uploaded else {
         return Err("the upload answered with a photo".into());
     };
+    if let (Some(peer), Some(key)) = (&e2ee_peer, &key) {
+        let fields = zalo_e2ee::outgoing::FileFields {
+            file_id,
+            client_id: job.client_id,
+            file_name: name,
+            file_url: super::e2ee::attach::keyed_url(&url, key),
+            size: plain_size,
+            checksum,
+        };
+        let id = super::e2ee::attach::send_file(live, peer, fields).await?;
+        return Ok(Outcome {
+            msg_id: Some(id.as_str().to_owned()),
+        });
+    }
     let send = SendFile {
         dest,
         file_id,

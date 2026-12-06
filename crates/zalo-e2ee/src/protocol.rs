@@ -249,6 +249,35 @@ pub fn init_session_body(uid_to: &str, kind_one: bool, items: &[(u32, String)]) 
     })
 }
 
+/// 561 `type` (`GROUP_INIT_TYPE`).
+pub mod group_init {
+    /// The group was just made E2EE: receivers answer with their key to everyone.
+    pub const CREATE: i64 = 0;
+    /// We (re)joined or lost keys: the receiver sends its key back to us.
+    pub const REINIT: i64 = 1;
+    /// A key sent in answer, or to a new member: nothing more to do.
+    pub const RESPONSE: i64 = 2;
+}
+
+/// 561 `INIT_SESSION_GROUP` body for one member device: `{type, uidTo, data: [{deviceId,
+/// data, ts}], tId}`; `data` is the pairwise envelope of our `SenderKeyDistributionMessage`,
+/// `tId` the raw group id.
+pub fn init_group_body(
+    kind: i64,
+    uid_to: &str,
+    device: u32,
+    envelope: &str,
+    ts: i64,
+    group: &str,
+) -> Value {
+    json!({
+        "type": kind,
+        "uidTo": uid_to,
+        "data": [{"deviceId": device, "data": envelope, "ts": ts}],
+        "tId": group,
+    })
+}
+
 /// The plaintext of an init or ack message: `{"subDevice":[...]}`, the
 /// sender's other devices (Zalo PC `build_init_msg_v2`).
 pub fn init_plaintext(sub_devices: &[u32]) -> String {
@@ -323,6 +352,8 @@ pub struct SessionItem {
     pub thread_id: Option<String>,
     /// `ignore`: acknowledge without processing (580/581).
     pub ignore: bool,
+    /// 561 `tId`: the group of a sender key (raw id, no `g`).
+    pub group_id: Option<String>,
 }
 
 impl SessionItem {
@@ -343,6 +374,7 @@ impl SessionItem {
             thread_id: string(&s["threadId"]).filter(|t| !t.is_empty()),
             ignore: s["ignore"].as_bool().unwrap_or(false)
                 || int(&s["ignore"]).is_some_and(|i| i != 0),
+            group_id: string(&s["tId"]).filter(|t| !t.is_empty()),
         })
     }
 

@@ -179,6 +179,16 @@ pub fn t(key: &'static str) -> &'static str {
         .unwrap_or(key)
 }
 
+/// [`t`] for a key known only at run time (the E2EE notices the backend sends as keys); the
+/// text itself when no language has it.
+pub fn t_dyn(key: &str) -> &str {
+    Lang::table(language())
+        .get(key)
+        .or_else(|| Lang::En.table().get(key))
+        .copied()
+        .unwrap_or(key)
+}
+
 /// [`t`] with `{name}` placeholders replaced by `args`.
 pub fn tf(key: &'static str, args: &[(&str, &str)]) -> String {
     let mut text = t(key).to_owned();

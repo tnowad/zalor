@@ -44,6 +44,12 @@ pub trait Platform: Send + Sync + 'static {
     /// (`history/<uid>/`): the data directory, next to the session.
     fn sync_root(&self) -> zalo_client::Result<PathBuf>;
 
+    /// Where the E2EE key store's wrapping key lives (`real/e2ee.rs`): the OS keyring. `None`
+    /// (the default, and in tests unless they bring a fake) keeps the store a plain 0600 file.
+    fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
+        None
+    }
+
     /// Knobs for the QR flow on `device`.
     fn qr_options(&self, device: &DeviceId) -> QrOptions {
         QrOptions {
@@ -162,6 +168,10 @@ impl Platform for SystemPlatform {
 
     fn emoji_cache(&self) -> Option<zalo_client::emoji_sheet::Cache> {
         zalo_client::emoji_sheet::Cache::in_default_dir()
+    }
+
+    fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
+        Some(Arc::new(zalo_client::session::KeyringBackend::default()))
     }
 
     fn clear_queue_store(&self) {

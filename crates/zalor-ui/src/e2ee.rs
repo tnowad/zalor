@@ -4,7 +4,7 @@
 use egui::{Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, E2eeStatus, State};
 
-use crate::i18n::t;
+use crate::i18n::{t, t_dyn};
 use crate::{icons, theme};
 
 /// Paints the lock at `left` (the end of the name), vertically centred on `center_y`, with its
@@ -33,7 +33,7 @@ pub(crate) fn header_lock(
     ui.painter().galley(pos, galley, color);
     let hint = match status {
         E2eeStatus::Ready => t("e2ee.ready_hint"),
-        E2eeStatus::NotReady(text) => text.as_str(),
+        E2eeStatus::NotReady(text) => t_dyn(text),
     };
     ui.interact(rect, ui.scope_id().with("e2ee-lock"), Sense::hover())
         .on_hover_text(hint);
@@ -45,7 +45,7 @@ pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
     let Some(text) = state.e2ee(conv).and_then(E2eeStatus::notice) else {
         return;
     };
-    let text = text.to_owned();
+    let text = t_dyn(text).to_owned();
     egui::Panel::top("zalor-e2ee-notice").show(ui, |ui| {
         ui.add_space(4.0);
         ui.horizontal_wrapped(|ui| {

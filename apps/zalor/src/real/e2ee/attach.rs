@@ -1,0 +1,153 @@
+//! Stickers, replies, photos and files in E2EE 1-1 chats (`docs/re/e2ee.md` §5.4, §6.1).
+//!
+//! The composer and attachment flows call these when the peer is on E2EE; the rest of the
+//! flow (preparing photos, chunked upload, progress, the optimistic row) is the plain one.
+//! Photos and files are encrypted (AES-256-GCM) before upload, uploaded with `isE2EE`, and
+//! the URL the upload returns gets `?e2esession=<key>`; that key value is what each device's
+//! entry carries encrypted.
+//!
+//! zalor does not upload a separate thumbnail for a photo (PC draws one and uploads it with
+//! its own key): the server cannot make thumbnails of encrypted data, so `thumbUrl` is the
+//! photo itself with its key.
+
+use zalo_client::Transport;
+use zalo_client::api::e2ee::{E2eeKind, EncryptUserIds, id_map};
+use zalo_client::api::upload::{Dest, PhotoUrls};
+use zalo_e2ee::media::{self, MediaKey};
+use zalo_e2ee::outgoing::{self, FileFields, PhotoFields, QuoteFields};
+use zalo_e2ee::protocol::E2eeExt;
+use zalor_model::MsgId;
+
+use super::{Live, send_to_peer};
+
+/// The peer of `dest` when it is an E2EE 1-1 chat.
+pub(in crate::real) fn peer<T: Transport + 'static>(live: &Live<T>, dest: &Dest) -> Option<String> {
+    (!dest.group && live.e2ee.is_peer(&dest.id)).then(|| dest.id.clone())
+}
+
+/// Whether `peer` is on E2EE.
+pub(in crate::real) fn is_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) -> bool {
+    live.e2ee.is_peer(peer)
+}
+
+/// Encrypts a file for an E2EE upload: the ciphertext and its key.
+pub(in crate::real) fn encrypt_file(data: &[u8]) -> (Vec<u8>, MediaKey) {
+    media::encrypt(&mut rand_core::OsRng, data)
+}
+
+/// The uploaded URL with its key (`createE2eeUrlFromAesKey`).
+pub(in crate::real) fn keyed_url(url: &str, key: &MediaKey) -> String {
+    if url.is_empty() {
+        String::new()
+    } else {
+        media::url_with_key(url, key)
+    }
+}
+
+/// The photo URLs an E2EE upload answered, keyed: the original for every size (the server
+/// cannot resize ciphertext).
+pub(in crate::real) fn keyed_photo_urls(urls: &PhotoUrls, key: &MediaKey) -> (String, String) {
+    let org = if urls.normal.is_empty() {
+        &urls.hd
+    } else {
+        &urls.normal
+    };
+    let hd = if urls.hd.is_empty() { org } else { &urls.hd };
+    (keyed_url(org, key), keyed_url(hd, key))
+}
+
+/// `/api/e2ee/pc/message/photo` for an uploaded encrypted photo.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::real) async fn send_photo<T: Transport + 'static>(
+    live: &Live<T>,
+    peer: &str,
+    client_id: i64,
+    photo_id: String,
+    width: u32,
+    height: u32,
+    urls: &PhotoUrls,
+    key: &MediaKey,
+) -> Result<MsgId, String> {
+    let (org, hd) = keyed_photo_urls(urls, key);
+    let fields = PhotoFields {
+        photo_id,
+        client_id,
+        desc: String::new(),
+        width,
+        height,
+        raw_url: org.clone(),
+        thumb_url: org.clone(),
+        normal_url: org,
+        hd_url: hd,
+    };
+    let mut build =
+        |enc: &mut dyn FnMut(&[u8]) -> zalo_e2ee::Result<String>,
+         ext: &E2eeExt,
+         to: &str,
+         device: u32| outgoing::photo(enc, &fields, ext, to, device);
+    send_to_peer(live, peer, client_id, E2eeKind::Photo, &mut build).await
+}
+
+/// `/api/e2ee/pc/message/file` for an uploaded encrypted file.
+pub(in crate::real) async fn send_file<T: Transport + 'static>(
+    live: &Live<T>,
+    peer: &str,
+    fields: FileFields,
+) -> Result<MsgId, String> {
+    let client_id = fields.client_id;
+    let mut build = |enc: &mut dyn FnMut(&[u8]) -> zalo_e2ee::Result<String>,
+                     ext: &E2eeExt,
+                     to: &str,
+                     device: u32| outgoing::file(enc, &fields, ext, to, device);
+    send_to_peer(live, peer, client_id, E2eeKind::File, &mut build).await
+}
+
+/// `/api/e2ee/pc/message/sticker`.
+pub(in crate::real) async fn send_sticker<T: Transport + 'static>(
+    live: &Live<T>,
+    peer: &str,
+    client_id: i64,
+    id: i64,
+    cate_id: i64,
+    kind: i64,
+) -> Result<MsgId, String> {
+    let mut build = |enc: &mut dyn FnMut(&[u8]) -> zalo_e2ee::Result<String>,
+                     ext: &E2eeExt,
+                     to: &str,
+                     device: u32| {
+        let mut e = outgoing::sticker(enc, id, cate_id, kind, client_id)?;
+        e.device_tail(ext, to, device);
+        Ok(e)
+    };
+    send_to_peer(live, peer, client_id, E2eeKind::Sticker, &mut build).await
+}
+
+/// `/api/e2ee/pc/message/quote`: a reply. The quoted message's owner goes as a global id
+/// (`/api/gid/encrypt`).
+pub(in crate::real) async fn send_quote<T: Transport + 'static>(
+    live: &Live<T>,
+    peer: &str,
+    client_id: i64,
+    text: &str,
+    styles: Option<&str>,
+    owner: &str,
+    mut quote: QuoteFields,
+) -> Result<MsgId, String> {
+    let call = EncryptUserIds {
+        user_ids: vec![owner.to_owned()],
+    };
+    let ids = live
+        .api
+        .call_api(&call, &live.codec)
+        .await
+        .map_err(|e| format!("cannot look up the quoted message's owner: {e}"))?;
+    quote.owner_global_id = id_map(&ids)
+        .remove(owner)
+        .ok_or("the server gave no global id for the quoted message's owner")?;
+    let mut build =
+        |enc: &mut dyn FnMut(&[u8]) -> zalo_e2ee::Result<String>,
+         ext: &E2eeExt,
+         to: &str,
+         device: u32| outgoing::quote(enc, text, styles, &quote, ext, to, device);
+    send_to_peer(live, peer, client_id, E2eeKind::Quote, &mut build).await
+}

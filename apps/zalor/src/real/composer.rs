@@ -209,6 +209,27 @@ fn ack<T: Transport + 'static>(
     });
 }
 
+fn e2ee_ack<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: ConvId,
+    local_id: LocalId,
+    result: Result<MsgId, String>,
+) {
+    live.emit(match result {
+        Ok(server_id) => ClientEvent::SendAcked {
+            conv,
+            local_id,
+            server_id,
+            ts: map::now(),
+        },
+        Err(reason) => ClientEvent::SendFailed {
+            conv,
+            local_id,
+            reason,
+        },
+    });
+}
+
 fn client_id(local_id: LocalId) -> i64 {
     // The model's local ids are millisecond timestamps, the shape of Zalo's clientId.
     i64::try_from(local_id.0).unwrap_or(i64::MAX)
@@ -229,6 +250,45 @@ async fn send_rich<T: Transport + 'static>(
     let client_id = client_id(local_id);
     let styles = wire_styles(&text.styles);
     let message = text.text.clone();
+    if kind == ThreadKind::User && super::e2ee::attach::is_peer(&live, &id) {
+        // An E2EE chat: the same text, styles and quote, encrypted per device.
+        let props = (!styles.is_empty()).then(|| {
+            zalo_client::api::composer::TextProperties {
+                styles: styles.clone(),
+                ver: 0,
+            }
+            .to_json()
+        });
+        let result = match quote {
+            Some(q) => {
+                let w = quote_wire(&live, None, &q);
+                let fields = zalo_e2ee::outgoing::QuoteFields {
+                    msg: w.text.clone(),
+                    attach: w.attach.clone().unwrap_or_default(),
+                    owner_name: String::new(),
+                    owner_global_id: String::new(),
+                    msg_id: w.msg_id.clone(),
+                    cli_msg_id: w.cli_msg_id.clone(),
+                    msg_type: w.msg_type,
+                    ts: w.ts,
+                };
+                super::e2ee::attach::send_quote(
+                    &live,
+                    &id,
+                    client_id,
+                    &message,
+                    props.as_deref(),
+                    &w.owner,
+                    fields,
+                )
+                .await
+            }
+            None => {
+                super::e2ee::send_styled(&live, &id, client_id, &message, props.as_deref()).await
+            }
+        };
+        return e2ee_ack(&live, conv, local_id, result);
+    }
     let result = match (kind, quote) {
         (ThreadKind::Group, Some(q)) => {
             let call = SendGroupQuote {
@@ -305,6 +365,18 @@ async fn send_sticker<T: Transport + 'static>(
         kind: sticker.kind,
     };
     let client_id = client_id(local_id);
+    if kind == ThreadKind::User && super::e2ee::attach::is_peer(&live, &id) {
+        let result = super::e2ee::attach::send_sticker(
+            &live,
+            &id,
+            client_id,
+            sticker_ref.id,
+            sticker_ref.cate_id,
+            sticker_ref.kind,
+        )
+        .await;
+        return e2ee_ack(&live, conv, local_id, result);
+    }
     let result = match kind {
         ThreadKind::Group => {
             let call = SendGroupSticker {
