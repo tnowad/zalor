@@ -360,7 +360,10 @@ fn ctrl_b_in_the_composer_is_bold_not_the_sidebar() {
     bench.run(vec![Event::Text("bold".into())]);
     bench.run(vec![key_event(egui::Key::Enter, egui::Modifiers::NONE)]);
     frames(&mut bench, 2);
-    assert!(!bench.app.prefs().sidebar_collapsed, "Ctrl+B is not the sidebar");
+    assert!(
+        !bench.app.prefs().sidebar_collapsed,
+        "Ctrl+B is not the sidebar"
+    );
     let styles = commands
         .try_iter()
         .find_map(|c| match c {

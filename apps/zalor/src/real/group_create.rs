@@ -1,4 +1,4 @@
-//! New groups (docs/re/group-create.md): [`Command::CreateGroup`] (`group/create/v2`, then the
+//! New groups (docs/re/group-create.md): [`zalor_model::Command::CreateGroup`] (`group/create/v2`, then the
 //! photo with `group/upavatar`), and groups the account was added to (the `join` group
 //! control): both put the group in the chat list at once, from what is known, then refresh it
 //! with `getmg-v2`.

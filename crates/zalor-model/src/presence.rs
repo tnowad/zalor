@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use super::State;
-use crate::domain::{ConversationKind, DeliveryStatus, Message, SpecialChat};
+use crate::domain::{Conversation, ConversationKind, DeliveryStatus, Message, SpecialChat};
 use crate::event::Command;
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::window::MessageWindow;
@@ -287,7 +287,7 @@ impl State {
     /// "Sending" (`None` for a failed message, which has its own retry line). `group` is whether
     /// the conversation is a group.
     pub fn receipt_label(&self, conv: &ConvId, message: &Message) -> Option<ReceiptLabel> {
-        let group = self.conversation(conv).is_some_and(|c| c.is_group());
+        let group = self.conversation(conv).is_some_and(Conversation::is_group);
         let seen = self.seen_by(conv, message).len();
         Some(match &message.status {
             DeliveryStatus::Pending => ReceiptLabel::Sending,
@@ -440,7 +440,7 @@ mod tests {
             sender: uid(sender),
             ts: t(ts),
             body: MessageBody::Text("x".into()),
-            reactions: Default::default(),
+            reactions: crate::Reactions::default(),
         }
     }
 
@@ -569,7 +569,7 @@ mod tests {
             .unwrap();
         s.seen_by(&conv(c), m)
             .iter()
-            .map(|u| u.to_string())
+            .map(ToString::to_string)
             .collect()
     }
 

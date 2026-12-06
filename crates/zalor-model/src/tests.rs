@@ -1765,11 +1765,17 @@ fn snapshot_keeps_templates_and_special_chats_but_not_presence() {
     s.apply(ClientEvent::LastOnline {
         users: vec![(UserId::new("bob"), Timestamp(4000))],
     });
-    assert_eq!(s.changes(), before, "presence is not saved, so nothing to write");
+    assert_eq!(
+        s.changes(),
+        before,
+        "presence is not saved, so nothing to write"
+    );
 
     let json = serde_json::to_string(&s.snapshot(50).unwrap()).unwrap();
     let mut fresh = State::new();
-    fresh.apply(ClientEvent::Restored(Box::new(serde_json::from_str(&json).unwrap())));
+    fresh.apply(ClientEvent::Restored(Box::new(
+        serde_json::from_str(&json).unwrap(),
+    )));
     assert_eq!(
         fresh.conversation(&conv("oa")).map(|c| c.special),
         Some(SpecialChat::Official { verified: true })
@@ -1788,5 +1794,9 @@ fn snapshot_keeps_templates_and_special_chats_but_not_presence() {
         c.as_object_mut().unwrap().remove("special");
     }
     let old: Snapshot = serde_json::from_value(value).unwrap();
-    assert!(old.conversations.iter().all(|c| c.special == SpecialChat::None));
+    assert!(
+        old.conversations
+            .iter()
+            .all(|c| c.special == SpecialChat::None)
+    );
 }

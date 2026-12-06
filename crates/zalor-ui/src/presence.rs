@@ -154,15 +154,18 @@ pub fn composing(ui: &Ui) -> bool {
     let focused = ui.memory(|m| m.has_focus(crate::composer::input_id()));
     focused
         && ui.input(|i| {
-            i.events.iter().any(|e| match e {
-                egui::Event::Text(_) | egui::Event::Paste(_) => true,
-                egui::Event::Ime(egui::ImeEvent::Commit(_)) => true,
-                egui::Event::Key {
-                    key: egui::Key::Backspace | egui::Key::Delete,
-                    pressed: true,
-                    ..
-                } => true,
-                _ => false,
+            i.events.iter().any(|e| {
+                matches!(
+                    e,
+                    egui::Event::Text(_)
+                        | egui::Event::Paste(_)
+                        | egui::Event::Ime(egui::ImeEvent::Commit(_))
+                        | egui::Event::Key {
+                            key: egui::Key::Backspace | egui::Key::Delete,
+                            pressed: true,
+                            ..
+                        }
+                )
             })
         })
 }
@@ -196,14 +199,14 @@ pub fn text_job(text: &str, format: &egui::TextFormat) -> egui::text::LayoutJob 
 }
 
 /// Paints a galley made from [`text_job`] at `pos`, then its emoji.
-pub fn paint_text(painter: &egui::Painter, pos: Pos2, galley: std::sync::Arc<egui::Galley>) {
+pub fn paint_text(painter: &egui::Painter, pos: Pos2, galley: &std::sync::Arc<egui::Galley>) {
     let color = galley
         .job
         .sections
         .first()
         .map_or(Color32::PLACEHOLDER, |s| s.format.color);
     painter.galley(pos, galley.clone(), Color32::PLACEHOLDER);
-    crate::emoji_art::paint(painter, &galley, pos, color);
+    crate::emoji_art::paint(painter, galley, pos, color);
 }
 
 /// The "X is typing…" line above the composer (nothing, and no space, when nobody is).
@@ -221,20 +224,20 @@ pub fn typing_bar(ui: &mut Ui, state: &State, conv: &ConvId) {
         ui.add_space(12.0);
         let galley = ui.painter().layout_job(text_job(&text, &format));
         let (rect, _) = ui.allocate_exact_size(galley.size(), Sense::hover());
-        paint_text(ui.painter(), rect.min, galley);
+        paint_text(ui.painter(), rect.min, &galley);
     });
 }
 
 /// Small avatars of the members who have read `m`, left of its status pill (`pill`), with "Seen
 /// by" and their names on hover. Groups only; a 1-1 chat says "Seen" in the pill.
-pub fn paint_seen_avatars(ui: &Ui, state: &State, m: &Message, pill: Rect) {
-    let Some(conv) = state.conversation_of_message(m.uid) else {
+pub fn paint_seen_avatars(ui: &Ui, state: &State, message: &Message, pill: Rect) {
+    let Some(conv) = state.conversation_of_message(message.uid) else {
         return;
     };
     if !state.conversation(conv).is_some_and(Conversation::is_group) {
         return;
     }
-    let readers = state.seen_by(conv, m);
+    let readers = state.seen_by(conv, message);
     if readers.is_empty() {
         return;
     }
@@ -245,10 +248,11 @@ pub fn paint_seen_avatars(ui: &Ui, state: &State, m: &Message, pill: Rect) {
     let y = pill.center().y;
     let p = theme::palette(ui);
     if extra > 0 {
-        let c = Pos2::new(x, y);
-        ui.painter().circle_filled(c, SEEN_AVATAR / 2.0, p.day_pill);
+        let at = Pos2::new(x, y);
+        ui.painter()
+            .circle_filled(at, SEEN_AVATAR / 2.0, p.day_pill);
         ui.painter().text(
-            c,
+            at,
             egui::Align2::CENTER_CENTER,
             format!("+{extra}"),
             theme::regular(9.0),
@@ -257,13 +261,13 @@ pub fn paint_seen_avatars(ui: &Ui, state: &State, m: &Message, pill: Rect) {
         x -= step;
     }
     for user in readers[..shown].iter().rev() {
-        let c = Pos2::new(x, y);
+        let at = Pos2::new(x, y);
         ui.painter()
-            .circle_filled(c, SEEN_AVATAR / 2.0 + 1.0, p.chat_bg);
+            .circle_filled(at, SEEN_AVATAR / 2.0 + 1.0, p.chat_bg);
         avatar::show(
             ui,
             state,
-            c,
+            at,
             SEEN_AVATAR,
             (state.display_name(user), user.as_str()),
             state
@@ -278,8 +282,12 @@ pub fn paint_seen_avatars(ui: &Ui, state: &State, m: &Message, pill: Rect) {
         vec2(width.max(SEEN_AVATAR), SEEN_AVATAR),
     );
     let names: Vec<&str> = readers.iter().map(|u| state.display_name(u)).collect();
-    ui.interact(area, ui.scope_id().with(("seen-by", m.uid)), Sense::hover())
-        .on_hover_text(format!("Seen by {}", names.join(", ")));
+    ui.interact(
+        area,
+        ui.scope_id().with(("seen-by", message.uid)),
+        Sense::hover(),
+    )
+    .on_hover_text(format!("Seen by {}", names.join(", ")));
 }
 
 #[cfg(test)]
@@ -473,7 +481,7 @@ mod tests {
                 sender: UserId::new("me"),
                 ts: t(100),
                 body: MessageBody::Text("x".into()),
-                reactions: Default::default(),
+                reactions: zalor_model::Reactions::default(),
             },
         });
         let label = |s: &State| {
@@ -523,7 +531,7 @@ mod tests {
                 sender: UserId::new("me"),
                 ts: t(100),
                 body: MessageBody::Text("x".into()),
-                reactions: Default::default(),
+                reactions: zalor_model::Reactions::default(),
             },
         });
         let m = s.messages(&g).unwrap().last().unwrap().clone();

@@ -117,7 +117,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     );
     y += name.size().y + 2.0;
     if let Some(subtitle) = subtitle {
-        crate::presence::paint_text(ui.painter(), egui::pos2(text_left, y), subtitle);
+        crate::presence::paint_text(ui.painter(), egui::pos2(text_left, y), &subtitle);
     }
 
     actions.extend(header_buttons(ui, state, direct, chrome));
