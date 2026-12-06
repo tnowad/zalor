@@ -185,6 +185,8 @@ Every catalogue call is a GET to the `sticker` domain with `params=<AES>` (catal
 | 11741 | `/api/message/sticker/suggest/stickers` | `{keyword, gif:1, guggy:0, imei}` | `{sugg_sticker:[…], …}` (typing suggestions; not used) |
 | 12020 | `/api/message/sticker/category/list/v2` | `""` | `{dataUrl, cs, exCateIds, data}` (the store; not used) |
 
+**[live]** A read-only check on 2026-12-06 (key names and counts only) matched these answers for `personalized/list`, `category/detail`, `category/sticker_detail` and `search`. `stickerWebpUrl` and `checksum` came back `null` for a sprite sticker.
+
 `Sticker` has these fields:
 
 ```
@@ -214,7 +216,7 @@ These are GET calls to the `quick_message` domain with `params=<AES>`:
 | 12026 | `/api/quickmessage/update` | `{itemId, keyword, message, media, type}` |
 | 12032 | `/api/quickmessage/delete` | `{itemIds:[…]}` |
 
-**List answer:**
+**List answer** (**[live]**: same keys on 2026-12-06):
 
 ```
 {cursor, version, items:[{id, keyword, type, createdTime, lastModified, message:{title, params|null}, media|null}]}
