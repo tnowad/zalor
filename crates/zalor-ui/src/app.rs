@@ -486,7 +486,7 @@ impl UiApp {
         let Some(call) = core.state().call().cloned() else {
             return;
         };
-        let Some(action) = call_bar::show(ui, &call, time_fmt::now()) else {
+        let Some(action) = call_bar::show(ui, core.state(), &call, time_fmt::now()) else {
             return;
         };
         Self::call_action(core, action);
@@ -515,7 +515,9 @@ impl UiApp {
         };
         let action = egui::CentralPanel::default()
             .frame(egui::Frame::new())
-            .show(ui, |ui| self.video.show(ui, &call, time_fmt::now()))
+            .show(ui, |ui| {
+                self.video.show(ui, core.state(), &call, time_fmt::now())
+            })
             .inner;
         if let Some(action) = action {
             Self::call_action(core, action);

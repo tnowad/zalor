@@ -352,15 +352,11 @@ fn person_row(ui: &mut Ui, state: &State, row: &PersonRow) {
     let p = theme::palette(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), HEIGHT), Sense::hover());
     let name = state.display_name(&row.user);
-    avatar::show(
+    avatar::Avatar::user(state, &row.user).paint(
         ui,
         state,
         Pos2::new(rect.min.x + 16.0 + AVATAR / 2.0, rect.center().y),
         AVATAR,
-        (name, row.user.as_str()),
-        state
-            .profile(&row.user)
-            .and_then(|pr| pr.avatar_url.as_deref()),
     );
     let mut child = ui.new_child(
         egui::UiBuilder::new()

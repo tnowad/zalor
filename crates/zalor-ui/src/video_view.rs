@@ -11,7 +11,7 @@ use egui::{
     Color32, ColorImage, CornerRadius, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2, pos2,
     vec2,
 };
-use zalor_model::{Call, CallPhase, Timestamp, VideoFeed, VideoSource};
+use zalor_model::{Call, CallPhase, State, Timestamp, VideoFeed, VideoSource};
 
 use crate::call_bar::{self, CallAction, RED, filled};
 use crate::{avatar, theme};
@@ -171,7 +171,13 @@ impl VideoView {
     }
 
     /// The full stage in `ui`. Returns what the user asked for.
-    pub fn show(&mut self, ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        model: &State,
+        call: &Call,
+        now: Timestamp,
+    ) -> Option<CallAction> {
         let stage = ui.max_rect();
         ui.painter().rect_filled(stage, 0.0, Color32::from_gray(18));
         let l = layout(stage, self.remote.size(), self.local.size());
@@ -179,7 +185,7 @@ impl VideoView {
             (Some(tex), Some(rect)) => {
                 egui::Image::from_texture(tex).paint_at(ui, rect);
             }
-            _ => peer_placeholder(ui, stage, l.controls.min.y, call, now),
+            _ => peer_placeholder(ui, model, stage, l.controls.min.y, call, now),
         }
         if let (Some(tex), Some(rect)) = (&self.local.handle, l.pip) {
             egui::Image::from_texture(tex)
@@ -303,17 +309,13 @@ impl VideoView {
 }
 
 /// The peer's avatar, name and state where its picture would be.
-fn peer_placeholder(ui: &Ui, stage: Rect, bottom: f32, call: &Call, now: Timestamp) {
+fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Call, now: Timestamp) {
     let area = Rect::from_min_max(stage.min, pos2(stage.max.x, bottom));
     let size = (area.height() * 0.25).clamp(48.0, 120.0);
     let center = area.center() - vec2(0.0, size * 0.4);
-    avatar::paint(
-        ui.painter(),
-        center,
-        size,
-        &call.peer_name,
-        call.conv.as_str(),
-    );
+    avatar::Avatar::new(&call.peer_name, call.peer.as_str())
+        .url(call_bar::peer_picture(model, call))
+        .paint(ui, model, center, size);
     let mut line = call_bar::status_text(call, now);
     if call.phase == CallPhase::Connected && !call.peer_camera_on {
         line = format!("{line} · camera off");

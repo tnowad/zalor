@@ -4,7 +4,7 @@
 //! pictures of a video call are [`crate::video_view`].
 
 use egui::{Button, Color32, RichText, Ui, vec2};
-use zalor_model::{Call, CallPhase, Timestamp, format_duration};
+use zalor_model::{Call, CallPhase, State, Timestamp, format_duration};
 
 use crate::{avatar, icons, modal, theme};
 
@@ -23,6 +23,13 @@ pub enum CallAction {
 
 pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
 pub(crate) const RED: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
+
+/// The picture of the caller, from the profile the model knows.
+pub(crate) fn peer_picture<'a>(state: &'a State, call: &Call) -> Option<&'a str> {
+    state
+        .profile(&call.peer)
+        .and_then(|p| p.avatar_url.as_deref())
+}
 
 /// The state line: "Calling…", "Ringing…", "1:05", ...
 pub fn status_text(call: &Call, now: Timestamp) -> String {
@@ -50,9 +57,9 @@ pub(crate) fn filled(text: &str, fill: Color32) -> Button<'static> {
 
 /// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
 /// as a top panel of `ui` (docs/ui-reference.md §5 step 0).
-pub fn show(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+pub fn show(ui: &mut Ui, state: &State, call: &Call, now: Timestamp) -> Option<CallAction> {
     let action = if call.phase == CallPhase::Incoming {
-        incoming(ui.ctx(), call, now)
+        incoming(ui.ctx(), state, call, now)
     } else {
         bar(ui, call, now)
     };
@@ -136,7 +143,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
 }
 
 /// The incoming-call prompt: who calls, accept and decline.
-fn incoming(ctx: &egui::Context, call: &Call, now: Timestamp) -> Option<CallAction> {
+fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> Option<CallAction> {
     let mut action = None;
     let title = if call.video {
         "Incoming video call"
@@ -154,13 +161,9 @@ fn incoming(ctx: &egui::Context, call: &Call, now: Timestamp) -> Option<CallActi
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
                 let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), egui::Sense::hover());
-                avatar::paint(
-                    ui.painter(),
-                    rect.center(),
-                    72.0,
-                    &call.peer_name,
-                    call.conv.as_str(),
-                );
+                avatar::Avatar::new(&call.peer_name, call.peer.as_str())
+                    .url(peer_picture(state, call))
+                    .paint(ui, state, rect.center(), avatar::size::XXL);
                 ui.add_space(10.0);
                 ui.label(
                     RichText::new(&call.peer_name)

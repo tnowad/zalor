@@ -141,14 +141,7 @@ impl InfoPanel {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
                 let (rect, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
-                avatar::show(
-                    ui,
-                    state,
-                    rect.center(),
-                    56.0,
-                    (&c.name, c.id.as_str()),
-                    c.avatar_url.as_deref(),
-                );
+                crate::special_chat::avatar(ui, state, c, rect.center(), avatar::size::XL);
                 ui.add_space(10.0);
                 ui.label(
                     egui::RichText::new(&c.name)

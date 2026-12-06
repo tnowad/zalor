@@ -4,7 +4,7 @@
 //! clock passed in, so the texts are testable without a window. The painting pieces are called
 //! from the header, the chat list, the message log and the composer panel.
 
-use egui::{Color32, Context, Pos2, Rect, Sense, Ui, Vec2, vec2};
+use egui::{Color32, Context, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{
     Activity, ConvId, Conversation, DeliveryStatus, Message, OnlineStatus, ReceiptLabel, State,
     Timestamp, UserId,
@@ -12,9 +12,6 @@ use zalor_model::{
 
 use crate::model::ModelCore;
 use crate::{avatar, icons, theme, time_fmt};
-
-/// The green of the "active" dot (Zalo's online green).
-const ONLINE_GREEN: Color32 = Color32::from_rgb(0x2e, 0xb8, 0x5c);
 
 /// The seen avatars shown under a group message before "+N" (the official client shows 3, or 4
 /// when its admin config says so).
@@ -172,13 +169,10 @@ pub fn composing(ui: &Ui) -> bool {
 
 // ---- painting --------------------------------------------------------------------------------
 
-/// The green "active" dot at the bottom right of an avatar of `diameter` centred on `center`.
+/// The green "active" dot at the bottom right of an avatar of `diameter` centred on `center`
+/// ([`crate::avatar::Badge::Online`]).
 pub fn paint_dot(ui: &Ui, center: Pos2, diameter: f32) {
-    let r = (diameter * 0.14).clamp(3.5, 7.0);
-    let at = center + Vec2::splat(diameter / 2.0 * std::f32::consts::FRAC_1_SQRT_2) * 0.98;
-    let painter = ui.painter();
-    painter.circle_filled(at, r + 2.0, theme::palette(ui).surface);
-    painter.circle_filled(at, r, ONLINE_GREEN);
+    crate::avatar::paint_badge(ui, center, diameter, crate::avatar::Badge::Online);
 }
 
 /// [`paint_dot`] when `conv` is a 1-1 chat whose peer is active (never a special chat).
@@ -264,16 +258,7 @@ pub fn paint_seen_avatars(ui: &Ui, state: &State, message: &Message, pill: Rect)
         let at = Pos2::new(x, y);
         ui.painter()
             .circle_filled(at, SEEN_AVATAR / 2.0 + 1.0, p.chat_bg);
-        avatar::show(
-            ui,
-            state,
-            at,
-            SEEN_AVATAR,
-            (state.display_name(user), user.as_str()),
-            state
-                .profile(user)
-                .and_then(|profile| profile.avatar_url.as_deref()),
-        );
+        avatar::Avatar::user(state, user).paint(ui, state, at, SEEN_AVATAR);
         x -= step;
     }
     let width = pill.min.x - 6.0 - x;

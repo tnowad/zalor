@@ -9,7 +9,7 @@ use egui::{
     TextFormat, Ui, vec2,
 };
 use zalor_model::text::matches_search;
-use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, SpecialChat, State, Timestamp};
+use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, State, Timestamp};
 
 use crate::theme::{self, Palette};
 use crate::{icons, time_fmt};
@@ -431,11 +431,7 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
         painter.rect_filled(fill_rect, CornerRadius::same(8), p.row_hover);
     }
 
-    if conv.is_group() && conv.avatar_url.is_none() && conv.special == SpecialChat::None {
-        group_cluster(ui, p, conv, center);
-    } else {
-        crate::special_chat::avatar(ui, state, conv, center, AVATAR);
-    }
+    crate::special_chat::avatar(ui, state, conv, center, AVATAR);
 
     crate::presence::dot_for(ui, state, conv, center, AVATAR);
     let unread = conv.has_unread();
@@ -511,33 +507,6 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
         );
     }
     response.clicked()
-}
-
-/// A group without a picture: three small member circles and a member-count bubble, as the
-/// official list draws it. The model keeps no member avatars, so the circles are tinted.
-fn group_cluster(ui: &Ui, p: &Palette, conv: &Conversation, center: Pos2) {
-    let painter = ui.painter();
-    let r = AVATAR * 0.3;
-    let key = conv.id.as_str();
-    let tl = center + vec2(-AVATAR * 0.2, -AVATAR * 0.2);
-    let tr = center + vec2(AVATAR * 0.2, -AVATAR * 0.2);
-    let bl = center + vec2(-AVATAR * 0.2, AVATAR * 0.2);
-    let br = center + vec2(AVATAR * 0.2, AVATAR * 0.2);
-    for (at, tag) in [(tl, "a"), (tr, "b"), (bl, "c")] {
-        painter.circle_filled(at, r, crate::avatar::color(&format!("{key}{tag}")));
-    }
-    painter.circle_filled(br, r + 1.0, p.input_bg);
-    let count = match conv.kind {
-        zalor_model::ConversationKind::Group { member_count } => member_count,
-        zalor_model::ConversationKind::Direct { .. } => 0,
-    };
-    painter.text(
-        br,
-        Align2::CENTER_CENTER,
-        badge_label(count),
-        theme::semibold(11.0),
-        p.text,
-    );
 }
 
 /// The line that stands for the folded stranger conversations: "Strangers (n)", the newest
