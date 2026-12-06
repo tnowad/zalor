@@ -1,7 +1,7 @@
 //! Adaptive jitter buffer for 20 ms Opus frames.
 //!
 //! Packets are keyed by the extended RTP sequence number (`roc << 16 | seq`,
-//! [`zalo_call::relay::AudioPacket::index`]). The playout clock (the sound
+//! `zalo_call::relay::AudioPacket::index`). The playout clock (the sound
 //! card) calls [`JitterBuffer::pull`] every 20 ms. The target depth follows the
 //! measured arrival jitter (RFC 3550 §6.4.1 estimator) between
 //! [`JitterConfig::min_delay`] and [`JitterConfig::max_delay`]; the native

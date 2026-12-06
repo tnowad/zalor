@@ -203,7 +203,7 @@ pub struct Quote {
     pub msg_type: i64,
     /// `qmsg`: the quoted text (empty for non-text messages).
     pub text: String,
-    /// What the chip above the input shows ("[Sticker]", the text, ...).
+    /// What the chip above the input shows (`"[Sticker]"`, the text, ...).
     pub preview: String,
 }
 

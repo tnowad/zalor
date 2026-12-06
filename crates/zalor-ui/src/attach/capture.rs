@@ -5,7 +5,7 @@
 //! `screenshot.png` (`docs/re/attachments.md` §7). zalor captures the whole desktop with `xcap`
 //! (X11; on Wayland xcap goes through the GNOME Shell screenshot interface, the
 //! xdg-desktop-portal Screenshot API or wlr-screencopy; Windows; macOS), then shows its own region
-//! selection ([`super::dialogs`]).
+//! selection (the crop dialog in `attach/dialogs.rs`).
 
 use std::io::Cursor;
 

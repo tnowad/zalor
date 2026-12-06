@@ -2,8 +2,9 @@
 //!
 //! `zalo-realtime` reconnects on its own (official schedule, endpoint rotation, queue resume from
 //! the stored `lastId`s). This module maps its lifecycle events onto the model's
-//! [`ConnectionState`], handles [`Command::Reconnect`] ("Reconnect now" skips the wait; after the
-//! client stopped, e.g. another Zalo Web/PC session took the connection, it starts a new one), and
+//! [`ConnectionState`], handles [`zalor_model::Command::Reconnect`] ("Reconnect now" skips the
+//! wait; after the client stopped, e.g. another Zalo Web/PC session took the connection, it
+//! starts a new one), and
 //! watches for a system resume: the wall clock running ahead of the monotonic clock (which stops
 //! while suspended) means the socket is probably dead, so it reconnects at once instead of waiting
 //! for a ping to time out. See `docs/re/pc-network.md`, "Reconnect".

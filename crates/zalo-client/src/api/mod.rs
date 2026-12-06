@@ -17,8 +17,9 @@
 pub mod composer;
 mod conversation;
 mod group;
-/// Polls, reminders and board notes (`docs/re/group-tools.md`); unverified
-/// except the two list calls marked so.
+// Polls, reminders and board notes (`docs/re/group-tools.md`); unverified except the two list
+// calls marked so. (The module's own docs say more; an outer doc here would make rustdoc resolve
+// their links from this module.)
 pub mod group_tools;
 mod models;
 #[cfg(feature = "unverified-api")]
