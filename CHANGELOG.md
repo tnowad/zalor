@@ -1,0 +1,44 @@
+# Changelog
+
+## 0.1.0 - 2026-12-07
+
+First release. Unofficial and not affiliated with Zalo or VNG. The desktop app has not been
+tested live at length: use a throwaway Zalo account.
+
+### Messaging
+- Chat list with unread markers, mute, labels, filters, row menu and global search with jump.
+- Every message type is rendered: text, photos, videos, files, stickers, cards, links, polls,
+  notices and quotes.
+- Send text, replies, mentions and styled text; reactions, recall, forward, delete for me.
+- Typing and online presence, delivered and read receipts, realtime sync with reconnect.
+- Local chat cache restored before the first frame; history copied from the phone (sync).
+
+### Media
+- Send photos, files, contact and bank cards; download files; play video messages in the app.
+- Zalo emoji sprites, avatars drawn as the official client does, light and dark themes.
+
+### Calls
+- 1-1 and group voice and video calls (Opus audio, OpenH264 video), camera preview and
+  screen sharing, adaptive video quality.
+
+### End-to-end encryption
+- Signal-protocol E2EE chats (1-1 and group): text, photos, files, stickers and replies,
+  prekey refill and renewal, keys kept in the system keyring.
+
+### Groups
+- Create groups; roles, settings, invite link, join requests, leave and disband, with the UI
+  gated on admin rights; polls, reminders, notes and pinned messages.
+
+### Contacts
+- Find by phone, friend requests, blocking, birthdays, nicknames, chats with non-contacts.
+
+### Settings
+- English and Vietnamese, themes, notifications, start at login, keyboard shortcuts,
+  collapsible sidebar, zoom, backup and restore of settings, hidden-chat PIN.
+
+### CLI
+- `zalor` command: QR login, whoami, chats, friends, groups, history, sync, tail, send,
+  typing, read, react, recall, and Zalo PC backup decryption.
+
+### Packaging
+- Arch package (PKGBUILD), AppImage, Flatpak, Linux tarball, Windows and macOS recipes.

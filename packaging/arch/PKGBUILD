@@ -11,24 +11,31 @@ pkgdesc='Unofficial native Zalo client (desktop app and CLI)'
 arch=(x86_64 aarch64)
 url='https://github.com/tnowad/zalor'
 license=(BSD-3-Clause)
-# libdbus-1 (keyring Secret Service backend) and libasound (cpal, call audio) are linked. winit
-# and wgpu dlopen the rest: Wayland
-# or X11, xkbcommon, and a Vulkan or GL driver, so namcap reports those as "may not be needed".
+# Linked (see ldd): libdbus-1 (keyring Secret Service), libasound (cpal, call audio), libpipewire
+# and libxcb (xcap screen capture), libgbm (mesa, from xcap), libsystemd, libstdc++ (OpenH264 is
+# C++). winit and wgpu dlopen the rest: Wayland or X11, xkbcommon, and a Vulkan or GL driver, so
+# namcap may report those as "not needed".
 depends=(
   alsa-lib
   dbus
-  libgcc
+  gcc-libs
   glibc
   hicolor-icon-theme
+  libpipewire
   libx11
+  libxcb
   libxcursor
   libxi
   libxkbcommon
   libxkbcommon-x11
   libxrandr
+  mesa
+  systemd-libs
   wayland
 )
-makedepends=(cargo git)
+# clang: libclang for bindgen (pipewire, xcap, nokhwa). nasm only speeds up OpenH264.
+makedepends=(cargo clang git pkgconf)
+# Optional at build time: nasm (faster OpenH264).
 optdepends=(
   'vulkan-driver: Vulkan rendering'
   'libglvnd: OpenGL rendering when Vulkan is unavailable'

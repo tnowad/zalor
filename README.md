@@ -60,7 +60,7 @@ first request without touching the network).
 Commands that change state (each takes `--user ID` for a 1-1 chat or `--group ID`). The 1-1,
 receipt, reaction and recall calls follow the official PC client but have not been confirmed on
 the wire yet ([docs/re/api-verification.md](docs/re/api-verification.md)); on failure they print
-the server's `error_code` and message. End-to-end encrypted chats are not supported.
+the server's `error_code` and message.
 
 ```sh
 zalor send --user ID hello there           # prints the msgId and cliMsgId of the sent message

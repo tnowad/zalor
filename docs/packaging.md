@@ -61,7 +61,7 @@ audio (cpal, via `zalo-call-media`):
 
 ```sh
 sudo apt-get install pkg-config libdbus-1-dev libasound2-dev   # Debian, Ubuntu
-sudo pacman -S --needed pkgconf dbus alsa-lib                  # Arch
+sudo pacman -S --needed pkgconf clang dbus alsa-lib libpipewire # Arch (nasm optional)
 ```
 
 Video calls add a C++ compiler (OpenH264 is compiled from source by `openh264-sys2`; `nasm`
@@ -150,7 +150,7 @@ to be justified by a feature, which voice calls are. Lint with
 ### Arch Linux
 
 `packaging/arch/PKGBUILD` builds the `v$pkgver` tag tarball from GitHub and installs both
-binaries. To build the current checkout (uncommitted changes included) instead:
+binaries. To build the current commit (`git archive HEAD`, offline; `REF=v0.1.0` for a tag) instead:
 
 ```sh
 packaging/arch/build-local.sh            # -> target/packages/arch/zalor-<ver>-1-<arch>.pkg.tar.zst
@@ -159,7 +159,7 @@ packaging/arch/build-local.sh --nocheck  # skip cargo test
 namcap target/packages/arch/zalor-*.pkg.tar.zst
 ```
 
-It packs the working tree as the tarball the PKGBUILD expects, so makepkg skips the download.
+It packs `git archive` output as the tarball the PKGBUILD expects, so makepkg skips the download.
 For a release: bump `pkgver`, tag, then `updpkgsums` to replace `SKIP` with the tarball hash.
 The same file works for the AUR once the repository URL is real.
 

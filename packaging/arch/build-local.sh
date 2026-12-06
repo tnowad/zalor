@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Build an Arch package from the current checkout (uncommitted changes included) with the
-# release PKGBUILD: the working tree is packed as the tarball the PKGBUILD would download, so
-# makepkg uses it instead of fetching the tag.
+# Build an Arch package from the current checkout (HEAD, or REF=<tag>; uncommitted changes are
+# not included) with the release PKGBUILD: `git archive` makes the tarball the PKGBUILD would
+# download, so makepkg uses it instead of fetching the tag.
 #
 # usage: packaging/arch/build-local.sh [makepkg options, e.g. -si, --nocheck]
 # The package ends up in target/packages/arch/.
@@ -13,11 +13,10 @@ work=$root/target/packages/arch
 mkdir -p "$work"
 cp "$root/packaging/arch/PKGBUILD" "$work/"
 
-tar --create --gzip --file "$work/zalor-$pkgver.tar.gz" \
-    --exclude=./target --exclude=./.git --exclude=./scratch --exclude='*.zbak' --exclude='*.log' \
-    --exclude=./packaging/flatpak/.flatpak-builder --exclude=./packaging/flatpak/build-dir \
-    --transform "s,^\.,zalor-$pkgver," \
-    -C "$root" .
+# Pack the committed tree (git archive of REF, default HEAD) as the tarball the PKGBUILD would
+# download, so the build works offline from the local repo. Set REF=v$pkgver to build the tag.
+git -C "$root" archive --format=tar.gz --prefix="zalor-$pkgver/" \
+    --output="$work/zalor-$pkgver.tar.gz" "${REF:-HEAD}"
 
 cd "$work"
 makepkg --force --cleanbuild "$@"
