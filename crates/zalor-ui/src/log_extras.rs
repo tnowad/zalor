@@ -6,7 +6,8 @@ use chrono::NaiveDate;
 use egui::{Align2, Color32, CornerRadius, Galley, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{Attachment, AttachmentKind, Message, MessageBody};
 
-use crate::{msg_strings, theme};
+use crate::i18n::t;
+use crate::theme;
 
 /// Icons of the message area's new buttons (Phosphor regular code points).
 pub mod icons {
@@ -36,7 +37,7 @@ pub const DIVIDER_HEIGHT: f32 = 36.0;
 pub fn paint_divider(ui: &Ui, rect: Rect) {
     let p = theme::palette(ui);
     let galley = ui.painter().layout_no_wrap(
-        msg_strings::NEW_MESSAGES.to_owned(),
+        t("chat.new_messages").to_owned(),
         theme::regular(12.0),
         p.primary,
     );
@@ -138,7 +139,7 @@ pub fn scroll_button(ui: &Ui, area: Rect, unread: u32) -> bool {
             Sense::click(),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(msg_strings::SCROLL_TO_BOTTOM);
+        .on_hover_text(t("chat.scroll_bottom"));
     let painter = ui.painter();
     painter.circle_filled(
         center + vec2(0.0, 1.0),

@@ -4,10 +4,8 @@
 use egui::{Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, E2eeStatus, State};
 
+use crate::i18n::t;
 use crate::{icons, theme};
-
-const READY_HINT: &str = "End-to-end encrypted. Messages are encrypted on this computer and \
-     on your contact's devices; Zalo's servers cannot read them.";
 
 /// Paints the lock at `left` (the end of the name), vertically centred on `center_y`, with its
 /// hover text. Returns the width used (0 when the chat is not encrypted).
@@ -34,7 +32,7 @@ pub(crate) fn header_lock(
     let rect = Rect::from_min_size(pos, galley.size());
     ui.painter().galley(pos, galley, color);
     let hint = match status {
-        E2eeStatus::Ready => READY_HINT,
+        E2eeStatus::Ready => t("e2ee.ready_hint"),
         E2eeStatus::NotReady(text) => text.as_str(),
     };
     ui.interact(rect, ui.scope_id().with("e2ee-lock"), Sense::hover())

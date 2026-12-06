@@ -2362,7 +2362,7 @@ fn menu_items(
             .button(format!(
                 "{} {}",
                 extras::icons::ARROW_BEND_UP_RIGHT,
-                crate::msg_strings::FORWARD
+                t("chat.forward")
             ))
             .clicked()
     {
@@ -2406,7 +2406,7 @@ fn menu_items(
             .button(format!(
                 "{} {}",
                 extras::icons::TRASH,
-                crate::msg_strings::DELETE_FOR_ME
+                t("chat.delete_for_me")
             ))
             .clicked()
         {

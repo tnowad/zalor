@@ -4,7 +4,8 @@ use egui::{Context, Pos2, RichText, ScrollArea, Sense, Ui, vec2};
 use zalor_model::{ConvId, ReceiptRoster, State, UserId};
 
 use crate::avatar::Avatar;
-use crate::{modal, msg_strings, theme};
+use crate::i18n::{t, tf};
+use crate::{modal, theme};
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Tab {
@@ -19,9 +20,9 @@ impl Tab {
 
     fn name(self) -> &'static str {
         match self {
-            Self::All => msg_strings::SEEN_TAB_ALL,
-            Self::Seen => msg_strings::SEEN_TAB_SEEN,
-            Self::Received => msg_strings::SEEN_TAB_RECEIVED,
+            Self::All => t("chat.receipts_all"),
+            Self::Seen => t("receipt.seen"),
+            Self::Received => t("receipt.received"),
         }
     }
 }
@@ -60,7 +61,7 @@ impl SeenDialog {
         let ((), closed) = modal::show(
             ctx,
             "zalor-seen-by",
-            msg_strings::SEEN_TITLE,
+            t("chat.receipts_title"),
             380.0,
             true,
             |ui| self.body(ui, state),
@@ -71,7 +72,7 @@ impl SeenDialog {
     fn body(&mut self, ui: &mut Ui, state: &State) {
         let Some(message) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) else {
             ui.add_space(12.0);
-            ui.vertical_centered(|ui| ui.weak(msg_strings::SEEN_EMPTY));
+            ui.vertical_centered(|ui| ui.weak(t("chat.receipts_empty")));
             return;
         };
         let roster = state.receipt_roster(&self.conv, message);
@@ -81,7 +82,10 @@ impl SeenDialog {
             ui.add_space(16.0);
             for tab in Tab::ALL {
                 let count = tab_users(&roster, tab).len();
-                let label = msg_strings::tab_label(tab.name(), count);
+                let label = tf(
+                    "chat.tab_count",
+                    &[("name", tab.name()), ("count", &count.to_string())],
+                );
                 let on = self.tab == tab;
                 let text = if on {
                     RichText::new(label).color(p.primary).strong()
@@ -98,7 +102,7 @@ impl SeenDialog {
             ui.add_space(6.0);
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
-                ui.weak(msg_strings::SEEN_LOADING_MEMBERS);
+                ui.weak(t("chat.receipts_loading"));
             });
         }
         let users = tab_users(&roster, self.tab);
@@ -109,7 +113,7 @@ impl SeenDialog {
             .show(ui, |ui| {
                 if users.is_empty() {
                     ui.add_space(12.0);
-                    ui.vertical_centered(|ui| ui.weak(msg_strings::SEEN_EMPTY));
+                    ui.vertical_centered(|ui| ui.weak(t("chat.receipts_empty")));
                 }
                 for user in users {
                     let (rect, _) =

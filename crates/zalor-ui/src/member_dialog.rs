@@ -3,8 +3,9 @@
 use egui::{Align, Context, Layout, RichText, Ui, vec2};
 use zalor_model::{ConvId, State, UserId};
 
+use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
-use crate::{modal, msg_strings, theme};
+use crate::{modal, theme};
 
 /// The dialog's state while it is open.
 pub struct AddMemberDialog {
@@ -54,7 +55,7 @@ impl AddMemberDialog {
         let (add, closed) = modal::show(
             ctx,
             "zalor-add-members",
-            msg_strings::ADD_MEMBERS_TITLE,
+            t("info.add_members"),
             420.0,
             true,
             |ui| self.body(ui, state),
@@ -70,7 +71,7 @@ impl AddMemberDialog {
         let p = theme::palette(ui);
         let mut add = false;
         ui.add_space(12.0);
-        picker::search_field(ui, &mut self.search, msg_strings::ADD_MEMBERS_SEARCH_HINT);
+        picker::search_field(ui, &mut self.search, t("chat.add_members_search"));
         ui.add_space(6.0);
         ui.separator();
         let rows = candidates(state, &self.conv, &self.search);
@@ -88,15 +89,17 @@ impl AddMemberDialog {
             Layout::right_to_left(Align::Center),
             |ui| {
                 ui.add_space(16.0);
-                let button = egui::Button::new(
-                    RichText::new(msg_strings::ADD_MEMBERS_SEND).color(p.on_primary),
-                )
-                .fill(p.primary);
+                let button = egui::Button::new(RichText::new(t("common.add")).color(p.on_primary))
+                    .fill(p.primary);
                 if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
                     add = true;
                 }
                 ui.label(
-                    RichText::new(msg_strings::selected(self.picked.len())).color(p.text_secondary),
+                    RichText::new(tf(
+                        "newgroup.selected",
+                        &[("n", &self.picked.len().to_string())],
+                    ))
+                    .color(p.text_secondary),
                 );
             },
         );

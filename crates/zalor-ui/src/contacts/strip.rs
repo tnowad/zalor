@@ -6,6 +6,7 @@ use zalor_model::{Conversation, ConversationKind, SpecialChat, State, UserId};
 
 use super::ContactsAction;
 use super::pages::{button as action_button, today};
+use crate::i18n::{t, tf};
 use crate::theme;
 
 /// What the strip shows for `c`.
@@ -28,7 +29,7 @@ pub(crate) fn lines(state: &State, c: &Conversation, today: zalor_model::Date) -
         .contacts()
         .birthday(peer)
         .filter(|b| b.days_until(today) == 0)
-        .map(|_| format!("Today is {}'s birthday", c.name));
+        .map(|_| tf("contacts.birthday_today", &[("name", &c.name)]));
     let blocked = state.contacts().is_blocked(peer);
     (birthday.is_some() || blocked).then(|| Lines {
         peer: peer.clone(),
@@ -56,9 +57,9 @@ pub(crate) fn show(ui: &mut Ui, state: &State, c: &Conversation) -> Vec<Contacts
             }
             if lines.blocked {
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("You blocked this person.").color(p.text));
+                    ui.label(RichText::new(t("contacts.you_blocked")).color(p.text));
                     let busy = state.contacts().is_busy(&lines.peer);
-                    if action_button(ui, "Unblock", false, !busy).clicked() {
+                    if action_button(ui, t("contacts.unblock"), false, !busy).clicked() {
                         actions.push(ContactsAction::Unblock(lines.peer.clone()));
                     }
                 });

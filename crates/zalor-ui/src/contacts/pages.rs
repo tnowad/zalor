@@ -6,6 +6,7 @@ use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{Conversation, ConversationKind, Date, Lookup, PersonCard, Relation, State};
 
 use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};
+use crate::i18n::{t, tf};
 use crate::{avatar, chat_list, icons, theme};
 
 /// How the groups page sorts.
@@ -25,9 +26,9 @@ impl GroupSort {
 
     fn label(self) -> &'static str {
         match self {
-            Self::Activity => "Recent activity",
-            Self::Name => "Name (A-Z)",
-            Self::Members => "Most members",
+            Self::Activity => t("contacts.sort_activity"),
+            Self::Name => t("contacts.sort_name"),
+            Self::Members => t("contacts.sort_members"),
         }
     }
 }
@@ -64,9 +65,9 @@ pub fn group_list<'a>(state: &'a State, search: &str, sort: GroupSort) -> Vec<&'
 
 fn members_text(n: u32) -> String {
     if n == 1 {
-        "1 member".to_owned()
+        t("contacts.one_member").to_owned()
     } else {
-        format!("{n} members")
+        tf("conv.members", &[("n", &n.to_string())])
     }
 }
 
@@ -77,12 +78,16 @@ pub(super) fn groups(
     sort: &mut GroupSort,
     actions: &mut Vec<ContactsAction>,
 ) {
-    page(ui, icons::USERS_THREE, "Groups and communities", |ui, p| {
+    let title = t("contacts.groups_list");
+    page(ui, icons::USERS_THREE, title, |ui, p| {
         let list = group_list(state, search, *sort);
         ui.label(
-            RichText::new(format!("Groups ({})", list.len()))
-                .font(theme::semibold(14.0))
-                .color(p.text),
+            RichText::new(tf(
+                "contacts.groups_n",
+                &[("count", &list.len().to_string())],
+            ))
+            .font(theme::semibold(14.0))
+            .color(p.text),
         );
         ui.add_space(12.0);
         card(ui, |ui| {
@@ -104,9 +109,9 @@ pub(super) fn groups(
                 empty(
                     ui,
                     if search.is_empty() {
-                        "You are not in any group yet"
+                        t("contacts.no_groups")
                     } else {
-                        "No matches"
+                        t("common.no_matches")
                     },
                 );
                 return;
@@ -136,16 +141,20 @@ pub(super) fn groups(
 }
 
 pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
-    page(ui, icons::USER_PLUS, "Friend requests", |ui, _| {
+    let title = t("contacts.requests");
+    page(ui, icons::USER_PLUS, title, |ui, _| {
         let contacts = state.contacts();
         card(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 section_title(
                     ui,
-                    &format!("Requests received ({})", contacts.received().len()),
+                    &tf(
+                        "contacts.received_n",
+                        &[("count", &contacts.received().len().to_string())],
+                    ),
                 );
                 if contacts.received().is_empty() {
-                    empty(ui, "Your incoming request list is empty");
+                    empty(ui, t("contacts.no_received"));
                 }
                 for r in contacts.received() {
                     let busy = contacts.is_busy(&r.user);
@@ -154,13 +163,13 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         name: &r.name,
                         avatar_url: r.avatar_url.as_deref(),
                         subtitle: Some(if r.message.is_empty() {
-                            "Wants to be friend".to_owned()
+                            t("contacts.wants_friend").to_owned()
                         } else {
                             r.message.clone()
                         }),
                         buttons: &[
-                            Button::new("Decline", false).enabled(!busy),
-                            Button::new("Accept", true).enabled(!busy),
+                            Button::new(t("contacts.decline"), false).enabled(!busy),
+                            Button::new(t("contacts.accept"), true).enabled(!busy),
                         ],
                     }
                     .show(ui, state);
@@ -176,9 +185,15 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                     }
                 }
                 ui.add_space(16.0);
-                section_title(ui, &format!("Requests sent ({})", contacts.sent().len()));
+                section_title(
+                    ui,
+                    &tf(
+                        "contacts.sent_n",
+                        &[("count", &contacts.sent().len().to_string())],
+                    ),
+                );
                 if contacts.sent().is_empty() {
-                    empty(ui, "You have not sent any friend request");
+                    empty(ui, t("contacts.no_sent"));
                 }
                 for r in contacts.sent() {
                     let busy = contacts.is_busy(&r.user);
@@ -187,11 +202,11 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         name: &r.name,
                         avatar_url: r.avatar_url.as_deref(),
                         subtitle: Some(if r.message.is_empty() {
-                            "Invitation has been sent to this person".to_owned()
+                            t("contacts.invitation_sent").to_owned()
                         } else {
                             r.message.clone()
                         }),
-                        buttons: &[Button::new("Cancel request", false).enabled(!busy)],
+                        buttons: &[Button::new(t("contacts.cancel_request"), false).enabled(!busy)],
                     }
                     .show(ui, state);
                     match event {
@@ -220,25 +235,36 @@ pub const BIRTHDAY_DAYS: u32 = 30;
 
 fn when(days: u32) -> String {
     match days {
-        0 => "Today".to_owned(),
-        1 => "Tomorrow".to_owned(),
-        n => format!("In {n} days"),
+        0 => t("time.today").to_owned(),
+        1 => t("contacts.tomorrow").to_owned(),
+        n => tf("contacts.in_days", &[("n", &n.to_string())]),
     }
 }
 
 pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
-    page(ui, icons::BELL, "Birthdays", |ui, _| {
+    let title = t("contacts.birthdays");
+    page(ui, icons::BELL, title, |ui, _| {
         let today = today();
         let list = state.contacts().upcoming_birthdays(today, BIRTHDAY_DAYS);
         card(ui, |ui| {
             if list.is_empty() {
-                empty(ui, "No friend has a birthday in the next 30 days");
+                empty(
+                    ui,
+                    &tf(
+                        "contacts.no_birthdays",
+                        &[("n", &BIRTHDAY_DAYS.to_string())],
+                    ),
+                );
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let mut section = None;
                 for e in list {
-                    let heading = if e.days == 0 { "Today" } else { "Coming up" };
+                    let heading = if e.days == 0 {
+                        t("time.today")
+                    } else {
+                        t("contacts.coming_up")
+                    };
                     if section != Some(heading) {
                         section_title(ui, heading);
                         section = Some(heading);
@@ -247,14 +273,17 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                     let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());
                     let mut line = format!("{} - {}", when(e.days), e.birthday.text());
                     if let Some(age) = e.birthday.turning(today) {
-                        line = format!("{line} - turns {age}");
+                        line = format!(
+                            "{line} - {}",
+                            tf("contacts.turns", &[("age", &age.to_string())])
+                        );
                     }
                     let event = Row {
                         id: e.user.as_str(),
                         name: &name,
                         avatar_url: avatar_url.as_deref(),
                         subtitle: Some(line),
-                        buttons: &[Button::new("Message", e.days == 0)],
+                        buttons: &[Button::new(t("contacts.message"), e.days == 0)],
                     }
                     .show(ui, state);
                     if event != RowEvent::None {
@@ -271,12 +300,16 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
 }
 
 pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
-    page(ui, icons::PHONE_X, "Blocked", |ui, p| {
+    let title = t("contacts.blocked");
+    page(ui, icons::PHONE_X, title, |ui, p| {
         let contacts = state.contacts();
         ui.label(
-            RichText::new(format!("Blocked ({})", contacts.blocked().len()))
-                .font(theme::semibold(14.0))
-                .color(p.text),
+            RichText::new(tf(
+                "contacts.blocked_n",
+                &[("count", &contacts.blocked().len().to_string())],
+            ))
+            .font(theme::semibold(14.0))
+            .color(p.text),
         );
         ui.add_space(12.0);
         card(ui, |ui| {
@@ -284,9 +317,9 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                 empty(
                     ui,
                     if contacts.blocked_loaded() {
-                        "You have not blocked anyone"
+                        t("contacts.no_blocked")
                     } else {
-                        "Loading..."
+                        t("common.loading")
                     },
                 );
                 return;
@@ -298,8 +331,8 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                         id: b.user.as_str(),
                         name: &b.name,
                         avatar_url: b.avatar_url.as_deref(),
-                        subtitle: Some("Cannot message or call you".to_owned()),
-                        buttons: &[Button::new("Unblock", false).enabled(!busy)],
+                        subtitle: Some(t("contacts.blocked_desc").to_owned()),
+                        buttons: &[Button::new(t("contacts.unblock"), false).enabled(!busy)],
                     }
                     .show(ui, state);
                     match event {
@@ -318,7 +351,7 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
 /// The greeting a request carries unless the user writes one (the official client's default).
 pub fn default_greeting(state: &State) -> String {
     let name = state.account().map_or("", |a| a.display_name.as_str());
-    format!("Xin chào, mình là {name}. Kết bạn với mình nhé!")
+    tf("contacts.default_greeting", &[("name", name)])
 }
 
 pub(super) fn find(
@@ -328,58 +361,59 @@ pub(super) fn find(
     greeting: &mut Option<String>,
     actions: &mut Vec<ContactsAction>,
 ) {
-    page(
-        ui,
-        icons::MAGNIFYING_GLASS,
-        "Add friend by phone number",
-        |ui, p| {
-            card(ui, |ui| {
-                ui.horizontal(|ui| {
-                    let edit = ui.add(
-                        egui::TextEdit::singleline(phone)
-                            .id_salt("zalor-find-phone")
-                            .hint_text("Phone number")
-                            .desired_width(260.0),
-                    );
-                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                    let searching = matches!(state.contacts().lookup(), Lookup::Searching { .. });
-                    if (button(ui, "Search", true, !searching && !phone.trim().is_empty())
-                        .clicked()
-                        || enter)
-                        && !phone.trim().is_empty()
-                    {
-                        *greeting = None;
-                        actions.push(ContactsAction::Find(phone.trim().to_owned()));
-                    }
-                });
-                ui.add_space(12.0);
-                match state.contacts().lookup() {
-                    Lookup::Idle => {
-                        ui.weak("Type a phone number to find someone on Zalo.");
-                    }
-                    Lookup::Searching { .. } => {
-                        ui.horizontal(|ui| {
-                            ui.spinner();
-                            ui.weak("Searching...");
-                        });
-                    }
-                    Lookup::NotFound { phone } => {
-                        ui.label(
-                            RichText::new(format!("No Zalo account uses {phone}."))
-                                .color(p.text_secondary),
-                        );
-                    }
-                    Lookup::Failed { reason, .. } => {
-                        ui.label(RichText::new(reason).color(p.badge));
-                    }
-                    Lookup::Found(found) => {
-                        let relation = state.contacts().lookup_relation();
-                        result_card(ui, state, found, relation, greeting, actions);
-                    }
+    let title = t("contacts.find_title");
+    page(ui, icons::MAGNIFYING_GLASS, title, |ui, p| {
+        card(ui, |ui| {
+            ui.horizontal(|ui| {
+                let edit = ui.add(
+                    egui::TextEdit::singleline(phone)
+                        .id_salt("zalor-find-phone")
+                        .hint_text(t("contacts.phone_number"))
+                        .desired_width(260.0),
+                );
+                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                let searching = matches!(state.contacts().lookup(), Lookup::Searching { .. });
+                if (button(
+                    ui,
+                    t("chats.search"),
+                    true,
+                    !searching && !phone.trim().is_empty(),
+                )
+                .clicked()
+                    || enter)
+                    && !phone.trim().is_empty()
+                {
+                    *greeting = None;
+                    actions.push(ContactsAction::Find(phone.trim().to_owned()));
                 }
             });
-        },
-    );
+            ui.add_space(12.0);
+            match state.contacts().lookup() {
+                Lookup::Idle => {
+                    ui.weak(t("contacts.find_hint"));
+                }
+                Lookup::Searching { .. } => {
+                    ui.horizontal(|ui| {
+                        ui.spinner();
+                        ui.weak(t("contacts.searching"));
+                    });
+                }
+                Lookup::NotFound { phone } => {
+                    ui.label(
+                        RichText::new(tf("contacts.not_found", &[("phone", phone)]))
+                            .color(p.text_secondary),
+                    );
+                }
+                Lookup::Failed { reason, .. } => {
+                    ui.label(RichText::new(reason).color(p.badge));
+                }
+                Lookup::Found(found) => {
+                    let relation = state.contacts().lookup_relation();
+                    result_card(ui, state, found, relation, greeting, actions);
+                }
+            }
+        });
+    });
 }
 
 pub(crate) fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> egui::Response {
@@ -437,7 +471,7 @@ fn result_card(
     let is_me = state.account().is_some_and(|a| a.user_id == user);
     let busy = state.contacts().is_busy(&user);
     ui.horizontal(|ui| {
-        if !is_me && button(ui, "Message", false, true).clicked() {
+        if !is_me && button(ui, t("contacts.message"), false, true).clicked() {
             actions.push(ContactsAction::Message {
                 user: user.clone(),
                 name: found.name.clone(),
@@ -445,26 +479,27 @@ fn result_card(
             });
         }
         if is_me {
-            ui.weak("This is you.");
+            ui.weak(t("contacts.this_is_you"));
             return;
         }
         match relation {
             Relation::Friend => {
-                ui.weak("Already friends");
+                ui.weak(t("contacts.already_friends"));
             }
             Relation::RequestSent => {
-                ui.weak("Request sent");
-                if button(ui, "Cancel request", false, !busy).clicked() {
+                ui.weak(t("contacts.request_sent"));
+                if button(ui, t("contacts.cancel_request"), false, !busy).clicked() {
                     actions.push(ContactsAction::Undo(user.clone()));
                 }
             }
             Relation::RequestReceived => {
-                if button(ui, "Accept", true, !busy).clicked() {
+                if button(ui, t("contacts.accept"), true, !busy).clicked() {
                     actions.push(ContactsAction::Accept(user.clone()));
                 }
             }
             Relation::Stranger => {
-                if greeting.is_none() && button(ui, "Add friend", true, !busy).clicked() {
+                if greeting.is_none() && button(ui, t("contacts.add_friend"), true, !busy).clicked()
+                {
                     *greeting = Some(default_greeting(state));
                 }
             }
@@ -474,7 +509,7 @@ fn result_card(
         && let Some(text) = greeting
     {
         ui.add_space(8.0);
-        ui.label(RichText::new("Greeting").color(p.text_secondary));
+        ui.label(RichText::new(t("contacts.greeting")).color(p.text_secondary));
         ui.add(
             egui::TextEdit::multiline(text)
                 .id_salt("zalor-find-greeting")
@@ -483,13 +518,13 @@ fn result_card(
         );
         let mut cancel = false;
         ui.horizontal(|ui| {
-            if button(ui, "Send request", true, !busy).clicked() {
+            if button(ui, t("contacts.send_request"), true, !busy).clicked() {
                 actions.push(ContactsAction::Send {
                     user: user.clone(),
                     message: text.clone(),
                 });
             }
-            cancel = button(ui, "Cancel", false, true).clicked();
+            cancel = button(ui, t("common.cancel"), false, true).clicked();
         });
         if cancel {
             *greeting = None;

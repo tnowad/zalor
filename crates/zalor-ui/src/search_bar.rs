@@ -8,8 +8,9 @@
 use egui::{Align, Layout, RichText, Ui};
 use zalor_model::{ConvId, State};
 
+use crate::i18n::{t, tf};
 use crate::log_extras::{Highlight, icons};
-use crate::{msg_strings, theme, widgets};
+use crate::{theme, widgets};
 
 /// Pages of older history the search loads by itself looking for a first match.
 pub const AUTO_PAGES: u32 = 20;
@@ -245,7 +246,7 @@ impl SearchBar {
                     .hint_text(format!(
                         "{} {}",
                         crate::icons::MAGNIFYING_GLASS,
-                        msg_strings::SEARCH_HINT
+                        t("chat.search_hint")
                     ))
                     .desired_width((ui.available_width() - 220.0).max(120.0)),
             );
@@ -264,11 +265,14 @@ impl SearchBar {
             let status = if self.query.trim().is_empty() {
                 String::new()
             } else if let Some((at, total)) = self.nav.position() {
-                msg_strings::search_position(at, total)
+                tf(
+                    "chat.search_position",
+                    &[("current", &at.to_string()), ("total", &total.to_string())],
+                )
             } else if self.nav.is_waiting() || has_older {
-                msg_strings::SEARCH_LOADING.to_owned()
+                t("chat.search_loading").to_owned()
             } else {
-                msg_strings::SEARCH_NONE.to_owned()
+                t("common.no_matches").to_owned()
             };
             ui.label(RichText::new(status).color(p.text_secondary));
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -277,7 +281,7 @@ impl SearchBar {
                     ui,
                     crate::icons::X,
                     28.0,
-                    msg_strings::SEARCH_CLOSE,
+                    t("chat.search_close"),
                     true,
                     false,
                 )
@@ -290,7 +294,7 @@ impl SearchBar {
                     ui,
                     crate::icons::CARET_DOWN,
                     28.0,
-                    msg_strings::SEARCH_NEXT,
+                    t("chat.search_next"),
                     can,
                     false,
                 )
@@ -302,7 +306,7 @@ impl SearchBar {
                     ui,
                     icons::CARET_UP,
                     28.0,
-                    msg_strings::SEARCH_PREVIOUS,
+                    t("chat.search_previous"),
                     can || has_older,
                     false,
                 )

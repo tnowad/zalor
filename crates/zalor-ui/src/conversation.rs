@@ -95,24 +95,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
     crate::special_chat::avatar(ui, state, c, center, avatar);
     crate::presence::dot_for(ui, state, c, center, avatar);
-    if let ConversationKind::Direct { peer } = &c.kind
-        && c.special == zalor_model::SpecialChat::None
-    {
-        let hit = egui::Rect::from_center_size(center, egui::Vec2::splat(avatar));
-        let profile = ui
-            .interact(
-                hit,
-                ui.scope_id().with("header-avatar"),
-                egui::Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text("View profile");
-        if profile.clicked() {
-            actions.push(ConversationAction::Contacts(
-                crate::contacts::ContactsAction::Profile(peer.clone()),
-            ));
-        }
-    }
+    actions.extend(avatar_click(ui, c, center, avatar));
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
     // Info and the two call buttons; wide: search too, and "add members" in a group.
     let buttons = match (chrome.compact, direct) {
@@ -182,6 +165,31 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     actions
 }
 
+/// The header avatar of a 1-1 chat with a person: a click opens their profile.
+fn avatar_click(
+    ui: &Ui,
+    c: &Conversation,
+    center: egui::Pos2,
+    size: f32,
+) -> Option<ConversationAction> {
+    let ConversationKind::Direct { peer } = &c.kind else {
+        return None;
+    };
+    if c.special != zalor_model::SpecialChat::None {
+        return None;
+    }
+    let hit = egui::Rect::from_center_size(center, egui::Vec2::splat(size));
+    ui.interact(
+        hit,
+        ui.scope_id().with("header-avatar"),
+        egui::Sense::click(),
+    )
+    .on_hover_cursor(egui::CursorIcon::PointingHand)
+    .on_hover_text(t("chat.view_profile"))
+    .clicked()
+    .then(|| ConversationAction::Contacts(crate::contacts::ContactsAction::Profile(peer.clone())))
+}
+
 /// The header's icon buttons, right to left: info panel, search, then voice and video call
 /// (1-1 chats) or add member (groups). Compact headers keep only the info panel and the calls.
 fn header_buttons(
@@ -217,7 +225,7 @@ fn header_buttons(
                 ui,
                 crate::icons::MAGNIFYING_GLASS,
                 32.0,
-                crate::msg_strings::SEARCH_BUTTON_HINT,
+                t("chat.search_hint"),
                 true,
                 chrome.search_open,
             )
@@ -230,7 +238,7 @@ fn header_buttons(
         let hint = match (idle, direct) {
             (false, _) => t("conv.call_running"),
             (true, true) => t("conv.voice_call"),
-            (true, false) => "Group voice call",
+            (true, false) => t("group_call.voice_call"),
         };
         if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
             actions.push(ConversationAction::Call);
@@ -238,7 +246,7 @@ fn header_buttons(
         let hint = match (idle, direct) {
             (false, _) => t("conv.call_running"),
             (true, true) => t("conv.video_call"),
-            (true, false) => "Group video call",
+            (true, false) => t("group_call.video_call"),
         };
         if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
             actions.push(ConversationAction::VideoCall);
@@ -249,7 +257,7 @@ fn header_buttons(
                 ui,
                 crate::icons::USER_PLUS,
                 32.0,
-                crate::msg_strings::ADD_MEMBERS_HINT,
+                t("info.add_members"),
                 true,
                 false,
             )
@@ -386,10 +394,7 @@ impl ConversationView {
                         ui.weak(t("conv.syncing"));
                     } else if ui
                         .link(t("conv.sync_phone"))
-                        .on_hover_text(
-                            "Copies your message history from the Zalo app on your phone. \
-                             The phone asks you to confirm.",
-                        )
+                        .on_hover_text(t("chat.sync_phone_tip"))
                         .clicked()
                     {
                         actions.push(ConversationAction::SyncFromPhone);

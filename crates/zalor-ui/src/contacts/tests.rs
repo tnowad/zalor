@@ -496,7 +496,7 @@ fn a_birthday_today_shows_in_the_chat() {
 fn blocked_page_lists_and_unblocks() {
     let (mut bench, commands) = bench();
     let output = click(&mut bench, "Blocked");
-    assert!(painted(&output, "Loading..."), "{:?}", texts(&output));
+    assert!(painted(&output, "Loading…"), "{:?}", texts(&output));
     apply(&bench, ContactsEvent::BlockedLoaded(Vec::new()));
     let output = frames(&mut bench, 2);
     assert!(painted(&output, "You have not blocked anyone"));
@@ -541,7 +541,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
         }]
     );
     let output = frames(&mut bench, 2);
-    assert!(painted(&output, "Searching..."), "{:?}", texts(&output));
+    assert!(painted(&output, "Searching…"), "{:?}", texts(&output));
     apply(
         &bench,
         ContactsEvent::LookupDone {
@@ -573,7 +573,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     let sent = drain(&commands);
     assert!(
         matches!(&sent[..], [ContactsCommand::SendRequest { user, message }]
-            if user.as_str() == "77" && message.starts_with("Xin chào, mình là Tôi")),
+            if user.as_str() == "77" && message.starts_with("Hi, my name is Tôi")),
         "{sent:?}"
     );
     // The answer turns the card into "Request sent".

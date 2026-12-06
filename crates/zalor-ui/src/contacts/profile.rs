@@ -6,6 +6,7 @@ use zalor_model::{ConvId, Gender, Relation, State, UserId};
 
 use super::ContactsAction;
 use super::pages::{button, default_greeting};
+use crate::i18n::{t, tf};
 use crate::{avatar, modal, theme};
 
 pub(super) struct ProfileDialog {
@@ -26,9 +27,16 @@ impl ProfileDialog {
     pub fn show(&mut self, ctx: &egui::Context, state: &State) -> (Vec<ContactsAction>, bool) {
         let mut actions = Vec::new();
         let mut done = false;
-        let ((), closed) = modal::show(ctx, "zalor-profile", "Profile", 400.0, true, |ui| {
-            done = self.body(ui, state, &mut actions);
-        });
+        let ((), closed) = modal::show(
+            ctx,
+            "zalor-profile",
+            t("profile.title"),
+            400.0,
+            true,
+            |ui| {
+                done = self.body(ui, state, &mut actions);
+            },
+        );
         (actions, closed || done)
     }
 
@@ -85,14 +93,14 @@ impl ProfileDialog {
             .birthday(&user)
             .or_else(|| card.and_then(|c| c.birthday));
         let rows = [
-            ("Phone", card.and_then(|c| c.phone.clone())),
-            ("Birthday", birthday.map(|b| b.text())),
+            (t("account.phone"), card.and_then(|c| c.phone.clone())),
+            (t("profile.birthday"), birthday.map(|b| b.text())),
             (
-                "Gender",
+                t("profile.gender"),
                 card.and_then(|c| c.gender).map(|g| {
                     match g {
-                        Gender::Male => "Male",
-                        Gender::Female => "Female",
+                        Gender::Male => t("profile.male"),
+                        Gender::Female => t("profile.female"),
                     }
                     .to_owned()
                 }),
@@ -111,7 +119,7 @@ impl ProfileDialog {
         if details.is_none_or(|d| !d.loaded) {
             ui.horizontal(|ui| {
                 ui.spinner();
-                ui.weak("Loading...");
+                ui.weak(t("common.loading"));
             });
         }
 
@@ -127,9 +135,12 @@ impl ProfileDialog {
         if !mutual.is_empty() {
             ui.add_space(8.0);
             ui.label(
-                RichText::new(format!("Groups in common ({})", mutual.len()))
-                    .font(theme::semibold(14.0))
-                    .color(p.text),
+                RichText::new(tf(
+                    "profile.mutual_groups_n",
+                    &[("count", &mutual.len().to_string())],
+                ))
+                .font(theme::semibold(14.0))
+                .color(p.text),
             );
             for (conv, group) in mutual.iter().take(8) {
                 if ui.link(*group).clicked() {
@@ -153,7 +164,7 @@ impl ProfileDialog {
         };
         let mut close = false;
         ui.horizontal_wrapped(|ui| {
-            if button(ui, "Message", true, true).clicked() {
+            if button(ui, t("contacts.message"), true, true).clicked() {
                 actions.push(ContactsAction::Message {
                     user: user.clone(),
                     name: name.clone(),
@@ -163,21 +174,21 @@ impl ProfileDialog {
             }
             match relation {
                 Relation::Stranger if self.greeting.is_none() => {
-                    if button(ui, "Add friend", false, !busy).clicked() {
+                    if button(ui, t("contacts.add_friend"), false, !busy).clicked() {
                         self.greeting = Some(default_greeting(state));
                     }
                 }
                 Relation::Friend | Relation::Stranger => {}
                 Relation::RequestSent => {
-                    if button(ui, "Cancel request", false, !busy).clicked() {
+                    if button(ui, t("contacts.cancel_request"), false, !busy).clicked() {
                         actions.push(ContactsAction::Undo(user.clone()));
                     }
                 }
                 Relation::RequestReceived => {
-                    if button(ui, "Decline", false, !busy).clicked() {
+                    if button(ui, t("contacts.decline"), false, !busy).clicked() {
                         actions.push(ContactsAction::Decline(user.clone()));
                     }
-                    if button(ui, "Accept", true, !busy).clicked() {
+                    if button(ui, t("contacts.accept"), true, !busy).clicked() {
                         actions.push(ContactsAction::Accept(user.clone()));
                     }
                 }
@@ -195,13 +206,13 @@ impl ProfileDialog {
             );
             let mut cancel = false;
             ui.horizontal(|ui| {
-                if button(ui, "Send request", true, !busy).clicked() {
+                if button(ui, t("contacts.send_request"), true, !busy).clicked() {
                     actions.push(ContactsAction::Send {
                         user: user.clone(),
                         message: text.clone(),
                     });
                 }
-                cancel = button(ui, "Cancel", false, true).clicked();
+                cancel = button(ui, t("common.cancel"), false, true).clicked();
             });
             if cancel {
                 self.greeting = None;
@@ -218,16 +229,16 @@ impl ProfileDialog {
         let feed = contacts.is_feed_blocked(&user);
         ui.horizontal_wrapped(|ui| {
             if blocked {
-                if button(ui, "Unblock", false, !busy).clicked() {
+                if button(ui, t("contacts.unblock"), false, !busy).clicked() {
                     actions.push(ContactsAction::Unblock(user.clone()));
                 }
-            } else if button(ui, "Block messages and calls", false, !busy).clicked() {
+            } else if button(ui, t("profile.block"), false, !busy).clicked() {
                 actions.push(ContactsAction::Block(user.clone()));
             }
             let label = if feed {
-                "Let them view my diary"
+                t("profile.show_diary")
             } else {
-                "Hide my diary from them"
+                t("profile.hide_diary")
             };
             if button(ui, label, false, !busy).clicked() {
                 actions.push(ContactsAction::FeedBlock {
@@ -238,7 +249,7 @@ impl ProfileDialog {
         });
         if blocked {
             ui.add_space(4.0);
-            ui.weak("This person cannot message or call you.");
+            ui.weak(t("profile.blocked_note"));
         }
         ui.add_space(12.0);
         close

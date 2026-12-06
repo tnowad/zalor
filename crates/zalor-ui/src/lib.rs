@@ -48,7 +48,6 @@ mod message_parts;
 mod modal;
 mod model;
 pub mod mute;
-mod msg_strings;
 mod new_group;
 #[cfg(test)]
 mod perf_tests;
@@ -60,10 +59,10 @@ mod rail;
 mod reactions;
 #[cfg(test)]
 mod responsive_tests;
-mod search_panel;
-mod settings_ui;
 mod search_bar;
+mod search_panel;
 mod seen_dialog;
+mod settings_ui;
 mod shell;
 pub mod shortcuts;
 #[cfg(test)]

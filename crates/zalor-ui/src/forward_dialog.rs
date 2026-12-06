@@ -4,8 +4,9 @@ use egui::{Align, Context, Layout, RichText, Ui, vec2};
 use zalor_model::text::matches_search;
 use zalor_model::{ConvId, ConversationKind, State};
 
+use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
-use crate::{modal, msg_strings, theme};
+use crate::{modal, theme};
 
 /// What the dialog asks for when Forward is clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -41,7 +42,9 @@ pub fn candidates(state: &State, search: &str) -> Vec<PickRow> {
             name: c.name.clone(),
             avatar: PickAvatar::Chat(c.id.clone()),
             detail: match c.kind {
-                ConversationKind::Group { member_count } => format!("{member_count} members"),
+                ConversationKind::Group { member_count } => {
+                    tf("conv.members", &[("n", &member_count.to_string())])
+                }
                 ConversationKind::Direct { .. } => String::new(),
             },
         })
@@ -80,7 +83,7 @@ impl ForwardDialog {
         let (send, closed) = modal::show(
             ctx,
             "zalor-forward",
-            msg_strings::FORWARD_TITLE,
+            t("chat.forward_title"),
             420.0,
             true,
             |ui| self.body(ui, state),
@@ -107,7 +110,7 @@ impl ForwardDialog {
             });
             ui.add_space(6.0);
         }
-        picker::search_field(ui, &mut self.search, msg_strings::FORWARD_SEARCH_HINT);
+        picker::search_field(ui, &mut self.search, t("chat.forward_search"));
         ui.add_space(6.0);
         ui.separator();
         let rows = candidates(state, &self.search);
@@ -124,7 +127,7 @@ impl ForwardDialog {
             ui.add_space(16.0);
             ui.add(
                 egui::TextEdit::singleline(&mut self.note)
-                    .hint_text(msg_strings::FORWARD_NOTE_HINT)
+                    .hint_text(t("chat.forward_note"))
                     .desired_width(ui.available_width() - 16.0),
             );
         });
@@ -134,13 +137,17 @@ impl ForwardDialog {
             |ui| {
                 ui.add_space(16.0);
                 let button =
-                    egui::Button::new(RichText::new(msg_strings::FORWARD_SEND).color(p.on_primary))
+                    egui::Button::new(RichText::new(t("chat.forward")).color(p.on_primary))
                         .fill(p.primary);
                 if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
                     send = true;
                 }
                 ui.label(
-                    RichText::new(msg_strings::selected(self.picked.len())).color(p.text_secondary),
+                    RichText::new(tf(
+                        "newgroup.selected",
+                        &[("n", &self.picked.len().to_string())],
+                    ))
+                    .color(p.text_secondary),
                 );
             },
         );

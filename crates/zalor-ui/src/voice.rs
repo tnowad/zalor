@@ -276,7 +276,9 @@ pub fn after_frame(
                     let bytes = bytes.clone();
                     deck.on_bytes(&url, bytes);
                 }
-                Some(Media::Failed) => deck.on_failed(&url, "download failed"),
+                Some(Media::Failed) => {
+                    deck.on_failed(&url, crate::i18n::t("chat.voice_download_failed"));
+                }
                 // Not asked for yet (a retry after a failure): ask now.
                 None => commands.extend(state.request_media(&url)),
                 Some(Media::Pending) => {}
@@ -357,9 +359,9 @@ pub fn paint(
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(if playing {
-            crate::msg_strings::VOICE_PAUSE
+            crate::i18n::t("chat.voice_pause")
         } else {
-            crate::msg_strings::VOICE_PLAY
+            crate::i18n::t("chat.voice_play")
         });
     let wave_response = ui
         .interact(
@@ -412,7 +414,9 @@ pub fn paint(
     // The duration, or position / duration while it is the message in the player.
     let total = u64::from(attachment.duration_ms);
     let label = match (&entry, position) {
-        (Some(Entry::Unsupported(format)), _) => crate::msg_strings::voice_unsupported(format),
+        (Some(Entry::Unsupported(format)), _) => {
+            crate::i18n::tf("chat.voice_unsupported", &[("format", format)])
+        }
         (Some(Entry::Failed(reason)), _) => reason.clone(),
         (_, Some(pos)) => format!(
             "{} / {}",

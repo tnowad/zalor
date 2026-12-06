@@ -22,6 +22,7 @@ use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, ScrollArea, Sense,
 use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{ConvId, Profile, State, UserId};
 
+use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::{avatar, chat_list, icons, theme};
 
@@ -52,12 +53,12 @@ impl ContactsTab {
 
     pub(crate) fn label(self) -> &'static str {
         match self {
-            Self::Friends => "Friends",
-            Self::Groups => "Groups and communities",
-            Self::Requests => "Friend requests",
-            Self::Birthdays => "Birthdays",
-            Self::Blocked => "Blocked",
-            Self::Find => "Add friend",
+            Self::Friends => t("contacts.friends"),
+            Self::Groups => t("contacts.groups"),
+            Self::Requests => t("contacts.requests"),
+            Self::Birthdays => t("contacts.birthdays"),
+            Self::Blocked => t("contacts.blocked"),
+            Self::Find => t("contacts.find"),
         }
     }
 
@@ -157,7 +158,7 @@ impl ContactsView {
         // Not in the contacts API: kept as a placeholder, as the official client lists it.
         let (rect, response) =
             ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::hover());
-        response.on_hover_text("Coming soon");
+        response.on_hover_text(t("contacts.coming_soon"));
         ui.painter().text(
             Pos2::new(rect.min.x + 22.0, rect.center().y),
             Align2::CENTER_CENTER,
@@ -168,7 +169,7 @@ impl ContactsView {
         ui.painter().text(
             Pos2::new(rect.min.x + 42.0, rect.center().y),
             Align2::LEFT_CENTER,
-            "Group invitations",
+            t("contacts.invitations"),
             theme::regular(14.0),
             p.text_secondary,
         );
@@ -205,11 +206,12 @@ impl ContactsView {
     /// The friends page.
     fn friends(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
         let search = &mut self.search;
-        page(ui, icons::ADDRESS_BOOK, "Friends list", |ui, p| {
+        let title = t("contacts.friends_list");
+        page(ui, icons::ADDRESS_BOOK, title, |ui, p| {
             let groups = grouped(state, search);
             let count: usize = groups.iter().map(|(_, g)| g.len()).sum();
             ui.label(
-                egui::RichText::new(format!("Friends ({count})"))
+                egui::RichText::new(tf("contacts.friends_n", &[("count", &count.to_string())]))
                     .font(theme::semibold(14.0))
                     .color(p.text),
             );
@@ -221,9 +223,9 @@ impl ContactsView {
                     empty(
                         ui,
                         if search.is_empty() {
-                            "No friends loaded yet"
+                            t("contacts.none_loaded")
                         } else {
-                            "No matches"
+                            t("common.no_matches")
                         },
                     );
                     return;
@@ -240,13 +242,13 @@ impl ContactsView {
                             let subtitle = state
                                 .contacts()
                                 .is_blocked(&person.user_id)
-                                .then_some("Blocked".to_owned());
+                                .then(|| t("contacts.blocked_tag").to_owned());
                             let event = Row {
                                 id: person.user_id.as_str(),
                                 name: &person.display_name,
                                 avatar_url: person.avatar_url.as_deref(),
                                 subtitle,
-                                buttons: &[Button::new("Profile", false)],
+                                buttons: &[Button::new(t("contacts.profile"), false)],
                             }
                             .show(ui, state);
                             match event {

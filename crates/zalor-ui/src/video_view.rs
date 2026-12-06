@@ -12,7 +12,7 @@
 
 use std::collections::HashMap;
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use egui::{
     Color32, ColorImage, CornerRadius, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui,
     Vec2, pos2, vec2,
@@ -177,7 +177,7 @@ pub fn screen_sources() -> Vec<ScreenSource> {
             let name = m
                 .friendly_name()
                 .or_else(|_| m.name())
-                .unwrap_or_else(|_| format!("Screen {}", i + 1));
+                .unwrap_or_else(|_| tf("call.screen_n", &[("n", &(i + 1).to_string())]));
             out.push(ScreenSource::Monitor { id, name });
         }
     }
@@ -388,7 +388,7 @@ impl VideoView {
             painter.rect_filled(*rect, 8.0, Color32::from_gray(38));
             let (name, tex, muted, speaking, state, user, url) = if i == 0 {
                 (
-                    "You".to_owned(),
+                    t("group_call.you").to_owned(),
                     self.local.handle.as_ref(),
                     call.muted,
                     false,
@@ -400,7 +400,7 @@ impl VideoView {
             } else {
                 let m = members[i - 1];
                 let name = if m.name.is_empty() {
-                    "Member".to_owned()
+                    t("group_call.member").to_owned()
                 } else {
                     m.name.clone()
                 };
@@ -440,8 +440,12 @@ impl VideoView {
                 label = format!("{} {label}", icons::MICROPHONE_SLASH);
             }
             match state {
-                CallMemberState::Calling => label = format!("{label} · calling…"),
-                CallMemberState::Ringing => label = format!("{label} · ringing…"),
+                CallMemberState::Calling => {
+                    label = tf("group_call.member_calling", &[("name", &label)]);
+                }
+                CallMemberState::Ringing => {
+                    label = tf("group_call.member_ringing", &[("name", &label)]);
+                }
                 _ => {}
             }
             painter.text(
@@ -472,10 +476,10 @@ impl VideoView {
 
     /// "You are sharing …" at the top of the stage, with a stop button.
     fn sharing_line(&mut self, ui: &mut Ui, stage: Rect) -> Option<CallAction> {
-        let what = self
-            .shared
-            .as_ref()
-            .map_or_else(|| "your screen".to_owned(), |s| s.label().to_owned());
+        let what = self.shared.as_ref().map_or_else(
+            || t("call.your_screen").to_owned(),
+            |s| s.label().to_owned(),
+        );
         let rect = Rect::from_center_size(
             pos2(stage.center().x, stage.min.y + 26.0),
             vec2(stage.width().min(520.0), 36.0),
@@ -488,14 +492,14 @@ impl VideoView {
                 .layout(egui::Layout::left_to_right(egui::Align::Center)),
         );
         child.label(
-            RichText::new(format!("You are sharing {what}"))
+            RichText::new(tf("call.sharing", &[("what", &what)]))
                 .color(Color32::WHITE)
                 .font(theme::semibold(13.0)),
         );
         let mut action = None;
         child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             if ui
-                .add(filled("Stop sharing", RED).min_size(vec2(96.0, 26.0)))
+                .add(filled(t("call.stop_sharing"), RED).min_size(vec2(96.0, 26.0)))
                 .clicked()
             {
                 action = Some(CallAction::ShareScreen(None));
@@ -554,19 +558,19 @@ impl VideoView {
         }
         if share {
             if call.sharing {
-                if ui.add(button("Stop sharing", grey)).clicked() {
+                if ui.add(button(t("call.stop_sharing"), grey)).clicked() {
                     action = Some(CallAction::ShareScreen(None));
                 }
             } else if ui
-                .add(button("Share screen", grey))
-                .on_hover_text("Show a screen or a window instead of your camera")
+                .add(button(t("call.share_screen"), grey))
+                .on_hover_text(t("call.share_screen_tip"))
                 .clicked()
             {
                 self.picker = Some((self.sources)());
             }
         }
         let leave = if call.group.is_some() {
-            "Leave"
+            t("group_call.leave")
         } else {
             t("call.hang_up")
         };
@@ -603,19 +607,19 @@ impl VideoView {
         modal::show(
             ctx,
             "zalor-share-picker",
-            "Share your screen",
+            t("call.share_title"),
             420.0,
             true,
             |ui| {
                 let p = theme::palette(ui);
                 ui.add_space(8.0);
                 if sources.is_empty() {
-                    ui.label(
-                        RichText::new("Nothing to share: no screen or window could be listed.")
-                            .color(p.text_secondary),
-                    );
+                    ui.label(RichText::new(t("call.share_nothing")).color(p.text_secondary));
                 }
-                for (heading, monitors) in [("Screens", true), ("Windows", false)] {
+                for (heading, monitors) in [
+                    (t("call.share_screens"), true),
+                    (t("call.share_windows"), false),
+                ] {
                     let items: Vec<&ScreenSource> = sources
                         .iter()
                         .filter(|s| matches!(s, ScreenSource::Monitor { .. }) == monitors)
@@ -643,7 +647,7 @@ impl VideoView {
                     }
                     ui.add_space(8.0);
                 }
-                if ui.button("Cancel").clicked() {
+                if ui.button(t("common.cancel")).clicked() {
                     close = true;
                 }
                 ui.add_space(8.0);
@@ -695,7 +699,7 @@ impl VideoView {
                         );
                     }
                 }
-                if response.on_hover_text("Open the call").clicked() {
+                if response.on_hover_text(t("call.open_call")).clicked() {
                     self.minimized = false;
                 }
             });

@@ -5,7 +5,8 @@ use egui::{Align2, Pos2, ScrollArea, Sense, Stroke, Ui, vec2};
 use zalor_model::{ConvId, State, UserId};
 
 use crate::avatar::Avatar;
-use crate::{icons, msg_strings, theme};
+use crate::i18n::t;
+use crate::{icons, theme};
 
 /// Who a row draws the avatar of.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -66,7 +67,7 @@ pub fn list(
         .show(ui, |ui| {
             if rows.is_empty() {
                 ui.add_space(12.0);
-                ui.vertical_centered(|ui| ui.weak(msg_strings::NOBODY_FOUND));
+                ui.vertical_centered(|ui| ui.weak(t("newgroup.nobody_found")));
             }
             for row in rows {
                 let on = picked.contains(&row.key);
