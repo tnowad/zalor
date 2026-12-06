@@ -272,22 +272,23 @@ There is no DH or ZRTP-style key agreement. The server hands both sides the same
 and the ROC is tracked per RFC 3711 §3.3.1. **[V-engine]** (`srtp-aes.js`, vectors in
 `tests/js_vectors.rs`). In practice the server can decrypt the media.
 
-Open question (live test 2026-12-06): the first incoming call answered by zalor failed in both
-directions. Every packet from the phone failed authentication (606 audio, 157 video), and the phone
-played none of ours. zalor's derivation, framing and ROC tracking match the engine byte for byte
-(`tests/callee_keys.rs` decrypts packets made by the engine's own `srtp-aes.js`), so the suspect
-is the key **input** on the callee side. `srtp-aes.js` notes that `parseCallConfig` takes the key
-from `zrtc_config.srtpKey` when it is set, and falls back to the session only otherwise. The
-`request` control also carries the session twice, as `session` and as `params.sessId`.
-**[I]**
+Key source, **verified live (2026-12-06)**: when `zrtc_config.srtpKey` is non-empty it is the key
+input (`parseCallConfig`); the session id is used only when `srtpKey` is empty. The first incoming
+call answered by zalor failed both ways because zalor keyed with the session: the request had a
+152-char session and a 30-char `srtpKey` (`srtpMode 1`), and the phone's packets authenticated
+only with `srtpKey`. With it, both directions worked: audio tx 16474 / rx 16380 and video tx 8166
+/ rx 28873, `rx_bad` 0. **[V-live]** The `request` control also carries the session twice, as
+`session` and as `params.sessId`.
 
-zalor's `RelaySession` therefore keeps a key ring: the session first, then `params.sessId` when
-it differs, then `zrtc_config.srtpKey`. A peer packet that fails with the active key is tried
-with the engine's fallback ROCs (0, guess ± 1), then with the other keys. If the active key never
-authenticated a packet and another key does, that key becomes the active one for sending too.
-The HMAC tag makes a false match negligible. The app logs the key source (never the bytes), the
-`zrtc_config` SRTP switches, the shape of the `request` control, and the first bad packets
-(MsgType, length, RTP fixed header, SSRC owner, reason) at debug level.
+zalor's `RelaySession` therefore sends with `srtpKey` from the first packet when it is non-empty,
+and with the session otherwise, on both sides (the caller reads `zrtc_config` from the 401
+answer). It keeps a key ring as a safety net: the other keys (the session, then `params.sessId`)
+follow. A peer packet that fails with the active key is tried with the engine's fallback ROCs
+(0, guess ± 1), then with the other keys. If the active key never authenticated a packet and
+another key does, that key becomes the active one for sending too. The HMAC tag makes a false
+match negligible. The app logs the key source (never the bytes), the `zrtc_config` SRTP switches,
+the shape of the `request` control, and the first bad packets (MsgType, length, RTP fixed header,
+SSRC owner, reason) at debug level.
 
 ### 4.4 RTP
 

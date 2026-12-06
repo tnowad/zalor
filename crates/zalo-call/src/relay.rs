@@ -192,7 +192,7 @@ impl core::fmt::Display for KeySource {
     }
 }
 
-/// Every key the peer may use, the primary ([`KeySource::Session`]) first.
+/// Every key the peer may use, the one we send with first.
 struct KeyRing {
     candidates: Vec<KeyCandidate>,
     /// The one we send with ([`RelaySession`]'s `keys`).
@@ -420,26 +420,26 @@ impl std::fmt::Debug for RelaySession {
 
 const SEEN_MAX: usize = 256;
 
-/// The primary key (already derived) and the alternates: other session ids,
-/// then `zrtc_config.srtpKey`. Duplicates and strings under 30 bytes are left
+/// Every key the peer may use, the one we send with first. The official rule
+/// (`parseCallConfig`): a non-empty `zrtc_config.srtpKey` is the key, and the
+/// session id only when it is empty. Then come the session id and the other
+/// session ids as fallbacks. Duplicates and strings under 30 bytes are left
 /// out.
-fn key_candidates(params: &MediaParams, primary: &SessionKeys) -> Vec<KeyCandidate> {
-    let mut out = vec![KeyCandidate {
-        source: KeySource::Session,
-        len: params.sess_id.len(),
-        keys: primary.clone(),
-    }];
+fn key_candidates(params: &MediaParams) -> Vec<KeyCandidate> {
     let srtp_key = params
         .zrtc_config
         .get("srtpKey")
         .and_then(serde_json::Value::as_str)
+        .filter(|k| !k.is_empty())
         .map(|k| (KeySource::SrtpKey, k));
+    let session = std::iter::once((KeySource::Session, params.sess_id.as_str()));
     let alts = params
         .alt_sess_ids
         .iter()
         .enumerate()
         .map(|(i, s)| (KeySource::AltSession(i), s.as_str()));
-    for (source, s) in alts.chain(srtp_key) {
+    let mut out: Vec<KeyCandidate> = Vec::new();
+    for (source, s) in srtp_key.into_iter().chain(session).chain(alts) {
         let Ok(master) = srtp::master_from_sess_id(s.as_bytes()) else {
             continue;
         };
@@ -478,10 +478,10 @@ fn log_key_setup(params: &MediaParams, candidates: &[KeyCandidate]) {
         None => "absent".to_owned(),
     };
     log::info!(
-        "call {}: SRTP keys from {} ({} chars), {} alternate(s) {alts:?}; we send SSRC {} (our media uid), expect SSRC {} (peer); zrtc_config srtpMode {} srtpNoSeq {} audSrtpNoSeq {} srtpKey {srtp_key}",
+        "call {}: SRTP keys from {} ({} chars), {} fallback(s) {alts:?}; we send SSRC {} (our media uid), expect SSRC {} (peer); zrtc_config srtpMode {} srtpNoSeq {} audSrtpNoSeq {} srtpKey {srtp_key}",
         params.call_id,
-        KeySource::Session,
-        params.sess_id.len(),
+        candidates[0].source,
+        candidates[0].len,
         alts.len(),
         params.local_uid,
         params.peer_uid,
@@ -507,9 +507,12 @@ impl RelaySession {
         ts0: u32,
     ) -> Result<Self, RelayError> {
         let sess_id = params.sess_id.as_bytes().to_vec();
-        let master = srtp::master_from_sess_id(&sess_id).map_err(|_| RelayError::NoKey)?;
-        let keys = srtp::session_keys(master).map_err(|e| RelayError::Srtp(e.to_string()))?;
-        let key_candidates = key_candidates(params, &keys);
+        let key_candidates = key_candidates(params);
+        let keys = key_candidates
+            .first()
+            .ok_or(RelayError::NoKey)?
+            .keys
+            .clone();
         log_key_setup(params, &key_candidates);
         let servers: Vec<Server> = params
             .servers

@@ -78,10 +78,10 @@ fn callee_params(alt: &[&str], zrtc_config: Value) -> MediaParams {
 }
 
 /// The relay's answer to the callee's `InitZRTP` (cmd 12).
-fn init_reply(token: u32) -> Vec<u8> {
+fn init_reply(cmd: u16, token: u32) -> Vec<u8> {
     let mut b = ControlHeader {
         msg_type: msg_type::SERVER_REPLY,
-        ..ControlHeader::new(command::INIT_CALL_CALLEE)
+        ..ControlHeader::new(cmd)
     }
     .build()
     .to_vec();
@@ -105,18 +105,19 @@ fn transmits(s: &mut RelaySession) -> Vec<Transmit> {
 /// A callee session that answered: `InitZRTP` to the caller's relay, its
 /// reply, then `start(None)` (the callee keeps the caller's relay).
 fn started_callee(params: &MediaParams, t0: Instant) -> RelaySession {
+    started(params, command::INIT_CALL_CALLEE, CALLEE_UID, t0)
+}
+
+fn started(params: &MediaParams, cmd: u16, uid: u32, t0: Instant) -> RelaySession {
     let mut s = RelaySession::new(params, RelayConfig::default(), 100, 7).unwrap();
     s.prepare(t0);
     let tx = transmits(&mut s);
     let Some(Packet::Control(cp)) = zrtp::unwrap_packet(&tx[0].data) else {
         panic!("InitZRTP expected")
     };
-    assert_eq!(cp.header.cmd, command::INIT_CALL_CALLEE);
-    assert_eq!(
-        cp.header.uid, CALLEE_UID,
-        "the header carries our media uid"
-    );
-    s.handle_datagram(relay_addr(), &init_reply(0xabcd), t0);
+    assert_eq!(cp.header.cmd, cmd);
+    assert_eq!(cp.header.uid, uid, "the header carries our media uid");
+    s.handle_datagram(relay_addr(), &init_reply(cmd, 0xabcd), t0);
     s.handle_timeout(t0 + RelayConfig::default().init_wait);
     assert!(
         events(&mut s)
@@ -147,7 +148,7 @@ fn audio_payloads(ev: &[RelayEvent]) -> Vec<(u32, Vec<u8>)> {
 
 /// What we send: `MsgType 3 | token | SRTP`; decrypt it as the phone would,
 /// with the keys of `sess`, and check the SSRC is our media uid.
-fn phone_reads_our_audio(s: &mut RelaySession, sess: &str) -> bool {
+fn reads_our_audio(s: &mut RelaySession, sess: &str, ssrc: u32) -> bool {
     s.send_audio(b"our opus").unwrap();
     let tx = transmits(s);
     let up = tx
@@ -162,9 +163,13 @@ fn phone_reads_our_audio(s: &mut RelaySession, sess: &str) -> bool {
     let Some(u) = srtp::unprotect_rtp(&up.data[5..], &keys, 0) else {
         return false;
     };
-    assert_eq!(u.ssrc, CALLEE_UID);
+    assert_eq!(u.ssrc, ssrc);
     assert_eq!(u.payload, b"our opus");
     true
+}
+
+fn phone_reads_our_audio(s: &mut RelaySession, sess: &str) -> bool {
+    reads_our_audio(s, sess, CALLEE_UID)
 }
 
 #[test]
@@ -208,14 +213,69 @@ fn callee_switches_to_params_sess_id_when_the_caller_keyed_with_it() {
     assert!(phone_reads_our_audio(&mut s, OTHER));
 }
 
+/// The official rule: a non-empty `srtpKey` is the key from the first packet,
+/// for sending too, before anything arrives.
 #[test]
-fn callee_switches_to_zrtc_config_srtp_key() {
+fn callee_sends_with_srtp_key_from_the_first_packet() {
     let t0 = Instant::now();
     let mut s = started_callee(&callee_params(&[], json!({"srtpKey": OTHER})), t0);
+    assert_eq!(s.key_source(), KeySource::SrtpKey);
+    assert!(phone_reads_our_audio(&mut s, OTHER));
     s.handle_datagram(relay_addr(), &down(msg_type::AUDIO_RTP_DOWN, A_OTHER), t0);
     assert_eq!(audio_payloads(&events(&mut s)).len(), 1);
     assert_eq!(s.key_source(), KeySource::SrtpKey);
-    assert!(phone_reads_our_audio(&mut s, OTHER));
+    assert_eq!(s.stats().rx_rescued, 0);
+}
+
+#[test]
+fn callee_falls_back_to_the_session_when_srtp_key_is_empty() {
+    let t0 = Instant::now();
+    for cfg in [json!({"srtpKey": ""}), json!({"srtpMode": 1})] {
+        let mut s = started_callee(&callee_params(&[], cfg), t0);
+        assert_eq!(s.key_source(), KeySource::Session);
+        assert!(phone_reads_our_audio(&mut s, SESSION));
+    }
+}
+
+/// A peer that keyed with the session despite an `srtpKey` still gets through
+/// (the ring's fallback), and then both ways follow it.
+#[test]
+fn callee_falls_back_to_the_session_when_the_peer_used_it() {
+    let t0 = Instant::now();
+    let mut s = started_callee(&callee_params(&[], json!({"srtpKey": OTHER})), t0);
+    s.handle_datagram(relay_addr(), &down(msg_type::AUDIO_RTP_DOWN, A_SESSION), t0);
+    assert_eq!(audio_payloads(&events(&mut s)).len(), 1);
+    assert_eq!(s.key_source(), KeySource::Session);
+    assert!(phone_reads_our_audio(&mut s, SESSION));
+}
+
+fn caller_params(zrtc_config: Value) -> MediaParams {
+    MediaParams {
+        role: Role::Caller,
+        local_uid: CALLER_UID,
+        peer_uid: CALLEE_UID,
+        alt_sess_ids: vec![],
+        zrtc_config,
+        ..callee_params(&[], Value::Null)
+    }
+}
+
+#[test]
+fn caller_sends_with_srtp_key_when_the_401_answer_has_one() {
+    let t0 = Instant::now();
+    let p = caller_params(json!({"srtpMode": 1, "srtpKey": OTHER}));
+    let mut s = started(&p, command::INIT_CALL_CALLER, CALLER_UID, t0);
+    assert_eq!(s.key_source(), KeySource::SrtpKey);
+    assert!(reads_our_audio(&mut s, OTHER, CALLER_UID));
+}
+
+#[test]
+fn caller_uses_the_session_without_srtp_key() {
+    let t0 = Instant::now();
+    let p = caller_params(json!({"srtpMode": 1}));
+    let mut s = started(&p, command::INIT_CALL_CALLER, CALLER_UID, t0);
+    assert_eq!(s.key_source(), KeySource::Session);
+    assert!(reads_our_audio(&mut s, SESSION, CALLER_UID));
 }
 
 #[test]
