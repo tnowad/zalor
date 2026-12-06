@@ -91,7 +91,7 @@ pub fn header_line(state: &State, c: &Conversation, now: Timestamp) -> Option<(S
     if let Some(t) = typing_text(state, &c.id, now, c.is_group()) {
         return Some((t, true));
     }
-    let peer = state.peer_of(&c.id)?;
+    let peer = state.presence_peer(&c.id)?;
     active_text(state.online_status(peer, now), now).map(|t| (t, false))
 }
 
@@ -137,7 +137,7 @@ pub fn tick(ctx: &Context, core: &mut ModelCore) {
     if let Some(conv) = core.state().active().cloned() {
         let command = core.state_mut().refresh_last_online(&conv, now);
         core.dispatch_all(command);
-        if let Some(peer) = core.state().peer_of(&conv)
+        if let Some(peer) = core.state().presence_peer(&conv)
             && matches!(
                 core.state().online_status(peer, now),
                 OnlineStatus::LastSeen(_)
@@ -178,9 +178,9 @@ pub fn paint_dot(ui: &Ui, center: Pos2, diameter: f32) {
     painter.circle_filled(at, r, ONLINE_GREEN);
 }
 
-/// [`paint_dot`] when `conv` is a 1-1 chat whose peer is active.
+/// [`paint_dot`] when `conv` is a 1-1 chat whose peer is active (never a special chat).
 pub fn dot_for(ui: &Ui, state: &State, conv: &Conversation, center: Pos2, diameter: f32) {
-    if let Some(peer) = state.peer_of(&conv.id)
+    if let Some(peer) = state.presence_peer(&conv.id)
         && state.online_status(peer, time_fmt::now()) == OnlineStatus::Active
     {
         paint_dot(ui, center, diameter);
@@ -393,6 +393,29 @@ mod tests {
         // A group keeps its member count unless someone types.
         let g = s.conversation(&ConvId::new("g:t")).unwrap().clone();
         assert_eq!(header_line(&s, &g, now), None);
+    }
+
+    /// Official Accounts and My Cloud: no "Active …" line (their own subtitle stays), as the
+    /// official client.
+    #[test]
+    fn special_chats_show_no_online_state() {
+        let mut s = state();
+        let mut oa = Conversation::new(
+            ConvId::new("u:oa"),
+            ConversationKind::Direct {
+                peer: UserId::new("oa"),
+            },
+            "Zalo News",
+        );
+        oa.special = zalor_model::SpecialChat::Official { verified: false };
+        s.apply(ClientEvent::ConversationsLoaded(vec![oa]));
+        let now = t(5_000_000);
+        s.apply(ClientEvent::LastOnline {
+            users: vec![(UserId::new("oa"), now)],
+        });
+        let oa = s.conversation(&ConvId::new("u:oa")).unwrap().clone();
+        assert_eq!(header_line(&s, &oa, now), None);
+        assert_eq!(s.presence_peer(&oa.id), None);
     }
 
     #[test]

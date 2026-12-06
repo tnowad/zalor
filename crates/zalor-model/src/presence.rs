@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use super::State;
-use crate::domain::{ConversationKind, DeliveryStatus, Message};
+use crate::domain::{ConversationKind, DeliveryStatus, Message, SpecialChat};
 use crate::event::Command;
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::window::MessageWindow;
@@ -345,10 +345,22 @@ impl State {
         }
     }
 
+    /// The peer whose online state `conv` shows: the peer of a 1-1 chat, but nobody for the
+    /// special chats (Official Accounts, My Cloud), where the official client shows no online
+    /// dot and no last-seen line.
+    pub fn presence_peer(&self, conv: &ConvId) -> Option<&UserId> {
+        let c = self.conversations.get(conv)?;
+        match (&c.kind, c.special) {
+            (ConversationKind::Direct { peer }, SpecialChat::None) => Some(peer),
+            _ => None,
+        }
+    }
+
     /// Asks for the last-online time of `conv`'s peer when it is not known to be fresh: the user
-    /// is not known to be active and no lookup ran within [`LAST_ONLINE_REFRESH_MS`].
+    /// is not known to be active and no lookup ran within [`LAST_ONLINE_REFRESH_MS`]. Never for
+    /// a special chat ([`Self::presence_peer`]).
     pub fn refresh_last_online(&mut self, conv: &ConvId, now: Timestamp) -> Option<Command> {
-        let peer = self.peer_of(conv)?.clone();
+        let peer = self.presence_peer(conv)?.clone();
         if self.online_status(&peer, now) == OnlineStatus::Active {
             return None;
         }
@@ -692,5 +704,34 @@ mod tests {
         assert_eq!(ask(&mut s, 200_000), None);
         // Groups have no peer.
         assert_eq!(s.refresh_last_online(&conv("g:team"), t(0)), None);
+    }
+
+    /// Official Accounts and My Cloud show no online dot or last-seen line (as the official
+    /// client), so no lookup is ever made for them, even when their user is known to be active.
+    #[test]
+    fn special_chats_have_no_presence_and_no_lookup() {
+        let mut s = state();
+        let mut oa = Conversation::new(
+            conv("u:oa"),
+            ConversationKind::Direct { peer: uid("oa") },
+            "Zalo",
+        );
+        oa.special = SpecialChat::Official { verified: true };
+        let mut cloud = Conversation::new(
+            conv("u:cloud"),
+            ConversationKind::Direct { peer: uid("cloud") },
+            "My Cloud",
+        );
+        cloud.special = SpecialChat::MyCloud;
+        s.apply(ClientEvent::ConversationsLoaded(vec![oa, cloud]));
+        s.apply(ClientEvent::LastOnline {
+            users: vec![(uid("oa"), t(100_000)), (uid("cloud"), t(100_000))],
+        });
+        for c in ["u:oa", "u:cloud"] {
+            assert_eq!(s.presence_peer(&conv(c)), None, "{c}");
+            assert_eq!(s.refresh_last_online(&conv(c), t(0)), None, "{c}");
+            assert_eq!(s.refresh_last_online(&conv(c), t(10_000_000)), None, "{c}");
+        }
+        assert_eq!(s.presence_peer(&conv("u:alice")), Some(&uid("alice")));
     }
 }
