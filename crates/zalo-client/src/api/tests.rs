@@ -849,6 +849,8 @@ fn captured_constants_match() {
 // --- Unverified calls (request shapes from the PC bundle, not captured) ---
 
 #[cfg(feature = "unverified-api")]
+mod chat_action_shapes;
+#[cfg(feature = "unverified-api")]
 mod pin_shapes;
 
 #[cfg(feature = "unverified-api")]
