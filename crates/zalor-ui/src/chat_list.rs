@@ -9,15 +9,45 @@ use egui::{
     TextFormat, Ui, vec2,
 };
 use zalor_model::text::matches_search;
-use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, State, Timestamp};
+use zalor_model::{ChatTab, ConvId, Conversation, ListEntry, SpecialChat, State, Timestamp};
 
 use crate::theme::{self, Palette};
 use crate::{icons, time_fmt};
 
-const ROW_HEIGHT: f32 = 72.0;
+/// Row pitch: the 70 px selection fill plus a 4 px gap above and below.
+const ROW_HEIGHT: f32 = 78.0;
 const AVATAR: f32 = 48.0;
 /// Horizontal inset of the selection / hover fill.
-const INSET: f32 = 4.0;
+const INSET: f32 = 8.0;
+/// Vertical inset of the selection / hover fill.
+const INSET_Y: f32 = 4.0;
+/// Right padding inside the fill.
+const PAD_RIGHT: f32 = 8.0;
+
+/// Where the parts of a row sit, from the row's full rectangle.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RowGeometry {
+    fill: Rect,
+    avatar_center: Pos2,
+    text_left: f32,
+    right: f32,
+    /// Vertical centre of the name / time line and of the preview / badge line.
+    line1: f32,
+    line2: f32,
+}
+
+fn row_geometry(rect: Rect) -> RowGeometry {
+    let fill = rect.shrink2(vec2(INSET, INSET_Y));
+    let avatar_center = Pos2::new(fill.min.x + 8.0 + AVATAR / 2.0, fill.center().y);
+    RowGeometry {
+        fill,
+        avatar_center,
+        text_left: avatar_center.x + AVATAR / 2.0 + 13.0,
+        right: fill.max.x - PAD_RIGHT,
+        line1: fill.min.y + 25.0,
+        line2: fill.min.y + 50.0,
+    }
+}
 const SEARCH_HEIGHT: f32 = 32.0;
 
 const TAB_HEIGHT: f32 = 32.0;
@@ -387,29 +417,36 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     }
     let p = theme::palette(ui);
     let painter = ui.painter();
-    let fill_rect = rect.shrink2(vec2(INSET, 0.0));
+    let RowGeometry {
+        fill: fill_rect,
+        avatar_center: center,
+        text_left,
+        right,
+        line1,
+        line2,
+    } = row_geometry(rect);
     if selected {
-        painter.rect_filled(fill_rect, CornerRadius::same(6), p.row_selected);
+        painter.rect_filled(fill_rect, CornerRadius::same(8), p.row_selected);
     } else if response.hovered() {
-        painter.rect_filled(fill_rect, CornerRadius::same(6), p.row_hover);
+        painter.rect_filled(fill_rect, CornerRadius::same(8), p.row_hover);
     }
 
-    let center = Pos2::new(fill_rect.min.x + 8.0 + AVATAR / 2.0, rect.center().y);
-    crate::special_chat::avatar(ui, state, conv, center, AVATAR);
+    if conv.is_group() && conv.avatar_url.is_none() && conv.special == SpecialChat::None {
+        group_cluster(ui, p, conv, center);
+    } else {
+        crate::special_chat::avatar(ui, state, conv, center, AVATAR);
+    }
 
     crate::presence::dot_for(ui, state, conv, center, AVATAR);
     let unread = conv.has_unread();
-    let text_left = center.x + AVATAR / 2.0 + 12.0;
-    let right = fill_rect.max.x - 10.0;
-    let line1 = rect.min.y + 24.0;
-    let line2 = rect.min.y + 49.0;
 
     // Line 1, right: [pin] time.
     let x = paint_time_and_pin(painter, p, conv, unread, now, right, line1);
 
     // Line 1, left: [group icon] name.
     let mut job = LayoutJob::default();
-    if conv.is_group() {
+    // A group with its own picture gets the people glyph; one without shows the cluster.
+    if conv.is_group() && conv.avatar_url.is_some() {
         job.append(
             icons::USERS,
             0.0,
@@ -476,6 +513,33 @@ fn row(ui: &mut Ui, state: &State, conv: &Conversation, selected: bool, now: Tim
     response.clicked()
 }
 
+/// A group without a picture: three small member circles and a member-count bubble, as the
+/// official list draws it. The model keeps no member avatars, so the circles are tinted.
+fn group_cluster(ui: &Ui, p: &Palette, conv: &Conversation, center: Pos2) {
+    let painter = ui.painter();
+    let r = AVATAR * 0.3;
+    let key = conv.id.as_str();
+    let tl = center + vec2(-AVATAR * 0.2, -AVATAR * 0.2);
+    let tr = center + vec2(AVATAR * 0.2, -AVATAR * 0.2);
+    let bl = center + vec2(-AVATAR * 0.2, AVATAR * 0.2);
+    let br = center + vec2(AVATAR * 0.2, AVATAR * 0.2);
+    for (at, tag) in [(tl, "a"), (tr, "b"), (bl, "c")] {
+        painter.circle_filled(at, r, crate::avatar::color(&format!("{key}{tag}")));
+    }
+    painter.circle_filled(br, r + 1.0, p.input_bg);
+    let count = match conv.kind {
+        zalor_model::ConversationKind::Group { member_count } => member_count,
+        zalor_model::ConversationKind::Direct { .. } => 0,
+    };
+    painter.text(
+        br,
+        Align2::CENTER_CENTER,
+        badge_label(count),
+        theme::semibold(11.0),
+        p.text,
+    );
+}
+
 /// The line that stands for the folded stranger conversations: "Strangers (n)", the newest
 /// one's sender and preview, its time and the unread total. Returns whether it was clicked.
 fn strangers_row(
@@ -492,11 +556,17 @@ fn strangers_row(
     }
     let p = theme::palette(ui);
     let painter = ui.painter();
-    let fill_rect = rect.shrink2(vec2(INSET, 0.0));
+    let RowGeometry {
+        fill: fill_rect,
+        avatar_center: center,
+        text_left,
+        right,
+        line1,
+        line2,
+    } = row_geometry(rect);
     if response.hovered() {
-        painter.rect_filled(fill_rect, CornerRadius::same(6), p.row_hover);
+        painter.rect_filled(fill_rect, CornerRadius::same(8), p.row_hover);
     }
-    let center = Pos2::new(fill_rect.min.x + 8.0 + AVATAR / 2.0, rect.center().y);
     painter.circle_filled(center, AVATAR / 2.0, p.input_bg);
     painter.text(
         center,
@@ -505,10 +575,6 @@ fn strangers_row(
         FontId::proportional(22.0),
         p.text_secondary,
     );
-    let text_left = center.x + AVATAR / 2.0 + 12.0;
-    let right = fill_rect.max.x - 10.0;
-    let line1 = rect.min.y + 24.0;
-    let line2 = rect.min.y + 49.0;
     let has_unread = unread > 0;
     let mut view = newest.clone();
     view.pin_ts = None;
@@ -638,6 +704,38 @@ pub(crate) fn paint_badge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn row_geometry_matches_the_reference() {
+        let rect = Rect::from_min_size(Pos2::new(0.0, 100.0), vec2(344.0, ROW_HEIGHT));
+        let g = row_geometry(rect);
+        assert_eq!(
+            g.fill,
+            Rect::from_min_max(Pos2::new(8.0, 104.0), Pos2::new(336.0, 174.0))
+        );
+        assert!((g.fill.height() - 70.0).abs() < 0.01);
+        assert_eq!(g.avatar_center, Pos2::new(40.0, 139.0));
+        assert!((g.text_left - 77.0).abs() < 0.01);
+        assert!((g.right - 328.0).abs() < 0.01);
+        assert!((g.line1 - 129.0).abs() < 0.01 && (g.line2 - 154.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn badge_sits_at_the_right_edge() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        let mut rect = Rect::NOTHING;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let p = theme::palette(ui);
+            rect = paint_badge(ui.painter(), p, 120, Pos2::new(300.0, 50.0), true);
+        });
+        out.textures_delta.clear();
+        assert!((rect.max.x - 300.0).abs() < 0.01);
+        assert!((rect.height() - 18.0).abs() < 0.01);
+        assert!(rect.width() >= 18.0);
+        assert!((rect.center().y - 50.0).abs() < 0.01);
+    }
 
     #[test]
     fn badge_labels_cap_at_99() {
