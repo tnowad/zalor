@@ -154,6 +154,35 @@ pub trait Transport: Send + Sync {
             ))
         }
     }
+
+    /// `GET url` into the file `dest` (created, replaced), reporting `progress(bytes so far,
+    /// total if known)` as the body arrives, for downloads too big to hold in memory (videos).
+    /// A body longer than `max_bytes` is refused (from `Content-Length` before downloading when
+    /// the server sends it) and `dest` is removed. Returns the HTTP status; on a non-2xx status
+    /// nothing is kept. The default goes through [`Transport::get_bytes`] (the whole body in
+    /// memory, one progress call at the end); [`ReqwestTransport`] streams to disk.
+    fn download(
+        &self,
+        url: Url,
+        timeout: Duration,
+        dest: &std::path::Path,
+        max_bytes: u64,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> impl Future<Output = Result<u16, TransportError>> + Send {
+        async move {
+            let (status, body) = self.get_bytes(url, timeout).await?;
+            if !(200..300).contains(&status) {
+                return Ok(status);
+            }
+            let len = body.len() as u64;
+            if len > max_bytes {
+                return Err(TransportError::Other(format!("too large ({len} bytes)")));
+            }
+            std::fs::write(dest, &body).map_err(|e| TransportError::Other(e.to_string()))?;
+            progress(len, Some(len));
+            Ok(status)
+        }
+    }
 }
 
 /// A shared transport (one connection pool and cookie jar for several
@@ -176,6 +205,17 @@ impl<T: Transport> Transport for std::sync::Arc<T> {
         timeout: Duration,
     ) -> impl Future<Output = Result<(u16, Vec<u8>), TransportError>> + Send {
         T::get_bytes(self, url, timeout)
+    }
+
+    fn download(
+        &self,
+        url: Url,
+        timeout: Duration,
+        dest: &std::path::Path,
+        max_bytes: u64,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> impl Future<Output = Result<u16, TransportError>> + Send {
+        T::download(self, url, timeout, dest, max_bytes, progress)
     }
 }
 
@@ -532,6 +572,42 @@ mod tests {
         HostMap::from_login(&json!({
             "zpw_service_map_v3": { "chat": ["https://a.chat", "https://b.chat"] }
         }))
+    }
+
+    #[tokio::test]
+    async fn download_writes_a_file_reports_progress_and_enforces_the_cap() {
+        let dir = crate::testing::TempDir::new("download");
+        let t = ScriptedTransport::new();
+        t.serve_bytes("https://f.test/ok", 200, b"0123456789".to_vec());
+        t.serve_bytes("https://f.test/gone", 404, b"nope".to_vec());
+        let seen = Mutex::new(Vec::new());
+        let progress = |done, total| seen.lock().unwrap().push((done, total));
+        let dest = dir.path().join("a.bin");
+        let url = |u: &str| Url::parse(u).unwrap();
+        let secs = Duration::from_secs(1);
+        let status = t
+            .download(url("https://f.test/ok"), secs, &dest, 100, &progress)
+            .await
+            .unwrap();
+        assert_eq!(status, 200);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"0123456789");
+        assert_eq!(*seen.lock().unwrap(), vec![(10, Some(10))]);
+        // Over the cap: refused, nothing written.
+        let small = dir.path().join("b.bin");
+        let err = t
+            .download(url("https://f.test/ok"), secs, &small, 5, &progress)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
+        assert!(!small.exists());
+        // A failing status keeps nothing.
+        let none = dir.path().join("c.bin");
+        let status = t
+            .download(url("https://f.test/gone"), secs, &none, 100, &progress)
+            .await
+            .unwrap();
+        assert_eq!(status, 404);
+        assert!(!none.exists());
     }
 
     #[tokio::test]

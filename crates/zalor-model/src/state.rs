@@ -76,6 +76,18 @@ pub enum Media {
     Failed,
 }
 
+/// Where a video fetched for the in-app player ([`State::request_video`]) is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum VideoLoad {
+    Downloading {
+        done: u64,
+        total: Option<u64>,
+    },
+    /// On disk, at this path of a temporary file.
+    Ready(String),
+    Failed(String),
+}
+
 /// The whole app model. Changed by [`State::apply`] for client events and by the intent methods
 /// (`send_text`, `open_conversation`, ...) that return the [`Command`]s to dispatch. The desktop
 /// app keeps it behind a mutex shared by its model thread (which applies events) and the UI.
@@ -106,6 +118,8 @@ pub struct State {
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,
+    /// Videos fetched for the in-app player.
+    videos: HashMap<String, VideoLoad>,
     /// A one-off message for the user (a file was saved).
     info: Option<String>,
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
@@ -416,6 +430,67 @@ impl State {
             url: url.to_owned(),
             name: name.to_owned(),
         })
+    }
+
+    /// Where the video at `url` is for the in-app player, if it was asked for.
+    pub fn video(&self, url: &str) -> Option<&VideoLoad> {
+        self.videos.get(url)
+    }
+
+    /// Asks for the video at `url` (to a temporary file). `None` when signed out, the URL is
+    /// empty or it is downloading or ready already; a failed one is asked for again.
+    pub fn request_video(&mut self, url: &str) -> Option<Command> {
+        if url.is_empty()
+            || self.account().is_none()
+            || matches!(
+                self.videos.get(url),
+                Some(VideoLoad::Downloading { .. } | VideoLoad::Ready(_))
+            )
+        {
+            return None;
+        }
+        self.videos.insert(
+            url.to_owned(),
+            VideoLoad::Downloading {
+                done: 0,
+                total: None,
+            },
+        );
+        Some(Command::FetchVideo {
+            url: url.to_owned(),
+        })
+    }
+
+    /// Forgets the video at `url` and returns the path of its temporary file, if it was ready:
+    /// the UI deletes the file when the player closes.
+    pub fn forget_video(&mut self, url: &str) -> Option<String> {
+        match self.videos.remove(url) {
+            Some(VideoLoad::Ready(path)) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// [`ClientEvent::VideoProgress`], [`ClientEvent::VideoReady`] and
+    /// [`ClientEvent::VideoFailed`]. Answers for videos nobody waits for (any more) are dropped.
+    fn apply_video(&mut self, event: ClientEvent) {
+        match event {
+            ClientEvent::VideoProgress { url, done, total } => {
+                if let Some(slot @ VideoLoad::Downloading { .. }) = self.videos.get_mut(&url) {
+                    *slot = VideoLoad::Downloading { done, total };
+                }
+            }
+            ClientEvent::VideoReady { url, path } => {
+                if let Some(slot) = self.videos.get_mut(&url) {
+                    *slot = VideoLoad::Ready(path);
+                }
+            }
+            ClientEvent::VideoFailed { url, reason } => {
+                if let Some(slot) = self.videos.get_mut(&url) {
+                    *slot = VideoLoad::Failed(reason);
+                }
+            }
+            _ => {}
+        }
     }
 
     fn start_download(&mut self, url: &str) -> bool {
@@ -1082,6 +1157,9 @@ impl State {
             | ClientEvent::MediaFailed { .. }
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            event @ (ClientEvent::VideoProgress { .. }
+            | ClientEvent::VideoReady { .. }
+            | ClientEvent::VideoFailed { .. }) => self.apply_video(event),
             ClientEvent::MessageRecalled { conv, msg } => self.message_recalled(&conv, &msg),
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
@@ -1484,6 +1562,7 @@ impl State {
         self.profiles.clear();
         self.media.clear();
         self.downloads.clear();
+        self.videos.clear();
         self.info = None;
         self.composer = ComposerData::default();
         self.pending_quotes.clear();

@@ -238,6 +238,23 @@ pub enum ClientEvent {
         url: String,
         reason: String,
     },
+    /// `done` of `total` bytes (when the server said) of a [`Command::FetchVideo`] are on disk.
+    VideoProgress {
+        url: String,
+        done: u64,
+        total: Option<u64>,
+    },
+    /// The video asked for with [`Command::FetchVideo`] is on disk at `path` (a temporary
+    /// file the UI deletes when it is done with it).
+    VideoReady {
+        url: String,
+        path: String,
+    },
+    /// [`Command::FetchVideo`] failed (or the video is too big to play in the app).
+    VideoFailed {
+        url: String,
+        reason: String,
+    },
     /// The call is over. Adds a call line to `conv`. `call_id` is `None` when the call never
     /// started (for example [`Command::StartCall`] was refused).
     CallEnded {
@@ -456,6 +473,13 @@ pub enum Command {
     OpenFile {
         url: String,
         name: String,
+    },
+    /// Download the video at `url` to a temporary file for the in-app player, reporting
+    /// [`ClientEvent::VideoProgress`] and ending with [`ClientEvent::VideoReady`] or
+    /// [`ClientEvent::VideoFailed`]. Videos over the player's size cap fail with a reason that
+    /// tells the user to open them in the system's player.
+    FetchVideo {
+        url: String,
     },
     /// Download `url` into the user's downloads folder as `name` (made unique).
     SaveFile {

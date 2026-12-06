@@ -1002,6 +1002,49 @@ fn files_are_opened_and_saved() {
     );
 }
 
+/// The in-app player's download lands in a temp file of its own with progress; a missing video
+/// fails with a reason; the file is the caller's to delete.
+#[test]
+fn videos_download_to_a_temp_file_for_the_player() {
+    let (mut h, _conn) = restored();
+    let video = "https://video.test/no/clip";
+    let gone = "https://video.test/gone";
+    h.http.serve_bytes(video, 200, b"mp4 bytes".to_vec());
+    h.http.serve_bytes(gone, 404, Vec::new());
+    let command = h.state.request_video(video).expect("a fetch command");
+    h.send(command);
+    h.run_until("video ready", |s, _| {
+        matches!(s.video(video), Some(zalor_model::VideoLoad::Ready(_)))
+    });
+    assert!(
+        h.seen.iter().any(|e| matches!(
+            e,
+            ClientEvent::VideoProgress {
+                done: 9,
+                total: Some(9),
+                ..
+            }
+        )),
+        "a final progress report"
+    );
+    let Some(zalor_model::VideoLoad::Ready(path)) = h.state.video(video).cloned() else {
+        panic!("ready")
+    };
+    assert!(path.starts_with(h.dir.path().join("open").join("video").to_str().unwrap()));
+    assert_eq!(std::fs::read(&path).unwrap(), b"mp4 bytes");
+    assert_eq!(h.state.forget_video(video).as_deref(), Some(path.as_str()));
+
+    let command = h.state.request_video(gone).expect("a fetch command");
+    h.send(command);
+    h.run_until("video failed", |s, _| {
+        matches!(s.video(gone), Some(zalor_model::VideoLoad::Failed(_)))
+    });
+    let Some(zalor_model::VideoLoad::Failed(reason)) = h.state.video(gone) else {
+        panic!("failed")
+    };
+    assert!(reason.contains("no longer on Zalo"), "{reason}");
+}
+
 #[test]
 fn logout_forgets_the_session_locally() {
     let (mut h, _conn) = restored();

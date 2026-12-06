@@ -253,6 +253,12 @@ impl Backend for FakeBackend {
                         reason: "no media in the demo backend".into(),
                     });
                 }
+                Command::FetchVideo { url } => {
+                    shared.emit(ClientEvent::VideoFailed {
+                        url,
+                        reason: "no videos in the demo backend".into(),
+                    });
+                }
                 Command::OpenFile { url, .. } | Command::SaveFile { url, .. } => {
                     shared.emit(ClientEvent::FileFailed {
                         url,

@@ -1655,6 +1655,15 @@ impl<P: Platform> Runner<P> {
                     reason: "not signed in".into(),
                 }),
             },
+            Command::FetchVideo { url } => match live {
+                Some(live) => {
+                    tokio::spawn(files::fetch_video(live, self.platform.clone(), url));
+                }
+                None => self.emit(ClientEvent::VideoFailed {
+                    url,
+                    reason: "not signed in".into(),
+                }),
+            },
             Command::OpenFile { url, name } => self.download(live, url, name, true),
             Command::SaveFile { url, name } => self.download(live, url, name, false),
             c @ (Command::React { .. }

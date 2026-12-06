@@ -96,6 +96,54 @@ impl Transport for ReqwestTransport {
         let body = resp.bytes().await.map_err(|e| map_err(&e))?;
         Ok((status, body.to_vec()))
     }
+
+    async fn download(
+        &self,
+        url: url::Url,
+        timeout: Duration,
+        dest: &std::path::Path,
+        max_bytes: u64,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> Result<u16, TransportError> {
+        use std::io::Write;
+        let mut resp = self
+            .client
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| map_err(&e))?;
+        let status = resp.status().as_u16();
+        if !resp.status().is_success() {
+            return Ok(status);
+        }
+        let total = resp.content_length();
+        if let Some(total) = total.filter(|t| *t > max_bytes) {
+            return Err(TransportError::Other(format!("too large ({total} bytes)")));
+        }
+        let io = |e: std::io::Error| TransportError::Other(e.to_string());
+        let mut file = std::fs::File::create(dest).map_err(io)?;
+        let mut done = 0u64;
+        let result = async {
+            while let Some(chunk) = resp.chunk().await.map_err(|e| map_err(&e))? {
+                done += chunk.len() as u64;
+                if done > max_bytes {
+                    return Err(TransportError::Other(format!(
+                        "too large (over {max_bytes} bytes)"
+                    )));
+                }
+                file.write_all(&chunk).map_err(io)?;
+                progress(done, total);
+            }
+            file.flush().map_err(io)
+        }
+        .await;
+        if result.is_err() {
+            drop(file);
+            let _ = std::fs::remove_file(dest);
+        }
+        result.map(|()| status)
+    }
 }
 
 fn map_err(e: &reqwest::Error) -> TransportError {

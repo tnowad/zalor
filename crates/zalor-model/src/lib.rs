@@ -67,7 +67,7 @@ pub use state::presence::{
 };
 pub use state::{
     CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, ReceiptRoster,
-    SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, forwardable,
+    SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, VideoLoad, forwardable,
 };
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use video::{VideoFeed, VideoImage, VideoSource};

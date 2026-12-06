@@ -985,6 +985,72 @@ fn downloads_are_tracked_until_answered() {
 }
 
 #[test]
+fn videos_for_the_player_are_tracked_from_download_to_forgotten() {
+    use crate::VideoLoad;
+    let url = "https://v.test/a";
+    assert_eq!(State::new().request_video(url), None, "signed out");
+    let mut s = signed_in();
+    assert_eq!(s.request_video(""), None);
+    assert_eq!(s.video(url), None);
+    assert_eq!(
+        s.request_video(url),
+        Some(Command::FetchVideo { url: url.into() })
+    );
+    assert_eq!(
+        s.video(url),
+        Some(&VideoLoad::Downloading {
+            done: 0,
+            total: None
+        })
+    );
+    assert_eq!(s.request_video(url), None, "already downloading");
+    s.apply(ClientEvent::VideoProgress {
+        url: url.into(),
+        done: 5,
+        total: Some(20),
+    });
+    assert_eq!(
+        s.video(url),
+        Some(&VideoLoad::Downloading {
+            done: 5,
+            total: Some(20)
+        })
+    );
+    s.apply(ClientEvent::VideoReady {
+        url: url.into(),
+        path: "/tmp/v.mp4".into(),
+    });
+    assert_eq!(s.video(url), Some(&VideoLoad::Ready("/tmp/v.mp4".into())));
+    // Late progress for a finished download changes nothing.
+    s.apply(ClientEvent::VideoProgress {
+        url: url.into(),
+        done: 20,
+        total: Some(20),
+    });
+    assert_eq!(s.video(url), Some(&VideoLoad::Ready("/tmp/v.mp4".into())));
+    assert_eq!(s.request_video(url), None, "ready already");
+    assert_eq!(s.forget_video(url).as_deref(), Some("/tmp/v.mp4"));
+    assert_eq!(s.video(url), None);
+    // A failure can be retried; answers nobody asked for are dropped.
+    assert!(s.request_video(url).is_some());
+    s.apply(ClientEvent::VideoFailed {
+        url: url.into(),
+        reason: "too large".into(),
+    });
+    assert_eq!(s.video(url), Some(&VideoLoad::Failed("too large".into())));
+    assert_eq!(s.forget_video(url), None);
+    s.apply(ClientEvent::VideoReady {
+        url: "https://v.test/other".into(),
+        path: "/x".into(),
+    });
+    assert_eq!(s.video("https://v.test/other"), None);
+    assert!(
+        s.request_video(url).is_some(),
+        "failed ones are asked again"
+    );
+}
+
+#[test]
 fn notices_are_not_cursors() {
     let mut s = signed_in();
     s.apply(ClientEvent::MessageReceived {

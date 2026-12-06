@@ -8,7 +8,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use zalo_client::Transport;
 use zalor_model::ClientEvent;
@@ -19,6 +19,11 @@ use super::platform::Platform;
 /// The largest file downloaded (videos and documents; Zalo's own limit is 1 GB).
 const MAX_FILE_BYTES: usize = 1024 * 1024 * 1024;
 const TIMEOUT: Duration = Duration::from_mins(10);
+
+/// The largest video the in-app player downloads; bigger ones open in the system's player.
+const MAX_VIDEO_BYTES: u64 = 256 * 1024 * 1024;
+/// Progress events are sent at most this often (and at least this many bytes apart).
+const PROGRESS_EVERY: Duration = Duration::from_millis(150);
 
 /// `name` made safe as a file name: no path separators or control characters, not empty.
 pub(super) fn safe_name(name: &str) -> String {
@@ -119,6 +124,77 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
         Err(reason) => {
             log::debug!("file download failed: {reason}");
             ClientEvent::FileFailed { url, reason }
+        }
+    });
+}
+
+/// Where the video at `url` goes: a file of its own in the temp folder, so two videos never
+/// share one and the same video reuses its name.
+fn video_path(dir: &Path, url: &str) -> PathBuf {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    url.hash(&mut h);
+    dir.join(format!("video-{:016x}.mp4", h.finish()))
+}
+
+/// [`Command::FetchVideo`](zalor_model::Command::FetchVideo): downloads the video to a temporary
+/// file with progress events, for the in-app player.
+pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
+    live: Arc<Live<T>>,
+    platform: Arc<P>,
+    url: String,
+) {
+    let result = async {
+        let parsed = url::Url::parse(&url).map_err(|e| format!("bad URL: {e}"))?;
+        if !matches!(parsed.scheme(), "https" | "http") {
+            return Err(format!("unsupported scheme {}", parsed.scheme()));
+        }
+        let dir = platform.open_dir().join("video");
+        std::fs::create_dir_all(&dir)
+            .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+        let path = video_path(&dir, &url);
+        let last = std::sync::Mutex::new(Instant::now());
+        let report = |done: u64, total: Option<u64>| {
+            let mut at = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if at.elapsed() >= PROGRESS_EVERY || total == Some(done) {
+                *at = Instant::now();
+                live.emit(ClientEvent::VideoProgress {
+                    url: url.clone(),
+                    done,
+                    total,
+                });
+            }
+        };
+        let status = live
+            .api
+            .transport()
+            .download(parsed, TIMEOUT, &path, MAX_VIDEO_BYTES, &report)
+            .await
+            .map_err(|e| {
+                let _ = std::fs::remove_file(&path);
+                match e.to_string() {
+                    m if m.starts_with("too large") => format!(
+                        "this video is {m}, over the {} MB the player takes: open it in the system player",
+                        MAX_VIDEO_BYTES / (1024 * 1024)
+                    ),
+                    m => m,
+                }
+            })?;
+        match status {
+            200..=299 => Ok(path),
+            404 | 410 => Err("the video is no longer on Zalo's server".to_owned()),
+            s => Err(format!("HTTP {s}")),
+        }
+    }
+    .await;
+    live.emit(match result {
+        Ok(path) => ClientEvent::VideoReady {
+            url,
+            path: path.display().to_string(),
+        },
+        Err(reason) => {
+            log::debug!("video fetch failed: {reason}");
+            ClientEvent::VideoFailed { url, reason }
         }
     });
 }
