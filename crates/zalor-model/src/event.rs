@@ -4,11 +4,11 @@ use crate::attach::{AttachCommand, AttachEvent};
 use crate::compose::{
     ComposerLoad, GroupMembers, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
 };
+use crate::contacts::{ContactsCommand, ContactsEvent};
 use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus, TopMember,
 };
-use crate::contacts::{ContactsCommand, ContactsEvent};
 use crate::emoji::EmojiSheet;
 use crate::group_create::NewGroup;
 use crate::group_tools::{ToolCommand, ToolEvent};

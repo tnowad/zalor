@@ -100,6 +100,7 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
             details: Details {
                 card: None,
                 mutual_groups: Vec::new(),
+                relation: Relation::Stranger,
                 loaded: true,
             },
         }),

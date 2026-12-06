@@ -21,8 +21,8 @@ use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::contacts::{
     AcceptFriend, BlockFeed, BlockUser, FindUser, FoundUser, GetRequestStatus, ListBlocked,
-    ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups,
-    SRC_GLOBAL_PHONE, SendFriendRequest, UndoFriendRequest, UnblockUser, normalize_phone,
+    ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups, SRC_GLOBAL_PHONE,
+    SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
 };
 use zalo_client::api::{GetFriends, GetProfilesV2, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
@@ -108,10 +108,7 @@ pub(super) fn related_group_ids(v: &Value, uid: &str) -> Vec<String> {
     let mut out = Vec::new();
     if let Some(v) = v.get(uid) {
         ids(v, &mut out);
-    } else if let Some(inner) = ["data", "groups", "related"]
-        .iter()
-        .find_map(|k| v.get(*k))
-    {
+    } else if let Some(inner) = ["data", "groups", "related"].iter().find_map(|k| v.get(*k)) {
         match inner.get(uid) {
             Some(v) => ids(v, &mut out),
             None => ids(inner, &mut out),
@@ -366,7 +363,11 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
 }
 
 async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
-    match live.api.call_api(&ListBlocked::default(), &live.codec).await {
+    match live
+        .api
+        .call_api(&ListBlocked::default(), &live.codec)
+        .await
+    {
         Ok(list) => {
             log::info!("blocked: {}", list.profiles.len());
             live.contact(ContactsEvent::BlockedLoaded(
@@ -469,12 +470,18 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
         live.api.call_api(&profile_call, &live.codec),
         live.api.call_api_raw(&related_call, &live.codec),
     );
-    let card = match profiles {
-        Ok(r) => r.changed_profiles.get(&uid).map(card_of_profile),
+    let profile = match profiles {
+        Ok(r) => r.changed_profiles.get(&uid).cloned(),
         Err(e) => {
             log::debug!("profile details unavailable: {e}");
             None
         }
+    };
+    let card = profile.as_ref().map(card_of_profile);
+    let relation = if profile.is_some_and(|p| p.is_fr == 1) {
+        Relation::Friend
+    } else {
+        Relation::Stranger
     };
     let mutual_groups = match related {
         Ok(v) => related_group_ids(&v, &uid)
@@ -491,6 +498,7 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
         details: Details {
             card,
             mutual_groups,
+            relation,
             loaded: true,
         },
     });
@@ -591,5 +599,4 @@ mod tests {
         assert_eq!(ends(&d), (Some("1".into()), Some("2".into())));
         assert_eq!(ends(&json!("x")), (None, None));
     }
-
 }

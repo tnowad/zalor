@@ -409,6 +409,9 @@ impl UiApp {
             let command = core.state_mut().save_file(&url, &name);
             core.dispatch_all(command);
         }
+        if self.contacts.dialog(ui.ctx(), &mut core).is_some() {
+            self.section = Section::Messages;
+        }
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         if let Some(sheet) = core.state_mut().take_emoji_sheet() {
@@ -426,6 +429,11 @@ impl UiApp {
     #[cfg(test)]
     pub(crate) fn mode(&self) -> LayoutMode {
         self.mode
+    }
+
+    #[cfg(test)]
+    pub(crate) fn contacts_profile_open(&self) -> bool {
+        self.contacts.profile_open()
     }
 
     #[cfg(test)]
@@ -773,6 +781,12 @@ impl UiApp {
                         ConversationAction::Log(LogAction::SaveFile { url, name }) => {
                             core.state_mut().save_file(&url, &name)
                         }
+                        ConversationAction::Contacts(action) => {
+                            if self.contacts.handle(core, [action]).is_some() {
+                                self.section = Section::Messages;
+                            }
+                            None
+                        }
                         ConversationAction::Typing => {
                             core.state_mut().typing_input(conv, time_fmt::now())
                         }
@@ -801,22 +815,20 @@ impl UiApp {
     fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
         // The nav column has one working entry so far; narrow windows go straight to it.
         if !mode.single_pane() && !self.prefs.sidebar_collapsed {
-            let width = self
-                .left_column(ui, "zalor-left-column", mode)
-                .show(ui, ContactsView::nav)
+            let panel = self.left_column(ui, "zalor-left-column", mode);
+            let width = panel
+                .show(ui, |ui| self.contacts.nav(ui, core.state()))
                 .response
                 .rect
                 .width();
             self.note_column_width(ui, width);
         }
-        let open = egui::CentralPanel::default()
+        let actions = egui::CentralPanel::default()
             .frame(egui::Frame::new())
             .show(ui, |ui| self.contacts.show(ui, core.state()))
             .inner;
-        if let Some(conv) = open {
+        if self.contacts.handle(core, actions).is_some() {
             self.section = Section::Messages;
-            let commands = core.state_mut().open_conversation(&conv);
-            core.dispatch_all(commands);
         }
     }
 }

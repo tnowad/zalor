@@ -569,11 +569,26 @@ mod tests {
 
     #[test]
     fn phone_numbers_normalise_like_the_pc() {
-        assert_eq!(normalize_phone("0912345678").as_deref(), Some("84912345678"));
-        assert_eq!(normalize_phone("+84 912 345 678").as_deref(), Some("84912345678"));
-        assert_eq!(normalize_phone("84912345678").as_deref(), Some("84912345678"));
-        assert_eq!(normalize_phone("(091) 234-5678").as_deref(), Some("84912345678"));
-        assert_eq!(normalize_phone("0084912345678").as_deref(), Some("84912345678"));
+        assert_eq!(
+            normalize_phone("0912345678").as_deref(),
+            Some("84912345678")
+        );
+        assert_eq!(
+            normalize_phone("+84 912 345 678").as_deref(),
+            Some("84912345678")
+        );
+        assert_eq!(
+            normalize_phone("84912345678").as_deref(),
+            Some("84912345678")
+        );
+        assert_eq!(
+            normalize_phone("(091) 234-5678").as_deref(),
+            Some("84912345678")
+        );
+        assert_eq!(
+            normalize_phone("0084912345678").as_deref(),
+            Some("84912345678")
+        );
         assert_eq!(normalize_phone("123"), None);
         assert_eq!(normalize_phone("abc"), None);
         assert_eq!(normalize_phone(""), None);
@@ -585,11 +600,7 @@ mod tests {
             "avatar": "https://a/x.jpg", "gender": 1, "dob": 0, "sdob": "01/02/1990",
             "globalId": "g"});
         let (r, sent) = typed(&FindUser::new("84912345678"), data).await;
-        expect::<FindUser>(
-            &sent,
-            GET_Q,
-            &["phone", "avatar_size", "language", "imei"],
-        );
+        expect::<FindUser>(&sent, GET_Q, &["phone", "avatar_size", "language", "imei"]);
         let p = sent.plain.unwrap();
         assert_eq!(p.get("phone"), Some(&json!("84912345678")));
         assert_eq!(p.get("avatar_size"), Some(&json!(240)));
@@ -640,11 +651,7 @@ mod tests {
             json!({}),
         )
         .await;
-        expect::<SendFriendRequest>(
-            &s,
-            POST_Q,
-            &["toid", "msg", "reqsrc", "imei", "language"],
-        );
+        expect::<SendFriendRequest>(&s, POST_Q, &["toid", "msg", "reqsrc", "imei", "language"]);
         let (_, s) = typed(&AcceptFriend { from: "9".into() }, json!({})).await;
         expect::<AcceptFriend>(&s, POST_Q, &["fid", "language"]);
         let (_, s) = typed(&RejectFriend { from: "9".into() }, json!({})).await;

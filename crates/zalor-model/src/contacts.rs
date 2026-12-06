@@ -107,7 +107,11 @@ impl Birthday {
         };
         let now = today.ordinal();
         let this = on(today.year);
-        let target = if this >= now { this } else { on(today.year + 1) };
+        let target = if this >= now {
+            this
+        } else {
+            on(today.year + 1)
+        };
         u32::try_from(target - now).unwrap_or(0)
     }
 
@@ -203,6 +207,8 @@ pub struct Details {
     pub card: Option<PersonCard>,
     /// Groups the account and the person share.
     pub mutual_groups: Vec<ConvId>,
+    /// `Stranger` until the server says otherwise.
+    pub relation: Relation,
     pub loaded: bool,
 }
 

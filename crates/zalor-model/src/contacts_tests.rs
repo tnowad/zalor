@@ -143,7 +143,11 @@ fn decline_undo_and_failure() {
     );
     assert_eq!(s.last_error(), Some("no"));
     assert!(!s.contacts().is_busy(&a));
-    assert_eq!(s.contacts().received_count(), 1, "a failure keeps the request");
+    assert_eq!(
+        s.contacts().received_count(),
+        1,
+        "a failure keeps the request"
+    );
     contacts(
         &mut s,
         ContactsEvent::RequestResolved {
@@ -354,6 +358,7 @@ fn details_are_asked_once() {
             details: Details {
                 card: None,
                 mutual_groups: vec![ConvId::new("g:1")],
+                relation: Relation::Friend,
                 loaded: true,
             },
         },

@@ -162,11 +162,12 @@ impl State {
     }
 
     fn direct_draft(&self, peer: &UserId) -> Option<ConvId> {
-        self.contacts.drafts.iter().find_map(|id| {
-            match &self.conversations.get(id)?.kind {
+        self.contacts
+            .drafts
+            .iter()
+            .find_map(|id| match &self.conversations.get(id)?.kind {
                 ConversationKind::Direct { peer: p } if p == peer => Some(id.clone()),
                 _ => None,
-            }
-        })
+            })
     }
 }

@@ -51,11 +51,11 @@ pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;
+pub use state::contacts::direct_conv_id;
 pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, OnlineStatus, ReceiptLabel,
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
-pub use state::contacts::direct_conv_id;
 pub use state::{
     CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, SNAPSHOT_VERSION, Session,
     Snapshot, State,

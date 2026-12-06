@@ -598,9 +598,9 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     live.emit(ClientEvent::ProfilesLoaded(
         list.friends.iter().map(map::profile).collect(),
     ));
-    live.emit(ClientEvent::Contacts(zalor_model::ContactsEvent::BirthdaysLoaded(
-        contacts::birthdays(&list.friends),
-    )));
+    live.emit(ClientEvent::Contacts(
+        zalor_model::ContactsEvent::BirthdaysLoaded(contacts::birthdays(&list.friends)),
+    ));
     live.emit(ClientEvent::LastOnline {
         users: presence::friend_activity(&list.friends),
     });
