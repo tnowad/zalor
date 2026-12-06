@@ -11,6 +11,7 @@ mod exit;
 mod labels;
 mod login;
 mod qr;
+mod rowstate;
 mod sync;
 mod table;
 mod tail;
@@ -37,6 +38,9 @@ enum Command {
     /// Read-only check of the contacts calls: friend requests, blocked list, birthdays (counts
     /// and key names only)
     Contacts(contacts::ContactsArgs),
+    /// Read-only check of the row menu's account-side state: mutes, hidden-chat PIN status,
+    /// nicknames, group invitations (counts and key names only)
+    Rowstate,
     /// List the groups you are in
     Groups(chat::OutputArgs),
     /// List your conversation labels ("Phân loại"), read-only
@@ -134,6 +138,7 @@ fn run() -> anyhow::Result<()> {
         Command::Contacts(args) => {
             runtime()?.block_on(contacts::run(&chat::Ctx::open()?, &args))?;
         }
+        Command::Rowstate => runtime()?.block_on(rowstate::run(&chat::Ctx::open()?))?,
         Command::Groups(out) => runtime()?.block_on(chat::groups(&chat::Ctx::open()?, &out))?,
         Command::Labels(out) => runtime()?.block_on(labels::run(&chat::Ctx::open()?, &out))?,
         Command::Chats(args) => runtime()?.block_on(chat::chats(&chat::Ctx::open()?, &args))?,

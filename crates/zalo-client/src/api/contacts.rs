@@ -233,6 +233,9 @@ pub struct RecommInfoData {
     pub recomm_type: i64,
     pub recomm_src: i64,
     pub recomm_time: IntOrStr,
+    /// Whether the account has looked at the request (`read-requests`). A boolean on the wire
+    /// (live, 2026-12-07; read as 0 or 1 here); absent counts as not seen.
+    pub is_seen_friend_req: IntOrStr,
     pub recomm_info: Option<RecommMessage>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,

@@ -683,27 +683,106 @@ pub fn group_event_unknown_users(
     out
 }
 
-/// A group control event as a system line ("Lan joined the group"), from the PC client's
-/// `act` names and `data` (`sourceId` the actor, `updateMembers[].dName` the members,
-/// `groupName`). `name` looks up a display name by uid. `None` for events the chat does not
-/// show (join requests, settings sync, ...).
-///
-/// `self_uid` is the account: it is named "You" and listed first, as the official client does
-/// (`addGroupEventMessages`, docs/re/group-create.md §3).
+/// Turns a phrase key and its `{slots}` into text (see [`group_event_text_with`]).
+pub type Phrase<'a> = &'a dyn Fn(&'static str, &[(&str, &str)]) -> String;
+
+/// The English text of a group-event phrase: `key` names it, `{name}` slots are filled from
+/// `args`. The app passes its own translator to [`group_event_text_with`]; this is what
+/// [`group_event_text`] (the command line tools and the tests) uses.
+pub fn english_phrase(key: &str, args: &[(&str, &str)]) -> String {
+    let template = match key {
+        "event.you" => "You",
+        "event.you_lower" => "you",
+        "event.someone" => "Someone",
+        "event.created" => "{actor} created the group",
+        "event.joined" => "{members} joined the group",
+        "event.added_one" => "{members} was added to the group by {by}",
+        "event.added_many" => "{members} were added to the group by {by}",
+        "event.left" => "{members} left the group",
+        "event.removed" => "{actor} removed {members} from the group",
+        "event.blocked" => "{actor} blocked {members} from the group",
+        "event.updated" => "{actor} updated the group",
+        "event.renamed" => "{actor} renamed the group to \u{201c}{group}\u{201d}",
+        "event.photo" => "{actor} changed the group photo",
+        "event.admin_added" => "{actor} made {members} an admin",
+        "event.admin_removed" => "{actor} removed {members} as admin",
+        "event.link" => "Join group link: {link}",
+        "event.link_new" => "{actor} created a new group link",
+        "event.settings" => "{actor} changed the group settings",
+        "event.pinned" => "{actor} pinned a message",
+        "event.unpinned" => "{actor} unpinned a message",
+        "event.pin_updated" => "{actor} updated a pinned message",
+        "event.board" => "{actor} updated the group board",
+        other => other,
+    };
+    args.iter()
+        .fold(template.to_owned(), |text, (name, value)| {
+            text.replace(&format!("{{{name}}}"), value)
+        })
+}
+
+/// Every phrase key [`group_event_text_with`] may ask its translator for.
+pub const GROUP_EVENT_KEYS: [&str; 22] = [
+    "event.you",
+    "event.you_lower",
+    "event.someone",
+    "event.created",
+    "event.joined",
+    "event.added_one",
+    "event.added_many",
+    "event.left",
+    "event.removed",
+    "event.blocked",
+    "event.updated",
+    "event.renamed",
+    "event.photo",
+    "event.admin_added",
+    "event.admin_removed",
+    "event.link",
+    "event.link_new",
+    "event.settings",
+    "event.pinned",
+    "event.unpinned",
+    "event.pin_updated",
+    "event.board",
+];
+
+/// A group control event as a system line ("Lan joined the group"), in English. See
+/// [`group_event_text_with`].
 pub fn group_event_text(
     act: &str,
     data: &Value,
     self_uid: &str,
     name: impl Fn(&str) -> Option<String>,
 ) -> Option<String> {
+    group_event_text_with(act, data, self_uid, name, &english_phrase)
+}
+
+/// A group control event as a system line, from the PC client's `act` names and `data`
+/// (`sourceId` the actor, `updateMembers[].dName` the members, `groupName`). `name` looks up a
+/// display name by uid; `phrase` turns a phrase key ([`GROUP_EVENT_KEYS`]) and its `{slots}` into
+/// text in the user's language. `None` for events the chat does not show (join requests,
+/// settings sync, ...).
+///
+/// `self_uid` is the account: it is named "You" and listed first, as the official client does
+/// (`addGroupEventMessages`, docs/re/group-create.md §3).
+pub fn group_event_text_with(
+    act: &str,
+    data: &Value,
+    self_uid: &str,
+    name: impl Fn(&str) -> Option<String>,
+    phrase: Phrase<'_>,
+) -> Option<String> {
     let actor_id = group_event_actor(data);
     let is_me = |uid: &str| !uid.is_empty() && uid == self_uid;
+    let you = || phrase("event.you", &[]);
+    let someone = || phrase("event.someone", &[]);
     let actor = if is_me(&actor_id) {
-        "You".to_owned()
+        you()
     } else {
         name(&actor_id)
             .filter(|n| !n.is_empty())
-            .unwrap_or_else(|| "Someone".to_owned())
+            .unwrap_or_else(someone)
     };
     let list: Vec<(String, String)> = data
         .get("updateMembers")
@@ -713,13 +792,13 @@ pub fn group_event_text(
                 .filter_map(|m| {
                     let id = s(m, "id");
                     let n = if is_me(&id) {
-                        "You".to_owned()
+                        you()
                     } else {
                         or(s(m, "dName"), name(&id).unwrap_or_default())
                     };
                     // Someone the event names by uid only and nobody knows yet.
                     let n = if n.is_empty() && !id.is_empty() {
-                        "Someone".to_owned()
+                        someone()
                     } else {
                         n
                     };
@@ -741,51 +820,57 @@ pub fn group_event_text(
             .join(", ")
     };
     let creator = s(data, "creatorId");
+    let by_actor = [("actor", actor.as_str())];
+    let by_members = [("members", members.as_str())];
+    let both = [("actor", actor.as_str()), ("members", members.as_str())];
     Some(match act {
         // One member joining by themselves; the creator alone is the creation; anything else
         // is members added by the actor.
         "join" if count == 1 && list[0].0 == creator && !creator.is_empty() => {
-            format!("{actor} created the group")
+            phrase("event.created", &by_actor)
         }
         "join" if count <= 1 && (list.is_empty() || list[0].0 == actor_id) => {
-            format!("{members} joined the group")
+            phrase("event.joined", &by_members)
         }
         "join" => {
-            let verb = if count > 1 || members == "You" {
-                "were"
+            let key = if count > 1 || members == you() {
+                "event.added_many"
             } else {
-                "was"
+                "event.added_one"
             };
             let by = if is_me(&actor_id) {
-                "you"
+                phrase("event.you_lower", &[])
             } else {
-                actor.as_str()
+                actor.clone()
             };
-            format!("{members} {verb} added to the group by {by}")
+            phrase(key, &[("members", members.as_str()), ("by", by.as_str())])
         }
-        "leave" => format!("{members} left the group"),
-        "remove_member" => format!("{actor} removed {members} from the group"),
-        "block_member" => format!("{actor} blocked {members} from the group"),
+        "leave" => phrase("event.left", &by_members),
+        "remove_member" => phrase("event.removed", &both),
+        "block_member" => phrase("event.blocked", &both),
         "update" => {
             let group = s(data, "groupName");
             if group.is_empty() {
-                format!("{actor} updated the group")
+                phrase("event.updated", &by_actor)
             } else {
-                format!("{actor} renamed the group to \u{201c}{group}\u{201d}")
+                phrase(
+                    "event.renamed",
+                    &[("actor", actor.as_str()), ("group", group.as_str())],
+                )
             }
         }
-        "update_avatar" => format!("{actor} changed the group photo"),
-        "add_admin" => format!("{actor} made {members} an admin"),
-        "remove_admin" => format!("{actor} removed {members} as admin"),
+        "update_avatar" => phrase("event.photo", &by_actor),
+        "add_admin" => phrase("event.admin_added", &both),
+        "remove_admin" => phrase("event.admin_removed", &both),
         "new_link" => match data.get("info").map(|i| s(i, "group_link")) {
-            Some(link) if !link.is_empty() => format!("Join group link: {link}"),
-            _ => format!("{actor} created a new group link"),
+            Some(link) if !link.is_empty() => phrase("event.link", &[("link", link.as_str())]),
+            _ => phrase("event.link_new", &by_actor),
         },
-        "update_setting" => format!("{actor} changed the group settings"),
-        "new_pin_topic" | "pin_message" => format!("{actor} pinned a message"),
-        "unpin_topic" => format!("{actor} unpinned a message"),
-        "update_pin_topic" => format!("{actor} updated a pinned message"),
-        "update_board" | "update_topic" => format!("{actor} updated the group board"),
+        "update_setting" => phrase("event.settings", &by_actor),
+        "new_pin_topic" | "pin_message" => phrase("event.pinned", &by_actor),
+        "unpin_topic" => phrase("event.unpinned", &by_actor),
+        "update_pin_topic" => phrase("event.pin_updated", &by_actor),
+        "update_board" | "update_topic" => phrase("event.board", &by_actor),
         _ => return None,
     })
 }

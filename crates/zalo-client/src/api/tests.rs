@@ -852,6 +852,8 @@ fn captured_constants_match() {
 mod chat_action_shapes;
 #[cfg(feature = "unverified-api")]
 mod pin_shapes;
+#[cfg(feature = "unverified-api")]
+mod row_shapes;
 
 #[cfg(feature = "unverified-api")]
 mod unverified_shapes {
