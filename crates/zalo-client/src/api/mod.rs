@@ -23,6 +23,9 @@ mod conversation;
 #[cfg(feature = "unverified-api")]
 pub mod e2ee;
 mod group;
+// Deputies, owner, settings, join link and requests, leaving, disbanding
+// (`docs/re/group-admin.md`); unverified, the read-only calls aside.
+pub mod group_admin;
 #[cfg(feature = "unverified-api")]
 pub mod group_create;
 // Polls, reminders and board notes (`docs/re/group-tools.md`); unverified except the two list
