@@ -74,10 +74,11 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     crate::special_chat::avatar(ui, state, c, center, avatar);
     crate::presence::dot_for(ui, state, c, center, avatar);
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
+    // Info and the two call buttons; wide: search too, and "add members" in a group.
     let buttons = match (chrome.compact, direct) {
-        (true, false) => 1.0,
+        (true, _) => 3.0,
         (false, true) => 4.0,
-        (true, true) | (false, false) => 3.0,
+        (false, false) => 5.0,
     } * 40.0;
     let text_left = rect.min.x + avatar + 12.0;
     let text_width = (rect.max.x - buttons - text_left - 8.0).max(40.0);
@@ -164,25 +165,25 @@ fn header_buttons(
                 false,
             );
         }
-        if direct {
-            let idle = state.call().is_none();
-            let hint = if idle {
-                "Voice call"
-            } else {
-                "A call is already running"
-            };
-            if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
-                actions.push(ConversationAction::Call);
-            }
-            let hint = if idle {
-                "Video call"
-            } else {
-                "A call is already running"
-            };
-            if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
-                actions.push(ConversationAction::VideoCall);
-            }
-        } else if !chrome.compact {
+        // A group call goes to the whole group (`docs/re/calls.md` §10).
+        let idle = state.call().is_none();
+        let hint = match (idle, direct) {
+            (false, _) => "A call is already running",
+            (true, true) => "Voice call",
+            (true, false) => "Group voice call",
+        };
+        if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
+            actions.push(ConversationAction::Call);
+        }
+        let hint = match (idle, direct) {
+            (false, _) => "A call is already running",
+            (true, true) => "Video call",
+            (true, false) => "Group video call",
+        };
+        if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
+            actions.push(ConversationAction::VideoCall);
+        }
+        if !direct && !chrome.compact {
             icon_button(
                 ui,
                 crate::icons::USER_PLUS,

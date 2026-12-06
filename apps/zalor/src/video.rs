@@ -134,6 +134,8 @@ impl CameraIo for PatternCamera {
 /// Our camera while it is on: preview into the feed, H.264 frames out.
 pub struct Uplink {
     force_key: Arc<AtomicBool>,
+    /// A new rung (or the screen's profile), taken by the camera thread at its next picture.
+    next_config: Arc<std::sync::Mutex<Option<SenderConfig>>>,
     feed: VideoFeed,
     /// Cleared (under its lock) before the preview is removed, so a picture still on its way
     /// from the camera thread cannot bring it back.
@@ -160,6 +162,8 @@ impl Uplink {
             cfg.key_interval
         );
         let force_key = Arc::new(AtomicBool::new(false));
+        let next_config = Arc::new(std::sync::Mutex::new(None::<SenderConfig>));
+        let pending = next_config.clone();
         let alive = Arc::new(std::sync::Mutex::new(true));
         let live = alive.clone();
         let mut sender = VideoSender::new(cfg);
@@ -189,6 +193,21 @@ impl Uplink {
                     return;
                 }
                 preview.publish(VideoSource::Local, img);
+            }
+            if let Some(cfg) = pending
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .take()
+            {
+                log::info!(
+                    "call video: now sending {}x{} at {} fps, {} kb/s",
+                    cfg.width,
+                    cfg.height,
+                    cfg.fps,
+                    cfg.bitrate_bps / 1000
+                );
+                // A new size restarts the encoder with a key frame.
+                sender.set_config(cfg);
             }
             if key.swap(false, Ordering::Relaxed) {
                 sender.request_key();
@@ -224,6 +243,7 @@ impl Uplink {
         let capture = camera.start(sink, errors);
         Self {
             force_key,
+            next_config,
             feed,
             alive,
             capture: Some(capture),
@@ -233,6 +253,15 @@ impl Uplink {
     /// The next encoded frame is a key frame.
     pub fn request_key(&self) {
         self.force_key.store(true, Ordering::Relaxed);
+    }
+
+    /// Encode with `cfg` from the next picture on (a new rung of the ladder). A new size or
+    /// frame rate restarts the encoder, so the next frame is a key frame.
+    pub fn set_config(&self, cfg: SenderConfig) {
+        *self
+            .next_config
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(cfg);
     }
 }
 
@@ -257,10 +286,28 @@ impl Downlink {
     /// Starts the decode thread. `want_key` gets a message whenever the peer should be asked for
     /// a key frame.
     pub fn start(feed: VideoFeed, want_key: UnboundedSender<()>) -> std::io::Result<Self> {
+        Self::start_for(
+            feed,
+            VideoSource::Remote,
+            false,
+            Box::new(move || {
+                let _ = want_key.send(());
+            }),
+        )
+    }
+
+    /// The decode thread of one stream, publishing as `source`. `svc`: a group call member's
+    /// stream (SVC units dropped).
+    pub fn start_for(
+        feed: VideoFeed,
+        source: VideoSource,
+        svc: bool,
+        want_key: Box<dyn Fn() + Send>,
+    ) -> std::io::Result<Self> {
         let (tx, rx) = std_mpsc::channel::<VideoPacket>();
         let thread = std::thread::Builder::new()
             .name("zalor-video-rx".into())
-            .spawn(move || decode_loop(&rx, &feed, &want_key))?;
+            .spawn(move || decode_loop(&rx, &feed, source, svc, want_key.as_ref()))?;
         Ok(Self {
             tx: Some(tx),
             thread: Some(thread),
@@ -286,9 +333,12 @@ impl Drop for Downlink {
 fn decode_loop(
     rx: &std_mpsc::Receiver<VideoPacket>,
     feed: &VideoFeed,
-    want_key: &UnboundedSender<()>,
+    source: VideoSource,
+    svc: bool,
+    want_key: &dyn Fn(),
 ) {
     let mut receiver = match VideoReceiver::new() {
+        Ok(r) if svc => r.with_svc_filter(),
         Ok(r) => r,
         Err(e) => {
             log::warn!("call video: no H.264 decoder: {e}");
@@ -333,11 +383,11 @@ fn decode_loop(
             shown += 1;
             let rgba = picture.to_rgba();
             if let Some(img) = VideoImage::new(rgba.width, rgba.height, rgba.pixels) {
-                feed.publish(VideoSource::Remote, img);
+                feed.publish(source, img);
             }
         }
         if receiver.take_key_request() {
-            let _ = want_key.send(());
+            want_key();
         }
         if now.duration_since(stats_at) >= STATS_EVERY {
             let s = receiver.stats();
@@ -356,7 +406,7 @@ fn decode_loop(
             stats_at = now;
         }
     }
-    feed.clear(VideoSource::Remote);
+    feed.clear(source);
 }
 
 /// A simulated peer for the fake backend: its pattern camera is encoded, cut into RTP payloads
@@ -416,5 +466,143 @@ impl FakePeerVideo {
             _uplink: uplink,
             _pump: pump,
         })
+    }
+}
+
+/// Frames a second of a shared screen (zcall: 10).
+pub const SCREEN_FPS: u32 = 10;
+
+/// The encoder profile of a shared screen: at most 1280x720 (text stays readable; 480 px was
+/// too blurred on the phone and the Mac, zcall 2026-10-08), 10 fps and `max_kbps`
+/// (`zrtc_config.maxShrScreenBr`, 1500 by default).
+pub fn screen_config(max_kbps: Option<u32>) -> SenderConfig {
+    SenderConfig {
+        width: 1280,
+        height: 720,
+        fps: SCREEN_FPS,
+        bitrate_bps: max_kbps.unwrap_or(1500).clamp(300, 4000) * 1000,
+        key_interval: Duration::from_secs(5),
+    }
+}
+
+/// A shared screen as a camera: a monitor through xcap's video recorder (X11, or the
+/// xdg-desktop-portal screencast over `PipeWire` on Wayland, where the portal asks the user which
+/// screen), or a window grabbed [`SCREEN_FPS`] times a second.
+pub struct ScreenCamera {
+    pub source: zalor_model::ScreenSource,
+}
+
+impl CameraIo for ScreenCamera {
+    fn start(
+        &mut self,
+        frames: FrameSink,
+        errors: UnboundedSender<String>,
+    ) -> Box<dyn CaptureGuard> {
+        let stop = Arc::new(AtomicBool::new(false));
+        let flag = stop.clone();
+        let source = self.source.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-screen".into())
+            .spawn(move || screen_loop(&source, frames, &flag, &errors));
+        if let Err(e) = spawned {
+            log::warn!("call video: cannot start the screen capture thread: {e}");
+        }
+        Box::new(StopOnDrop(stop))
+    }
+}
+
+#[cfg(not(feature = "screen-share"))]
+fn screen_loop(
+    _source: &zalor_model::ScreenSource,
+    _frames: FrameSink,
+    _stop: &AtomicBool,
+    errors: &UnboundedSender<String>,
+) {
+    let _ = errors.send("this build has no screen sharing (feature screen-share)".to_owned());
+}
+
+#[cfg(feature = "screen-share")]
+fn screen_loop(
+    source: &zalor_model::ScreenSource,
+    mut frames: FrameSink,
+    stop: &AtomicBool,
+    errors: &UnboundedSender<String>,
+) {
+    use zalor_model::ScreenSource;
+    let period = Duration::from_secs_f64(1.0 / f64::from(SCREEN_FPS));
+    match source {
+        ScreenSource::Monitor { id, .. } => {
+            let monitor = xcap::Monitor::all()
+                .ok()
+                .and_then(|all| all.into_iter().find(|m| m.id().ok() == Some(*id)));
+            let Some(monitor) = monitor else {
+                let _ = errors.send("the screen to share is gone".to_owned());
+                return;
+            };
+            let (recorder, rx) = match monitor.video_recorder() {
+                Ok(r) => r,
+                Err(e) => {
+                    let _ = errors.send(format!("cannot record the screen: {e}"));
+                    return;
+                }
+            };
+            if let Err(e) = recorder.start() {
+                let _ = errors.send(format!("cannot record the screen: {e}"));
+                return;
+            }
+            log::info!("call video: screen recording started");
+            let mut next = Instant::now();
+            while !stop.load(Ordering::Relaxed) {
+                match rx.recv_timeout(Duration::from_millis(200)) {
+                    Ok(frame) => {
+                        let now = Instant::now();
+                        if now < next {
+                            continue;
+                        }
+                        next = now + period;
+                        if let Some(f) = I420Frame::from_rgba(frame.width, frame.height, &frame.raw)
+                        {
+                            frames(f);
+                        }
+                    }
+                    Err(std_mpsc::RecvTimeoutError::Timeout) => {}
+                    Err(std_mpsc::RecvTimeoutError::Disconnected) => {
+                        let _ = errors.send("the screen recording stopped".to_owned());
+                        break;
+                    }
+                }
+            }
+            let _ = recorder.stop();
+            log::info!("call video: screen recording stopped");
+        }
+        ScreenSource::Window { id, .. } => {
+            let mut next = Instant::now();
+            let mut failed = false;
+            while !stop.load(Ordering::Relaxed) {
+                let window = xcap::Window::all()
+                    .ok()
+                    .and_then(|all| all.into_iter().find(|w| w.id().ok() == Some(*id)));
+                match window.map(|w| w.capture_image()) {
+                    Some(Ok(img)) if img.width() > 0 && img.height() > 0 => {
+                        if let Some(f) =
+                            I420Frame::from_rgba(img.width(), img.height(), img.as_raw())
+                        {
+                            frames(f);
+                        }
+                    }
+                    Some(Err(e)) if !failed => {
+                        failed = true;
+                        let _ = errors.send(format!("cannot capture the window: {e}"));
+                    }
+                    None => {
+                        let _ = errors.send("the shared window is gone".to_owned());
+                        return;
+                    }
+                    _ => {}
+                }
+                next += period;
+                std::thread::sleep(next.saturating_duration_since(Instant::now()));
+            }
+        }
     }
 }

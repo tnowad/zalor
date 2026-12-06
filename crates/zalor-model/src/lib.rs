@@ -10,6 +10,7 @@
 //! (`apps/zalor/src/real`).
 
 pub mod attach;
+pub mod call;
 pub mod compose;
 mod content;
 mod domain;
@@ -27,6 +28,9 @@ pub mod video;
 mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
+pub use call::{
+    CallCommand, CallMember, CallMemberState, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource,
+};
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,
     StickerInfo, StickerPack, StyleKind, TextStyle,

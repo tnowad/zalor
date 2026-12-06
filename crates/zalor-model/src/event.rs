@@ -195,6 +195,8 @@ pub enum ClientEvent {
         call_id: u32,
         on: bool,
     },
+    /// Group calls, screen sharing and joinable calls.
+    CallUpdate(crate::call::CallUpdate),
     /// The bytes of a picture asked for with [`Command::FetchMedia`] (an avatar, an image
     /// thumbnail or a sticker), still encoded (PNG, JPEG, WebP, ...).
     MediaLoaded {
@@ -385,6 +387,8 @@ pub enum Command {
     SetCallCamera {
         on: bool,
     },
+    /// Group calls and screen sharing.
+    Call(crate::call::CallCommand),
     /// Reconnect to Zalo now: skip the wait before the next retry, or take the realtime
     /// connection back after it stopped (another Zalo Web/PC session took it over).
     Reconnect,

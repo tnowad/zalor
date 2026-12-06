@@ -11,10 +11,12 @@ use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 /// Whose picture.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum VideoSource {
-    /// The peer's camera.
+    /// The peer's camera (1-1 calls).
     Remote,
-    /// Our camera (the preview).
+    /// Our camera or shared screen (the preview).
     Local,
+    /// A member of a group call, by media UID.
+    Member(u32),
 }
 
 /// One RGBA picture (4 bytes per pixel, rows top to bottom).
@@ -44,14 +46,16 @@ impl std::fmt::Debug for VideoImage {
     }
 }
 
+/// The latest picture of one source and its generation.
 #[derive(Default)]
-struct Slots {
-    remote: Option<VideoImage>,
-    local: Option<VideoImage>,
-    /// Bumped on every change, per slot.
-    remote_gen: u64,
-    local_gen: u64,
+struct Slot {
+    image: Option<VideoImage>,
+    /// Bumped on every change.
+    generation: u64,
 }
+
+#[derive(Default)]
+struct Slots(std::collections::HashMap<VideoSource, Slot>);
 
 #[derive(Default)]
 struct Inner {
@@ -66,10 +70,11 @@ pub struct VideoFeed(Arc<Inner>);
 impl std::fmt::Debug for VideoFeed {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let s = self.0.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        f.debug_struct("VideoFeed")
-            .field("remote", &s.remote)
-            .field("local", &s.local)
-            .finish()
+        let mut d = f.debug_map();
+        for (k, v) in &s.0 {
+            d.entry(k, &v.image);
+        }
+        d.finish()
     }
 }
 
@@ -93,32 +98,21 @@ impl VideoFeed {
     pub fn publish(&self, source: VideoSource, image: VideoImage) {
         {
             let mut s = self.0.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            match source {
-                VideoSource::Remote => {
-                    s.remote = Some(image);
-                    s.remote_gen += 1;
-                }
-                VideoSource::Local => {
-                    s.local = Some(image);
-                    s.local_gen += 1;
-                }
-            }
+            let slot = s.0.entry(source).or_default();
+            slot.image = Some(image);
+            slot.generation += 1;
         }
         self.changed();
     }
 
-    /// Removes the picture of `source` (camera off, call over).
+    /// Removes the picture of `source` (camera off, member gone, call over).
     pub fn clear(&self, source: VideoSource) {
         {
             let mut s = self.0.slots.lock().unwrap_or_else(PoisonError::into_inner);
-            match source {
-                VideoSource::Remote if s.remote.is_some() => {
-                    s.remote = None;
-                    s.remote_gen += 1;
-                }
-                VideoSource::Local if s.local.is_some() => {
-                    s.local = None;
-                    s.local_gen += 1;
+            match s.0.get_mut(&source) {
+                Some(slot) if slot.image.is_some() => {
+                    slot.image = None;
+                    slot.generation += 1;
                 }
                 _ => return,
             }
@@ -126,19 +120,22 @@ impl VideoFeed {
         self.changed();
     }
 
-    /// Removes both pictures.
+    /// Removes every picture.
     pub fn clear_all(&self) {
-        self.clear(VideoSource::Remote);
-        self.clear(VideoSource::Local);
+        let sources: Vec<VideoSource> = {
+            let s = self.0.slots.lock().unwrap_or_else(PoisonError::into_inner);
+            s.0.keys().copied().collect()
+        };
+        for source in sources {
+            self.clear(source);
+        }
     }
 
     /// The generation of `source` (changes on every publish and clear) and its picture.
     pub fn latest(&self, source: VideoSource) -> (u64, Option<VideoImage>) {
         let s = self.0.slots.lock().unwrap_or_else(PoisonError::into_inner);
-        match source {
-            VideoSource::Remote => (s.remote_gen, s.remote.clone()),
-            VideoSource::Local => (s.local_gen, s.local.clone()),
-        }
+        s.0.get(&source)
+            .map_or((0, None), |slot| (slot.generation, slot.image.clone()))
     }
 }
 

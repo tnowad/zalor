@@ -435,6 +435,22 @@ impl CallEngine {
         }
     }
 
+    /// Our screen share on or off (12064 `requestsharescreen`, connected calls only). The
+    /// screen replaces the camera in the video stream; the app switches the source. Returns
+    /// whether the signal went out.
+    pub fn set_sharing(&mut self, sharing: bool) -> bool {
+        let Some(c) = self.call.as_ref().filter(|c| c.phase == Phase::Connected) else {
+            return false;
+        };
+        let s = OutgoingSignal::ShareScreen {
+            uid_to: c.peer.id.clone(),
+            call_id: c.id,
+            sharing,
+        };
+        self.signal(s);
+        true
+    }
+
     /// Whether our camera is on in the running call.
     pub fn camera_on(&self) -> Option<bool> {
         self.call.as_ref().map(|c| c.camera_on)

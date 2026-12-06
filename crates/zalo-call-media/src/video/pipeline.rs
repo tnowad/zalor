@@ -176,6 +176,8 @@ pub struct VideoReceiver {
     assembler: FrameAssembler,
     decoder: H264Decoder,
     want_key: bool,
+    /// Drop the H.264 SVC units first (group call members).
+    strip_svc: bool,
     stats: ReceiverStats,
 }
 
@@ -185,6 +187,7 @@ impl VideoReceiver {
             assembler: FrameAssembler::default(),
             decoder: H264Decoder::new()?,
             want_key: false,
+            strip_svc: false,
             stats: ReceiverStats::default(),
         })
     }
@@ -194,6 +197,14 @@ impl VideoReceiver {
             assembler: self.assembler.stats(),
             ..self.stats
         }
+    }
+
+    /// A group call member's stream: drop the H.264 SVC units (14, 15, 20) before decoding, so
+    /// the base layer decodes as plain AVC.
+    #[must_use]
+    pub fn with_svc_filter(mut self) -> Self {
+        self.strip_svc = true;
+        self
     }
 
     pub fn push(&mut self, packet: VideoPacket, now: Instant) {
@@ -217,7 +228,12 @@ impl VideoReceiver {
             if frame.after_gap {
                 self.want();
             }
-            match self.decoder.decode(&frame.data) {
+            let data = if self.strip_svc {
+                zalo_call::group_media::strip_svc(&frame.data)
+            } else {
+                frame.data
+            };
+            match self.decoder.decode(&data) {
                 Ok(Some(picture)) => {
                     self.stats.decoded += 1;
                     return Some(picture);

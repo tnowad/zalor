@@ -12,11 +12,14 @@ name = "zalor-desktop"
 path = "src/main.rs"
 
 [features]
-default = ["call-audio", "call-camera"]
+default = ["call-audio", "call-camera", "screen-share"]
 # Real call audio (cpal/ALSA) and camera capture (nokhwa/V4L2). Both are on in every normal build
 # and release; `cargo dev` (.cargo/config.toml) turns them off to skip compiling those stacks.
 call-audio = ["zalo-call-media/cpal"]
 call-camera = ["zalo-call-media/camera"]
+# Screen sharing in calls through xcap (the same crate zalor-ui uses for screenshots: X11, and
+# the xdg-desktop-portal screencast over PipeWire on Wayland).
+screen-share = ["dep:xcap"]
 
 [dependencies]
 zalor-model.workspace = true
@@ -43,6 +46,7 @@ serde.workspace = true
 serde_json.workspace = true
 # Parses picture URLs for Command::FetchMedia (the transport takes a url::Url).
 url = "2"
+xcap = { version = "0.9", default-features = false, optional = true }
 # Desktop integration (docs/stage2-ui.md §4.4 step 6): single instance, settings, notifications,
 # tray. All pure Rust on Linux (zbus, no libdbus or GTK).
 interprocess = "2.2"
