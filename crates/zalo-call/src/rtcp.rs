@@ -491,6 +491,86 @@ pub fn build_nack(sender_ssrc: u32, media_ssrc: u32, seqs: &[u16]) -> Vec<u8> {
     b
 }
 
+/// Full intra request (PSFB fmt 4) for `media_ssrc`, with command sequence number `seq`.
+pub fn build_fir(sender_ssrc: u32, media_ssrc: u32, seq: u8) -> [u8; 20] {
+    let mut b = [0u8; 20];
+    b[0] = 0x84;
+    b[1] = PT_PSFB;
+    b[2..4].copy_from_slice(&4_u16.to_be_bytes());
+    b[4..8].copy_from_slice(&sender_ssrc.to_be_bytes());
+    // Media source of the header is 0; the FCI names the stream.
+    b[12..16].copy_from_slice(&media_ssrc.to_be_bytes());
+    b[16] = seq;
+    b
+}
+
+/// Feedback in a received RTCP compound that asks something of a sender.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Feedback {
+    /// Picture loss indication (PSFB fmt 1): send a key frame.
+    Pli { sender: u32, media: u32 },
+    /// Full intra request (PSFB fmt 4): send a key frame. `media` is the FCI's SSRC.
+    Fir { sender: u32, media: u32 },
+    /// Generic NACK (RTPFB fmt 1): resend these packets.
+    Nack {
+        sender: u32,
+        media: u32,
+        seqs: Vec<u16>,
+    },
+}
+
+/// The PLI, FIR and NACK messages of a compound RTCP packet (other types are skipped). Stops at
+/// the first malformed header.
+pub fn parse_feedback(buf: &[u8]) -> Vec<Feedback> {
+    let mut out = Vec::new();
+    let mut o = 0;
+    while o + 12 <= buf.len() {
+        if buf[o] >> 6 != 2 {
+            break;
+        }
+        let len = (usize::from(be16(buf, o + 2)) + 1) * 4;
+        let Some(pkt) = buf.get(o..o + len) else {
+            break;
+        };
+        let fmt = pkt[0] & 0x1f;
+        let sender = be32(pkt, 4);
+        let media = be32(pkt, 8);
+        match (pkt[1], fmt) {
+            (PT_PSFB, 1) => out.push(Feedback::Pli { sender, media }),
+            (PT_PSFB, 4) => {
+                // One FCI entry of 8 bytes per requested stream.
+                for fci in pkt[12..].chunks_exact(8) {
+                    out.push(Feedback::Fir {
+                        sender,
+                        media: be32(fci, 0),
+                    });
+                }
+            }
+            (PT_RTPFB, 1) => {
+                let mut seqs = Vec::new();
+                for fci in pkt[12..].chunks_exact(4) {
+                    let pid = be16(fci, 0);
+                    let blp = be16(fci, 2);
+                    seqs.push(pid);
+                    for bit in 0..16u16 {
+                        if blp & (1 << bit) != 0 {
+                            seqs.push(pid.wrapping_add(bit + 1));
+                        }
+                    }
+                }
+                out.push(Feedback::Nack {
+                    sender,
+                    media,
+                    seqs,
+                });
+            }
+            _ => {}
+        }
+        o += len;
+    }
+    out
+}
+
 /// A hole of at most this many sequence numbers is `NACKed`; a larger jump is a
 /// seek (ask for a key frame instead).
 pub const NACK_MAX_HOLE: u16 = 64;

@@ -7,20 +7,30 @@
 //! The SRTP master key and salt are the first 30 bytes of the session id the
 //! signalling handed out; there is no in-band key exchange.
 //!
+//! Video (`docs/re/calls.md` §9) rides the same relay and SRTP keys: H.264
+//! frames go up as type 13 and come down as type 14, with the same SSRC as the
+//! audio but a sequence and ROC of their own. RTCP feedback is plain (no
+//! SRTCP): transport-cc every 50 ms and a sender report every second on the
+//! audio channel (type 5), a receiver report, NACKs and PLIs on the video
+//! channel (type 15). The peer's PLI / FIR become [`RelayEvent::KeyFrameRequest`],
+//! and its NACKs resend the packets still in the history.
+//!
 //! The app owns the UDP socket and the clock: it passes received datagrams to
 //! [`RelaySession::handle_datagram`], sends what [`RelaySession::poll_transmit`]
 //! gives, and calls [`RelaySession::handle_timeout`] at
-//! [`RelaySession::poll_timeout`]. Not covered: P2P, video, RTCP feedback,
-//! group calls, DNS (servers must be IP literals).
+//! [`RelaySession::poll_timeout`]. Not covered: P2P, the send-side bandwidth
+//! estimator, group calls, DNS (servers must be IP literals).
 
 use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
 use crate::call::{MediaEvent, MediaParams, PreparedRelay};
+use crate::rtcp::{self, Feedback, MediaKind, NackTracker, RtcpCounters, RtcpFeedback};
 use crate::rtp::{AUDIO_PT, AudioRtpHeader, FRAME_SAMPLES};
 use crate::signal::{RelayServer, parse_host_port};
 use crate::srtp::{self, SessionKeys};
+use crate::video::{self, DELTA_PT, FEC_PT, KEY_PT, VideoPacket};
 use crate::zrtp::{self, ControlBody, Packet, Role, command, msg_type};
 
 /// Timings of the real engine (captures 2026-09-29).
@@ -43,6 +53,22 @@ pub struct RelayConfig {
     /// Before the answer, this many peer audio packets mean the `answer`
     /// control was lost (50 = one second of 20 ms frames).
     pub early_audio_stream: u32,
+    /// Send RTCP feedback (transport-cc, reports, NACK). Key frame requests
+    /// ([`RelaySession::request_key_frame`]) go out either way.
+    pub rtcp: bool,
+    /// Transport-cc feedback period.
+    pub twcc_interval: Duration,
+    /// Sender / receiver report period.
+    pub report_interval: Duration,
+    /// At most one PLI per this.
+    pub pli_min_gap: Duration,
+    /// A video frame of more packets than this goes out this many packets per
+    /// [`Self::video_pace`] (a 720p key frame is 30-70 packets: sent at once,
+    /// a relay or a home router dropped the tail).
+    pub video_burst: usize,
+    pub video_pace: Duration,
+    /// Sent video packets kept for the peer's NACKs.
+    pub video_history: usize,
 }
 
 impl Default for RelayConfig {
@@ -56,6 +82,13 @@ impl Default for RelayConfig {
             media_timeout: Duration::from_secs(20),
             forward_delay: Duration::from_millis(200),
             early_audio_stream: 50,
+            rtcp: true,
+            twcc_interval: Duration::from_millis(50),
+            report_interval: Duration::from_secs(1),
+            pli_min_gap: Duration::from_secs(1),
+            video_burst: 8,
+            video_pace: Duration::from_millis(1),
+            video_history: 512,
         }
     }
 }
@@ -77,6 +110,18 @@ pub struct AudioPacket {
     pub payload: Vec<u8>,
 }
 
+/// Why the peer needs a key frame of our video.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum KeyRequest {
+    /// Our video has not sent a key frame yet; frames before one are useless
+    /// to the peer, so they were dropped.
+    Start,
+    /// The peer sent a picture loss indication.
+    Pli,
+    /// The peer sent a full intra request.
+    Fir,
+}
+
 /// What the session reports.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RelayEvent {
@@ -84,6 +129,10 @@ pub enum RelayEvent {
     /// Give it to [`crate::call::CallEngine::on_relay_prepared`].
     Prepared(Option<PreparedRelay>),
     Audio(AudioPacket),
+    /// A decrypted packet of the peer's video, for [`crate::video::FrameAssembler`].
+    Video(VideoPacket),
+    /// Encode the next frame of our video as a key frame.
+    KeyFrameRequest(KeyRequest),
     /// For [`crate::call::CallEngine::on_media_event`].
     Media(MediaEvent),
 }
@@ -91,10 +140,22 @@ pub enum RelayEvent {
 /// Packet counters.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RelayStats {
+    /// Audio packets sent.
     pub tx: u64,
+    /// Audio packets received.
     pub rx: u64,
     /// Audio that failed SRTP authentication.
     pub rx_bad: u64,
+    pub video_tx: u64,
+    pub video_rx: u64,
+    /// Video that failed SRTP authentication.
+    pub video_rx_bad: u64,
+    /// PT 100 packets of the peer's video (ignored).
+    pub video_rx_fec: u64,
+    /// The peer's PLI / FIR for our video.
+    pub key_requests: u64,
+    /// Our video packets sent again for the peer's NACKs.
+    pub retransmits: u64,
 }
 
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -167,6 +228,29 @@ impl RocTracker {
     }
 }
 
+/// The last [`SEEN_MAX`] packet indices, to drop duplicates.
+#[derive(Debug, Default)]
+struct SeenWindow {
+    order: VecDeque<u64>,
+    set: HashSet<u64>,
+}
+
+impl SeenWindow {
+    /// `false` for an index seen recently.
+    fn insert(&mut self, index: u64) -> bool {
+        if !self.set.insert(index) {
+            return false;
+        }
+        self.order.push_back(index);
+        if self.order.len() > SEEN_MAX
+            && let Some(old) = self.order.pop_front()
+        {
+            self.set.remove(&old);
+        }
+        true
+    }
+}
+
 /// The relay media session of one call.
 pub struct RelaySession {
     cfg: RelayConfig,
@@ -198,11 +282,32 @@ pub struct RelaySession {
     ts: u32,
     tw_seq: u16,
     fwd_seq: u32,
+    audio_octets: u64,
+    // video send
+    v_seq: u16,
+    v_roc: u32,
+    v_ts0: u32,
+    v_start: Option<Instant>,
+    v_key_sent: bool,
+    /// Packets waiting for the pacer.
+    v_out: VecDeque<Transmit>,
+    pace_at: Option<Instant>,
+    /// Sent video datagrams by sequence number, for NACKs.
+    v_history: VecDeque<(u16, Vec<u8>)>,
     // receive
     rx_roc: RocTracker,
-    seen: VecDeque<u32>,
-    seen_set: HashSet<u32>,
+    seen: SeenWindow,
+    v_rx_roc: RocTracker,
+    v_seen: SeenWindow,
     rx_second: u32,
+    // RTCP
+    rtcp: RtcpFeedback,
+    nack: NackTracker,
+    twcc_at: Option<Instant>,
+    report_at: Option<Instant>,
+    last_pli: Option<Instant>,
+    /// `(instant, wall-clock ms)`: the clock of the RTCP times.
+    wall: Option<(Instant, f64)>,
     early_rx: u32,
     stats: RelayStats,
     out: VecDeque<Transmit>,
@@ -288,10 +393,27 @@ impl RelaySession {
             ts: ts0,
             tw_seq: 1,
             fwd_seq: 0,
+            audio_octets: 0,
+            // Video gets its own random start, derived from the audio's.
+            v_seq: seq0.rotate_left(7) ^ 0x2b5d,
+            v_roc: 0,
+            v_ts0: ts0.rotate_left(16) ^ 0x6c1e_93a7,
+            v_start: None,
+            v_key_sent: false,
+            v_out: VecDeque::new(),
+            pace_at: None,
+            v_history: VecDeque::new(),
             rx_roc: RocTracker::default(),
-            seen: VecDeque::new(),
-            seen_set: HashSet::new(),
+            seen: SeenWindow::default(),
+            v_rx_roc: RocTracker::default(),
+            v_seen: SeenWindow::default(),
             rx_second: 0,
+            rtcp: RtcpFeedback::new(params.local_uid),
+            nack: NackTracker::new(),
+            twcc_at: None,
+            report_at: None,
+            last_pli: None,
+            wall: None,
             early_rx: 0,
             stats: RelayStats::default(),
             out: VecDeque::new(),
@@ -318,6 +440,27 @@ impl RelaySession {
 
     pub fn is_started(&self) -> bool {
         self.state == State::Started
+    }
+
+    /// What the RTCP side sent (transport-cc, reports, PLI, NACK).
+    pub fn rtcp_counters(&self) -> RtcpCounters {
+        self.rtcp.counters
+    }
+
+    /// Anchors the clock of the RTCP sender reports to the wall clock: `now`
+    /// is `wall_ms` milliseconds since 1970. Without it the reports count
+    /// from the first packet (the peer only echoes the value back).
+    pub fn set_wall_clock(&mut self, now: Instant, wall_ms: f64) {
+        self.wall = Some((now, wall_ms));
+    }
+
+    fn ms(&mut self, now: Instant) -> f64 {
+        let (at, wall) = *self.wall.get_or_insert((now, 0.0));
+        if now >= at {
+            wall + now.duration_since(at).as_secs_f64() * 1000.0
+        } else {
+            wall - at.duration_since(now).as_secs_f64() * 1000.0
+        }
     }
 
     pub fn poll_transmit(&mut self) -> Option<Transmit> {
@@ -366,6 +509,10 @@ impl RelaySession {
         self.ping_at = Some(now + self.cfg.ping_interval);
         self.status_at = Some(now + self.cfg.status_interval);
         self.forward_at = Some(now + self.cfg.forward_delay);
+        if self.cfg.rtcp {
+            self.twcc_at = Some(now + self.cfg.twcc_interval);
+            self.report_at = Some(now + self.cfg.report_interval);
+        }
         self.last_rx = Some(now);
     }
 
@@ -384,6 +531,11 @@ impl RelaySession {
         self.forward_at = None;
         self.init_retry_at = None;
         self.init_finish_at = None;
+        self.twcc_at = None;
+        self.report_at = None;
+        self.pace_at = None;
+        self.v_out.clear();
+        self.v_history.clear();
     }
 
     /// Send one 20 ms Opus frame (SRTP, `MsgType` 3 with the token).
@@ -411,6 +563,7 @@ impl RelaySession {
             data,
         });
         self.stats.tx += 1;
+        self.audio_octets += opus.len() as u64;
         self.seq = self.seq.wrapping_add(1);
         if self.seq == 0 {
             self.roc = self.roc.wrapping_add(1);
@@ -418,6 +571,100 @@ impl RelaySession {
         self.ts = self.ts.wrapping_add(FRAME_SAMPLES);
         self.tw_seq = self.tw_seq.wrapping_add(1);
         Ok(())
+    }
+
+    /// Send one encoded frame of our video (H.264 Annex-B; `key` for an IDR
+    /// with its SPS / PPS): PT 98 / 97, 90 kHz timestamps from `now`, marker
+    /// on the last packet, SRTP with the call's keys, `MsgType` 13 with the
+    /// token. Big frames are paced. Until a key frame went out, other frames
+    /// are dropped and [`KeyRequest::Start`] is reported instead. Returns the
+    /// number of packets.
+    pub fn send_video_frame(
+        &mut self,
+        annexb: &[u8],
+        key: bool,
+        now: Instant,
+    ) -> Result<usize, RelayError> {
+        if self.state != State::Started {
+            return Err(RelayError::NotStarted);
+        }
+        let active = self.active.ok_or(RelayError::NotStarted)?;
+        if !key && !self.v_key_sent {
+            self.events
+                .push_back(RelayEvent::KeyFrameRequest(KeyRequest::Start));
+            return Ok(0);
+        }
+        self.v_key_sent |= key;
+        let token = self.servers[active].token.unwrap_or(0);
+        let to = self.servers[active].addr;
+        let ssrc = self.local_uid;
+        let start = *self.v_start.get_or_insert(now);
+        let ticks = now.saturating_duration_since(start).as_millis() as u64
+            * u64::from(video::VIDEO_CLOCK_HZ / 1000);
+        let ts = self.v_ts0.wrapping_add(ticks as u32);
+        let chunks = video::packetize(annexb, video::MAX_CHUNK);
+        let count = chunks.len();
+        let paced = count > self.cfg.video_burst || !self.v_out.is_empty();
+        for (i, chunk) in chunks.iter().enumerate() {
+            let hdr = AudioRtpHeader {
+                marker: i + 1 == count,
+                pt: if key { KEY_PT } else { DELTA_PT },
+                seq: self.v_seq,
+                ts,
+                ssrc,
+                tw_seq: Some(self.tw_seq),
+            }
+            .build();
+            let rtp =
+                srtp::protect_rtp(&hdr, chunk, &self.keys, self.v_seq, ssrc, self.v_roc, false)
+                    .map_err(|e| RelayError::Srtp(e.to_string()))?;
+            let data = zrtp::wrap_media_packet(msg_type::VIDEO_RTP, token, &rtp);
+            self.v_history.push_back((self.v_seq, data.clone()));
+            while self.v_history.len() > self.cfg.video_history {
+                self.v_history.pop_front();
+            }
+            let t = Transmit { to, data };
+            if paced {
+                self.v_out.push_back(t);
+            } else {
+                self.out.push_back(t);
+            }
+            self.stats.video_tx += 1;
+            self.v_seq = self.v_seq.wrapping_add(1);
+            if self.v_seq == 0 {
+                self.v_roc = self.v_roc.wrapping_add(1);
+            }
+            self.tw_seq = self.tw_seq.wrapping_add(1);
+        }
+        if paced && self.pace_at.is_none() {
+            self.release_video(now);
+        }
+        Ok(count)
+    }
+
+    /// Ask the peer for a key frame of its video (PLI on the video RTCP
+    /// channel), at most once per [`RelayConfig::pli_min_gap`]. Returns
+    /// whether one went out.
+    pub fn request_key_frame(&mut self, now: Instant) -> bool {
+        if self.state != State::Started {
+            return false;
+        }
+        if self
+            .last_pli
+            .is_some_and(|t| now.saturating_duration_since(t) < self.cfg.pli_min_gap)
+        {
+            return false;
+        }
+        self.last_pli = Some(now);
+        let media = if self.rtcp.video.started {
+            self.rtcp.video.ssrc
+        } else {
+            self.peer_uid
+        };
+        self.rtcp.counters.pli += 1;
+        let pli = rtcp::build_pli(self.local_uid, media);
+        self.send_rtcp(true, &pli);
+        true
     }
 
     /// A datagram from the socket. Only relays of this call are listened to.
@@ -451,6 +698,16 @@ impl RelaySession {
                 payload,
                 ..
             }) => self.on_audio(payload, now),
+            Some(Packet::Media {
+                msg_type: msg_type::VIDEO_DOWN,
+                payload,
+                ..
+            }) => self.on_video(payload, now),
+            Some(Packet::Media {
+                msg_type: kind @ (msg_type::VIDEO_FEC | msg_type::AUDIO_FEC),
+                payload,
+                ..
+            }) => self.on_rtcp(kind == msg_type::VIDEO_FEC, payload, now),
             _ => {}
         }
     }
@@ -467,6 +724,9 @@ impl RelaySession {
             self.ping_at,
             self.status_at,
             self.forward_at,
+            self.pace_at,
+            self.twcc_at,
+            self.report_at,
             media,
         ]
         .into_iter()
@@ -475,6 +735,26 @@ impl RelaySession {
     }
 
     pub fn handle_timeout(&mut self, now: Instant) {
+        if self.pace_at.is_some_and(|t| now >= t) {
+            self.release_video(now);
+        }
+        if self.twcc_at.is_some_and(|t| now >= t) {
+            self.twcc_at = Some(now + self.cfg.twcc_interval);
+            for pk in self.rtcp.twcc_packets() {
+                self.send_rtcp(false, &pk);
+            }
+        }
+        if self.report_at.is_some_and(|t| now >= t) {
+            self.report_at = Some(now + self.cfg.report_interval);
+            let ms = self.ms(now);
+            let audio =
+                self.rtcp
+                    .audio_report(ms, self.ts, self.stats.tx as u32, self.audio_octets as u32);
+            self.send_rtcp(false, &audio);
+            if let Some(v) = self.rtcp.video_report(ms) {
+                self.send_rtcp(true, &v);
+            }
+        }
         if self.init_finish_at.is_some_and(|t| now >= t) {
             self.finish_init(now);
         }
@@ -640,6 +920,127 @@ impl RelaySession {
         self.out.push_back(Transmit { to: s.addr, data });
     }
 
+    /// Pacer: the next burst of queued video.
+    fn release_video(&mut self, now: Instant) {
+        for _ in 0..self.cfg.video_burst.max(1) {
+            let Some(t) = self.v_out.pop_front() else {
+                break;
+            };
+            self.out.push_back(t);
+        }
+        self.pace_at = (!self.v_out.is_empty()).then(|| now + self.cfg.video_pace);
+    }
+
+    /// One RTCP compound to the relay in use: type 15 (video) or 5 (audio),
+    /// with the token, plain.
+    fn send_rtcp(&mut self, video: bool, payload: &[u8]) {
+        let Some(a) = self.active else { return };
+        let Some(token) = self.servers[a].token else {
+            return;
+        };
+        let t = if video {
+            msg_type::VIDEO_FEC
+        } else {
+            msg_type::AUDIO_FEC
+        };
+        self.out.push_back(Transmit {
+            to: self.servers[a].addr,
+            data: zrtp::wrap_media_packet(t, token, payload),
+        });
+    }
+
+    /// RTCP from the peer (through the relay, 5-byte header removed).
+    fn on_rtcp(&mut self, video: bool, buf: &[u8], now: Instant) {
+        if self.state != State::Started {
+            return;
+        }
+        let ms = self.ms(now);
+        let kind = if video {
+            MediaKind::Video
+        } else {
+            MediaKind::Audio
+        };
+        self.rtcp.on_rtcp(kind, buf, ms);
+        if !video {
+            return;
+        }
+        for fb in rtcp::parse_feedback(buf) {
+            match fb {
+                Feedback::Pli { media, .. } | Feedback::Fir { media, .. }
+                    if media == self.local_uid =>
+                {
+                    self.stats.key_requests += 1;
+                    let why = if matches!(fb, Feedback::Pli { .. }) {
+                        KeyRequest::Pli
+                    } else {
+                        KeyRequest::Fir
+                    };
+                    self.events.push_back(RelayEvent::KeyFrameRequest(why));
+                }
+                Feedback::Nack { media, seqs, .. } if media == self.local_uid => {
+                    for seq in seqs.into_iter().take(64) {
+                        let Some((_, data)) = self.v_history.iter().find(|(s, _)| *s == seq) else {
+                            continue;
+                        };
+                        let t = Transmit {
+                            to: self.servers[self.active.unwrap_or(0)].addr,
+                            data: data.clone(),
+                        };
+                        if self.v_out.is_empty() {
+                            self.out.push_back(t);
+                        } else {
+                            self.v_out.push_back(t);
+                        }
+                        self.stats.retransmits += 1;
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn on_video(&mut self, rtp: &[u8], now: Instant) {
+        if rtp.len() < 12 || self.state != State::Started {
+            return;
+        }
+        let pt = rtp[1] & 0x7f;
+        if pt == FEC_PT {
+            // Its own sequence on the same SSRC: keep it out of the ROC, NACK
+            // and reception statistics of the picture stream.
+            self.stats.video_rx_fec += 1;
+            return;
+        }
+        let seq = u16::from_be_bytes([rtp[2], rtp[3]]);
+        let roc = self.v_rx_roc.guess(seq);
+        let Some(p) = srtp::unprotect_rtp(rtp, &self.keys, roc) else {
+            self.stats.video_rx_bad += 1;
+            return;
+        };
+        self.v_rx_roc.update(seq, roc);
+        let index = (u64::from(roc) << 16) | u64::from(seq);
+        if !self.v_seen.insert(index) {
+            return;
+        }
+        self.stats.video_rx += 1;
+        let ms = self.ms(now);
+        self.rtcp.on_rtp(MediaKind::Video, rtp, ms);
+        if self.cfg.rtcp
+            && let Some(req) = self.nack.note(p.ssrc, seq, ms)
+        {
+            self.rtcp.counters.nack += 1;
+            let nack = rtcp::build_nack(self.local_uid, req.ssrc, &req.seqs);
+            self.send_rtcp(true, &nack);
+        }
+        self.events.push_back(RelayEvent::Video(VideoPacket {
+            index,
+            ts: u32::from_be_bytes([rtp[4], rtp[5], rtp[6], rtp[7]]),
+            pt,
+            marker: rtp[1] & 0x80 != 0,
+            ssrc: p.ssrc,
+            payload: p.payload,
+        }));
+    }
+
     fn on_audio(&mut self, rtp: &[u8], now: Instant) {
         if rtp.len() < 12 || matches!(self.state, State::Idle | State::Stopped) {
             return;
@@ -653,14 +1054,12 @@ impl RelaySession {
         self.rx_roc.update(seq, roc);
         self.last_rx = Some(now);
         let index = (roc << 16) | u32::from(seq);
-        if !self.seen_set.insert(index) {
+        if !self.seen.insert(u64::from(index)) {
             return;
         }
-        self.seen.push_back(index);
-        if self.seen.len() > SEEN_MAX
-            && let Some(old) = self.seen.pop_front()
-        {
-            self.seen_set.remove(&old);
+        if self.state == State::Started {
+            let ms = self.ms(now);
+            self.rtcp.on_rtp(MediaKind::Audio, rtp, ms);
         }
         self.stats.rx += 1;
         self.rx_second += 1;

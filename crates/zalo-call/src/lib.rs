@@ -24,7 +24,8 @@
 //! |------------|-------------------------------------------------------------|
 //! | [`signal`] | typed `/api/voicecall/*` requests and `voip` controls        |
 //! | [`call`]   | the 1-1 call state machine (`engine-core.js`), [`call::CallIo`] boundary |
-//! | [`relay`]  | the relay media session: `InitZRTP`, ping, SRTP audio (`backends/zrtc-media.js`) |
+//! | [`relay`]  | the relay media session: `InitZRTP`, ping, SRTP audio and video, RTCP feedback (`backends/zrtc-media.js`) |
+//! | [`video`]  | 1-1 H.264 payloads: packetizer and frame assembler (`native-engine/video.js`) |
 //!
 //! These are reimplementations from the behaviour of the JS engine and of the
 //! official web bundle's call controller, not translations of their code.
@@ -41,6 +42,7 @@ pub mod rtcp;
 pub mod rtp;
 pub mod signal;
 pub mod srtp;
+pub mod video;
 pub mod zrtp;
 
 mod js;

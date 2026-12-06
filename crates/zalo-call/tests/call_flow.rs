@@ -302,6 +302,74 @@ fn outgoing_call_answered_and_hung_up() {
     assert_eq!(e.hangup(t1), Err(CallError::NoCall));
 }
 
+/// Video: the caller says its camera state on connecting and again 2 s later; toggles go out at
+/// once when connected; an incoming video call answered without the camera says so after 402,
+/// not before.
+#[test]
+fn video_camera_state() {
+    let t0 = Instant::now();
+    let mut e = CallEngine::new(CallConfig::default());
+    e.dial(peer(), CallKind::Video, CALL_ID, t0).unwrap();
+    e.on_response(SignalCommand::RequestCall, &response_401(), t0);
+    e.on_relay_prepared(
+        Some(PreparedRelay {
+            server: relay_server(4200),
+            public_addr: None,
+        }),
+        t0,
+    );
+    drain(&mut e);
+    e.on_control(
+        ctl(CallControl::Answer {
+            call_id: Some(CALL_ID),
+            status: AnswerStatus::Accept,
+            rtp_ser_ip: None,
+        }),
+        NOW_MS,
+        t0,
+    );
+    let cam = |out: &[Output]| -> Vec<Toggle> {
+        signals(out)
+            .into_iter()
+            .filter_map(|s| match s {
+                OutgoingSignal::Conf { cam_on, .. } => Some(*cam_on),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(cam(&drain(&mut e)), [Toggle::Set(true)]);
+    assert_eq!(e.poll_timeout(), Some(t0 + Duration::from_secs(2)));
+    e.handle_timeout(t0 + Duration::from_secs(2));
+    assert_eq!(cam(&drain(&mut e)), [Toggle::Set(true)], "said again");
+    assert_eq!(e.poll_timeout(), None);
+    e.set_camera(false);
+    assert_eq!(cam(&drain(&mut e)), [Toggle::Set(false)]);
+    assert_eq!(e.camera_on(), Some(false));
+
+    // Incoming video call, camera turned off before answering.
+    let mut e = CallEngine::new(CallConfig::default());
+    e.on_control(
+        ctl(CallControl::Request(Box::new(incoming_call()))),
+        NOW_MS,
+        t0,
+    );
+    drain(&mut e);
+    e.set_camera(false);
+    assert!(cam(&drain(&mut e)).is_empty(), "nothing before the answer");
+    e.answer(t0).unwrap();
+    drain(&mut e);
+    e.on_relay_prepared(
+        Some(PreparedRelay {
+            server: relay_server(4200),
+            public_addr: None,
+        }),
+        t0,
+    );
+    let out = drain(&mut e);
+    assert!(matches!(signals(&out)[0], OutgoingSignal::Answer { .. }));
+    assert_eq!(cam(&out), [Toggle::Set(false)]);
+}
+
 #[test]
 fn outgoing_declined_by_the_callee() {
     let t0 = Instant::now();
@@ -891,7 +959,7 @@ fn end_to_end_caller_and_callee_through_a_fake_relay() {
     let MediaCommand::Negotiate(p) = media(&out)[0].clone() else {
         panic!()
     };
-    let mut a = RelaySession::new(&p, RelayConfig::default(), 65_534, 1000).unwrap();
+    let mut a = RelaySession::new(&p, no_rtcp(), 65_534, 1000).unwrap();
     a.prepare(t0);
     for t in transmits(&mut a) {
         assert_eq!(t.to, relay_addr());
@@ -950,7 +1018,7 @@ fn end_to_end_caller_and_callee_through_a_fake_relay() {
     let MediaCommand::Negotiate(p) = media(&out)[0].clone() else {
         panic!()
     };
-    let mut b = RelaySession::new(&p, RelayConfig::default(), 7, 2000).unwrap();
+    let mut b = RelaySession::new(&p, no_rtcp(), 7, 2000).unwrap();
     b.prepare(t0);
     for t in transmits(&mut b) {
         for d in relay.handle(&t.data).1 {
@@ -1083,6 +1151,14 @@ fn end_to_end_caller_and_callee_through_a_fake_relay() {
     };
     assert_eq!(cp.body, ControlBody::EndCall { call_id: CALL_ID });
     assert!(a.send_audio(&[1]).is_err());
+}
+
+/// The audio-flow tests check every packet; RTCP feedback is covered in `tests/video.rs`.
+fn no_rtcp() -> RelayConfig {
+    RelayConfig {
+        rtcp: false,
+        ..RelayConfig::default()
+    }
 }
 
 #[test]

@@ -253,7 +253,13 @@ struct Call {
     peer_p2p: Vec<P2pCandidate>,
     muted: bool,
     camera_on: bool,
+    /// Caller of a video call: say the camera state again (12006) at this time.
+    cam_repeat_at: Option<Instant>,
 }
+
+/// The caller says its camera state again this long after connecting: the phone missed the
+/// first 12006 and showed the camera as off (zcall, 2026-10).
+const CAM_REPEAT: Duration = Duration::from_secs(2);
 
 /// The call state machine. One call at a time.
 #[derive(Debug, Default)]
@@ -299,7 +305,11 @@ impl CallEngine {
 
     /// When [`Self::handle_timeout`] wants to run next.
     pub fn poll_timeout(&self) -> Option<Instant> {
-        self.call.as_ref().and_then(|c| c.deadline)
+        let c = self.call.as_ref()?;
+        match (c.deadline, c.cam_repeat_at) {
+            (Some(a), Some(b)) => Some(a.min(b)),
+            (a, b) => a.or(b),
+        }
     }
 
     /// Packet counters for the `logendcall` record; the app updates them from
@@ -348,6 +358,7 @@ impl CallEngine {
             peer_p2p: Vec::new(),
             muted: false,
             camera_on: kind == CallKind::Video,
+            cam_repeat_at: None,
         });
         self.phase_event();
         Ok(())
@@ -406,10 +417,21 @@ impl CallEngine {
         }
     }
 
+    /// Our camera on or off. Connected, the peer is told at once (12006 `isOnCam`); before
+    /// that, the state goes out when the call connects (a video call that is answered without
+    /// the camera).
     pub fn set_camera(&mut self, on: bool) {
         let Some(c) = self.call.as_mut() else { return };
         c.camera_on = on;
-        self.conf(Toggle::Set(on), Toggle::Keep);
+        if c.phase == Phase::Connected {
+            c.cam_repeat_at = None;
+            self.conf(Toggle::Set(on), Toggle::Keep);
+        }
+    }
+
+    /// Whether our camera is on in the running call.
+    pub fn camera_on(&self) -> Option<bool> {
+        self.call.as_ref().map(|c| c.camera_on)
     }
 
     // ---- inputs ----
@@ -611,6 +633,14 @@ impl CallEngine {
     /// Run timers that are due.
     pub fn handle_timeout(&mut self, now: Instant) {
         let Some(c) = self.call.as_mut() else { return };
+        if c.cam_repeat_at.is_some_and(|t| now >= t) {
+            c.cam_repeat_at = None;
+            let cam = c.camera_on;
+            if c.phase == Phase::Connected {
+                self.conf(Toggle::Set(cam), Toggle::Keep);
+            }
+        }
+        let Some(c) = self.call.as_mut() else { return };
         let Some(d) = c.deadline else { return };
         if now < d {
             return;
@@ -653,6 +683,7 @@ impl CallEngine {
             peer_p2p: inc.extend_data.p2p.clone(),
             muted: false,
             camera_on: inc.kind() == CallKind::Video,
+            cam_repeat_at: None,
         };
         self.signal(OutgoingSignal::RingRing {
             caller_id: call.peer.id.clone(),
@@ -674,6 +705,9 @@ impl CallEngine {
         };
         let video = c.kind == CallKind::Video;
         let cam = c.camera_on;
+        if video {
+            c.cam_repeat_at = Some(now + CAM_REPEAT);
+        }
         self.media(MediaCommand::Start { rtp_ser_ip });
         self.signal(s);
         if video {
