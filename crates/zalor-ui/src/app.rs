@@ -567,6 +567,7 @@ impl UiApp {
     }
 
     fn messages_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
+        crate::presence::tick(ui.ctx(), core);
         let active = core.state().active().cloned();
         if mode.single_pane() {
             // One pane: the list, or the open conversation with a back button.
@@ -691,6 +692,9 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::SaveFile { url, name }) => {
                             core.state_mut().save_file(&url, &name)
+                        }
+                        ConversationAction::Typing => {
+                            core.state_mut().typing_input(conv, time_fmt::now())
                         }
                         ConversationAction::SyncFromPhone => core.state_mut().start_sync(),
                         ConversationAction::Call => core.state_mut().start_call(conv),
@@ -1325,7 +1329,7 @@ mod tests {
             // The open chat's board loads too (group tools).
             rig.commands
                 .try_iter()
-                .filter(|c| !matches!(c, Command::GroupTools(_)))
+                .filter(|c| !matches!(c, Command::GroupTools(_) | Command::LoadLastOnline { .. }))
                 .collect::<Vec<_>>(),
             [Command::StartCall {
                 conv: lan.clone(),

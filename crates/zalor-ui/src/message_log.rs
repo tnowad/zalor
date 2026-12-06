@@ -887,16 +887,6 @@ pub(crate) fn link_url(link: &str) -> String {
     }
 }
 
-fn status_text(status: &DeliveryStatus) -> Option<String> {
-    Some(match status {
-        DeliveryStatus::Pending => format!("{} Sending", icons::CLOCK),
-        DeliveryStatus::Sent => format!("{} Sent", icons::CHECK),
-        DeliveryStatus::Delivered => format!("{} Delivered", icons::CHECKS),
-        DeliveryStatus::Seen => format!("{} Seen", icons::CHECKS),
-        DeliveryStatus::Failed { .. } => return None,
-    })
-}
-
 fn text_format(font: FontId, color: Color32) -> TextFormat {
     TextFormat {
         font_id: font,
@@ -1062,7 +1052,7 @@ fn layout_row(ui: &Ui, state: &State, m: &Message, spec: RowSpec, width: f32) ->
     };
     let reactions = reactions::chip_width(ui, &m.reactions);
     let status = if spec.status {
-        status_text(&m.status)
+        crate::presence::status_label(state, m)
             .map(|text| painter.layout_no_wrap(text, theme::regular(11.0), p.day_pill_text))
     } else {
         None
@@ -1607,6 +1597,7 @@ fn paint_below(
             status.clone(),
             Color32::PLACEHOLDER,
         );
+        crate::presence::paint_seen_avatars(ui, state, m, pill);
     }
     action
 }

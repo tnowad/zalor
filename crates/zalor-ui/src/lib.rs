@@ -41,6 +41,7 @@ mod model;
 #[cfg(test)]
 mod perf_tests;
 mod pin_banner;
+mod presence;
 mod qr;
 mod rail;
 mod reactions;
