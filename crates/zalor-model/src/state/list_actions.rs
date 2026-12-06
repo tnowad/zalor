@@ -77,7 +77,7 @@ impl State {
 
     // ---- intents -----------------------------------------------------------------------------
 
-    fn ticket(&mut self, undo: Undo) -> u64 {
+    pub(super) fn ticket(&mut self, undo: Undo) -> u64 {
         self.list.next_ticket += 1;
         let ticket = self.list.next_ticket;
         self.list.undo.insert(ticket, undo);
@@ -423,6 +423,7 @@ impl State {
             ListEvent::Settled { ticket, error } => {
                 let undo = self.list.undo.remove(&ticket);
                 if let (Some(error), Some(undo)) = (error, undo) {
+                    self.row_action_failed(&undo, &error);
                     self.roll_back(undo);
                     self.last_error = Some(error);
                 }
@@ -479,6 +480,7 @@ impl State {
             ListEvent::StoredHits { query, hits } => {
                 self.list.stored = Some((query, hits));
             }
+            other => self.apply_row_event(other),
         }
     }
 
@@ -535,6 +537,8 @@ impl State {
                 self.list.labels = labels;
                 self.list.labels_version = version;
             }
+            Undo::Nickname { user, prev } => self.apply_nickname(&user, prev.as_deref()),
+            Undo::HiddenPin | Undo::Report => {}
         }
     }
 

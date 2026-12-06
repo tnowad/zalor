@@ -153,6 +153,20 @@ pub struct BlockedUser {
     pub avatar_url: Option<String>,
 }
 
+/// A group invitation received (the invitation box).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GroupInvitation {
+    /// The bare group id.
+    pub group: String,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    /// Who invited the account.
+    pub inviter: String,
+    pub members: u32,
+    /// When the invitation lapses, if the server said.
+    pub expires: Option<Timestamp>,
+}
+
 /// How the account relates to a person it looked up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum Relation {
@@ -284,6 +298,21 @@ pub enum ContactsEvent {
         user: UserId,
         details: Details,
     },
+    /// The people whose request received the account has not looked at yet (after the lists
+    /// load): the badge of "Friend requests".
+    UnseenRequests(Vec<UserId>),
+    /// The group invitations received (the whole list).
+    InvitesLoaded(Vec<GroupInvitation>),
+    /// An invitation was accepted or declined (here or elsewhere); it leaves the list.
+    InviteResolved {
+        group: String,
+        accepted: bool,
+    },
+    /// An action on the invitation of `group` failed.
+    InviteFailed {
+        group: String,
+        reason: String,
+    },
 }
 
 /// Something about contacts the UI asks the client to do.
@@ -326,6 +355,24 @@ pub enum ContactsCommand {
     LoadDetails {
         user: UserId,
     },
+    /// Remove a friend.
+    Unfriend {
+        user: UserId,
+    },
+    /// The requests of these people were looked at: tell the server (and the other devices).
+    MarkRequestsSeen {
+        users: Vec<UserId>,
+    },
+    /// Load the group invitations received.
+    LoadInvites,
+    AcceptInvite {
+        group: String,
+    },
+    /// Decline an invitation; `block` also blocks invitations from that group.
+    DeclineInvite {
+        group: String,
+        block: bool,
+    },
 }
 
 /// The contacts part of the state.
@@ -345,6 +392,12 @@ pub struct Contacts {
     /// Empty 1-1 conversations opened from Contacts: kept out of the chat list until they have
     /// a message ([`crate::State::open_direct`]).
     pub(crate) drafts: HashSet<ConvId>,
+    /// Requests received that the account has not looked at.
+    unseen: HashSet<UserId>,
+    invites: Vec<GroupInvitation>,
+    invites_loaded: bool,
+    /// Invitations being answered, by group id.
+    invites_busy: HashSet<String>,
 }
 
 /// A friend with a birthday soon.
@@ -365,9 +418,58 @@ impl Contacts {
         &self.sent
     }
 
-    /// The badge of "Friend requests": requests received.
+    /// Requests received.
     pub fn received_count(&self) -> usize {
         self.received.len()
+    }
+
+    /// The badge of "Friend requests": requests received that were not looked at yet.
+    pub fn unseen_count(&self) -> usize {
+        self.received
+            .iter()
+            .filter(|r| self.unseen.contains(&r.user))
+            .count()
+    }
+
+    pub fn is_unseen(&self, user: &UserId) -> bool {
+        self.unseen.contains(user)
+    }
+
+    /// The unseen requests, to be marked seen.
+    pub fn unseen_users(&self) -> Vec<UserId> {
+        let mut v: Vec<UserId> = self
+            .received
+            .iter()
+            .filter(|r| self.unseen.contains(&r.user))
+            .map(|r| r.user.clone())
+            .collect();
+        v.sort();
+        v
+    }
+
+    pub(crate) fn mark_seen(&mut self) {
+        self.unseen.clear();
+    }
+
+    pub fn invites(&self) -> &[GroupInvitation] {
+        &self.invites
+    }
+
+    pub fn invites_loaded(&self) -> bool {
+        self.invites_loaded
+    }
+
+    /// The badge of "Group invitations".
+    pub fn invites_count(&self) -> usize {
+        self.invites.len()
+    }
+
+    pub fn is_invite_busy(&self, group: &str) -> bool {
+        self.invites_busy.contains(group)
+    }
+
+    pub(crate) fn begin_invite(&mut self, group: &str) -> bool {
+        self.invites_busy.insert(group.to_owned())
     }
 
     pub fn requests_loaded(&self) -> bool {
@@ -488,6 +590,7 @@ impl Contacts {
             ContactsEvent::RequestReceived(request) => {
                 let user = request.user.clone();
                 let name = request.name.clone();
+                self.unseen.insert(user.clone());
                 self.received.retain(|r| r.user != user);
                 self.received.insert(0, request);
                 Notice::Info(format!("{name} sent you a friend request"))
@@ -521,6 +624,7 @@ impl Contacts {
                 Notice::None
             }
             ContactsEvent::FriendshipChanged { user, friends } => {
+                self.busy.remove(&user);
                 if friends {
                     self.sent.retain(|r| r.user != user);
                     self.received.retain(|r| r.user != user);
@@ -595,6 +699,24 @@ impl Contacts {
             ContactsEvent::DetailsLoaded { user, details } => {
                 self.details.insert(user, details);
                 Notice::None
+            }
+            ContactsEvent::UnseenRequests(users) => {
+                self.unseen = users.into_iter().collect();
+                Notice::None
+            }
+            ContactsEvent::InvitesLoaded(list) => {
+                self.invites = list;
+                self.invites_loaded = true;
+                Notice::None
+            }
+            ContactsEvent::InviteResolved { group, .. } => {
+                self.invites_busy.remove(&group);
+                self.invites.retain(|i| i.group != group);
+                Notice::None
+            }
+            ContactsEvent::InviteFailed { group, reason } => {
+                self.invites_busy.remove(&group);
+                Notice::Error(reason)
             }
         }
     }

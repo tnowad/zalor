@@ -26,6 +26,10 @@ pub struct Snapshot {
     /// In chat-list order.
     pub conversations: Vec<Conversation>,
     pub messages: Vec<CachedMessages>,
+    /// Groups with an unread message that mentions the account (the row's "@" marker). Absent
+    /// in caches written before it was kept.
+    #[serde(default)]
+    pub mentions: Vec<ConvId>,
 }
 
 impl State {
@@ -72,12 +76,15 @@ impl State {
                 })
             })
             .collect();
+        let mut mentions: Vec<ConvId> = self.list.mentions.iter().cloned().collect();
+        mentions.sort();
         Some(Snapshot {
             version: SNAPSHOT_VERSION,
             account,
             profiles,
             conversations: self.conversations().cloned().collect(),
             messages,
+            mentions,
         })
     }
 
@@ -105,6 +112,11 @@ impl State {
             self.conversations.insert(c.id.clone(), c);
         }
         self.resort();
+        for conv in snapshot.mentions {
+            if self.conversations.contains_key(&conv) {
+                self.list.mentions.insert(conv);
+            }
+        }
         for cached in snapshot.messages {
             if !self.conversations.contains_key(&cached.conv) {
                 continue;

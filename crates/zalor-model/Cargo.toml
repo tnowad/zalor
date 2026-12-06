@@ -8,6 +8,8 @@ license.workspace = true
 publish = false
 
 [dependencies]
+# The hidden-chat PIN is kept and compared as its MD5, as the official client does.
+md-5.workspace = true
 serde.workspace = true
 
 [dev-dependencies]

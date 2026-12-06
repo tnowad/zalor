@@ -1519,11 +1519,11 @@ fn outgoing_call_connects_and_leaves_a_line() {
         ts: Timestamp(70_000),
     });
     assert!(s.call().is_none());
-    assert_eq!(texts(&s, "a"), ["Outgoing call · 1:05"]);
+    assert_eq!(texts(&s, "a"), ["[Call] out voice 65 completed"]);
     let c = s.conversation(&conv("a")).unwrap();
     assert_eq!(
         c.last_message.as_ref().unwrap().text,
-        "Outgoing call · 1:05"
+        "[Call] out voice 65 completed"
     );
     assert_eq!(c.unread, 0);
     assert_eq!(order(&s), ["a", "b"]);
@@ -1572,7 +1572,7 @@ fn incoming_call_answer_decline_and_missed() {
         ts: Timestamp(500),
     });
     assert!(s.call().is_some());
-    assert_eq!(texts(&s, "a"), ["Missed call"]);
+    assert_eq!(texts(&s, "a"), ["[Call] in voice 0 missed"]);
     // Missed calls count as unread.
     assert_eq!(s.conversation(&conv("a")).unwrap().unread, 1);
 
@@ -1587,7 +1587,7 @@ fn incoming_call_answer_decline_and_missed() {
         ts: Timestamp(5_000),
     });
     assert!(s.call().is_none());
-    assert_eq!(texts(&s, "b"), ["Incoming call · 1:02:05"]);
+    assert_eq!(texts(&s, "b"), ["[Call] in voice 3725 completed"]);
 
     // Ring again and decline.
     ring(&mut s, 3);
@@ -1603,7 +1603,7 @@ fn incoming_call_answer_decline_and_missed() {
         duration_s: 0,
         ts: Timestamp(6_000),
     });
-    assert_eq!(texts(&s, "b").last().unwrap(), "Declined call");
+    assert_eq!(texts(&s, "b").last().unwrap(), "[Call] in voice 0 declined");
 
     // Hanging up a ringing incoming call declines it.
     ring(&mut s, 4);
@@ -1665,7 +1665,7 @@ fn calls_need_a_signed_in_chat() {
         ts: Timestamp(300),
     });
     assert!(s.call().is_none());
-    assert_eq!(texts(&s, "a"), ["Outgoing call · failed (offline)"]);
+    assert_eq!(texts(&s, "a"), ["[Call] out voice 0 failed:offline"]);
 
     // A call from someone without a chat creates one; logging out drops the call.
     s.apply(ClientEvent::CallIncoming {
@@ -1986,7 +1986,7 @@ fn a_call_and_its_server_log_are_one_line() {
     let mut s = signed_in();
     ended(&mut s);
     s.apply(log(71_500));
-    assert_eq!(texts(&s, "a"), ["Outgoing call · 1:05"]);
+    assert_eq!(texts(&s, "a"), ["[Call] out voice 65 completed"]);
     let line = s.messages(&conv("a")).unwrap().last().unwrap();
     assert_eq!(line.server_id, Some(MsgId::new("900")));
     // The same log loaded again with the history is still one line.
@@ -1996,7 +1996,7 @@ fn a_call_and_its_server_log_are_one_line() {
     let mut s = signed_in();
     s.apply(log(71_500));
     ended(&mut s);
-    assert_eq!(texts(&s, "a"), ["Outgoing call · 1:04"]);
+    assert_eq!(texts(&s, "a"), ["[Call] out voice 64 completed"]);
 
     // A log an hour later is another call.
     let mut s = signed_in();
