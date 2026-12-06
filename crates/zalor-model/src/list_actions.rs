@@ -1,0 +1,191 @@
+//! What the chat list can do to a conversation, and what flows between the model and the client
+//! for it: pin, mark as unread, move to "Other", hide, delete, and the conversation labels
+//! ("Phân loại"). `docs/re/chat-list-actions.md` has the wire side.
+//!
+//! The intents live on [`crate::State`] (`pin_conversation`, `assign_label`, ...): each changes
+//! the model at once and returns a [`crate::Command::List`] carrying a *ticket*. The client
+//! answers with [`ListEvent::Settled`] (or [`ListEvent::LabelsSaved`]) for that ticket; an
+//! error puts the previous value back and sets the error line.
+
+use std::collections::{HashMap, HashSet};
+
+use crate::domain::{ChatTab, Conversation};
+use crate::ids::{ConvId, Timestamp, UserId};
+use crate::window::MessageWindow;
+
+/// One conversation label.
+///
+/// Zalo keeps the labels as one list, each with the conversations it is on; a conversation has
+/// at most one label.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Label {
+    pub id: i64,
+    /// The name the user gave it; empty for a built-in label that has a `text_key`.
+    pub text: String,
+    /// Names a built-in label (`STR_LABEL_TODO`, ...) the client translates.
+    pub text_key: String,
+    /// CSS hex colour (`#RRGGBB`).
+    pub color: String,
+    pub emoji: String,
+    /// Sort position.
+    pub offset: i64,
+    pub create_time: i64,
+    pub conversations: Vec<ConvId>,
+}
+
+impl Label {
+    /// The name to show: the text, or the built-in label's English name.
+    pub fn display_name(&self) -> String {
+        if !self.text.is_empty() {
+            return self.text.clone();
+        }
+        match self.text_key.as_str() {
+            "STR_LABEL_TODO" => "Reply later".to_owned(),
+            "" => "Label".to_owned(),
+            other => other.trim_start_matches("STR_LABEL_").to_ascii_lowercase(),
+        }
+    }
+}
+
+/// Colours the label editor offers (zalor's own set; Zalo takes any hex string).
+pub const LABEL_COLORS: [&str; 8] = [
+    "#E55039", "#F39C12", "#F1C40F", "#27AE60", "#16A085", "#0068FF", "#8E44AD", "#7F8C8D",
+];
+
+/// The newest message of a conversation, which "mark as unread" and "delete" name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct LastRef {
+    pub sender: UserId,
+    /// The sender's `cliMsgId` when known, else the server id.
+    pub cli_msg_id: String,
+    pub global_msg_id: String,
+    pub ts: Timestamp,
+}
+
+/// Something the chat list asks the client to do. `ticket` comes back in the answer.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListCommand {
+    LoadLabels,
+    Pin {
+        ticket: u64,
+        conv: ConvId,
+        pinned: bool,
+    },
+    MarkUnread {
+        ticket: u64,
+        conv: ConvId,
+        unread: bool,
+        last: Option<LastRef>,
+    },
+    /// Move to "Other" (`archive`) or back to the focused tab.
+    Archive {
+        ticket: u64,
+        conv: ConvId,
+        archive: bool,
+    },
+    Hide {
+        ticket: u64,
+        conv: ConvId,
+        hide: bool,
+    },
+    /// Delete the conversation for this account (not for the others).
+    Delete {
+        ticket: u64,
+        conv: ConvId,
+        last: Option<LastRef>,
+    },
+    /// Replace the whole label list on the server.
+    SaveLabels {
+        ticket: u64,
+        labels: Vec<Label>,
+        version: i64,
+    },
+    /// Find messages in the synced history on disk (answer: [`ListEvent::StoredHits`]).
+    SearchStored {
+        query: String,
+    },
+}
+
+/// The client's news for the chat list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListEvent {
+    /// The labels, as the server has them (answer to [`ListCommand::LoadLabels`], or another
+    /// device changed them).
+    LabelsLoaded { labels: Vec<Label>, version: i64 },
+    /// The server took the label list of `ticket`; `version` is the new one.
+    LabelsSaved { ticket: u64, version: i64 },
+    /// An action finished; an `error` rolls it back.
+    Settled { ticket: u64, error: Option<String> },
+    /// Conversations pinned or unpinned on another device (`at` orders new pins).
+    PinsChanged {
+        convs: Vec<ConvId>,
+        pinned: bool,
+        at: Timestamp,
+    },
+    /// The conversations now in the "Other" tab; all others of the list are focused.
+    ArchivedSet(Vec<ConvId>),
+    /// The conversations marked unread by hand; the marks of all others are cleared.
+    UnreadMarksSet(Vec<ConvId>),
+    /// Conversations hidden or unhidden on another device.
+    HiddenChanged {
+        hide: Vec<ConvId>,
+        unhide: Vec<ConvId>,
+    },
+    /// The hidden conversations, in full (at sign-in).
+    HiddenSet(Vec<ConvId>),
+    /// Messages of the synced history that match `query`.
+    StoredHits { query: String, hits: Vec<StoredHit> },
+}
+
+/// A message found in the synced history on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StoredHit {
+    pub conv: ConvId,
+    pub message: crate::domain::IncomingMessage,
+}
+
+/// What an optimistic change needs to be put back.
+#[derive(Clone, Debug)]
+pub(crate) enum Undo {
+    Pin {
+        conv: ConvId,
+        prev: Option<i64>,
+    },
+    Unread {
+        conv: ConvId,
+        unread: u32,
+        marked: bool,
+    },
+    Tab {
+        conv: ConvId,
+        prev: ChatTab,
+    },
+    Hide {
+        conv: ConvId,
+        was_hidden: bool,
+    },
+    Delete {
+        conv: Box<Conversation>,
+        window: Option<Box<MessageWindow>>,
+        was_active: bool,
+    },
+    Labels {
+        labels: Vec<Label>,
+        version: i64,
+    },
+}
+
+/// The chat list's side data, kept next to (not inside) each [`Conversation`].
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ListMeta {
+    /// Groups with an unread message that mentions the account (or everyone).
+    pub mentions: HashSet<ConvId>,
+    /// Conversations kept out of the list.
+    pub hidden: HashSet<ConvId>,
+    pub labels: Vec<Label>,
+    pub labels_version: i64,
+    pub next_ticket: u64,
+    pub undo: HashMap<u64, Undo>,
+    /// The last synced-history search: its query and what it found.
+    pub stored: Option<(String, Vec<StoredHit>)>,
+}

@@ -1,0 +1,314 @@
+//! Global search: contacts, groups and messages, Vietnamese accent-insensitive, with the match
+//! ranges to highlight (`docs/re/chat-list-actions.md` §Search).
+//!
+//! The official client searches locally (its search worker indexes the message database); no
+//! server-side message search call exists in the PC bundle. zalor does the same over what it
+//! has: the loaded message windows (which include the restored cache) and, on request, the
+//! synced history on disk ([`crate::State::search_stored`]).
+
+use std::ops::Range;
+
+use crate::domain::{AttachmentKind, ConversationKind, MessageBody};
+use crate::ids::{ConvId, MsgId, Timestamp, UserId};
+use crate::state::State;
+use crate::text::fold_vietnamese;
+
+/// Messages kept per search.
+pub const MAX_MESSAGE_HITS: usize = 50;
+/// Characters of context kept before the first match of a message snippet.
+const SNIPPET_LEAD: usize = 24;
+/// Characters of a message snippet.
+const SNIPPET_LEN: usize = 90;
+
+/// A folded query: lowercase, no diacritics, split on spaces.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Query {
+    folded: String,
+    tokens: Vec<String>,
+}
+
+impl Query {
+    /// `None` for a query with nothing to look for.
+    pub fn new(raw: &str) -> Option<Self> {
+        let folded = fold_vietnamese(raw.trim());
+        let tokens: Vec<String> = folded.split_whitespace().map(str::to_owned).collect();
+        (!tokens.is_empty()).then_some(Self {
+            folded: tokens.join(" "),
+            tokens,
+        })
+    }
+
+    /// How well `text` matches (higher is better), or `None` when some word of the query is
+    /// missing. Order: the whole text equals the query, starts with it, a word starts with it,
+    /// it occurs inside, every word occurs.
+    pub fn score(&self, text: &str) -> Option<u32> {
+        let (folded, _) = fold_with_map(text);
+        let words = || folded.split(|c: char| !c.is_alphanumeric());
+        if folded.split_whitespace().collect::<Vec<_>>().join(" ") == self.folded {
+            return Some(100);
+        }
+        if !self.tokens.iter().all(|t| folded.contains(t.as_str())) {
+            return None;
+        }
+        if folded.starts_with(&self.folded) {
+            Some(80)
+        } else if words().any(|w| w.starts_with(self.tokens[0].as_str()))
+            && folded.contains(&self.folded)
+        {
+            Some(65)
+        } else if folded.contains(&self.folded) {
+            Some(50)
+        } else if self
+            .tokens
+            .iter()
+            .all(|t| words().any(|w| w.starts_with(t.as_str())))
+        {
+            Some(40)
+        } else {
+            Some(25)
+        }
+    }
+
+    /// The byte ranges of `text` the query matches, for highlighting (sorted, not
+    /// overlapping). Ranges are in `text`'s own bytes, accents included.
+    pub fn ranges(&self, text: &str) -> Vec<Range<usize>> {
+        let (folded, map) = fold_with_map(text);
+        let mut found: Vec<Range<usize>> = Vec::new();
+        // The whole phrase when it is there, else each word.
+        let phrase = [self.folded.clone()];
+        let needles: &[String] = if folded.contains(&self.folded) {
+            &phrase
+        } else {
+            &self.tokens
+        };
+        for token in needles {
+            for (at, _) in folded.match_indices(token.as_str()) {
+                let end = at + token.len();
+                let (Some(&(start, _)), Some(&(_, stop))) = (map.get(at), map.get(end - 1)) else {
+                    continue;
+                };
+                found.push(start..stop);
+            }
+        }
+        found.sort_by_key(|r| (r.start, r.end));
+        let mut merged: Vec<Range<usize>> = Vec::new();
+        for r in found {
+            match merged.last_mut() {
+                Some(last) if r.start <= last.end => last.end = last.end.max(r.end),
+                _ => merged.push(r),
+            }
+        }
+        merged
+    }
+}
+
+/// `fold_vietnamese(s)` with, for every byte of the result, the byte range of the character of
+/// `s` it came from (a combining mark folds to nothing, so it adds no bytes).
+pub fn fold_with_map(s: &str) -> (String, Vec<(usize, usize)>) {
+    let mut out = String::with_capacity(s.len());
+    let mut map = Vec::with_capacity(s.len());
+    for (start, c) in s.char_indices() {
+        let end = start + c.len_utf8();
+        let mut buf = [0u8; 4];
+        let folded = fold_vietnamese(c.encode_utf8(&mut buf));
+        for _ in 0..folded.len() {
+            map.push((start, end));
+        }
+        out.push_str(&folded);
+    }
+    (out, map)
+}
+
+/// The text of `body` that search looks in (`None` for bodies without words).
+pub fn searchable_text(body: &MessageBody) -> Option<String> {
+    match body {
+        MessageBody::Text(t) | MessageBody::Todo(t) => Some(t.clone()),
+        MessageBody::RichText(r) => Some(r.text.clone()),
+        MessageBody::Attachment(a) => match &a.kind {
+            AttachmentKind::File => Some(a.name.clone()),
+            _ => a.caption().map(str::to_owned),
+        },
+        MessageBody::Link(l) => Some(format!("{} {}", l.title, l.url)),
+        MessageBody::Contact(c) => Some(c.name.clone()),
+        MessageBody::Location(l) => Some(l.label.clone()),
+        MessageBody::Poll(p) => Some(p.question.clone()),
+        _ => None,
+    }
+}
+
+/// A person or a group found by name.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct NameHit {
+    /// The conversation to open; `None` for a contact the account has not written to.
+    pub conv: Option<ConvId>,
+    pub name: String,
+    pub avatar_url: Option<String>,
+    pub ranges: Vec<Range<usize>>,
+    pub score: u32,
+}
+
+/// A message found.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MessageHit {
+    pub conv: ConvId,
+    pub conv_name: String,
+    pub msg: MsgId,
+    pub sender: UserId,
+    pub sender_name: String,
+    pub outgoing: bool,
+    /// A clipped piece of the message around the first match.
+    pub snippet: String,
+    /// Where the query matches inside `snippet`.
+    pub ranges: Vec<Range<usize>>,
+    pub ts: Timestamp,
+    pub score: u32,
+}
+
+/// Everything a query found, best first within each group.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SearchResults {
+    pub contacts: Vec<NameHit>,
+    pub groups: Vec<NameHit>,
+    pub messages: Vec<MessageHit>,
+}
+
+impl SearchResults {
+    pub fn is_empty(&self) -> bool {
+        self.contacts.is_empty() && self.groups.is_empty() && self.messages.is_empty()
+    }
+}
+
+/// Searches `state` for `raw`. Hidden conversations are left out.
+pub fn search(state: &State, raw: &str) -> SearchResults {
+    let Some(q) = Query::new(raw) else {
+        return SearchResults::default();
+    };
+    let mut out = SearchResults::default();
+
+    // Contacts: every known person, and a person's row without a profile.
+    let mut seen: Vec<UserId> = Vec::new();
+    for p in state.profiles() {
+        if let Some(score) = q.score(&p.display_name) {
+            seen.push(p.user_id.clone());
+            out.contacts.push(NameHit {
+                conv: state.direct_conversation(&p.user_id).cloned(),
+                name: p.display_name.clone(),
+                avatar_url: p.avatar_url.clone(),
+                ranges: q.ranges(&p.display_name),
+                score,
+            });
+        }
+    }
+    for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
+        let Some(score) = q.score(&c.name) else {
+            continue;
+        };
+        let hit = NameHit {
+            conv: Some(c.id.clone()),
+            name: c.name.clone(),
+            avatar_url: c.avatar_url.clone(),
+            ranges: q.ranges(&c.name),
+            score,
+        };
+        match &c.kind {
+            ConversationKind::Group { .. } => out.groups.push(hit),
+            ConversationKind::Direct { peer } if !seen.contains(peer) => out.contacts.push(hit),
+            ConversationKind::Direct { .. } => {}
+        }
+    }
+    let by_score = |a: &NameHit, b: &NameHit| b.score.cmp(&a.score).then(a.name.cmp(&b.name));
+    out.contacts.sort_by(by_score);
+    out.groups.sort_by(by_score);
+
+    out.messages = message_hits(state, &q);
+    out
+}
+
+fn message_hits(state: &State, q: &Query) -> Vec<MessageHit> {
+    let mut hits: Vec<MessageHit> = Vec::new();
+    let mut push =
+        |conv: &ConvId, conv_name: &str, id: MsgId, sender: &UserId, ts, body: &MessageBody| {
+            if body.is_notice() {
+                return;
+            }
+            let Some(text) = searchable_text(body) else {
+                return;
+            };
+            let Some(score) = q.score(&text) else {
+                return;
+            };
+            let (snippet, ranges) = snippet(&text, q);
+            hits.push(MessageHit {
+                conv: conv.clone(),
+                conv_name: conv_name.to_owned(),
+                sender_name: state.display_name(sender).to_owned(),
+                outgoing: state.account().is_some_and(|a| &a.user_id == sender),
+                msg: id,
+                sender: sender.clone(),
+                snippet,
+                ranges,
+                ts,
+                score,
+            });
+        };
+    for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
+        let Some(window) = state.messages(&c.id) else {
+            continue;
+        };
+        for m in window.iter() {
+            if let Some(id) = &m.server_id {
+                push(&c.id, &c.name, id.clone(), &m.sender, m.ts, &m.body);
+            }
+        }
+    }
+    if let Some((stored_query, stored)) = state.stored_hits()
+        && Query::new(stored_query).as_ref() == Some(q)
+    {
+        for h in stored {
+            let m = &h.message;
+            let known = state
+                .messages(&h.conv)
+                .is_some_and(|w| w.by_server_id(&m.server_id).is_some());
+            if known {
+                continue;
+            }
+            let name = state.conversation(&h.conv).map_or("", |c| c.name.as_str());
+            push(&h.conv, name, m.server_id.clone(), &m.sender, m.ts, &m.body);
+        }
+    }
+    // Best match first, then newest.
+    hits.sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)));
+    hits.truncate(MAX_MESSAGE_HITS);
+    hits
+}
+
+/// A clipped one-line piece of `text` around the first match, and the matches inside it.
+pub fn snippet(text: &str, q: &Query) -> (String, Vec<Range<usize>>) {
+    let line = text
+        .lines()
+        .find(|l| !q.ranges(l).is_empty())
+        .or_else(|| text.lines().next())
+        .unwrap_or_default();
+    let ranges = q.ranges(line);
+    let chars: Vec<(usize, char)> = line.char_indices().collect();
+    let first = ranges.first().map_or(0, |r| r.start);
+    let first_char = chars.iter().position(|(i, _)| *i >= first).unwrap_or(0);
+    let from = first_char.saturating_sub(SNIPPET_LEAD);
+    let to = (from + SNIPPET_LEN).min(chars.len());
+    let start = chars.get(from).map_or(0, |(i, _)| *i);
+    let end = chars.get(to).map_or(line.len(), |(i, _)| *i);
+    let mut out = String::new();
+    let lead = if from > 0 { "…" } else { "" };
+    out.push_str(lead);
+    out.push_str(&line[start..end]);
+    if to < chars.len() {
+        out.push('…');
+    }
+    let shift = |n: usize| n - start + lead.len();
+    let ranges = ranges
+        .into_iter()
+        .filter(|r| r.start >= start && r.end <= end)
+        .map(|r| shift(r.start)..shift(r.end))
+        .collect();
+    (out, ranges)
+}

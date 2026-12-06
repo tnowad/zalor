@@ -1,6 +1,7 @@
 //! The app state and its reducer.
 
 mod attach;
+mod list_actions;
 mod snapshot;
 pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
 
@@ -21,6 +22,7 @@ use crate::reactions::Reactions;
 use crate::window::MessageWindow;
 
 pub use attach::PickedPhoto;
+pub use list_actions::SendState;
 #[path = "presence.rs"]
 pub(crate) mod presence;
 use presence::Presence;
@@ -110,6 +112,8 @@ pub struct State {
     /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
     emoji_sheet: Option<crate::emoji::EmojiSheet>,
     presence: Presence,
+    /// Mentions, hidden chats, labels and the in-flight list actions ([`crate::list_actions`]).
+    list: crate::list_actions::ListMeta,
     /// See [`State::changes`].
     changes: u64,
 }
@@ -151,7 +155,10 @@ impl State {
     pub fn chat_list(&self, tab: ChatTab) -> Vec<ListEntry<'_>> {
         let mut out = Vec::new();
         let mut folded: Option<usize> = None;
-        for c in self.conversations().filter(|c| c.tab == tab) {
+        for c in self
+            .conversations()
+            .filter(|c| c.tab == tab && !self.is_hidden(&c.id))
+        {
             if !c.stranger || c.is_pinned() {
                 out.push(ListEntry::Conversation(c));
                 continue;
@@ -180,7 +187,7 @@ impl State {
     /// line), newest first.
     pub fn strangers(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
         self.conversations()
-            .filter(move |c| c.tab == tab && c.stranger && !c.is_pinned())
+            .filter(move |c| c.tab == tab && c.stranger && !c.is_pinned() && !self.is_hidden(&c.id))
     }
 
     /// Conversations of `tab` with something unread (for the tab's dot).
@@ -474,6 +481,7 @@ impl State {
             return commands;
         };
         self.active = Some(conv.clone());
+        self.list.mentions.remove(conv);
         let had_unread = c.unread > 0;
         if c.has_unread() {
             c.unread = 0;
@@ -522,6 +530,7 @@ impl State {
         }
         c.unread = 0;
         c.rev += 1;
+        self.list.mentions.remove(&conv);
         self.windows
             .get(&conv)
             .and_then(MessageWindow::newest_server_id)
@@ -1011,6 +1020,7 @@ impl State {
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
             ClientEvent::EmojiSheetLoaded(sheet) => self.emoji_sheet = Some(sheet),
+            ClientEvent::List(event) => self.apply_list(event),
             ClientEvent::GroupCreated { conversation, open } => {
                 let id = conversation.id.clone();
                 self.merge_conversations(vec![conversation]);
@@ -1286,6 +1296,7 @@ impl State {
     }
 
     fn unread_cleared(&mut self, conv: &ConvId) {
+        self.list.mentions.remove(conv);
         if let Some(c) = self.conversations.get_mut(conv)
             && c.has_unread()
         {
@@ -1381,6 +1392,7 @@ impl State {
         self.group_tools.clear();
         self.active = None;
         self.presence = Presence::default();
+        self.clear_list_meta();
     }
 
     /// Whether `event` changes something a [`Snapshot`] holds.
@@ -1552,6 +1564,9 @@ impl State {
         };
         self.touch_preview(conv, &message);
         let unread = live && !outgoing && !self.reading(conv);
+        if unread {
+            self.note_mention(conv, &message.body);
+        }
         if unread && let Some(c) = self.conversations.get_mut(conv) {
             c.unread += 1;
             c.rev += 1;
