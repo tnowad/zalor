@@ -1919,7 +1919,13 @@ impl<P: Platform> Runner<P> {
         }
         match event {
             RealtimeEvent::Message(m) if remote_delete::is_delete(&m) => {
-                for event in remote_delete::events(&m, &live.uid) {
+                let events = {
+                    let known = live.known();
+                    remote_delete::events(&m, &live.uid, |conv, global, client| {
+                        known.local_id(conv, global, client)
+                    })
+                };
+                for event in events {
                     self.emit(event);
                 }
             }

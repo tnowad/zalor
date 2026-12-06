@@ -16,7 +16,7 @@
 
 use serde_json::Value;
 use zalo_realtime::{ChatMessage, ThreadKind};
-use zalor_model::{ClientEvent, MsgId};
+use zalor_model::{ClientEvent, ConvId, MsgId};
 
 use super::map;
 
@@ -40,8 +40,15 @@ fn int(v: Option<&Value>) -> Option<i64> {
     })
 }
 
-/// The model events a `chat.delete` message stands for.
-pub(super) fn events(m: &ChatMessage, self_uid: &str) -> Vec<ClientEvent> {
+/// The model events a `chat.delete` message stands for. `local` maps the id another device
+/// names (`globalDelMsgId`, `clientDelMsgId`) to the one this device knows: the copies of an E2EE
+/// message have a `msgId` per device and share `realMsgId` and `cliMsgId` (PC deletes by
+/// `msgId`, then `cliMsgId`).
+pub(super) fn events(
+    m: &ChatMessage,
+    self_uid: &str,
+    local: impl Fn(&ConvId, &str, Option<&str>) -> Option<String>,
+) -> Vec<ClientEvent> {
     let content = match &m.content {
         Value::String(s) => serde_json::from_str(s).unwrap_or(Value::Null),
         other => other.clone(),
@@ -78,7 +85,8 @@ pub(super) fn events(m: &ChatMessage, self_uid: &str) -> Vec<ClientEvent> {
             },
         };
         let conv = map::conv_id(m.thread, &conv);
-        let msg = MsgId::new(msg);
+        let client = text(item.get("clientDelMsgId"));
+        let msg = MsgId::new(local(&conv, &msg, client.as_deref()).unwrap_or(msg));
         out.push(if int(item.get("actionType")) == Some(1) {
             ClientEvent::MessageRecalled { conv, msg }
         } else {
@@ -94,6 +102,31 @@ mod tests {
     use zalo_realtime::{RealtimeEvent, classify};
 
     use super::*;
+
+    fn none(_: &ConvId, _: &str, _: Option<&str>) -> Option<String> {
+        None
+    }
+
+    #[test]
+    fn ids_another_device_names_are_mapped_to_this_devices() {
+        // An E2EE copy: the other device names the real id; this one knows its own copy.
+        let m = message(
+            ThreadKind::User,
+            "5",
+            json!([{"uidTo": "5", "uidFrom": "me", "globalDelMsgId": "900", "clientDelMsgId": "7",
+                "type": 1}]),
+        );
+        let local = |_: &ConvId, global: &str, client: Option<&str>| {
+            (global == "900" && client == Some("7")).then(|| "901".to_owned())
+        };
+        assert_eq!(
+            events(&m, "me", local),
+            vec![ClientEvent::MessageDeleted {
+                conv: map::conv_id(ThreadKind::User, "5"),
+                msg: MsgId::new("901"),
+            }]
+        );
+    }
 
     fn message(thread: ThreadKind, thread_id: &str, content: Value) -> ChatMessage {
         ChatMessage {
@@ -129,7 +162,7 @@ mod tests {
                 "type": 1, "actionType": 0}]),
         );
         assert_eq!(
-            events(&m, "me"),
+            events(&m, "me", none),
             vec![ClientEvent::MessageDeleted {
                 conv: map::conv_id(ThreadKind::Group, "77"),
                 msg: MsgId::new("123"),
@@ -147,7 +180,7 @@ mod tests {
         );
         let conv = map::conv_id(ThreadKind::User, "5");
         assert_eq!(
-            events(&to_me, "me"),
+            events(&to_me, "me", none),
             vec![ClientEvent::MessageDeleted {
                 conv: conv.clone(),
                 msg: MsgId::new("124")
@@ -160,7 +193,7 @@ mod tests {
             json!([{"uidTo": "5", "uidFrom": "me", "globalDelMsgId": "125", "type": 1}]),
         );
         assert_eq!(
-            events(&from_me, "me"),
+            events(&from_me, "me", none),
             vec![ClientEvent::MessageDeleted {
                 conv,
                 msg: MsgId::new("125")
@@ -179,7 +212,7 @@ mod tests {
             ),
         );
         assert!(matches!(
-            events(&m, "me").as_slice(),
+            events(&m, "me", none).as_slice(),
             [ClientEvent::MessageRecalled { .. }]
         ));
     }
@@ -195,7 +228,7 @@ mod tests {
                 {"uidTo": "5", "type": 1}
             ]),
         );
-        assert!(events(&m, "me").is_empty());
+        assert!(events(&m, "me", none).is_empty());
     }
 
     #[test]
@@ -209,6 +242,6 @@ mod tests {
             panic!("a message event");
         };
         assert!(is_delete(&m));
-        assert_eq!(events(&m, "me").len(), 1);
+        assert_eq!(events(&m, "me", none).len(), 1);
     }
 }

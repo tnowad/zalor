@@ -42,6 +42,23 @@ impl KnownMessages {
         self.by_id.get(&(conv.clone(), msg_id.to_owned()))
     }
 
+    /// The `msgId` this device knows for a message of `conv` that another device names by
+    /// `global` (its `msgId` here, or the `realMsgId` an E2EE copy carries) or by its
+    /// `cliMsgId` (`client`). `None` when nothing matches.
+    pub fn local_id(&self, conv: &ConvId, global: &str, client: Option<&str>) -> Option<String> {
+        if self.get(conv, global).is_some() {
+            return Some(global.to_owned());
+        }
+        let in_conv = || self.by_id.iter().filter(|((c, _), _)| c == conv);
+        in_conv()
+            .find(|(_, m)| m.real_msg_id.as_str() == global)
+            .or_else(|| {
+                let client = client.filter(|c| !c.is_empty() && *c != "0")?;
+                in_conv().find(|(_, m)| m.cli_msg_id.as_str() == client)
+            })
+            .map(|((_, id), _)| id.clone())
+    }
+
     #[cfg(test)]
     pub fn len(&self) -> usize {
         self.by_id.len()
@@ -72,5 +89,25 @@ mod tests {
         assert!(k.get(&c, "1").is_none());
         assert!(k.get(&c, &(CAPACITY + 5).to_string()).is_some());
         assert!(k.get(&ConvId::new("u:1"), "10").is_none());
+    }
+
+    #[test]
+    fn another_devices_ids_find_this_devices_copy() {
+        let mut k = KnownMessages::default();
+        let conv = ConvId::new("u:5");
+        k.insert(
+            &conv,
+            &GroupMsg {
+                msg_id: "901".into(),
+                real_msg_id: "900".into(),
+                cli_msg_id: "7".into(),
+                ..GroupMsg::default()
+            },
+        );
+        assert_eq!(k.local_id(&conv, "901", None).as_deref(), Some("901"));
+        assert_eq!(k.local_id(&conv, "900", None).as_deref(), Some("901"));
+        assert_eq!(k.local_id(&conv, "1", Some("7")).as_deref(), Some("901"));
+        assert_eq!(k.local_id(&conv, "1", Some("8")), None);
+        assert_eq!(k.local_id(&ConvId::new("u:6"), "900", None), None);
     }
 }
