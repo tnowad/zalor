@@ -20,6 +20,7 @@ mod profile;
 mod types;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;
+pub mod upload;
 
 #[cfg(test)]
 mod tests;
