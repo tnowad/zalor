@@ -13,6 +13,8 @@
 //!
 //! `imei` is filled from [`ClientInfo`], never by callers.
 
+#[cfg(feature = "unverified-api")]
+pub mod composer;
 mod conversation;
 mod group;
 mod models;
