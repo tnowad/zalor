@@ -85,9 +85,13 @@ PC `friend-worker` constants (B): `add`, `remove`, `block`, `unblock`, `add_clos
 | `block`, `unblock` | reload the block list |
 
 The payload beyond `fromUid` / `toUid` (greeting, names) is not relied on: the lists are re-read, so a
-wrong guess about the payload only costs a request. Desktop (OS) notifications for requests were not
-added (that path is `NoticeSink::message_arrived`, owned by the message pipeline); the in-app info
-banner and the badge on "Friend requests" are the notification.
+wrong guess about the payload only costs a request. A new request is also a desktop notification:
+`ModelCore::apply` turns `ContactsEvent::RequestReceived` into a `MessageNotice` with `request` set
+(title "New friend request", body "name: greeting", or the name alone with previews off), through the
+same notifier as messages, so the notifications switch, do-not-disturb hours, coalescing and the sound
+apply; clicking it opens the chat with that person (`u:<uid>`).
+
+A `contact_tab` control (§6) means another device looked at the tab: nothing is unseen here either.
 
 ## 3. What the official client does, and zalor's version
 
@@ -99,8 +103,8 @@ block list lives in settings (`blocklistv2`). The PC has **no** birthdays list; 
 
 zalor:
 
-- Nav: Friends, Groups and communities, Friend requests (badge = requests received), Group
-  invitations (disabled), Birthdays, Blocked, Add friend (phone).
+- Nav: Friends, Groups and communities, Friend requests (badge = requests not yet seen), Group
+  invitations (badge = invitations), Birthdays, Blocked, Add friend (phone).
 - Groups: built from the conversation list (all groups, `member_count` from `getlg`), search with
   accent folding, sort by activity / name / member count; click opens the group chat. No extra call.
 - Requests: received (Decline / Accept) and sent (Cancel request); optimistic-free: a busy mark until
@@ -131,7 +135,44 @@ friends of which 42 have a birthday (`sdob` `dd/mm/yyyy`), the key sets quoted a
 
 ## 5. Not covered
 
-Friend suggestions, "Group invitations", friend labels, close friends (`closefr/update`), QR add
-(`mget-qr`), username search (`search/by-user-name`, 10004), `last-read-contact-tab` / `read-contact-tab`
-(the PC's "seen" marks for the badge) and `recommendsv2/read-requests`. The red badge therefore counts all
-requests received, not only unseen ones.
+Friend suggestions, friend labels, close friends (`closefr/update`), QR add (`mget-qr`) and username
+search (`search/by-user-name`, 10004).
+
+## 6. The "seen" state of requests, and group invitations
+
+Code: `crates/zalo-client/src/api/contact_tab.rs`, `apps/zalor/src/real/contacts.rs`, model
+`Contacts::{unseen_count, invites}`. Marks as in §1. None of the writes was sent live.
+
+| Call | Id | Method, path | Params | Mark |
+|---|---|---|---|---|
+| `ReadRequests` | 12232 | POST `/api/friend/recommendsv2/read-requests` | `uids_seen` (array of uids) | B (`sendClearUnreadFriendRequest`) |
+| `ReadContactTab` | 12231 | POST `/api/friend/read-contact-tab` | `ts` | B (`readContactTab`) |
+| `LastReadContactTab` | 12230 | GET `/api/friend/last-read-contact-tab` | none | B; answer `{ts}` live V (number) |
+| `ListGroupInvites` | 12170 | GET `/api/group/inv-box/list` | `mpage 1, page, invPerPage, mcount, lastGroupId, avatar_size, member_avatar_size` | B; answer `{invitations, hasMore, total}` live V (empty) |
+| `JoinFromInvites` | 12172 | GET `/api/group/inv-box/join` | `grid, lang` | B |
+| `DeleteGroupInvites` | 12171 | GET `/api/group/inv-box/mdel-inv` | `invitations` (a JSON string of `[{grid}]`), `block` 0/1 | B |
+
+- **Seen state**: each request received carries `dataInfo.isSeenFriendReq`. Live (2026-12-07) it is a
+  **boolean** on the items (the sample had no request received; the first item's flag was a bool), so
+  zalor reads it as bool, 0/1 or absent (`IntOrStr`), absent meaning not seen. The badge on "Friend
+  requests" counts the received requests the server calls unseen (`ContactsEvent::UnseenRequests`, sent
+  after every list load) plus new realtime ones. When the "Friend requests" page is shown, zalor clears
+  the badge at once and sends `read-requests` with those uids, then `read-contact-tab` with the time in
+  milliseconds (I: the PC passes its `getTimeNow()`; units not confirmed). The PC's `onOpenContactTab`
+  sends the tab mark when the whole contact tab opens with unread requests; zalor sends both together
+  from the requests page.
+- **Other devices**: control `act_type` `contact_tab`, `act` `CLICKED` (the PC's constant; zalor accepts
+  any `act`), `data {ts_clicked}` -> the PC records the access time and clears its unread; zalor clears
+  the unseen set.
+- **Group invitations** (`STR_CONTACT_TAB_GROUP_INVITATIONS`): the list is `{invitations: [{groupInfo
+  {groupId, name, avt, creatorId, totalMember, currentMems, setting, adminIds, type}, inviterInfo {id,
+  dName, zaloName, avatar, type}, grCreatorInfo, expiredTs}], hasMore, total}` (B; the PC drops an item
+  with no inviter or creator info or whose `expiredTs` has passed; zalor drops the expired ones).
+  Accept = `inv-box/join`; decline = `mdel-inv` (`block` 1 also blocks that group's invitations; the
+  PC can block the inviter too; zalor offers neither block). A group that needs admin approval answers
+  error 240 in the PC (`WAITING_APPROVE`); zalor shows the error line. The list is read after
+  `Load` and the page offers Decline and Join; the nav badge is the count. Only the first page
+  (10) is read.
+
+Live (read-only, `zalor rowstate`, 2026-12-07): 0 invitations; `hasMore` bool, `total` number;
+`last-read-contact-tab` `{ts}` number.
