@@ -784,6 +784,73 @@ fn logout_clears_account_data() {
 }
 
 #[test]
+fn an_expired_session_keeps_the_chats_and_offers_a_new_login() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::Connection(ConnectionState::Online));
+    assert_eq!(s.log_in_again(), None, "nothing expired yet");
+    s.apply(ClientEvent::SessionExpired);
+    assert!(s.session_expired());
+    assert_eq!(s.connection(), ConnectionState::Offline);
+    // Not the takeover banner, and the account stays signed in with its chats.
+    assert_eq!(s.terminated(), None);
+    assert!(s.account().is_some());
+    assert_eq!(s.conversations().len(), 2);
+
+    assert_eq!(s.log_in_again(), Some(Command::LogInAgain));
+    assert!(!s.session_expired());
+    assert!(matches!(s.session(), Session::QrLogin(_)));
+    // The chats stay while the QR login runs, and so does the cache.
+    assert_eq!(s.conversations().len(), 2);
+    assert_eq!(s.snapshot(10).map(|n| n.account.user_id), Some(me()));
+    assert_eq!(s.log_in_again(), None, "only once");
+
+    // The same account signs in again: nothing was dropped.
+    s.apply(ClientEvent::LoggedIn(account()));
+    assert_eq!(s.conversations().len(), 2);
+    assert!(matches!(s.session(), Session::SignedIn(_)));
+}
+
+#[test]
+fn another_account_after_an_expiry_clears_the_chats() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::SessionExpired);
+    s.log_in_again();
+    let mut other = account();
+    other.user_id = UserId::new("someone-else");
+    s.apply(ClientEvent::LoggedIn(other));
+    assert_eq!(s.conversations().len(), 0);
+    assert_eq!(
+        s.account().map(|a| a.user_id.clone()),
+        Some(UserId::new("someone-else"))
+    );
+    // The old account is not remembered for the next expiry.
+    s.apply(ClientEvent::SessionExpired);
+    s.log_in_again();
+    s.apply(ClientEvent::LoggedIn(account()));
+    assert_eq!(s.conversations().len(), 0);
+}
+
+#[test]
+fn an_expired_session_with_no_account_still_asks_for_a_login() {
+    let mut s = State::new();
+    s.apply(ClientEvent::SessionExpired);
+    assert!(s.session_expired());
+    assert_eq!(s.log_in_again(), Some(Command::LogInAgain));
+    assert!(matches!(s.session(), Session::QrLogin(_)));
+    assert!(s.snapshot(10).is_none());
+}
+
+#[test]
+fn logging_out_after_an_expiry_forgets_the_account() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::SessionExpired);
+    s.log_in_again();
+    s.apply(ClientEvent::LoggedOut { reason: None });
+    assert!(s.snapshot(10).is_none());
+    assert!(!s.session_expired());
+}
+
+#[test]
 fn display_names() {
     let mut s = signed_in();
     s.apply(ClientEvent::ProfilesLoaded(vec![Profile {

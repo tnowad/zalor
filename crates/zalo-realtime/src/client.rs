@@ -25,7 +25,7 @@ use crate::config::RealtimeConfig;
 use crate::event::{self, AuthInfo, Body, DisconnectReason, RealtimeEvent, TerminalReason};
 use crate::queue::{LastId, PullBody};
 use crate::socket::{CloseFrame, ConnectRequest, Connector, Socket, SocketError, WsMessage};
-use crate::supervisor::RetryPolicy;
+use crate::supervisor::{RetryPolicy, SessionVerdict};
 use crate::tungstenite::TungsteniteConnector;
 
 /// Errors from [`RealtimeClient::connect`] / [`RealtimeClient::with_connector`].
@@ -443,6 +443,8 @@ impl<C: Connector> Driver<C> {
         let mut host_failures = 0u32;
         // When the client moved away from the first host.
         let mut rotated_at: Option<Instant> = None;
+        // Consecutive connections the server refused to authenticate.
+        let mut rejections = 0u32;
         loop {
             if rotated_at.is_some_and(|t| t.elapsed() >= self.cfg.retry.reset_endpoint) {
                 log::info!("realtime: going back to the first endpoint");
@@ -474,6 +476,15 @@ impl<C: Connector> Driver<C> {
             if authenticated {
                 failures = 0;
                 host_failures = 0;
+                rejections = 0;
+            }
+            match self.after_rejections(&reason, &mut rejections).await {
+                Some(true) => {
+                    self.emit(RealtimeEvent::Terminated(TerminalReason::SessionExpired));
+                    return;
+                }
+                Some(false) => {}
+                None => return,
             }
             if RetryPolicy::counts_for_rotation(&reason) {
                 host_failures = host_failures.saturating_add(1);
@@ -517,6 +528,43 @@ impl<C: Connector> Driver<C> {
                 Some(_) => return,
             }
         }
+    }
+
+    /// Counts consecutive authentication rejections and, after
+    /// `auth_rejections_before_check` of them, asks the configured
+    /// [`crate::SessionCheck`]. `Some(true)`: the session is expired, stop.
+    /// `None`: the client was dropped while asking.
+    async fn after_rejections(
+        &self,
+        reason: &DisconnectReason,
+        rejections: &mut u32,
+    ) -> Option<bool> {
+        if !reason.is_auth_rejection() {
+            if !matches!(reason, DisconnectReason::Requested) {
+                *rejections = 0;
+            }
+            return Some(false);
+        }
+        *rejections = rejections.saturating_add(1);
+        let check = self
+            .cfg
+            .session_check
+            .clone()
+            .filter(|_| *rejections >= self.cfg.auth_rejections_before_check.max(1));
+        let Some(check) = check else {
+            return Some(false);
+        };
+        log::warn!(
+            "realtime: {rejections} authentication rejections ({reason:?}); checking the session"
+        );
+        // Ask again only after another run of rejections.
+        *rejections = 0;
+        let verdict = tokio::select! {
+            v = check.check() => v,
+            () = self.events.closed() => return None,
+        };
+        log::info!("realtime: session check says {verdict:?}");
+        Some(verdict == SessionVerdict::Expired)
     }
 
     fn emit(&self, ev: RealtimeEvent) -> bool {

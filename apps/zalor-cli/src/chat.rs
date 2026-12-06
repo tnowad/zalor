@@ -111,6 +111,22 @@ impl Ctx {
         })
     }
 
+    /// A second HTTP client on the same session, for the realtime client's "is the session still
+    /// valid" check after repeated rejections.
+    pub fn session_check(&self) -> anyhow::Result<std::sync::Arc<dyn zalo_realtime::SessionCheck>> {
+        let jar = CookieJar::from_cookies(self.session.cookies.iter().cloned());
+        let transport = ReqwestTransport::new(&self.device.user_agent, &[], jar)
+            .context("building the HTTP client")?;
+        let api = ApiClient::new(
+            transport,
+            self.device.client_info(),
+            self.session.hosts.clone(),
+        );
+        Ok(std::sync::Arc::new(
+            zalo_client::realtime::ApiSessionCheck::new(api, self.codec.clone()),
+        ))
+    }
+
     async fn raw<C: ApiCall>(&self, call: &C) -> anyhow::Result<Value> {
         self.client
             .call_api_raw(call, &self.codec)
@@ -122,6 +138,9 @@ impl Ctx {
 
 /// A zalo-client error, with a hint when the server rejected the call.
 pub fn api_error(e: &zalo_client::Error) -> anyhow::Error {
+    if e.is_session_expired() {
+        return crate::exit::SessionExpired.into();
+    }
     let hint = if e.api_code().is_some() {
         " (if the session expired, run `zalor login` again)"
     } else {

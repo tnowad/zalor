@@ -20,7 +20,7 @@ mod multipart;
 mod reqwest_transport;
 
 use std::future::Future;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
 use serde_json::Value;
@@ -339,6 +339,7 @@ pub struct ApiClient<T> {
     transport: T,
     info: ClientInfo,
     hosts: Mutex<HostMap>,
+    on_session_expired: Option<Arc<dyn Fn() + Send + Sync>>,
 }
 
 impl<T: Transport> ApiClient<T> {
@@ -347,7 +348,17 @@ impl<T: Transport> ApiClient<T> {
             transport,
             info,
             hosts: Mutex::new(hosts),
+            on_session_expired: None,
         }
+    }
+
+    /// Calls `f` whenever a [`Self::call`] fails with [`Error::SessionExpired`], so an app can
+    /// notice an expired session from any request, not only the one that checks. `f` runs
+    /// inside the call and must not block; it may run many times.
+    #[must_use]
+    pub fn with_session_expired_hook(mut self, f: impl Fn() + Send + Sync + 'static) -> Self {
+        self.on_session_expired = Some(Arc::new(f));
+        self
     }
 
     pub fn info(&self) -> &ClientInfo {
@@ -376,7 +387,13 @@ impl<T: Transport> ApiClient<T> {
         };
         let resp = self.send_with_failover(req, &encoded).await?;
         let codec = req.encrypted_response.then_some(codec);
-        parse_envelope(&resp.body, codec, &encoded)
+        let result = parse_envelope(&resp.body, codec, &encoded);
+        if let (Err(e), Some(hook)) = (&result, &self.on_session_expired)
+            && e.is_session_expired()
+        {
+            hook();
+        }
+        result
     }
 
     /// Sends `req` without params encoding or envelope handling and returns
@@ -622,6 +639,75 @@ mod tests {
         assert_eq!(e.api_code(), Some(ApiCode::InvalidSignature));
         let e = c.call(&req, &FakeSession).await.unwrap_err();
         assert!(matches!(e, Error::Envelope(_)), "{e:?}");
+    }
+
+    #[tokio::test]
+    async fn the_hook_hears_about_expiry_only() {
+        let t = ScriptedTransport::new();
+        t.push_ok(
+            "https://a.chat/",
+            200,
+            r#"{"error_code":600,"error_message":"k"}"#,
+        );
+        t.push_ok(
+            "https://a.chat/",
+            200,
+            r#"{"error_code":18060,"error_message":"x"}"#,
+        );
+        t.push_ok("https://a.chat/", 200, r#"{"error_code":0,"data":1}"#);
+        let heard = Arc::new(std::sync::atomic::AtomicU32::new(0));
+        let h = heard.clone();
+        let c = client(t, chat_hosts()).with_session_expired_hook(move || {
+            h.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        });
+        let req = ApiRequest::get(DomainType::Chat, "/x").params(Params::new());
+        for _ in 0..3 {
+            let _ = c.call(&req, &FakeSession).await;
+        }
+        assert_eq!(heard.load(std::sync::atomic::Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn expiry_codes_map_to_session_expired() {
+        let t = ScriptedTransport::new();
+        t.push_ok(
+            "https://a.chat/",
+            200,
+            r#"{"error_code":600,"error_message":"kickout","data":null}"#,
+        );
+        t.push_ok(
+            "https://a.chat/",
+            200,
+            &json!({
+                "error_code": 0,
+                "data": "s:{\"error_code\":102,\"error_message\":\"session timeout\",\"data\":null}"
+            })
+            .to_string(),
+        );
+        let c = client(t, chat_hosts());
+        let req = ApiRequest::get(DomainType::Chat, "/x").params(Params::new());
+        let e = c.call(&req, &FakeSession).await.unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                Error::SessionExpired {
+                    code: ApiCode::Kickout,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
+        let e = c.call(&req, &FakeSession).await.unwrap_err();
+        assert!(
+            matches!(
+                &e,
+                Error::SessionExpired {
+                    code: ApiCode::SessionTimeout,
+                    ..
+                }
+            ),
+            "{e:?}"
+        );
     }
 
     #[tokio::test]

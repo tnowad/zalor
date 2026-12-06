@@ -196,7 +196,7 @@ impl Backend for FakeBackend {
         while let Some(command) = commands.recv().await {
             log::debug!("fake backend: {command:?}");
             match command {
-                Command::StartQrLogin => {
+                Command::StartQrLogin | Command::LogInAgain => {
                     abort(&mut login);
                     login = Some(tokio::spawn(login_flow(shared.clone())));
                 }

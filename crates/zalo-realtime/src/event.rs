@@ -143,6 +143,21 @@ pub enum DisconnectReason {
     Io(String),
 }
 
+impl DisconnectReason {
+    /// Whether the server refused to authenticate this connection: the cmd 1
+    /// answer carried an error (official 5007/5008), the upgrade came back 401
+    /// or 403, or it closed with 3000 `NOT_AUTHENTICATED`. Repeated rejections
+    /// may mean the session expired (see [`crate::SessionCheck`]); one alone
+    /// does not.
+    pub fn is_auth_rejection(&self) -> bool {
+        match self {
+            Self::Handshake(_) | Self::HttpStatus(401 | 403) => true,
+            Self::Closed { code, .. } => *code == Some(3000),
+            _ => false,
+        }
+    }
+}
+
 /// Why the client stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[non_exhaustive]
@@ -154,6 +169,10 @@ pub enum TerminalReason {
     ServerClosed { code: u16, reason: String },
     /// `max_retries` consecutive failures.
     RetriesExhausted { last: DisconnectReason },
+    /// Repeated authentication rejections, and the configured
+    /// [`crate::SessionCheck`] said the session is no longer valid. Logging in
+    /// again is the only way back; retrying cannot help.
+    SessionExpired,
     /// [`crate::RealtimeHandle::shutdown`] was called.
     Shutdown,
 }

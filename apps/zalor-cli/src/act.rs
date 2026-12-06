@@ -190,6 +190,7 @@ fn code_hint(code: i64) -> &'static str {
 /// A failed call, with the server's `error_code` and message spelled out.
 fn call_error(path: &str, e: &Error) -> anyhow::Error {
     match e {
+        Error::SessionExpired { .. } => crate::exit::SessionExpired.into(),
         Error::Api { code, message, .. } => anyhow::anyhow!(
             "{path} failed: server error_code {}, error_message {message:?} ({})",
             code.code(),

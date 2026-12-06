@@ -7,7 +7,7 @@ use std::time::Duration;
 use serde_json::Value;
 
 use crate::queue::{MemoryQueueStore, QueueStore};
-use crate::supervisor::RetryPolicy;
+use crate::supervisor::{RetryPolicy, SessionCheck};
 
 /// `Origin` sent by zca-js and ctdozlite on the handshake.
 pub const DEFAULT_ORIGIN: &str = "https://chat.zalo.me";
@@ -66,6 +66,17 @@ pub struct RealtimeConfig {
     pub max_pull_rounds: u32,
     /// Queue cursors (`lastId`), shared across reconnects.
     pub queue_store: Arc<dyn QueueStore>,
+    /// Asked after [`Self::auth_rejections_before_check`] consecutive
+    /// authentication rejections whether the session is still valid. When it
+    /// says expired, the client ends with
+    /// [`crate::TerminalReason::SessionExpired`]. `None` never ends the
+    /// client for this (the default).
+    pub session_check: Option<Arc<dyn SessionCheck>>,
+    /// Consecutive rejected connections (see
+    /// [`crate::DisconnectReason::is_auth_rejection`]) before
+    /// [`Self::session_check`] runs. Default 3. The official client has no
+    /// such rule; it retries these on its 2/3/5/8 s schedule.
+    pub auth_rejections_before_check: u32,
 }
 
 impl std::fmt::Debug for RealtimeConfig {
@@ -90,6 +101,11 @@ impl std::fmt::Debug for RealtimeConfig {
             .field("request_timeout", &self.request_timeout)
             .field("pull_queues", &self.pull_queues)
             .field("max_pull_rounds", &self.max_pull_rounds)
+            .field("session_check", &self.session_check.is_some())
+            .field(
+                "auth_rejections_before_check",
+                &self.auth_rejections_before_check,
+            )
             .finish_non_exhaustive()
     }
 }
@@ -132,6 +148,8 @@ impl RealtimeConfig {
             pull_queues: true,
             max_pull_rounds: 20,
             queue_store: Arc::new(MemoryQueueStore::new()),
+            session_check: None,
+            auth_rejections_before_check: 3,
         }
     }
 

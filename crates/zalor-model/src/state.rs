@@ -87,6 +87,12 @@ pub struct State {
     away: bool,
     last_error: Option<String>,
     terminated: Option<String>,
+    /// The session expired ([`ClientEvent::SessionExpired`]) and the user has not yet asked to log
+    /// in again.
+    session_expired: bool,
+    /// The account whose chats stay in the model (and in the cache) while a QR login replaces an
+    /// expired session. Another account signing in clears them.
+    kept_account: Option<Account>,
     sync: Option<SyncStatus>,
     call: Option<Call>,
     media: HashMap<String, Media>,
@@ -224,6 +230,32 @@ impl State {
     /// ([`ClientEvent::Terminated`]).
     pub fn terminated(&self) -> Option<&str> {
         self.terminated.as_deref()
+    }
+
+    /// Whether the server ended the session ([`ClientEvent::SessionExpired`]) and the user still
+    /// has to log in again ([`Self::log_in_again`]).
+    pub fn session_expired(&self) -> bool {
+        self.session_expired
+    }
+
+    /// The "Log in" button of the expired-session prompt: starts a QR login. The account's chats
+    /// stay (and stay cached) until a login brings in another account. `None` when the session
+    /// has not expired.
+    pub fn log_in_again(&mut self) -> Option<Command> {
+        if !self.session_expired {
+            return None;
+        }
+        self.session_expired = false;
+        if let Session::SignedIn(account) = &self.session {
+            self.kept_account = Some(account.clone());
+        }
+        self.session = Session::QrLogin(QrLogin {
+            generation: self.qr_generation,
+            image: None,
+            phase: QrPhase::Requesting,
+        });
+        self.changes += 1;
+        Some(Command::LogInAgain)
     }
 
     /// The last "sync messages from phone" status, until dismissed.
@@ -911,9 +943,15 @@ impl State {
             }
             ClientEvent::Restored(snapshot) => self.restore(*snapshot),
             ClientEvent::LoggedIn(account) => {
-                if self.account().is_some_and(|a| a.user_id != account.user_id) {
+                if self
+                    .account()
+                    .or(self.kept_account.as_ref())
+                    .is_some_and(|a| a.user_id != account.user_id)
+                {
                     self.clear_account_data();
                 }
+                self.kept_account = None;
+                self.session_expired = false;
                 self.session = Session::SignedIn(account);
                 self.terminated = None;
                 follow_ups.push(Command::LoadConversations);
@@ -925,7 +963,17 @@ impl State {
                 self.session = Session::SignedOut;
                 self.connection = ConnectionState::Offline;
                 self.terminated = None;
+                self.session_expired = false;
+                self.kept_account = None;
                 self.last_error = reason;
+            }
+            ClientEvent::SessionExpired => {
+                self.connection = ConnectionState::Offline;
+                self.terminated = None;
+                self.last_error = None;
+                self.sync = None;
+                self.call = None;
+                self.session_expired = true;
             }
             ClientEvent::Connection(state) => {
                 if state != ConnectionState::Offline {
@@ -1394,6 +1442,7 @@ impl State {
                 | ClientEvent::QrReady { .. }
                 | ClientEvent::QrScanned { .. }
                 | ClientEvent::QrExpired
+                | ClientEvent::SessionExpired
                 | ClientEvent::Error { .. }
                 // Presence is ephemeral and never stored; the emoji sheet and the live call
                 // state are not in a snapshot either.

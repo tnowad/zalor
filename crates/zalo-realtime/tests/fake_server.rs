@@ -16,7 +16,8 @@ use zalo_proto::ws::{CipherKey, queue};
 use zalo_realtime::{
     CloseFrame, ConnectRequest, Connector, ControlKind, DisconnectReason, MemoryQueueStore,
     QueueId, QueueStore, RealtimeClient, RealtimeConfig, RealtimeEvent, RequestError, RetryPolicy,
-    Socket, SocketError, Sync2Control, TerminalReason, ThreadKind, WsMessage,
+    SessionCheck, SessionVerdict, Socket, SocketError, Sync2Control, TerminalReason, ThreadKind,
+    WsMessage,
 };
 
 // ---- fake transport -------------------------------------------------------
@@ -1414,4 +1415,144 @@ async fn dropping_the_client_stops_the_task() {
         Some(WsMessage::Close(_))
     ));
     assert!(accepted.recv().await.is_none());
+}
+
+// ---- session expiry --------------------------------------------------------
+
+/// A scripted [`SessionCheck`]: answers from a list and counts the calls.
+struct ScriptedCheck {
+    verdicts: Mutex<VecDeque<SessionVerdict>>,
+    calls: std::sync::atomic::AtomicU32,
+}
+
+impl ScriptedCheck {
+    fn new(v: impl IntoIterator<Item = SessionVerdict>) -> Arc<Self> {
+        Arc::new(Self {
+            verdicts: Mutex::new(v.into_iter().collect()),
+            calls: std::sync::atomic::AtomicU32::new(0),
+        })
+    }
+
+    fn calls(&self) -> u32 {
+        self.calls.load(std::sync::atomic::Ordering::SeqCst)
+    }
+}
+
+impl SessionCheck for ScriptedCheck {
+    fn check(
+        &self,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = SessionVerdict> + Send + '_>> {
+        self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let v = self
+            .verdicts
+            .lock()
+            .unwrap()
+            .pop_front()
+            .unwrap_or(SessionVerdict::Valid);
+        Box::pin(async move { v })
+    }
+}
+
+async fn next_disconnect(h: &mut Harness) -> DisconnectReason {
+    loop {
+        if let RealtimeEvent::Disconnected { reason, .. } = h.event().await {
+            return reason;
+        }
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn repeated_rejections_with_an_expired_session_stop_the_client() {
+    let check = ScriptedCheck::new([SessionVerdict::Expired]);
+    let mut cfg = config();
+    cfg.session_check = Some(check.clone());
+    cfg.auth_rejections_before_check = 3;
+    let mut h = start(cfg);
+    h.refuse.lock().unwrap().extend([401; 3]);
+    for _ in 0..2 {
+        assert_eq!(
+            next_disconnect(&mut h).await,
+            DisconnectReason::HttpStatus(401)
+        );
+        assert_eq!(check.calls(), 0, "not before the third rejection");
+    }
+    loop {
+        match h.event().await {
+            RealtimeEvent::Terminated(reason) => {
+                assert_eq!(reason, TerminalReason::SessionExpired);
+                break;
+            }
+            RealtimeEvent::Disconnected { .. } => panic!("must not retry after expiry"),
+            _ => {}
+        }
+    }
+    assert_eq!(check.calls(), 1);
+    assert!(h.client.recv().await.is_none());
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_valid_session_keeps_retrying_after_the_check() {
+    // A transient glitch: the check succeeds, so the client keeps going and
+    // connects once the server accepts again.
+    let check = ScriptedCheck::new([SessionVerdict::Valid]);
+    let mut cfg = config();
+    cfg.session_check = Some(check.clone());
+    cfg.auth_rejections_before_check = 3;
+    let mut h = start(cfg);
+    h.refuse.lock().unwrap().extend([403; 3]);
+    for _ in 0..3 {
+        assert!(matches!(
+            next_disconnect(&mut h).await,
+            DisconnectReason::HttpStatus(403)
+        ));
+    }
+    assert_eq!(check.calls(), 1);
+    let _conn = h.connected(&KEY).await;
+    assert_eq!(check.calls(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejections_do_not_add_up_across_a_good_connection() {
+    let check = ScriptedCheck::new([SessionVerdict::Expired]);
+    let mut cfg = config();
+    cfg.session_check = Some(check.clone());
+    cfg.auth_rejections_before_check = 3;
+    let mut h = start(cfg);
+    h.refuse.lock().unwrap().extend([401; 2]);
+    next_disconnect(&mut h).await;
+    next_disconnect(&mut h).await;
+    let conn = h.connected(&KEY).await;
+    drop(conn);
+    // Two more rejections: with the earlier two that would make four, but the
+    // good connection reset the count.
+    h.refuse.lock().unwrap().extend([401; 2]);
+    next_disconnect(&mut h).await;
+    next_disconnect(&mut h).await;
+    assert_eq!(check.calls(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn rejections_without_a_check_are_retried_forever() {
+    let mut h = start(config());
+    h.refuse.lock().unwrap().extend([401; 6]);
+    for _ in 0..6 {
+        assert_eq!(
+            next_disconnect(&mut h).await,
+            DisconnectReason::HttpStatus(401)
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn other_failures_do_not_trigger_the_check() {
+    let check = ScriptedCheck::new([SessionVerdict::Expired]);
+    let mut cfg = config();
+    cfg.session_check = Some(check.clone());
+    cfg.auth_rejections_before_check = 2;
+    let mut h = start(cfg);
+    h.refuse.lock().unwrap().extend([503; 5]);
+    for _ in 0..5 {
+        next_disconnect(&mut h).await;
+    }
+    assert_eq!(check.calls(), 0);
 }

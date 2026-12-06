@@ -1151,6 +1151,11 @@ struct Runner<P: Platform> {
     events: EventSink,
     logged_in_tx: UnboundedSender<LoggedIn>,
     logged_in_rx: UnboundedReceiver<LoggedIn>,
+    /// Calls that failed with an expired session, tagged with the sign-in that made them
+    /// ([`Self::session_gen`]), so a late one from an older sign-in is ignored.
+    expired_tx: UnboundedSender<u64>,
+    expired_rx: UnboundedReceiver<u64>,
+    session_gen: u64,
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
@@ -1181,11 +1186,15 @@ async fn next_realtime(rx: &mut Option<UnboundedReceiver<RealtimeEvent>>) -> Opt
 impl<P: Platform> Runner<P> {
     fn new(platform: Arc<P>, events: EventSink) -> Self {
         let (logged_in_tx, logged_in_rx) = mpsc::unbounded_channel();
+        let (expired_tx, expired_rx) = mpsc::unbounded_channel();
         Self {
             platform,
             events,
             logged_in_tx,
             logged_in_rx,
+            expired_tx,
+            expired_rx,
+            session_gen: 0,
             live: None,
             receipts_task: None,
             login_task: None,
@@ -1218,6 +1227,11 @@ impl<P: Platform> Runner<P> {
                 Some(done) = self.logged_in_rx.recv() => {
                     self.login_task = None;
                     self.sign_in(*done.session, done.device, false).await;
+                }
+                Some(generation) = self.expired_rx.recv() => {
+                    if generation == self.session_gen && self.live.is_some() {
+                        self.session_expired();
+                    }
                 }
                 event = next_realtime(&mut self.realtime_events) => match event {
                     Some(event) => self.realtime_event(event),
@@ -1303,9 +1317,20 @@ impl<P: Platform> Runner<P> {
                 return self.sign_in_failed(restored, format!("The session key is unusable: {e}"));
             }
         };
-        let api = ApiClient::new(transport, device.client_info(), session.hosts.clone());
+        self.session_gen += 1;
+        let (expired_tx, generation) = (self.expired_tx.clone(), self.session_gen);
+        let api = ApiClient::new(transport, device.client_info(), session.hosts.clone())
+            .with_session_expired_hook(move || {
+                let _ = expired_tx.send(generation);
+            });
         let me = match api.call_api(&GetMe::default(), &codec).await {
             Ok(me) => Some(me),
+            // The server refused the stored session. A fresh login's session cannot be
+            // expired; if it is, the login fails like any other.
+            Err(e) if restored && e.is_session_expired() => {
+                log::warn!("the stored session has expired: {e}");
+                return self.session_expired();
+            }
             Err(e) if restored && e.api_code().is_some() => {
                 return self
                     .sign_in_failed(restored, format!("The stored session was rejected ({e})"));
@@ -1369,6 +1394,11 @@ impl<P: Platform> Runner<P> {
             }
         };
         cfg.queue_store = self.platform.queue_store(&session.uid);
+        if let Some(live) = &self.live {
+            cfg.session_check = Some(Arc::new(connection::LiveCheck {
+                live: Arc::downgrade(live),
+            }));
+        }
         self.platform.tune_realtime(&mut cfg);
         self.start_realtime(cfg);
     }
@@ -1461,6 +1491,30 @@ impl<P: Platform> Runner<P> {
         }
     }
 
+    /// The server ended the session: stop the realtime client and the account's background
+    /// tasks, and tell the UI to ask for a new login. The stored session stays until the user
+    /// agrees ([`Self::log_in_again`]); the chats stay on screen.
+    fn session_expired(&mut self) {
+        log::warn!("the session expired; asking the user to log in again");
+        self.end_session();
+        self.connection = ConnectionState::Offline;
+        self.emit(ClientEvent::SessionExpired);
+    }
+
+    /// [`Command::LogInAgain`]: forget the stored session (not the chat cache, queue cursors or
+    /// synced history, which belong to the account and are kept until another one signs in) and
+    /// start the QR login.
+    async fn log_in_again(&mut self) {
+        self.end_session();
+        let p = self.platform.clone();
+        if let Err(e) = blocking(move || p.clear_session()).await {
+            self.emit(ClientEvent::Error {
+                message: format!("Could not remove the stored session: {e}"),
+            });
+        }
+        self.start_qr();
+    }
+
     async fn logout(&mut self) {
         let uid = self.live.as_ref().map(|l| l.uid.clone());
         self.end_session();
@@ -1507,6 +1561,7 @@ impl<P: Platform> Runner<P> {
                 }
             }
             Command::Logout => self.logout().await,
+            Command::LogInAgain => self.log_in_again().await,
             Command::LoadConversations => {
                 if let Some(live) = live {
                     tokio::spawn(load_conversations(live));

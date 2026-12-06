@@ -403,6 +403,12 @@ impl UiApp {
                     }
                 });
         }
+        if core.state().session_expired()
+            && dialogs::session_expired(ui.ctx())
+            && let Some(command) = core.state_mut().log_in_again()
+        {
+            core.dispatch(command);
+        }
         if let Some(image_viewer::ViewerAction::Save { url, name }) =
             image_viewer::show(ui.ctx(), core.state())
         {
@@ -994,6 +1000,28 @@ mod tests {
             rig.commands.try_iter().last(),
             Some(Command::LoadConversations)
         );
+    }
+
+    /// An expired session draws its prompt over the chats; "Log in" (what its button does)
+    /// leads to the QR screen.
+    #[test]
+    fn expired_session_prompt_draws_headless() {
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        h.frame(&mut rig, Vec::new());
+        rig.events.send(ClientEvent::SessionExpired);
+        h.frame(&mut rig, Vec::new());
+        h.frame(&mut rig, Vec::new());
+        assert!(rig.app.model().lock().state().session_expired());
+        // The button's effect.
+        let command = rig.app.model().lock().state_mut().log_in_again();
+        assert_eq!(command, Some(Command::LogInAgain));
+        h.frame(&mut rig, Vec::new());
+        assert!(matches!(
+            rig.app.model().lock().state().session(),
+            Session::QrLogin(_)
+        ));
     }
 
     /// Draws the chat list and a long conversation, then scrolls the log to the top.

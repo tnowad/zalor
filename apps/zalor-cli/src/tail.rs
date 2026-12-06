@@ -34,8 +34,9 @@ pub struct TailArgs {
 }
 
 pub async fn run(ctx: &Ctx, args: &TailArgs) -> anyhow::Result<()> {
-    let cfg = config_with_file_queues(&ctx.session, &ctx.device, None)
+    let mut cfg = config_with_file_queues(&ctx.session, &ctx.device, None)
         .context("building the realtime connection from the stored session")?;
+    cfg.session_check = Some(ctx.session_check()?);
     eprintln!(
         "Connecting to Zalo realtime as uid {}. This takes over the realtime connection of an \
          open Zalo Web/PC session of this account. Ctrl-C to stop.",
@@ -79,6 +80,7 @@ pub async fn run(ctx: &Ctx, args: &TailArgs) -> anyhow::Result<()> {
         if let RealtimeEvent::Terminated(reason) = &event {
             return match reason {
                 TerminalReason::Shutdown => Ok(()),
+                TerminalReason::SessionExpired => Err(crate::exit::SessionExpired.into()),
                 other => bail!("realtime stopped: {}", terminal_text(other)),
             };
         }

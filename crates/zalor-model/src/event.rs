@@ -157,6 +157,12 @@ pub enum ClientEvent {
     Terminated {
         reason: String,
     },
+    /// The server says the stored session is no longer valid (logged out from the phone's
+    /// device list, kicked out, expired). Nothing retries it; only a new login helps. The
+    /// account's chats stay on screen, offline, behind a prompt ([`crate::State::session_expired`])
+    /// whose button is [`crate::State::log_in_again`]. Not the same as [`Self::Terminated`] for a
+    /// takeover by another Zalo Web/PC session, which the account survives.
+    SessionExpired,
     /// Progress of a "sync messages from phone" run.
     SyncProgress(SyncStatus),
     /// An error to show to the user that is not tied to one request.
@@ -293,6 +299,9 @@ pub enum Command {
     StartQrLogin,
     CancelQrLogin,
     Logout,
+    /// After [`ClientEvent::SessionExpired`]: forget the stored session (the chat cache stays
+    /// until another account signs in) and show a login QR code.
+    LogInAgain,
     LoadConversations,
     /// Load a page of history older than `before` (the newest page when `None`).
     LoadHistory {

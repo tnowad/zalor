@@ -119,6 +119,9 @@ async fn connect(
                 log::debug!("sync: realtime connected");
                 settle_until = Some(tokio::time::Instant::now() + SETTLE);
             }
+            RealtimeEvent::Terminated(TerminalReason::SessionExpired) => {
+                return Err(crate::exit::SessionExpired.into());
+            }
             RealtimeEvent::Terminated(reason) => bail!("realtime stopped: {reason:?}"),
             _ => {}
         }
@@ -143,8 +146,9 @@ pub async fn run(ctx: &Ctx, args: &SyncArgs) -> anyhow::Result<()> {
     let mut identity =
         SyncIdentity::at_default_path(&ctx.uid).context("loading the sync identity key")?;
     let store = HistoryStore::at_default_path(&ctx.uid).context("opening the history store")?;
-    let cfg = config_with_file_queues(&ctx.session, &ctx.device, None)
+    let mut cfg = config_with_file_queues(&ctx.session, &ctx.device, None)
         .context("building the realtime connection from the stored session")?;
+    cfg.session_check = Some(ctx.session_check()?);
     eprintln!(
         "Connecting to Zalo realtime. This takes over the realtime connection of an open Zalo \
          Web/PC session of this account."

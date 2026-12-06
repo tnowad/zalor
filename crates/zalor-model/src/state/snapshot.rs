@@ -32,7 +32,8 @@ impl State {
     /// A copy of the chat list, names and the newest `per_conversation` messages of every
     /// conversation with a loaded window. `None` while nobody is signed in.
     pub fn snapshot(&self, per_conversation: usize) -> Option<Snapshot> {
-        let account = self.account()?.clone();
+        // An expired session's account counts until the next login: its chats stay cached.
+        let account = self.account().or(self.kept_account.as_ref())?.clone();
         let mut profiles: Vec<Profile> = self.profiles.values().cloned().collect();
         profiles.sort_by(|a, b| a.user_id.cmp(&b.user_id));
         let messages = self

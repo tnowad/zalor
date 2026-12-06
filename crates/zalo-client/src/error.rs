@@ -43,6 +43,14 @@ pub enum ApiCode {
     QrExpired,
     /// 10002: chat needs a trusted device (E2EE, per the alolite ADR facts).
     TrustedDeviceRequired,
+    /// 600 `ERR_KICKOUT`: the server ended this session (logged out from the
+    /// phone's device list, signed in elsewhere with the kick-out setting, ...).
+    /// The official client forces a logout. Surfaces as [`Error::SessionExpired`].
+    Kickout,
+    /// 102 `ERR_SESSION_TIMEOUT`: the session is no longer valid. From
+    /// `getLoginInfo` the official client goes to its login screen. Surfaces as
+    /// [`Error::SessionExpired`].
+    SessionTimeout,
     Other(i64),
 }
 
@@ -61,6 +69,8 @@ impl ApiCode {
             -13 => Self::QrDeclined,
             -14 => Self::QrExpired,
             10002 => Self::TrustedDeviceRequired,
+            600 => Self::Kickout,
+            102 => Self::SessionTimeout,
             other => Self::Other(other),
         }
     }
@@ -79,6 +89,8 @@ impl ApiCode {
             Self::QrDeclined => -13,
             Self::QrExpired => -14,
             Self::TrustedDeviceRequired => 10002,
+            Self::Kickout => 600,
+            Self::SessionTimeout => 102,
             Self::Other(c) => c,
         }
     }
@@ -101,6 +113,11 @@ pub enum Error {
         /// The envelope's `data`, if any (e.g. `time_left` for rate limits).
         data: Option<serde_json::Value>,
     },
+    /// The server says the stored session is no longer valid: `error_code` 600
+    /// (kick-out) or 102 (session timeout), `docs/re/pc-network.md`, "Session
+    /// expiry". Only logging in again helps; retrying does not.
+    #[error("session expired (Zalo error {}: {message})", code.code())]
+    SessionExpired { code: ApiCode, message: String },
     /// The body is not the expected `{error_code, error_message, data}` JSON.
     #[error("malformed response: {0}")]
     Envelope(String),
@@ -126,16 +143,27 @@ impl Error {
     /// The Zalo `error_code`, if this is an API error.
     pub fn api_code(&self) -> Option<ApiCode> {
         match self {
-            Self::Api { code, .. } => Some(*code),
+            Self::Api { code, .. } | Self::SessionExpired { code, .. } => Some(*code),
             _ => None,
         }
     }
 
-    /// Builds an [`Error::Api`] from a raw code.
+    /// Whether the server says the session is no longer valid ([`Error::SessionExpired`]).
+    pub fn is_session_expired(&self) -> bool {
+        matches!(self, Self::SessionExpired { .. })
+    }
+
+    /// Builds the error for a raw server code: [`Error::SessionExpired`] for the
+    /// codes that mean the session is gone (600, 102), else [`Error::Api`].
     pub fn api(code: i64, message: impl Into<String>, data: Option<serde_json::Value>) -> Self {
+        let code = ApiCode::from_code(code);
+        let message = message.into();
+        if matches!(code, ApiCode::Kickout | ApiCode::SessionTimeout) {
+            return Self::SessionExpired { code, message };
+        }
         Self::Api {
-            code: ApiCode::from_code(code),
-            message: message.into(),
+            code,
+            message,
             data,
         }
     }
@@ -164,7 +192,7 @@ mod tests {
     #[test]
     fn codes_round_trip() {
         for c in [
-            19000, 18060, 18022, 18010, 18012, -10, 408, -20, -21, -13, -14, 10002, 7,
+            19000, 18060, 18022, 18010, 18012, -10, 408, -20, -21, -13, -14, 10002, 600, 102, 7,
         ] {
             assert_eq!(ApiCode::from_code(c).code(), c);
         }
@@ -172,5 +200,32 @@ mod tests {
         let e = Error::api(18022, "Invalid Signature", None);
         assert_eq!(e.api_code(), Some(ApiCode::InvalidSignature));
         assert_eq!(e.to_string(), "Zalo error 18022: Invalid Signature");
+    }
+
+    #[test]
+    fn expiry_codes_become_session_expired() {
+        for (code, api) in [(600, ApiCode::Kickout), (102, ApiCode::SessionTimeout)] {
+            let e = Error::api(code, "gone", None);
+            assert!(e.is_session_expired(), "{e:?}");
+            assert_eq!(e.api_code(), Some(api));
+        }
+        // Neighbours stay plain API errors: 112 is the server pausing (retry),
+        // -69 asks to stop retrying for a while; neither ends the session.
+        for code in [112, -69, 101, 103, 599, 601, 0x7fff] {
+            assert!(!Error::api(code, "x", None).is_session_expired(), "{code}");
+        }
+    }
+
+    #[test]
+    fn server_envelopes_map_through_from() {
+        use zalo_proto::session::ResponseError;
+        let e: Error = ResponseError::Server {
+            code: 600,
+            message: "kicked".into(),
+            data: None,
+        }
+        .into();
+        assert!(e.is_session_expired());
+        assert_eq!(e.to_string(), "session expired (Zalo error 600: kicked)");
     }
 }

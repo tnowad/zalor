@@ -392,6 +392,7 @@ pub fn terminal_text(reason: &TerminalReason) -> Option<String> {
         TerminalReason::RetriesExhausted { last } => {
             format!("could not reconnect to Zalo ({})", disconnect_text(last))
         }
+        TerminalReason::SessionExpired => "your session has expired; log in again".to_owned(),
         other => format!("realtime stopped: {other:?}"),
     })
 }

@@ -62,6 +62,38 @@ pub fn show(ctx: &Context, dialog: &mut Option<Dialog>, state: &State) -> Vec<Di
     actions
 }
 
+/// What the expired-session prompt shows.
+pub const SESSION_EXPIRED_TEXT: &str = "Your session has expired. Please log in again.";
+
+/// The prompt that replaces everything else when the server ended the session
+/// ([`State::session_expired`]): not closable, one button. Returns whether "Log in" was clicked.
+pub fn session_expired(ctx: &Context) -> bool {
+    let (clicked, _) = modal::show(
+        ctx,
+        "zalor-session-expired",
+        "Session expired",
+        400.0,
+        false,
+        |ui| {
+            let p = theme::palette(ui);
+            egui::Frame::new()
+                .inner_margin(egui::Margin::symmetric(16, 16))
+                .show(ui, |ui| {
+                    ui.label(RichText::new(SESSION_EXPIRED_TEXT).size(14.0).color(p.text));
+                    ui.label(
+                        RichText::new("Your chats stay on this computer.")
+                            .size(12.0)
+                            .color(p.text_secondary),
+                    );
+                    ui.add_space(12.0);
+                    ui.add(crate::login::primary_button("Log in")).clicked()
+                })
+                .inner
+        },
+    );
+    clicked
+}
+
 fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings: &mut bool) {
     let p = theme::palette(ui);
     let Some(account) = state.account() else {

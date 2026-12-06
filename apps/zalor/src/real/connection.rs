@@ -9,15 +9,22 @@
 //! while suspended) means the socket is probably dead, so it reconnects at once instead of waiting
 //! for a ping to time out. See `docs/re/pc-network.md`, "Reconnect".
 
+use std::future::Future;
+use std::pin::Pin;
+use std::sync::Weak;
 use std::time::{Duration, Instant, SystemTime};
 
 use tokio::time::{Interval, MissedTickBehavior};
+use zalo_client::Transport;
+use zalo_client::api::GetMe;
+use zalo_client::realtime::session_verdict;
 use zalo_realtime::{
-    ConnectionStatus, RealtimeClient, RealtimeConfig, RealtimeEvent, ResumeDetector,
+    ConnectionStatus, RealtimeClient, RealtimeConfig, RealtimeEvent, ResumeDetector, SessionCheck,
+    SessionVerdict, TerminalReason,
 };
 use zalor_model::{ClientEvent, ConnectionState, Timestamp};
 
-use super::{Platform, Runner, map};
+use super::{Live, Platform, Runner, map};
 
 /// How often the resume check runs.
 pub(super) const RESUME_CHECK: Duration = Duration::from_secs(5);
@@ -28,6 +35,24 @@ const RESUME_GAP: Duration = Duration::from_secs(20);
 pub(super) struct Link {
     config: RealtimeConfig,
     resume: ResumeDetector,
+}
+
+/// What the realtime client asks after repeated authentication rejections: one authenticated
+/// call (`me-v2`, the one the sign-in makes) on the account's own HTTP client. Holds the account
+/// weakly, so a stopped session is not kept alive by a client that is still winding down.
+pub(super) struct LiveCheck<T> {
+    pub(super) live: Weak<Live<T>>,
+}
+
+impl<T: Transport + 'static> SessionCheck for LiveCheck<T> {
+    fn check(&self) -> Pin<Box<dyn Future<Output = SessionVerdict> + Send + '_>> {
+        Box::pin(async move {
+            let Some(live) = self.live.upgrade() else {
+                return SessionVerdict::Unknown;
+            };
+            session_verdict(&live.api.call_api_raw(&GetMe::default(), &live.codec).await)
+        })
+    }
 }
 
 /// The resume check's timer.
@@ -118,6 +143,14 @@ impl<P: Platform> Runner<P> {
         let Some(status) = event.connection_status() else {
             return false;
         };
+        if matches!(
+            event,
+            RealtimeEvent::Terminated(TerminalReason::SessionExpired)
+        ) {
+            // Not a takeover and not a dropped connection: the account has to log in again.
+            self.session_expired();
+            return true;
+        }
         if let RealtimeEvent::Terminated(reason) = event {
             self.realtime = None;
             // A running sync sees its controls end and stops.

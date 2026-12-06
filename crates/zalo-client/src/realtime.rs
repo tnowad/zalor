@@ -8,16 +8,21 @@
 
 use std::collections::BTreeMap;
 use std::fs;
+use std::future::Future;
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use url::Url;
-use zalo_realtime::{QueueId, QueueStore, RealtimeConfig};
+use zalo_realtime::{QueueId, QueueStore, RealtimeConfig, SessionCheck, SessionVerdict};
 
+use crate::api::GetMe;
+use crate::codec::SessionCodec;
 use crate::error::{Error, Result};
 use crate::http::CookieJar;
+use crate::http::{ApiClient, Transport};
 use crate::imei::DeviceId;
 use crate::session::{Session, data_dir, write_private_with};
 
@@ -88,6 +93,39 @@ pub fn config_with_file_queues(
     let mut cfg = config_from_session(session, device, settings)?;
     cfg.queue_store = Arc::new(FileQueueStore::at_default_path(&session.uid)?);
     Ok(cfg)
+}
+
+/// What an authenticated HTTP call's outcome says about the session: success
+/// means [`SessionVerdict::Valid`], [`Error::SessionExpired`] means
+/// [`SessionVerdict::Expired`], anything else (network, server hiccup) tells
+/// nothing.
+pub fn session_verdict<T>(result: &Result<T>) -> SessionVerdict {
+    match result {
+        Ok(_) => SessionVerdict::Valid,
+        Err(e) if e.is_session_expired() => SessionVerdict::Expired,
+        Err(_) => SessionVerdict::Unknown,
+    }
+}
+
+/// A [`SessionCheck`] that asks for the account's own profile
+/// ([`GetMe`], one authenticated GET).
+pub struct ApiSessionCheck<T> {
+    api: ApiClient<T>,
+    codec: SessionCodec,
+}
+
+impl<T> ApiSessionCheck<T> {
+    pub fn new(api: ApiClient<T>, codec: SessionCodec) -> Self {
+        Self { api, codec }
+    }
+}
+
+impl<T: Transport + 'static> SessionCheck for ApiSessionCheck<T> {
+    fn check(&self) -> Pin<Box<dyn Future<Output = SessionVerdict> + Send + '_>> {
+        Box::pin(async move {
+            session_verdict(&self.api.call_api_raw(&GetMe::default(), &self.codec).await)
+        })
+    }
 }
 
 const QUEUE_FILE_VERSION: u32 = 1;
@@ -192,6 +230,20 @@ mod tests {
     use crate::{HostMap, imei};
     use serde_json::json;
     use std::time::Duration;
+
+    #[test]
+    fn verdicts_from_call_results() {
+        assert_eq!(session_verdict(&Ok(1)), SessionVerdict::Valid);
+        let gone: Result<()> = Err(Error::api(600, "kicked", None));
+        assert_eq!(session_verdict(&gone), SessionVerdict::Expired);
+        let other: Result<()> = Err(Error::api(112, "busy", None));
+        assert_eq!(session_verdict(&other), SessionVerdict::Unknown);
+        let net: Result<()> = Err(Error::Http {
+            status: 502,
+            body: String::new(),
+        });
+        assert_eq!(session_verdict(&net), SessionVerdict::Unknown);
+    }
 
     fn cookie(name: &str, domain: &str) -> StoredCookie {
         StoredCookie {

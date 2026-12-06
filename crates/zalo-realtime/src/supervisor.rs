@@ -11,6 +11,8 @@
 //! 4001, 5011, 5012) and the client goes back to the first one after
 //! `reset_endpoint` (300 s).
 
+use std::future::Future;
+use std::pin::Pin;
 use std::time::{Duration, SystemTime};
 
 use crate::event::{DisconnectReason, RealtimeEvent, TerminalReason};
@@ -147,6 +149,26 @@ impl FailureClass {
             _ => Self::Other,
         }
     }
+}
+
+/// What a [`SessionCheck`] found out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionVerdict {
+    /// An authenticated call worked: the session is fine, so the rejections
+    /// were a glitch.
+    Valid,
+    /// The server says the session is gone (`error_code` 600 or 102).
+    Expired,
+    /// The check could not tell (no network, a server error).
+    Unknown,
+}
+
+/// A cheap authenticated HTTP call the client makes after repeated
+/// authentication rejections, to tell an expired session from a transient
+/// failure. The websocket cannot tell: the official socket code never reads
+/// the reason for a rejected cmd 1 (`docs/re/pc-network.md`, "Session expiry").
+pub trait SessionCheck: Send + Sync {
+    fn check(&self) -> Pin<Box<dyn Future<Output = SessionVerdict> + Send + '_>>;
 }
 
 /// The connection as a UI shows it, derived from [`RealtimeEvent`]s with

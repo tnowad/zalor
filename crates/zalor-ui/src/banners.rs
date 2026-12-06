@@ -68,7 +68,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             button: Some((BannerAction::Reconnect, "Reconnect")),
             close: None,
         });
-    } else if state.account().is_some() {
+    } else if state.account().is_some() && !state.session_expired() {
         match state.connection() {
             ConnectionState::Online => {}
             ConnectionState::Connecting => out.push(Banner {
@@ -344,6 +344,17 @@ mod tests {
         assert_eq!(texts(&s, false), ["Disconnected: taken over"]);
         assert_eq!(button(&s), Some(BannerAction::Reconnect));
         assert_eq!(texts(&s, true), ["The client stopped. Restart zalor."]);
+        // An expired session has its own prompt; no "Offline / Reconnect" strip beside it.
+        let mut e = State::new();
+        e.apply(ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: zalor_model::UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        e.apply(ClientEvent::Connection(ConnectionState::Online));
+        e.apply(ClientEvent::SessionExpired);
+        assert!(texts(&e, false).is_empty());
         s.apply(ClientEvent::SyncProgress(SyncStatus {
             phase: SyncPhase::NeedsPhone,
             text: "Confirm on your phone".into(),

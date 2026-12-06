@@ -6,6 +6,7 @@ use clap::{Args, Parser, Subcommand};
 mod account;
 mod act;
 mod chat;
+mod exit;
 mod login;
 mod qr;
 mod sync;
@@ -106,7 +107,14 @@ fn runtime() -> anyhow::Result<tokio::runtime::Runtime> {
         .context("starting the async runtime")
 }
 
-fn main() -> anyhow::Result<()> {
+fn main() -> std::process::ExitCode {
+    match run() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => exit::report(&e),
+    }
+}
+
+fn run() -> anyhow::Result<()> {
     // Quiet by default; `RUST_LOG=zalo_client=debug` shows the sync steps.
     env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
     zalo_client::install_crypto_provider();

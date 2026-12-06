@@ -48,7 +48,7 @@ pub use event::{
 };
 pub use queue::{MemoryQueueStore, QueueStore};
 pub use socket::{CloseFrame, ConnectRequest, Connector, Socket, SocketError, WsMessage};
-pub use supervisor::{ConnectionStatus, ResumeDetector, RetryPolicy};
+pub use supervisor::{ConnectionStatus, ResumeDetector, RetryPolicy, SessionCheck, SessionVerdict};
 pub use tungstenite::{TungsteniteConnector, TungsteniteSocket};
 pub use zalo_proto::Frame;
 pub use zalo_proto::ws::QueueId;

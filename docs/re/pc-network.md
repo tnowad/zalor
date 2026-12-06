@@ -467,7 +467,7 @@ through key 4002 `SWAP_ENDPOINT_NUM`.
 `timeout_authen` gives 5015. All three close and retry with the 2/3/5/8 s table.
 **The socket code never calls `getLoginInfo` or renews the session** [C, absence in the
 socket class and subclass]. [I] An expired session therefore shows up through the HTTP
-side (API error codes, kickout) or the long-poll fallback, not through the socket.
+side (API error codes, kickout) or the long-poll fallback, not through the socket (§4.4).
 
 **Queue resume [C, wire: capture web-1 §2.4]**: after every AUTHEN, the chat and control
 handlers (`onAuthenticated`) pull the AUTHEN queues with the stored `lastId`. Pending
@@ -592,6 +592,86 @@ offline.
   untrusted-device kickout (search `kickout by feature trusted device`).
 - SW loads `libzproto_wasm_bg` and `libzproto_backup_wasm_bg`. **[I]** These handle
   sync-v2 and backup protos and are out of scope here.
+
+### 4.4 Session expiry
+
+How the official client finds out that the stored session is no longer valid, and what it
+does. Read from CA `compact-app-pc.6ed8ac72dac5ca3df561.js` (26.11.20). Tags: **[C]** read in
+the bundle, **[I]** inferred or a zalor design choice, **[?]** not found.
+
+**Codes [C]** (constants at CA @≈1723739, search `xi=-69,Ui=600,Fi=102,Bi=112`):
+
+| `error_code` | Official name | Meaning for the session |
+|---|---|---|
+| **600** | `ERR_KICKOUT` / `ERR_KICK_OUT` | Server ended the session ("force logout from server"). The response `data` may carry a kick-out object (`kickoutSrc`: 1 `OFFLINE_14D`, 2 `CHANGE_DEVICE`, 0 unknown; `need_delete_db`). |
+| **102** | `ERR_SESSION_TIMEOUT` | Session no longer valid. From `getLoginInfo` it goes to the login screen; `checkauth` treats it like 600 (wait, then retry the auth, then give up). |
+| -69 | `ERR_STOP_RETRY` | Not expiry in `checkauth` ("stop retrying", manual retry) and in the request retry timers (own schedule, jitter up to 10 min). The two polling fallbacks do send `shouldLogout` for it (see Websocket). |
+| 112 | `ERR_SERVER_STOP` | Not expiry: server pausing. One retry after 5 s. |
+
+`-1316` and other 4xx values do not appear in the bundle [?]: the official client has no code
+for them, and HTTP status codes are not used to detect expiry (a status >= 400 is a network
+failure for its retry logic).
+
+**HTTP [C].**
+- `getServerInfo` and `getLoginInfo` (the two "authenticate" calls) log `Server forced logout`
+  and call `onKickoutSession(false, commandId, parseDataKickout(data))` when `error_code`
+  is 600 (two copies: @8388210 and @17373565).
+- The start-up path (@15074714): when `getLoginInfo` fails with `error_code` 600 **or 102**
+  (and the error is not `ERR_NO_NETWORK` / `ERR_CONNECTION_TIMED_OUT`) it logs
+  `core:getLoginInfo failed --> to login screen` and calls `onKickoutSession(true, -4, ...)`.
+  A success whose body is unusable calls `onKickoutSession(true, -3)`.
+- `checkauth` (module `hgAS`): on `ERR_STOP_RETRY` it stops retrying (manual retry); on
+  `error_message` it shows a toast; on a nested `data.error_code` of 600 or 102 it waits and
+  retries the auth. Network errors retry at 5 s, 30 s, 60 s.
+- Other API calls have no per-call handling. [I] An expired session simply makes the next
+  `getLoginInfo` fail, which is where the official client notices.
+
+**Websocket [C].**
+- **cmd 3000** frame (`MAX_CONNECTION`): "receive cmd max connection, kickout!"; with
+  `kickout_on_max` the client logs out. This is the "another web/PC session took over" case
+  and zalor keeps it separate: the banner "another Zalo Web/PC session took over" with
+  "Reconnect" (§3.4). zalor does not log out on it.
+- **Data error 600** on a socket frame (`_onDataError`, `logout_on_err_kick`): "force logout
+  from server", `_handleKickout` sends `shouldLogout: true`. The long-poll and control-poll
+  fallbacks do the same for 600, and for -69 they also send `shouldLogout`.
+- **Close codes 3000 `NOT_AUTHENTICATED` and 3003 `KICK_CONNECTION` are retried** (§3.4), not
+  treated as expiry. AUTHEN failures (5007, 5008, 5015) are retried on the 2/3/5/8 s table.
+  The socket class never calls `getLoginInfo` and never reads the reason for a rejected
+  AUTHEN, so the websocket alone cannot say "expired".
+
+**What the app does [C].** `onKickoutSession` (class around @12347506): cancels a running sync
+(`KICK_OUT_SESSION`), looks up the kick-out config for `kickoutSrc` and, when the platform
+supports it, opens the `KICK_OUT` modal ("You have been logout" / "Phiên đăng nhập đã kết
+thúc"); dismissing it, or having no config, runs `redirectToLogin`. `redirectToLogin` ends
+any call, tracks the kick-out, deletes the local database when `need_delete_db` is set (else
+only logs the user out: `LOG_OUT`), clears the session, and shows the login screen
+(`$zlogin.login(...)`), which on PC is the QR login. For `OFFLINE_14D` it also sets
+`z_session_expired_14days`.
+
+**What zalor does [I].** The official client retries 5007/5008 and never looks at why,
+so zalor adds a check on top, because it has no HTTP-side `getLoginInfo` poll that would notice:
+1. `error_code` 600 and 102 in any envelope (outer or decrypted inner) become
+   `zalo_client::Error::SessionExpired`. No other code does.
+2. After 3 consecutive rejected realtime connections (AUTHEN with an error, HTTP 401/403 on
+   the upgrade, close 3000), the realtime client makes one authenticated call (`me-v2`).
+   Success means a transient glitch: it keeps retrying (and asks again after 3 more
+   rejections). `SessionExpired` ends the client with `TerminalReason::SessionExpired`; any
+   other failure (offline, 5xx) is inconclusive and retrying goes on. [I] 401/403 on the
+   upgrade are guesses; the bundle does not say what an expired cookie gets there.
+3. Any HTTP call of the signed-in account that fails with 600/102 stops the realtime client
+   and the background tasks the same way (the official client would notice at the next
+   `getLoginInfo`).
+4. Desktop: a modal "Your session has expired. Please log in again." with a "Log in" button.
+   The button forgets the stored session and shows the QR login; the chat cache is kept, and
+   dropped only if a different account signs in. A takeover (cmd 3000) stays a separate
+   banner with "Reconnect", and the account stays signed in.
+5. CLI: `Session expired — run \`zalor login\`` on stderr and exit code 3 (1 for other
+   failures, 2 for bad arguments).
+
+Not verified against the live service: no session was invalidated for this. What an expired
+`zpw_sek` returns from `getLoginInfo`, `getServerInfo` or the websocket upgrade is [I]
+(600 or 102 from the official code paths above); to check, remove the device under "Linked
+devices" in the phone's Zalo app and watch zalor's log.
 
 ---
 

@@ -20,7 +20,7 @@ const QR_SIDE: f32 = 236.0;
 const CARD_WIDTH: f32 = 480.0;
 
 /// A filled button in the accent colour.
-fn primary_button(text: &str) -> egui::Button<'static> {
+pub(crate) fn primary_button(text: &str) -> egui::Button<'static> {
     egui::Button::new(
         RichText::new(text.to_owned())
             .color(Color32::WHITE)
