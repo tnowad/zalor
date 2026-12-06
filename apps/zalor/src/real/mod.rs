@@ -1676,7 +1676,8 @@ impl<P: Platform> Runner<P> {
             | Command::DeclineCall
             | Command::HangUpCall
             | Command::SetCallMuted { .. }
-            | Command::SetCallCamera { .. }) => self.call_command(c),
+            | Command::SetCallCamera { .. }
+            | Command::Call(_)) => self.call_command(c),
             Command::Attach(c) => match live {
                 Some(live) => attach::command(&live, c),
                 None => attach::refuse(&self.events, c, "not signed in"),
@@ -1786,7 +1787,50 @@ impl<P: Platform> Runner<P> {
             Command::SetCallCamera { on } => {
                 self.call_input(call::CallInput::Camera(on));
             }
+            Command::Call(c) => self.group_call_command(c),
             _ => {}
+        }
+    }
+
+    /// Group calls and screen sharing ([`zalor_model::CallCommand`], `real/call_group.rs`).
+    fn group_call_command(&mut self, command: zalor_model::CallCommand) {
+        use zalor_model::CallCommand;
+        match command {
+            CallCommand::StartGroupCall {
+                conv,
+                video,
+                invitees,
+            } => {
+                let group = map::parse_conv(&conv)
+                    .filter(|(k, _)| *k == ThreadKind::Group)
+                    .map(|(_, g)| g.to_owned());
+                match (self.live.clone(), self.calls.clone(), group) {
+                    (Some(live), Some(calls), Some(group)) => {
+                        tokio::spawn(call::prepare_group_dial(
+                            live, conv, group, video, invitees, calls,
+                        ));
+                    }
+                    _ => self.emit(ClientEvent::CallEnded {
+                        call_id: None,
+                        conv,
+                        peer: UserId::new(""),
+                        outgoing: true,
+                        video,
+                        outcome: zalor_model::CallOutcome::Failed("not signed in".into()),
+                        duration_s: 0,
+                        ts: map::now(),
+                    }),
+                }
+            }
+            CallCommand::JoinGroupCall { call_id, video } => {
+                self.call_input(call::CallInput::Group(call::GroupInput::Join {
+                    call_id,
+                    video,
+                }));
+            }
+            CallCommand::ShareScreen { source } => {
+                self.call_input(call::CallInput::ShareScreen(source));
+            }
         }
     }
 

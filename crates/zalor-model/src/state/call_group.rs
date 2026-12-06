@@ -1,0 +1,434 @@
+//! Group calls, joinable calls and screen sharing in the [`State`] (`crate::call`).
+
+use super::State;
+use crate::call::{CallCommand, CallMember, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource};
+use crate::domain::{Call, CallPhase, ConversationKind};
+use crate::event::Command;
+use crate::ids::{ConvId, UserId};
+
+impl State {
+    /// A group call that can be joined from conversation `conv`.
+    pub fn ongoing_group_call(&self, conv: &ConvId) -> Option<&OngoingGroupCall> {
+        self.ongoing_calls.iter().find(|o| &o.conv == conv)
+    }
+
+    /// All joinable group calls.
+    pub fn ongoing_group_calls(&self) -> &[OngoingGroupCall] {
+        &self.ongoing_calls
+    }
+
+    /// Calls group `conv` (voice, or video). `None` when a call runs or `conv` is no group.
+    pub fn start_group_call(&mut self, conv: &ConvId, video: bool) -> Option<Command> {
+        self.account()?;
+        if self.call.is_some() {
+            return None;
+        }
+        let c = self.conversations.get(conv)?;
+        if !matches!(c.kind, ConversationKind::Group { .. }) {
+            return None;
+        }
+        let title = c.name.clone();
+        let me = self.my_id().cloned();
+        let invitees: Vec<UserId> = self
+            .composer
+            .members(conv)
+            .map(|m| {
+                m.members
+                    .iter()
+                    .filter(|u| Some(*u) != me.as_ref())
+                    .cloned()
+                    .collect()
+            })
+            .unwrap_or_default();
+        let members = invitees
+            .iter()
+            .map(|u| CallMember {
+                uid: 0,
+                user: Some(u.clone()),
+                name: self.display_name(u).to_owned(),
+                avatar_url: self.profiles.get(u).and_then(|p| p.avatar_url.clone()),
+                state: crate::call::CallMemberState::Calling,
+                muted: false,
+                camera_on: false,
+                speaking: false,
+            })
+            .collect();
+        self.call = Some(group_call(
+            None,
+            conv.clone(),
+            title.clone(),
+            true,
+            video,
+            CallPhase::Dialing,
+            GroupCall {
+                title,
+                inviter: String::new(),
+                members,
+            },
+        ));
+        Some(Command::Call(CallCommand::StartGroupCall {
+            conv: conv.clone(),
+            video,
+            invitees,
+        }))
+    }
+
+    /// Joins the group call `call_id` that rang here earlier.
+    pub fn join_group_call(&mut self, call_id: u32, video: bool) -> Option<Command> {
+        self.account()?;
+        if self.call.is_some() {
+            return None;
+        }
+        let o = self.ongoing_calls.iter().find(|o| o.call_id == call_id)?;
+        self.call = Some(group_call(
+            Some(call_id),
+            o.conv.clone(),
+            o.title.clone(),
+            false,
+            o.video,
+            CallPhase::Connecting,
+            GroupCall {
+                title: o.title.clone(),
+                inviter: String::new(),
+                members: Vec::new(),
+            },
+        ));
+        if let Some(c) = &mut self.call {
+            c.camera_on = o.video && video;
+        }
+        Some(Command::Call(CallCommand::JoinGroupCall { call_id, video }))
+    }
+
+    /// Shares `source` in place of the camera, or stops sharing.
+    pub fn share_screen(&mut self, source: Option<ScreenSource>) -> Option<Command> {
+        let call = self
+            .call
+            .as_mut()
+            .filter(|c| c.phase == CallPhase::Connected)?;
+        call.sharing = source.is_some();
+        Some(Command::Call(CallCommand::ShareScreen { source }))
+    }
+
+    #[allow(clippy::too_many_lines)] // one arm per update
+    pub(crate) fn apply_call_update(&mut self, update: CallUpdate) {
+        match update {
+            CallUpdate::GroupStarted {
+                call_id,
+                conv,
+                title,
+                video,
+            } => match &mut self.call {
+                Some(c) if c.group.is_some() && c.conv == conv && c.call_id.is_none() => {
+                    c.call_id = Some(call_id);
+                }
+                Some(_) => {}
+                None => {
+                    self.call = Some(group_call(
+                        Some(call_id),
+                        conv,
+                        title.clone(),
+                        true,
+                        video,
+                        CallPhase::Dialing,
+                        GroupCall {
+                            title,
+                            ..GroupCall::default()
+                        },
+                    ));
+                }
+            },
+            CallUpdate::GroupIncoming {
+                call_id,
+                conv,
+                title,
+                inviter,
+                video,
+                members,
+            } => {
+                if self.call.is_some() || self.account().is_none() {
+                    return;
+                }
+                let title = self
+                    .conversations
+                    .get(&conv)
+                    .map_or(title, |c| c.name.clone());
+                let members = self.named(members);
+                self.call = Some(group_call(
+                    Some(call_id),
+                    conv,
+                    title.clone(),
+                    false,
+                    video,
+                    CallPhase::Incoming,
+                    GroupCall {
+                        title,
+                        inviter,
+                        members,
+                    },
+                ));
+            }
+            CallUpdate::Members { call_id, members } => {
+                let members = self.named(members);
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id))
+                    && let Some(g) = &mut c.group
+                {
+                    // Speaking comes separately; keep it.
+                    let speaking: Vec<u32> = g
+                        .members
+                        .iter()
+                        .filter(|m| m.speaking)
+                        .map(|m| m.uid)
+                        .collect();
+                    g.members = members;
+                    for m in &mut g.members {
+                        m.speaking = m.uid != 0 && speaking.contains(&m.uid);
+                    }
+                }
+            }
+            CallUpdate::Speaking { call_id, uid, on } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id))
+                    && let Some(g) = &mut c.group
+                    && let Some(m) = g.members.iter_mut().find(|m| m.uid == uid)
+                {
+                    m.speaking = on;
+                }
+            }
+            CallUpdate::Ongoing(o) => {
+                if let Some(old) = self
+                    .ongoing_calls
+                    .iter_mut()
+                    .find(|x| x.call_id == o.call_id)
+                {
+                    *old = o;
+                } else {
+                    self.ongoing_calls.push(o);
+                }
+            }
+            CallUpdate::OngoingGone { call_id } => {
+                self.ongoing_calls.retain(|o| o.call_id != call_id);
+            }
+            CallUpdate::Sharing { call_id, on } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
+                    c.sharing = on;
+                }
+            }
+        }
+    }
+
+    /// Fills names and pictures the client did not know from the profiles.
+    fn named(&self, mut members: Vec<CallMember>) -> Vec<CallMember> {
+        for m in &mut members {
+            if let Some(u) = &m.user {
+                if m.name.is_empty() {
+                    m.name = self.display_name(u).to_owned();
+                }
+                if m.avatar_url.is_none() {
+                    m.avatar_url = self.profiles.get(u).and_then(|p| p.avatar_url.clone());
+                }
+            }
+        }
+        members
+    }
+}
+
+fn group_call(
+    call_id: Option<u32>,
+    conv: ConvId,
+    title: String,
+    outgoing: bool,
+    video: bool,
+    phase: CallPhase,
+    group: GroupCall,
+) -> Call {
+    Call {
+        call_id,
+        conv,
+        // A group call has no single peer.
+        peer: UserId::new(""),
+        peer_name: title,
+        outgoing,
+        video,
+        phase,
+        connected_at: None,
+        muted: false,
+        peer_muted: false,
+        camera_on: video,
+        peer_camera_on: false,
+        sharing: false,
+        group: Some(group),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::call::CallMemberState;
+    use crate::domain::{Account, Conversation};
+    use crate::event::ClientEvent;
+    use crate::ids::Timestamp;
+
+    fn signed_in() -> State {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s.apply(ClientEvent::ConversationsLoaded(vec![
+            Conversation::new(
+                ConvId::new("g:7"),
+                ConversationKind::Group { member_count: 3 },
+                "Team",
+            ),
+            Conversation::new(
+                ConvId::new("u:1"),
+                ConversationKind::Direct {
+                    peer: UserId::new("1"),
+                },
+                "Lan",
+            ),
+        ]));
+        s
+    }
+
+    fn member(uid: u32, state: CallMemberState) -> CallMember {
+        CallMember {
+            uid,
+            user: Some(UserId::new(format!("{uid}"))),
+            name: String::new(),
+            avatar_url: None,
+            state,
+            muted: false,
+            camera_on: true,
+            speaking: false,
+        }
+    }
+
+    #[test]
+    fn group_call_lifecycle_in_the_model() {
+        let mut s = signed_in();
+        let Some(Command::Call(CallCommand::StartGroupCall { conv, video, .. })) =
+            s.start_video_call(&ConvId::new("g:7"))
+        else {
+            panic!("a group call")
+        };
+        assert_eq!((conv.as_str(), video), ("g:7", true));
+        let call = s.call().unwrap();
+        assert!(call.group.is_some() && call.phase == CallPhase::Dialing);
+        // A second call is refused while this one runs.
+        assert!(s.start_group_call(&ConvId::new("g:7"), false).is_none());
+        s.apply(ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+            call_id: 9,
+            conv: ConvId::new("g:7"),
+            title: "Team".into(),
+            video: true,
+        }));
+        assert_eq!(s.call().unwrap().call_id, Some(9));
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 9,
+            members: vec![
+                member(1, CallMemberState::InCall),
+                member(2, CallMemberState::Ringing),
+            ],
+        }));
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Speaking {
+            call_id: 9,
+            uid: 1,
+            on: true,
+        }));
+        // A new member list keeps who speaks; names come from the profiles we know.
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 9,
+            members: vec![
+                member(1, CallMemberState::InCall),
+                member(2, CallMemberState::Left),
+            ],
+        }));
+        let g = s.call().unwrap().group.clone().unwrap();
+        assert!(g.members[0].speaking);
+        assert!(!g.members[0].name.is_empty());
+        assert_eq!(g.tiles().count(), 1);
+        assert_eq!(g.in_call().count(), 1);
+        // Another call's updates are ignored.
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 10,
+            members: Vec::new(),
+        }));
+        assert_eq!(s.call().unwrap().group.as_ref().unwrap().members.len(), 2);
+        // Sharing needs a connected call.
+        assert!(s.share_screen(None).is_none());
+        s.apply(ClientEvent::CallPhase {
+            call_id: 9,
+            phase: CallPhase::Connected,
+            at: Timestamp(1),
+        });
+        let source = ScreenSource::Monitor {
+            id: 1,
+            name: "Screen".into(),
+        };
+        assert!(s.share_screen(Some(source)).is_some());
+        assert!(s.call().unwrap().sharing);
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Sharing {
+            call_id: 9,
+            on: false,
+        }));
+        assert!(!s.call().unwrap().sharing);
+        s.apply(ClientEvent::CallEnded {
+            call_id: Some(9),
+            conv: ConvId::new("g:7"),
+            peer: UserId::new(""),
+            outgoing: true,
+            video: true,
+            outcome: crate::domain::CallOutcome::Completed,
+            duration_s: 12,
+            ts: Timestamp(2),
+        });
+        assert!(s.call().is_none());
+    }
+
+    #[test]
+    fn ongoing_calls_can_be_joined() {
+        let mut s = signed_in();
+        let o = OngoingGroupCall {
+            call_id: 5,
+            conv: ConvId::new("g:7"),
+            title: "Team".into(),
+            video: true,
+            in_call: 2,
+        };
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Ongoing(o.clone())));
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Ongoing(
+            OngoingGroupCall { in_call: 3, ..o },
+        )));
+        assert_eq!(s.ongoing_group_calls().len(), 1);
+        assert_eq!(
+            s.ongoing_group_call(&ConvId::new("g:7")).unwrap().in_call,
+            3
+        );
+        assert!(s.ongoing_group_call(&ConvId::new("u:1")).is_none());
+        assert_eq!(
+            s.join_group_call(5, false),
+            Some(Command::Call(CallCommand::JoinGroupCall {
+                call_id: 5,
+                video: false
+            }))
+        );
+        let call = s.call().unwrap();
+        assert!(call.video && !call.camera_on && call.phase == CallPhase::Connecting);
+        s.apply(ClientEvent::CallUpdate(CallUpdate::OngoingGone {
+            call_id: 5,
+        }));
+        assert!(s.ongoing_group_calls().is_empty());
+        // An incoming group call while one runs is not taken.
+        s.apply(ClientEvent::CallUpdate(CallUpdate::GroupIncoming {
+            call_id: 6,
+            conv: ConvId::new("g:7"),
+            title: "Team".into(),
+            inviter: String::new(),
+            video: false,
+            members: Vec::new(),
+        }));
+        assert_eq!(s.call().unwrap().call_id, Some(5));
+    }
+}

@@ -1545,7 +1545,7 @@ fn incoming_call_answer_decline_and_missed() {
 }
 
 #[test]
-fn calls_need_a_signed_in_direct_chat() {
+fn calls_need_a_signed_in_chat() {
     let mut s = State::new();
     assert_eq!(s.start_call(&conv("a")), None);
     s.apply(ClientEvent::CallIncoming {
@@ -1563,7 +1563,27 @@ fn calls_need_a_signed_in_direct_chat() {
         ConversationKind::Group { member_count: 3 },
         "Nhóm",
     )]));
-    assert_eq!(s.start_call(&conv("g")), None);
+    // A group's call button calls the whole group (a group call, `crate::call`).
+    assert!(matches!(
+        s.start_call(&conv("g")),
+        Some(Command::Call(crate::call::CallCommand::StartGroupCall {
+            video: false,
+            ..
+        }))
+    ));
+    assert!(s.call().is_some_and(|c| c.group.is_some()));
+    assert!(s.hang_up().is_some());
+    s.apply(ClientEvent::CallEnded {
+        call_id: None,
+        conv: conv("g"),
+        peer: UserId::new(""),
+        outgoing: true,
+        video: false,
+        outcome: CallOutcome::Failed("x".into()),
+        duration_s: 0,
+        ts: Timestamp(1),
+    });
+    assert!(s.call().is_none());
     assert_eq!(s.start_call(&conv("zz")), None);
 
     // A refused dial (no call id) clears the optimistic call.

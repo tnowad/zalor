@@ -4,6 +4,7 @@ mod attach;
 pub(crate) mod contacts;
 mod list_actions;
 mod msg_actions;
+mod call_group;
 mod snapshot;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
@@ -100,6 +101,8 @@ pub struct State {
     kept_account: Option<Account>,
     sync: Option<SyncStatus>,
     call: Option<Call>,
+    /// Group calls rung here and not taken, still joinable.
+    ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,
@@ -855,7 +858,7 @@ impl State {
         }
         let c = self.conversations.get(conv)?;
         let ConversationKind::Direct { peer } = &c.kind else {
-            return None;
+            return self.start_group_call(conv, video);
         };
         let peer = peer.clone();
         let peer_name = c.name.clone();
@@ -872,6 +875,8 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            sharing: false,
+            group: None,
         });
         Some(Command::StartCall {
             conv: conv.clone(),
@@ -1087,6 +1092,7 @@ impl State {
             | ClientEvent::CallPeerMuted { .. }
             | ClientEvent::CallPeerCamera { .. }
             | ClientEvent::CallEnded { .. }) => self.apply_call(event),
+            ClientEvent::CallUpdate(update) => self.apply_call_update(update),
             event @ (ClientEvent::GroupMembersLoaded { .. }
             | ClientEvent::StickerPacksLoaded(_)
             | ClientEvent::StickersLoaded { .. }
@@ -1223,6 +1229,8 @@ impl State {
                     peer_muted: false,
                     camera_on: video,
                     peer_camera_on: video,
+                    sharing: false,
+                    group: None,
                 });
             }
         }
@@ -1262,6 +1270,8 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            sharing: false,
+            group: None,
         });
     }
 
@@ -1284,6 +1294,10 @@ impl State {
             return;
         }
         if !self.conversations.contains_key(conv) {
+            // A group call (no peer) of a group we do not know leaves no line.
+            if peer.as_str().is_empty() {
+                return;
+            }
             self.insert_placeholder(conv, &peer);
         }
         let me = self.my_id().cloned().unwrap_or_else(|| peer.clone());
@@ -1508,6 +1522,7 @@ impl State {
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
+                | ClientEvent::CallUpdate(_)
         )
     }
 

@@ -1,16 +1,19 @@
-//! The call UI: the incoming-call prompt (a modal with accept and decline, and "voice only" for a
-//! video call) and, during a call, the in-call bar with the peer, the state or duration, the
-//! camera (video calls), mute and hang up. Drawn while [`zalor_model::State::call`] is set; the
-//! pictures of a video call are [`crate::video_view`].
+//! The call UI: the incoming-call prompt (a modal with accept and decline, "voice only" for a
+//! video call, our camera's preview, and for a group call the group, who invites and who is in
+//! it) and, during a call, the in-call bar with the peer, the state or duration, the camera
+//! (video calls), mute and hang up. Drawn while [`zalor_model::State::call`] is set; the
+//! pictures of a video call and the group call grid are [`crate::video_view`]. Without a call,
+//! [`ongoing`] shows the "group call in progress" banner of the open group with its join
+//! buttons.
 
 use crate::i18n::t;
-use egui::{Button, Color32, RichText, Ui, vec2};
-use zalor_model::{Call, CallPhase, State, Timestamp, format_duration};
+use egui::{Button, Color32, RichText, TextureHandle, Ui, vec2};
+use zalor_model::{Call, CallPhase, ScreenSource, State, Timestamp, format_duration};
 
 use crate::{avatar, icons, modal, theme};
 
 /// What the user asked for in the call bar.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum CallAction {
     Answer,
     /// Answer a video call with the camera off.
@@ -20,6 +23,13 @@ pub enum CallAction {
     Mute(bool),
     /// Our camera on or off (video calls).
     Camera(bool),
+    /// Join a group call that is going on (`video`: with the camera).
+    Join {
+        call_id: u32,
+        video: bool,
+    },
+    /// Share a screen or window, or stop (`None`).
+    ShareScreen(Option<ScreenSource>),
 }
 
 pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
@@ -34,15 +44,31 @@ pub(crate) fn peer_picture<'a>(state: &'a State, call: &Call) -> Option<&'a str>
 
 /// The state line: "Calling…", "Ringing…", "1:05", ...
 pub fn status_text(call: &Call, now: Timestamp) -> String {
+    if let Some(g) = &call.group
+        && call.phase == CallPhase::Connected
+    {
+        let n = g.in_call().count();
+        if n == 0 {
+            return format!(
+                "{} · waiting for others",
+                format_duration(call.elapsed_secs(now))
+            );
+        }
+        return format!(
+            "{} · {} in the call",
+            format_duration(call.elapsed_secs(now)),
+            n + 1
+        );
+    }
     match call.phase {
         CallPhase::Dialing => t("call.calling").to_owned(),
         CallPhase::Ringing => t("call.ringing").to_owned(),
-        CallPhase::Incoming => t(if call.video {
-            "call.incoming_video"
-        } else {
-            "call.incoming_voice"
-        })
-        .to_owned(),
+        CallPhase::Incoming => match (call.group.is_some(), call.video) {
+            (true, true) => "Incoming group video call".to_owned(),
+            (true, false) => "Incoming group call".to_owned(),
+            (false, true) => t("call.incoming_video").to_owned(),
+            (false, false) => t("call.incoming_voice").to_owned(),
+        },
         CallPhase::Connecting => t("common.connecting").to_owned(),
         CallPhase::Connected => format_duration(call.elapsed_secs(now)),
         CallPhase::Ending => t("call.ending").to_owned(),
@@ -62,9 +88,15 @@ pub(crate) fn filled(text: &str, fill: Color32) -> Button<'static> {
 
 /// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
 /// as a top panel of `ui` (docs/ui-reference.md §5 step 0).
-pub fn show(ui: &mut Ui, state: &State, call: &Call, now: Timestamp) -> Option<CallAction> {
+pub fn show(
+    ui: &mut Ui,
+    state: &State,
+    call: &Call,
+    now: Timestamp,
+    preview: Option<&TextureHandle>,
+) -> Option<CallAction> {
     let action = if call.phase == CallPhase::Incoming {
-        incoming(ui.ctx(), state, call, now)
+        incoming(ui.ctx(), state, call, now, preview)
     } else {
         bar(ui, call, now)
     };
@@ -140,6 +172,13 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                         {
                             action = Some(CallAction::Camera(!call.camera_on));
                         }
+                    } else if call.group.is_none() {
+                        // Zalo PC greys this out too: no voice-to-video switch is known on the
+                        // wire (docs/re/calls.md §9.7).
+                        ui.add_enabled(false, filled("Camera", Color32::from_white_alpha(40)))
+                            .on_disabled_hover_text(
+                                "A voice call cannot switch to video; start a video call instead",
+                            );
                     }
                 });
             });
@@ -147,13 +186,22 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
     action
 }
 
-/// The incoming-call prompt: who calls, accept and decline.
-fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> Option<CallAction> {
+/// The incoming-call prompt: who calls (for a group call: the group, who invites and who is in
+/// it), our camera's preview for a video call, accept and decline.
+#[allow(clippy::too_many_lines, clippy::single_match_else)] // one prompt, top to bottom
+fn incoming(
+    ctx: &egui::Context,
+    state: &State,
+    call: &Call,
+    now: Timestamp,
+    preview: Option<&TextureHandle>,
+) -> Option<CallAction> {
     let mut action = None;
-    let title = if call.video {
-        t("call.incoming_video")
-    } else {
-        t("call.incoming_voice")
+    let title = match (call.group.is_some(), call.video) {
+        (true, true) => "Incoming group video call",
+        (true, false) => "Incoming group call",
+        (false, true) => "Incoming video call",
+        (false, false) => "Incoming call",
     };
     modal::show(
         ctx,
@@ -165,10 +213,35 @@ fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> 
             let p = theme::palette(ui);
             ui.add_space(20.0);
             ui.vertical_centered(|ui| {
-                let (rect, _) = ui.allocate_exact_size(vec2(72.0, 72.0), egui::Sense::hover());
-                avatar::Avatar::new(&call.peer_name, call.peer.as_str())
-                    .url(peer_picture(state, call))
-                    .paint(ui, state, rect.center(), avatar::size::XXL);
+                // A video call keeps a 16:9 slot for our camera's preview (its first picture
+                // must not change the prompt's size); the avatar shows until it comes.
+                let slot = if call.video {
+                    vec2(240.0, 135.0)
+                } else {
+                    vec2(72.0, 72.0)
+                };
+                let (rect, _) = ui.allocate_exact_size(slot, egui::Sense::hover());
+                match preview.filter(|_| call.video && call.camera_on) {
+                    Some(tex) => {
+                        let size = tex.size_vec2();
+                        let k =
+                            (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
+                        egui::Image::from_texture(tex)
+                            .corner_radius(8)
+                            .paint_at(ui, egui::Rect::from_center_size(rect.center(), size * k));
+                    }
+                    None => {
+                        let url = match &call.group {
+                            Some(_) => state
+                                .conversation(&call.conv)
+                                .and_then(|c| c.avatar_url.as_deref()),
+                            None => peer_picture(state, call),
+                        };
+                        avatar::Avatar::new(&call.peer_name, call.conv.as_str())
+                            .url(url)
+                            .paint(ui, state, rect.center(), avatar::size::XXL);
+                    }
+                }
                 ui.add_space(10.0);
                 ui.label(
                     RichText::new(&call.peer_name)
@@ -176,7 +249,27 @@ fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> 
                         .color(p.text),
                 );
                 ui.add_space(4.0);
-                ui.label(RichText::new(status_text(call, now)).color(p.text_secondary));
+                if let Some(g) = &call.group {
+                    if !g.inviter.is_empty() {
+                        ui.label(
+                            RichText::new(format!("{} is inviting you", g.inviter))
+                                .color(p.text_secondary),
+                        );
+                    }
+                    let names: Vec<&str> = g
+                        .in_call()
+                        .map(|m| m.name.as_str())
+                        .filter(|n| !n.is_empty())
+                        .collect();
+                    if !names.is_empty() {
+                        ui.label(
+                            RichText::new(format!("In the call: {}", names.join(", ")))
+                                .color(p.text_secondary),
+                        );
+                    }
+                } else {
+                    ui.label(RichText::new(status_text(call, now)).color(p.text_secondary));
+                }
                 ui.add_space(20.0);
                 ui.horizontal(|ui| {
                     let buttons = if call.video { 3.0 } else { 2.0 };
@@ -197,7 +290,12 @@ fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> 
                     {
                         action = Some(CallAction::AnswerVoiceOnly);
                     }
-                    if ui.add(filled(t("call.accept"), GREEN)).clicked() {
+                    let accept = if call.group.is_some() {
+                        "Join"
+                    } else {
+                        t("call.accept")
+                    };
+                    if ui.add(filled(accept, GREEN)).clicked() {
                         action = Some(CallAction::Answer);
                     }
                 });
@@ -205,6 +303,70 @@ fn incoming(ctx: &egui::Context, state: &State, call: &Call, now: Timestamp) -> 
             });
         },
     );
+    action
+}
+
+/// The banner of a group call going on in the open group (one we did not take), with "Join"
+/// (and "Join with video" for a video call). Drawn when there is no call.
+pub fn ongoing(ui: &mut Ui, state: &State) -> Option<CallAction> {
+    let conv = state.active()?;
+    let o = state.ongoing_group_call(conv)?.clone();
+    let mut action = None;
+    let p = theme::palette(ui);
+    egui::Panel::top("zalor-group-call-ongoing")
+        .exact_size(44.0)
+        .frame(
+            egui::Frame::new()
+                .fill(p.primary)
+                .inner_margin(egui::Margin::symmetric(16, 0)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                let on = p.on_primary;
+                let icon = if o.video {
+                    icons::VIDEO_CAMERA
+                } else {
+                    icons::PHONE
+                };
+                ui.label(RichText::new(icon).size(18.0).color(on));
+                let what = if o.video {
+                    "Group video call in progress"
+                } else {
+                    "Group call in progress"
+                };
+                ui.label(RichText::new(what).font(theme::semibold(15.0)).color(on));
+                if o.in_call > 0 {
+                    ui.label(RichText::new(format!("{} in the call", o.in_call)).color(on));
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if o.video
+                        && ui
+                            .add(filled("Join with video", GREEN))
+                            .on_hover_text("Join with your camera on")
+                            .clicked()
+                    {
+                        action = Some(CallAction::Join {
+                            call_id: o.call_id,
+                            video: true,
+                        });
+                    }
+                    if ui
+                        .add(filled("Join", GREEN))
+                        .on_hover_text(if o.video {
+                            "Join with your camera off"
+                        } else {
+                            "Join the call"
+                        })
+                        .clicked()
+                    {
+                        action = Some(CallAction::Join {
+                            call_id: o.call_id,
+                            video: false,
+                        });
+                    }
+                });
+            });
+        });
     action
 }
 
@@ -228,6 +390,8 @@ mod tests {
             peer_muted: false,
             camera_on: false,
             peer_camera_on: false,
+            sharing: false,
+            group: None,
         }
     }
 

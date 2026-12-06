@@ -249,6 +249,11 @@ impl UiApp {
         &self.video
     }
 
+    #[cfg(test)]
+    pub(crate) fn video_view_mut(&mut self) -> &mut VideoView {
+        &mut self.video
+    }
+
     /// Whether the window is open (declared document, or mapped root window).
     pub fn window_open(&self) -> bool {
         self.lifecycle.is_open()
@@ -609,15 +614,22 @@ impl UiApp {
         core.dispatch_all(command);
     }
 
-    /// The incoming-call prompt or the in-call bar, while there is a call.
-    fn call_bar(ui: &mut Ui, core: &mut ModelCore) {
-        let Some(call) = core.state().call().cloned() else {
-            return;
+    /// The incoming-call prompt or the in-call bar, while there is a call; without one, the
+    /// "group call in progress" banner of the open group.
+    fn call_bar(&self, ui: &mut Ui, core: &mut ModelCore) {
+        let action = match core.state().call().cloned() {
+            Some(call) => call_bar::show(
+                ui,
+                core.state(),
+                &call,
+                time_fmt::now(),
+                self.video.preview(),
+            ),
+            None => call_bar::ongoing(ui, core.state()),
         };
-        let Some(action) = call_bar::show(ui, core.state(), &call, time_fmt::now()) else {
-            return;
-        };
-        Self::call_action(core, action);
+        if let Some(action) = action {
+            Self::call_action(core, action);
+        }
     }
 
     fn call_action(core: &mut ModelCore, action: CallAction) {
@@ -631,6 +643,8 @@ impl UiApp {
             CallAction::HangUp => state.hang_up(),
             CallAction::Mute(muted) => state.set_call_muted(muted),
             CallAction::Camera(on) => state.set_call_camera(on),
+            CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
+            CallAction::ShareScreen(source) => state.share_screen(source),
         });
     }
 
@@ -765,7 +779,7 @@ impl UiApp {
             }
             None => {}
         }
-        Self::call_bar(ui, core);
+        self.call_bar(ui, core);
         if !self.video_stage(ui, core) {
             match self.section {
                 Section::Messages => self.messages_section(ui, core, mode),
@@ -774,7 +788,7 @@ impl UiApp {
             if let Some(call) = core
                 .state()
                 .call()
-                .filter(|c| c.video && c.phase != zalor_model::CallPhase::Incoming)
+                .filter(|c| VideoView::staged(c) && c.phase != zalor_model::CallPhase::Incoming)
             {
                 let call = call.clone();
                 self.video.show_mini(ui.ctx(), &call, time_fmt::now());

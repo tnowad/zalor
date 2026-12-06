@@ -1,13 +1,17 @@
 //! Headless tests of the video call UI: the header's video call button, the incoming video call
 //! prompt (accept, voice only), the stage with both pictures as textures, the camera button, the
-//! minimized corner window, the peer's camera turning off, and a narrow window.
+//! minimized corner window, the peer's camera turning off, and a narrow window. Group calls: the
+//! header's group call button, the grid with names, pictures, the speaking ring and members
+//! leaving, the incoming group prompt with the camera preview, the "join" banner of a call we
+//! declined; the screen share picker and the "you are sharing" line.
 
 use std::sync::mpsc;
 
 use egui::{Event, Pos2, vec2};
 use zalor_model::{
-    Account, CallPhase, ClientEvent, Command, ConvId, Conversation, ConversationKind, Timestamp,
-    UserId, VideoFeed, VideoImage, VideoSource,
+    Account, CallCommand, CallMember, CallMemberState, CallPhase, CallUpdate, ClientEvent, Command,
+    ConvId, Conversation, ConversationKind, OngoingGroupCall, ScreenSource, Timestamp, UserId,
+    VideoFeed, VideoImage, VideoSource,
 };
 
 use crate::model::{ModelOptions, SharedModel};
@@ -130,7 +134,14 @@ fn setup(size: egui::Vec2) -> (Bench, mpsc::Receiver<Command>, VideoFeed) {
 fn sent(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
     commands
         .try_iter()
-        .filter(|c| !matches!(c, Command::GroupTools(_) | Command::LoadLastOnline { .. }))
+        .filter(|c| {
+            !matches!(
+                c,
+                Command::GroupTools(_)
+                    | Command::LoadLastOnline { .. }
+                    | Command::LoadGroupMembers { .. }
+            )
+        })
         .collect()
 }
 
@@ -325,4 +336,363 @@ fn narrow_window_keeps_the_stage_inside() {
         let pos = text_at(&out, label).unwrap_or_else(|| panic!("{label}: {t:?}"));
         assert!(screen.contains(pos), "{label} at {pos:?}");
     }
+}
+
+// ---- group calls, screen sharing --------------------------------------------------------------
+
+fn member(uid: u32, name: &str, state: CallMemberState) -> CallMember {
+    CallMember {
+        uid,
+        user: Some(UserId::new(format!("z{uid}"))),
+        name: name.into(),
+        avatar_url: None,
+        state,
+        muted: false,
+        camera_on: false,
+        speaking: false,
+    }
+}
+
+/// Signed in, the group "Team" open (members known).
+fn setup_group(size: egui::Vec2) -> (Bench, mpsc::Receiver<Command>, VideoFeed) {
+    let (bench, commands, feed) = setup(size);
+    {
+        let mut core = bench.app.model().lock();
+        core.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("g:team"),
+            ConversationKind::Group { member_count: 3 },
+            "Team",
+        )]));
+        let follow = core.state_mut().open_conversation(&ConvId::new("g:team"));
+        core.dispatch_all(follow);
+    }
+    commands.try_iter().for_each(drop);
+    (bench, commands, feed)
+}
+
+#[test]
+fn group_header_starts_a_group_call_and_the_grid_shows_members() {
+    let size = vec2(1280.0, 800.0);
+    let (mut bench, commands, feed) = setup_group(size);
+    frames(&mut bench, 2);
+    click(&mut bench, icons::VIDEO_CAMERA);
+    let sent = sent(&commands);
+    assert!(
+        matches!(
+            &sent[..],
+            [Command::Call(CallCommand::StartGroupCall { conv, video: true, .. })] if conv.as_str() == "g:team"
+        ),
+        "{sent:?}"
+    );
+    // The client starts it; members are rung, one joins and talks with the camera on.
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+            call_id: 70,
+            conv: ConvId::new("g:team"),
+            title: "Team".into(),
+            video: true,
+        }),
+    );
+    let mut an = member(101, "An", CallMemberState::InCall);
+    an.camera_on = true;
+    let mut binh = member(102, "Binh", CallMemberState::Ringing);
+    binh.muted = true;
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 70,
+            members: vec![an, binh, member(103, "Gone", CallMemberState::Left)],
+        }),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallPhase {
+            call_id: 70,
+            phase: CallPhase::Connected,
+            at: Timestamp(time_fmt::now().millis() - 5_000),
+        },
+    );
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Speaking {
+            call_id: 70,
+            uid: 101,
+            on: true,
+        }),
+    );
+    feed.publish(VideoSource::Member(101), picture(64, 36, [200, 30, 30]));
+    feed.publish(VideoSource::Local, picture(32, 24, [30, 200, 30]));
+    let out = frames(&mut bench, 3);
+    let t = texts(&out);
+    for label in ["You", "An", "Leave", "Mute", "Camera off", "Share screen"] {
+        assert!(t.iter().any(|x| x == label), "{label}: {t:?}");
+    }
+    assert!(
+        t.iter().any(|x| x.ends_with("Binh · ringing…")),
+        "muted and ringing: {t:?}"
+    );
+    assert!(
+        !t.iter().any(|x| x.contains("Gone")),
+        "left members go: {t:?}"
+    );
+    assert!(t.iter().any(|x| x.contains("2 in the call")), "{t:?}");
+    // Three tiles; ours and An's carry pictures.
+    assert_eq!(bench.app.video_view().member_textures(), [101]);
+    let rects = textured(&out);
+    assert_eq!(rects.len(), 2, "{rects:?}");
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, size);
+    assert!(rects.iter().all(|r| screen.contains_rect(*r)));
+    // The speaker's tile has the green ring.
+    assert!(has_stroke(&out, crate::call_bar::GREEN));
+
+    // An stops talking and turns the camera off: the avatar instead of a frozen picture.
+    let mut an = member(101, "An", CallMemberState::InCall);
+    an.camera_on = false;
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 70,
+            members: vec![an],
+        }),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Speaking {
+            call_id: 70,
+            uid: 101,
+            on: false,
+        }),
+    );
+    let out = frames(&mut bench, 2);
+    assert!(bench.app.video_view().member_textures().is_empty());
+    assert!(!has_stroke(&out, crate::call_bar::GREEN));
+
+    click(&mut bench, "Mute");
+    assert_eq!(sent_now(&commands), [Command::SetCallMuted { muted: true }]);
+    click(&mut bench, "Leave");
+    assert_eq!(sent_now(&commands), [Command::HangUpCall]);
+}
+
+fn sent_now(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
+    sent(commands)
+}
+
+fn has_stroke(output: &egui::FullOutput, color: egui::Color32) -> bool {
+    fn walk(shape: &egui::Shape, color: egui::Color32) -> bool {
+        match shape {
+            egui::Shape::Rect(r) => r.stroke.color == color && r.stroke.width >= 2.0,
+            egui::Shape::Vec(v) => v.iter().any(|s| walk(s, color)),
+            _ => false,
+        }
+    }
+    output.shapes.iter().any(|s| walk(&s.shape, color))
+}
+
+#[test]
+fn incoming_group_call_prompt_shows_the_group_and_a_preview() {
+    let (mut bench, commands, feed) = setup_group(vec2(1000.0, 700.0));
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::GroupIncoming {
+            call_id: 71,
+            conv: ConvId::new("g:team"),
+            title: "Team".into(),
+            inviter: "An".into(),
+            video: true,
+            members: vec![member(101, "An", CallMemberState::InCall)],
+        }),
+    );
+    feed.publish(VideoSource::Local, picture(64, 48, [30, 200, 30]));
+    let out = frames(&mut bench, 3);
+    let t = texts(&out);
+    for label in [
+        "Incoming group video call",
+        "Team",
+        "An is inviting you",
+        "In the call: An",
+        "Decline",
+        "Voice only",
+        "Join",
+    ] {
+        assert!(t.iter().any(|x| x == label), "{label}: {t:?}");
+    }
+    // Our camera's preview in the prompt.
+    assert_eq!(textured(&out).len(), 1, "{:?}", textured(&out));
+    click(&mut bench, "Join");
+    assert_eq!(sent(&commands), [Command::AnswerCall]);
+}
+
+#[test]
+fn incoming_group_call_declined_leaves_a_join_banner() {
+    let (mut bench, commands, _feed) = setup_group(vec2(1000.0, 700.0));
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::GroupIncoming {
+            call_id: 72,
+            conv: ConvId::new("g:team"),
+            title: "Team".into(),
+            inviter: "An".into(),
+            video: false,
+            members: Vec::new(),
+        }),
+    );
+    frames(&mut bench, 2);
+    click(&mut bench, "Decline");
+    assert_eq!(sent(&commands), [Command::DeclineCall]);
+    apply(
+        &bench,
+        ClientEvent::CallEnded {
+            call_id: Some(72),
+            conv: ConvId::new("g:team"),
+            peer: UserId::new(""),
+            outgoing: false,
+            video: false,
+            outcome: zalor_model::CallOutcome::Declined,
+            duration_s: 0,
+            ts: time_fmt::now(),
+        },
+    );
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Ongoing(OngoingGroupCall {
+            call_id: 72,
+            conv: ConvId::new("g:team"),
+            title: "Team".into(),
+            video: false,
+            in_call: 2,
+        })),
+    );
+    let out = frames(&mut bench, 2);
+    let t = texts(&out);
+    assert!(t.iter().any(|x| x == "Group call in progress"), "{t:?}");
+    assert!(t.iter().any(|x| x == "2 in the call"), "{t:?}");
+    click(&mut bench, "Join");
+    assert_eq!(
+        sent(&commands),
+        [Command::Call(CallCommand::JoinGroupCall {
+            call_id: 72,
+            video: false
+        })]
+    );
+    // Joining: the stage opens; the banner is gone once the call is over.
+    let out = frames(&mut bench, 2);
+    assert!(texts(&out).iter().any(|x| x == "Leave"));
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::OngoingGone { call_id: 72 }),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallEnded {
+            call_id: Some(72),
+            conv: ConvId::new("g:team"),
+            peer: UserId::new(""),
+            outgoing: false,
+            video: false,
+            outcome: zalor_model::CallOutcome::Completed,
+            duration_s: 3,
+            ts: time_fmt::now(),
+        },
+    );
+    let out = frames(&mut bench, 2);
+    assert!(!texts(&out).iter().any(|x| x == "Group call in progress"));
+}
+
+fn two_sources() -> Vec<ScreenSource> {
+    vec![
+        ScreenSource::Monitor {
+            id: 1,
+            name: "Built-in display".into(),
+        },
+        ScreenSource::Window {
+            id: 9,
+            title: "Slides".into(),
+        },
+    ]
+}
+
+#[test]
+fn share_screen_picker_and_the_sharing_line() {
+    let (mut bench, commands, _feed) = setup(vec2(1280.0, 800.0));
+    bench.app.video_view_mut().sources = two_sources;
+    connected_video_call(&bench);
+    frames(&mut bench, 2);
+    let out = click(&mut bench, "Share screen");
+    let t = texts(&out);
+    for label in [
+        "Share your screen",
+        "Screens",
+        "Built-in display",
+        "Windows",
+        "Slides",
+    ] {
+        assert!(t.iter().any(|x| x == label), "{label}: {t:?}");
+    }
+    let out = click(&mut bench, "Slides");
+    assert_eq!(
+        sent(&commands),
+        [Command::Call(CallCommand::ShareScreen {
+            source: Some(ScreenSource::Window {
+                id: 9,
+                title: "Slides".into()
+            })
+        })]
+    );
+    let _ = out;
+    let out = frames(&mut bench, 2);
+    let t = texts(&out);
+    assert!(t.iter().any(|x| x == "You are sharing Slides"), "{t:?}");
+    assert!(!t.iter().any(|x| x == "Share your screen"), "picker closed");
+    // Stop from the line on top.
+    let out = frames(&mut bench, 1);
+    let stop = text_at(&out, "Stop sharing").expect("a stop button");
+    click_at(&mut bench, stop);
+    assert_eq!(
+        sent(&commands),
+        [Command::Call(CallCommand::ShareScreen { source: None })]
+    );
+    let out = frames(&mut bench, 2);
+    assert!(!texts(&out).iter().any(|x| x.starts_with("You are sharing")));
+}
+
+#[test]
+fn voice_call_bar_offers_no_camera_switch() {
+    let (mut bench, _commands, _feed) = setup(vec2(1280.0, 800.0));
+    apply(
+        &bench,
+        ClientEvent::CallStarted {
+            call_id: 6,
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            video: false,
+        },
+    );
+    let out = frames(&mut bench, 2);
+    // Shown greyed out, as Zalo PC does: there is no known voice-to-video signal.
+    assert!(texts(&out).iter().any(|x| x == "Camera"));
+}
+
+#[test]
+fn grid_layout_fits_tiles() {
+    use crate::video_view::grid_layout;
+    let area = egui::Rect::from_min_size(Pos2::new(10.0, 20.0), vec2(1200.0, 700.0));
+    for n in 1..=9 {
+        let tiles = grid_layout(area, n);
+        assert_eq!(tiles.len(), n);
+        for (i, a) in tiles.iter().enumerate() {
+            assert!(area.expand(0.5).contains_rect(*a), "{n}: {a:?}");
+            assert!((a.width() / a.height() - 16.0 / 9.0).abs() < 0.01);
+            for b in &tiles[i + 1..] {
+                assert!(!a.shrink(0.5).intersects(b.shrink(0.5)), "{n}: overlap");
+            }
+        }
+    }
+    assert!(grid_layout(area, 0).is_empty());
+    // Two side by side in a wide area, four as a 2x2.
+    let wide = egui::Rect::from_min_size(Pos2::ZERO, vec2(1600.0, 600.0));
+    let two = grid_layout(wide, 2);
+    assert!((two[0].center().y - two[1].center().y).abs() < 0.5);
+    let four = grid_layout(area, 4);
+    assert!((four[0].center().x - four[2].center().x).abs() < 0.5);
 }

@@ -18,19 +18,26 @@
 //! The app owns the UDP socket and the clock: it passes received datagrams to
 //! [`RelaySession::handle_datagram`], sends what [`RelaySession::poll_transmit`]
 //! gives, and calls [`RelaySession::handle_timeout`] at
-//! [`RelaySession::poll_timeout`]. Not covered: P2P, the send-side bandwidth
-//! estimator, group calls, DNS (servers must be IP literals).
+//! [`RelaySession::poll_timeout`].
+//!
+//! In a video call the session also runs the send-side rate controller
+//! ([`crate::bwe::RateController`]): it notes the send time of every packet by
+//! transport-wide sequence number, feeds it the peer's transport-cc and report
+//! blocks, ticks it every [`RelayConfig::bwe_interval`] and reports a new rung
+//! of the ladder as [`RelayEvent::VideoRung`]. Not covered: P2P, group calls,
+//! DNS (servers must be IP literals).
 
 use std::collections::{HashSet, VecDeque};
 use std::net::SocketAddr;
 use std::time::{Duration, Instant};
 
+use crate::bwe::{BweStats, RateController};
 use crate::call::{MediaEvent, MediaParams, PreparedRelay};
 use crate::rtcp::{self, Feedback, MediaKind, NackTracker, RtcpCounters, RtcpFeedback};
 use crate::rtp::{AUDIO_PT, AudioRtpHeader, FRAME_SAMPLES};
-use crate::signal::{RelayServer, parse_host_port};
+use crate::signal::{CallKind, RelayServer, parse_host_port};
 use crate::srtp::{self, SessionKeys};
-use crate::video::{self, DELTA_PT, FEC_PT, KEY_PT, VideoPacket};
+use crate::video::{self, DELTA_PT, FEC_PT, KEY_PT, Rung, VideoPacket};
 use crate::zrtp::{self, ControlBody, Packet, Role, command, msg_type};
 
 /// Timings of the real engine (captures 2026-09-29).
@@ -69,6 +76,11 @@ pub struct RelayConfig {
     pub video_pace: Duration,
     /// Sent video packets kept for the peer's NACKs.
     pub video_history: usize,
+    /// Adapt the rung of our video to the path ([`crate::bwe::RateController`]; video calls
+    /// only). Off: [`RelayEvent::VideoRung`] never comes and the start rung stays.
+    pub bwe: bool,
+    /// How often the rate controller closes a window and decides.
+    pub bwe_interval: Duration,
 }
 
 impl Default for RelayConfig {
@@ -89,6 +101,8 @@ impl Default for RelayConfig {
             video_burst: 8,
             video_pace: Duration::from_millis(1),
             video_history: 512,
+            bwe: true,
+            bwe_interval: Duration::from_secs(1),
         }
     }
 }
@@ -135,6 +149,9 @@ pub enum RelayEvent {
     KeyFrameRequest(KeyRequest),
     /// For [`crate::call::CallEngine::on_media_event`].
     Media(MediaEvent),
+    /// The rate controller moved our video to this rung of the ladder: encode at its size,
+    /// frame rate and bitrate from now on.
+    VideoRung(Rung),
 }
 
 /// Packet counters.
@@ -383,8 +400,9 @@ pub struct RelaySession {
     v_ts0: u32,
     v_start: Option<Instant>,
     v_key_sent: bool,
-    /// Packets waiting for the pacer.
-    v_out: VecDeque<Transmit>,
+    /// Packets waiting for the pacer, with their transport-wide sequence
+    /// number (`None` for a retransmission).
+    v_out: VecDeque<(Option<u16>, Transmit)>,
     pace_at: Option<Instant>,
     /// Sent video datagrams by sequence number, for NACKs.
     v_history: VecDeque<(u16, Vec<u8>)>,
@@ -403,6 +421,11 @@ pub struct RelaySession {
     /// `(instant, wall-clock ms)`: the clock of the RTCP times.
     wall: Option<(Instant, f64)>,
     early_rx: u32,
+    // send-side rate control (video calls)
+    bwe: Option<RateController>,
+    bwe_at: Option<Instant>,
+    /// Video packets sent since the last rate controller tick.
+    v_sent_tick: u64,
     stats: RelayStats,
     out: VecDeque<Transmit>,
     events: VecDeque<RelayEvent>,
@@ -599,6 +622,10 @@ impl RelaySession {
             last_pli: None,
             wall: None,
             early_rx: 0,
+            bwe: (cfg.bwe && params.kind == CallKind::Video)
+                .then(|| RateController::from_zrtc_config(&params.zrtc_config)),
+            bwe_at: None,
+            v_sent_tick: 0,
             stats: RelayStats::default(),
             out: VecDeque::new(),
             events: VecDeque::new(),
@@ -624,6 +651,17 @@ impl RelaySession {
 
     pub fn is_started(&self) -> bool {
         self.state == State::Started
+    }
+
+    /// The rung our video should be encoded at: `None` when the session does not adapt (a voice
+    /// call, or [`RelayConfig::bwe`] off).
+    pub fn video_rung(&self) -> Option<Rung> {
+        self.bwe.as_ref().map(RateController::current)
+    }
+
+    /// What the rate controller saw (loss, queueing delay, steps), for logging.
+    pub fn bwe_stats(&self) -> Option<BweStats> {
+        self.bwe.as_ref().map(RateController::stats)
     }
 
     /// What the RTCP side sent (transport-cc, reports, PLI, NACK).
@@ -697,6 +735,9 @@ impl RelaySession {
             self.twcc_at = Some(now + self.cfg.twcc_interval);
             self.report_at = Some(now + self.cfg.report_interval);
         }
+        if self.bwe.is_some() {
+            self.bwe_at = Some(now + self.cfg.bwe_interval);
+        }
         self.last_rx = Some(now);
     }
 
@@ -718,12 +759,25 @@ impl RelaySession {
         self.twcc_at = None;
         self.report_at = None;
         self.pace_at = None;
+        self.bwe_at = None;
         self.v_out.clear();
         self.v_history.clear();
     }
 
-    /// Send one 20 ms Opus frame (SRTP, `MsgType` 3 with the token).
+    /// Send one 20 ms Opus frame (SRTP, `MsgType` 3 with the token). Its send
+    /// time is not known, so the rate controller counts it for loss only; see
+    /// [`Self::send_audio_at`].
     pub fn send_audio(&mut self, opus: &[u8]) -> Result<(), RelayError> {
+        self.send_audio_inner(opus, None)
+    }
+
+    /// [`Self::send_audio`] at `now`: the rate controller also measures the
+    /// queueing delay on it.
+    pub fn send_audio_at(&mut self, opus: &[u8], now: Instant) -> Result<(), RelayError> {
+        self.send_audio_inner(opus, Some(now))
+    }
+
+    fn send_audio_inner(&mut self, opus: &[u8], now: Option<Instant>) -> Result<(), RelayError> {
         if self.state != State::Started {
             return Err(RelayError::NotStarted);
         }
@@ -742,6 +796,9 @@ impl RelaySession {
         let rtp = srtp::protect_rtp(&hdr, opus, &self.keys, self.seq, ssrc, self.roc, false)
             .map_err(|e| RelayError::Srtp(e.to_string()))?;
         let data = zrtp::wrap_media_packet(msg_type::AUDIO_RTP, token, &rtp);
+        if let (Some(b), Some(now)) = (self.bwe.as_mut(), now) {
+            b.on_packet_sent(self.tw_seq, data.len(), now);
+        }
         self.out.push_back(Transmit {
             to: self.servers[active].addr,
             data,
@@ -809,8 +866,11 @@ impl RelaySession {
             }
             let t = Transmit { to, data };
             if paced {
-                self.v_out.push_back(t);
+                self.v_out.push_back((Some(self.tw_seq), t));
             } else {
+                if let Some(b) = self.bwe.as_mut() {
+                    b.on_packet_sent(self.tw_seq, t.data.len(), now);
+                }
                 self.out.push_back(t);
             }
             self.stats.video_tx += 1;
@@ -820,6 +880,7 @@ impl RelaySession {
             }
             self.tw_seq = self.tw_seq.wrapping_add(1);
         }
+        self.v_sent_tick += count as u64;
         if paced && self.pace_at.is_none() {
             self.release_video(now);
         }
@@ -929,6 +990,7 @@ impl RelaySession {
             self.pace_at,
             self.twcc_at,
             self.report_at,
+            self.bwe_at,
             media,
         ]
         .into_iter()
@@ -955,6 +1017,16 @@ impl RelaySession {
             self.send_rtcp(false, &audio);
             if let Some(v) = self.rtcp.video_report(ms) {
                 self.send_rtcp(true, &v);
+            }
+        }
+        if self.bwe_at.is_some_and(|t| now >= t) {
+            self.bwe_at = Some(now + self.cfg.bwe_interval);
+            let sending = std::mem::take(&mut self.v_sent_tick) > 0;
+            if let Some(b) = self.bwe.as_mut() {
+                b.tick(now, sending);
+                while let Some(r) = b.poll_change() {
+                    self.events.push_back(RelayEvent::VideoRung(r));
+                }
             }
         }
         if self.init_finish_at.is_some_and(|t| now >= t) {
@@ -1125,9 +1197,12 @@ impl RelaySession {
     /// Pacer: the next burst of queued video.
     fn release_video(&mut self, now: Instant) {
         for _ in 0..self.cfg.video_burst.max(1) {
-            let Some(t) = self.v_out.pop_front() else {
+            let Some((tw, t)) = self.v_out.pop_front() else {
                 break;
             };
+            if let (Some(b), Some(tw)) = (self.bwe.as_mut(), tw) {
+                b.on_packet_sent(tw, t.data.len(), now);
+            }
             self.out.push_back(t);
         }
         self.pace_at = (!self.v_out.is_empty()).then(|| now + self.cfg.video_pace);
@@ -1163,6 +1238,7 @@ impl RelaySession {
             MediaKind::Audio
         };
         self.rtcp.on_rtcp(kind, buf, ms);
+        self.bwe_rtcp(buf, now);
         if !video {
             return;
         }
@@ -1191,13 +1267,55 @@ impl RelaySession {
                         if self.v_out.is_empty() {
                             self.out.push_back(t);
                         } else {
-                            self.v_out.push_back(t);
+                            self.v_out.push_back((None, t));
                         }
                         self.stats.retransmits += 1;
                     }
                 }
                 _ => {}
             }
+        }
+    }
+
+    /// The rate controller's part of a compound RTCP packet from the peer:
+    /// transport-cc (RTPFB fmt 15) about our packets, and the report blocks of
+    /// SR / RR whose SSRC is ours. Stops at the first malformed header.
+    fn bwe_rtcp(&mut self, buf: &[u8], now: Instant) {
+        let local = self.local_uid;
+        let Some(b) = self.bwe.as_mut() else { return };
+        let be32 = |p: &[u8], o: usize| u32::from_be_bytes([p[o], p[o + 1], p[o + 2], p[o + 3]]);
+        let mut o = 0;
+        while o + 8 <= buf.len() {
+            if buf[o] >> 6 != 2 {
+                break;
+            }
+            let len = (usize::from(u16::from_be_bytes([buf[o + 2], buf[o + 3]])) + 1) * 4;
+            let Some(pkt) = buf.get(o..o + len) else {
+                break;
+            };
+            let count = usize::from(pkt[0] & 0x1f);
+            match pkt[1] {
+                rtcp::PT_RTPFB if count == 15 => {
+                    if let Ok(fb) = rtcp::parse_twcc(pkt)
+                        && fb.sender_ssrc != local
+                    {
+                        b.on_twcc(&fb, now);
+                    }
+                }
+                pt @ (rtcp::PT_SR | rtcp::PT_RR) => {
+                    let first = if pt == rtcp::PT_SR { 28 } else { 8 };
+                    for i in 0..count {
+                        let Some(blk) = pkt.get(first + 24 * i..first + 24 * (i + 1)) else {
+                            break;
+                        };
+                        if be32(blk, 0) == local {
+                            b.on_report_block(blk[4], now);
+                        }
+                    }
+                }
+                _ => {}
+            }
+            o += len;
         }
     }
 

@@ -1,27 +1,37 @@
-//! The pictures of a 1-1 video call: the peer's camera filling the stage, our camera as a
-//! picture-in-picture in the corner, and a control row (camera, mute, hang up, back to the chats,
-//! full screen). Minimized, the chats come back and the peer's picture floats in a small corner
-//! window that opens the call again.
+//! The call stage. A 1-1 video call: the peer's camera filling the stage, our camera as a
+//! picture-in-picture in the corner. A group call (voice or video): a grid of tiles, us first,
+//! each with the member's picture or avatar, name, muted microphone and a green ring while they
+//! speak. Below, a control row (camera, mute, share screen, hang up / leave, back to the chats,
+//! full screen); while we share a screen, a "you are sharing" line with a stop button on top.
+//! Minimized, the chats come back and the call floats in a small corner window that opens it
+//! again.
 //!
 //! The pictures come from the [`VideoFeed`] already converted to RGBA by the media threads; this
-//! only uploads a texture when a picture's generation changed. While the peer's camera is off (or
-//! nothing arrived yet) its avatar and name show instead.
+//! only uploads a texture when a picture's generation changed. While a camera is off (or nothing
+//! arrived yet) the avatar and name show instead.
+
+use std::collections::HashMap;
 
 use crate::i18n::t;
 use egui::{
-    Color32, ColorImage, CornerRadius, Rect, Sense, TextureHandle, TextureOptions, Ui, Vec2, pos2,
-    vec2,
+    Color32, ColorImage, CornerRadius, Rect, RichText, Sense, TextureHandle, TextureOptions, Ui,
+    Vec2, pos2, vec2,
 };
-use zalor_model::{Call, CallPhase, State, Timestamp, VideoFeed, VideoSource};
+use zalor_model::{
+    Call, CallMember, CallMemberState, CallPhase, GroupCall, ScreenSource, State, Timestamp,
+    VideoFeed, VideoSource,
+};
 
 use crate::call_bar::{self, CallAction, RED, filled};
-use crate::{avatar, theme};
+use crate::{avatar, icons, modal, theme};
 
 /// Height of the control row at the bottom of the stage.
 pub const CONTROLS_HEIGHT: f32 = 64.0;
 const MARGIN: f32 = 16.0;
 const PIP_MIN: f32 = 96.0;
 const PIP_MAX: f32 = 280.0;
+/// Space between group call tiles.
+const GAP: f32 = 8.0;
 
 /// A picture uploaded as a texture, and the feed generation it shows.
 #[derive(Default)]
@@ -117,22 +127,131 @@ pub fn layout(stage: Rect, remote: Option<Vec2>, local: Option<Vec2>) -> StageLa
     }
 }
 
-/// The video call's view state: textures, minimized, full screen.
-#[derive(Default)]
+/// Lays out `n` equal tiles (16:9) in `area`: as many columns as the square root rounded up,
+/// centred, with `GAP` between them. Empty for `n == 0`.
+#[allow(clippy::cast_precision_loss)] // a handful of tiles
+pub fn grid_layout(area: Rect, n: usize) -> Vec<Rect> {
+    if n == 0 || area.width() <= 0.0 || area.height() <= 0.0 {
+        return Vec::new();
+    }
+    // The column count that gives the biggest 16:9 tiles.
+    let mut best = (1usize, 0.0f32);
+    for cols in 1..=n {
+        let rows = n.div_ceil(cols);
+        let w = (area.width() - GAP * (cols as f32 - 1.0)) / cols as f32;
+        let h = (area.height() - GAP * (rows as f32 - 1.0)) / rows as f32;
+        let tile_w = w.min(h * 16.0 / 9.0).max(0.0);
+        if tile_w > best.1 {
+            best = (cols, tile_w);
+        }
+    }
+    let (cols, tile_w) = best;
+    let rows = n.div_ceil(cols);
+    let tile = vec2(tile_w, tile_w * 9.0 / 16.0);
+    let total_h = tile.y * rows as f32 + GAP * (rows as f32 - 1.0);
+    let top = area.center().y - total_h / 2.0;
+    (0..n)
+        .map(|i| {
+            let (r, c) = (i / cols, i % cols);
+            let in_row = if r + 1 == rows { n - r * cols } else { cols };
+            let row_w = tile.x * in_row as f32 + GAP * (in_row as f32 - 1.0);
+            let left = area.center().x - row_w / 2.0;
+            Rect::from_min_size(
+                pos2(
+                    left + c as f32 * (tile.x + GAP),
+                    top + r as f32 * (tile.y + GAP),
+                ),
+                tile,
+            )
+        })
+        .collect()
+}
+
+/// The monitors and windows the screen share picker offers.
+#[cfg(feature = "screenshot")]
+pub fn screen_sources() -> Vec<ScreenSource> {
+    let mut out = Vec::new();
+    if let Ok(monitors) = xcap::Monitor::all() {
+        for (i, m) in monitors.iter().enumerate() {
+            let Ok(id) = m.id() else { continue };
+            let name = m
+                .friendly_name()
+                .or_else(|_| m.name())
+                .unwrap_or_else(|_| format!("Screen {}", i + 1));
+            out.push(ScreenSource::Monitor { id, name });
+        }
+    }
+    if let Ok(windows) = xcap::Window::all() {
+        for w in windows {
+            if w.is_minimized().unwrap_or(false) {
+                continue;
+            }
+            let (Ok(id), Ok(title)) = (w.id(), w.title()) else {
+                continue;
+            };
+            if !title.trim().is_empty() {
+                out.push(ScreenSource::Window { id, title });
+            }
+        }
+    }
+    out
+}
+
+/// No screen capture in this build: nothing to share.
+#[cfg(not(feature = "screenshot"))]
+pub fn screen_sources() -> Vec<ScreenSource> {
+    Vec::new()
+}
+
+/// The video call's view state: textures, minimized, full screen, the share picker.
 pub struct VideoView {
     remote: Tex,
     local: Tex,
+    /// Group call members' pictures, by media UID.
+    members: HashMap<u32, Tex>,
     minimized: bool,
     fullscreen: bool,
     /// The call the state belongs to (a new call opens un-minimized).
     call_id: Option<u32>,
+    /// The screen share picker, open, with what it offers.
+    picker: Option<Vec<ScreenSource>>,
+    /// What we share (for the "you are sharing" line).
+    shared: Option<ScreenSource>,
+    /// Lists what can be shared ([`screen_sources`]; tests put their own).
+    pub sources: fn() -> Vec<ScreenSource>,
+}
+
+impl Default for VideoView {
+    fn default() -> Self {
+        Self {
+            remote: Tex::default(),
+            local: Tex::default(),
+            members: HashMap::new(),
+            minimized: false,
+            fullscreen: false,
+            call_id: None,
+            picker: None,
+            shared: None,
+            sources: screen_sources,
+        }
+    }
 }
 
 impl VideoView {
-    /// Whether the stage takes the window for `call` (a video call past the incoming prompt,
-    /// not minimized).
+    /// Whether `call` is shown on the stage: video calls and every group call (its grid).
+    pub fn staged(call: &Call) -> bool {
+        call.video || call.group.is_some()
+    }
+
+    /// Whether the stage takes the window for `call` (past the incoming prompt, not
+    /// minimized).
     pub fn takes_window(&self, call: Option<&Call>) -> bool {
-        call.is_some_and(|c| c.video && c.phase != CallPhase::Incoming) && !self.minimized
+        call.is_some_and(|c| Self::staged(c) && c.phase != CallPhase::Incoming) && !self.minimized
+    }
+
+    /// Our camera's picture (the incoming prompt's preview).
+    pub fn preview(&self) -> Option<&TextureHandle> {
+        self.local.handle.as_ref()
     }
 
     /// The uploaded pictures' sizes (remote, local).
@@ -141,33 +260,70 @@ impl VideoView {
         (self.remote.size(), self.local.size())
     }
 
-    /// Keeps the textures current and drops them when there is no video call.
+    /// The members whose picture is uploaded.
+    #[cfg(test)]
+    pub fn member_textures(&self) -> Vec<u32> {
+        let mut v: Vec<u32> = self
+            .members
+            .iter()
+            .filter(|(_, t)| t.handle.is_some())
+            .map(|(k, _)| *k)
+            .collect();
+        v.sort_unstable();
+        v
+    }
+
+    /// Keeps the textures current and drops them when there is no call on the stage.
     pub fn sync(&mut self, ctx: &egui::Context, call: Option<&Call>, feed: &VideoFeed) {
-        let video = call.filter(|c| c.video);
-        let id = video.and_then(|c| c.call_id);
+        let staged = call.filter(|c| Self::staged(c));
+        let id = staged.and_then(|c| c.call_id);
         if id != self.call_id {
             self.call_id = id;
             self.minimized = false;
+            self.picker = None;
         }
-        let Some(call) = video else {
+        let Some(call) = staged else {
             if self.fullscreen {
                 self.fullscreen = false;
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
             }
             self.remote = Tex::default();
             self.local = Tex::default();
+            self.members.clear();
+            self.shared = None;
             return;
         };
-        self.remote
-            .update(ctx, "zalor-video-remote", feed, VideoSource::Remote);
+        if !call.sharing {
+            self.shared = None;
+        }
         self.local
             .update(ctx, "zalor-video-local", feed, VideoSource::Local);
+        if !call.camera_on && !call.sharing {
+            self.local.handle = None;
+        }
+        if let Some(g) = &call.group {
+            self.remote = Tex::default();
+            self.members
+                .retain(|uid, _| g.tiles().any(|m| m.uid == *uid));
+            for m in g.tiles().filter(|m| m.uid != 0) {
+                let tex = self.members.entry(m.uid).or_default();
+                tex.update(
+                    ctx,
+                    &format!("zalor-video-member-{}", m.uid),
+                    feed,
+                    VideoSource::Member(m.uid),
+                );
+                if !m.camera_on || m.state != CallMemberState::InCall {
+                    tex.handle = None;
+                }
+            }
+            return;
+        }
+        self.remote
+            .update(ctx, "zalor-video-remote", feed, VideoSource::Remote);
         if !call.peer_camera_on {
             // Its last (frozen) picture would mislead; the avatar shows instead.
             self.remote.handle = None;
-        }
-        if !call.camera_on {
-            self.local.handle = None;
         }
     }
 
@@ -181,31 +337,177 @@ impl VideoView {
     ) -> Option<CallAction> {
         let stage = ui.max_rect();
         ui.painter().rect_filled(stage, 0.0, Color32::from_gray(18));
-        let l = layout(stage, self.remote.size(), self.local.size());
-        match (&self.remote.handle, l.remote) {
-            (Some(tex), Some(rect)) => {
-                egui::Image::from_texture(tex).paint_at(ui, rect);
+        let controls = Rect::from_min_max(
+            pos2(
+                stage.min.x,
+                (stage.max.y - CONTROLS_HEIGHT).max(stage.min.y),
+            ),
+            stage.max,
+        );
+        let mut action = None;
+        if let Some(g) = &call.group {
+            let area =
+                Rect::from_min_max(stage.min, pos2(stage.max.x, controls.min.y)).shrink(MARGIN);
+            self.grid(ui, model, call, g, area, now);
+        } else {
+            let l = layout(stage, self.remote.size(), self.local.size());
+            match (&self.remote.handle, l.remote) {
+                (Some(tex), Some(rect)) => {
+                    egui::Image::from_texture(tex).paint_at(ui, rect);
+                }
+                _ => peer_placeholder(ui, model, stage, l.controls.min.y, call, now),
             }
-            _ => peer_placeholder(ui, model, stage, l.controls.min.y, call, now),
+            if let (Some(tex), Some(rect)) = (&self.local.handle, l.pip) {
+                egui::Image::from_texture(tex)
+                    .corner_radius(CornerRadius::same(8))
+                    .paint_at(ui, rect);
+                ui.painter().rect_stroke(
+                    rect,
+                    8.0,
+                    egui::Stroke::new(1.5, Color32::from_white_alpha(120)),
+                    egui::StrokeKind::Outside,
+                );
+            }
         }
-        if let (Some(tex), Some(rect)) = (&self.local.handle, l.pip) {
-            egui::Image::from_texture(tex)
-                .corner_radius(CornerRadius::same(8))
-                .paint_at(ui, rect);
-            ui.painter().rect_stroke(
-                rect,
-                8.0,
-                egui::Stroke::new(1.5, Color32::from_white_alpha(120)),
-                egui::StrokeKind::Outside,
+        if call.sharing {
+            action = action.or(self.sharing_line(ui, stage));
+        }
+        action = action.or(self.controls(ui, controls, call));
+        action.or(self.picker(ui.ctx()))
+    }
+
+    /// The group call grid: us and every member still there, with their picture or avatar,
+    /// name, microphone state and a ring while they speak.
+    #[allow(clippy::single_match_else)] // picture or avatar
+    fn grid(&self, ui: &Ui, model: &State, call: &Call, g: &GroupCall, area: Rect, now: Timestamp) {
+        let members: Vec<&CallMember> = g.tiles().collect();
+        let rects = grid_layout(area, members.len() + 1);
+        let painter = ui.painter();
+        let me = model.account();
+        for (i, rect) in rects.iter().enumerate() {
+            painter.rect_filled(*rect, 8.0, Color32::from_gray(38));
+            let (name, tex, muted, speaking, state, user, url) = if i == 0 {
+                (
+                    "You".to_owned(),
+                    self.local.handle.as_ref(),
+                    call.muted,
+                    false,
+                    CallMemberState::InCall,
+                    me.map(|a| a.user_id.as_str().to_owned())
+                        .unwrap_or_default(),
+                    me.and_then(|a| a.avatar_url.as_deref()),
+                )
+            } else {
+                let m = members[i - 1];
+                let name = if m.name.is_empty() {
+                    "Member".to_owned()
+                } else {
+                    m.name.clone()
+                };
+                (
+                    name,
+                    self.members.get(&m.uid).and_then(|t| t.handle.as_ref()),
+                    m.muted,
+                    m.speaking,
+                    m.state,
+                    m.user
+                        .as_ref()
+                        .map_or_else(|| m.uid.to_string(), |u| u.as_str().to_owned()),
+                    m.avatar_url.as_deref(),
+                )
+            };
+            match tex {
+                Some(tex) => {
+                    let size = tex.size_vec2();
+                    let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
+                    let r = Rect::from_center_size(rect.center(), size * k);
+                    egui::Image::from_texture(tex)
+                        .corner_radius(CornerRadius::same(8))
+                        .paint_at(ui, r);
+                }
+                None => {
+                    let d = (rect.height() * 0.4).clamp(32.0, 96.0);
+                    avatar::Avatar::new(&name, &user).url(url).paint(
+                        ui,
+                        model,
+                        rect.center() - vec2(0.0, 8.0),
+                        d,
+                    );
+                }
+            }
+            let mut label = name;
+            if muted {
+                label = format!("{} {label}", icons::MICROPHONE_SLASH);
+            }
+            match state {
+                CallMemberState::Calling => label = format!("{label} · calling…"),
+                CallMemberState::Ringing => label = format!("{label} · ringing…"),
+                _ => {}
+            }
+            painter.text(
+                rect.left_bottom() + vec2(10.0, -10.0),
+                egui::Align2::LEFT_BOTTOM,
+                label,
+                theme::semibold(13.0),
+                Color32::WHITE,
             );
+            if speaking {
+                painter.rect_stroke(
+                    *rect,
+                    8.0,
+                    egui::Stroke::new(3.0, call_bar::GREEN),
+                    egui::StrokeKind::Inside,
+                );
+            }
         }
-        self.controls(ui, l.controls, call)
+        // The state line on top: the group and how long.
+        painter.text(
+            area.center_top() + vec2(0.0, -MARGIN / 2.0),
+            egui::Align2::CENTER_TOP,
+            format!("{} · {}", g.title, call_bar::status_text(call, now)),
+            egui::FontId::proportional(13.0),
+            Color32::from_gray(200),
+        );
+    }
+
+    /// "You are sharing …" at the top of the stage, with a stop button.
+    fn sharing_line(&mut self, ui: &mut Ui, stage: Rect) -> Option<CallAction> {
+        let what = self
+            .shared
+            .as_ref()
+            .map_or_else(|| "your screen".to_owned(), |s| s.label().to_owned());
+        let rect = Rect::from_center_size(
+            pos2(stage.center().x, stage.min.y + 26.0),
+            vec2(stage.width().min(520.0), 36.0),
+        );
+        ui.painter()
+            .rect_filled(rect, 18.0, Color32::from_rgb(0xd9, 0x77, 0x06));
+        let mut child = ui.new_child(
+            egui::UiBuilder::new()
+                .max_rect(rect.shrink2(vec2(14.0, 2.0)))
+                .layout(egui::Layout::left_to_right(egui::Align::Center)),
+        );
+        child.label(
+            RichText::new(format!("You are sharing {what}"))
+                .color(Color32::WHITE)
+                .font(theme::semibold(13.0)),
+        );
+        let mut action = None;
+        child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(filled("Stop sharing", RED).min_size(vec2(96.0, 26.0)))
+                .clicked()
+            {
+                action = Some(CallAction::ShareScreen(None));
+            }
+        });
+        action
     }
 
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
         let mut action = None;
         let inner = rect.shrink2(vec2(MARGIN, 12.0));
-        // A narrow window keeps four smaller buttons (no full screen).
+        // A narrow window keeps four smaller buttons (no full screen, no sharing).
         let narrow = inner.width() < 560.0;
         let (min_width, gap) = if narrow { (72.0, 8.0) } else { (96.0, 12.0) };
         let mut child = ui.new_child(
@@ -217,20 +519,26 @@ impl VideoView {
         ui.spacing_mut().item_spacing.x = gap;
         let grey = Color32::from_white_alpha(40);
         let button = |label: &str, fill| filled(label, fill).min_size(vec2(min_width, 32.0));
-        let count = if narrow { 4.0 } else { 5.0 };
+        let share = call.video && call.phase == CallPhase::Connected && !narrow;
+        let count = 3.0
+            + f32::from(u8::from(call.video))
+            + f32::from(u8::from(!narrow))
+            + f32::from(u8::from(share));
         let total = count * (min_width + 8.0) + (count - 1.0) * gap;
         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-        let camera = if call.camera_on {
-            t("call.camera_off")
-        } else {
-            t("call.camera_on")
-        };
-        if ui
-            .add(button(camera, grey))
-            .on_hover_text(t("call.camera_tip"))
-            .clicked()
-        {
-            action = Some(CallAction::Camera(!call.camera_on));
+        if call.video {
+            let camera = if call.camera_on {
+                t("call.camera_off")
+            } else {
+                t("call.camera_on")
+            };
+            if ui
+                .add(button(camera, grey))
+                .on_hover_text(t("call.camera_tip"))
+                .clicked()
+            {
+                action = Some(CallAction::Camera(!call.camera_on));
+            }
         }
         let mute = if call.muted {
             t("call.unmute")
@@ -244,7 +552,25 @@ impl VideoView {
         {
             action = Some(CallAction::Mute(!call.muted));
         }
-        if call.phase != CallPhase::Ending && ui.add(button(t("call.hang_up"), RED)).clicked() {
+        if share {
+            if call.sharing {
+                if ui.add(button("Stop sharing", grey)).clicked() {
+                    action = Some(CallAction::ShareScreen(None));
+                }
+            } else if ui
+                .add(button("Share screen", grey))
+                .on_hover_text("Show a screen or a window instead of your camera")
+                .clicked()
+            {
+                self.picker = Some((self.sources)());
+            }
+        }
+        let leave = if call.group.is_some() {
+            "Leave"
+        } else {
+            t("call.hang_up")
+        };
+        if call.phase != CallPhase::Ending && ui.add(button(leave, RED)).clicked() {
             action = Some(CallAction::HangUp);
         }
         if ui
@@ -269,17 +595,80 @@ impl VideoView {
         action
     }
 
+    /// The screen share picker: the screens, then the windows.
+    fn picker(&mut self, ctx: &egui::Context) -> Option<CallAction> {
+        let sources = self.picker.clone()?;
+        let mut action = None;
+        let mut close = false;
+        modal::show(
+            ctx,
+            "zalor-share-picker",
+            "Share your screen",
+            420.0,
+            true,
+            |ui| {
+                let p = theme::palette(ui);
+                ui.add_space(8.0);
+                if sources.is_empty() {
+                    ui.label(
+                        RichText::new("Nothing to share: no screen or window could be listed.")
+                            .color(p.text_secondary),
+                    );
+                }
+                for (heading, monitors) in [("Screens", true), ("Windows", false)] {
+                    let items: Vec<&ScreenSource> = sources
+                        .iter()
+                        .filter(|s| matches!(s, ScreenSource::Monitor { .. }) == monitors)
+                        .collect();
+                    if items.is_empty() {
+                        continue;
+                    }
+                    ui.label(
+                        RichText::new(heading)
+                            .font(theme::semibold(14.0))
+                            .color(p.text),
+                    );
+                    for s in items {
+                        if ui
+                            .add(
+                                egui::Button::new(s.label())
+                                    .min_size(vec2(ui.available_width(), 30.0)),
+                            )
+                            .clicked()
+                        {
+                            self.shared = Some(s.clone());
+                            action = Some(CallAction::ShareScreen(Some(s.clone())));
+                            close = true;
+                        }
+                    }
+                    ui.add_space(8.0);
+                }
+                if ui.button("Cancel").clicked() {
+                    close = true;
+                }
+                ui.add_space(8.0);
+            },
+        );
+        if close {
+            self.picker = None;
+        }
+        action
+    }
+
     /// Minimized: the peer's picture (or name) in a small window in the bottom-right corner;
     /// a click opens the call again.
     pub fn show_mini(&mut self, ctx: &egui::Context, call: &Call, now: Timestamp) {
         let screen = ctx.content_rect();
         let width = (screen.width() * 0.22).clamp(140.0, 240.0);
-        let size = self
-            .remote
-            .size()
-            .map_or(vec2(width, width * 9.0 / 16.0), |s| {
-                vec2(width, width * s.y / s.x.max(1.0))
-            });
+        let picture = if call.group.is_some() {
+            None
+        } else {
+            self.remote.handle.as_ref()
+        };
+        let size = picture.map_or(vec2(width, width * 9.0 / 16.0), |t| {
+            let s = t.size_vec2();
+            vec2(width, width * s.y / s.x.max(1.0))
+        });
         let pos = pos2(
             screen.max.x - size.x - MARGIN,
             screen.max.y - size.y - MARGIN - 40.0,
@@ -290,7 +679,7 @@ impl VideoView {
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
                 ui.painter().rect_filled(rect, 8.0, Color32::from_gray(18));
-                match &self.remote.handle {
+                match picture {
                     Some(tex) => {
                         egui::Image::from_texture(tex)
                             .corner_radius(CornerRadius::same(8))
@@ -306,7 +695,7 @@ impl VideoView {
                         );
                     }
                 }
-                if response.on_hover_text(t("call.open_video")).clicked() {
+                if response.on_hover_text("Open the call").clicked() {
                     self.minimized = false;
                 }
             });

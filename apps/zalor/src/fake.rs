@@ -289,6 +289,24 @@ impl Backend for FakeBackend {
                 | Command::HangUpCall
                 | Command::SetCallMuted { .. }
                 | Command::SetCallCamera { .. }) => fake_call_command(&shared, &call, c),
+                // Group calls and screen sharing are not simulated.
+                Command::Call(zalor_model::CallCommand::StartGroupCall { conv, video, .. }) => {
+                    shared.emit(ClientEvent::CallEnded {
+                        call_id: None,
+                        conv,
+                        peer: zalor_model::UserId::new(""),
+                        outgoing: true,
+                        video,
+                        outcome: zalor_model::CallOutcome::Failed(
+                            "group calls are not simulated".into(),
+                        ),
+                        duration_s: 0,
+                        ts: zalor_model::Timestamp(0),
+                    });
+                }
+                Command::Call(_) => shared.emit(ClientEvent::Error {
+                    message: "Not simulated in the demo.".into(),
+                }),
                 Command::SendTyping { .. } | Command::LoadLastOnline { .. } => {}
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));

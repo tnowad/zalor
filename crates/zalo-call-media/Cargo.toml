@@ -8,7 +8,10 @@ license.workspace = true
 publish = false
 
 [features]
-default = []
+default = ["audio-processing"]
+# Noise suppression in the mic path (apm): RNNoise through nnnoiseless (pure Rust, BSD-3-Clause).
+# Echo cancellation and gain control need no dependency and work without it.
+audio-processing = ["dep:nnnoiseless"]
 # Real capture and playback through cpal (ALSA on Linux: needs libasound headers to build).
 cpal = ["dep:cpal"]
 # Camera capture through nokhwa (V4L2 on Linux, Media Foundation on Windows, AVFoundation on
@@ -28,6 +31,8 @@ zalo-call.workspace = true
 nokhwa = { version = "0.10.11", default-features = false, features = ["input-native"], optional = true }
 image = { workspace = true, features = ["jpeg"], optional = true }
 thiserror.workspace = true
+# RNNoise port (BSD-3-Clause), no C and no build script; default features off (they add a CLI).
+nnnoiseless = { version = "0.5.2", default-features = false, optional = true }
 
 [dev-dependencies]
 serde_json.workspace = true
