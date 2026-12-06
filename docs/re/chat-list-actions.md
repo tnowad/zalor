@@ -35,9 +35,11 @@ Official order (items hidden by role/feature flag are omitted):
 12. separator
 13. Unfriend (1-1), Leave group (groups), Report
 
-zalor shows: Pin/Unpin, Label (submenu), Mark as read/unread, Move to Other / Focused,
-Hide, Delete. Mute and its bell belong to the settings work (the row leaves room for the bell);
-Mute, Add to group, alias, unfriend, leave and report are not in the list menu yet.
+zalor shows, in that order: Pin/Unpin | Label (submenu), Mark as read/unread | Mute (submenu:
+1 hour, 4 hours, until 8 AM, until turned on) or Turn notifications on, Move to Other / Focused,
+Hide | Delete. Mute is local (docs/settings.md, Muting); a muted row shows the grey unread badge,
+or a bell-slash when it has nothing unread. The info panel's Mute button offers the same
+choices. Add to group, alias, unfriend, leave and report are not in the list menu yet.
 
 ## 2. Pin: `POST {conversation}/api/pinconvers/updatev2` (12122)
 
@@ -158,12 +160,14 @@ locally too:
 - Messages: the loaded message windows (history, restored cache, realtime) and, on demand,
   the synced history on disk (`HistoryStore`); text, rich text, file names, link titles,
   contact names, locations and poll questions.
-- Matching: case and Vietnamese-diacritic-insensitive (`text::fold_vietnamese`), every word of
+- Matching: case and Vietnamese-diacritic-insensitive (`text::fold_vietnamese`, the fold the
+  in-chat search shares; `search::Query` here, `search::find_matches` there), every word of
   the query must occur. Score: whole text equals the query (100), starts with it (80), a word
   starts with it (65), occurs inside (50), words in other order (40 / 25). Messages: best
-  score, then newest; at most 50 are kept. Hidden conversations are left out.
+  score, then newest; at most 50 are kept. Hidden conversations are left out. A contact with
+  no chat yet opens an empty local one (`State::open_direct`, as the contacts pages do).
 - Not built: `recentsearch/update` (recent searches), searching inside a single chat's
   header, server pagination of old history that was never synced or opened.
 
-Ctrl+F: `ChatList::focus_search` puts the cursor in the search box (the settings agent's
-shortcut registry calls it through the app).
+Ctrl+F: the shortcut registry's `FocusSearch` calls `UiApp::focus_search`, which shows the chat
+list (Messages section, sidebar unfolded) and puts the cursor in the search box.

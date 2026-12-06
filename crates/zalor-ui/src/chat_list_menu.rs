@@ -1,42 +1,16 @@
 //! The chat list's row menu and the dialogs behind it: what the right-click menu offers for a
-//! conversation (pin, mark unread, labels, "Other", hide, delete), the delete confirmation and
+//! conversation (pin, labels, mark unread, mute, "Other", hide, delete), the delete confirmation and
 //! the label manager (`docs/re/chat-list-actions.md` §1, §7).
 //!
-//! All words are in [`text`] so the translation work finds them in one place.
+//! Mute is in the same menu, kept by the settings ([`crate::mute`]).
 
 use egui::{Color32, Context, Sense, Ui, vec2};
 use zalor_model::list_actions::LABEL_COLORS;
 use zalor_model::{ChatTab, Command, ConvId, Label, State, Timestamp};
 
+use crate::i18n::t;
+use crate::mute::{MuteChoice, MuteRequest};
 use crate::{modal, theme};
-
-/// The menu's words.
-pub mod text {
-    pub const PIN: &str = "Pin conversation";
-    pub const UNPIN: &str = "Unpin conversation";
-    pub const LABEL: &str = "Label";
-    pub const NO_LABEL: &str = "No label";
-    pub const MANAGE_LABELS: &str = "Manage labels…";
-    pub const MARK_READ: &str = "Mark as read";
-    pub const MARK_UNREAD: &str = "Mark as unread";
-    pub const MOVE_OTHER: &str = "Move to Other";
-    pub const MOVE_FOCUSED: &str = "Move to Focused";
-    pub const HIDE: &str = "Hide conversation";
-    pub const UNHIDE: &str = "Unhide conversation";
-    pub const DELETE: &str = "Delete conversation";
-    pub const DELETE_TITLE: &str = "Delete conversation";
-    pub const DELETE_BODY: &str = "The messages are removed from this account only. The other people keep theirs. This cannot be undone.";
-    pub const CANCEL: &str = "Cancel";
-    pub const LABELS_TITLE: &str = "Manage labels";
-    pub const NEW_LABEL: &str = "New label";
-    pub const ADD: &str = "Add";
-    pub const SAVE: &str = "Save";
-    pub const RENAME: &str = "Rename";
-    pub const DELETE_LABEL: &str = "Delete";
-    pub const NO_LABELS: &str = "No labels yet. Name one below to create it.";
-    pub const FILTER_ALL: &str = "All";
-    pub const FILTER_TITLE: &str = "Labels";
-}
 
 /// What the user asked of the chat list. [`apply`] turns it into model changes and commands.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,12 +62,16 @@ pub enum MenuItem {
     ConfirmDelete(ConvId),
     /// The label picker: every label, "no label", and the manager.
     Labels,
+    /// The mute durations, or "turn notifications on" for a muted conversation.
+    Mute {
+        muted: bool,
+    },
     Separator,
 }
 
-/// What the menu offers for `conv`, in the official order (pin, label, read mark, then the
-/// tab, hide and delete group). Mute is the settings work's item and is not here.
-pub fn menu_items(state: &State, conv: &ConvId) -> Vec<MenuItem> {
+/// What the menu offers for `conv`, in the official order (`docs/re/chat-list-actions.md` §1):
+/// pin; label, read mark; mute, the tab, hide; delete. `muted` is whether `conv` is muted now.
+pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
     let Some(c) = state.conversation(conv) else {
         return Vec::new();
     };
@@ -101,32 +79,45 @@ pub fn menu_items(state: &State, conv: &ConvId) -> Vec<MenuItem> {
     let mut items = Vec::new();
     // Pin is offered when there is something to pin (a last message), as in the official menu.
     if c.is_pinned() {
-        items.push(action(text::UNPIN, ListIntent::Pin(conv.clone(), false)));
+        items.push(action(
+            t("list.unpin"),
+            ListIntent::Pin(conv.clone(), false),
+        ));
     } else if c.last_message.is_some() || c.special == zalor_model::SpecialChat::MyCloud {
-        items.push(action(text::PIN, ListIntent::Pin(conv.clone(), true)));
+        items.push(action(t("list.pin"), ListIntent::Pin(conv.clone(), true)));
     }
     items.push(MenuItem::Separator);
     items.push(MenuItem::Labels);
     if c.has_unread() {
         items.push(action(
-            text::MARK_READ,
+            t("list.mark_read"),
             ListIntent::MarkUnread(conv.clone(), false),
         ));
     } else {
         items.push(action(
-            text::MARK_UNREAD,
+            t("list.mark_unread"),
             ListIntent::MarkUnread(conv.clone(), true),
         ));
     }
     items.push(MenuItem::Separator);
+    items.push(MenuItem::Mute { muted });
     items.push(match c.tab {
-        ChatTab::Focused => action(text::MOVE_OTHER, ListIntent::Archive(conv.clone(), true)),
-        ChatTab::Other => action(text::MOVE_FOCUSED, ListIntent::Archive(conv.clone(), false)),
+        ChatTab::Focused => action(
+            t("list.move_other"),
+            ListIntent::Archive(conv.clone(), true),
+        ),
+        ChatTab::Other => action(
+            t("list.move_focused"),
+            ListIntent::Archive(conv.clone(), false),
+        ),
     });
     if state.is_hidden(conv) {
-        items.push(action(text::UNHIDE, ListIntent::Hide(conv.clone(), false)));
+        items.push(action(
+            t("list.unhide"),
+            ListIntent::Hide(conv.clone(), false),
+        ));
     } else {
-        items.push(action(text::HIDE, ListIntent::Hide(conv.clone(), true)));
+        items.push(action(t("list.hide"), ListIntent::Hide(conv.clone(), true)));
     }
     if c.last_message.is_some() {
         items.push(MenuItem::Separator);
@@ -139,14 +130,16 @@ pub fn menu_items(state: &State, conv: &ConvId) -> Vec<MenuItem> {
 #[derive(Default)]
 pub struct MenuOutput {
     pub intents: Vec<ListIntent>,
+    /// Mute choices; mutes are the settings' ([`crate::mute`]), not the model's.
+    pub mutes: Vec<MuteRequest>,
     pub confirm_delete: Option<ConvId>,
     pub manage_labels: bool,
 }
 
 /// Draws the row menu into the context-menu `ui`.
-pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput) {
+pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &mut MenuOutput) {
     ui.set_min_width(190.0);
-    for item in menu_items(state, conv) {
+    for item in menu_items(state, conv, muted) {
         match item {
             MenuItem::Separator => {
                 ui.separator();
@@ -159,15 +152,46 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput
             }
             MenuItem::ConfirmDelete(c) => {
                 let red = theme::palette(ui).error;
-                let label = egui::RichText::new(text::DELETE).color(red);
+                let label = egui::RichText::new(t("list.delete")).color(red);
                 if ui.button(label).clicked() {
                     out.confirm_delete = Some(c);
                     ui.close();
                 }
             }
             MenuItem::Labels => label_submenu(ui, state, conv, out),
+            MenuItem::Mute { muted: true } => {
+                if ui.button(t("mute.turn_on")).clicked() {
+                    out.mutes.push(MuteRequest {
+                        conv: conv.as_str().to_owned(),
+                        choice: None,
+                    });
+                    ui.close();
+                }
+            }
+            MenuItem::Mute { muted: false } => {
+                ui.menu_button(t("mute.mute"), |ui| {
+                    if let Some(choice) = mute_choices(ui) {
+                        out.mutes.push(MuteRequest {
+                            conv: conv.as_str().to_owned(),
+                            choice: Some(choice),
+                        });
+                        ui.close();
+                    }
+                });
+            }
         }
     }
+}
+
+/// The four mute durations as buttons. Returns the one clicked. Also the info panel's Mute.
+pub fn mute_choices(ui: &mut Ui) -> Option<MuteChoice> {
+    let mut picked = None;
+    for choice in MuteChoice::ALL {
+        if ui.button(t(choice.label_key())).clicked() {
+            picked = Some(choice);
+        }
+    }
+    picked
 }
 
 /// A coloured tag glyph, the label marker of rows and menus.
@@ -197,7 +221,7 @@ pub fn label_color(hex: &str) -> Color32 {
 
 fn label_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput) {
     let current = state.label_of(conv).map(|l| l.id);
-    ui.menu_button(text::LABEL, |ui| {
+    ui.menu_button(t("list.label"), |ui| {
         ui.set_min_width(170.0);
         for l in state.labels() {
             let (rect, response) =
@@ -238,11 +262,11 @@ fn label_submenu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut MenuOutput
         if !state.labels().is_empty() {
             ui.separator();
         }
-        if current.is_some() && ui.button(text::NO_LABEL).clicked() {
+        if current.is_some() && ui.button(t("list.no_label")).clicked() {
             out.intents.push(ListIntent::Assign(conv.clone(), None));
             ui.close();
         }
-        if ui.button(text::MANAGE_LABELS).clicked() {
+        if ui.button(t("list.manage_labels")).clicked() {
             out.manage_labels = true;
             ui.close();
         }
@@ -255,23 +279,23 @@ pub fn delete_dialog(ctx: &Context, state: &State, pending: &mut Option<ConvId>)
     let name = state.conversation(&conv).map_or("", |c| c.name.as_str());
     let mut confirmed = false;
     let mut cancelled = false;
-    let ((), closed) = modal::show(ctx, "chat-delete", text::DELETE_TITLE, 380.0, true, |ui| {
+    let ((), closed) = modal::show(ctx, "chat-delete", t("list.delete"), 380.0, true, |ui| {
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.add_space(16.0);
             ui.vertical(|ui| {
                 ui.set_max_width(340.0);
                 ui.label(egui::RichText::new(name).strong());
-                ui.label(text::DELETE_BODY);
+                ui.label(t("list.delete_body"));
             });
         });
         ui.add_space(12.0);
         ui.horizontal(|ui| {
             ui.add_space(16.0);
-            cancelled = ui.button(text::CANCEL).clicked();
+            cancelled = ui.button(t("common.cancel")).clicked();
             let red = theme::palette(ui).error;
             confirmed = ui
-                .button(egui::RichText::new(text::DELETE).color(red))
+                .button(egui::RichText::new(t("list.delete")).color(red))
                 .clicked();
         });
         ui.add_space(12.0);
@@ -312,39 +336,48 @@ impl LabelManager {
         if !self.open {
             return intents;
         }
-        let ((), closed) = modal::show(ctx, "chat-labels", text::LABELS_TITLE, 400.0, true, |ui| {
-            ui.add_space(8.0);
-            if state.labels().is_empty() {
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.weak(text::NO_LABELS);
-                });
-            }
-            for l in state.labels() {
-                self.label_row(ui, l, &mut intents);
-            }
-            ui.add_space(8.0);
-            ui.separator();
-            ui.add_space(4.0);
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                let color = LABEL_COLORS[self.new_color % LABEL_COLORS.len()];
-                color_dot(ui, color, &mut self.new_color);
-                let edit = ui.add(
-                    egui::TextEdit::singleline(&mut self.new_text)
-                        .hint_text(text::NEW_LABEL)
-                        .desired_width(200.0),
-                );
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                if (ui.button(text::ADD).clicked() || enter) && !self.new_text.trim().is_empty() {
-                    intents.push(ListIntent::CreateLabel {
-                        text: std::mem::take(&mut self.new_text),
-                        color: color.to_owned(),
+        let ((), closed) = modal::show(
+            ctx,
+            "chat-labels",
+            t("list.labels_title"),
+            400.0,
+            true,
+            |ui| {
+                ui.add_space(8.0);
+                if state.labels().is_empty() {
+                    ui.horizontal(|ui| {
+                        ui.add_space(16.0);
+                        ui.weak(t("list.no_labels"));
                     });
                 }
-            });
-            ui.add_space(12.0);
-        });
+                for l in state.labels() {
+                    self.label_row(ui, l, &mut intents);
+                }
+                ui.add_space(8.0);
+                ui.separator();
+                ui.add_space(4.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    let color = LABEL_COLORS[self.new_color % LABEL_COLORS.len()];
+                    color_dot(ui, color, &mut self.new_color);
+                    let edit = ui.add(
+                        egui::TextEdit::singleline(&mut self.new_text)
+                            .hint_text(t("list.new_label"))
+                            .desired_width(200.0),
+                    );
+                    let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (ui.button(t("common.add")).clicked() || enter)
+                        && !self.new_text.trim().is_empty()
+                    {
+                        intents.push(ListIntent::CreateLabel {
+                            text: std::mem::take(&mut self.new_text),
+                            color: color.to_owned(),
+                        });
+                    }
+                });
+                ui.add_space(12.0);
+            },
+        );
         if closed {
             self.open = false;
             self.editing = None;
@@ -375,7 +408,7 @@ impl LabelManager {
                         color: LABEL_COLORS[next % LABEL_COLORS.len()].to_owned(),
                     });
                 }
-                if ui.button(text::SAVE).clicked() {
+                if ui.button(t("common.save")).clicked() {
                     intents.push(ListIntent::EditLabel {
                         id,
                         text: name,
@@ -387,10 +420,10 @@ impl LabelManager {
                 ui.label(l.display_name());
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     ui.add_space(12.0);
-                    if ui.small_button(text::DELETE_LABEL).clicked() {
+                    if ui.small_button(t("common.delete")).clicked() {
                         intents.push(ListIntent::DeleteLabel(l.id));
                     }
-                    if ui.small_button(text::RENAME).clicked() {
+                    if ui.small_button(t("list.rename")).clicked() {
                         self.editing = Some((l.id, l.display_name()));
                     }
                 });
@@ -455,8 +488,10 @@ mod tests {
         item.iter()
             .filter_map(|i| match i {
                 MenuItem::Action { label, .. } => Some(*label),
-                MenuItem::ConfirmDelete(_) => Some(text::DELETE),
-                MenuItem::Labels => Some(text::LABEL),
+                MenuItem::ConfirmDelete(_) => Some(t("list.delete")),
+                MenuItem::Labels => Some(t("list.label")),
+                MenuItem::Mute { muted: false } => Some(t("mute.mute")),
+                MenuItem::Mute { muted: true } => Some(t("mute.turn_on")),
                 MenuItem::Separator => None,
             })
             .collect()
@@ -467,28 +502,36 @@ mod tests {
         let mut s = state();
         let a = ConvId::new("a");
         assert_eq!(
-            labels(&menu_items(&s, &a)),
+            labels(&menu_items(&s, &a, false)),
             [
-                text::PIN,
-                text::LABEL,
-                text::MARK_UNREAD,
-                text::MOVE_OTHER,
-                text::HIDE,
-                text::DELETE
+                t("list.pin"),
+                t("list.label"),
+                t("list.mark_unread"),
+                t("mute.mute"),
+                t("list.move_other"),
+                t("list.hide"),
+                t("list.delete")
             ]
         );
         s.pin_conversation(&a, true, Timestamp(9));
         s.mark_unread(&a, true);
         s.archive_conversation(&a, true);
-        let l = labels(&menu_items(&s, &a));
-        assert_eq!(l[0], text::UNPIN);
-        assert!(l.contains(&text::MARK_READ) && l.contains(&text::MOVE_FOCUSED));
+        let l = labels(&menu_items(&s, &a, true));
+        assert_eq!(l[0], t("list.unpin"));
+        assert!(l.contains(&t("list.mark_read")) && l.contains(&t("list.move_focused")));
+        assert!(l.contains(&t("mute.turn_on")) && !l.contains(&t("mute.mute")));
         // Nothing to pin or delete in a conversation with no message.
         assert_eq!(
-            labels(&menu_items(&s, &ConvId::new("e"))),
-            [text::LABEL, text::MARK_UNREAD, text::MOVE_OTHER, text::HIDE]
+            labels(&menu_items(&s, &ConvId::new("e"), false)),
+            [
+                t("list.label"),
+                t("list.mark_unread"),
+                t("mute.mute"),
+                t("list.move_other"),
+                t("list.hide")
+            ]
         );
-        assert!(menu_items(&s, &ConvId::new("nope")).is_empty());
+        assert!(menu_items(&s, &ConvId::new("nope"), false).is_empty());
     }
 
     #[test]

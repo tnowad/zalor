@@ -91,6 +91,8 @@ struct ListOutput {
     intents: Vec<ListIntent>,
     commands: Vec<Command>,
     jump: Option<(ConvId, MsgId)>,
+    /// A person found by search with no chat yet: their id, name and picture.
+    person: Option<(zalor_model::UserId, String, Option<String>)>,
 }
 
 /// What a list line is: a conversation, or the folded strangers.
@@ -184,7 +186,7 @@ impl ChatList {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
                 ui.weak(if filter.is_some() {
-                    "No conversations with this label"
+                    t("list.no_label_conversations")
                 } else {
                     t("chats.no_conversations")
                 });
@@ -208,6 +210,7 @@ impl ChatList {
                                 clicked = Some(conv.id.clone());
                             }
                             self.out.intents.append(&mut menu.intents);
+                            self.mute_requests.append(&mut menu.mutes);
                             if menu.confirm_delete.is_some() {
                                 self.delete = menu.confirm_delete;
                             }
@@ -227,11 +230,6 @@ impl ChatList {
                     }
                 }
             },
-        );
-        self.mute_requests.extend(
-            ui.ctx()
-                .data_mut(|d| d.remove_temp::<Vec<crate::mute::MuteRequest>>(MUTE_REQUESTS))
-                .unwrap_or_default(),
         );
         clicked
     }
@@ -301,9 +299,6 @@ impl ChatList {
     }
 }
 
-/// Where the rows leave their mute choices for [`ChatList::show`].
-const MUTE_REQUESTS: egui::Id = egui::Id::NULL;
-
 impl ChatList {
     /// The global search results in place of the list. A click opens the conversation (and
     /// remembers the message to scroll to, see [`ChatList::drive`]).
@@ -319,12 +314,21 @@ impl ChatList {
             self.cached = Some((key, search(state, &query)));
         }
         let results = &self.cached.as_ref()?.1;
-        let SearchPick { conv, msg } = self.panel.show(ui, state, results)?;
-        if let Some(msg) = msg {
-            self.out.jump = Some((conv.clone(), msg));
-        }
+        let pick = self.panel.show(ui, state, results)?;
         self.search.clear();
-        Some(conv)
+        match pick {
+            SearchPick::Conv { conv, msg } => {
+                if let Some(msg) = msg {
+                    self.out.jump = Some((conv.clone(), msg));
+                }
+                Some(conv)
+            }
+            SearchPick::Person { user, name, avatar } => {
+                // No chat yet: `drive` makes the local one, as the contacts do.
+                self.out.person = Some((user, name, avatar));
+                None
+            }
+        }
     }
 
     /// Hands what the user did this frame to the model: the row-menu and label intents (applied
@@ -348,6 +352,13 @@ impl ChatList {
             }
         }
         core.dispatch_all(std::mem::take(&mut self.out.commands));
+        if let Some((user, name, avatar)) = self.out.person.take()
+            && let Some((_, commands)) =
+                core.state_mut()
+                    .open_direct(&user, Some(&name), avatar.as_deref())
+        {
+            core.dispatch_all(commands);
+        }
         self.out.jump.take()
     }
 
@@ -383,13 +394,13 @@ fn label_filter(ui: &mut Ui, state: &State, current: Option<i64>) -> Option<Filt
     ui.horizontal(|ui| {
         ui.add_space(6.0);
         let title = selected.map_or_else(
-            || chat_list_menu::text::FILTER_TITLE.to_owned(),
+            || t("list.filter_title").to_owned(),
             zalor_model::Label::display_name,
         );
         ui.menu_button(format!("{title} {}", icons::CARET_DOWN), |ui| {
             ui.set_min_width(170.0);
             if ui
-                .selectable_label(current.is_none(), chat_list_menu::text::FILTER_ALL)
+                .selectable_label(current.is_none(), t("list.filter_all"))
                 .clicked()
             {
                 picked = Some(FilterPick::All);
@@ -682,7 +693,8 @@ fn row(
     if !ui.is_rect_visible(rect) {
         return false;
     }
-    response.context_menu(|ui| chat_list_menu::show_menu(ui, state, &conv.id, menu));
+    let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
+    response.context_menu(|ui| chat_list_menu::show_menu(ui, state, &conv.id, muted, menu));
     let p = theme::palette(ui);
     let painter = ui.painter();
     let RowGeometry {
@@ -703,7 +715,6 @@ fn row(
 
     crate::presence::dot_for(ui, state, conv, center, AVATAR);
     let unread = conv.has_unread();
-    let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
 
     // Line 1, right: [pin] time.
     let x = paint_time_and_pin(painter, p, conv, unread, now, right, line1);
@@ -732,9 +743,8 @@ fn row(
         Color32::PLACEHOLDER,
     );
 
-    // Line 2, right: unread badge (a dot for a conversation marked unread by hand), with the
-    // "@" marker to its left. The mute bell goes at the far right, before these (the settings
-    // work takes `BELL_ROOM` there).
+    // Line 2, right: unread badge (grey when muted; a dot for a conversation marked unread by
+    // hand), or the bell-slash of a muted one, with the "@" marker to its left.
     let mut preview_right = right;
     if conv.unread > 0 {
         let badge_rect = paint_badge(painter, p, conv.unread, Pos2::new(right, line2), muted);
@@ -816,37 +826,7 @@ fn row(
             Color32::PLACEHOLDER,
         );
     }
-    mute_menu(&response, conv, muted);
     response.clicked()
-}
-
-/// The right-click menu of a row: mute for a while, or turn notifications back on.
-fn mute_menu(response: &egui::Response, conv: &Conversation, muted: bool) {
-    response.context_menu(|ui| {
-        let mut choice = None;
-        if muted {
-            if ui.button(t("mute.turn_on")).clicked() {
-                choice = Some(None);
-            }
-        } else {
-            ui.label(egui::RichText::new(t("mute.mute")).weak());
-            for option in crate::mute::MuteChoice::ALL {
-                if ui.button(t(option.label_key())).clicked() {
-                    choice = Some(Some(option));
-                }
-            }
-        }
-        if let Some(choice) = choice {
-            ui.data_mut(|d| {
-                d.get_temp_mut_or_default::<Vec<crate::mute::MuteRequest>>(MUTE_REQUESTS)
-                    .push(crate::mute::MuteRequest {
-                        conv: conv.id.as_str().to_owned(),
-                        choice,
-                    });
-            });
-            ui.close();
-        }
-    });
 }
 
 /// The line that stands for the folded stranger conversations: "Strangers (n)", the newest

@@ -7,7 +7,9 @@ use std::ops::Range;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Color32, CornerRadius, Pos2, Rect, ScrollArea, Sense, TextFormat, Ui, vec2};
 use zalor_model::search::{MessageHit, NameHit, SearchResults};
-use zalor_model::{ConvId, MsgId, State};
+use zalor_model::{ConvId, MsgId, State, UserId};
+
+use crate::i18n::{t, tf};
 
 use crate::avatar::Avatar;
 use crate::theme::{self, Palette};
@@ -19,22 +21,17 @@ const HEADER_HEIGHT: f32 = 30.0;
 /// People and groups shown before "Show all".
 const COLLAPSED: usize = 5;
 
-/// The search panel's words.
-pub mod text {
-    pub const CONTACTS: &str = "Contacts";
-    pub const GROUPS: &str = "Groups";
-    pub const MESSAGES: &str = "Messages";
-    pub const NO_RESULTS: &str = "No results";
-    pub const SHOW_ALL: &str = "Show all";
-    pub const SHOW_LESS: &str = "Show less";
-}
-
 /// What a click on a result opens.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SearchPick {
-    pub conv: ConvId,
-    /// The message to scroll to, for a message hit.
-    pub msg: Option<MsgId>,
+pub enum SearchPick {
+    /// A conversation, and the message to scroll to for a message hit.
+    Conv { conv: ConvId, msg: Option<MsgId> },
+    /// A person with no chat yet: [`zalor_model::State::open_direct`] makes one.
+    Person {
+        user: UserId,
+        name: String,
+        avatar: Option<String>,
+    },
 }
 
 /// Which sections the user expanded.
@@ -54,7 +51,7 @@ impl SearchPanel {
     ) -> Option<SearchPick> {
         if results.is_empty() {
             ui.add_space(16.0);
-            ui.vertical_centered(|ui| ui.weak(text::NO_RESULTS));
+            ui.vertical_centered(|ui| ui.weak(t("search.no_results")));
             return None;
         }
         let mut picked = None;
@@ -63,8 +60,12 @@ impl SearchPanel {
             .id_salt("zalor-search-results")
             .show(ui, |ui| {
                 let sections = [
-                    (text::CONTACTS, &results.contacts, &mut self.contacts_open),
-                    (text::GROUPS, &results.groups, &mut self.groups_open),
+                    (
+                        t("search.contacts"),
+                        &results.contacts,
+                        &mut self.contacts_open,
+                    ),
+                    (t("search.groups"), &results.groups, &mut self.groups_open),
                 ];
                 for (title, hits, open) in sections {
                     if hits.is_empty() {
@@ -82,10 +83,10 @@ impl SearchPanel {
                     }
                 }
                 if !results.messages.is_empty() {
-                    header(ui, text::MESSAGES, results.messages.len(), None);
+                    header(ui, t("search.messages"), results.messages.len(), None);
                     for hit in &results.messages {
                         if message_row(ui, state, hit) {
-                            picked = Some(SearchPick {
+                            picked = Some(SearchPick::Conv {
                                 conv: hit.conv.clone(),
                                 msg: Some(hit.msg.clone()),
                             });
@@ -106,15 +107,18 @@ fn header(ui: &mut Ui, title: &str, count: usize, expanded: Option<bool>) -> Opt
     ui.painter().text(
         Pos2::new(rect.min.x + 12.0, rect.center().y),
         egui::Align2::LEFT_CENTER,
-        format!("{title} ({count})"),
+        tf(
+            "search.section_count",
+            &[("title", title), ("count", &count.to_string())],
+        ),
         theme::semibold(13.0),
         p.text_secondary,
     );
     let open = expanded?;
     let label = if open {
-        text::SHOW_LESS
+        t("search.show_less")
     } else {
-        text::SHOW_ALL
+        t("search.show_all")
     };
     let hit = Rect::from_min_max(
         Pos2::new(rect.max.x - 90.0, rect.min.y),
@@ -223,8 +227,21 @@ fn name_row(ui: &mut Ui, state: &State, hit: &NameHit) -> Option<SearchPick> {
         galley,
         Color32::PLACEHOLDER,
     );
-    let conv = hit.conv.clone()?;
-    response.clicked().then_some(SearchPick { conv, msg: None })
+    if !response.clicked() {
+        return None;
+    }
+    match (&hit.conv, &hit.user) {
+        (Some(conv), _) => Some(SearchPick::Conv {
+            conv: conv.clone(),
+            msg: None,
+        }),
+        (None, Some(user)) => Some(SearchPick::Person {
+            user: user.clone(),
+            name: hit.name.clone(),
+            avatar: hit.avatar_url.clone(),
+        }),
+        (None, None) => None,
+    }
 }
 
 fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {

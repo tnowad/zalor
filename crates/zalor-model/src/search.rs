@@ -181,8 +181,11 @@ pub fn searchable_text(body: &MessageBody) -> Option<String> {
 /// A person or a group found by name.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NameHit {
-    /// The conversation to open; `None` for a contact the account has not written to.
+    /// The conversation to open; `None` for a contact the account has not written to (opened
+    /// with [`crate::State::open_direct`] through [`NameHit::user`]).
     pub conv: Option<ConvId>,
+    /// The person, for a contact (`None` for a group).
+    pub user: Option<UserId>,
     pub name: String,
     pub avatar_url: Option<String>,
     pub ranges: Vec<Range<usize>>,
@@ -234,6 +237,7 @@ pub fn search(state: &State, raw: &str) -> SearchResults {
             seen.push(p.user_id.clone());
             out.contacts.push(NameHit {
                 conv: state.direct_conversation(&p.user_id).cloned(),
+                user: Some(p.user_id.clone()),
                 name: p.display_name.clone(),
                 avatar_url: p.avatar_url.clone(),
                 ranges: q.ranges(&p.display_name),
@@ -247,6 +251,10 @@ pub fn search(state: &State, raw: &str) -> SearchResults {
         };
         let hit = NameHit {
             conv: Some(c.id.clone()),
+            user: match &c.kind {
+                ConversationKind::Direct { peer } => Some(peer.clone()),
+                ConversationKind::Group { .. } => None,
+            },
             name: c.name.clone(),
             avatar_url: c.avatar_url.clone(),
             ranges: q.ranges(&c.name),

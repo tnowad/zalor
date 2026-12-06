@@ -26,6 +26,8 @@ pub struct InfoPanel {
     /// What [`collect`] found, for the conversation and window revision it was built from:
     /// scanning every loaded message for links each frame was a hot spot with long histories.
     shared: Option<(ConvId, u64, Shared)>,
+    /// The Mute button's choices, until the window takes them ([`InfoPanel::take_mutes`]).
+    mutes: Vec<crate::mute::MuteRequest>,
 }
 
 /// Pictures (name, url, video), files and links of the loaded messages, newest first.
@@ -119,6 +121,11 @@ impl InfoPanel {
         (close || response.should_close(), intents)
     }
 
+    /// The Mute button's choices since the last call: the same mutes as the chat list's menu.
+    pub(crate) fn take_mutes(&mut self) -> Vec<crate::mute::MuteRequest> {
+        std::mem::take(&mut self.mutes)
+    }
+
     /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
         let p = theme::palette(ui);
@@ -157,7 +164,11 @@ impl InfoPanel {
                 );
             });
             ui.add_space(16.0);
-            quick_actions(ui, group, c.is_pinned());
+            let muted =
+                crate::mute::is_muted(ui.ctx(), conv.as_str(), crate::time_fmt::now().millis());
+            if let Some(request) = quick_actions(ui, conv, group, c.is_pinned(), muted) {
+                self.mutes.push(request);
+            }
             ui.add_space(12.0);
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
@@ -280,12 +291,31 @@ impl InfoPanel {
     }
 }
 
-/// Mute, pin, add members (groups) and settings. None has a model command yet.
+/// Mute, pin, add members (groups) and settings. Mute opens the chat list menu's choices (or
+/// turns notifications back on) and returns the choice; the others have no command yet.
 #[expect(clippy::cast_precision_loss, reason = "at most four buttons")]
-fn quick_actions(ui: &mut Ui, group: bool, pinned: bool) {
+fn quick_actions(
+    ui: &mut Ui,
+    conv: &ConvId,
+    group: bool,
+    pinned: bool,
+    muted: bool,
+) -> Option<crate::mute::MuteRequest> {
     let p = theme::palette(ui);
+    let mut request = None;
     let mut actions = vec![
-        (icons::BELL_SLASH, t("info.mute")),
+        (
+            if muted {
+                icons::BELL
+            } else {
+                icons::BELL_SLASH
+            },
+            if muted {
+                t("mute.turn_on")
+            } else {
+                t("info.mute")
+            },
+        ),
         (
             icons::PUSH_PIN,
             if pinned {
@@ -322,9 +352,35 @@ fn quick_actions(ui: &mut Ui, group: bool, pinned: bool) {
             p.text_secondary,
         );
         let hit = Rect::from_center_size(Pos2::new(x, rect.center().y), vec2(cell, 64.0));
-        ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::hover())
-            .on_hover_text(tf("info.coming_soon", &[("label", label)]));
+        if i > 0 {
+            ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::hover())
+                .on_hover_text(tf("info.coming_soon", &[("label", label)]));
+            continue;
+        }
+        // Mute: the same choices as the chat list's row menu.
+        let button = ui
+            .interact(hit, ui.scope_id().with(("quick", "mute")), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if muted {
+            if button.clicked() {
+                request = Some(crate::mute::MuteRequest {
+                    conv: conv.as_str().to_owned(),
+                    choice: None,
+                });
+            }
+        } else {
+            egui::Popup::menu(&button).show(|ui| {
+                if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
+                    request = Some(crate::mute::MuteRequest {
+                        conv: conv.as_str().to_owned(),
+                        choice: Some(choice),
+                    });
+                    ui.close();
+                }
+            });
+        }
     }
+    request
 }
 
 #[expect(clippy::cast_precision_loss, reason = "at most eight tiles")]

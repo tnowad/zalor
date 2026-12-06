@@ -368,7 +368,7 @@ fn the_row_menu_draws_its_items() {
     let mut menu = MenuOutput::default();
     let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
         let core = model.lock();
-        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("a"), &mut menu);
+        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("a"), false, &mut menu);
     });
     out.textures_delta.clear();
     let all = texts(&out);

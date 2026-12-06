@@ -561,6 +561,16 @@ fn search_groups_contacts_groups_and_messages() {
             .iter()
             .any(|c| c.name == "Cẩm Anh" && c.conv.is_none())
     );
+    assert!(r.groups.iter().all(|g| g.user.is_none()));
+
+    // A contact with no chat opens a local one with `open_direct`, as the contacts pages do.
+    let carol = r.contacts.iter().find(|c| c.conv.is_none()).unwrap();
+    assert_eq!(carol.user, Some(UserId::new("carol")));
+    let (opened, _) = s
+        .open_direct(carol.user.as_ref().unwrap(), Some(&carol.name), None)
+        .expect("a local chat");
+    assert_eq!(s.active(), Some(&opened));
+    assert_eq!(s.conversation(&opened).unwrap().name, "Cẩm Anh");
 }
 
 #[test]

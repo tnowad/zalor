@@ -145,9 +145,12 @@ pub struct UiApp {
 }
 
 impl UiApp {
-    /// Puts the cursor in the global search box on the next frame. The shortcut registry calls
-    /// this for Ctrl+F.
+    /// Puts the cursor in the global search box on the next frame, showing the chat list (the
+    /// Messages section, the sidebar unfolded). The shortcut registry's Ctrl+F
+    /// ([`crate::shortcuts::Action::FocusSearch`]) lands here.
     pub fn focus_search(&mut self) {
+        self.section = Section::Messages;
+        self.prefs.sidebar_collapsed = false;
         self.chat_list.focus_search();
     }
 
@@ -684,6 +687,20 @@ impl UiApp {
         }
     }
 
+    /// Mutes or unmutes conversations, from the chat list's row menu or the info panel's Mute.
+    fn apply_mutes(&mut self, requests: Vec<crate::mute::MuteRequest>) {
+        if requests.is_empty() {
+            return;
+        }
+        let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
+        for request in requests {
+            match request.choice {
+                Some(choice) => mutes.mute(&request.conv, choice.until(chrono::Local::now())),
+                None => mutes.unmute(&request.conv),
+            }
+        }
+    }
+
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
     fn run_shortcut(&mut self, ctx: &egui::Context, core: &mut ModelCore, action: Action) {
         // Behind a modal dialog only the help and the settings keys are live.
@@ -701,13 +718,11 @@ impl UiApp {
             }
             Action::OpenSettings => self.dialog = Some(Dialog::Settings(Page::default())),
             Action::FocusSearch => {
-                self.section = Section::Messages;
-                self.prefs.sidebar_collapsed = false;
                 if self.mode.single_pane() {
                     // The list is the pane that has the search field.
                     core.state_mut().close_conversation();
                 }
-                self.chat_list.focus_search();
+                self.focus_search();
             }
             Action::NewGroup => {
                 self.section = Section::Messages;
@@ -839,13 +854,8 @@ impl UiApp {
         if let Some(jump) = self.chat_list.drive(ui.ctx(), core) {
             self.pending_jump = Some((jump, time_fmt::now()));
         }
-        for request in self.chat_list.take_mutes() {
-            let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
-            match request.choice {
-                Some(choice) => mutes.mute(&request.conv, choice.until(chrono::Local::now())),
-                None => mutes.unmute(&request.conv),
-            }
-        }
+        let mutes = self.chat_list.take_mutes();
+        self.apply_mutes(mutes);
         if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
             match core.state_mut().create_group(group) {
                 Ok(command) => core.dispatch(command),
@@ -932,6 +942,8 @@ impl UiApp {
                 self.tools.handle(core, intent);
             }
         }
+        let mutes = self.info.take_mutes();
+        self.apply_mutes(mutes);
     }
 
     /// The open conversation, with the docked info panel in the wide layout.
