@@ -47,8 +47,10 @@ if [[ -z $tool ]]; then
 fi
 
 # Libraries the binary may link from the host (see above): the glibc family, libgcc_s and
-# libasound are on the excludelist; libdbus-1 is not, but every desktop system ships it.
-host_libs='^(libc|libm|libdl|librt|libpthread|libgcc_s|ld-linux[-a-z0-9_]*|libdbus-1|libasound)\.so(\.[0-9]+)*$'
+# libasound are on the excludelist; libdbus-1 is not, but every desktop system ships it. The
+# desktop stack also links GBM, XCB, PipeWire and the C++ runtime directly; those are standard
+# on any desktop and must come from the host (PipeWire and ALSA load plugins from host paths).
+host_libs='^(libc|libm|libdl|librt|libpthread|libgcc_s|libstdc\+\+|ld-linux[-a-z0-9_]*|libdbus-1|libasound|libgbm|libxcb|libpipewire-0\.3)\.so(\.[0-9]+)*$'
 if command -v readelf >/dev/null; then
     unexpected=$(readelf -d "$bin_dir/zalor-desktop" \
         | sed -n 's/.*(NEEDED).*\[\(.*\)\]/\1/p' | grep -Ev "$host_libs" || true)
