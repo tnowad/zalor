@@ -17,6 +17,7 @@ common.recent = Recently used
 common.search_friends = Search friends
 common.save_downloads = Save to Downloads
 common.open_browser = Open in the browser
+common.copy_link = Copy link
 common.photo = Photo
 common.reply = Reply
 common.nobody = Nobody

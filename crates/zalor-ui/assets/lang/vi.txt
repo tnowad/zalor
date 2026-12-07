@@ -17,6 +17,7 @@ common.recent = Dùng gần đây
 common.search_friends = Tìm bạn bè
 common.save_downloads = Lưu vào Tải xuống
 common.open_browser = Mở trong trình duyệt
+common.copy_link = Sao chép liên kết
 common.photo = Hình ảnh
 common.reply = Trả lời
 common.nobody = Không có ai

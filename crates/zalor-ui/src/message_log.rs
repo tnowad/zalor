@@ -2342,8 +2342,8 @@ fn hover_actions(
     actions
 }
 
-/// The bubble's menu: the reaction palette, Pin/Unpin, Reply, Copy text, and Save / Open for
-/// attachments.
+/// The bubble's menu: the reaction palette, Pin/Unpin, Reply, Copy text, and Save / Open / Copy link
+/// for attachments.
 fn menu_items(
     ui: &mut Ui,
     state: &State,
@@ -2410,34 +2410,7 @@ fn menu_items(
         ui.ctx().copy_text(text.to_owned());
         ui.close();
     }
-    if let MessageBody::Attachment(a) = &m.body
-        && let Some(url) = a.viewer_url()
-    {
-        let name = if a.name.is_empty() || a.kind.picture_size().is_some() {
-            url.split(['?', '#'])
-                .next()
-                .and_then(|p| p.rsplit('/').next())
-                .filter(|n| n.contains('.'))
-                .unwrap_or("download")
-                .to_owned()
-        } else {
-            a.name.clone()
-        };
-        if matches!(a.kind, AttachmentKind::Video { .. }) {
-            video_menu(ui, url, &name, actions);
-        }
-        if ui.button(t("common.save_downloads")).clicked() {
-            actions.push(LogAction::SaveFile {
-                url: url.to_owned(),
-                name,
-            });
-            ui.close();
-        }
-        if ui.button(t("common.open_browser")).clicked() {
-            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-            ui.close();
-        }
-    }
+    attachment_items(ui, m, actions);
     if reactable {
         ui.separator();
         if ui
@@ -2451,6 +2424,44 @@ fn menu_items(
             actions.push(LogAction::DeleteForMe(m.uid));
             ui.close();
         }
+    }
+}
+
+/// An attachment's menu items: Play / Open, Save, Open in the browser and Copy link.
+fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
+    let MessageBody::Attachment(a) = &m.body else {
+        return;
+    };
+    let Some(url) = a.viewer_url() else {
+        return;
+    };
+    let name = if a.name.is_empty() || a.kind.picture_size().is_some() {
+        url.split(['?', '#'])
+            .next()
+            .and_then(|p| p.rsplit('/').next())
+            .filter(|n| n.contains('.'))
+            .unwrap_or("download")
+            .to_owned()
+    } else {
+        a.name.clone()
+    };
+    if matches!(a.kind, AttachmentKind::Video { .. }) {
+        video_menu(ui, url, &name, actions);
+    }
+    if ui.button(t("common.save_downloads")).clicked() {
+        actions.push(LogAction::SaveFile {
+            url: url.to_owned(),
+            name,
+        });
+        ui.close();
+    }
+    if ui.button(t("common.open_browser")).clicked() {
+        ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+        ui.close();
+    }
+    if ui.button(t("common.copy_link")).clicked() {
+        ui.ctx().copy_text(url.to_owned());
+        ui.close();
     }
 }
 
