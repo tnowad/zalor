@@ -5,9 +5,10 @@
 //! used emoji first.
 //!
 //! Emoji are drawn from Zalo's sprite sheet once the client has it ([`crate::emoji_art`]);
-//! before that, or without it, they render with egui's bundled monochrome emoji fonts (`NotoEmoji` and `emoji-icon-font`, the
-//! `monochrome_emoji_fonts` feature) until colour emoji are enabled (docs/ui-reference.md §5
-//! step 2). The lists avoid variation selectors (U+FE0F) and ZWJ
+//! before that, or without it, they render with the bundled colour emoji font (Noto Color
+//! Emoji, `assets/fonts/Noto-COLRv1.ttf`, via epaint's `color_fonts` feature) and egui's
+//! monochrome fallbacks (`NotoEmoji` and `emoji-icon-font`, the `monochrome_emoji_fonts`
+//! feature). The lists avoid variation selectors (U+FE0F) and ZWJ
 //! sequences, which those fonts cannot shape; a test checks that every one has glyphs.
 
 use crate::i18n::t;

@@ -108,9 +108,11 @@ Done:
 - Media and rich text: photo/file/contact/bank-card sends, voice and video message
   playback, emoji, styled text, mentions and replies.
 - Calls (1-1 and group), E2EE, and Sync V2 ("sync messages from phone") in the app.
+- Window placement (saved and restored) and the crash start guard (`--safe-mode`); colour emoji
+  (Noto Color Emoji COLRv1).
 
-Not done: window placement, craft-ui (and the rest of craft-libs; the app keeps its
-own settings and single-instance modules).
+Not done: craft-ui (and the rest of craft-libs; the app keeps its own settings and
+single-instance modules).
 
 ## Next steps
 1. Live testing with a throwaway account: CLI (`login`, `chats`, `tail`, `send`) and
@@ -122,7 +124,7 @@ own settings and single-instance modules).
    then move those calls and events out of "unverified".
 4. The Vietnamese IME matrix (`docs/stage2-ui.md` §3.1) on Wayland, X11, Windows
    and macOS.
-5. Packaging: AppImage/deb/rpm, MSI, DMG.
+5. Packaging: Windows MSI, and a signed apt/rpm repository for the `.deb`/`.rpm` packages.
 
 Housekeeping found during the 2026-12-06 cleanup: `deny.toml` ignores two advisories
 that need real fixes, `chrono` unmaintained (move zalor-ui/zalor-cli to jiff or time)

@@ -87,8 +87,21 @@ markers.
 macOS writes the LaunchAgent `~/Library/LaunchAgents/io.github.tnowad.Zalor.plist`; Windows sets
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\zalor` with `reg.exe`. Start minimised adds
 `--minimized`, which closes the window to the tray as soon as the tray is up (never without a tray).
-The entry is rewritten at each start so it follows the program if it moves. Not handled: Flatpak and
-Snap sandboxes (they need the autostart portal).
+On the host the entry is rewritten at each start so it follows the program if it moves.
+
+Inside a sandbox that entry is private to the sandbox and never read by the host, so the mechanism
+changes:
+
+- Flatpak uses the freedesktop Background portal (`org.freedesktop.portal.Background`, through the
+  `ashpd` crate). The first time the switch is turned on the desktop asks the user for permission;
+  the request is made on a thread so the window does not block. If the user declines, the switch is
+  turned back off. The entry is not rewritten at startup (that would ask for permission on every
+  launch).
+- Snap does not support start at login: the confinement has no equivalent portal, so the switch is
+  reported as unsupported and turned back off.
+
+`packaging/flatpak/cargo-sources.json` is not committed; the release flow regenerates it whenever
+`Cargo.lock` changes.
 
 ## Keyboard shortcuts
 

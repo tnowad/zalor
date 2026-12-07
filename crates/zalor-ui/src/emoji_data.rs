@@ -1,6 +1,7 @@
-//! Generated emoji table for the picker: single code points that egui's bundled emoji fonts
-//! (`NotoEmoji`, `emoji-icon-font`) can draw, grouped by category, with their Unicode character
-//! names (lowercase) for search. Generated from Python's `unicodedata` and the fonts' cmaps.
+//! Generated emoji table for the picker: single code points that the bundled emoji fonts
+//! (Noto Color Emoji, `NotoEmoji`, `emoji-icon-font`) can draw, grouped by category, with their
+//! Unicode character names (lowercase) for search. Generated from Python's `unicodedata` and the
+//! fonts' cmaps.
 
 /// One picker category: `(key, title, [(emoji, name)])`.
 pub type Category = (

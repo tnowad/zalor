@@ -86,6 +86,7 @@ mod video_viewer;
 mod voice;
 mod widget_card;
 mod widgets;
+mod window_state;
 mod wiring;
 
 pub use app::UiApp;
@@ -100,6 +101,7 @@ pub use shell::{
     CallNotice, Desktop, DesktopHooks, MessageNotice, ShellRequest, ShellSender, ShellStatus,
     shell_channel,
 };
+pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 
 use app::WindowSpec;
@@ -115,6 +117,10 @@ pub struct LaunchOptions {
     pub title: String,
     /// Layout preferences saved by the app (see [`DesktopHooks::prefs_changed`]).
     pub prefs: UiPrefs,
+    /// Saved placement of the main window; `None` = default size, compositor position.
+    pub window: Option<WindowState>,
+    /// The start guard found a previous crash (or `--safe-mode`): prefer a software adapter.
+    pub safe_mode: bool,
 }
 
 impl Default for LaunchOptions {
@@ -123,6 +129,8 @@ impl Default for LaunchOptions {
             app_id: "zalor".to_owned(),
             title: "zalor".to_owned(),
             prefs: UiPrefs::default(),
+            window: None,
+            safe_mode: false,
         }
     }
 }
@@ -152,6 +160,7 @@ pub fn launch(
         title: options.title.clone(),
         app_id: options.app_id.clone(),
     };
+    let prefs = options.prefs.sanitized();
     let mut parts = Some((model, desktop));
     let wayland = wayland_session(|var| std::env::var_os(var));
     let attempts = [
@@ -163,61 +172,109 @@ pub fn launch(
     ];
     // eframe's windowless root needs Wayland on Linux/BSD; on X11 it would only log an error.
     let skip = usize::from(cfg!(all(unix, not(target_os = "macos"))) && !wayland);
+    // A failure before the app is created may be the GPU: retry once on a safer adapter, unless
+    // safe mode asked for one from the start.
+    let gpu_modes: &[bool] = if options.safe_mode {
+        &[true]
+    } else {
+        &[false, true]
+    };
     let mut last = None;
-    for (root, surface) in attempts.into_iter().skip(skip) {
-        let mut created = false;
-        let native = eframe::NativeOptions {
-            viewport: window.builder(None),
-            root_viewport_mode: root,
-            // Lets a failed windowless start return here and try the windowed root.
-            run_and_return: true,
-            ..Default::default()
-        };
-        let result = eframe::run_native(
-            &options.title,
-            native,
-            Box::new(|cc| {
-                created = true;
-                fonts::install(&cc.egui_ctx);
-                // Segoe UI, the official client's face, when the system has it (never bundled).
-                system_font::spawn_discovery(&cc.egui_ctx);
-                theme::apply(&cc.egui_ctx);
-                // The zoom keys are handled by the app (layout::zoom_keys), once per press. The
-                // zoom multiplies the display's own scale factor, which eframe applies.
-                cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-                let prefs = options.prefs.sanitized();
-                cc.egui_ctx.set_zoom_factor(prefs.zoom);
-                waker.attach(&cc.egui_ctx);
-                let (model, mut desktop) = parts.take().ok_or("the UI was already created")?;
-                // The saved theme and language are in effect from the first frame.
-                let app_prefs = desktop.as_mut().and_then(|d| d.hooks.app_prefs());
-                if let Some(app_prefs) = &app_prefs {
-                    cc.egui_ctx.set_theme(app_prefs.theme.preference());
-                    i18n::set_language(app_prefs.effective_language());
+    'gpu: for &safe in gpu_modes {
+        for (root, surface) in attempts.iter().copied().skip(skip) {
+            let mut created = false;
+            let native = eframe::NativeOptions {
+                viewport: window.builder(options.window.as_ref(), prefs.zoom),
+                root_viewport_mode: root,
+                // Lets a failed windowless start return here and try the windowed root.
+                run_and_return: true,
+                wgpu_options: gpu_configuration(safe),
+                ..Default::default()
+            };
+            let result = eframe::run_native(
+                &options.title,
+                native,
+                Box::new(|cc| {
+                    created = true;
+                    fonts::install(&cc.egui_ctx);
+                    // Segoe UI, the official client's face, when the system has it (never bundled).
+                    system_font::spawn_discovery(&cc.egui_ctx);
+                    theme::apply(&cc.egui_ctx);
+                    // The zoom keys are handled by the app (layout::zoom_keys), once per press. The
+                    // zoom multiplies the display's own scale factor, which eframe applies.
+                    cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+                    cc.egui_ctx.set_zoom_factor(prefs.zoom);
+                    waker.attach(&cc.egui_ctx);
+                    let (model, mut desktop) = parts.take().ok_or("the UI was already created")?;
+                    // The saved theme and language are in effect from the first frame.
+                    let app_prefs = desktop.as_mut().and_then(|d| d.hooks.app_prefs());
+                    if let Some(app_prefs) = &app_prefs {
+                        cc.egui_ctx.set_theme(app_prefs.theme.preference());
+                        i18n::set_language(app_prefs.effective_language());
+                    }
+                    let mut app = UiApp::with_surface(model, surface, window.clone())
+                        .with_window_state(options.window.unwrap_or_default())
+                        .with_prefs(prefs);
+                    if let Some(app_prefs) = app_prefs {
+                        app = app.with_app_prefs(app_prefs);
+                    }
+                    log::info!("window surface: {surface:?}");
+                    Ok(Box::new(match desktop {
+                        Some(desktop) => app.with_desktop(desktop),
+                        None => app,
+                    }))
+                }),
+            );
+            match result {
+                Err(e) if !created && root == RootViewportMode::Windowless => {
+                    log::info!("no windowless root here ({e}); the window is the root viewport");
+                    last = Some(e);
                 }
-                let mut app = UiApp::with_surface(model, surface, window.clone()).with_prefs(prefs);
-                if let Some(app_prefs) = app_prefs {
-                    app = app.with_app_prefs(app_prefs);
+                Err(e) if !created => {
+                    // Nothing was created, so a retry can still start: try the safer GPU once.
+                    log::info!("the window could not start ({e})");
+                    last = Some(e);
+                    continue 'gpu;
                 }
-                log::info!("window surface: {surface:?}");
-                Ok(Box::new(match desktop {
-                    Some(desktop) => app.with_desktop(desktop),
-                    None => app,
-                }))
-            }),
-        );
-        match result {
-            Err(e) if !created && root == RootViewportMode::Windowless => {
-                log::info!("no windowless root here ({e}); the window is the root viewport");
-                last = Some(e);
+                Err(e) => return Err(e),
+                Ok(()) => return Ok(surface),
             }
-            Err(e) => return Err(e),
-            Ok(()) => return Ok(surface),
         }
     }
     Err(last.unwrap_or_else(|| {
         eframe::Error::UnsupportedConfiguration("no window surface could be started".into())
     }))
+}
+
+/// The wgpu configuration eframe starts with. In safe mode a custom adapter selector prefers a
+/// software (CPU) or integrated GPU that can present to the window, so a machine whose discrete
+/// GPU driver crashes on startup still runs.
+fn gpu_configuration(safe: bool) -> eframe::WgpuConfiguration {
+    let mut config = eframe::WgpuConfiguration::default();
+    if safe && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
+        let selector: eframe::egui_wgpu::NativeAdapterSelectorMethod = std::sync::Arc::new(
+            |adapters: &[eframe::wgpu::Adapter], surface: Option<&eframe::wgpu::Surface<'_>>| {
+                use eframe::wgpu::DeviceType;
+                let rank = |device_type: DeviceType| match device_type {
+                    DeviceType::Cpu => 0,
+                    DeviceType::IntegratedGpu => 1,
+                    DeviceType::VirtualGpu => 2,
+                    DeviceType::Other => 3,
+                    DeviceType::DiscreteGpu => 4,
+                };
+                adapters
+                    .iter()
+                    .filter(|adapter| {
+                        surface.is_none_or(|surface| adapter.is_surface_supported(surface))
+                    })
+                    .min_by_key(|adapter| rank(adapter.get_info().device_type))
+                    .cloned()
+                    .ok_or_else(|| "no adapter can present to the window".to_owned())
+            },
+        );
+        setup.native_adapter_selector = Some(selector);
+    }
+    config
 }
 
 /// Whether winit will connect to Wayland: it does when `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is

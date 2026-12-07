@@ -10,6 +10,8 @@ binary `zalor`) are packaged, and how to build each package locally. The release
 | Linux tarball (x86_64, aarch64) | both binaries, desktop file, metainfo, icons | `packaging/linux/install-files.sh` |
 | Flatpak | desktop app | `packaging/flatpak/io.github.tnowad.Zalor.yml` |
 | Arch package | both binaries | `packaging/arch/PKGBUILD` |
+| Debian/Ubuntu `.deb` (x86_64, aarch64) | both binaries, desktop file, metainfo, icons | `packaging/linux/build-deb-rpm.sh` (cargo-deb) |
+| Fedora/RHEL `.rpm` (x86_64, aarch64) | same | `packaging/linux/build-deb-rpm.sh` (cargo-generate-rpm) |
 | Windows installer (NSIS, x86_64) | desktop app | cargo-packager, `[package.metadata.packager]` in `apps/zalor/Cargo.toml` |
 | Windows zip (x86_64) | both binaries | release workflow |
 | macOS `.app` and `.dmg` (universal) | desktop app | `packaging/macos/build-macos.sh` (cargo-packager for the `.app`) |
@@ -57,11 +59,16 @@ cargo build --release --locked -p zalor -p zalor-cli
 
 On Linux this needs `pkg-config`, the D-Bus headers (`libdbus-1-dev` on Debian/Ubuntu, `dbus`
 on Arch) for the keyring backend and the ALSA headers (`libasound2-dev` / `alsa-lib`) for call
-audio (cpal, via `zalo-call-media`):
+audio (cpal, via `zalo-call-media`). The default features also pull the screen-share/screenshot
+and camera stacks, so a from-scratch build additionally needs the PipeWire, GBM, DRM, EGL, XCB
+and Wayland headers, `libclang` and a C++ compiler:
 
 ```sh
-sudo apt-get install pkg-config libdbus-1-dev libasound2-dev   # Debian, Ubuntu
-sudo pacman -S --needed pkgconf clang dbus alsa-lib libpipewire # Arch (nasm optional)
+sudo apt-get install pkg-config libdbus-1-dev libasound2-dev \
+    libpipewire-0.3-dev libgbm-dev libdrm-dev libegl1-mesa-dev \
+    libxcb1-dev libwayland-dev libclang-dev g++   # Debian, Ubuntu
+sudo pacman -S --needed pkgconf clang gcc dbus alsa-lib libpipewire libgbm libdrm \
+    mesa libxcb wayland                            # Arch (nasm optional)
 ```
 
 Video calls add a C++ compiler (OpenH264 is compiled from source by `openh264-sys2`; `nasm`
@@ -72,10 +79,22 @@ royalty-free licence applies only to the OpenH264 binaries Cisco distributes, no
 build. Distributors in countries where that matters can switch `openh264` to its `libloading`
 feature and load Cisco's `libopenh264` at runtime instead.
 
-`zalor-desktop` links only glibc, libgcc, libdbus-1 and libasound; the CLI does not need ALSA.
-winit and wgpu load Wayland, X11, xkbcommon, Vulkan and GL with `dlopen` at runtime. ALSA
-reaches PipeWire or PulseAudio through the host's ALSA plugins (`pipewire-alsa` or
+`zalor-desktop` is expected to link the glibc family, libgcc, libdbus-1 and libasound (the CLI
+does not need ALSA); winit and wgpu load Wayland, X11, xkbcommon, Vulkan and GL with `dlopen` at
+runtime. ALSA reaches PipeWire or PulseAudio through the host's ALSA plugins (`pipewire-alsa` or
 `pulseaudio-alsa` on Arch, preinstalled on most desktop distributions).
+
+> **Dependency list and AppImage allowlist may be stale.** The sentence above predates the
+> `screen-share`/screenshot stack (`xcap`) being a default feature. `xcap`'s Linux dependencies
+> (PipeWire, Wayland, XCB) are unconditional even though it is built with
+> `default-features = false`, so `readelf -d target/release/zalor-desktop` is expected to show
+> direct `NEEDED` entries such as `libpipewire-0.3.so.0`, `libwayland-client.so.0`,
+> `libxcb.so.1` and (from OpenH264) `libstdc++.so.6`; the graphics stack may add
+> `libspa-0.2.so.0`, `libgbm.so.1`, `libdrm.so.2` and `libEGL.so.1`. If it does,
+> `packaging/appimage/build-appimage.sh`'s `host_libs` allowlist rejects the build (bundle the
+> libraries or extend the allowlist), and the `.deb`/`.rpm` `$auto` dependencies will correctly
+> include them. This was not verified here because a release build needs the headers above:
+> check `readelf -d` on a real build before publishing.
 
 ## Linux
 
@@ -163,6 +182,57 @@ It packs `git archive` output as the tarball the PKGBUILD expects, so makepkg sk
 For a release: bump `pkgver`, tag, then `updpkgsums` to replace `SKIP` with the tarball hash.
 The same file works for the AUR once the repository URL is real.
 
+### Debian (.deb) and Fedora/RHEL (.rpm)
+
+Both packages come from `packaging/linux/build-deb-rpm.sh`, which wraps two Cargo subcommands:
+[cargo-deb](https://github.com/kornelski/cargo-deb) 3.8.0 and
+[cargo-generate-rpm](https://github.com/cat-in-136/cargo-generate-rpm) 0.21.1. They need no
+debhelper, rpmbuild or root rights, and read their metadata from `[package.metadata.deb]` and
+`[package.metadata.generate-rpm]` in `apps/zalor/Cargo.toml`.
+
+Prerequisites: the release build above, `dpkg-dev` (for `dpkg-shlibdeps`, which cargo-deb runs
+for `depends = "$auto"`) and the two tools:
+
+```sh
+sudo apt-get install dpkg-dev
+cargo install --locked cargo-deb@3.8.0 cargo-generate-rpm@0.21.1
+```
+
+Build:
+
+```sh
+cargo build --release --locked -p zalor -p zalor-cli
+packaging/linux/build-deb-rpm.sh                  # -> target/packages/
+packaging/linux/build-deb-rpm.sh target/release dist
+```
+
+The script checks both binaries, refuses to run without the tools, and writes
+`zalor_<version>-1_<arch>.deb` and `zalor-<version>-1.<arch>.rpm`. `BIN_DIR` may point at another
+directory: the binaries are staged so `--no-build` packages them. Inspect and install:
+
+```sh
+dpkg-deb --info dist/*.deb && dpkg-deb --contents dist/*.deb
+sudo apt install ./dist/*.deb
+rpm -qip dist/*.rpm && rpm -qlp dist/*.rpm
+sudo dnf install ./dist/*.rpm
+```
+
+Runtime dependencies are derived from the binaries: cargo-deb uses `dpkg-shlibdeps` (the build
+host must have the shared libraries installed, or `$auto` fails), and cargo-generate-rpm uses
+`find-requires` when present, otherwise `ldd`. `hicolor-icon-theme` is a hard dependency; a
+desktop portal, a keyring, an ALSA plugin, the Vulkan loader and drivers are recommendations. The
+desktop file and metainfo are installed without a `postinst`, so `desktop-file-utils` and the
+AppStream cache pick them up on the next refresh.
+
+A semver pre-release cannot be used verbatim in an RPM `Version` (the `-` separates version and
+release), so the wrapper maps `0.2.0-rc.1` to the RPM version `0.2.0~rc.1`, which sorts before
+`0.2.0`. The `.deb` keeps the cargo version.
+
+**glibc baseline.** The release binaries, and therefore both packages, are built on Ubuntu 22.04
+with glibc 2.35, so the floor is Debian 12+, Ubuntu 22.04+, Fedora 36+ and equivalents. Do not
+build the packages on a newer distribution unless you intend to raise that floor. Both packages
+are architecture-specific (`amd64`/`arm64`, `x86_64`/`aarch64`), not `noarch`.
+
 ## Windows
 
 The NSIS installer comes from [cargo-packager](https://github.com/crabnebula-dev/cargo-packager)
@@ -217,7 +287,8 @@ System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Ap
    a `<release>` to the metainfo.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `release.yml` checks the tag against the workspace version, builds:
-   - Linux x86_64 (`ubuntu-22.04`) and aarch64 (`ubuntu-22.04-arm`): AppImage and tarball;
+   - Linux x86_64 (`ubuntu-22.04`) and aarch64 (`ubuntu-22.04-arm`): AppImage, tarball, `.deb`
+     and `.rpm`;
    - Flatpak bundle (x86_64; allowed to fail without blocking the release);
    - macOS universal (`macos-14`): dmg and CLI tarball;
    - Windows x86_64: NSIS installer and zip;

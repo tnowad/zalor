@@ -485,9 +485,11 @@ bar (in `conversation.rs`, `app.rs` and zalor-model). To avoid conflicts:
     identification-card, selection, text-aa, lightning, check, checks, caret-down, dots-three,
     thumbs-up, paper-plane-right, arrow-clockwise, x, download-simple, file, play).
     Update `deny.toml` / packaging licence lists if they enumerate bundled assets.
-- Optional later: **Noto Color Emoji** (OFL 1.1, ~10 MB COLRv1) for reactions and the picker,
-  only if the fork's epaint colour-font support is enabled (see `docs/stage2-ui.md` §3 table,
-  "Colour emoji"). Until then emoji render monochrome via egui's default fonts.
+- **Noto Color Emoji 2.057** (Unicode 18.0, SIL OFL 1.1, ~5.0 MB COLRv1) is bundled as
+  `assets/fonts/Noto-COLRv1.ttf` with its `NotoColorEmoji-OFL.txt`, after Inter and before the
+  monochrome `NotoEmoji-Regular` in the proportional family. The fork's epaint `color_fonts`
+  feature (see `docs/stage2-ui.md` §3 table, "Colour emoji") is enabled, so UI text renders
+  colour emoji. The picker and reactions still prefer Zalo's sprite sheet when it is loaded.
 - Do not bundle any official artwork, wordmark, mascot or sticker image.
 
 ### Step 3. Chat-list row polish (`chat_list.rs` only)

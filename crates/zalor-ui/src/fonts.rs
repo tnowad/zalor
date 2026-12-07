@@ -25,12 +25,18 @@ pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold
 /// Phosphor Icons, regular weight (`Phosphor.ttf` as shipped in the egui-phosphor 0.15 crate).
 pub const PHOSPHOR: &[u8] = include_bytes!("../assets/fonts/Phosphor.ttf");
 
+/// Noto Color Emoji 2.057 (Unicode 18.0), `COLRv1`, SIL OFL 1.1,
+/// `assets/fonts/NotoColorEmoji-OFL.txt`.
+pub const NOTO_COLOR_EMOJI: &[u8] = include_bytes!("../assets/fonts/Noto-COLRv1.ttf");
+
 /// The font name of Inter in [`definitions`].
 pub const INTER: &str = "Inter";
 /// The font name of `Inter-SemiBold` in [`definitions`].
 pub const INTER_SEMIBOLD_NAME: &str = "Inter-SemiBold";
 /// The font name of the icon font in [`definitions`].
 pub const PHOSPHOR_NAME: &str = "Phosphor";
+/// The font name of Noto Color Emoji in [`definitions`].
+pub const NOTO_COLOR_EMOJI_NAME: &str = "NotoColorEmoji";
 
 /// `FontFamily::Name` of the semibold family: `Inter-SemiBold`, then the proportional fallbacks.
 pub const SEMIBOLD_FAMILY: &str = "inter-semibold";
@@ -39,9 +45,9 @@ pub const SEMIBOLD_FAMILY: &str = "inter-semibold";
 pub const VIETNAMESE_SAMPLE: &str = "Tiếng Việt ổ ạ ữ ươ Ư ỗ ặ đ Đ";
 
 /// egui's default fonts with Inter first in the proportional family and as the last monospace
-/// fallback, Phosphor as the last proportional fallback, and the [`SEMIBOLD_FAMILY`]. Also adds
-/// `FontFamily::Name("inter")` with only Inter and `FontFamily::Name("icons")` with only
-/// Phosphor, used by the tests.
+/// fallback, Noto Color Emoji before the monochrome emoji fallbacks, Phosphor as the last
+/// proportional fallback, and the [`SEMIBOLD_FAMILY`]. Also adds `FontFamily::Name("inter")` with
+/// only Inter and `FontFamily::Name("icons")` with only Phosphor, used by the tests.
 pub fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -62,8 +68,18 @@ pub fn definitions() -> FontDefinitions {
             })
             .into(),
     );
+    fonts.font_data.insert(
+        NOTO_COLOR_EMOJI_NAME.to_owned(),
+        FontData::from_static(NOTO_COLOR_EMOJI).into(),
+    );
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
     proportional.insert(0, INTER.to_owned());
+    // Before the monochrome `NotoEmoji-Regular`, or that face wins the fallback.
+    let at = proportional
+        .iter()
+        .position(|name| name == "NotoEmoji-Regular")
+        .unwrap_or(proportional.len());
+    proportional.insert(at, NOTO_COLOR_EMOJI_NAME.to_owned());
     proportional.push(PHOSPHOR_NAME.to_owned());
     let mut semibold = proportional.clone();
     semibold.insert(0, INTER_SEMIBOLD_NAME.to_owned());
@@ -134,6 +150,23 @@ mod tests {
         let proportional = &defs.families[&FontFamily::Proportional];
         assert_eq!(proportional.first().map(String::as_str), Some(INTER));
         assert_eq!(proportional.last().map(String::as_str), Some(PHOSPHOR_NAME));
+    }
+
+    #[test]
+    fn emoji_font_has_colour_glyphs() {
+        use egui::Color32;
+        let mut fonts = Fonts::new(TextOptions::default(), definitions());
+        let galley = fonts.with_pixels_per_point(1.0).layout_no_wrap(
+            "😀".into(),
+            FontId::proportional(20.0),
+            Color32::WHITE,
+        );
+        let glyph = &galley.rows[0].row.glyphs[0];
+        assert!(glyph.is_color, "colour emoji font is not enabled");
+        assert!(
+            !glyph.uv_rect.is_nothing(),
+            "colour glyph did not rasterize"
+        );
     }
 
     #[test]

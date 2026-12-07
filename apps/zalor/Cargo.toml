@@ -1,6 +1,8 @@
 [package]
 name = "zalor"
 description = "zalor desktop app (egui)"
+homepage = "https://github.com/tnowad/zalor"
+repository = "https://github.com/tnowad/zalor"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -69,6 +71,12 @@ chrono = { workspace = true, features = ["clock", "std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 ksni = { version = "0.3", default-features = false, features = ["async-io", "blocking"] }
+# Start at login inside Flatpak (docs/settings.md): the freedesktop Background portal. Only a
+# sandbox can use it, so it is a Linux dependency. `async-io` (not `tokio`) matches the zbus
+# flavour xcap already pulls in; ashpd refuses to build with both features enabled.
+ashpd = { version = "0.14", default-features = false, features = ["background", "async-io"] }
+# Blocks the portal request thread on ashpd's async API (already used by xcap).
+pollster = "1.0"
 
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
@@ -117,3 +125,82 @@ info-plist-path = "../../packaging/macos/Info.plist"
 [package.metadata.packager.nsis]
 installer-icon = "../../packaging/icons/zalor.ico"
 installer-mode = "currentUser"
+
+# Linux .deb (cargo-deb, https://github.com/kornelski/cargo-deb) and .rpm
+# (cargo-generate-rpm, https://github.com/cat-in-136/cargo-generate-rpm). Both are Cargo
+# subcommands: no debhelper, rpmbuild or root rights. packaging/linux/build-deb-rpm.sh drives
+# them; docs/packaging.md lists the prerequisites.
+#
+# cargo-deb resolves assets under target/release/ through Cargo's actual target directory and
+# every other asset relative to this crate root (apps/zalor), hence the ../../ prefixes.
+# cargo-generate-rpm resolves assets from the workspace root when run as
+# `cargo generate-rpm -p apps/zalor`.
+[package.metadata.deb]
+name = "zalor"
+maintainer = "zalor contributors <zalor@users.noreply.github.com>"
+copyright = "2026, Nguyen Minh Tuan and zalor contributors"
+license-file = ["../../packaging/debian/copyright", "0"]
+changelog = "../../packaging/debian/changelog"
+section = "net"
+priority = "optional"
+# dpkg-shlibdeps fills in the shared-library dependencies ($auto).
+depends = "$auto, hicolor-icon-theme"
+recommends = "desktop-file-utils, xdg-desktop-portal, gnome-keyring | kwalletmanager, pipewire-alsa | pulseaudio-alsa, libvulkan1, mesa-vulkan-drivers"
+assets = [
+    ["target/release/zalor-desktop", "usr/bin/", "755"],
+    ["target/release/zalor", "usr/bin/", "755"],
+    ["../../packaging/linux/io.github.tnowad.Zalor.desktop", "usr/share/applications/", "644"],
+    ["../../packaging/linux/io.github.tnowad.Zalor.metainfo.xml", "usr/share/metainfo/", "644"],
+    ["../../packaging/icons/png/16x16.png", "usr/share/icons/hicolor/16x16/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/png/24x24.png", "usr/share/icons/hicolor/24x24/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/png/32x32.png", "usr/share/icons/hicolor/32x32/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/png/48x48.png", "usr/share/icons/hicolor/48x48/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/png/64x64.png", "usr/share/icons/hicolor/64x64/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/png/128x128.png", "usr/share/icons/hicolor/128x128/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/png/256x256.png", "usr/share/icons/hicolor/256x256/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/png/512x512.png", "usr/share/icons/hicolor/512x512/apps/io.github.tnowad.Zalor.png", "644"],
+    ["../../packaging/icons/io.github.tnowad.Zalor.svg", "usr/share/icons/hicolor/scalable/apps/io.github.tnowad.Zalor.svg", "644"],
+    ["../../README.md", "usr/share/doc/zalor/README.md", "644"],
+]
+
+[package.metadata.generate-rpm]
+name = "zalor"
+license = "BSD-3-Clause"
+summary = "Unofficial native Zalo client (desktop app and CLI)"
+url = "https://github.com/tnowad/zalor"
+vendor = "zalor contributors"
+release = "1"
+# No scriptlets or shell assets, so /bin/sh is not a runtime requirement.
+require-sh = false
+assets = [
+    { source = "target/release/zalor-desktop", dest = "/usr/bin/zalor-desktop", mode = "755" },
+    { source = "target/release/zalor", dest = "/usr/bin/zalor", mode = "755" },
+    { source = "packaging/linux/io.github.tnowad.Zalor.desktop", dest = "/usr/share/applications/io.github.tnowad.Zalor.desktop", mode = "644" },
+    { source = "packaging/linux/io.github.tnowad.Zalor.metainfo.xml", dest = "/usr/share/metainfo/io.github.tnowad.Zalor.metainfo.xml", mode = "644" },
+    { source = "packaging/icons/png/16x16.png", dest = "/usr/share/icons/hicolor/16x16/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/png/24x24.png", dest = "/usr/share/icons/hicolor/24x24/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/png/32x32.png", dest = "/usr/share/icons/hicolor/32x32/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/png/48x48.png", dest = "/usr/share/icons/hicolor/48x48/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/png/64x64.png", dest = "/usr/share/icons/hicolor/64x64/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/png/128x128.png", dest = "/usr/share/icons/hicolor/128x128/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/png/256x256.png", dest = "/usr/share/icons/hicolor/256x256/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/png/512x512.png", dest = "/usr/share/icons/hicolor/512x512/apps/io.github.tnowad.Zalor.png", mode = "644" },
+    { source = "packaging/icons/io.github.tnowad.Zalor.svg", dest = "/usr/share/icons/hicolor/scalable/apps/io.github.tnowad.Zalor.svg", mode = "644" },
+    { source = "LICENSE", dest = "/usr/share/licenses/zalor/LICENSE", mode = "644", doc = true },
+    { source = "README.md", dest = "/usr/share/doc/zalor/README.md", mode = "644", doc = true },
+]
+
+# The RPM recommends mirror the .deb ones, using Fedora package names where they differ
+# (vulkan-loader, alsa-plugins-pulseaudio). They are weak dependencies, so a missing name is
+# only a warning on install.
+[package.metadata.generate-rpm.requires]
+hicolor-icon-theme = "*"
+
+[package.metadata.generate-rpm.recommends]
+"desktop-file-utils" = "*"
+"xdg-desktop-portal" = "*"
+"(gnome-keyring or kwalletmanager)" = ""
+"pipewire-alsa" = "*"
+"alsa-plugins-pulseaudio" = "*"
+"vulkan-loader" = "*"
+"mesa-vulkan-drivers" = "*"

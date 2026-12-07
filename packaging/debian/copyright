@@ -1,0 +1,130 @@
+Format: https://www.debian.org/doc/packaging-manuals/copyright-format/1.0/
+Upstream-Name: zalor
+Upstream-Contact: zalor contributors <zalor@users.noreply.github.com>
+Source: https://github.com/tnowad/zalor
+Comment: zalor is an unofficial client and is not affiliated with Zalo or VNG.
+ The complete BSD-3-Clause text is also in the upstream LICENSE file, and the
+ third-party notices with their full texts are in the "Third-party notices"
+ section of the upstream README.md (installed at /usr/share/doc/zalor/README.md).
+
+Files: *
+Copyright: 2026, Nguyen Minh Tuan
+           2024-present, Việt Nam Linux Family
+           2024-present, ngxccc
+           2024-present, doandat943
+License: BSD-3-Clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ .
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+ .
+ 2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+ .
+ 3. Neither the name of the copyright holder nor the names of its contributors
+    may be used to endorse or promote products derived from this software
+    without specific prior written permission.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+Comment: Third-party components compiled into zalor-desktop and zalor:
+ .
+ * crates/zalo-backup, crates/zalo-proto and crates/zalo-call contain code
+   ported from zalo-for-linux (https://github.com/VN-Linux-Family/zalo-for-linux),
+   BSD-3-Clause, copyright the zalor copyright holders above.
+ .
+ * Parts of crates/zalo-proto (auth, session, ws), crates/zalo-client (imei,
+   http, login::qr, api::unverified), crates/zalo-realtime (client, event) and
+   crates/zalo-sync (chunks) are ported from, or follow, zca-js
+   (https://github.com/RFS-ADRENO/zca-js, MIT, Copyright (c) 2024-2025
+   RFS-ADRENO, truong9c2208, JustKemForFun) and ctdozlite
+   (https://github.com/ctdoteam1110/ctdozlite, MIT OR Apache-2.0, used under
+   MIT, Copyright (c) 2026 ctdoteam1110 / thanhdo1110). See the MIT paragraph
+   below.
+ .
+ * crates/zalo-call-media compiles in Cisco OpenH264
+   (https://github.com/cisco/openh264), BSD-2-Clause, Copyright (c) 2013,
+   Cisco Systems. See the BSD-2-Clause paragraph below. H.264 is covered by
+   patents; Cisco's royalty-free licence applies only to the binaries Cisco
+   distributes, not to this source build.
+ .
+ * crates/zalo-call-media also compiles in nnnoiseless
+   (https://github.com/jneem/nnnoiseless), a port of RNNoise, BSD-3-Clause,
+   copyright (c) 2017 Mozilla, 2007-2017 Jean-Marc Valin, 2005-2017 Xiph.Org
+   Foundation, Skype Limited and the nnnoiseless authors. Same terms as above.
+ .
+ * crates/zalor-audio decodes AAC with Symphonia 0.6
+   (https://github.com/pdeljanov/Symphonia), MPL-2.0, Copyright (c) 2019-2026
+   The Project Symphonia Developers. Used unmodified from crates.io; see the
+   MPL-2.0 paragraph below.
+ .
+ * crates/zalor-ui bundles the Inter font (SIL OFL 1.1, Copyright (c) 2016 The
+   Inter Project Authors) and Phosphor Icons (MIT, Copyright (c) 2020-2021
+   Phosphor Icons). egui's default fonts add Noto Emoji (SIL OFL 1.1) and
+   emoji-icon-font (MIT).
+ .
+ All other Rust dependencies keep their own licences; deny.toml lists the
+ accepted ones.
+
+License: MIT
+ Permission is hereby granted, free of charge, to any person obtaining a copy
+ of this software and associated documentation files (the "Software"), to deal
+ in the Software without restriction, including without limitation the rights
+ to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+ copies of the Software, and to permit persons to whom the Software is
+ furnished to do so, subject to the following conditions:
+ .
+ The above copyright notice and this permission notice shall be included in all
+ copies or substantial portions of the Software.
+ .
+ THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+ IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+ FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+ LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+ OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+ SOFTWARE.
+
+License: BSD-2-Clause
+ Redistribution and use in source and binary forms, with or without
+ modification, are permitted provided that the following conditions are met:
+ .
+ 1. Redistributions of source code must retain the above copyright notice,
+    this list of conditions and the following disclaimer.
+ .
+ 2. Redistributions in binary form must reproduce the above copyright notice,
+    this list of conditions and the following disclaimer in the documentation
+    and/or other materials provided with the distribution.
+ .
+ THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+ AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+ IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+ DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE LIABLE
+ FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+ DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+ CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+ OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+ OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+
+License: MPL-2.0
+ This Source Code Form is subject to the terms of the Mozilla Public License,
+ v. 2.0. If a copy of the MPL was not distributed with this file, You can
+ obtain one at https://mozilla.org/MPL/2.0/.
+ .
+ On Debian systems the complete text is in /usr/share/common-licenses/MPL-2.0.
+
+License: OFL-1.1
+ The Inter and Noto Emoji fonts are under the SIL Open Font License 1.1;
+ the full text ships with the font files in crates/zalor-ui/assets/fonts/OFL.txt
+ and in the epaint_default_fonts crate.

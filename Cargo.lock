@@ -2414,6 +2414,7 @@ dependencies = [
  "hashbrown 0.17.2",
  "log",
  "peniko",
+ "png",
  "skrifa",
  "smallvec",
  "vello_common",
@@ -6377,6 +6378,7 @@ dependencies = [
  "guillotiere",
  "log",
  "peniko",
+ "png",
  "smallvec",
  "thiserror 2.0.21",
 ]
@@ -6390,6 +6392,7 @@ dependencies = [
  "bytemuck",
  "glifo",
  "hashbrown 0.17.2",
+ "png",
  "vello_common",
 ]
 
@@ -7570,6 +7573,7 @@ dependencies = [
 name = "zalor"
 version = "0.1.0"
 dependencies = [
+ "ashpd",
  "base64 0.22.1",
  "chrono",
  "directories",
@@ -7580,6 +7584,7 @@ dependencies = [
  "ksni",
  "log",
  "notify-rust",
+ "pollster",
  "qrcode",
  "rand_core 0.6.4",
  "serde",
@@ -7655,6 +7660,7 @@ dependencies = [
  "directories",
  "eframe",
  "egui",
+ "epaint",
  "fontdb",
  "image",
  "log",

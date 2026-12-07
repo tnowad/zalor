@@ -36,6 +36,7 @@ use crate::settings_ui::SettingsState;
 use crate::shell::{Desktop, ShellRequest, ShellStatus};
 use crate::shortcuts::Action;
 use crate::video_view::VideoView;
+use crate::window_state::WindowState;
 use crate::{brand, image_viewer, media, theme, time_fmt};
 
 /// The document viewport that holds the UI under a windowless root.
@@ -45,6 +46,9 @@ pub(crate) fn document_id() -> ViewportId {
 
 /// The login page background (light theme): a pale tint of the brand indigo.
 const LOGIN_BG: Color32 = Color32::from_rgb(0xee, 0xf0, 0xff);
+
+/// How many painted frames with the window open count as "the window is up" for the start guard.
+const READY_FRAMES: u8 = 3;
 
 /// The empty state when no conversation is open: the zalor icon and a hint.
 fn empty_state(ui: &mut Ui) {
@@ -75,13 +79,29 @@ pub(crate) struct WindowSpec {
 impl WindowSpec {
     const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);
 
-    /// The builder for a new window, `size` points large (the default if `None`).
-    pub fn builder(&self, size: Option<Vec2>) -> ViewportBuilder {
-        ViewportBuilder::default()
+    /// The builder for a new window. `state` is the saved placement (default size and the
+    /// compositor's position if `None`); `zoom` is the ui zoom the app runs with.
+    pub fn builder(&self, state: Option<&WindowState>, zoom: f32) -> ViewportBuilder {
+        let mut builder = ViewportBuilder::default()
             .with_title(&self.title)
             .with_app_id(&self.app_id)
-            .with_inner_size(size.unwrap_or(Self::DEFAULT_SIZE))
-            .with_min_inner_size(layout::MIN_WINDOW)
+            .with_min_inner_size(layout::MIN_WINDOW);
+        match state {
+            Some(state) => {
+                let (position, size) = state.builder_units(zoom);
+                builder = builder.with_inner_size(size);
+                if let Some(position) = position {
+                    builder = builder.with_position(position);
+                }
+                if state.maximized {
+                    builder = builder.with_maximized(true);
+                }
+            }
+            None => {
+                builder = builder.with_inner_size(Self::DEFAULT_SIZE);
+            }
+        }
+        builder
     }
 }
 
@@ -137,8 +157,13 @@ pub struct UiApp {
     /// The builder of the open document window, kept unchanged while it is open so egui does not
     /// resize it every pass. `None` while closed.
     document: Option<ViewportBuilder>,
-    /// The window's last inner size, for the next window after a close to the tray.
-    last_size: Option<Vec2>,
+    /// The window's live normal placement, and what the app last stored (to report a change once).
+    window_state: WindowState,
+    reported_window_state: WindowState,
+    /// Frames painted with the window open since startup, and whether the app was told the
+    /// window is ready (after the first few frames; see [`UiApp::note_window_frame`]).
+    drawn_since_open: u8,
+    window_ready_sent: bool,
     /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
     desktop: Option<Desktop>,
     started: bool,
@@ -207,7 +232,10 @@ impl UiApp {
             lifecycle: Lifecycle::new(surface),
             window,
             document: None,
-            last_size: None,
+            window_state: WindowState::default(),
+            reported_window_state: WindowState::default(),
+            drawn_since_open: 0,
+            window_ready_sent: false,
             desktop: None,
             started: false,
             last_status: None,
@@ -220,6 +248,15 @@ impl UiApp {
     #[must_use]
     pub fn with_desktop(mut self, desktop: Desktop) -> Self {
         self.desktop = Some(desktop);
+        self
+    }
+
+    /// Starts with the saved placement of the main window (see [`crate::LaunchOptions::window`]).
+    /// The window's builder restores it, and changes are reported to the hooks as they happen.
+    #[must_use]
+    pub fn with_window_state(mut self, state: WindowState) -> Self {
+        self.window_state = state.sanitized();
+        self.reported_window_state = self.window_state;
         self
     }
 
@@ -277,6 +314,30 @@ impl UiApp {
 
     fn close_to_tray(desktop: &mut Option<Desktop>) -> bool {
         desktop.as_mut().is_some_and(|d| d.hooks.close_to_tray())
+    }
+
+    /// Counts painted frames with the window open and tells the hooks once the window is up
+    /// (the start guard then knows the start got somewhere and clears its marker).
+    fn note_window_frame(&mut self) {
+        if self.window_ready_sent {
+            return;
+        }
+        let painted = self.lifecycle.is_open()
+            && match self.lifecycle.surface() {
+                Surface::Document => self.document.is_some(),
+                Surface::Root { .. } => true,
+            };
+        if !painted {
+            return;
+        }
+        self.drawn_since_open = self.drawn_since_open.saturating_add(1);
+        if self.drawn_since_open < READY_FRAMES {
+            return;
+        }
+        self.window_ready_sent = true;
+        if let Some(desktop) = &mut self.desktop {
+            desktop.hooks.window_ready();
+        }
     }
 
     /// Carries out lifecycle effects and asks for another root pass, which (un)declares the
@@ -363,6 +424,12 @@ impl UiApp {
         {
             desktop.hooks.prefs_changed(&self.prefs);
             self.reported_prefs = self.prefs;
+        }
+        if let Some(desktop) = &mut self.desktop
+            && self.reported_window_state != self.window_state
+        {
+            desktop.hooks.window_state_changed(&self.window_state);
+            self.reported_window_state = self.window_state;
         }
     }
 
@@ -452,6 +519,19 @@ impl UiApp {
         if let Surface::Root { .. } = self.lifecycle.surface() {
             let (focused, minimized, close_requested) = ctx.input(|i| {
                 let viewport = i.viewport();
+                // A hidden root window (closed to the tray) has no placement worth keeping.
+                if was_open {
+                    self.window_state.observe(
+                        viewport.outer_rect.map(|r| r.min),
+                        viewport.inner_rect.map(|r| r.size()),
+                        i.viewport_rect().size(),
+                        viewport.minimized,
+                        viewport.maximized,
+                        viewport.fullscreen,
+                        viewport.native_pixels_per_point,
+                        i.pixels_per_point,
+                    );
+                }
                 (
                     viewport.focused,
                     viewport.minimized,
@@ -525,7 +605,11 @@ impl UiApp {
         }
         let builder = self
             .document
-            .get_or_insert_with(|| self.window.builder(self.last_size))
+            .get_or_insert_with(|| {
+                // The saved placement (if any) and the zoom it was saved under.
+                self.window
+                    .builder(Some(&self.window_state), self.prefs.zoom)
+            })
             .clone();
         // `None` while eframe has blocked a failed open; `on_viewport_open_failed` handles it.
         let _ = ctx.try_show_viewport_immediate(document_id(), builder, |ui, _class| {
@@ -534,18 +618,24 @@ impl UiApp {
     }
 
     fn document_ui(&mut self, ui: &mut Ui) {
-        let (focused, minimized, close_requested, size) = ui.input(|i| {
+        let (focused, minimized, close_requested) = ui.input(|i| {
             let viewport = i.viewport();
+            self.window_state.observe(
+                viewport.outer_rect.map(|r| r.min),
+                viewport.inner_rect.map(|r| r.size()),
+                i.viewport_rect().size(),
+                viewport.minimized,
+                viewport.maximized,
+                viewport.fullscreen,
+                viewport.native_pixels_per_point,
+                i.pixels_per_point,
+            );
             (
                 viewport.focused.unwrap_or(i.focused),
                 viewport.minimized,
                 viewport.close_requested(),
-                viewport.inner_rect.map(|r| r.size()),
             )
         });
-        if let Some(size) = size.filter(|s| s.x > 0.0 && s.y > 0.0) {
-            self.last_size = Some(size);
-        }
         self.lifecycle.observe(Some(focused), minimized);
         if close_requested {
             let desktop = &mut self.desktop;
@@ -1224,6 +1314,7 @@ impl eframe::App for UiApp {
                 }
             }
         }
+        self.note_window_frame();
     }
 
     fn on_viewport_open_failed(&mut self, failure: &eframe::ViewportOpenFailure) {
@@ -1245,6 +1336,8 @@ impl eframe::App for UiApp {
     }
 
     fn on_exit(&mut self) {
+        // A last report so a resize made just before the quit is stored.
+        self.sync();
         if let Some(desktop) = &mut self.desktop {
             desktop.hooks.exiting();
         }

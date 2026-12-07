@@ -74,7 +74,7 @@ page when a `v*` tag is pushed (draft release, with checksums):
 
 | Platform | Artifact |
 |---|---|
-| Linux (x86_64, aarch64) | AppImage, tarball with both binaries |
+| Linux (x86_64, aarch64) | AppImage, `.deb`, `.rpm`, tarball with both binaries |
 | Linux (x86_64) | Flatpak |
 | Windows (x86_64) | NSIS installer, portable zip |
 | macOS (universal) | `.dmg`, CLI tarball |
@@ -278,8 +278,12 @@ and these.
   shipped in the egui-phosphor 0.15 crate). MIT
   ([Phosphor-LICENSE.txt](crates/zalor-ui/assets/fonts/Phosphor-LICENSE.txt)). Copyright (c)
   2020-2021 Phosphor Icons.
+- [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) 2.057 (Unicode 18.0), COLRv1
+  (`assets/fonts/Noto-COLRv1.ttf`, `assets/fonts/NotoColorEmoji-OFL.txt`). SIL Open Font License 1.1.
+  Copyright (c) Google LLC.
 
-Emoji render with egui's bundled monochrome emoji fonts (Noto Emoji, SIL OFL 1.1, and
-emoji-icon-font, MIT), which come with the `epaint_default_fonts` crate. The zalor app icon
-(`packaging/icons`) is original artwork under the project licence. Third-party Rust dependencies
-keep their own licences; `deny.toml` lists the accepted ones.
+UI-text emoji render in colour with the bundled Noto Color Emoji (epaint's `color_fonts`), with
+egui's bundled monochrome emoji fonts (Noto Emoji, SIL OFL 1.1, and emoji-icon-font, MIT) as
+fallbacks; message emoji use Zalo's runtime sprite sheet. The zalor app icon (`packaging/icons`) is
+original artwork under the project licence. Third-party Rust dependencies keep their own licences;
+`deny.toml` lists the accepted ones.

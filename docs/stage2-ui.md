@@ -460,8 +460,8 @@ What exists now, and where it departs from §4.
   `fonts::tests::inter_alone_covers_vietnamese` checks that Inter alone has every glyph of
   `Tiếng Việt ổ ạ ữ ươ Ư ỗ ặ đ Đ`. Inter SemiBold (subset to the same characters) is the
   `inter-semibold` family for names and titles, Phosphor Icons (MIT) is the last proportional
-  fallback for icons, and egui's `monochrome_emoji_fonts` provide emoji. Colour emoji
-  (`color_fonts`) is not on yet.
+  fallback for icons, and Noto Color Emoji (COLRv1, bundled) renders UI-text emoji in colour
+  (epaint's `color_fonts`), with egui's `monochrome_emoji_fonts` as the fallback.
 - **Crates.** `zalor-model` (state, `ClientEvent`, `Command`, reducer, no egui or tokio),
   `zalor-ui` (`UiApp`, QR login, chat list, conversation, `MessageLog`, composer) and
   `apps/zalor` (bootstrap, tokio thread, `RealBackend` on zalo-client/zalo-realtime in
@@ -534,9 +534,10 @@ What exists now, and where it departs from §4.
       the window is closed, minimized or unfocused counts as unread, is not read-receipted and is
       notified; coming back clears it and sends one `MarkRead`. The UI reports visibility and focus
       through `ModelCore::set_presence` on every pass.
-- **Not done yet:** craft-ipc/craft-settings adoption, window placement, start guard, craft-ui.
+- **Not done yet:** craft-ipc/craft-settings adoption and craft-ui.
   Since the scaffold, the app has gained the keyring session, start on login (autostart), the local
-  chat cache, settings backup/restore, media and rich text, calls (1-1 and group), E2EE and Sync V2;
+  chat cache, settings backup/restore, media and rich text, calls (1-1 and group), E2EE and Sync V2,
+  colour emoji, window placement (saved and restored) and the crash start guard (`--safe-mode`);
   `RealBackend` is the live path.
 
 ## Appendix A. Every craft-libs crate

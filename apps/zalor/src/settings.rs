@@ -52,6 +52,8 @@ pub struct Settings {
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
     pub mutes_synced: bool,
+    /// The main window's normal placement, restored at startup.
+    pub window: zalor_ui::WindowState,
 }
 
 impl Settings {
@@ -117,6 +119,16 @@ impl Settings {
         self.sidebar_collapsed = prefs.sidebar_collapsed;
         self.info_panel_open = prefs.info_open;
     }
+
+    /// The main window's saved placement, sanitized for use.
+    pub fn window_state(&self) -> zalor_ui::WindowState {
+        self.window.sanitized()
+    }
+
+    /// Stores the main window's placement (sanitized).
+    pub fn set_window_state(&mut self, state: zalor_ui::WindowState) {
+        self.window = state.sanitized();
+    }
 }
 
 impl Default for Settings {
@@ -138,6 +150,7 @@ impl Default for Settings {
             start_minimized: false,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
+            window: zalor_ui::WindowState::default(),
         }
     }
 }
@@ -298,6 +311,12 @@ mod tests {
                 mutes
             },
             mutes_synced: true,
+            window: zalor_ui::WindowState {
+                position: Some([120, 80]),
+                size: [1440, 900],
+                scale_milli: 1250,
+                maximized: false,
+            },
         };
         save(&dir, &settings).unwrap();
         assert_eq!(load(&dir), settings);
@@ -350,6 +369,23 @@ mod tests {
                 ..Settings::default()
             }
         );
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A settings file written before window placement existed still loads, with the default
+    /// placement.
+    #[test]
+    fn old_settings_without_window_state_loads_the_default() {
+        let dir = temp_dir("old-window");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(
+            dir.join(FILE_NAME),
+            r#"{"close_to_tray": false, "ui_zoom_percent": 110}"#,
+        )
+        .unwrap();
+        let settings = load(&dir);
+        assert_eq!(settings.window, zalor_ui::WindowState::default());
+        assert!(!settings.close_to_tray);
         fs::remove_dir_all(&dir).unwrap();
     }
 

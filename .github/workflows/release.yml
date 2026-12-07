@@ -79,13 +79,38 @@ jobs:
       - name: Install Linux build dependencies
         # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
         # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
+        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: the default screen-share and
+        # screenshot features (xcap) and the V4L2 camera bindings (nokhwa); g++ builds OpenH264.
+        # dpkg-dev: dpkg-shlibdeps, which cargo-deb runs for depends = "$auto" (the .deb/.rpm).
         # The desktop stack loads Wayland, X11, xkbcommon, Vulkan and GL with dlopen at runtime.
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            pkg-config libdbus-1-dev libasound2-dev dpkg-dev \
+            libpipewire-0.3-dev libgbm-dev libdrm-dev libegl1-mesa-dev \
+            libxcb1-dev libwayland-dev libclang-dev g++
       - uses: Swatinem/rust-cache@v2
         with:
           key: release-${{ matrix.arch }}
       - name: Build
         run: cargo build --release --locked -p zalor -p zalor-cli
+      - uses: taiki-e/install-action@v2
+        with:
+          # cargo-generate-rpm is not in install-action's tool list; built by cargo install below.
+          tool: cargo-deb@3.8.0
+      - name: Install cargo-generate-rpm
+        run: cargo install --locked cargo-generate-rpm@0.21.1
+      - name: Debian and RPM packages
+        # Config: [package.metadata.deb] and [package.metadata.generate-rpm] in
+        # apps/zalor/Cargo.toml. Both use the release build above (--no-build).
+        run: packaging/linux/build-deb-rpm.sh target/release dist
+      - name: Lint the packages (informational)
+        if: matrix.arch == 'x86_64'
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y --no-install-recommends lintian rpmlint
+          lintian dist/*.deb || true
+          rpmlint dist/*.rpm || true
       - name: AppImage
         env:
           ARCH: ${{ matrix.arch }}

@@ -123,6 +123,14 @@ pub trait DesktopHooks {
     /// ([`crate::LaunchOptions::prefs`]). Not called while a splitter is being dragged.
     fn prefs_changed(&mut self, _prefs: &crate::UiPrefs) {}
 
+    /// The native window's placement changed. Store it for the next launch
+    /// ([`crate::LaunchOptions::window`]); writes are debounced by the app.
+    fn window_state_changed(&mut self, _state: &crate::WindowState) {}
+
+    /// The window painted its first frames (or startup succeeded without a window). The start
+    /// guard uses it to know that the previous start really got somewhere.
+    fn window_ready(&mut self) {}
+
     /// The stored app preferences (theme, language, notifications, start-up, mutes). Read when
     /// the window starts and again on every root pass, so a change made elsewhere (the tray
     /// menu) shows up in Settings. `None` keeps the window's own defaults.

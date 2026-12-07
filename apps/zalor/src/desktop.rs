@@ -2,16 +2,22 @@
 //! to the UI. New-message notices reach the [`Notifier`] from the model thread instead
 //! ([`zalor_ui::NoticeSink`]), so they do not depend on the window.
 
+use std::time::{Duration, Instant};
+
 use zalor_ui::{
     AppPrefs, BackupRequest, BackupStatus, DesktopHooks, ShellRequest, ShellSender, ShellStatus,
-    UiPrefs,
+    UiPrefs, WindowState,
 };
 
 use crate::autostart;
 use crate::backup::BackupRunner;
 use crate::notify::Notifier;
 use crate::settings::SharedSettings;
+use crate::start_guard::StartGuard;
 use crate::tray::{self, Tray, TrayActions, TrayModel, TrayPresence};
+
+/// At most one window-placement write per this interval while the user drags or resizes.
+const WINDOW_SAVE_INTERVAL: Duration = Duration::from_millis(750);
 
 pub struct DesktopIntegration {
     settings: SharedSettings,
@@ -26,6 +32,12 @@ pub struct DesktopIntegration {
     backups: Option<BackupRunner>,
     /// `--minimized`: close the window to the tray as soon as the tray is up.
     start_hidden: bool,
+    /// The latest placement the window reported but has not been stored yet.
+    pending_window: Option<WindowState>,
+    /// When the placement was last written.
+    window_saved_at: Instant,
+    /// The start marker to remove once the window is up (or the app exits cleanly).
+    start_guard: Option<StartGuard>,
 }
 
 impl DesktopIntegration {
@@ -41,6 +53,9 @@ impl DesktopIntegration {
             last_model: TrayModel::default(),
             backups: None,
             start_hidden: false,
+            pending_window: None,
+            window_saved_at: Instant::now(),
+            start_guard: None,
         }
     }
 
@@ -57,6 +72,21 @@ impl DesktopIntegration {
         self.start_hidden = hidden;
         self
     }
+
+    /// Hands over the start guard: the marker is removed once the window is up.
+    #[must_use]
+    pub fn with_start_guard(mut self, guard: StartGuard) -> Self {
+        self.start_guard = Some(guard);
+        self
+    }
+
+    /// Stores the pending placement, if any, and notes when.
+    fn flush_window_state(&mut self) {
+        if let Some(state) = self.pending_window.take() {
+            self.settings.update(|s| s.set_window_state(state));
+            self.window_saved_at = Instant::now();
+        }
+    }
 }
 
 impl DesktopHooks for DesktopIntegration {
@@ -69,6 +99,10 @@ impl DesktopHooks for DesktopIntegration {
         self.tray = tray::start(actions, &self.presence);
         // Without a tray there would be no way back to a hidden window.
         if self.start_hidden && self.presence.get() {
+            // The window will not paint while it starts hidden: the start itself succeeded.
+            if let Some(mut guard) = self.start_guard.take() {
+                guard.clear();
+            }
             self.shell.send(ShellRequest::Hide);
         }
     }
@@ -92,6 +126,21 @@ impl DesktopHooks for DesktopIntegration {
         self.settings.update(|s| s.set_ui_prefs(*prefs));
     }
 
+    fn window_state_changed(&mut self, state: &WindowState) {
+        self.pending_window = Some(state.sanitized());
+        if self.window_saved_at.elapsed() >= WINDOW_SAVE_INTERVAL {
+            self.flush_window_state();
+        }
+    }
+
+    fn window_ready(&mut self) {
+        // The first frames painted: the placement is good and so is the start.
+        self.flush_window_state();
+        if let Some(mut guard) = self.start_guard.take() {
+            guard.clear();
+        }
+    }
+
     fn app_prefs(&mut self) -> Option<AppPrefs> {
         Some(self.settings.get().app_prefs())
     }
@@ -99,10 +148,8 @@ impl DesktopHooks for DesktopIntegration {
     fn app_prefs_changed(&mut self, prefs: &AppPrefs) {
         let before = self.settings.get();
         let now = self.settings.update(|s| s.set_app_prefs(prefs));
-        if (before.autostart, before.start_minimized) != (now.autostart, now.start_minimized)
-            && let Err(e) = autostart::set(now.autostart, now.start_minimized)
-        {
-            log::warn!("cannot change start at login: {e}");
+        if (before.autostart, before.start_minimized) != (now.autostart, now.start_minimized) {
+            autostart::apply(now.autostart, now.start_minimized, self.settings.clone());
         }
         // The tray's labels and ticks follow the language and the switches.
         zalor_ui::i18n::set_language(prefs.effective_language());
@@ -140,6 +187,10 @@ impl DesktopHooks for DesktopIntegration {
     }
 
     fn exiting(&mut self) {
+        self.flush_window_state();
+        if let Some(mut guard) = self.start_guard.take() {
+            guard.clear();
+        }
         if let Some(tray) = &mut self.tray {
             tray.shutdown();
         }

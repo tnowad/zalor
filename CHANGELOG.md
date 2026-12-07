@@ -1,5 +1,17 @@
 # Changelog
 
+## Unreleased
+
+- Colour emoji: Noto Color Emoji COLRv1 is bundled and UI-text emoji render in colour.
+- Window placement is saved and restored across restarts.
+- Crash start guard: a start that never reaches its window runs the next one in safe mode
+  (`--safe-mode` or `ZALOR_SAFE_MODE=1`), preferring a software GPU and ignoring the saved
+  placement.
+- Start at login inside Flatpak uses the freedesktop Background portal (Snap reports it as
+  unsupported).
+- Debian (`.deb`) and Fedora/RHEL (`.rpm`) packages in the release, built with cargo-deb and
+  cargo-generate-rpm.
+
 ## 0.1.0 - 2026-12-07
 
 First release. Unofficial and not affiliated with Zalo or VNG. The desktop app has not been

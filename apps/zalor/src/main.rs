@@ -10,7 +10,8 @@
 //! X11, unmaps it) while the tray, the notifier, the model thread and the client keep running.
 //! `launch` returns only when the app quits (docs/stage2-ui.md §5).
 //!
-//! Not done yet (docs/stage2-ui.md §5): window placement, start guard.
+//! Window placement is saved in Settings and restored at startup; a start that never reaches its
+//! window leaves a marker behind, so the next one runs in safe mode ([`start_guard`]).
 //!
 //! Start on login ([`autostart`]), the notification sound ([`sound`]) and the in-app backup
 //! ([`backup`]) are described in docs/settings.md.
@@ -26,6 +27,7 @@ mod real;
 mod settings;
 mod single_instance;
 mod sound;
+mod start_guard;
 mod tray;
 mod video;
 
@@ -41,6 +43,7 @@ use notify::{CoalesceLimits, Notifier, SystemToaster};
 use real::{RealBackend, SystemPlatform};
 use settings::{AppDirs, SharedSettings};
 use single_instance::{Instance, InstancePaths};
+use start_guard::StartGuard;
 use zalor_ui::{
     Desktop, LaunchOptions, ModelOptions, ModelThread, NoticeSink, SharedModel, ShellRequest,
     Waker, event_channel, shell_channel,
@@ -51,6 +54,14 @@ fn start_minimized() -> bool {
     std::env::args()
         .skip(1)
         .any(|a| a == autostart::MINIMIZED_FLAG)
+}
+
+/// `--safe-mode` or `ZALOR_SAFE_MODE=1`: prefer a software GPU adapter and ignore the saved
+/// window placement. Also what the start guard asks for after a start that never reached its
+/// window.
+fn safe_mode_requested() -> bool {
+    std::env::args().skip(1).any(|a| a == "--safe-mode")
+        || std::env::var("ZALOR_SAFE_MODE").is_ok_and(|v| v == "1")
 }
 
 /// `--fake` or `ZALOR_FAKE=1`: run on the scripted fake backend.
@@ -147,6 +158,24 @@ fn main() -> ExitCode {
         None
     };
 
+    // After the single-instance guard: only the primary instance writes the start marker.
+    let start_guard = dirs
+        .as_ref()
+        .and_then(|dirs| match StartGuard::begin(&dirs.runtime) {
+            Ok(guard) => Some(guard),
+            Err(e) => {
+                log::warn!("cannot write the start marker: {e}");
+                None
+            }
+        });
+    let safe_mode =
+        safe_mode_requested() || start_guard.as_ref().is_some_and(StartGuard::recovered);
+    if safe_mode {
+        log::warn!(
+            "safe mode: a software GPU adapter is preferred and the saved window placement is ignored"
+        );
+    }
+
     let config_dir = dirs.as_ref().map(|d| d.config.clone());
     let loaded = config_dir
         .as_deref()
@@ -157,12 +186,25 @@ fn main() -> ExitCode {
     // The saved language, or the system's, before any text is made.
     zalor_ui::i18n::set_language(loaded.app_prefs().effective_language());
     if loaded.autostart
+        && autostart::sandbox().is_none()
         && let Err(e) = autostart::set(true, loaded.start_minimized)
     {
         // Keeps the entry's program path current; a failure only means it may point elsewhere.
+        // Inside a sandbox the entry is host-invisible and a Flatpak portal request would prompt
+        // the user again on every launch, so it is skipped there.
         log::warn!("cannot refresh the start-at-login entry: {e}");
     }
     let settings = SharedSettings::new(loaded, config_dir.clone());
+    if safe_mode {
+        // A saved placement that cannot open (an unplugged monitor) is a plausible cause of the
+        // previous failed start, so it is dropped.
+        settings.update(|s| s.set_window_state(zalor_ui::WindowState::default()));
+    }
+    let window = if safe_mode {
+        None
+    } else {
+        Some(settings.get().window_state())
+    };
 
     let chime = dirs
         .as_ref()
@@ -198,12 +240,14 @@ fn main() -> ExitCode {
         settings.clone(),
         waker.clone(),
     );
+    let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
+        .with_backups(backups)
+        .start_hidden(start_minimized());
+    if let Some(guard) = start_guard {
+        integration = integration.with_start_guard(guard);
+    }
     let desktop = Desktop {
-        hooks: Box::new(
-            DesktopIntegration::new(settings, shell, notifier.clone())
-                .with_backups(backups)
-                .start_hidden(start_minimized()),
-        ),
+        hooks: Box::new(integration),
         requests: shell_requests,
     };
     let model_thread = match ModelThread::spawn(
@@ -227,6 +271,8 @@ fn main() -> ExitCode {
         app_id: notify::DESKTOP_ENTRY.into(),
         title: "zalor".into(),
         prefs: ui_prefs,
+        window,
+        safe_mode,
     };
     let result = zalor_ui::launch(&options, &waker, model.clone(), Some(desktop));
 

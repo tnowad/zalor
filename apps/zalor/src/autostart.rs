@@ -1,9 +1,11 @@
 //! "Start zalor when I log in".
 //!
 //! - Linux: an XDG autostart entry, `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop`
-//!   (freedesktop.org Desktop Application Autostart Specification). Inside a Flatpak or Snap the
-//!   desktop environment does not read that directory; the sandbox's own autostart portal is not
-//!   used yet.
+//!   (freedesktop.org Desktop Application Autostart Specification).
+//! - Flatpak: the same directory is private to the sandbox and never read by the host, so the
+//!   freedesktop `org.freedesktop.portal.Background` interface is used instead ([`set_flatpak`]).
+//! - Snap: start at login is not supported; the Snap confinement has no equivalent portal and the
+//!   XDG entry would be invisible to the host, so the setting reports an error.
 //! - macOS: a `LaunchAgent`, `~/Library/LaunchAgents/io.github.tnowad.Zalor.plist`, loaded by the
 //!   system at the next login.
 //! - Windows: a value in `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`, written with
@@ -17,10 +19,58 @@
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::settings::SharedSettings;
+
 /// The app id, also the `.desktop` file's name (packaging/linux).
 pub const APP_ID: &str = "io.github.tnowad.Zalor";
 /// Command-line flag: start with the window closed to the tray.
 pub const MINIMIZED_FLAG: &str = "--minimized";
+/// The binary the Flatpak background portal launches (the portal adds `flatpak run` itself).
+#[cfg(target_os = "linux")]
+const FLATPAK_BINARY: &str = "zalor-desktop";
+
+/// Which sandbox the running app is in, if any.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Sandbox {
+    Flatpak,
+    Snap,
+}
+
+/// The sandbox the app is running in, or `None` on the host.
+///
+/// Detection is deliberately narrower than `ashpd::is_sandboxed`: that also reports a sandbox
+/// when `GTK_USE_PORTAL=1` is set on the host, where the XDG entry is the right mechanism.
+pub fn sandbox() -> Option<Sandbox> {
+    #[cfg(target_os = "linux")]
+    let (flatpak, snap) = (is_flatpak(), is_snap());
+    #[cfg(not(target_os = "linux"))]
+    let (flatpak, snap) = (false, false);
+    sandbox_from(flatpak, snap)
+}
+
+/// Pure decision function so the detection itself can be tested.
+fn sandbox_from(flatpak: bool, snap: bool) -> Option<Sandbox> {
+    if flatpak {
+        Some(Sandbox::Flatpak)
+    } else if snap {
+        Some(Sandbox::Snap)
+    } else {
+        None
+    }
+}
+
+#[cfg(target_os = "linux")]
+fn is_flatpak() -> bool {
+    Path::new("/.flatpak-info").exists()
+        || std::env::var_os("FLATPAK_ID").is_some_and(|v| !v.is_empty())
+}
+
+#[cfg(target_os = "linux")]
+fn is_snap() -> bool {
+    ["SNAP", "SNAP_NAME"]
+        .iter()
+        .any(|key| std::env::var_os(key).is_some_and(|v| !v.is_empty()))
+}
 
 /// Quotes one argument for an `Exec=` line (Desktop Entry Specification, "The Exec key").
 pub fn exec_quote(arg: &str) -> String {
@@ -133,8 +183,76 @@ pub const RUN_VALUE: &str = "zalor";
 
 /// Turns start-at-login on or off for the running program.
 pub fn set(enabled: bool, minimized: bool) -> io::Result<()> {
-    let exe = std::env::current_exe()?;
-    platform::set(&exe, enabled, minimized)
+    match sandbox() {
+        None => {
+            let exe = std::env::current_exe()?;
+            platform::set(&exe, enabled, minimized)
+        }
+        Some(Sandbox::Flatpak) => set_flatpak(enabled, minimized).map_err(io::Error::other),
+        Some(Sandbox::Snap) => Err(io::Error::other(
+            "start at login is not supported in the Snap package",
+        )),
+    }
+}
+
+/// Applies a change from the Settings dialog, and reverts it if the sandbox refuses.
+///
+/// The Flatpak portal asks the user for permission, and `send` waits for that dialog, so it runs
+/// on a thread: the UI must not block while it is open. The host paths stay synchronous, as before.
+pub fn apply(enabled: bool, minimized: bool, settings: SharedSettings) {
+    match sandbox() {
+        Some(Sandbox::Flatpak) => {
+            std::thread::spawn(move || {
+                if let Err(e) = set_flatpak(enabled, minimized) {
+                    log::warn!("cannot change start at login: {e}");
+                    if enabled {
+                        settings.update(|s| s.autostart = false);
+                    }
+                }
+            });
+        }
+        Some(Sandbox::Snap) => {
+            log::warn!(
+                "cannot change start at login: start at login is not supported in the Snap package"
+            );
+            if enabled {
+                settings.update(|s| s.autostart = false);
+            }
+        }
+        None => {
+            if let Err(e) = set(enabled, minimized) {
+                log::warn!("cannot change start at login: {e}");
+            }
+        }
+    }
+}
+
+/// Asks the Flatpak background portal to start the app at login.
+#[cfg(target_os = "linux")]
+fn set_flatpak(enabled: bool, minimized: bool) -> Result<(), String> {
+    use ashpd::desktop::background::Background;
+
+    let mut request = Background::request()
+        .reason("Start zalor when you log in to receive messages")
+        .auto_start(enabled);
+    if minimized {
+        request = request.command([FLATPAK_BINARY, MINIMIZED_FLAG]);
+    }
+    // `send` waits for the permission dialog and the `Response` signal; `response` then returns
+    // the answer. The binary name is enough: the portal adds `flatpak run <app-id>` itself.
+    let response = pollster::block_on(request.send())
+        .map_err(|e| e.to_string())?
+        .response()
+        .map_err(|e| e.to_string())?;
+    if enabled && !response.auto_start() {
+        return Err("the background request was denied".to_owned());
+    }
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+fn set_flatpak(_enabled: bool, _minimized: bool) -> Result<(), String> {
+    Err("start at login through the background portal is only available on Linux".to_owned())
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
@@ -231,6 +349,15 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sandbox_detection_recognises_flatpak_and_snap() {
+        assert_eq!(sandbox_from(false, false), None);
+        assert_eq!(sandbox_from(true, false), Some(Sandbox::Flatpak));
+        assert_eq!(sandbox_from(false, true), Some(Sandbox::Snap));
+        // A Flatpak is never also reported as a Snap.
+        assert_eq!(sandbox_from(true, true), Some(Sandbox::Flatpak));
+    }
 
     #[test]
     fn the_desktop_entry_names_the_app_and_starts_it() {
