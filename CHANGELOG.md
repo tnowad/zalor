@@ -12,6 +12,19 @@
 - Debian (`.deb`) and Fedora/RHEL (`.rpm`) packages in the release, built with cargo-deb and
   cargo-generate-rpm.
 
+### Performance and memory
+- Message windows are capped at 500 messages each; older history is re-fetched on demand instead
+  of accumulating in RAM.
+- The picture/texture cache is bounded by 64 MiB (not just an entry count), with smaller
+  per-image caps for inline photos and the image viewer.
+- The Zalo emoji sheet no longer keeps a redundant full-resolution copy after it is uploaded
+  (~34 MB less idle memory).
+- Photo uploads decode and resize in two steps with streaming alpha flattening, cutting peak
+  memory by roughly 40% for large photos.
+- Noto Color Emoji and Phosphor are Brotli-compressed in the executable (~2.8 MB smaller) and
+  decoded once at startup.
+- Release builds use thin LTO and 16 codegen units so they parallelise across cores.
+
 ## 0.1.0 - 2026-12-07
 
 First release. Unofficial and not affiliated with Zalo or VNG. The desktop app has not been

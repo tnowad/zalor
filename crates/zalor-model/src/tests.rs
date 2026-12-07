@@ -498,6 +498,139 @@ fn history_paging_prepends_and_dedupes() {
 }
 
 #[test]
+fn window_keeps_only_the_newest_messages_and_has_older_stays_set() {
+    let mut s = signed_in();
+    let total = MAX_WINDOW_MESSAGES + 12;
+    for i in 0..total {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv("b"),
+            message: incoming(
+                &format!("m{i}"),
+                "bob",
+                10_000 + i64::try_from(i).unwrap(),
+                &format!("t{i}"),
+            ),
+        });
+    }
+    let window = s.messages(&conv("b")).unwrap();
+    assert_eq!(window.len(), MAX_WINDOW_MESSAGES);
+    assert!(
+        window.has_older(),
+        "the evicted rows are still on the server"
+    );
+    let loaded = texts(&s, "b");
+    assert_eq!(
+        loaded.first(),
+        Some(&format!("t{}", total - MAX_WINDOW_MESSAGES)),
+        "the oldest rows went first"
+    );
+    assert_eq!(loaded.last(), Some(&format!("t{}", total - 1)));
+}
+
+#[test]
+fn recent_messages_still_dedupe_after_eviction() {
+    let mut s = signed_in();
+    let total = MAX_WINDOW_MESSAGES + 3;
+    for i in 0..total {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv("b"),
+            message: incoming(
+                &format!("m{i}"),
+                "bob",
+                20_000 + i64::try_from(i).unwrap(),
+                &format!("t{i}"),
+            ),
+        });
+    }
+    let before = texts(&s, "b");
+    let newest = total - 1;
+    // The realtime echo of the newest message arrives twice more.
+    for _ in 0..2 {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv("b"),
+            message: incoming(
+                &format!("m{newest}"),
+                "bob",
+                20_000 + i64::try_from(newest).unwrap(),
+                "again",
+            ),
+        });
+    }
+    assert_eq!(texts(&s, "b"), before, "no duplicate rows, no eviction");
+    assert_eq!(s.messages(&conv("b")).unwrap().len(), MAX_WINDOW_MESSAGES);
+}
+
+#[test]
+fn snapshot_after_eviction_has_the_newest_messages() {
+    let mut s = signed_in();
+    let total = MAX_WINDOW_MESSAGES + 20;
+    for i in 0..total {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv("b"),
+            message: incoming(
+                &format!("m{i}"),
+                "bob",
+                30_000 + i64::try_from(i).unwrap(),
+                &format!("t{i}"),
+            ),
+        });
+    }
+    let snapshot = s.snapshot(10).expect("signed in");
+    let cached = snapshot
+        .messages
+        .iter()
+        .find(|c| c.conv == conv("b"))
+        .expect("a cached page for b");
+    let got: Vec<String> = cached
+        .messages
+        .iter()
+        .map(|m| match &m.body {
+            MessageBody::Text(text) => text.clone(),
+            other => other.preview_text(),
+        })
+        .collect();
+    let want: Vec<String> = (total - 10..total).map(|i| format!("t{i}")).collect();
+    assert_eq!(got, want);
+}
+
+#[test]
+fn history_over_the_cap_also_evicts_the_oldest() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("b"),
+        messages: (0..MAX_WINDOW_MESSAGES)
+            .map(|i| {
+                incoming(
+                    &format!("m{i}"),
+                    "bob",
+                    40_000 + i64::try_from(i).unwrap(),
+                    &format!("t{i}"),
+                )
+            })
+            .collect(),
+        has_older: true,
+    });
+    assert_eq!(s.messages(&conv("b")).unwrap().len(), MAX_WINDOW_MESSAGES);
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("b"),
+        messages: (0..30_i64)
+            .map(|i| incoming(&format!("h{i}"), "bob", 30_000 + i, &format!("h{i}")))
+            .collect(),
+        has_older: true,
+    });
+    let window = s.messages(&conv("b")).unwrap();
+    assert_eq!(window.len(), MAX_WINDOW_MESSAGES);
+    assert!(window.has_older(), "the server still has older pages");
+    let loaded = texts(&s, "b");
+    assert_eq!(
+        loaded.first().map(String::as_str),
+        Some("t0"),
+        "the older page was the oldest, so it was dropped"
+    );
+    assert_eq!(loaded.last().map(String::as_str), Some("t499"));
+}
+
+#[test]
 fn message_for_unknown_conversation_creates_placeholder() {
     let mut s = signed_in();
     s.apply(ClientEvent::ProfilesLoaded(vec![Profile {

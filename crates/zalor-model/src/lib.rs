@@ -71,8 +71,9 @@ pub use state::presence::{
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CachedMessages, HISTORY_PAGE, Media, PickedPhoto, QrLogin, QrPhase, ReceiptRoster,
-    SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, VideoLoad, forwardable,
+    CachedMessages, HISTORY_PAGE, MAX_WINDOW_MESSAGES, Media, PickedPhoto, QrLogin, QrPhase,
+    ReceiptRoster, SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, VideoLoad,
+    forwardable,
 };
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use video::{VideoFeed, VideoImage, VideoSource};

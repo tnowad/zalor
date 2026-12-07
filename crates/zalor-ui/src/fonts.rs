@@ -10,8 +10,16 @@
 //! appended as the last proportional fallback. Its glyphs sit in the Private Use Area, so they
 //! never shadow text; [`crate::icons`] names the code points.
 //!
+//! The large faces (Noto Color Emoji, Phosphor) are embedded Brotli-compressed and decoded once on
+//! first use, the same trade-off egui makes for its browser font bundle: the executable stores
+//! ~2.8 MB instead of ~5.5 MB of raw font data. `brotli` quality 11 / window 22 was used to make
+//! the `.ttf.br` files; the `.ttf` they came from is described below.
+//!
 //! The tests below check that Inter alone covers the Vietnamese test string and that every icon
 //! zalor uses is in the icon font.
+
+use std::io::Read as _;
+use std::sync::OnceLock;
 
 use egui::{FontData, FontDefinitions, FontFamily, FontTweak};
 
@@ -22,12 +30,49 @@ pub const INTER_REGULAR: &[u8] = include_bytes!("../assets/fonts/Inter-Regular.t
 /// subset with `pyftsubset` to the same code points as the bundled Regular.
 pub const INTER_SEMIBOLD: &[u8] = include_bytes!("../assets/fonts/Inter-SemiBold.ttf");
 
-/// Phosphor Icons, regular weight (`Phosphor.ttf` as shipped in the egui-phosphor 0.15 crate).
-pub const PHOSPHOR: &[u8] = include_bytes!("../assets/fonts/Phosphor.ttf");
+/// Uncompressed size of the bundled `Phosphor.ttf`.
+const PHOSPHOR_LEN: usize = 488_636;
+
+/// Uncompressed size of the bundled `Noto-COLRv1.ttf`.
+const NOTO_COLOR_EMOJI_LEN: usize = 5_038_236;
+
+/// Phosphor Icons, regular weight (`Phosphor.ttf` as shipped in the egui-phosphor 0.15 crate),
+/// Brotli-compressed on disk.
+pub fn phosphor() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        decompress(
+            include_bytes!("../assets/fonts/Phosphor.ttf.br"),
+            PHOSPHOR_LEN,
+        )
+    })
+}
 
 /// Noto Color Emoji 2.057 (Unicode 18.0), `COLRv1`, SIL OFL 1.1,
-/// `assets/fonts/NotoColorEmoji-OFL.txt`.
-pub const NOTO_COLOR_EMOJI: &[u8] = include_bytes!("../assets/fonts/Noto-COLRv1.ttf");
+/// `assets/fonts/NotoColorEmoji-OFL.txt`, Brotli-compressed on disk.
+pub fn noto_color_emoji() -> &'static [u8] {
+    static BYTES: OnceLock<Vec<u8>> = OnceLock::new();
+    BYTES.get_or_init(|| {
+        decompress(
+            include_bytes!("../assets/fonts/Noto-COLRv1.ttf.br"),
+            NOTO_COLOR_EMOJI_LEN,
+        )
+    })
+}
+
+/// Decodes a Brotli-compressed bundled font, checking the expected raw length.
+fn decompress(packed: &'static [u8], expected: usize) -> Vec<u8> {
+    let mut decoded = Vec::with_capacity(expected);
+    brotli_decompressor::Decompressor::new(packed, 4096)
+        .read_to_end(&mut decoded)
+        .expect("bundled font is valid Brotli data");
+    assert_eq!(
+        decoded.len(),
+        expected,
+        "bundled font has its original size"
+    );
+    decoded
+}
 
 /// The font name of Inter in [`definitions`].
 pub const INTER: &str = "Inter";
@@ -45,9 +90,9 @@ pub const SEMIBOLD_FAMILY: &str = "inter-semibold";
 pub const VIETNAMESE_SAMPLE: &str = "Tiếng Việt ổ ạ ữ ươ Ư ỗ ặ đ Đ";
 
 /// egui's default fonts with Inter first in the proportional family and as the last monospace
-/// fallback, Noto Color Emoji before the monochrome emoji fallbacks, Phosphor as the last
-/// proportional fallback, and the [`SEMIBOLD_FAMILY`]. Also adds `FontFamily::Name("inter")` with
-/// only Inter and `FontFamily::Name("icons")` with only Phosphor, used by the tests.
+/// fallback, Noto Color Emoji after egui's icon fallback, Phosphor as the last proportional
+/// fallback, and the [`SEMIBOLD_FAMILY`]. Also adds `FontFamily::Name("inter")` with only Inter and
+/// `FontFamily::Name("icons")` with only Phosphor, used by the tests.
 pub fn definitions() -> FontDefinitions {
     let mut fonts = FontDefinitions::default();
     fonts.font_data.insert(
@@ -61,7 +106,7 @@ pub fn definitions() -> FontDefinitions {
     // Phosphor's glyphs sit a little high next to Inter (egui-phosphor applies the same tweak).
     fonts.font_data.insert(
         PHOSPHOR_NAME.to_owned(),
-        FontData::from_static(PHOSPHOR)
+        FontData::from_static(phosphor())
             .tweak(FontTweak {
                 y_offset_factor: 0.1,
                 ..Default::default()
@@ -70,11 +115,12 @@ pub fn definitions() -> FontDefinitions {
     );
     fonts.font_data.insert(
         NOTO_COLOR_EMOJI_NAME.to_owned(),
-        FontData::from_static(NOTO_COLOR_EMOJI).into(),
+        FontData::from_static(noto_color_emoji()).into(),
     );
     let proportional = fonts.families.entry(FontFamily::Proportional).or_default();
     proportional.insert(0, INTER.to_owned());
-    // Before the monochrome `NotoEmoji-Regular`, or that face wins the fallback.
+    // Keep egui's own icon face (`egui-icons`, for `egui::special_emojis`) ahead of colour emoji,
+    // and put colour emoji before any monochrome emoji fallback that a feature may have added.
     let at = proportional
         .iter()
         .position(|name| name == "NotoEmoji-Regular")
@@ -111,6 +157,13 @@ mod tests {
     use super::*;
     use egui::FontId;
     use egui::epaint::text::{Fonts, TextOptions};
+
+    #[test]
+    fn compressed_fonts_decode_to_ttf() {
+        for font in [phosphor(), noto_color_emoji()] {
+            assert_eq!(&font[..4], &[0x00, 0x01, 0x00, 0x00], "not a TrueType font");
+        }
+    }
 
     #[test]
     fn inter_alone_covers_vietnamese() {

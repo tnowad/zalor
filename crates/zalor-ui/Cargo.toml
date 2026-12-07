@@ -11,11 +11,14 @@ publish = false
 zalor-model.workspace = true
 zalor-audio.workspace = true
 zalor-video.workspace = true
-# The monochrome emoji fonts: without them (or eframe's system_fonts) emoji render as tofu.
+# The monochrome emoji fonts: Noto Color Emoji lacks a few newer/symbol emoji, so egui's
+# NotoEmoji/emoji-icon-font faces are still needed as fallbacks.
 egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
 # Only for the feature: turns on epaint's COLR/sbix/CBDT colour-glyph rasterizer
 # in the storytold fork. egui re-exports the same epaint; we don't use this by name.
 epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
+# Decodes the Brotli-compressed bundled fonts (src/fonts.rs) once at startup.
+brotli-decompressor = { version = "6", default-features = false, features = ["std"] }
 eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard"] }
 log.workspace = true
 chrono = { workspace = true, features = ["clock", "std"] }

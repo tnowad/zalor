@@ -34,6 +34,9 @@ const SCALE: f32 = 1.25;
 const MARKER_BASE: u32 = 0xF_0000;
 
 /// The uploaded sheet.
+///
+/// Only the cell grid is kept: the pixels live in the texture (and egui's own CPU copy of it),
+/// so `sheet.rgba` is emptied once the upload is done (see [`install`]).
 pub struct Installed {
     texture: TextureHandle,
     sheet: EmojiSheet,
@@ -62,7 +65,7 @@ fn slot() -> Id {
 }
 
 /// Uploads `sheet` and makes it the one [`paint`] uses.
-pub fn install(ctx: &Context, sheet: EmojiSheet) {
+pub fn install(ctx: &Context, mut sheet: EmojiSheet) {
     let size = [sheet.width as usize, sheet.height as usize];
     if sheet.rgba.len() != size[0] * size[1] * 4 || sheet.cell_px() == 0 {
         log::warn!("ignoring a malformed emoji sheet");
@@ -77,6 +80,9 @@ pub fn install(ctx: &Context, sheet: EmojiSheet) {
         return;
     };
     let rows = sheet.height / sheet.cell_px();
+    // The texture owns the pixels now; `rgba` is never read again (only the cell grid is), so
+    // release the ~34 MB CPU copy instead of keeping it alive for the life of the app.
+    sheet.rgba = Arc::from([]);
     let installed = Arc::new(Installed {
         texture,
         sheet,
@@ -397,6 +403,39 @@ pub fn button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Response {
         );
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}
+
+#[cfg(test)]
+mod release_tests {
+    use std::collections::HashMap;
+
+    use super::*;
+
+    fn sheet() -> EmojiSheet {
+        let mut cells = HashMap::new();
+        cells.insert("😀".to_owned(), (2, 3));
+        EmojiSheet {
+            width: 51 * 4,
+            height: 4 * 4,
+            rgba: vec![255; 51 * 4 * 16 * 4].into(),
+            columns: 51,
+            cells: Arc::new(cells),
+        }
+    }
+
+    #[test]
+    fn install_releases_the_raw_pixels() {
+        let ctx = Context::default();
+        let sheet = sheet();
+        let pixels = sheet.rgba.clone();
+        assert_eq!(Arc::strong_count(&pixels), 2); // the sheet and this handle
+        install(&ctx, sheet);
+        let installed = installed(&ctx).unwrap();
+        // The texture holds the pixels; the installed sheet keeps only the cell grid.
+        assert!(installed.sheet.rgba.is_empty());
+        assert_eq!(Arc::strong_count(&pixels), 1);
+        assert!(installed.uv("😀").is_some());
+    }
 }
 
 #[cfg(test)]

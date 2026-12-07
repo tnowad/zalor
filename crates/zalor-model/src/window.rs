@@ -132,16 +132,44 @@ impl MessageWindow {
     }
 
     pub(crate) fn remove(&mut self, uid: u64) -> Option<Message> {
-        let key = self.by_uid.remove(&uid)?;
+        let key = *self.by_uid.get(&uid)?;
         let message = self.items.remove(&key)?;
+        self.unindex(&message);
+        self.rev += 1;
+        Some(message)
+    }
+
+    fn unindex(&mut self, message: &Message) {
+        self.by_uid.remove(&message.uid);
         if let Some(id) = &message.server_id {
             self.by_server.remove(id);
         }
         if let Some(id) = message.local_id {
             self.by_local.remove(&id);
         }
-        self.rev += 1;
-        Some(message)
+    }
+
+    /// Drops the oldest rows until at most `max` remain. Returns how many were dropped.
+    ///
+    /// The retained slice is always the newest one (that is what the chat shows and what a
+    /// [`crate::Snapshot`] writes), so messages still on the server but no longer in memory are
+    /// older than everything left. `has_older` therefore stays `true`: history above the
+    /// retained slice is still pageable. The trade-off is that paging up past the cap reloads
+    /// rows that are then evicted again; the cap bounds memory, not the reachable history.
+    pub(crate) fn trim_oldest(&mut self, max: usize) -> usize {
+        let before = self.items.len();
+        while self.items.len() > max {
+            let Some((_, message)) = self.items.pop_first() else {
+                break;
+            };
+            self.unindex(&message);
+        }
+        let dropped = before - self.items.len();
+        if dropped > 0 {
+            self.has_older = true;
+            self.rev += 1;
+        }
+        dropped
     }
 
     /// Changes one message in place. The closure may change `ts` and `server_id`; the indexes

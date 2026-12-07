@@ -124,6 +124,7 @@ impl State {
             for message in cached.messages {
                 self.ingest(&cached.conv, message, false);
             }
+            self.prune_window(&cached.conv);
             // More history may exist; the first open fetches the fresh page and its cursor.
             self.windows.entry(cached.conv).or_default().has_older = true;
         }

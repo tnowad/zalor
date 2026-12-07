@@ -274,16 +274,17 @@ and these.
   (`assets/fonts/Inter-Regular.ttf`, `assets/fonts/Inter-SemiBold.ttf`; SemiBold is subset to the
   Regular file's characters). SIL Open Font License 1.1
   ([OFL.txt](crates/zalor-ui/assets/fonts/OFL.txt)). Copyright (c) 2016 The Inter Project Authors.
-- [Phosphor Icons](https://phosphoricons.com), regular weight (`assets/fonts/Phosphor.ttf`, as
-  shipped in the egui-phosphor 0.15 crate). MIT
+- [Phosphor Icons](https://phosphoricons.com), regular weight (`assets/fonts/Phosphor.ttf.br`,
+  Brotli-compressed from the `Phosphor.ttf` shipped in the egui-phosphor 0.15 crate). MIT
   ([Phosphor-LICENSE.txt](crates/zalor-ui/assets/fonts/Phosphor-LICENSE.txt)). Copyright (c)
   2020-2021 Phosphor Icons.
 - [Noto Color Emoji](https://github.com/googlefonts/noto-emoji) 2.057 (Unicode 18.0), COLRv1
-  (`assets/fonts/Noto-COLRv1.ttf`, `assets/fonts/NotoColorEmoji-OFL.txt`). SIL Open Font License 1.1.
-  Copyright (c) Google LLC.
+  (`assets/fonts/Noto-COLRv1.ttf.br`, Brotli-compressed from `Noto-COLRv1.ttf`;
+  `assets/fonts/NotoColorEmoji-OFL.txt`). SIL Open Font License 1.1. Copyright (c) Google LLC.
 
-UI-text emoji render in colour with the bundled Noto Color Emoji (epaint's `color_fonts`), with
-egui's bundled monochrome emoji fonts (Noto Emoji, SIL OFL 1.1, and emoji-icon-font, MIT) as
-fallbacks; message emoji use Zalo's runtime sprite sheet. The zalor app icon (`packaging/icons`) is
+The two large fonts are Brotli-compressed in the executable and decoded once at startup. UI-text
+emoji render in colour with the bundled Noto Color Emoji (epaint's `color_fonts`), with egui's
+bundled monochrome emoji fonts (Noto Emoji, SIL OFL 1.1, and emoji-icon-font, MIT) as fallbacks;
+message emoji use Zalo's runtime sprite sheet. The zalor app icon (`packaging/icons`) is
 original artwork under the project licence. Third-party Rust dependencies keep their own licences;
 `deny.toml` lists the accepted ones.

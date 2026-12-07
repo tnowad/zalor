@@ -17,12 +17,21 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, Ui};
 use zalor_model::{Command, Media, State};
 
-/// Textures kept at most; the least recently used go first.
+/// Textures kept at most; the least recently used go first. This is a hard ceiling on the
+/// number of entries, but [`MAX_CACHE_BYTES`] is what normally binds (see [`evict`]).
 const MAX_TEXTURES: usize = 300;
-/// Inline pictures are scaled down to fit this many pixels on their longer side.
-const MAX_SIDE: u32 = 1024;
-/// The image viewer's pictures.
-const MAX_FULL_SIDE: u32 = 4096;
+/// Approximate bytes of the `Ready` textures kept at most. An uploaded RGBA8 texture costs four
+/// bytes per pixel on the CPU and again on the GPU, so this bounds the cache to about 64 MB of
+/// each; without it, 300 entries of the (old) 1024 px inline size could retain hundreds of MB.
+const MAX_CACHE_BYTES: usize = 64 * 1024 * 1024;
+/// Inline pictures (avatars, chat photos, posters, stickers) fit this many pixels on their longer
+/// side. Chat pictures and avatars are drawn well under 512 logical pixels, so this keeps them
+/// sharp at their on-screen size while making each texture at most 1 MB instead of 4 MB. Zooming
+/// the image viewer uses [`MAX_FULL_SIDE`] instead.
+const MAX_SIDE: u32 = 512;
+/// The image viewer's pictures. 2048 px is plenty for a windowed viewer and caps one texture at
+/// 16 MB rather than the 64 MB a 4096 px picture would cost.
+const MAX_FULL_SIDE: u32 = 2048;
 /// Decoder threads.
 const DECODERS: usize = 2;
 
@@ -55,6 +64,23 @@ enum Entry {
     Broken,
 }
 
+impl Entry {
+    /// Approximate bytes this entry retains; only `Ready` entries own a texture.
+    fn bytes(&self) -> usize {
+        match self {
+            Self::Ready { texture, .. } => texture_bytes(texture),
+            Self::Decoding | Self::Broken => 0,
+        }
+    }
+}
+
+/// Approximate bytes an uploaded texture retains on the CPU and on the GPU. Every upload here is
+/// RGBA8, so this is `width * height * 4`.
+fn texture_bytes(texture: &TextureHandle) -> usize {
+    let [w, h] = texture.size();
+    w.saturating_mul(h).saturating_mul(4)
+}
+
 struct Job {
     key: Key,
     bytes: Arc<[u8]>,
@@ -65,6 +91,8 @@ type Done = Arc<Mutex<Vec<(Key, Result<ColorImage, String>)>>>;
 #[derive(Default)]
 struct Cache {
     entries: HashMap<Key, Entry>,
+    /// Sum of [`Entry::bytes`] over `entries`; kept in sync by [`Cache::insert`] and [`evict`].
+    bytes: usize,
     frame: u64,
     /// URLs to fetch.
     wanted: Vec<String>,
@@ -72,6 +100,17 @@ struct Cache {
     taken: Vec<String>,
     jobs: Option<Sender<Job>>,
     done: Done,
+}
+
+impl Cache {
+    /// Inserts `entry`, keeping the byte total accurate when it replaces an older entry.
+    fn insert(&mut self, key: Key, entry: Entry) {
+        let bytes = entry.bytes();
+        if let Some(old) = self.entries.insert(key, entry) {
+            self.bytes -= old.bytes();
+        }
+        self.bytes += bytes;
+    }
 }
 
 type Shared = Arc<Mutex<Cache>>;
@@ -155,7 +194,7 @@ fn collect(ctx: &Context, cache: &mut Cache) {
                 Entry::Broken
             }
         };
-        cache.entries.insert(key, entry);
+        cache.insert(key, entry);
     }
 }
 
@@ -216,7 +255,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
                 .jobs
                 .get_or_insert_with(|| spawn_decoders(ctx, &done))
                 .clone();
-            cache.entries.insert(key.clone(), Entry::Decoding);
+            cache.insert(key.clone(), Entry::Decoding);
             cache.taken.push(url.to_owned());
             if jobs
                 .send(Job {
@@ -225,7 +264,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
                 })
                 .is_err()
             {
-                cache.entries.insert(key, Entry::Broken);
+                cache.insert(key, Entry::Broken);
             }
             None
         }
@@ -246,22 +285,40 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
         state.take_media(&url);
     }
     cache.frame += 1;
-    if cache.entries.len() > MAX_TEXTURES {
-        let mut ready: Vec<(u64, Key)> = cache
-            .entries
-            .iter()
-            .filter_map(|(key, e)| match e {
-                Entry::Ready { used, .. } => Some((*used, key.clone())),
-                Entry::Broken | Entry::Decoding => None,
-            })
-            .collect();
-        ready.sort_unstable_by_key(|(used, _)| *used);
-        let excess = cache.entries.len() - MAX_TEXTURES;
-        for (_, key) in ready.into_iter().take(excess) {
-            cache.entries.remove(&key);
+    evict(&mut cache);
+    commands
+}
+
+/// Evicts least-recently-used `Ready` textures until the cache is under both [`MAX_CACHE_BYTES`]
+/// and [`MAX_TEXTURES`]. `Broken` entries cost no texture and `Decoding` ones are transient.
+fn evict(cache: &mut Cache) {
+    evict_to(cache, MAX_CACHE_BYTES, MAX_TEXTURES);
+}
+
+/// [`evict`] with explicit limits, so tests need not allocate megabytes.
+fn evict_to(cache: &mut Cache, max_bytes: usize, max_textures: usize) {
+    if cache.bytes <= max_bytes && cache.entries.len() <= max_textures {
+        return;
+    }
+    let mut ready: Vec<(u64, Key)> = cache
+        .entries
+        .iter()
+        .filter_map(|(key, e)| match e {
+            Entry::Ready { used, .. } => Some((*used, key.clone())),
+            Entry::Broken | Entry::Decoding => None,
+        })
+        .collect();
+    ready.sort_unstable_by_key(|(used, _)| *used);
+    for (_, key) in ready {
+        if cache.bytes <= max_bytes && cache.entries.len() <= max_textures {
+            break;
+        }
+        // Dropping the `Ready` entry drops the last `TextureHandle`, which frees egui's texture;
+        // `lookup` only hands out clones for the duration of a frame.
+        if let Some(entry) = cache.entries.remove(&key) {
+            cache.bytes -= entry.bytes();
         }
     }
-    commands
 }
 
 #[cfg(test)]
@@ -281,9 +338,93 @@ mod tests {
     #[test]
     fn large_pictures_are_scaled_down() {
         let image = decode(&png(2048, 512)).unwrap();
-        assert_eq!(image.size, [1024, 256]);
-        assert_eq!(decode_max(&png(2048, 512), 4096).unwrap().size, [2048, 512]);
+        assert_eq!(image.size, [512, 128]);
+        assert_eq!(
+            decode_max(&png(4096, 512), MAX_FULL_SIDE).unwrap().size,
+            [2048, 256]
+        );
         assert!(decode(b"not a picture").is_err());
+    }
+
+    /// A `Ready` entry with a fresh `w`x`h` texture, as if `collect` had just uploaded it.
+    fn ready(ctx: &Context, name: &str, w: usize, h: usize, used: u64) -> (Entry, usize) {
+        let image = ColorImage::filled([w, h], egui::Color32::RED);
+        let texture = crate::texture::load(ctx, name, image, TextureOptions::LINEAR).unwrap();
+        let bytes = texture_bytes(&texture);
+        (Entry::Ready { texture, used }, bytes)
+    }
+
+    /// The cache stays under the byte cap by evicting the least recently used textures, and
+    /// dropping them actually frees egui's textures (no other handle survives).
+    #[test]
+    fn byte_cap_evicts_least_recently_used_and_frees_textures() {
+        let ctx = Context::default();
+        let mut cache = Cache::default();
+        let before = ctx.tex_manager().read().num_allocated();
+        let (entry, per_texture) = ready(&ctx, "t0", 4, 4, 0);
+        cache.insert(("u0".to_owned(), Size::Inline), entry);
+        for i in 1..4u64 {
+            let (entry, bytes) = ready(&ctx, &format!("t{i}"), 4, 4, i);
+            assert_eq!(bytes, per_texture);
+            cache.insert((format!("u{i}"), Size::Inline), entry);
+        }
+        assert_eq!(per_texture, 4 * 4 * 4);
+        assert_eq!(cache.bytes, 4 * per_texture);
+        assert_eq!(ctx.tex_manager().read().num_allocated(), before + 4);
+
+        // Cap at two textures' worth: the two least recently used go.
+        evict_to(&mut cache, 2 * per_texture, 100);
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.bytes, 2 * per_texture);
+        assert_eq!(ctx.tex_manager().read().num_allocated(), before + 2);
+        for i in [0, 1] {
+            assert!(!cache.entries.contains_key(&(format!("u{i}"), Size::Inline)));
+        }
+        for i in [2, 3] {
+            assert!(matches!(
+                cache.entries.get(&(format!("u{i}"), Size::Inline)),
+                Some(Entry::Ready { .. })
+            ));
+        }
+    }
+
+    /// The count ceiling still applies on its own, and replacing an entry keeps the byte total
+    /// exact.
+    #[test]
+    fn count_cap_and_replacement_keep_accounting_exact() {
+        let ctx = Context::default();
+        let mut cache = Cache::default();
+        for i in 0..3u64 {
+            let (entry, _) = ready(&ctx, &format!("t{i}"), 4, 4, i);
+            cache.insert((format!("u{i}"), Size::Inline), entry);
+        }
+        evict_to(&mut cache, usize::MAX, 2);
+        assert_eq!(cache.entries.len(), 2);
+        assert_eq!(cache.bytes, 2 * 4 * 4 * 4);
+
+        // Replacing a key at a different size subtracts the old bytes first.
+        let (entry, _) = ready(&ctx, "big", 8, 8, 9);
+        cache.insert(("u2".to_owned(), Size::Inline), entry);
+        assert_eq!(cache.bytes, 4 * 4 * 4 + 8 * 8 * 4);
+    }
+
+    /// The same URL at `Inline` and `Full` is two textures, each counted.
+    #[test]
+    fn inline_and_full_entries_are_counted_separately() {
+        let ctx = Context::default();
+        let mut cache = Cache::default();
+        let url = "https://p.test/x.png".to_owned();
+        let (inline, inline_bytes) = ready(&ctx, "inline", 4, 4, 0);
+        let (full, full_bytes) = ready(&ctx, "full", 8, 8, 1);
+        cache.insert((url.clone(), Size::Inline), inline);
+        cache.insert((url.clone(), Size::Full), full);
+        assert_eq!(cache.bytes, inline_bytes + full_bytes);
+        assert_eq!(cache.entries.len(), 2);
+        // Evicting the older inline picture leaves the full-size one.
+        evict_to(&mut cache, full_bytes, 100);
+        assert!(cache.entries.contains_key(&(url.clone(), Size::Full)));
+        assert!(!cache.entries.contains_key(&(url, Size::Inline)));
+        assert_eq!(cache.bytes, full_bytes);
     }
 
     fn signed_in() -> State {
@@ -345,7 +486,7 @@ mod tests {
             texture(ui, s, url).map(|t| t.size())
         });
         assert_eq!(got, Some([8, 4]));
-        assert!(commands.is_empty());
+        assert_eq!(commands, Vec::<Command>::new());
         assert_eq!(state.media(url), None, "the bytes left the model");
         assert_eq!(frame(&mut state).0, Some([8, 4]), "served from the cache");
     }
@@ -370,6 +511,6 @@ mod tests {
             failed(ui.ctx(), s, url).then_some(())
         });
         assert_eq!(broken, Some(()));
-        assert!(commands.is_empty());
+        assert_eq!(commands, Vec::<Command>::new());
     }
 }

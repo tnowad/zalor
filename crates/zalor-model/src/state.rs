@@ -36,6 +36,11 @@ use presence::Presence;
 /// Messages requested per history page.
 pub const HISTORY_PAGE: u32 = 30;
 
+/// Messages kept in memory per conversation. Beyond this the oldest rows are dropped; the
+/// server remains the source for them (see `MessageWindow::trim_oldest`). This keeps a
+/// session that pages deep into busy group chats from growing without bound.
+pub const MAX_WINDOW_MESSAGES: usize = 500;
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub enum Session {
     #[default]
@@ -802,6 +807,7 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        self.prune_window(conv);
         Some(local_id)
     }
 
@@ -1419,6 +1425,7 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        self.prune_window(conv);
     }
 
     // ---- event handlers ----------------------------------------------------------------------
@@ -1453,6 +1460,7 @@ impl State {
         for message in messages {
             self.ingest(conv, message, false);
         }
+        self.prune_window(conv);
         self.resolve_unread_mark(conv);
     }
 
@@ -1535,6 +1543,16 @@ impl State {
     }
 
     // ---- internals ---------------------------------------------------------------------------
+
+    /// Caps `conv`'s window to [`MAX_WINDOW_MESSAGES`] by dropping its oldest rows. Call after
+    /// rows were appended (a live message, an own send or a history page); the window's
+    /// `trim_oldest` keeps `has_older` set because the dropped rows can still be paged from the
+    /// server.
+    fn prune_window(&mut self, conv: &ConvId) {
+        if let Some(window) = self.windows.get_mut(conv) {
+            window.trim_oldest(MAX_WINDOW_MESSAGES);
+        }
+    }
 
     fn next_uid(&mut self) -> u64 {
         self.next_uid += 1;
@@ -1775,6 +1793,9 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        if live {
+            self.prune_window(conv);
+        }
         if outgoing {
             Ingest::NewOutgoing
         } else {

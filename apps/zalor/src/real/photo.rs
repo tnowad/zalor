@@ -6,7 +6,8 @@
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, ImageDecoder, ImageFormat, ImageReader};
+use image::metadata::Orientation;
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader};
 use zalo_client::api::upload::{
     PHOTO_MAX_BYTES, PHOTO_MAX_DIMENSION, PHOTO_MAX_INPUT_BYTES, PHOTO_MAX_INPUT_DIMENSION,
     PHOTO_QUALITY_STEP, PHOTO_START_QUALITY,
@@ -56,18 +57,23 @@ pub fn prepare(bytes: &[u8], name: &str, original: bool) -> Result<Prepared, Str
             gif: true,
         });
     }
-    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
-    if let Some(o) = orientation {
-        img.apply_orientation(o);
-    }
     if original {
+        // The bytes are sent unchanged, so decoding them would only be needed to report the
+        // oriented size. The header already has it; swap the sides for a quarter turn.
+        let (width, height) = oriented_dimensions(w, h, orientation);
         return Ok(Prepared {
             data: bytes.to_vec(),
             file_name: name.to_owned(),
-            width: img.width(),
-            height: img.height(),
+            width,
+            height,
             gif: false,
         });
+    }
+    // `image` 0.25 has no decode-time scaling, so the source is decoded at full size. `fit`
+    // drops it as soon as the resized image exists and caps the resize intermediate.
+    let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
+    if let Some(o) = orientation {
+        img.apply_orientation(o);
     }
     let (src_w, src_h) = (img.width(), img.height());
     let img = fit(img, PHOTO_MAX_DIMENSION);
@@ -92,26 +98,90 @@ pub fn prepare(bytes: &[u8], name: &str, original: bool) -> Result<Prepared, Str
 /// Scales `img` down (never up) to fit in `max`×`max`, keeping the aspect ratio.
 pub fn fit(img: DynamicImage, max: u32) -> DynamicImage {
     if img.width() <= max && img.height() <= max {
-        img
+        return img;
+    }
+    let (width, height) = fitted_dimensions(img.width(), img.height(), max);
+    // A Lanczos3 pass keeps a full-size `Rgba32F` intermediate (16 bytes per pixel of the longer
+    // source side) beside the decoded image. Shrink very large sources with a cheap box filter
+    // first, so the Lanczos3 pass runs on at most twice the target and that intermediate is
+    // bounded by the target, not by the input (a 12000×9000 photo: ~370 MB -> ~160 MB).
+    let img = shrink_before_lanczos(img, max);
+    img.resize_exact(width, height, image::imageops::FilterType::Lanczos3)
+}
+
+/// Takes `img` by value so the full-resolution buffer is dropped on return, before the caller
+/// allocates the Lanczos3 intermediate.
+fn shrink_before_lanczos(img: DynamicImage, max: u32) -> DynamicImage {
+    if img.width() > max.saturating_mul(2) || img.height() > max.saturating_mul(2) {
+        img.thumbnail(max.saturating_mul(2), max.saturating_mul(2))
     } else {
-        img.resize(max, max, image::imageops::FilterType::Lanczos3)
+        img
+    }
+}
+
+/// The size [`DynamicImage::resize`] would pick for `w`×`h` inside `max`×`max` (same rounding as
+/// the `image` crate's internal `resize_dimensions`), so the two-step resize keeps the exact
+/// dimensions of a single pass.
+fn fitted_dimensions(w: u32, h: u32, max: u32) -> (u32, u32) {
+    let ratio = (f64::from(max) / f64::from(w)).min(f64::from(max) / f64::from(h));
+    #[expect(
+        clippy::cast_sign_loss,
+        reason = "ratio is positive: both sides are at least 1 and max >= 1"
+    )]
+    let (nw, nh) = (
+        (f64::from(w) * ratio).round() as u32,
+        (f64::from(h) * ratio).round() as u32,
+    );
+    (nw.max(1), nh.max(1))
+}
+
+/// A zero-copy RGB view of an RGBA image: transparent pixels are flattened onto white.
+struct Flattened<'a> {
+    rgba: &'a image::RgbaImage,
+}
+
+impl GenericImageView for Flattened<'_> {
+    type Pixel = image::Rgb<u8>;
+
+    fn dimensions(&self) -> (u32, u32) {
+        self.rgba.dimensions()
+    }
+
+    fn get_pixel(&self, x: u32, y: u32) -> Self::Pixel {
+        let src = self.rgba.get_pixel(x, y);
+        let a = u16::from(src[3]);
+        let mut dst = [0u8; 3];
+        for c in 0..3 {
+            let v = (u16::from(src[c]) * a + 255 * (255 - a)) / 255;
+            dst[c] = u8::try_from(v).unwrap_or(u8::MAX);
+        }
+        image::Rgb(dst)
     }
 }
 
 /// JPEG at quality 0.9, then ×0.9 per try until it fits in `limit` bytes.
 pub fn encode_jpeg_under(img: &DynamicImage, limit: u64) -> Result<Vec<u8>, String> {
     // JPEG has no alpha: transparent pixels are flattened onto white. What PC's resize worker
-    // does with alpha was not checked.
-    let rgb = flatten(img);
+    // does with alpha was not checked. The common RGB8/RGBA8 cases are encoded straight from
+    // the decoded buffer (RGBA8 through the streaming `Flattened` view), so no full-image copy
+    // is made just to feed the encoder.
+    let converted = match img {
+        DynamicImage::ImageRgb8(_) | DynamicImage::ImageRgba8(_) => None,
+        other => Some(flatten(other)),
+    };
     let mut quality = PHOTO_START_QUALITY;
     let mut out = Vec::new();
     for _ in 0..MAX_QUALITY_STEPS {
         out.clear();
         #[expect(clippy::cast_sign_loss, reason = "clamped to 1..=100 first")]
         let q = (quality * 100.0).round().clamp(1.0, 100.0) as u8;
-        JpegEncoder::new_with_quality(&mut out, q)
-            .encode_image(&rgb)
-            .map_err(|e| e.to_string())?;
+        let mut encoder = JpegEncoder::new_with_quality(&mut out, q);
+        let outcome = match img {
+            DynamicImage::ImageRgb8(rgb) => encoder.encode_image(rgb),
+            DynamicImage::ImageRgba8(rgba) => encoder.encode_image(&Flattened { rgba }),
+            _ => encoder.encode_image(converted.as_ref().expect("converted above")),
+        };
+        outcome.map_err(|e| e.to_string())?;
         if out.len() as u64 <= limit || q <= 1 {
             break;
         }
@@ -120,6 +190,7 @@ pub fn encode_jpeg_under(img: &DynamicImage, limit: u64) -> Result<Vec<u8>, Stri
     Ok(out)
 }
 
+/// Whole-image fallback for the color types the encoder cannot take directly.
 fn flatten(img: &DynamicImage) -> DynamicImage {
     if !img.color().has_alpha() {
         return DynamicImage::ImageRgb8(img.to_rgb8());
@@ -134,6 +205,19 @@ fn flatten(img: &DynamicImage) -> DynamicImage {
         }
     }
     DynamicImage::ImageRgb8(rgb)
+}
+
+/// The size after EXIF orientation, computed from the header instead of the pixels.
+fn oriented_dimensions(w: u32, h: u32, orientation: Option<Orientation>) -> (u32, u32) {
+    match orientation {
+        Some(
+            Orientation::Rotate90
+            | Orientation::Rotate90FlipH
+            | Orientation::Rotate270
+            | Orientation::Rotate270FlipH,
+        ) => (h, w),
+        _ => (w, h),
+    }
 }
 
 /// `name` with a `.jpg` extension (PC uploads the JPEG under the picked name).
@@ -174,6 +258,95 @@ mod tests {
         assert_eq!(image::guess_format(&p.data).unwrap(), ImageFormat::Jpeg);
         let back = image::load_from_memory(&p.data).unwrap();
         assert_eq!((back.width(), back.height()), (2560, 1280));
+    }
+
+    /// Above twice the target the box-filter pre-pass runs before Lanczos3; the fitted size must
+    /// still be the one a single `resize` would have picked.
+    #[test]
+    fn very_large_photos_are_fitted_into_2560_and_become_jpeg() {
+        let p = prepare(&png(6000, 2000, false), "huge.png", false).unwrap();
+        assert_eq!((p.width, p.height), (2560, 853));
+        assert_eq!(p.file_name, "huge.jpg");
+        assert_eq!(image::guess_format(&p.data).unwrap(), ImageFormat::Jpeg);
+        let back = image::load_from_memory(&p.data).unwrap();
+        assert_eq!((back.width(), back.height()), (2560, 853));
+    }
+
+    /// The box-filter pre-pass must not change the fitted size, including the rounding cases
+    /// where resizing twice would drift by a pixel.
+    #[test]
+    fn two_step_fit_keeps_the_single_pass_dimensions() {
+        for (w, h) in [(101u32, 37u32), (37, 101), (57, 53), (127, 91), (21, 19)] {
+            for max in [7u32, 10, 16] {
+                let direct = DynamicImage::new_rgb8(w, h).resize(
+                    max,
+                    max,
+                    image::imageops::FilterType::Lanczos3,
+                );
+                let fitted = fit(DynamicImage::new_rgb8(w, h), max);
+                assert_eq!(
+                    fitted.dimensions(),
+                    direct.dimensions(),
+                    "{w}x{h} in {max}x{max}"
+                );
+            }
+        }
+    }
+
+    /// The streaming view must give the encoder exactly the same pixels as the old
+    /// `to_rgba8` + `RgbImage` flatten, for every alpha value.
+    #[test]
+    fn streaming_flatten_matches_an_rgb_copy() {
+        let rgba = image::RgbaImage::from_fn(13, 7, |x, y| {
+            image::Rgba([
+                (x * 17) as u8,
+                (y * 31) as u8,
+                (x + y) as u8,
+                (x * 19) as u8,
+            ])
+        });
+        let flat = DynamicImage::ImageRgba8(rgba.clone());
+        let mut rgb = image::RgbImage::new(rgba.width(), rgba.height());
+        for (dst, src) in rgb.pixels_mut().zip(rgba.pixels()) {
+            let a = u16::from(src[3]);
+            for c in 0..3 {
+                let v = (u16::from(src[c]) * a + 255 * (255 - a)) / 255;
+                dst[c] = u8::try_from(v).unwrap_or(u8::MAX);
+            }
+        }
+        let want = encode_jpeg_under(&DynamicImage::ImageRgb8(rgb), u64::MAX).unwrap();
+        let got = encode_jpeg_under(&flat, u64::MAX).unwrap();
+        assert_eq!(got, want);
+    }
+
+    /// The decoded RGBA buffer is encoded through the streaming view, which still flattens
+    /// transparent pixels onto white without making a full-size RGB copy.
+    #[test]
+    fn large_transparent_photos_are_fitted_and_flattened_white() {
+        let p = prepare(&png(3000, 1500, true), "paste.png", false).unwrap();
+        assert_eq!((p.width, p.height), (2560, 1280));
+        assert_eq!(image::guess_format(&p.data).unwrap(), ImageFormat::Jpeg);
+        let back = image::load_from_memory(&p.data).unwrap().to_rgb8();
+        assert!(back.get_pixel(1280, 640).0.iter().all(|c| *c > 240));
+    }
+
+    /// The `original` pass-through only needs the header; EXIF quarter turns swap the reported
+    /// sides without decoding the pixels.
+    #[test]
+    fn original_dimensions_follow_exif_orientation() {
+        assert_eq!(
+            oriented_dimensions(10, 20, Some(Orientation::Rotate90)),
+            (20, 10)
+        );
+        assert_eq!(
+            oriented_dimensions(10, 20, Some(Orientation::Rotate270FlipH)),
+            (20, 10)
+        );
+        assert_eq!(
+            oriented_dimensions(10, 20, Some(Orientation::FlipHorizontal)),
+            (10, 20)
+        );
+        assert_eq!(oriented_dimensions(10, 20, None), (10, 20));
     }
 
     #[test]
