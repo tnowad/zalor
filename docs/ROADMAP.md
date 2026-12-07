@@ -16,19 +16,23 @@ cmd 3000). Use a throwaway account; bans reported so far are volume-driven.
 | Path | Role | Tests |
 |---|---|---|
 | `crates/zalo-proto` | Wire formats: TLV/BinNet, `ParamCipher`/`signkey`, session cipher, websocket frames | 69 |
-| `crates/zalo-client` | Transport, host map, QR login, persisted session, typed API calls, compositions | 88 (91 with `unverified-api`) |
-| `crates/zalo-realtime` | Realtime websocket client and typed events | 34 |
-| `crates/zalo-sync` | Sync V2 session crypto and trusted-device linking (pure) | 21 |
-| `crates/zalo-backup` | ZDB4.0 backup decryption | 5 |
-| `crates/zalo-call` | Call engine wire formats (RTP/RTCP, SRTP, ZRTP, call-v2 IPC) | 61 |
-| `crates/zalor-model` | Desktop app state and reducer (no egui, no tokio) | 26 |
-| `crates/zalor-ui` | egui screens and widgets (only egui user) | 36 |
-| `apps/zalor-cli` | `zalor` CLI | 12 |
-| `apps/zalor` | `zalor-desktop` egui app (real and fake backends) | 32 |
+| `crates/zalo-client` | Transport, host map, QR login, persisted session, typed API calls, compositions, Sync V2 (`src/sync2`) | 238 |
+| `crates/zalo-realtime` | Realtime websocket client and typed events | 24 |
+| `crates/zalo-sync` | Sync V2 session crypto, chunk/history codecs and trusted-device linking (pure) | 24 |
+| `crates/zalo-backup` | ZDB4.0 backup decryption | 12 |
+| `crates/zalo-e2ee` | Signal-style E2EE protocol (X3DH, Double Ratchet, sender keys), wire shapes, key and attachment storage (pure) | 50 |
+| `crates/zalo-call` | Call wire formats and state machines: RTP/RTCP, SRTP, ZRTP/relay/SFU framing, call-v2 IPC, 1-1 and group calls | 150 |
+| `crates/zalo-call-media` | Call media: Opus 16 kHz mono (jitter buffer, PLC/FEC, APM), H.264 via OpenH264, cpal devices, camera | 30 |
+| `crates/zalor-audio` | Voice message playback: format detection, decoding, player and cpal output | 20 |
+| `crates/zalor-video` | Video message playback: MP4 demux, H.264/AAC decoding, A/V sync | 16 |
+| `crates/zalor-model` | Desktop app state and reducer (no egui, no tokio) | 179 |
+| `crates/zalor-ui` | egui screens and widgets (only egui user) | 383 |
+| `apps/zalor-cli` | `zalor` CLI | 17 |
+| `apps/zalor` | `zalor-desktop` egui app (real and fake backends) | 195 |
 | `tools/capture` | Desktop and web capture, redaction, `to_fixtures` | 75 + 32 node, 22 Python |
 
-Test counts are from `cargo test -p <crate>` on 2026-12-06, with the captured `web-1`
-fixtures present.
+Counts are approximate `#[test]` / `#[tokio::test]` counts on 2026-12-07 (including
+integration tests), with the captured `web-1` fixtures present where a test needs them.
 
 ## Stage 0 — foundations ✅
 - Workspace, lints, CI (fmt, clippy, test on Linux/macOS/Windows, MSRV, cargo-deny,
@@ -49,10 +53,13 @@ Done:
 - `zalo-realtime`: handshake (cmd 1 AUTHEN), keepalive, queue pulls with persisted
   cursors, reconnect with backoff and host rotation, cmd 3000 takeover, typed events.
 - CLI: `zalor login`, `logout`, `whoami`, `me`, `friends`, `groups`, `chats`,
-  `history`, `send` (group), `tail`, `backup decrypt`.
-- `zalo-sync`: Sync V2 metadata and message ciphers, trusted-device linking, chunk
-  framing; pinned by known-answer vectors from the original wasm. Not wired into
-  the client yet.
+  `history`, `sync`, `tail`, `send` (group and, unverified, 1-1), `typing`, `read`,
+  `react`, `recall`, `backup decrypt`.
+- `zalo-sync`: Sync V2 metadata and message ciphers, chunk/history codecs and
+  trusted-device linking; pinned by known-answer vectors from the original wasm.
+  `zalo-client::sync2` drives the 590/591/592 flow and the 601 controls, and both
+  `zalor sync` and the desktop app use it (store under `<data_dir>/history/`). The
+  trusted-device linking code is not wired into QR login yet.
 - `tools/capture`: desktop (zalo-for-linux) and Zalo Web capture with a redaction
   policy, `re-redact.js`, and `to_fixtures convert`/`scan`.
 
@@ -71,8 +78,18 @@ What is verified against captures (session `web-1`, redacted; fixtures under
   from zca-js/the official bundle; raw-capture known-answer vectors are still to do.
 
 Unverified (from zca-js and the endpoints table, not seen on the wire by zalor):
-- `zalo-client` `unverified-api` feature (off by default): 1-1 text, 1-1 typing,
-  stickers, reactions, recall. Image upload is not implemented.
+- `zalo-client` `unverified-api` feature (off by default; both apps enable it): 1-1 text
+  and typing, 1-1 `seenv2`/`deliveredv2`, stickers, reactions, recall, E2EE sends, group
+  creation, pins, and the bundle-derived chat-list/message/row actions.
+- Attachments (`api::upload`): photo, file, contact-card and bank-card sends are implemented
+  (multipart transport included), but not behind `unverified-api` and not captured.
+- `group_admin`, `group_tools` and `contacts` compile by default; their reads are partly
+  captured or were checked live (`docs/re/*.md`), but no state-changing call has been sent
+  by zalor.
+- Calls: there is no call capture. `zalo-call` and `zalo-call-media` follow zcall and the PC
+  bundle, and no group call has been placed live.
+- E2EE: shapes come from the PC bundle, not a capture; registering this computer's keys
+  needs `ZALOR_E2EE=register`.
 - `zalo-realtime` events: 1-1 messages, recalls, seen receipts, typing, reactions.
 - Control `act`/`act_type` routing strings (taken from the official bundle).
 
@@ -86,17 +103,23 @@ Done:
   (`src/real`: zalo-client + zalo-realtime) and the scripted `--fake` backend.
 - Desktop integration: single instance, settings, tray (ksni / tray-icon),
   notifications, close to tray with a windowless root, read tracking.
+- Keyring session, start on login (`apps/zalor/src/autostart.rs`), local chat cache
+  and settings backup/restore.
+- Media and rich text: photo/file/contact/bank-card sends, voice and video message
+  playback, emoji, styled text, mentions and replies.
+- Calls (1-1 and group), E2EE, and Sync V2 ("sync messages from phone") in the app.
 
-Not done: keyring session in the app, window placement, start on login, media and
-rich text, craft-ui.
+Not done: window placement, craft-ui (and the rest of craft-libs; the app keeps its
+own settings and single-instance modules).
 
 ## Next steps
 1. Live testing with a throwaway account: CLI (`login`, `chats`, `tail`, `send`) and
-   the desktop app on the real backend.
-2. Sync V2 integration: wire `zalo-sync` into the client (590/591/592 flow,
-   `docs/re/sync-v2-flow.md`) for history from the phone, and trusted-device login.
-3. Captures for 1-1 send, reactions, recall and image upload, then move those calls
-   and events out of "unverified".
+   the desktop app on the real backend, including a 1-1 call and a group call.
+2. Trusted-device login: wire `zalo-sync`'s trusted-device linking into QR login
+   (the second-layer QR is still unsupported), and finish the Sync V2 live matrix
+   (S1-S5 in `docs/re/sync-v2-flow.md`).
+3. Captures for 1-1 send, receipts, reactions, recall, image/file upload and calls,
+   then move those calls and events out of "unverified".
 4. The Vietnamese IME matrix (`docs/stage2-ui.md` §3.1) on Wayland, X11, Windows
    and macOS.
 5. Packaging: AppImage/deb/rpm, MSI, DMG.
@@ -105,8 +128,22 @@ Housekeeping found during the 2026-12-06 cleanup: `deny.toml` ignores two adviso
 that need real fixes, `chrono` unmaintained (move zalor-ui/zalor-cli to jiff or time)
 and `curve25519-dalek` 4.1.3 (move zalo-sync to curve25519-dalek 5 / x25519-dalek 3).
 
-## Stage 3 — calls
-- `zalo-call` already has the wire formats (RTP/RTCP, SRTP AES-CM, ZRTP relay
-  framing, call-v2 IPC), ported from `zalo-for-linux/native/engines/zcall`
-- Still to port: ZRTP key agreement, the call state machine, Opus and H.264
-- Audio via `zcall-audio` (Linux) and cpal for macOS/Windows
+## Stage 3 — calls — implemented, unverified live
+What is done (ported from `zalo-for-linux/native/engines/zcall` and the PC bundle):
+- `zalo-call`: RTP/RTCP, SRTP AES-CM, ZRTP packet framing and `InitZRTP` relay setup,
+  call-v2 IPC, typed `/api/voicecall/*` signalling and `voip` controls, the 1-1 call
+  state machine, the relay media session (audio and video, NACK/PLI, transport-cc,
+  rate control), and the group call state machine and SFU media session.
+- `zalo-call-media`: Opus 16 kHz mono (jitter buffer, FEC/PLC), AEC/AGC and RNNoise
+  suppression, H.264 through OpenH264, cpal capture/playback and camera capture.
+- `apps/zalor`: one call driver for 1-1 and group calls, camera preview, screen
+  sharing and the video feed. See `docs/re/calls.md` §7 and §10.
+
+There is no separate ZRTP key agreement to port: the relay uses the session id
+(`sessId`) and the group SFU uses `zrtcConfig.srtpKey`; there is no in-band exchange.
+
+Still open:
+- P2P media is not implemented (relay/SFU only).
+- No call has been captured by zalor, and no group call has been placed live; the
+  group join-later path (`12043 group/join`, a late 12436) and screen sharing on the
+  wire are inferred.

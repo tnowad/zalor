@@ -19,7 +19,7 @@
 //! | `SendText` (group) | `group/sendmsg` with `clientId` = `local_id`; ack → `SendAcked`, cmd 521 echo reconciles |
 //! | `SendText` (1-1) | `message/sms` (`SendText`, request matched against PC; docs/re/api-verification.md); to an end-to-end encrypted peer `/api/e2ee/pc/message/sms` ([`e2ee`], docs/re/e2ee.md) |
 //! | `MarkRead` (group) | `group/deliveredv2` with `seen` 1 for the message (when known) + `subtab/seen` |
-//! | `MarkRead` (1-1) | none (no seen call was captured) |
+//! | `MarkRead` (1-1) | `message/seenv2` (`SeenV2`, unverified); arriving 1-1 messages are acked with `message/deliveredv2` (`UserDelivered`, `seen` 0) |
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
 //! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |

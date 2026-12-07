@@ -40,23 +40,32 @@ embedded browser.
 - **Messaging.** Chat list with unread markers, mute, labels, filters and global search. Renders
   text, photos, videos, files, stickers, cards, links, polls, notices and quotes. Send text,
   replies, mentions and styled text; reactions, recall, forward, delete for me. Typing and
-  presence, delivered and read receipts, realtime sync with reconnect.
+  presence, delivered and read receipts, realtime sync with reconnect. Group paths are captured;
+  1-1 send, read/delivered receipts, reactions and recall are **unverified** on the wire.
 - **Media.** Send photos, files, contact and bank cards; download files; play video messages in
-  the app; Zalo emoji sprites; light and dark themes.
+  the app; Zalo emoji sprites; light and dark themes. Photo, file and card sends are
+  **unverified** on the wire.
 - **Calls.** 1-1 and group voice and video calls (Opus audio, OpenH264 video), camera preview,
-  screen sharing, adaptive video quality.
+  screen sharing, adaptive video quality. Implemented, but no call has been captured yet and
+  group calls have not been placed live.
 - **End-to-end encryption.** Signal-protocol E2EE chats (1-1 and group) with text, photos,
-  files, stickers and replies; keys are kept in the system keyring.
+  files, stickers and replies; keys are kept in the system keyring. The shapes come from the
+  official PC bundle (**unverified**), and registering this computer's keys requires
+  `ZALOR_E2EE=register`.
 - **Groups and contacts.** Create groups, roles, settings, invite links, join requests, polls,
   reminders, notes and pinned messages; find people by phone, friend requests, blocking,
-  birthdays, nicknames.
+  birthdays, nicknames. Group creation, administration, tools and contact changes are
+  **unverified** on the wire.
 - **Settings.** English and Vietnamese, themes, notifications, start at login, keyboard
   shortcuts, backup and restore of settings, hidden-chat PIN
   ([docs/settings.md](docs/settings.md)).
 - **CLI.** QR login, chats, friends, groups, history, sync from the phone, realtime `tail`,
   `send`, `typing`, `read`, `react`, `recall`, and Zalo PC backup decryption.
 
-See [CHANGELOG.md](CHANGELOG.md) for the full list.
+Not implemented yet: trusted-device login (the second-layer QR) and P2P call media (calls use
+Zalo's relay). See [CHANGELOG.md](CHANGELOG.md) for the release notes and
+[docs/re/api-verification.md](docs/re/api-verification.md) for the evidence behind each
+**unverified** mark.
 
 ## Install
 
@@ -143,11 +152,11 @@ zalor recall --user ID --msg MSG_ID        # your own message; error 211 = refus
 | Path | What it is |
 |---|---|
 | `crates/zalo-proto` | Wire formats: TLV/BinNet, pre-login `ParamCipher`, session cipher, websocket frames |
-| `crates/zalo-client` | HTTP transport, host map, QR login, persisted session, typed API calls |
+| `crates/zalo-client` | HTTP transport, host map, QR login, persisted session, typed API calls, Sync V2 (`src/sync2`) |
 | `crates/zalo-realtime` | Realtime websocket client: handshake, keepalive, reconnect, typed events |
-| `crates/zalo-sync` | Sync V2 session crypto, chunk decoding and trusted-device linking (pure; `zalo-client` drives it) |
+| `crates/zalo-sync` | Sync V2 session crypto, chunk and history codecs, trusted-device linking (pure; `zalo-client` drives it) |
 | `crates/zalo-backup` | Zalo PC `ZDB4.0` backup decryption |
-| `crates/zalo-call` | Call engine wire formats: RTP/RTCP, SRTP, ZRTP framing (pure) |
+| `crates/zalo-call` | 1-1 and group call wire formats and state machines: RTP/RTCP, SRTP, relay/SFU media, ZRTP framing (pure) |
 | `crates/zalo-call-media` | Call audio and video media (Opus, OpenH264) |
 | `crates/zalo-e2ee` | End-to-end encrypted chats |
 | `crates/zalor-audio`, `crates/zalor-video` | Voice message and video message decoding and playback |

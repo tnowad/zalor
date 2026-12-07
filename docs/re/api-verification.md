@@ -1,8 +1,8 @@
 # Unverified API calls: request/response audit
 
 Date: 2026-12-06. Scope: every call in `crates/zalo-client/src/api/unverified.rs` (the
-`unverified-api` feature), plus the basics a usable 1-1 chat needs that zalor does not
-implement yet (1-1 mark read / delivered, image and file send).
+`unverified-api` feature), plus the basics a usable 1-1 chat needs (1-1 mark read /
+delivered, image and file send), which are now implemented but not yet verified on the wire.
 
 This is a read-only audit. No state-changing call was made. The live checks used only
 `zalor whoami` and `zalor chats --json`. They confirmed that the session works, but
@@ -47,7 +47,8 @@ Shared transport facts (PC):
 
 Status: **matches** = names, nesting, types, host, path, codec and query agree with PC.
 **mismatch** = zalor sends something PC does not, or misses something PC sends.
-**unknown** = no evidence either way. Response shapes are **unknown** for every call:
+**unknown** = no evidence either way. **unverified** = implemented from the PC spec, but
+not captured on the wire. Response shapes are **unknown** for every call:
 none of them was captured, and PC only checks `error_code`. The response types in
 `unverified.rs` are lenient (`#[serde(default)]` + `flatten`), so a different answer
 will not fail parsing.
@@ -62,10 +63,10 @@ will not fail parsing.
 | **`GroupReact`** — `POST {reaction}/api/group/reaction` 12411 | **mismatch** (same inner fixes as `React`) | Same function, group branch: `{react_list, grid, imei}`. The outer shape matches. | Same as `React`. |
 | **`Undo`** — `POST {chat}/api/message/undo` 11281 | **matches** except key order | PC `undoMessage` (`PC@15594497`): `{msgId, toid, clientId, cliMsgIdUndo}`, no `imei`, plain `_post` (no `nretry`). `msgId` is a string (`MessageIdUtil.normalize`, `t+=""`), `clientId` is a fresh client id (number), `cliMsgIdUndo` is the target's `cliMsgId` (string). Caller `_recallMessage`. Error 211 = recall not allowed or expired (`STR_ERR_UNDO_211`). ZCA order is `msgId, clientId, cliMsgIdUndo, toid`. | Reorder to `msgId, toid, clientId, cliMsgIdUndo` to match the wire (the server parses JSON, so this is cosmetic, but zalor's rule is wire order). Update the test. Response unknown. `UndoResult{status}` is lenient. Map `error_code` 211 to a user error. |
 | **`GroupUndo`** — `POST {group}/api/group/undomsg` 11192 | **matches** except key order | PC: `{msgId, grid, clientId, visibility, cliMsgIdUndo, imei}`, where `visibility = getVisibility(conv)` (0 for normal groups, the same rule as `sendmsg`). | Reorder to `msgId, grid, clientId, visibility, cliMsgIdUndo, imei`. |
-| **1-1 mark read** (not implemented) — `POST {chat}/api/message/seenv2` 12118, query `nretry` | **absent** (spec from PC) | PC `sendSeenV2` (`PC@15515681`) and its caller (`PC@1590097`): `{msgInfos: json<{data:[{cmi, gmi, si, di, mt, st, at, cmd, ts}], senderId}>, imei}`. Here `cmi` = cliMsgId, `gmi` = msgId, `si` = uidFrom, `di` = idTo if idTo ≠ uidFrom else `"0"`, `mt` = **wire** msgType string (`originMsgType\|\|msgType`), and `st/at/cmd/ts` = the message's values, or -1 when absent. At most 50 items. `senderId` = the peer uid. It is used when `ack_seen.v2_enable` (default on). The v1 fallback `/api/message/seen` 11150 sends hand-built `{"msg_ids":[…],"senderId":…}` with **unquoted** numbers. ZCA omits `imei` for 1-1 and zeroes `st/at/cmd/ts`, both of which are wrong against PC. | New `SeenV2` call, built like `GroupDelivered`'s `msgInfos` but with `senderId` (not `grid`) and **with** `imei`. The group twin is `POST {group}/api/group/seenv2` 12124 `{msgInfos: json<{data, grid}>, imei}`. The web capture never called it, and zalor uses `deliveredv2 seen:1` + `subtab/seen` for groups. |
-| **1-1 delivered** (not implemented) — `POST {chat}/api/message/deliveredv2` 12117 | **absent** (spec from PC) | PC `_doSendDelivered` (`PC@20947223`) / `sendDeliveredV2` (`PC@15514719`): `{msgInfos: json<{seen:0\|1, data:[{cmi, gmi, si, di: idTo, mt, st, at, cmd, ts}]}>}`. There is **no `imei`** and no `senderId`/`grid` (unlike the group form). Plain `_post`, no `nretry`. | New call if zalor wants to ack incoming 1-1 messages the way it does for groups. |
-| **Image send** (not implemented) — upload then send | **absent** (spec from PC). Needs multipart in `Transport`. | Upload host and path (`getInfoUploadPhotoFromData`, `PC@4914361`): default `{file}/api/message/photo_original/upload` 11772 (group: `/api/group/…` 11820), `type=2` (group 11). When the server sets `file_photo_limit.enable_new_endpoint_upload_photo` (bundle default 0), use `{up_file}/api/{message\|group}/upload/photo` 12651/12652 instead. Chunk request (`PC@4083487`): `POST <path>?zpw_ver&zpw_type&params=<AES JSON>&type=<2\|11>`, multipart field **`chunkContent`** (one file slice), params `{totalChunk, fileName, clientId, totalSize, imei, chunkId (1-based, increasing), toid\|grid}`. A photo chunk answer has `data{photoId, thumbUrl, normalUrl, hdUrl, finished}`. Send: `POST {file}/api/message/photo_original/send` 11773 (group 11826), form `params` = `{photoId, clientId, desc, width, height, …photoBundle, toid\|grid, language}` → buildParams (`zsource`, `jcp`, `ttl`) → `imei` (`sendMsgPhotoAsync`, `PC@15584891`; `getFileAsyncItem`, `PC@4916364`). ZCA adds `rawUrl, hdUrl, thumbUrl, normalUrl\|oriUrl, hdSize, jcp` and keeps `chunkId = 1` for every chunk (a zca-js bug). | Add a multipart `Transport` method first. Then add `UploadPhoto` (chunked) + `SendPhoto`. Start with a single-chunk image and the zca-js URL fields, and capture once to settle which URL keys the server requires. |
-| **File send** (not implemented) | **absent** (spec from PC) | Upload: `{file}/api/message/asyncfile/upload` 11776 (group 13000), the same chunk scheme (`chunkContent`, `type=2\|11`). The answer has `data.fileId`. The URL then arrives on the websocket as a control with `act_type:"file_done"` (`content.fileId`, `content.data.url`). zalor-realtime already parses that event. Send: `POST {file}/api/message/asyncfile/msg` 11777 (group 13001), `{fileId, checksum, checksumSha:"", extension, totalSize, fileName, clientId, fType, fileCount, fdata, toid\|grid}` → buildParams (`zsource`, `ttl`) → `imei` (1-1 only) (`sendMsgFileAsync`, `PC@15583221`). Note PC writes `extension`, while ZCA writes `extention`. | After the image path: `UploadFile` + wait for `file_done` + `SendFile`. Use PC's key `extension`. `checksum` is the file MD5. |
+| **1-1 mark read** (implemented, unverified) — `POST {chat}/api/message/seenv2` 12118, query `nretry` | **unverified** (implemented from the PC spec, not captured) | PC `sendSeenV2` (`PC@15515681`) and its caller (`PC@1590097`): `{msgInfos: json<{data:[{cmi, gmi, si, di, mt, st, at, cmd, ts}], senderId}>, imei}`. Here `cmi` = cliMsgId, `gmi` = msgId, `si` = uidFrom, `di` = idTo if idTo ≠ uidFrom else `"0"`, `mt` = **wire** msgType string (`originMsgType\|\|msgType`), and `st/at/cmd/ts` = the message's values, or -1 when absent. At most 50 items. `senderId` = the peer uid. It is used when `ack_seen.v2_enable` (default on). The v1 fallback `/api/message/seen` 11150 sends hand-built `{"msg_ids":[…],"senderId":…}` with **unquoted** numbers. ZCA omits `imei` for 1-1 and zeroes `st/at/cmd/ts`, both of which are wrong against PC. | Implemented as `SeenV2` in `crates/zalo-client/src/api/unverified.rs`, used by `apps/zalor/src/real/presence.rs` (`mark_user_read`). It is built like `GroupDelivered`'s `msgInfos` but with `senderId` (not `grid`) and **with** `imei`. The group twin is `POST {group}/api/group/seenv2` 12124 `{msgInfos: json<{data, grid}>, imei}`. The web capture never called it, and zalor uses `deliveredv2 seen:1` + `subtab/seen` for groups. Capture once on the wire to verify. |
+| **1-1 delivered** (implemented, unverified) — `POST {chat}/api/message/deliveredv2` 12117 | **unverified** (implemented from the PC spec, not captured) | PC `_doSendDelivered` (`PC@20947223`) / `sendDeliveredV2` (`PC@15514719`): `{msgInfos: json<{seen:0\|1, data:[{cmi, gmi, si, di: idTo, mt, st, at, cmd, ts}]}>}`. There is **no `imei`** and no `senderId`/`grid` (unlike the group form). Plain `_post`, no `nretry`. | Implemented as `UserDelivered` in `crates/zalo-client/src/api/unverified.rs`, used by `apps/zalor/src/real/presence.rs` to ack arriving 1-1 messages (`delivered`). Capture once on the wire to verify. |
+| **Image send** (implemented, unverified) — upload then send | **unverified** (implemented from the PC spec, not captured) | Upload host and path (`getInfoUploadPhotoFromData`, `PC@4914361`): default `{file}/api/message/photo_original/upload` 11772 (group: `/api/group/…` 11820), `type=2` (group 11). When the server sets `file_photo_limit.enable_new_endpoint_upload_photo` (bundle default 0), use `{up_file}/api/{message\|group}/upload/photo` 12651/12652 instead. Chunk request (`PC@4083487`): `POST <path>?zpw_ver&zpw_type&params=<AES JSON>&type=<2\|11>`, multipart field **`chunkContent`** (one file slice), params `{totalChunk, fileName, clientId, totalSize, imei, chunkId (1-based, increasing), toid\|grid}`. A photo chunk answer has `data{photoId, thumbUrl, normalUrl, hdUrl, finished}`. Send: `POST {file}/api/message/photo_original/send` 11773 (group 11826), form `params` = `{photoId, clientId, desc, width, height, …photoBundle, toid\|grid, language}` → buildParams (`zsource`, `jcp`, `ttl`) → `imei` (`sendMsgPhotoAsync`, `PC@15584891`; `getFileAsyncItem`, `PC@4916364`). ZCA adds `rawUrl, hdUrl, thumbUrl, normalUrl\|oriUrl, hdSize, jcp` and keeps `chunkId = 1` for every chunk (a zca-js bug). | Implemented in `crates/zalo-client/src/api/upload.rs` (chunked upload, multipart in `Transport`) and driven by `apps/zalor/src/real/attach.rs` (`Attach`). Capture once on the wire to settle which URL keys of `photo_original/send` the server requires; the full shapes are in `attachments.md`. |
+| **File send** (implemented, unverified) | **unverified** (implemented from the PC spec, not captured) | Upload: `{file}/api/message/asyncfile/upload` 11776 (group 13000), the same chunk scheme (`chunkContent`, `type=2\|11`). The answer has `data.fileId`. The URL then arrives on the websocket as a control with `act_type:"file_done"` (`content.fileId`, `content.data.url`). zalor-realtime already parses that event. Send: `POST {file}/api/message/asyncfile/msg` 11777 (group 13001), `{fileId, checksum, checksumSha:"", extension, totalSize, fileName, clientId, fType, fileCount, fdata, toid\|grid}` → buildParams (`zsource`, `ttl`) → `imei` (1-1 only) (`sendMsgFileAsync`, `PC@15583221`). Note PC writes `extension`, while ZCA writes `extention`. | Implemented in `crates/zalo-client/src/api/upload.rs` (`UploadFile` + wait for `file_done` + `SendFile`), driven by `apps/zalor/src/real/attach.rs`. Use PC's key `extension`; `checksum` is the file MD5. Capture once on the wire to verify. |
 
 Host, path, command id and codec: every implemented row agrees with TBL (Chat 11151, 11144,
 11154, 11281; Group 11165, 11192; Reaction 12410, 12411). All are session cipher, POST,
@@ -82,8 +83,8 @@ form field `params`. No row uses ParamCipher or signed plain.
    stickers and files. The server may reject the reaction or attach it to nothing.
 3. **Stickers** lack `ttl`. This is probably tolerated, because `ttl` defaults to 0
    server-side for text. Fix it anyway.
-4. **No 1-1 read receipt.** zalor has no `message/seenv2`, so 1-1 threads stay unread on
-   other devices.
+4. **1-1 read receipts are unverified.** zalor sends `message/seenv2` (`SeenV2`), but the
+   call has not been captured on the wire, so 1-1 threads may stay unread on other devices.
 
 Nothing found would break **1-1 text send** or **1-1 typing** on a non-E2EE thread.
 
@@ -93,22 +94,26 @@ Nothing found would break **1-1 text send** or **1-1 typing** on a non-E2EE thre
    after one live send to a non-E2EE friend. Check `data.msgId` and the cmd 501 own echo.
 2. **`UserTyping`**: shape verified. Default `dest_type` to 3, then promote with the same
    live session (harmless if the answer is ignored).
-3. **1-1 mark read (`SeenV2`, new)**: write it from the PC spec above (with `imei`,
-   `senderId`). Optionally add 1-1 `deliveredv2` (no `imei`) for parity with groups.
+3. **1-1 mark read (`SeenV2`)**: implemented from the PC spec above (with `imei`,
+   `senderId`), plus 1-1 `deliveredv2` (no `imei`) for parity with groups. Capture once on
+   the wire to promote.
 4. **`React`/`GroupReact`**: make `gMsgID` a string, pass the target `msgType`, then live
    test one `/-strong` (3) on a text message and check that it echoes in `reacts`
    (cmd 610/611).
 5. **`Undo`/`GroupUndo`**: reorder keys, map error 211, then live test on a fresh own
    message.
-6. **Image, then file send**: needs multipart transport, `UploadPhoto`/`SendPhoto`, then
-   `UploadFile` + `file_done` + `SendFile`. Do one capture of a real image send (1-1, under
-   1 MB and over 1 MB) before promoting, because the exact URL keys of
-   `photo_original/send` are not settled.
+6. **Image, then file send**: implemented in `api/upload.rs` (multipart transport,
+   `UploadPhoto`/`SendPhoto`, then `UploadFile` + `file_done` + `SendFile`). Do one capture
+   of a real image send (1-1, under 1 MB and over 1 MB) before promoting, because the exact
+   URL keys of `photo_original/send` are not settled.
 7. `SendSticker`/`SendGroupSticker`: add `ttl`. Low priority.
 
 Update: image and file send (step 6) are implemented in `api/upload.rs`, with
-multipart in `Transport`. The full shapes, including albums, the `photo_success`/`file_done`
-wait, contact cards and bank cards, are in `attachments.md`; they are still unverified on the wire.
+multipart in `Transport`, and driven by `apps/zalor/src/real/attach.rs`. The full shapes,
+including albums, the `photo_success`/`file_done` wait, contact cards and bank cards, are in
+`attachments.md`. 1-1 read and delivered receipts (step 3) are implemented as `SeenV2` and
+`UserDelivered` in `api/unverified.rs`, used by `apps/zalor/src/real/presence.rs`. All of
+them are still unverified on the wire.
 
 The `unverified_shapes` tests in `crates/zalo-client/src/api/tests.rs` assert the current
 key lists, so update them with each fix above.

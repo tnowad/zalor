@@ -436,7 +436,7 @@ HTTP requests, retries and parallel media downloads. The plan:
 - **Account safety.** The UI makes requests continuously. Rate-limit history paging and media
   prefetch in `zalo-client`, as the roadmap warns about account flags.
 
-## 5. Scaffold status (2026-12-06)
+## 5. Current status (2026-12-07)
 
 What exists now, and where it departs from §4.
 
@@ -467,7 +467,8 @@ What exists now, and where it departs from §4.
   `apps/zalor` (bootstrap, tokio thread, `RealBackend` on zalo-client/zalo-realtime in
   `src/real`, and the scripted `FakeBackend`, selected with `--fake` or `ZALOR_FAKE=1`).
   `zalor-model` does not depend on `zalo-client`; the mapping lives in `apps/zalor/src/real`
-  (the command/event table is in `real/mod.rs`).
+  (the command/event table is in `real/mod.rs`). The app also uses `zalo-client::sync2` (Sync V2),
+  `zalo-e2ee`, `zalo-call`, `zalo-call-media`, `zalor-audio` and `zalor-video`.
 - **Async boundary** as in §4.2, with two differences. `zalor-ui` defines a `CommandSink` trait
   instead of taking a tokio sender, so the UI crate does not depend on tokio. And events are not
   drained per frame: a **model thread** (`zalor_ui::ModelThread`) blocks on the client's event
@@ -533,8 +534,10 @@ What exists now, and where it departs from §4.
       the window is closed, minimized or unfocused counts as unread, is not read-receipted and is
       notified; coming back clears it and sends one `MarkRead`. The UI reports visibility and focus
       through `ModelCore::set_presence` on every pass.
-- **Not done yet:** craft-ipc/craft-settings, window placement, keyring, start guard, start on
-  login, media and rich text.
+- **Not done yet:** craft-ipc/craft-settings adoption, window placement, start guard, craft-ui.
+  Since the scaffold, the app has gained the keyring session, start on login (autostart), the local
+  chat cache, settings backup/restore, media and rich text, calls (1-1 and group), E2EE and Sync V2;
+  `RealBackend` is the live path.
 
 ## Appendix A. Every craft-libs crate
 

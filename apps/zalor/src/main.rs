@@ -10,7 +10,7 @@
 //! X11, unmaps it) while the tray, the notifier, the model thread and the client keep running.
 //! `launch` returns only when the app quits (docs/stage2-ui.md §5).
 //!
-//! Not done yet (docs/stage2-ui.md §4.4): window placement, keyring session, start guard.
+//! Not done yet (docs/stage2-ui.md §5): window placement, start guard.
 //!
 //! Start on login ([`autostart`]), the notification sound ([`sound`]) and the in-app backup
 //! ([`backup`]) are described in docs/settings.md.
