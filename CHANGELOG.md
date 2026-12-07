@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.1.1-nightly.20261207
 
 - Colour emoji: Noto Color Emoji COLRv1 is bundled and UI-text emoji render in colour.
 - Window placement is saved and restored across restarts.
