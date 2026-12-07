@@ -1,36 +1,105 @@
-# zalor
+<p align="center">
+  <img src="packaging/icons/png/256x256.png" alt="zalor logo" width="128" height="128">
+</p>
 
-Native, cross-platform Zalo client written in Rust. Unofficial; not affiliated with Zalo/VNG.
+<h1 align="center">zalor</h1>
 
-Status: the protocol core (stage 1) and the CLI work; the egui desktop app (stage 2) runs on the
-real backend but has not been tested live yet. See [docs/ROADMAP.md](docs/ROADMAP.md).
+<p align="center"><strong>A native Zalo client for Linux, written in Rust.</strong></p>
 
-> **Use a throwaway Zalo account.** zalor speaks the Zalo Web/PC protocol. Zalo allows one
-> web/PC realtime session per account, so `zalor tail` and the desktop app kick the official
-> Zalo Web/PC session (and vice versa), and accounts can be locked or banned, mostly for high
-> request volume. Never point zalor at your main account.
+<p align="center">
+  <a href="https://github.com/tnowad/zalor/actions/workflows/ci.yml"><img alt="CI" src="https://img.shields.io/github/actions/workflow/status/tnowad/zalor/ci.yml?branch=main&style=flat-square&label=CI"></a>
+  <a href="https://github.com/tnowad/zalor/releases"><img alt="Release" src="https://img.shields.io/badge/release-0.1.0-blue?style=flat-square"></a>
+  <a href="LICENSE"><img alt="License: BSD-3-Clause" src="https://img.shields.io/badge/license-BSD--3--Clause-green?style=flat-square"></a>
+  <img alt="Rust 1.95+" src="https://img.shields.io/badge/rust-1.95%2B-orange?style=flat-square&logo=rust">
+</p>
 
-## Workspace
+<p align="center">
+  <a href="https://github.com/tnowad/zalor/releases">Download</a> ·
+  <a href="#install">Install</a> ·
+  <a href="#build-from-source">Build from source</a> ·
+  <a href="CHANGELOG.md">Changelog</a> ·
+  <a href="docs/ROADMAP.md">Roadmap</a> ·
+  <a href="CONTRIBUTING.md">Contributing</a>
+</p>
 
-| Path | What it is |
+<!-- TODO: add a desktop app screenshot or demo GIF here (none exists in the repo yet). -->
+
+zalor is an unofficial, native Zalo client: an egui desktop app plus a `zalor` command-line tool,
+both built on a from-scratch Rust implementation of the Zalo Web/PC protocol. No Electron, no
+embedded browser.
+
+> [!WARNING]
+> **Unofficial, not affiliated with Zalo or VNG. Use a throwaway Zalo account.** zalor speaks the
+> Zalo Web/PC protocol. Zalo allows one web/PC realtime session per account, so `zalor tail` and
+> the desktop app kick the official Zalo Web/PC session (and vice versa), and accounts can be
+> locked or banned, mostly for high request volume. Never point zalor at your main account.
+> The desktop app has not been tested live at length.
+
+## Features
+
+- **Messaging.** Chat list with unread markers, mute, labels, filters and global search. Renders
+  text, photos, videos, files, stickers, cards, links, polls, notices and quotes. Send text,
+  replies, mentions and styled text; reactions, recall, forward, delete for me. Typing and
+  presence, delivered and read receipts, realtime sync with reconnect.
+- **Media.** Send photos, files, contact and bank cards; download files; play video messages in
+  the app; Zalo emoji sprites; light and dark themes.
+- **Calls.** 1-1 and group voice and video calls (Opus audio, OpenH264 video), camera preview,
+  screen sharing, adaptive video quality.
+- **End-to-end encryption.** Signal-protocol E2EE chats (1-1 and group) with text, photos,
+  files, stickers and replies; keys are kept in the system keyring.
+- **Groups and contacts.** Create groups, roles, settings, invite links, join requests, polls,
+  reminders, notes and pinned messages; find people by phone, friend requests, blocking,
+  birthdays, nicknames.
+- **Settings.** English and Vietnamese, themes, notifications, start at login, keyboard
+  shortcuts, backup and restore of settings, hidden-chat PIN
+  ([docs/settings.md](docs/settings.md)).
+- **CLI.** QR login, chats, friends, groups, history, sync from the phone, realtime `tail`,
+  `send`, `typing`, `read`, `react`, `recall`, and Zalo PC backup decryption.
+
+See [CHANGELOG.md](CHANGELOG.md) for the full list.
+
+## Install
+
+Release builds are published on the [GitHub releases](https://github.com/tnowad/zalor/releases)
+page when a `v*` tag is pushed (draft release, with checksums):
+
+| Platform | Artifact |
 |---|---|
-| `crates/zalo-proto` | Wire formats: TLV/BinNet, pre-login `ParamCipher`, session cipher, websocket frames |
-| `crates/zalo-client` | HTTP transport, host map, QR login, persisted session, typed API calls |
-| `crates/zalo-realtime` | Realtime websocket client: handshake, keepalive, reconnect, typed events |
-| `crates/zalo-sync` | Sync V2 session crypto, chunk decoding and trusted-device linking (pure; `zalo-client` drives it) |
-| `crates/zalo-backup` | Zalo PC `ZDB4.0` backup decryption |
-| `crates/zalo-call` | Call engine wire formats: RTP/RTCP, SRTP, ZRTP framing (pure, stage 3) |
-| `crates/zalor-model` | Desktop app state and reducer (no egui, no async runtime) |
-| `crates/zalor-ui` | egui screens and widgets, the only crate that uses egui/eframe |
-| `apps/zalor-cli` | `zalor` command-line binary |
-| `apps/zalor` | `zalor-desktop` egui desktop app |
-| `tools/capture` | Capture tools for the official client and Zalo Web, and the fixture converter |
+| Linux (x86_64, aarch64) | AppImage, tarball with both binaries |
+| Linux (x86_64) | Flatpak |
+| Windows (x86_64) | NSIS installer, portable zip |
+| macOS (universal) | `.dmg`, CLI tarball |
 
-## Build and run
+Arch Linux: build and install the package from a checkout.
+
+```sh
+packaging/arch/build-local.sh -si
+```
+
+Per-user install from a release build (binaries, desktop file, icons under `~/.local`):
+
+```sh
+cargo build --release --locked -p zalor -p zalor-cli
+packaging/linux/install-files.sh target/release ~/.local
+```
+
+Recipes, dependencies and release details: [docs/packaging.md](docs/packaging.md).
+
+## Quick start
+
+```sh
+cargo run -p zalor                  # desktop app: QR login, chats, realtime
+cargo run -p zalor -- --fake        # scripted fake backend, no account (or ZALOR_FAKE=1)
+cargo run -p zalor-cli -- login     # CLI: QR login, saves the session
+cargo run -p zalor-cli -- chats
+```
+
+## Build from source
 
 Rust 1.95 or newer (`rust-version` in `Cargo.toml`). On Linux, `zalo-client`'s keyring
 backend needs the D-Bus headers (`libdbus-1-dev` / `dbus-devel`) and `pkg-config` at build
-time; the desktop crates need no other system packages to build.
+time; calls need the ALSA headers (`libasound2-dev` / `alsa-lib`). See
+[docs/packaging.md](docs/packaging.md) for the full dependency list.
 
 egui, eframe and winit come from the storytold fork (Vietnamese IME patches), fetched by git.
 `.cargo/config.toml` sets `net.git-fetch-with-cli`, so a git config that rewrites GitHub URLs
@@ -38,8 +107,11 @@ to ssh works too.
 
 ```sh
 cargo build --release
+```
 
-# CLI (binary `zalor`)
+### CLI
+
+```sh
 cargo run -p zalor-cli -- login            # QR login, saves the session
 cargo run -p zalor-cli -- whoami           # stored session, no network
 cargo run -p zalor-cli -- chats            # also: me, friends, groups, history
@@ -48,10 +120,6 @@ cargo run -p zalor-cli -- history --user ID   # 1-1 history from the synced copy
 cargo run -p zalor-cli -- tail             # follow realtime events (takes over Web/PC)
 cargo run -p zalor-cli -- logout           # delete the local session
 ZALOR_BACKUP_KEY=... ./target/release/zalor backup decrypt backup.zbak out/
-
-# Desktop app (package `zalor`, binary `zalor-desktop`)
-cargo run -p zalor                         # real backend: QR login, chats, realtime
-cargo run -p zalor -- --fake               # scripted fake backend, no account (or ZALOR_FAKE=1)
 ```
 
 `zalor --help` and `zalor <command> --help` list every option (`login --dry-run` prints the
@@ -70,13 +138,36 @@ zalor react --user ID --msg MSG_ID --icon heart   # type from the stored message
 zalor recall --user ID --msg MSG_ID        # your own message; error 211 = refused/too old
 ```
 
-Settings (language, theme, notifications, start at login, keyboard shortcuts, backup and
-restore): see [docs/settings.md](docs/settings.md).
+## Architecture
 
-Packages and releases (AppImage, Flatpak, Arch, Windows, macOS): see
-[docs/packaging.md](docs/packaging.md).
+| Path | What it is |
+|---|---|
+| `crates/zalo-proto` | Wire formats: TLV/BinNet, pre-login `ParamCipher`, session cipher, websocket frames |
+| `crates/zalo-client` | HTTP transport, host map, QR login, persisted session, typed API calls |
+| `crates/zalo-realtime` | Realtime websocket client: handshake, keepalive, reconnect, typed events |
+| `crates/zalo-sync` | Sync V2 session crypto, chunk decoding and trusted-device linking (pure; `zalo-client` drives it) |
+| `crates/zalo-backup` | Zalo PC `ZDB4.0` backup decryption |
+| `crates/zalo-call` | Call engine wire formats: RTP/RTCP, SRTP, ZRTP framing (pure) |
+| `crates/zalo-call-media` | Call audio and video media (Opus, OpenH264) |
+| `crates/zalo-e2ee` | End-to-end encrypted chats |
+| `crates/zalor-audio`, `crates/zalor-video` | Voice message and video message decoding and playback |
+| `crates/zalor-model` | Desktop app state and reducer (no egui, no async runtime) |
+| `crates/zalor-ui` | egui screens and widgets, the only crate that uses egui/eframe |
+| `apps/zalor-cli` | `zalor` command-line binary |
+| `apps/zalor` | `zalor-desktop` egui desktop app |
+| `tools/capture` | Capture tools for the official client and Zalo Web, and the fixture converter |
 
-Development checks (`CONTRIBUTING.md` has the full list):
+## Roadmap
+
+zalor is built in stages: protocol core and CLI (stage 1), the egui desktop app (stage 2) and
+calls (stage 3). Status and plans are in [docs/ROADMAP.md](docs/ROADMAP.md); the UI design is in
+[docs/stage2-ui.md](docs/stage2-ui.md).
+
+## Contributing
+
+Issues and pull requests are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) covers build and test,
+fast builds, attribution for ported code, and the rule never to vendor Zalo's own files. Before
+sending a change:
 
 ```sh
 cargo test --workspace
@@ -92,6 +183,10 @@ sends and receives, redacts it, and converts it into test fixtures under
 tests skip without them. See [tools/capture/README.md](tools/capture/README.md) and
 [tools/capture/web/README.md](tools/capture/web/README.md). The capture tools also need a
 throwaway account.
+
+## License
+
+zalor is released under the BSD-3-Clause license ([LICENSE](LICENSE)).
 
 ## Third-party notices
 
