@@ -3,9 +3,11 @@
 //! Zalo PC drives a native helper (`ZaloCap`, Windows and macOS only) that captures, lets the user
 //! select a region and puts the result on the clipboard, which the app then sends as
 //! `screenshot.png` (`docs/re/attachments.md` §7). zalor captures the whole desktop with `xcap`
-//! (X11; on Wayland xcap goes through the GNOME Shell screenshot interface, the
-//! xdg-desktop-portal Screenshot API or wlr-screencopy; Windows; macOS), then shows its own region
-//! selection (the crop dialog in `attach/dialogs.rs`).
+//! (X11; Windows; macOS), then shows its own region selection (the crop dialog in
+//! `attach/dialogs.rs`). On Wayland it asks the xdg-desktop-portal instead: the portal returns the
+//! whole desktop, whereas xcap crops that same image at each monitor's absolute layout position,
+//! which lands outside it whenever the layout's origin is not `(0, 0)` (a laptop panel below a
+//! disconnected HDMI output, a monitor placed to the left) and fails with an empty monitor.
 
 use std::io::Cursor;
 
@@ -24,6 +26,15 @@ pub struct XcapCapture;
 #[cfg(feature = "screenshot")]
 impl ScreenCapture for XcapCapture {
     fn capture(&self) -> Result<RgbaImage, String> {
+        // Wayland first: the portal already returns the whole desktop, so its image needs no
+        // per-monitor cropping (see the module docs). Fall back to xcap if it is unavailable.
+        #[cfg(target_os = "linux")]
+        if std::env::var_os("WAYLAND_DISPLAY").is_some()
+            && let Ok(img) = portal_capture().and_then(non_empty)
+        {
+            return Ok(img);
+        }
+
         let monitors = xcap::Monitor::all().map_err(|e| e.to_string())?;
         let mut shots = Vec::new();
         let mut last_err = None;
@@ -40,6 +51,33 @@ impl ScreenCapture for XcapCapture {
         }
         non_empty(stitch(shots))
     }
+}
+
+/// The whole desktop from the xdg-desktop-portal Screenshot API (GNOME, KDE, wlroots all
+/// implement it; on wlroots it runs the compositor's screenshot tool). Its image already spans
+/// every monitor, so it is returned as is rather than cropped per monitor.
+#[cfg(all(feature = "screenshot", target_os = "linux"))]
+fn portal_capture() -> Result<RgbaImage, String> {
+    use ashpd::desktop::screenshot::Screenshot;
+
+    let file = pollster::block_on(async {
+        Screenshot::request()
+            .interactive(false)
+            .send()
+            .await
+            .map_err(|e| e.to_string())?
+            .response()
+            .map_err(|e| e.to_string())
+    })?;
+    let url = url::Url::parse(file.uri().as_str()).map_err(|e| e.to_string())?;
+    let path = url
+        .to_file_path()
+        .map_err(|()| "the portal answered with a non-file screenshot".to_string())?;
+    let bytes = std::fs::read(&path).map_err(|e| e.to_string())?;
+    let _ = std::fs::remove_file(&path);
+    image::load_from_memory(&bytes)
+        .map(|img| img.to_rgba8())
+        .map_err(|e| e.to_string())
 }
 
 /// `img` if it has pixels. A portal that was cancelled or a monitor that answered with nothing
@@ -171,6 +209,16 @@ mod tests {
         fn capture(&self) -> Result<RgbaImage, String> {
             Ok(self.0.clone())
         }
+    }
+
+    /// The portal path is the one that works when the layout origin is not `(0, 0)`; only a real
+    /// session can exercise it. Run with `cargo test -p zalor-ui portal_shot -- --ignored`.
+    #[cfg(all(feature = "screenshot", target_os = "linux"))]
+    #[test]
+    #[ignore = "captures the real screen; needs a Wayland session with a screenshot portal"]
+    fn portal_shot_is_the_whole_desktop() {
+        let img = portal_capture().unwrap();
+        assert!(img.width() > 0 && img.height() > 0);
     }
 
     #[test]
