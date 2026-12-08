@@ -134,7 +134,7 @@ pub const LIGHT: Palette = Palette {
     // --text-errors, --text-warning.
     error: rgb(0xc3_1818),
     warn: rgb(0xb5_4708),
-    scrim: Color32::from_black_alpha(77),
+    scrim: Color32::from_black_alpha(140),
 };
 
 pub const DARK: Palette = Palette {

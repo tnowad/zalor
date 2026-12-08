@@ -14,8 +14,9 @@ use crate::group_tools::{self, Intent, cards};
 use crate::message_log::{find_links, human_size, link_url};
 use crate::{avatar, icons, media, theme};
 
-pub const WIDTH: f32 = 320.0;
-const HEADER: f32 = 68.0;
+pub const WIDTH: f32 = 344.0;
+/// Title bar, divider line included: its divider lines up with the conversation header's.
+const HEADER: f32 = 69.0;
 const BAND: f32 = 8.0;
 const SHOWN: usize = 8;
 
@@ -127,9 +128,9 @@ impl InfoPanel {
     }
 
     /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
-    #[expect(clippy::too_many_lines, reason = "the panel top to bottom")]
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
         let p = theme::palette(ui);
+        let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
         let mut intents = Vec::new();
         let Some(c) = state.conversation(conv) else {
             return intents;
@@ -153,24 +154,11 @@ impl InfoPanel {
 
         ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
-            ui.add_space(16.0);
-            ui.vertical_centered(|ui| {
-                let (rect, _) = ui.allocate_exact_size(Vec2::splat(56.0), Sense::hover());
-                crate::special_chat::avatar(ui, state, c, rect.center(), avatar::size::XL);
-                ui.add_space(10.0);
-                ui.label(
-                    egui::RichText::new(&c.name)
-                        .font(theme::semibold(16.0))
-                        .color(p.text),
-                );
-            });
-            ui.add_space(16.0);
             let muted =
                 crate::mute::is_muted(ui.ctx(), conv.as_str(), crate::time_fmt::now().millis());
-            if let Some(request) = quick_actions(ui, conv, group, c.is_pinned(), muted) {
+            if let Some(request) = top_block(ui, state, conv, c, muted) {
                 self.mutes.push(request);
             }
-            ui.add_space(12.0);
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {
@@ -234,6 +222,7 @@ impl InfoPanel {
             ui.add_space(16.0);
             self.shared = Some((conv.clone(), rev, shared));
         });
+        ui.spacing_mut().item_spacing.y = spacing;
         intents
     }
 
@@ -282,15 +271,10 @@ impl InfoPanel {
             theme::semibold(15.0),
             p.text,
         );
-        ui.painter().text(
-            Pos2::new(rect.max.x - 20.0, rect.center().y),
-            Align2::CENTER_CENTER,
-            if *collapsed {
-                icons::CARET_RIGHT
-            } else {
-                icons::CARET_DOWN
-            },
-            FontId::proportional(14.0),
+        paint_caret(
+            ui.painter(),
+            Pos2::new(rect.max.x - 24.0, rect.center().y),
+            *collapsed,
             p.text_secondary,
         );
         if !*collapsed {
@@ -300,18 +284,166 @@ impl InfoPanel {
     }
 }
 
-/// Mute, pin, add members (groups) and settings. Mute opens the chat list menu's choices (or
-/// turns notifications back on) and returns the choice; the others have no command yet.
-#[expect(clippy::cast_precision_loss, reason = "at most four buttons")]
-fn quick_actions(
+/// A solid triangle: pointing down for an open section, right for a collapsed one.
+fn paint_caret(painter: &egui::Painter, center: Pos2, collapsed: bool, color: Color32) {
+    let points = if collapsed {
+        [(-2.5, -5.0), (3.0, 0.0), (-2.5, 5.0)]
+    } else {
+        [(-5.0, -2.5), (5.0, -2.5), (0.0, 3.0)]
+    };
+    painter.add(egui::Shape::convex_polygon(
+        points.iter().map(|&(x, y)| center + vec2(x, y)).collect(),
+        color,
+        egui::Stroke::NONE,
+    ));
+}
+
+/// Where things sit in the top block, from its top (just under the title bar's divider).
+const AVATAR_TOP: f32 = 23.0;
+const NAME_Y: f32 = 103.0;
+/// The name of the cloud chat, which has no pencil and sits a little lower.
+const CLOUD_NAME_Y: f32 = 107.0;
+const CIRCLES_TOP: f32 = 133.0;
+const CIRCLE: f32 = 32.0;
+const LABELS_TOP: f32 = 174.0;
+const LABEL_WIDTH: f32 = 72.0;
+const CELL: f32 = 78.0;
+const BLOCK_BOTTOM: f32 = 13.0;
+const RENAME_BUTTON: f32 = 24.0;
+
+/// A text of `width` at most, centred on each line.
+fn centered(
+    ui: &Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    width: f32,
+) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id: font,
+            color,
+            line_height: Some(18.0),
+            ..egui::TextFormat::default()
+        },
+    );
+    job.wrap.max_width = width;
+    job.halign = egui::Align::Center;
+    ui.painter().layout_job(job)
+}
+
+/// The avatar, the name (with the rename pencil of a group) and the quick actions; a cloud chat
+/// has a description instead of the actions. Returns Mute's choice.
+fn top_block(
     ui: &mut Ui,
+    state: &State,
     conv: &ConvId,
-    group: bool,
-    pinned: bool,
+    c: &zalor_model::Conversation,
     muted: bool,
 ) -> Option<crate::mute::MuteRequest> {
     let p = theme::palette(ui);
-    let mut request = None;
+    let cloud = c.special == zalor_model::SpecialChat::MyCloud;
+    let group = c.is_group();
+    let width = ui.available_width();
+    let actions = if cloud {
+        Vec::new()
+    } else {
+        quick_action_list(group, c.is_pinned(), muted)
+    };
+    let labels: Vec<_> = actions
+        .iter()
+        .map(|(_, label)| centered(ui, label, theme::regular(12.0), p.text, LABEL_WIDTH))
+        .collect();
+    let description = cloud.then(|| {
+        centered(
+            ui,
+            cloud_description(),
+            theme::regular(13.0),
+            p.text_secondary,
+            width - 64.0,
+        )
+    });
+    let height = if let Some(d) = &description {
+        CLOUD_NAME_Y + 30.0 + d.size().y + 20.0
+    } else {
+        LABELS_TOP + labels.iter().map(|l| l.size().y).fold(0.0, f32::max) + BLOCK_BOTTOM
+    };
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let painter = ui.painter();
+    let mid = rect.center().x;
+    crate::special_chat::avatar(
+        ui,
+        state,
+        c,
+        Pos2::new(mid, rect.min.y + AVATAR_TOP + 28.0),
+        avatar::size::XL,
+    );
+    // The name, with the pencil beside it.
+    let pencil = group;
+    let room = width - 32.0 - if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
+    let mut job =
+        egui::text::LayoutJob::simple_singleline(c.name.clone(), theme::semibold(16.0), p.text);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(room.min(250.0));
+    let name = painter.layout_job(job);
+    let total = name.size().x + if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
+    let left = mid - total / 2.0;
+    let cy = rect.min.y + if cloud { CLOUD_NAME_Y } else { NAME_Y };
+    painter.galley(
+        Pos2::new(left, cy - name.size().y / 2.0),
+        name.clone(),
+        Color32::PLACEHOLDER,
+    );
+    if pencil {
+        let button = Rect::from_center_size(
+            Pos2::new(left + name.size().x + 12.0 + RENAME_BUTTON / 2.0, cy),
+            Vec2::splat(RENAME_BUTTON),
+        );
+        let response = ui
+            .interact(button, ui.scope_id().with("rename"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(t("gadmin.group_name"));
+        let painter = ui.painter();
+        painter.circle_filled(
+            button.center(),
+            RENAME_BUTTON / 2.0,
+            if response.hovered() {
+                p.row_hover
+            } else {
+                p.input_bg
+            },
+        );
+        painter.text(
+            button.center(),
+            Align2::CENTER_CENTER,
+            icons::PENCIL_SIMPLE,
+            FontId::proportional(14.0),
+            p.text,
+        );
+        if response.clicked() {
+            crate::group_admin::request(
+                &ui.ctx().clone(),
+                crate::group_admin::Request::Settings(conv.clone()),
+            );
+        }
+    }
+    if let Some(d) = description {
+        ui.painter().galley(
+            Pos2::new(mid - d.rect.center().x, rect.min.y + CLOUD_NAME_Y + 30.0),
+            d,
+            Color32::PLACEHOLDER,
+        );
+        return None;
+    }
+    quick_actions(ui, conv, rect, actions, &labels, muted)
+}
+
+/// What the cloud chat's info panel says about it.
+fn cloud_description() -> &'static str {
+    t("info.cloud_description")
+}
+
+fn quick_action_list(group: bool, pinned: bool, muted: bool) -> Vec<(&'static str, &'static str)> {
     let mut actions = vec![
         (
             if muted {
@@ -338,29 +470,44 @@ fn quick_actions(
         actions.push((icons::USER_PLUS, t("info.add_members")));
     }
     actions.push((icons::GEAR_SIX, t("info.settings")));
-    let width = ui.available_width();
-    let cell = 72.0;
-    let (rect, _) = ui.allocate_exact_size(vec2(width, 64.0), Sense::hover());
-    let start = rect.center().x - cell * actions.len() as f32 / 2.0;
-    for (i, (icon, label)) in actions.into_iter().enumerate() {
-        let x = start + cell * (i as f32 + 0.5);
-        let circle = Pos2::new(x, rect.min.y + 16.0);
-        ui.painter().circle_filled(circle, 16.0, p.input_bg);
+    actions
+}
+
+/// Mute, pin, add members (groups) and settings, in a row of grey circles with their labels
+/// (dark, 12 px, wrapped) under them. Mute opens the chat list menu's choices (or turns
+/// notifications back on) and returns the choice; the others have no command yet.
+#[expect(clippy::cast_precision_loss, reason = "at most four buttons")]
+fn quick_actions(
+    ui: &mut Ui,
+    conv: &ConvId,
+    block: Rect,
+    actions: Vec<(&'static str, &'static str)>,
+    labels: &[std::sync::Arc<egui::Galley>],
+    muted: bool,
+) -> Option<crate::mute::MuteRequest> {
+    let p = theme::palette(ui);
+    let mut request = None;
+    let start = block.center().x - CELL * actions.len() as f32 / 2.0;
+    for (i, ((icon, label), galley)) in actions.into_iter().zip(labels).enumerate() {
+        let x = start + CELL * (i as f32 + 0.5);
+        let circle = Pos2::new(x, block.min.y + CIRCLES_TOP + CIRCLE / 2.0);
+        ui.painter().circle_filled(circle, CIRCLE / 2.0, p.input_bg);
         ui.painter().text(
             circle,
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(16.0),
-            p.text_secondary,
+            FontId::proportional(18.0),
+            p.text,
         );
-        ui.painter().text(
-            Pos2::new(x, rect.min.y + 44.0),
-            Align2::CENTER_CENTER,
-            label,
-            theme::regular(12.0),
-            p.text_secondary,
+        ui.painter().galley(
+            Pos2::new(x - galley.rect.center().x, block.min.y + LABELS_TOP),
+            galley.clone(),
+            Color32::PLACEHOLDER,
         );
-        let hit = Rect::from_center_size(Pos2::new(x, rect.center().y), vec2(cell, 64.0));
+        let hit = Rect::from_min_max(
+            Pos2::new(x - CELL / 2.0, block.min.y + CIRCLES_TOP),
+            Pos2::new(x + CELL / 2.0, block.min.y + LABELS_TOP + galley.size().y),
+        );
         if i > 0 {
             ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::hover())
                 .on_hover_text(tf("info.coming_soon", &[("label", label)]));

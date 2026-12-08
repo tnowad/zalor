@@ -16,6 +16,7 @@ pub mod icons {
     pub const TRASH: &str = "\u{E4A6}";
     pub const PAUSE: &str = "\u{E39E}";
     pub const ARROW_BEND_UP_RIGHT: &str = "\u{E026}";
+    pub const CLOUD_CHECK: &str = "\u{E1B0}";
 
     /// Every icon above, for the coverage test.
     #[cfg(test)]
@@ -25,7 +26,82 @@ pub mod icons {
         ("TRASH", TRASH),
         ("PAUSE", PAUSE),
         ("ARROW_BEND_UP_RIGHT", ARROW_BEND_UP_RIGHT),
+        ("CLOUD_CHECK", CLOUD_CHECK),
     ];
+}
+
+// ---- the file card's tile ----------------------------------------------------------------------
+
+/// The outline of a document tile: a rounded rectangle with its top-right corner folded
+/// (`fold` is the fold's leg), as a clockwise convex polygon.
+fn document_outline(rect: Rect, radius: f32, fold: f32) -> Vec<Pos2> {
+    const STEPS: u8 = 5;
+    let arc = |points: &mut Vec<Pos2>, center: Pos2, from: f32| {
+        for i in 0..=STEPS {
+            let angle = from + std::f32::consts::FRAC_PI_2 * f32::from(i) / f32::from(STEPS);
+            points.push(center + vec2(angle.cos(), angle.sin()) * radius);
+        }
+    };
+    let pi = std::f32::consts::PI;
+    let mut points = Vec::new();
+    arc(
+        &mut points,
+        Pos2::new(rect.min.x + radius, rect.min.y + radius),
+        pi,
+    );
+    points.push(Pos2::new(rect.max.x - fold, rect.min.y));
+    points.push(Pos2::new(rect.max.x, rect.min.y + fold));
+    arc(
+        &mut points,
+        Pos2::new(rect.max.x - radius, rect.max.y - radius),
+        0.0,
+    );
+    arc(
+        &mut points,
+        Pos2::new(rect.min.x + radius, rect.max.y - radius),
+        pi / 2.0,
+    );
+    points
+}
+
+/// A file-type tile: a document with a folded top-right corner, filled with a soft vertical
+/// gradient from `top` to `bottom`. Anti-aliased in the middle colour, with the gradient mesh
+/// just inside its edge.
+pub fn paint_file_tile(painter: &egui::Painter, rect: Rect, (top, bottom): (Color32, Color32)) {
+    let fold = 12.0_f32.min(rect.width() / 2.0);
+    let mid = top.lerp_to_gamma(bottom, 0.5);
+    painter.add(egui::Shape::convex_polygon(
+        document_outline(rect, 4.0, fold),
+        mid,
+        egui::Stroke::NONE,
+    ));
+    let inner = rect.shrink(0.75);
+    let points = document_outline(inner, 3.25, fold);
+    let mut mesh = egui::Mesh::default();
+    let at =
+        |y: f32| top.lerp_to_gamma(bottom, ((y - inner.min.y) / inner.height()).clamp(0.0, 1.0));
+    let centre = inner.center();
+    mesh.colored_vertex(centre, mid);
+    for point in &points {
+        mesh.colored_vertex(*point, at(point.y));
+    }
+    #[expect(clippy::cast_possible_truncation, reason = "a few dozen vertices")]
+    let count = points.len() as u32;
+    for i in 0..count {
+        mesh.add_triangle(0, 1 + i, 1 + (i + 1) % count);
+    }
+    painter.add(egui::Shape::mesh(mesh));
+    // The folded flap: a lighter triangle under the cut corner.
+    let flap = [
+        Pos2::new(rect.max.x - fold, rect.min.y),
+        Pos2::new(rect.max.x, rect.min.y + fold),
+        Pos2::new(rect.max.x - fold, rect.min.y + fold),
+    ];
+    painter.add(egui::Shape::convex_polygon(
+        flap.to_vec(),
+        Color32::from_white_alpha(70),
+        egui::Stroke::NONE,
+    ));
 }
 
 // ---- the "new messages" divider ----------------------------------------------------------------

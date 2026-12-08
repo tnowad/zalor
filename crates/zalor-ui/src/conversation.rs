@@ -62,7 +62,13 @@ pub struct Chrome {
     pub search_open: bool,
 }
 
-const HEADER_HEIGHT: f32 = 68.0;
+/// The header's height, with its divider as the last pixel row (the official client's divider
+/// is on y=68 of the window, so the 1 px line sits in row 69 of the strip).
+pub const HEADER_HEIGHT: f32 = 69.0;
+/// The header divider's colour in the light theme (the dark theme keeps its own divider).
+const HEADER_DIVIDER_LIGHT: egui::Color32 = egui::Color32::from_rgb(0xc8, 0xc8, 0xcc);
+/// The gap between the name and the subtitle under it.
+const NAME_GAP: f32 = 6.0;
 const HEADER_AVATAR: f32 = 48.0;
 
 /// The header (docs/ui-reference.md §2 S3): avatar, name and subtitle, then icon buttons: voice
@@ -98,11 +104,12 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     actions.extend(avatar_click(ui, c, center, avatar));
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
     // Info and the two call buttons; wide: search too, and "add members" in a group.
-    let buttons = match (chrome.compact, direct) {
-        (true, _) => 3.0,
-        (false, true) => 4.0,
-        (false, false) => 5.0,
-    } * 40.0;
+    let calls = has_calls(c);
+    let buttons = (1.0
+        + if chrome.compact { 0.0 } else { 1.0 }
+        + if calls { 2.0 } else { 0.0 }
+        + if direct || chrome.compact { 0.0 } else { 1.0 })
+        * 40.0;
     let text_left = rect.min.x + avatar + 12.0;
     // Room for the end-to-end encryption lock after the name.
     let lock_room = if state.e2ee(&c.id).is_some() {
@@ -142,7 +149,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                 .layout_no_wrap(s.to_owned(), crate::theme::regular(13.0), p.text_secondary)
         }),
     };
-    let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + 2.0);
+    let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
     let mut y = rect.center().y - total / 2.0;
     ui.painter().galley(
         egui::pos2(text_left, y),
@@ -156,12 +163,12 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         text_left + name.size().x,
         y + name.size().y / 2.0,
     );
-    y += name.size().y + 2.0;
+    y += name.size().y + NAME_GAP;
     if let Some(subtitle) = subtitle {
         crate::presence::paint_text(ui.painter(), egui::pos2(text_left, y), &subtitle);
     }
 
-    actions.extend(header_buttons(ui, state, direct, chrome));
+    actions.extend(header_buttons(ui, state, direct, calls, chrome));
     actions
 }
 
@@ -190,19 +197,27 @@ fn avatar_click(
     .then(|| ConversationAction::Contacts(crate::contacts::ContactsAction::Profile(peer.clone())))
 }
 
-/// The header's icon buttons, right to left: info panel, search, then voice and video call
-/// (1-1 chats) or add member (groups). Compact headers keep only the info panel and the calls.
+/// Whether the header offers voice and video calls: in 1-1 chats and groups (a group call goes
+/// to the whole group), not in the "send to me" cloud chat.
+fn has_calls(c: &Conversation) -> bool {
+    c.special != zalor_model::SpecialChat::MyCloud
+}
+
+/// The header's icon buttons, right to left: info panel, search, then add member (groups) and
+/// the voice and video call (not in the cloud chat). Compact headers keep only the info panel
+/// and the calls.
 fn header_buttons(
     ui: &mut Ui,
     state: &State,
     direct: bool,
+    calls: bool,
     chrome: Chrome,
 ) -> Vec<ConversationAction> {
     let info_open = chrome.info_open;
     let mut actions = Vec::new();
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
         use crate::widgets::icon_button;
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing.x = 4.0;
         let hint = if info_open {
             t("conv.hide_info")
         } else {
@@ -233,24 +248,6 @@ fn header_buttons(
         {
             actions.push(ConversationAction::ToggleSearch);
         }
-        // A group call goes to the whole group (`docs/re/calls.md` §10).
-        let idle = state.call().is_none();
-        let hint = match (idle, direct) {
-            (false, _) => t("conv.call_running"),
-            (true, true) => t("conv.voice_call"),
-            (true, false) => t("group_call.voice_call"),
-        };
-        if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
-            actions.push(ConversationAction::Call);
-        }
-        let hint = match (idle, direct) {
-            (false, _) => t("conv.call_running"),
-            (true, true) => t("conv.video_call"),
-            (true, false) => t("group_call.video_call"),
-        };
-        if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
-            actions.push(ConversationAction::VideoCall);
-        }
         if !direct
             && !chrome.compact
             && icon_button(
@@ -264,6 +261,26 @@ fn header_buttons(
             .clicked()
         {
             actions.push(ConversationAction::AddMember);
+        }
+        // A group call goes to the whole group (`docs/re/calls.md` §10).
+        if calls {
+            let idle = state.call().is_none();
+            let hint = match (idle, direct) {
+                (false, _) => t("conv.call_running"),
+                (true, true) => t("conv.voice_call"),
+                (true, false) => t("group_call.voice_call"),
+            };
+            if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
+                actions.push(ConversationAction::Call);
+            }
+            let hint = match (idle, direct) {
+                (false, _) => t("conv.call_running"),
+                (true, true) => t("conv.video_call"),
+                (true, false) => t("group_call.video_call"),
+            };
+            if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
+                actions.push(ConversationAction::VideoCall);
+            }
         }
     });
     actions
@@ -312,6 +329,11 @@ impl ConversationView {
             ..chrome
         };
 
+        // The divider under the header is a shade darker than the other dividers.
+        let divider = ui.visuals().widgets.noninteractive.bg_stroke;
+        if !ui.visuals().dark_mode {
+            ui.visuals_mut().widgets.noninteractive.bg_stroke.color = HEADER_DIVIDER_LIGHT;
+        }
         egui::Panel::top("zalor-conv-header")
             .exact_size(HEADER_HEIGHT)
             .frame(
@@ -323,6 +345,7 @@ impl ConversationView {
                     )),
             )
             .show(ui, |ui| actions.extend(header(ui, state, c, chrome)));
+        ui.visuals_mut().widgets.noninteractive.bg_stroke = divider;
 
         actions.extend(
             crate::contacts::strip::show(ui, state, c)
@@ -352,8 +375,14 @@ impl ConversationView {
         crate::e2ee::notice(ui, state, conv);
 
         if PinBanner::has_pins(state, conv) {
+            // A white card on the page background: 6 px at the sides, 5 px above and below.
             let pin_actions = egui::Panel::top("zalor-pin-banner")
-                .frame(egui::Frame::new().fill(crate::theme::palette(ui).surface))
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(crate::theme::palette(ui).page_bg)
+                        .inner_margin(egui::Margin::symmetric(6, 5)),
+                )
                 .show(ui, |ui| self.pins.show(ui, state, conv))
                 .inner;
             for action in pin_actions {
@@ -364,20 +393,27 @@ impl ConversationView {
             }
         }
 
-        egui::Panel::bottom("zalor-composer-panel").show(ui, |ui| {
-            crate::presence::typing_bar(ui, state, conv);
-            ui.add_space(6.0);
-            if crate::presence::composing(ui) {
-                actions.push(ConversationAction::Typing);
-            }
-            actions.extend(
-                self.composer
-                    .show(ui, state, conv)
-                    .into_iter()
-                    .map(|out| ConversationAction::Composer(Box::new(out))),
-            );
-            ui.add_space(6.0);
-        });
+        // The composer is flush with the panel's edges: its 1 px divider, the 40 px toolbar, its own
+        // divider and the 50 px input row (the official client's 92 px).
+        egui::Panel::bottom("zalor-composer-panel")
+            .frame(
+                egui::Frame::new()
+                    .fill(crate::theme::palette(ui).surface)
+                    .inner_margin(egui::Margin::ZERO),
+            )
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
+                crate::presence::typing_bar(ui, state, conv);
+                if crate::presence::composing(ui) {
+                    actions.push(ConversationAction::Typing);
+                }
+                actions.extend(
+                    self.composer
+                        .show(ui, state, conv)
+                        .into_iter()
+                        .map(|out| ConversationAction::Composer(Box::new(out))),
+                );
+            });
 
         // Earlier messages are missing (1-1 chats, hidden group history): point at the sync.
         let missing = state.messages(conv).is_some_and(|w| w.notice().is_some());

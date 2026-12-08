@@ -7,7 +7,7 @@ use zalor_model::{Conversation, ConversationKind, Date, Lookup, PersonCard, Rela
 
 use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};
 use crate::i18n::{t, tf};
-use crate::{avatar, chat_list, icons, theme};
+use crate::{avatar, icons, theme};
 
 /// How the groups page sorts.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -89,20 +89,18 @@ pub(super) fn groups(
             .font(theme::semibold(14.0))
             .color(p.text),
         );
-        ui.add_space(12.0);
+        ui.add_space(20.0);
         card(ui, |ui| {
             ui.horizontal(|ui| {
                 ui.vertical(|ui| {
                     ui.set_width((ui.available_width() - 180.0).max(120.0));
-                    chat_list::search_field(ui, "zalor-groups-search", search);
+                    super::search_field(ui, "zalor-groups-search", t("chats.search"), search);
                 });
-                egui::ComboBox::from_id_salt("zalor-groups-sort")
-                    .selected_text(sort.label())
-                    .show_ui(ui, |ui| {
-                        for option in GroupSort::ALL {
-                            ui.selectable_value(sort, option, option.label());
-                        }
-                    });
+                crate::settings_ui::dropdown(ui, "zalor-groups-sort", sort.label(), |ui| {
+                    for option in GroupSort::ALL {
+                        ui.selectable_value(sort, option, option.label());
+                    }
+                });
             });
             ui.add_space(8.0);
             if list.is_empty() {
@@ -117,6 +115,7 @@ pub(super) fn groups(
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 0.0;
                 for c in list {
                     let ConversationKind::Group { member_count } = c.kind else {
                         continue;
@@ -126,6 +125,7 @@ pub(super) fn groups(
                         name: &c.name,
                         avatar_url: c.avatar_url.as_deref(),
                         subtitle: Some(members_text(member_count)),
+                        menu: &[],
                         buttons: &[],
                     }
                     .show_with(ui, |ui, center| {
@@ -167,6 +167,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         } else {
                             r.message.clone()
                         }),
+                        menu: &[],
                         buttons: &[
                             Button::new(t("contacts.decline"), false).enabled(!busy),
                             Button::new(t("contacts.accept"), true).enabled(!busy),
@@ -206,13 +207,14 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         } else {
                             r.message.clone()
                         }),
+                        menu: &[],
                         buttons: &[Button::new(t("contacts.cancel_request"), false).enabled(!busy)],
                     }
                     .show(ui, state);
                     match event {
                         RowEvent::Button(_) => actions.push(ContactsAction::Undo(r.user.clone())),
                         RowEvent::Row => actions.push(ContactsAction::Profile(r.user.clone())),
-                        RowEvent::None => {}
+                        RowEvent::Menu(_) | RowEvent::None => {}
                     }
                 }
             });
@@ -259,6 +261,7 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                         name: &i.name,
                         avatar_url: i.avatar_url.as_deref(),
                         subtitle: Some(format!("{by} - {}", members_text(i.members))),
+                        menu: &[],
                         buttons: &[
                             Button::new(t("contacts.decline"), false).enabled(!busy),
                             Button::new(t("contacts.join"), true).enabled(!busy),
@@ -343,6 +346,7 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                         name: &name,
                         avatar_url: avatar_url.as_deref(),
                         subtitle: Some(line),
+                        menu: &[],
                         buttons: &[Button::new(t("contacts.message"), e.days == 0)],
                     }
                     .show(ui, state);
@@ -392,6 +396,7 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                         name: &b.name,
                         avatar_url: b.avatar_url.as_deref(),
                         subtitle: Some(t("contacts.blocked_desc").to_owned()),
+                        menu: &[],
                         buttons: &[Button::new(t("contacts.unblock"), false).enabled(!busy)],
                     }
                     .show(ui, state);
@@ -400,7 +405,7 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                             actions.push(ContactsAction::Unblock(b.user.clone()));
                         }
                         RowEvent::Row => actions.push(ContactsAction::Profile(b.user.clone())),
-                        RowEvent::None => {}
+                        RowEvent::Menu(_) | RowEvent::None => {}
                     }
                 }
             });

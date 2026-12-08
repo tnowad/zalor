@@ -45,7 +45,10 @@ pub(crate) fn document_id() -> ViewportId {
 }
 
 /// The login page background (light theme): a pale tint of the brand indigo.
-const LOGIN_BG: Color32 = Color32::from_rgb(0xee, 0xf0, 0xff);
+const LOGIN_BG: Color32 = Color32::from_rgb(0xe8, 0xf3, 0xff);
+
+/// The gap between the list header and the Contacts navigation under it.
+const NAV_GAP: f32 = 7.0;
 
 /// How many painted frames with the window open count as "the window is up" for the start guard.
 const READY_FRAMES: u8 = 3;
@@ -673,11 +676,18 @@ impl UiApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(fill))
                 .show(ui, |ui| {
-                    if self.login.show(ui, core.state(), time_fmt::now())
-                        == Some(LoginAction::StartQr)
-                    {
-                        let command = core.state_mut().start_qr_login();
-                        core.dispatch(command);
+                    match self.login.show(ui, core.state(), time_fmt::now()) {
+                        Some(LoginAction::StartQr) => {
+                            let command = core.state_mut().start_qr_login();
+                            core.dispatch(command);
+                        }
+                        Some(LoginAction::SetLanguage(lang)) => {
+                            // Stored like the Settings switch; shown now even where nothing is
+                            // stored.
+                            self.app_prefs.language = Some(lang);
+                            crate::i18n::set_language(lang);
+                        }
+                        None => {}
                     }
                 });
         }
@@ -1039,6 +1049,15 @@ impl UiApp {
         }
         let mutes = self.chat_list.take_mutes();
         self.apply_mutes(mutes);
+        self.header_effects(ui, core);
+    }
+
+    /// What the list header's buttons ask for: the add-friend page, and the new-group dialog.
+    fn header_effects(&mut self, ui: &Ui, core: &mut ModelCore) {
+        if self.chat_list.take_add_friend() {
+            self.contacts.open_find();
+            self.section = Section::Contacts;
+        }
         if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
             match core.state_mut().create_group(group) {
                 Ok(command) => core.dispatch(command),
@@ -1290,11 +1309,21 @@ impl UiApp {
         if !mode.single_pane() && !self.prefs.sidebar_collapsed {
             let panel = self.left_column(ui, "zalor-left-column", mode);
             let width = panel
-                .show(ui, |ui| self.contacts.nav(ui, core.state()))
+                .show(ui, |ui| {
+                    // The list's header stays above the navigation, as in Zalo PC.
+                    self.chat_list.contacts_header(ui);
+                    ui.add_space(NAV_GAP);
+                    self.contacts.nav(ui, core.state());
+                })
                 .response
                 .rect
                 .width();
             self.note_column_width(ui, width);
+            self.header_effects(ui, core);
+            if self.chat_list.has_search() {
+                // Typing in the header searches the chats.
+                self.section = Section::Messages;
+            }
         }
         let actions = egui::CentralPanel::default()
             .frame(egui::Frame::new())
@@ -1497,6 +1526,20 @@ mod tests {
             rig.commands.try_iter().last(),
             Some(Command::LoadConversations)
         );
+    }
+
+    /// The login screen's language links are stored in the app preferences like the Settings
+    /// switch (English is already the process language, so the click changes nothing else).
+    #[test]
+    fn login_language_link_is_stored_in_the_preferences() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut time = 0.0;
+        let mut rig = Rig::new();
+        assert_eq!(rig.app.app_prefs.language, None);
+        click(&ctx, &mut rig, &mut time, "English");
+        assert_eq!(rig.app.app_prefs.language, Some(Lang::En));
     }
 
     /// An expired session draws its prompt over the chats; "Log in" (what its button does)
@@ -2113,6 +2156,18 @@ mod tests {
         let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
         assert!(texts.iter().any(|t| t == "Friends (1)"), "{texts:?}");
         assert!(texts.iter().any(|t| t == "Nguyễn Lan"), "{texts:?}");
+        click(&ctx, &mut rig, &mut time, crate::icons::CHAT_CIRCLE_DOTS);
+        assert_eq!(rig.app.section, Section::Messages);
+
+        // The list header's add-friend button opens the find-by-phone page in Contacts.
+        click(&ctx, &mut rig, &mut time, crate::icons::USER_PLUS);
+        assert_eq!(rig.app.section, Section::Contacts);
+        time += 0.05;
+        let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
+        assert!(
+            texts.iter().any(|t| t == "Add friend by phone number"),
+            "{texts:?}"
+        );
         click(&ctx, &mut rig, &mut time, crate::icons::CHAT_CIRCLE_DOTS);
         assert_eq!(rig.app.section, Section::Messages);
 

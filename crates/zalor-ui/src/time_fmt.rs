@@ -95,9 +95,14 @@ pub fn time_separator(at: NaiveDateTime, today: NaiveDate) -> String {
     format!("{} {}", at.format("%H:%M"), day_label(at.date(), today))
 }
 
-/// Chat-list time, relative for recent activity (docs/ui-reference.md §3): "now", "5 min",
-/// "3 h" (same day), "Yesterday", the weekday within a week, then `dd/mm`, and `dd/mm/yy` for
-/// earlier years.
+/// "1 min" / "5 mins": the singular key for 1, the plural one otherwise.
+fn count(one: &'static str, many: &'static str, n: i64) -> String {
+    tf(if n == 1 { one } else { many }, &[("n", &n.to_string())])
+}
+
+/// Chat-list time, relative for recent activity (as the official client shows it): "now",
+/// "5 mins", "3 hours" (same day), "Yesterday", "3 days" (under a week), then `dd/mm`, and
+/// `dd/mm/yy` for earlier years.
 pub fn relative(at: NaiveDateTime, now: NaiveDateTime) -> String {
     let elapsed = now - at;
     let minutes = elapsed.num_minutes();
@@ -105,13 +110,13 @@ pub fn relative(at: NaiveDateTime, now: NaiveDateTime) -> String {
         return t("time.now").to_owned();
     }
     if minutes < 60 {
-        return tf("time.minutes", &[("n", &minutes.to_string())]);
+        return count("time.minute", "time.minutes", minutes);
     }
     let days = (now.date() - at.date()).num_days();
     match days {
-        0 => tf("time.hours", &[("n", &elapsed.num_hours().to_string())]),
+        0 => count("time.hour", "time.hours", elapsed.num_hours()),
         1 => t("time.yesterday").to_owned(),
-        2..=6 => weekday_short(at.weekday()).to_owned(),
+        2..=6 => count("time.day", "time.days", days),
         _ if at.year() == now.year() => at.format("%d/%m").to_string(),
         _ => at.format("%d/%m/%y").to_string(),
     }
@@ -179,22 +184,25 @@ mod tests {
         let now = at(2026, 12, 6, 18, 30);
         assert_eq!(relative(at(2026, 12, 6, 18, 30), now), "now");
         assert_eq!(relative(now + chrono::Duration::minutes(3), now), "now");
-        assert_eq!(relative(at(2026, 12, 6, 18, 28), now), "2 min");
-        assert_eq!(relative(at(2026, 12, 6, 17, 31), now), "59 min");
-        assert_eq!(relative(at(2026, 12, 6, 17, 30), now), "1 h");
-        assert_eq!(relative(at(2026, 12, 6, 0, 5), now), "18 h");
+        assert_eq!(relative(at(2026, 12, 6, 18, 28), now), "2 mins");
+        assert_eq!(relative(at(2026, 12, 6, 17, 31), now), "59 mins");
+        assert_eq!(relative(at(2026, 12, 6, 17, 30), now), "1 hour");
+        assert_eq!(relative(at(2026, 12, 6, 0, 5), now), "18 hours");
         assert_eq!(relative(at(2026, 12, 5, 23, 0), now), "Yesterday");
-        assert_eq!(relative(at(2026, 12, 4, 12, 0), now), "Fri");
-        assert_eq!(relative(at(2026, 11, 30, 12, 0), now), "Mon");
+        assert_eq!(relative(at(2026, 12, 6, 16, 30), now), "2 hours");
+        assert_eq!(relative(at(2026, 12, 6, 18, 29), now), "1 min");
+        assert_eq!(relative(at(2026, 12, 4, 12, 0), now), "2 days");
+        assert_eq!(relative(at(2026, 11, 30, 12, 0), now), "6 days");
+        assert_eq!(relative(at(2026, 11, 29, 23, 0), now), "29/11");
         assert_eq!(relative(at(2026, 11, 29, 12, 0), now), "29/11");
         assert_eq!(relative(at(2025, 12, 29, 12, 0), now), "29/12/25");
         // Shortly after midnight, an hour-old message is from yesterday.
         let early = at(2026, 12, 7, 0, 30);
         assert_eq!(relative(at(2026, 12, 6, 23, 0), early), "Yesterday");
-        assert_eq!(relative(at(2026, 12, 7, 0, 10), early), "20 min");
+        assert_eq!(relative(at(2026, 12, 7, 0, 10), early), "20 mins");
     }
 
-    /// The Vietnamese forms: "Hôm nay", "Hôm qua", "T6 04/12/2026", "Vừa xong", "5 phút", "3 giờ".
+    /// The Vietnamese forms: "Hôm nay", "Hôm qua", "T6 04/12/2026", "Vừa xong", "5 phút", "3 giờ", "2 ngày".
     #[test]
     fn vietnamese_formats() {
         use crate::i18n::{Lang, with_lang};
@@ -214,9 +222,8 @@ mod tests {
             assert_eq!(relative(at(2026, 12, 6, 18, 25), now), "5 phút");
             assert_eq!(relative(at(2026, 12, 6, 15, 30), now), "3 giờ");
             assert_eq!(relative(at(2026, 12, 5, 23, 0), now), "Hôm qua");
-            assert_eq!(relative(at(2026, 12, 4, 12, 0), now), "T6");
-            // The week starts on Monday and ends on Sunday: CN.
-            assert_eq!(relative(at(2026, 12, 6, 0, 0), at(2026, 12, 8, 9, 0)), "CN");
+            assert_eq!(relative(at(2026, 12, 4, 12, 0), now), "2 ngày");
+            assert_eq!(relative(at(2026, 12, 1, 12, 0), now), "5 ngày");
             // Dates are the same in both languages.
             assert_eq!(relative(at(2026, 11, 29, 12, 0), now), "29/11");
             assert_eq!(relative(at(2025, 12, 29, 12, 0), now), "29/12/25");

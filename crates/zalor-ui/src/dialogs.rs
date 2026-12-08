@@ -63,12 +63,13 @@ pub fn show(
         None => {}
         Some(Dialog::Account) => {
             let mut settings = false;
-            let ((), closed) = modal::show(
+            let ((), closed) = modal::show_with(
                 ctx,
                 "zalor-account",
                 t("account.title"),
                 400.0,
                 true,
+                modal::Header::BarPlain,
                 |ui| {
                     account(ui, state, &mut actions, &mut settings);
                 },
@@ -98,12 +99,13 @@ pub fn show(
             }
         }
         Some(Dialog::Settings(mut page)) => {
-            let ((), closed) = modal::show(
+            let ((), closed) = modal::show_with(
                 ctx,
                 "zalor-settings",
                 t("rail.settings"),
-                720.0,
+                SETTINGS_WIDTH,
                 true,
+                modal::Header::Hidden,
                 |ui| {
                     settings(ui, state, &mut page, extra, &mut actions);
                 },
@@ -154,27 +156,33 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
         return;
     };
     let width = ui.available_width();
-    let (cover, _) = ui.allocate_exact_size(vec2(width, 132.0), Sense::hover());
-    brand::paint_gradient(ui.painter(), cover.with_max_y(cover.max.y - 36.0));
-    let center = Pos2::new(cover.min.x + 16.0 + 36.0, cover.max.y - 36.0);
-    ui.painter().circle_filled(center, 39.0, p.surface);
+    // The cover, then the strip the avatar overhangs: the avatar's top 15 px sit on the cover.
+    let (strip, _) = ui.allocate_exact_size(vec2(width, COVER_HEIGHT + 80.0), Sense::hover());
+    let cover = strip.with_max_y(strip.min.y + COVER_HEIGHT);
+    brand::paint_gradient(ui.painter(), cover);
+    let center = Pos2::new(
+        strip.min.x + 16.0 + AVATAR / 2.0,
+        cover.max.y + AVATAR / 2.0 - 15.0,
+    );
+    ui.painter()
+        .circle_filled(center, AVATAR / 2.0 + 3.0, p.surface);
     avatar::show(
         ui,
         state,
         center,
-        72.0,
+        AVATAR,
         (&account.display_name, account.user_id.as_str()),
         account.avatar_url.as_deref(),
     );
+    camera_badge(ui, center + vec2(24.0, 23.0));
     ui.painter().text(
-        Pos2::new(center.x + 48.0, cover.max.y - 18.0),
+        Pos2::new(center.x + AVATAR / 2.0 + 16.0, cover.max.y + 30.0),
         Align2::LEFT_CENTER,
         &account.display_name,
         theme::semibold(18.0),
         p.text,
     );
-    ui.add_space(12.0);
-    let (band, _) = ui.allocate_exact_size(vec2(width, 6.0), Sense::hover());
+    let (band, _) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
     ui.painter().rect_filled(band, 0.0, p.page_bg);
     egui::Frame::new()
         .inner_margin(egui::Margin::symmetric(16, 12))
@@ -230,6 +238,37 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
     });
 }
 
+/// The cover's height, and the avatar's diameter, in the account modal.
+const COVER_HEIGHT: f32 = 171.0;
+const AVATAR: f32 = 80.0;
+
+/// Phosphor "camera".
+const CAMERA: &str = "\u{E10E}";
+
+/// The small camera at the avatar's corner. Changing the avatar is not supported (the profile is
+/// edited in the phone app), so it only explains itself on hover.
+fn camera_badge(ui: &mut Ui, center: Pos2) {
+    let p = theme::palette(ui);
+    let rect = Rect::from_center_size(center, Vec2::splat(30.0));
+    let response = ui
+        .interact(rect, ui.scope_id().with("account-camera"), Sense::hover())
+        .on_hover_text(t("account.change_profile"));
+    let fill = if response.hovered() {
+        p.row_hover
+    } else {
+        p.surface
+    };
+    ui.painter()
+        .circle(center, 13.0, fill, egui::Stroke::new(1.0, p.divider));
+    ui.painter().text(
+        center,
+        Align2::CENTER_CENTER,
+        CAMERA,
+        FontId::proportional(20.0),
+        p.text_secondary,
+    );
+}
+
 fn field(ui: &mut Ui, label: &str, value: &str) {
     let p = theme::palette(ui);
     ui.horizontal(|ui| {
@@ -249,6 +288,15 @@ fn field(ui: &mut Ui, label: &str, value: &str) {
 /// beside it.
 const STACKED_SETTINGS: f32 = 520.0;
 
+/// The settings modal: 800 wide and up to 800 tall, within the window.
+const SETTINGS_WIDTH: f32 = 800.0;
+const SETTINGS_HEIGHT: f32 = 800.0;
+/// The sidebar's width, its rows' height and gap, and where they start below the title.
+const SIDEBAR_WIDTH: f32 = 228.0;
+const NAV_ROW_HEIGHT: f32 = 40.0;
+const NAV_ROW_GAP: f32 = 4.0;
+const NAV_TOP: f32 = 60.0;
+
 #[expect(
     clippy::too_many_lines,
     reason = "the frame, the nav and the page, in order"
@@ -262,17 +310,20 @@ fn settings(
 ) {
     let p = theme::palette(ui);
     // Room for most of the window, within limits; the page scrolls inside it.
-    let height = (ui.ctx().content_rect().height() - 140.0).clamp(320.0, 720.0);
+    let height = (ui.ctx().content_rect().height() - 24.0).clamp(320.0, SETTINGS_HEIGHT);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
     let stacked = rect.width() < STACKED_SETTINGS;
+    // The title sits at the top of the sidebar; in the stacked layout it has its own row and the
+    // tabs follow it.
+    let title_at = rect.min + vec2(16.0, 30.0);
     let (side, content) = if stacked {
-        let side = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0));
+        let side = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0 + 44.0));
         (
             side,
             Rect::from_min_max(Pos2::new(rect.min.x, side.max.y), rect.max),
         )
     } else {
-        let side = Rect::from_min_size(rect.min, vec2(200.0, height));
+        let side = Rect::from_min_size(rect.min, vec2(SIDEBAR_WIDTH, height));
         (
             side,
             Rect::from_min_max(Pos2::new(side.max.x, rect.min.y), rect.max),
@@ -281,22 +332,47 @@ fn settings(
     ui.painter().rect_filled(
         content,
         CornerRadius {
+            ne: if stacked { 0 } else { 8 },
             se: 8,
             ..CornerRadius::ZERO
         },
         p.page_bg,
     );
+    ui.painter().text(
+        title_at,
+        Align2::LEFT_CENTER,
+        t("rail.settings"),
+        theme::semibold(17.0),
+        p.text,
+    );
+    if !stacked {
+        ui.painter()
+            .vline(side.max.x - 0.5, side.y_range(), (1.0, p.divider));
+    }
 
     let layout = if stacked {
         egui::Layout::left_to_right(egui::Align::Center)
     } else {
         egui::Layout::top_down(egui::Align::Min)
     };
-    let mut nav = ui.new_child(
-        egui::UiBuilder::new()
-            .max_rect(side.shrink(8.0))
-            .layout(layout),
-    );
+    let nav_area = if stacked {
+        Rect::from_min_max(
+            Pos2::new(side.min.x + 8.0, side.min.y + 52.0),
+            Pos2::new(side.max.x - 8.0, side.max.y),
+        )
+    } else {
+        Rect::from_min_max(
+            Pos2::new(side.min.x + 8.0, side.min.y + NAV_TOP),
+            Pos2::new(side.max.x - 8.0, side.max.y),
+        )
+    };
+    let mut nav = ui.new_child(egui::UiBuilder::new().max_rect(nav_area).layout(layout));
+    // Rows 40 tall, 4 apart (tabs 12 apart when stacked).
+    nav.spacing_mut().item_spacing = if stacked {
+        vec2(12.0, 0.0)
+    } else {
+        vec2(0.0, NAV_ROW_GAP)
+    };
     let pages = [
         (icons::GEAR_SIX, t("settings.page_general"), Page::General),
         (
@@ -319,7 +395,8 @@ fn settings(
         nav.available_width()
     };
     for (icon, label, target) in pages {
-        let (row, response) = nav.allocate_exact_size(vec2(tab_width, 36.0), Sense::click());
+        let (row, response) =
+            nav.allocate_exact_size(vec2(tab_width, NAV_ROW_HEIGHT), Sense::click());
         if *page == target {
             nav.painter()
                 .rect_filled(row, CornerRadius::same(6), p.row_selected);
@@ -351,10 +428,19 @@ fn settings(
         {
             *page = target;
         }
-        nav.add_space(2.0);
     }
 
-    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(content.shrink(16.0)));
+    // The page starts below the × (top-right) and leaves 12 px at the sides, like the cards'
+    // own gutter in the official client.
+    let body_area = if stacked {
+        content.shrink(12.0)
+    } else {
+        Rect::from_min_max(
+            Pos2::new(content.min.x + 12.0, content.min.y + 71.0),
+            Pos2::new(content.max.x - 12.0, content.max.y),
+        )
+    };
+    let mut body = ui.new_child(egui::UiBuilder::new().max_rect(body_area));
     body.spacing_mut().item_spacing.y = 8.0;
     egui::ScrollArea::vertical()
         .id_salt("zalor-settings-page")
@@ -381,6 +467,7 @@ pub(crate) fn card(ui: &mut Ui, title: &str, body: impl FnOnce(&mut Ui)) {
             .font(theme::semibold(15.0))
             .color(p.text),
     );
+    ui.add_space(5.0);
     egui::Frame::new()
         .fill(p.surface)
         .corner_radius(CornerRadius::same(6))

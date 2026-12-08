@@ -94,6 +94,20 @@ fn click(bench: &mut Bench, label: &str) -> egui::FullOutput {
     click_at(bench, pos)
 }
 
+/// Clicks the last painted `label` (the page's own "Search" button, not the list header's field).
+fn click_last(bench: &mut Bench, label: &str) -> egui::FullOutput {
+    let output = frames(bench, 1);
+    let pos = last_text_at(&output, label)
+        .unwrap_or_else(|| panic!("{label:?} not painted: {:?}", texts(&output)));
+    click_at(bench, pos)
+}
+
+/// Opens the first friend's "…" menu and chooses Profile.
+fn open_first_profile(bench: &mut Bench) {
+    click(bench, crate::icons::DOTS_THREE);
+    click(bench, "Profile");
+}
+
 fn profile(id: &str, name: &str) -> Profile {
     Profile {
         user_id: UserId::new(id),
@@ -225,9 +239,9 @@ fn a_first_message_puts_the_new_chat_in_the_list() {
 }
 
 #[test]
-fn friends_page_has_a_profile_button_and_the_dialog_blocks() {
+fn friends_page_has_a_profile_menu_and_the_dialog_blocks() {
     let (mut bench, commands) = bench();
-    click(&mut bench, "Profile");
+    open_first_profile(&mut bench);
     assert!(bench.app.contacts_profile_open());
     let output = frames(&mut bench, 3);
     assert!(
@@ -266,7 +280,7 @@ fn friends_page_has_a_profile_button_and_the_dialog_blocks() {
 #[test]
 fn the_dialog_shows_phone_birthday_and_mutual_groups() {
     let (mut bench, _commands) = bench();
-    click(&mut bench, "Profile");
+    open_first_profile(&mut bench);
     apply(
         &bench,
         ContactsEvent::DetailsLoaded {
@@ -547,7 +561,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0912345678".into())]);
     drain(&commands);
-    click(&mut bench, "Search");
+    click_last(&mut bench, "Search");
     assert_eq!(
         drain(&commands),
         [ContactsCommand::FindByPhone {
@@ -611,7 +625,7 @@ fn find_by_phone_message_opens_a_chat_with_a_stranger() {
     let field = text_at(&frames(&mut bench, 1), "Phone number").unwrap();
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0987654321".into())]);
-    click(&mut bench, "Search");
+    click_last(&mut bench, "Search");
     apply(
         &bench,
         ContactsEvent::LookupDone {
@@ -649,7 +663,7 @@ fn lookup_failures_are_shown() {
     let field = text_at(&frames(&mut bench, 1), "Phone number").unwrap();
     click_at(&mut bench, field);
     bench.run(vec![Event::Text("0900000000".into())]);
-    click(&mut bench, "Search");
+    click_last(&mut bench, "Search");
     apply(
         &bench,
         ContactsEvent::LookupDone {

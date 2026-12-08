@@ -27,8 +27,9 @@ use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::{avatar, chat_list, icons, theme};
 
-pub(crate) const ROW_HEIGHT: f32 = 64.0;
-const NAV_ROW: f32 = 44.0;
+pub(crate) const ROW_HEIGHT: f32 = 72.0;
+/// Nav rows are 60 px apart; the highlight is 56 tall inside that.
+const NAV_ROW: f32 = 60.0;
 
 /// A nav entry of the contacts screen.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -153,6 +154,7 @@ pub fn grouped<'a>(state: &'a State, search: &str) -> Vec<(char, Vec<&'a Profile
 impl ContactsView {
     /// The nav column (drawn in the chat-list panel's place).
     pub fn nav(&mut self, ui: &mut Ui, state: &State) {
+        ui.spacing_mut().item_spacing.y = 0.0;
         ui.add_space(8.0);
         for tab in ContactsTab::ALL {
             let badge = match tab {
@@ -212,10 +214,10 @@ impl ContactsView {
                     .font(theme::semibold(14.0))
                     .color(p.text),
             );
-            ui.add_space(12.0);
+            ui.add_space(20.0);
             card(ui, |ui| {
-                chat_list::search_field(ui, "zalor-contacts-search", search);
-                ui.add_space(8.0);
+                search_field(ui, "zalor-contacts-search", t("chats.search"), search);
+                ui.add_space(12.0);
                 if groups.is_empty() {
                     empty(
                         ui,
@@ -228,24 +230,46 @@ impl ContactsView {
                     return;
                 }
                 ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     for (letter, people) in &groups {
-                        ui.add_space(8.0);
-                        ui.label(
-                            egui::RichText::new(letter.to_string())
-                                .font(theme::semibold(14.0))
-                                .color(p.text),
+                        // A 32 px heading: its text 12 px from the top, 20 above the first row.
+                        let (heading, _) = ui
+                            .allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+                        ui.painter().text(
+                            heading.min + vec2(0.0, 12.0),
+                            Align2::LEFT_CENTER,
+                            letter,
+                            theme::semibold(14.0),
+                            p.text,
                         );
                         for person in people {
                             let subtitle = state
                                 .contacts()
                                 .is_blocked(&person.user_id)
                                 .then(|| t("contacts.blocked_tag").to_owned());
+                            let blocked = state.contacts().is_blocked(&person.user_id);
+                            let feed = state.contacts().is_feed_blocked(&person.user_id);
+                            let menu = [
+                                MenuItem::new(t("contacts.profile")),
+                                MenuItem::new(if blocked {
+                                    t("contacts.unblock")
+                                } else {
+                                    t("profile.block")
+                                })
+                                .danger(!blocked),
+                                MenuItem::new(if feed {
+                                    t("profile.show_diary")
+                                } else {
+                                    t("profile.hide_diary")
+                                }),
+                            ];
                             let event = Row {
                                 id: person.user_id.as_str(),
                                 name: &person.display_name,
                                 avatar_url: person.avatar_url.as_deref(),
                                 subtitle,
-                                buttons: &[Button::new(t("contacts.profile"), false)],
+                                buttons: &[],
+                                menu: &menu,
                             }
                             .show(ui, state);
                             match event {
@@ -254,16 +278,33 @@ impl ContactsView {
                                     name: person.display_name.clone(),
                                     avatar: person.avatar_url.clone(),
                                 }),
-                                RowEvent::Button(_) => {
+                                RowEvent::Menu(0) => {
                                     actions.push(ContactsAction::Profile(person.user_id.clone()));
                                 }
-                                RowEvent::None => {}
+                                RowEvent::Menu(1) => {
+                                    let user = person.user_id.clone();
+                                    actions.push(if blocked {
+                                        ContactsAction::Unblock(user)
+                                    } else {
+                                        ContactsAction::Block(user)
+                                    });
+                                }
+                                RowEvent::Menu(_) => actions.push(ContactsAction::FeedBlock {
+                                    user: person.user_id.clone(),
+                                    blocked: !feed,
+                                }),
+                                RowEvent::Button(_) | RowEvent::None => {}
                             }
                         }
                     }
                 });
             });
         });
+    }
+
+    /// Shows the find-by-phone page (the chat list's add-friend button).
+    pub fn open_find(&mut self) {
+        self.tab = ContactsTab::Find;
     }
 
     /// Opens the profile dialog of `user`.
@@ -345,44 +386,35 @@ fn nav_row(ui: &mut Ui, icon: &str, label: &str, active: bool, badge: usize) -> 
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), NAV_ROW), Sense::click());
     let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    let highlight = rect.shrink2(vec2(0.0, 2.0));
     if active {
-        ui.painter().rect_filled(
-            rect.shrink2(vec2(4.0, 2.0)),
-            CornerRadius::same(6),
-            p.row_selected,
-        );
+        ui.painter()
+            .rect_filled(highlight, CornerRadius::same(4), p.row_selected);
     } else if response.hovered() {
-        ui.painter().rect_filled(
-            rect.shrink2(vec2(4.0, 2.0)),
-            CornerRadius::same(6),
-            p.row_hover,
-        );
+        ui.painter()
+            .rect_filled(highlight, CornerRadius::same(4), p.row_hover);
     }
-    let color = if active { p.text } else { p.text_secondary };
+    // Dark regular text on every row; the fill alone marks the selected one.
     ui.painter().text(
-        Pos2::new(rect.min.x + 22.0, rect.center().y),
+        Pos2::new(highlight.min.x + 26.0, rect.center().y),
         Align2::CENTER_CENTER,
         icon,
         FontId::proportional(18.0),
-        color,
+        p.text,
     );
     ui.painter().text(
-        Pos2::new(rect.min.x + 42.0, rect.center().y),
+        Pos2::new(highlight.min.x + 50.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
-        if active {
-            theme::semibold(14.0)
-        } else {
-            theme::regular(14.0)
-        },
-        color,
+        theme::regular(14.0),
+        p.text,
     );
     if badge > 0 {
         chat_list::paint_badge(
             ui.painter(),
             p,
             u32::try_from(badge).unwrap_or(u32::MAX),
-            Pos2::new(rect.max.x - 12.0, rect.center().y),
+            Pos2::new(highlight.max.x - 14.0, rect.center().y),
             false,
         );
     }
@@ -417,7 +449,10 @@ pub(crate) fn page(
         });
     let frame = egui::Frame::new()
         .fill(p.page_bg)
-        .inner_margin(egui::Margin::same(16));
+        .inner_margin(egui::Margin {
+            top: 24,
+            ..egui::Margin::same(16)
+        });
     egui::CentralPanel::default()
         .frame(frame)
         .show(ui, |ui| body(ui, p));
@@ -429,12 +464,86 @@ pub(crate) fn card(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
     egui::Frame::new()
         .fill(p.surface)
         .corner_radius(CornerRadius::same(8))
-        .inner_margin(egui::Margin::same(12))
+        .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             ui.set_min_height(ui.available_height());
             body(ui);
         });
+}
+
+/// A white search field with a 1 px border and a 4 px radius, a magnifier and a clear button.
+pub(crate) fn search_field(
+    ui: &mut Ui,
+    id: &str,
+    hint: &str,
+    search: &mut String,
+) -> egui::Response {
+    let p = theme::palette(ui);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::hover());
+    ui.painter().rect(
+        rect,
+        CornerRadius::same(4),
+        p.surface,
+        egui::Stroke::new(
+            1.0,
+            if ui.visuals().dark_mode {
+                p.divider
+            } else {
+                Color32::from_rgb(0xf1, 0xf2, 0xf4)
+            },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    ui.painter().text(
+        Pos2::new(rect.min.x + 14.0, rect.center().y),
+        Align2::CENTER_CENTER,
+        icons::MAGNIFYING_GLASS,
+        FontId::proportional(14.0),
+        p.text_secondary,
+    );
+    let clear = !search.is_empty();
+    let edit_rect = Rect::from_min_max(
+        Pos2::new(rect.min.x + 30.0, rect.min.y),
+        Pos2::new(rect.max.x - if clear { 30.0 } else { 10.0 }, rect.max.y),
+    );
+    let field = ui.put(
+        edit_rect,
+        egui::TextEdit::singleline(search)
+            .id_salt(id)
+            .hint_text(hint)
+            .frame(egui::Frame::NONE)
+            .margin(egui::Margin::ZERO)
+            .min_size(edit_rect.size())
+            .align(Align2::LEFT_CENTER)
+            .font(theme::regular(13.0))
+            .desired_width(edit_rect.width()),
+    );
+    if clear {
+        let x_rect = Rect::from_center_size(
+            Pos2::new(rect.max.x - 16.0, rect.center().y),
+            vec2(20.0, 20.0),
+        );
+        let response = ui
+            .interact(x_rect, ui.scope_id().with((id, "clear")), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .on_hover_text(t("chats.clear"));
+        ui.painter().text(
+            x_rect.center(),
+            Align2::CENTER_CENTER,
+            icons::X,
+            FontId::proportional(14.0),
+            if response.hovered() {
+                p.text
+            } else {
+                p.text_secondary
+            },
+        );
+        if response.clicked() {
+            search.clear();
+        }
+    }
+    field
 }
 
 pub(crate) fn empty(ui: &mut Ui, text: &str) {
@@ -478,6 +587,27 @@ impl Button {
     }
 }
 
+/// One entry of a [`Row`]'s "…" menu.
+#[derive(Clone, Copy)]
+pub(crate) struct MenuItem<'a> {
+    pub label: &'a str,
+    pub danger: bool,
+}
+
+impl<'a> MenuItem<'a> {
+    pub const fn new(label: &'a str) -> Self {
+        Self {
+            label,
+            danger: false,
+        }
+    }
+
+    pub const fn danger(mut self, danger: bool) -> Self {
+        self.danger = danger;
+        self
+    }
+}
+
 /// What a [`Row`] saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum RowEvent {
@@ -486,9 +616,11 @@ pub(crate) enum RowEvent {
     Row,
     /// The button at this index (as given) was clicked.
     Button(usize),
+    /// The "…" menu's entry at this index (as given) was chosen.
+    Menu(usize),
 }
 
-/// A 64 px list row: avatar, name, an optional second line and buttons on the right.
+/// A 72 px list row: avatar, name, an optional second line and buttons on the right.
 pub(crate) struct Row<'a> {
     /// A stable id for the row (a user id, a conversation id).
     pub id: &'a str,
@@ -496,6 +628,8 @@ pub(crate) struct Row<'a> {
     pub avatar_url: Option<&'a str>,
     pub subtitle: Option<String>,
     pub buttons: &'a [Button],
+    /// Entries of a "…" icon menu at the right edge (after the buttons); none draws no "…".
+    pub menu: &'a [MenuItem<'a>],
 }
 
 impl Row<'_> {
@@ -530,9 +664,15 @@ impl Row<'_> {
         }
         paint_avatar(ui, Pos2::new(rect.min.x + 8.0 + 24.0, rect.center().y));
 
-        // Buttons, right to left.
+        // The "…" menu, then the buttons, right to left.
         let mut right = rect.max.x - 8.0;
         let mut pressed = None;
+        let mut chosen = None;
+        if !self.menu.is_empty() {
+            let (left, pick) = more_menu(ui, row_id, rect.max.x - 8.0, rect.center().y, self.menu);
+            right = left - 8.0;
+            chosen = pick;
+        }
         for (i, button) in self.buttons.iter().enumerate().rev() {
             let (fill, text) = if button.primary && button.enabled {
                 (p.primary, p.on_primary)
@@ -578,26 +718,30 @@ impl Row<'_> {
             right = rect.min.x - 8.0;
         }
 
+        self.paint_text(ui, rect, right);
+        match (pressed, chosen) {
+            (Some(i), _) => RowEvent::Button(i),
+            (None, Some(i)) => RowEvent::Menu(i),
+            (None, None) if row.clicked() => RowEvent::Row,
+            (None, None) => RowEvent::None,
+        }
+    }
+
+    /// The name (15 px semibold) and the optional second line, left of `right`.
+    fn paint_text(&self, ui: &Ui, rect: Rect, right: f32) {
+        let p = theme::palette(ui);
         let text_left = rect.min.x + 68.0;
         let width = (right - text_left).max(40.0);
-        let name = {
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                self.name.to_owned(),
-                theme::semibold(15.0),
-                p.text,
-            );
+        let line = |text: String, font: FontId, color: Color32| {
+            let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
             ui.painter().layout_job(job)
         };
-        let sub = self.subtitle.as_ref().map(|s| {
-            let mut job = egui::text::LayoutJob::simple_singleline(
-                s.clone(),
-                theme::regular(13.0),
-                p.text_secondary,
-            );
-            job.wrap = egui::text::TextWrapping::truncate_at_width(width);
-            ui.painter().layout_job(job)
-        });
+        let name = line(self.name.to_owned(), theme::semibold(15.0), p.text);
+        let sub = self
+            .subtitle
+            .as_ref()
+            .map(|s| line(s.clone(), theme::regular(13.0), p.text_secondary));
         let total = name.size().y + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
         let mut y = rect.center().y - total / 2.0;
         let name_h = name.size().y;
@@ -608,12 +752,52 @@ impl Row<'_> {
             ui.painter()
                 .galley(Pos2::new(text_left, y), sub, Color32::PLACEHOLDER);
         }
-        match pressed {
-            Some(i) => RowEvent::Button(i),
-            None if row.clicked() => RowEvent::Row,
-            None => RowEvent::None,
-        }
     }
+}
+
+/// The "…" icon at the right edge of a row (its right edge at `right`, centred on `y`) and its
+/// menu. Returns the icon's left edge and the entry chosen, if any.
+fn more_menu(
+    ui: &mut Ui,
+    row_id: egui::Id,
+    right: f32,
+    y: f32,
+    menu: &[MenuItem<'_>],
+) -> (f32, Option<usize>) {
+    let p = theme::palette(ui);
+    let more = Rect::from_center_size(Pos2::new(right - 16.0 - 8.0, y), vec2(32.0, 32.0));
+    let response = ui
+        .interact(more, row_id.with("more"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("common.more"));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(more, CornerRadius::same(4), p.row_selected);
+    }
+    ui.painter().text(
+        more.center(),
+        Align2::CENTER_CENTER,
+        icons::DOTS_THREE,
+        FontId::proportional(22.0),
+        p.text,
+    );
+    let mut chosen = None;
+    egui::Popup::menu(&response)
+        .align(egui::RectAlign::BOTTOM_END)
+        .show(|ui| {
+            ui.set_min_width(160.0);
+            for (i, item) in menu.iter().enumerate() {
+                let color = if item.danger { p.error } else { p.text };
+                let button = egui::Button::new(egui::RichText::new(item.label).color(color))
+                    .frame(false)
+                    .min_size(vec2(ui.available_width(), 28.0));
+                if ui.add(button).clicked() {
+                    chosen = Some(i);
+                    ui.close();
+                }
+            }
+        });
+    (more.min.x, chosen)
 }
 
 #[cfg(test)]

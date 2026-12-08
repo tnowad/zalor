@@ -107,16 +107,32 @@ pub fn rows(ui: &mut Ui, state: &State, conv: &ConvId) {
     }
 }
 
-/// A "View all" link under an info-panel section of shared items: opens the storage view.
+/// A "View all" button under an info-panel section of shared items: a full-width grey 32 px
+/// button with dark semibold text that opens the storage view.
 pub fn storage_link(ui: &mut Ui, conv: &ConvId, tab: Tab) {
-    ui.add_space(4.0);
-    ui.vertical_centered(|ui| {
-        if ui
-            .link(t("gadmin.view_all"))
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .clicked()
-        {
-            request(&ui.ctx().clone(), Request::Storage(conv.clone(), tab));
-        }
-    });
+    let p = theme::palette(ui);
+    ui.add_space(8.0);
+    let width = (ui.available_width() - 32.0).max(0.0);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 32.0), Sense::click());
+    let button = egui::Rect::from_center_size(rect.center(), vec2(width, 32.0));
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().rect_filled(
+        button,
+        egui::CornerRadius::same(4),
+        if response.hovered() {
+            p.input_bg.lerp_to_gamma(p.text, 0.06)
+        } else {
+            p.input_bg
+        },
+    );
+    ui.painter().text(
+        button.center(),
+        Align2::CENTER_CENTER,
+        t("gadmin.view_all"),
+        theme::semibold(14.0),
+        p.text,
+    );
+    if response.clicked() {
+        request(&ui.ctx().clone(), Request::Storage(conv.clone(), tab));
+    }
 }

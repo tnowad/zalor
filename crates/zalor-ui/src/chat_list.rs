@@ -55,6 +55,15 @@ fn row_geometry(rect: Rect) -> RowGeometry {
     }
 }
 const SEARCH_HEIGHT: f32 = 32.0;
+/// The margin of the list's frame in `app.rs` (`list_frame`). The list bleeds over it so its
+/// rows and dividers run edge to edge like the reference; set both to 0 if that margin goes.
+const FRAME_MARGIN: egui::Vec2 = vec2(8.0, 12.0);
+/// Inset of the header's controls (search, tabs) from the list's edges.
+const HEADER_INSET: f32 = 16.0;
+/// Space above the search field: the reference puts it 16 px from the top.
+const HEADER_TOP: f32 = 16.0;
+/// The reference's search-field fill (light theme).
+const SEARCH_FILL: Color32 = Color32::from_rgb(0xf1, 0xf2, 0xf4);
 
 const TAB_HEIGHT: f32 = 32.0;
 
@@ -81,6 +90,8 @@ pub struct ChatList {
     focus_search: bool,
     /// Mute choices made in a row's right-click menu, until the window takes them.
     mute_requests: Vec<crate::mute::MuteRequest>,
+    /// The add-friend button was clicked; the window takes it and opens the Contacts search.
+    add_friend: bool,
     /// The dialogs of the row menu's extras and the hidden-chat PIN.
     dialogs: crate::row_dialogs::RowDialogs,
     /// What the user did this frame; [`ChatList::drive`] hands it to the model.
@@ -109,21 +120,51 @@ enum Line<'a> {
 
 impl ChatList {
     /// Shows the list. Returns the conversation the user clicked.
-    #[allow(
-        clippy::too_many_lines,
-        reason = "search, filter, rows and menus of one frame"
-    )]
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
-        // The search field, then "Create group" as in Zalo PC's list header.
+        // Edge to edge over the frame's margin, and no gap between list lines.
+        let area = Rect::from_min_max(
+            ui.max_rect().min - vec2(FRAME_MARGIN.x, 0.0),
+            ui.max_rect().max + FRAME_MARGIN,
+        );
+        // A child that claims nothing from the parent, so it cannot make the panel grow.
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area));
+        child.spacing_mut().item_spacing.y = 0.0;
+        let picked = self.show_inner(&mut child, state);
+        // Hold the panel at its own width and height (the bleed is not claimed).
+        ui.allocate_space(ui.available_size());
+        picked
+    }
+
+    /// The search field, then "Add friend" and "Create group" as in Zalo PC's list header,
+    /// `inset` px from the column's edges, starting [`HEADER_TOP`] from its top.
+    fn header_row(&mut self, ui: &mut Ui, inset: f32) {
+        ui.add_space(HEADER_TOP - FRAME_MARGIN.y);
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            let width = (ui.available_width() - SEARCH_HEIGHT - 4.0).max(80.0);
+            let spacing = ui.spacing_mut();
+            spacing.item_spacing.x = 0.0;
+            ui.add_space(inset);
+            let width = (ui.available_width() - inset - 6.0 - 2.0 * SEARCH_HEIGHT - 2.0).max(80.0);
             ui.allocate_ui(vec2(width, SEARCH_HEIGHT), |ui| {
                 let field = search_field(ui, "zalor-chat-search", &mut self.search);
                 if std::mem::take(&mut self.focus_search) {
                     field.request_focus();
                 }
             });
+            ui.add_space(6.0);
+            // The add-friend flow lives on the Contacts page: the window opens it.
+            if crate::widgets::icon_button(
+                ui,
+                icons::USER_PLUS,
+                SEARCH_HEIGHT,
+                t("chats.add_friend"),
+                true,
+                false,
+            )
+            .clicked()
+            {
+                self.add_friend = true;
+            }
+            ui.add_space(2.0);
             if crate::widgets::icon_button(
                 ui,
                 icons::USERS_THREE,
@@ -137,26 +178,45 @@ impl ChatList {
                 self.new_group = Some(crate::new_group::NewGroupDialog::default());
             }
         });
-        ui.add_space(4.0);
+    }
+
+    /// The header on its own, above the Contacts navigation (which keeps it, as Zalo PC does).
+    /// The column's frame supplies [`FRAME_MARGIN`].
+    pub fn contacts_header(&mut self, ui: &mut Ui) {
+        self.header_row(ui, HEADER_INSET - FRAME_MARGIN.x);
+    }
+
+    /// Whether the search field has text: the window then shows the results in Messages.
+    pub fn has_search(&self) -> bool {
+        !self.search.trim().is_empty()
+    }
+
+    #[allow(
+        clippy::too_many_lines,
+        reason = "search, filter, rows and menus of one frame"
+    )]
+    fn show_inner(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        self.header_row(ui, HEADER_INSET);
         if state.is_hidden_pin(self.search.trim()) {
             return self.show_hidden(ui, state);
         }
         if !self.search.trim().is_empty() {
             return self.show_search(ui, state);
         }
-        if let Some(tab) = tabs(ui, state, self.tab) {
+        ui.add_space(16.0);
+        let (picked, tab_rect) = tabs(ui, state, self.tab);
+        if let Some(tab) = picked {
             self.tab = tab;
             self.strangers = false;
         }
-        if self.strangers && strangers_header(ui) {
-            self.strangers = false;
-        }
-        match label_filter(ui, state, self.filter) {
+        match label_filter(ui, state, self.filter, tab_rect) {
             Some(FilterPick::All) => self.filter = None,
             Some(FilterPick::Label(id)) => self.filter = Some(id),
             None => {}
         }
-        ui.add_space(4.0);
+        if self.strangers && strangers_header(ui) {
+            self.strangers = false;
+        }
 
         let filter = self.filter;
         let wanted = |c: &Conversation| {
@@ -252,6 +312,11 @@ impl ChatList {
         if self.new_group.is_none() {
             self.new_group = Some(crate::new_group::NewGroupDialog::default());
         }
+    }
+
+    /// Whether the add-friend button was clicked since the last call.
+    pub(crate) fn take_add_friend(&mut self) -> bool {
+        std::mem::take(&mut self.add_friend)
     }
 
     /// The mute choices made since the last call.
@@ -417,16 +482,26 @@ enum FilterPick {
     Label(i64),
 }
 
-/// The label filter under the tabs ("Phân loại"): a dropdown of the labels. Shown when there are
-/// labels. Returns what was picked.
-fn label_filter(ui: &mut Ui, state: &State, current: Option<i64>) -> Option<FilterPick> {
+/// The label filter at the right end of the tab row ("Phân loại"): a dropdown of the labels.
+/// Shown when there are labels. Returns what was picked.
+fn label_filter(
+    ui: &mut Ui,
+    state: &State,
+    current: Option<i64>,
+    tab_row: Rect,
+) -> Option<FilterPick> {
     if state.labels().is_empty() {
         return None;
     }
     let mut picked = None;
     let selected = current.and_then(|id| state.labels().iter().find(|l| l.id == id));
-    ui.horizontal(|ui| {
-        ui.add_space(6.0);
+    let area = Rect::from_min_max(
+        Pos2::new(tab_row.center().x, tab_row.min.y),
+        Pos2::new(tab_row.max.x - HEADER_INSET, tab_row.max.y - 1.0),
+    );
+    let layout = egui::Layout::right_to_left(egui::Align::Center);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
+    child.scope(|ui| {
         let title = selected.map_or_else(
             || t("list.filter_title").to_owned(),
             zalor_model::Label::display_name,
@@ -487,24 +562,21 @@ fn paint_mention(painter: &egui::Painter, p: &Palette, right_center: Pos2) -> Re
     rect
 }
 
-/// The "Focused" / "Other" tabs. Returns the tab clicked.
-fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> Option<ChatTab> {
+/// The "Focused" / "Other" tabs. Returns the tab clicked and the row's rectangle.
+fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect) {
     let p = theme::palette(ui);
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
     let mut clicked = None;
-    let mut x = rect.min.x + 12.0;
+    let mut x = rect.min.x + HEADER_INSET;
     for (tab, label) in [
         (ChatTab::Focused, t("chats.focused")),
         (ChatTab::Other, t("chats.other")),
     ] {
         let active = tab == current;
-        let font = if active {
-            theme::semibold(14.0)
-        } else {
-            theme::regular(14.0)
-        };
         let color = if active { p.primary } else { p.text_secondary };
-        let galley = ui.painter().layout_no_wrap(label.to_owned(), font, color);
+        let galley = ui
+            .painter()
+            .layout_no_wrap(label.to_owned(), theme::semibold(14.0), color);
         let unread = tab != current && state.unread_in(tab) > 0;
         let width = galley.size().x + if unread { 10.0 } else { 0.0 };
         let hit = Rect::from_min_size(
@@ -536,14 +608,14 @@ fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> Option<ChatTab> {
         if response.clicked() && !active {
             clicked = Some(tab);
         }
-        x += width + 24.0;
+        x += width + 12.0;
     }
     ui.painter().hline(
         rect.x_range(),
-        rect.max.y,
+        rect.max.y - 0.5,
         egui::Stroke::new(1.0, p.divider),
     );
-    clicked
+    (clicked, rect)
 }
 
 /// "< Strangers" above the stranger conversations. Returns whether "back" was clicked.
@@ -577,8 +649,12 @@ pub(crate) fn search_field(ui: &mut Ui, id: &str, search: &mut String) -> egui::
     let p = theme::palette(ui);
     let (rect, _) =
         ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_HEIGHT), Sense::hover());
-    ui.painter()
-        .rect_filled(rect, CornerRadius::same(6), p.input_bg);
+    let fill = if ui.visuals().dark_mode {
+        p.input_bg
+    } else {
+        SEARCH_FILL
+    };
+    ui.painter().rect_filled(rect, CornerRadius::same(6), fill);
     ui.painter().text(
         Pos2::new(rect.min.x + 10.0, rect.center().y),
         Align2::LEFT_CENTER,

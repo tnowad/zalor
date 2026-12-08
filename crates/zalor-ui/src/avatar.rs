@@ -537,14 +537,29 @@ pub fn counter_text(n: u32) -> String {
     }
 }
 
-/// "My Documents": a blue disc with a cloud.
+/// "My Documents": a blue-to-cyan disc with a folder and a small cloud over its corner.
 fn paint_cloud(painter: &Painter, center: Pos2, diameter: f32) {
-    painter.circle_filled(center, diameter / 2.0, rgb(0x00_68ff));
+    let colors = (rgb(0x1f_6bff), rgb(0x3a_d1f2));
+    gradient_disc(painter, center, diameter / 2.0, (colors.1, colors.0));
     painter.text(
-        center,
+        center + vec2(-diameter * 0.04, -diameter * 0.03),
+        Align2::CENTER_CENTER,
+        icons::FOLDER,
+        egui::FontId::proportional((diameter * 0.54).round()),
+        Color32::WHITE,
+    );
+    // The cloud sits on a ring of the disc's colour so it reads over the folder's edge.
+    let badge = center + vec2(diameter * 0.17, diameter * 0.15);
+    painter.circle_filled(
+        badge,
+        diameter * 0.19,
+        colors.0.lerp_to_gamma(colors.1, 0.35),
+    );
+    painter.text(
+        badge,
         Align2::CENTER_CENTER,
         icons::CLOUD,
-        egui::FontId::proportional((diameter * 0.5).round()),
+        egui::FontId::proportional((diameter * 0.3).round()),
         Color32::WHITE,
     );
 }

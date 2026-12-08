@@ -141,6 +141,17 @@ pub fn input_id() -> Id {
 
 /// Base font size of the input.
 const FONT: f32 = 15.0;
+/// The toolbar's height (its divider below it is one more pixel row).
+const TOOLBAR_HEIGHT: f32 = 40.0;
+/// The input row's height with one line; it grows to [`MAX_LINES`] lines when typing more.
+const INPUT_HEIGHT: f32 = 50.0;
+/// Padding above the input's text: with a 15 px font it puts the first baseline about 27 px into
+/// the row.
+const INPUT_PAD_TOP: i8 = 17;
+/// Padding below the input's text.
+const INPUT_PAD_BOTTOM: i8 = 7;
+/// Lines the input shows before it scrolls.
+const MAX_LINES: f32 = 6.0;
 
 #[derive(Default)]
 pub struct Composer {
@@ -346,20 +357,30 @@ impl Composer {
         let mut emoji = None;
         let mut input_rect = ui.available_rect_before_wrap();
         ui.horizontal(|ui| {
-            let buttons = 2.0 * 34.0 + 8.0;
+            // Right of the input: the emoji and the like (or send) button, 36 px apart and 13 px
+            // from the edge.
+            let buttons = 2.0 * 32.0 + 4.0 + 13.0 + 8.0;
+            ui.spacing_mut().item_spacing.x = 0.0;
+            ui.add_space(10.0);
             let row_height = ui.text_style_height(&egui::TextStyle::Body).max(20.0);
             let styles = draft.styles().to_vec();
             let lines = draft.line_styles().to_vec();
             let mentions = draft.mentions().to_vec();
             let dark = ui.visuals().dark_mode;
-            let hint = if group {
-                t("composer.hint_mention")
-            } else {
-                t("composer.hint")
-            };
+            let conv_name = state.conversation(conv).map_or("", |c| c.name.as_str());
+            let hint = tf(
+                if group {
+                    "composer.hint_mention"
+                } else {
+                    "composer.hint"
+                },
+                &[("name", conv_name)],
+            );
             let output = egui::ScrollArea::vertical()
                 .id_salt("zalor-composer-scroll")
-                .max_height(8.0 * row_height + 12.0)
+                .content_margin(egui::Margin::ZERO)
+                .min_scrolled_height(INPUT_HEIGHT)
+                .max_height(MAX_LINES * row_height + f32::from(INPUT_PAD_TOP + INPUT_PAD_BOTTOM))
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     let mut layouter = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| {
@@ -378,8 +399,13 @@ impl Composer {
                     TextEdit::multiline(&mut draft.text)
                         .id(id)
                         .hint_text(hint)
-                        .frame(egui::Frame::NONE)
-                        .margin(egui::Margin::symmetric(4, 6))
+                        .frame(egui::Frame::NONE.inner_margin(egui::Margin {
+                            left: 4,
+                            right: 4,
+                            top: INPUT_PAD_TOP,
+                            bottom: INPUT_PAD_BOTTOM,
+                        }))
+                        .min_size(egui::vec2(0.0, INPUT_HEIGHT))
                         .font(crate::theme::regular(FONT))
                         .desired_rows(1)
                         .event_filter(egui::EventFilter {
@@ -404,45 +430,60 @@ impl Composer {
                 p.text_secondary,
             );
             input_rect = output.response.rect;
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Max), |ui| {
-                ui.spacing_mut().item_spacing.x = 2.0;
-                let empty = draft.is_empty();
-                let (icon, hint, color) = if empty {
-                    (crate::icons::THUMBS_UP, t("composer.like"), None)
-                } else {
-                    (
-                        crate::icons::PAPER_PLANE_RIGHT,
-                        t("composer.send_tip"),
-                        Some(p.primary),
-                    )
-                };
-                if crate::widgets::icon_button_colored(ui, icon, 34.0, hint, true, false, color)
-                    .clicked()
-                {
-                    if empty {
-                        like = true;
-                    } else {
-                        send = true;
-                    }
-                    output.response.request_focus();
-                }
-                let button = crate::widgets::icon_button(
+            // Centred in the first line's row; they stay at the bottom as the input grows.
+            let row = ui.min_rect();
+            let strip = egui::Rect::from_min_max(
+                egui::pos2(ui.max_rect().right() - buttons, row.min.y),
+                egui::pos2(
+                    ui.max_rect().right() - 13.0,
+                    row.max.y - (INPUT_HEIGHT - 32.0) / 2.0,
+                ),
+            );
+            let mut strip_ui = ui.new_child(
+                egui::UiBuilder::new()
+                    .max_rect(strip)
+                    .layout(egui::Layout::right_to_left(egui::Align::Max)),
+            );
+            let ui = &mut strip_ui;
+            ui.spacing_mut().item_spacing.x = 4.0;
+            let empty = draft.is_empty();
+            let liked = if empty {
+                like_button(ui, t("composer.like"))
+            } else {
+                crate::widgets::icon_button_colored(
                     ui,
-                    crate::icons::SMILEY,
-                    34.0,
-                    t("composer.emoji"),
+                    crate::icons::PAPER_PLANE_RIGHT,
+                    32.0,
+                    t("composer.send_tip"),
                     true,
                     false,
-                );
-                egui::Popup::menu(&button)
-                    .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                    .align(egui::RectAlign::TOP_END)
-                    .show(|ui| {
-                        if let Some(e) = crate::emoji_picker::picker(ui, &mut self.emoji) {
-                            emoji = Some(e);
-                        }
-                    });
-            });
+                    Some(p.primary),
+                )
+            };
+            if liked.clicked() {
+                if empty {
+                    like = true;
+                } else {
+                    send = true;
+                }
+                output.response.request_focus();
+            }
+            let button = crate::widgets::icon_button(
+                ui,
+                crate::icons::SMILEY,
+                32.0,
+                t("composer.emoji"),
+                true,
+                false,
+            );
+            egui::Popup::menu(&button)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::TOP_END)
+                .show(|ui| {
+                    if let Some(e) = crate::emoji_picker::picker(ui, &mut self.emoji) {
+                        emoji = Some(e);
+                    }
+                });
         });
 
         // Bring styles and mentions in step with what the text edit did.
@@ -562,52 +603,54 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
     };
     let p = crate::theme::palette(ui);
     let mut close = false;
-    egui::Frame::new()
-        .fill(p.page_bg)
-        .corner_radius(6.0)
-        .inner_margin(egui::Margin::symmetric(8, 4))
-        .show(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(
-                    egui::RichText::new(icons::QUOTES)
-                        .color(p.primary)
-                        .size(16.0),
-                );
-                ui.vertical(|ui| {
+    crate::widgets::chip_inset().show(ui, |ui| {
+        egui::Frame::new()
+            .fill(p.page_bg)
+            .corner_radius(6.0)
+            .inner_margin(egui::Margin::symmetric(8, 4))
+            .show(ui, |ui| {
+                ui.horizontal(|ui| {
                     ui.label(
-                        egui::RichText::new(tf(
-                            "composer.reply_to",
-                            &[("name", state.display_name(&q.owner))],
-                        ))
-                        .small()
-                        .strong(),
+                        egui::RichText::new(icons::QUOTES)
+                            .color(p.primary)
+                            .size(16.0),
                     );
-                    let mut job = egui::text::LayoutJob::simple_singleline(
-                        q.preview.clone(),
-                        crate::theme::regular(13.0),
-                        p.text_secondary,
-                    );
-                    job.wrap = egui::text::TextWrapping::truncate_at_width(
-                        (ui.available_width() - 40.0).max(60.0),
-                    );
-                    ui.label(job);
-                });
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if crate::widgets::icon_button(
-                        ui,
-                        crate::icons::X,
-                        24.0,
-                        t("composer.cancel_reply"),
-                        true,
-                        false,
-                    )
-                    .clicked()
-                    {
-                        close = true;
-                    }
+                    ui.vertical(|ui| {
+                        ui.label(
+                            egui::RichText::new(tf(
+                                "composer.reply_to",
+                                &[("name", state.display_name(&q.owner))],
+                            ))
+                            .small()
+                            .strong(),
+                        );
+                        let mut job = egui::text::LayoutJob::simple_singleline(
+                            q.preview.clone(),
+                            crate::theme::regular(13.0),
+                            p.text_secondary,
+                        );
+                        job.wrap = egui::text::TextWrapping::truncate_at_width(
+                            (ui.available_width() - 40.0).max(60.0),
+                        );
+                        ui.label(job);
+                    });
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if crate::widgets::icon_button(
+                            ui,
+                            crate::icons::X,
+                            24.0,
+                            t("composer.cancel_reply"),
+                            true,
+                            false,
+                        )
+                        .clicked()
+                        {
+                            close = true;
+                        }
+                    });
                 });
             });
-        });
+    });
     if close {
         draft.quote = None;
     }
@@ -619,28 +662,30 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
         return;
     }
     let mut remove = None;
-    ui.horizontal_wrapped(|ui| {
-        for a in &draft.attachments {
-            let [w, h] = a.image.size;
-            let label = format!(
-                "{} {}",
-                crate::icons::IMAGE,
-                tf(
-                    "composer.pasted_image",
-                    &[("w", &w.to_string()), ("h", &h.to_string())]
-                )
-            );
-            ui.group(|ui| {
-                ui.label(label);
-                if ui
-                    .small_button(crate::icons::X)
-                    .on_hover_text(t("common.remove"))
-                    .clicked()
-                {
-                    remove = Some(a.id);
-                }
-            });
-        }
+    crate::widgets::chip_inset().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for a in &draft.attachments {
+                let [w, h] = a.image.size;
+                let label = format!(
+                    "{} {}",
+                    crate::icons::IMAGE,
+                    tf(
+                        "composer.pasted_image",
+                        &[("w", &w.to_string()), ("h", &h.to_string())]
+                    )
+                );
+                ui.group(|ui| {
+                    ui.label(label);
+                    if ui
+                        .small_button(crate::icons::X)
+                        .on_hover_text(t("common.remove"))
+                        .clicked()
+                    {
+                        remove = Some(a.id);
+                    }
+                });
+            }
+        });
     });
     if let Some(id) = remove {
         draft.attachments.retain(|a| a.id != id);
@@ -664,186 +709,214 @@ fn toolbar(
     use crate::widgets::icon_button;
     const B: f32 = 32.0;
     let p = crate::theme::palette(ui);
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 4.0;
-        let button = icon_button(
-            ui,
-            crate::icons::STICKER,
-            B,
-            t("composer.stickers"),
-            true,
-            false,
-        );
-        egui::Popup::menu(&button)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .align(egui::RectAlign::TOP_START)
-            .show(|ui| {
-                let (picked, requests) = stickers.show(ui, state);
-                out.extend(requests.into_iter().map(ComposerOutput::Request));
-                if picked.is_some() {
-                    *sticker = picked;
+    let width = ui.available_width();
+    // 40 px tall, the icons 44 px apart (the official client's pitch), 8 px in from the edge.
+    ui.allocate_ui_with_layout(
+        egui::vec2(width, TOOLBAR_HEIGHT),
+        egui::Layout::left_to_right(egui::Align::Center),
+        |ui| {
+            ui.set_min_size(egui::vec2(width, TOOLBAR_HEIGHT));
+            ui.spacing_mut().item_spacing.x = 44.0 - B;
+            ui.add_space(8.0 - (44.0 - B) / 2.0);
+            let button = icon_button(
+                ui,
+                crate::icons::STICKER,
+                B,
+                t("composer.stickers"),
+                true,
+                false,
+            );
+            egui::Popup::menu(&button)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::TOP_START)
+                .show(|ui| {
+                    let (picked, requests) = stickers.show(ui, state);
+                    out.extend(requests.into_iter().map(ComposerOutput::Request));
+                    if picked.is_some() {
+                        *sticker = picked;
+                        ui.close();
+                    }
+                });
+            if icon_button(
+                ui,
+                crate::icons::IMAGE,
+                B,
+                t("attach.send_photos"),
+                true,
+                false,
+            )
+            .clicked()
+            {
+                actions.push(ComposerAction::PickPhotos);
+            }
+            if icon_button(
+                ui,
+                crate::icons::PAPERCLIP,
+                B,
+                t("composer.attach_file"),
+                true,
+                false,
+            )
+            .clicked()
+            {
+                actions.push(ComposerAction::AttachFile);
+            }
+            if icon_button(
+                ui,
+                crate::icons::IDENTIFICATION_CARD,
+                B,
+                t("composer.name_card"),
+                true,
+                false,
+            )
+            .clicked()
+            {
+                actions.push(ComposerAction::ShareContact);
+            }
+            let shot = icon_button(
+                ui,
+                crate::icons::SELECTION,
+                B,
+                t("composer.screenshot"),
+                true,
+                false,
+            );
+            if shot.clicked() {
+                actions.push(ComposerAction::Screenshot { hide_window: false });
+            }
+            shot.context_menu(|ui| {
+                if ui.button(t("composer.screenshot_hidden")).clicked() {
+                    actions.push(ComposerAction::Screenshot { hide_window: true });
                     ui.close();
                 }
             });
-        if icon_button(
-            ui,
-            crate::icons::IMAGE,
-            B,
-            t("attach.send_photos"),
-            true,
-            false,
-        )
-        .clicked()
-        {
-            actions.push(ComposerAction::PickPhotos);
-        }
-        if icon_button(
-            ui,
-            crate::icons::PAPERCLIP,
-            B,
-            t("composer.attach_file"),
-            true,
-            false,
-        )
-        .clicked()
-        {
-            actions.push(ComposerAction::AttachFile);
-        }
-        if icon_button(
-            ui,
-            crate::icons::IDENTIFICATION_CARD,
-            B,
-            t("composer.name_card"),
-            true,
-            false,
-        )
-        .clicked()
-        {
-            actions.push(ComposerAction::ShareContact);
-        }
-        let shot = icon_button(
-            ui,
-            crate::icons::SELECTION,
-            B,
-            t("composer.screenshot"),
-            true,
-            false,
-        );
-        if shot.clicked() {
-            actions.push(ComposerAction::Screenshot { hide_window: false });
-        }
-        shot.context_menu(|ui| {
-            if ui.button(t("composer.screenshot_hidden")).clicked() {
-                actions.push(ComposerAction::Screenshot { hide_window: true });
-                ui.close();
+            if icon_button(
+                ui,
+                crate::icons::TEXT_AA,
+                B,
+                t("composer.format_text"),
+                true,
+                *format_open,
+            )
+            .clicked()
+            {
+                *format_open = !*format_open;
             }
-        });
-        if icon_button(
-            ui,
-            crate::icons::TEXT_AA,
-            B,
-            t("composer.format_text"),
-            true,
-            *format_open,
-        )
-        .clicked()
-        {
-            *format_open = !*format_open;
-        }
-        let quick = icon_button(
-            ui,
-            crate::icons::LIGHTNING,
-            B,
-            t("composer.quick_messages"),
-            true,
-            false,
-        );
-        if quick.clicked() {
-            out.push(ComposerOutput::Request(Request::QuickMessages));
-        }
-        egui::Popup::menu(&quick)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-            .align(egui::RectAlign::TOP_START)
-            .show(|ui| {
-                ui.set_width(280.0);
-                ui.label(egui::RichText::new(t("composer.quick_messages")).strong());
-                ui.label(
-                    egui::RichText::new(t("composer.quick_hint"))
-                        .small()
-                        .color(p.text_secondary),
-                );
-                ui.separator();
-                match state.composer().quick_messages() {
-                    None => {
-                        ui.spinner();
-                    }
-                    Some([]) => {
-                        ui.weak(t("composer.no_quick"));
-                    }
-                    Some(list) => {
-                        egui::ScrollArea::vertical()
-                            .max_height(260.0)
-                            .show(ui, |ui| {
-                                for m in list {
-                                    let first = m.text.lines().next().unwrap_or_default();
-                                    if ui
-                                        .add(
-                                            egui::Button::new(format!("/{}  {first}", m.keyword))
+            let quick = icon_button(
+                ui,
+                crate::icons::LIGHTNING,
+                B,
+                t("composer.quick_messages"),
+                true,
+                false,
+            );
+            if quick.clicked() {
+                out.push(ComposerOutput::Request(Request::QuickMessages));
+            }
+            egui::Popup::menu(&quick)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
+                .align(egui::RectAlign::TOP_START)
+                .show(|ui| {
+                    ui.set_width(280.0);
+                    ui.label(egui::RichText::new(t("composer.quick_messages")).strong());
+                    ui.label(
+                        egui::RichText::new(t("composer.quick_hint"))
+                            .small()
+                            .color(p.text_secondary),
+                    );
+                    ui.separator();
+                    match state.composer().quick_messages() {
+                        None => {
+                            ui.spinner();
+                        }
+                        Some([]) => {
+                            ui.weak(t("composer.no_quick"));
+                        }
+                        Some(list) => {
+                            egui::ScrollArea::vertical()
+                                .max_height(260.0)
+                                .show(ui, |ui| {
+                                    for m in list {
+                                        let first = m.text.lines().next().unwrap_or_default();
+                                        if ui
+                                            .add(
+                                                egui::Button::new(format!(
+                                                    "/{}  {first}",
+                                                    m.keyword
+                                                ))
                                                 .frame_when_inactive(false)
                                                 .truncate(),
-                                        )
-                                        .on_hover_text(&m.text)
-                                        .clicked()
-                                    {
-                                        *quick_pick = Some(m.text.clone());
-                                        ui.close();
+                                            )
+                                            .on_hover_text(&m.text)
+                                            .clicked()
+                                        {
+                                            *quick_pick = Some(m.text.clone());
+                                            ui.close();
+                                        }
                                     }
-                                }
-                            });
+                                });
+                        }
                     }
-                }
-            });
-        if icon_button(ui, icons::BANK, B, t("attach.send_bank"), true, false).clicked() {
-            actions.push(ComposerAction::BankAccount);
-        }
-        let more = icon_button(
-            ui,
-            crate::icons::DOTS_THREE,
-            B,
-            t("common.more"),
-            true,
-            false,
-        );
-        egui::Popup::menu(&more)
-            .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-            .align(egui::RectAlign::TOP_START)
-            .show(|ui| {
-                // What the group's settings reserve to admins is greyed out, with the reason.
-                let entry = |ui: &mut Ui, icon: &str, label: &str, allowed: bool| {
-                    ui.add_enabled(allowed, egui::Button::new(format!("{icon}  {label}")))
-                        .on_disabled_hover_text(t("gadmin.err_permission"))
-                        .clicked()
-                };
-                let may_poll = state.may(conv, Action::CreatePoll);
-                let may_post = state.may(conv, Action::CreateNote);
-                if group && entry(ui, icons::CHART_BAR, t("tools.create_poll"), may_poll) {
-                    actions.push(ComposerAction::CreatePoll);
-                }
-                if entry(ui, icons::ALARM, t("tools.create_reminder"), may_post) {
-                    actions.push(ComposerAction::CreateReminder);
-                }
-                if group && entry(ui, icons::NOTE_PENCIL, t("tools.create_note"), may_post) {
-                    actions.push(ComposerAction::CreateNote);
-                }
-            });
-    });
+                });
+            if icon_button(ui, icons::BANK, B, t("attach.send_bank"), true, false).clicked() {
+                actions.push(ComposerAction::BankAccount);
+            }
+            let more = icon_button(
+                ui,
+                crate::icons::DOTS_THREE,
+                B,
+                t("common.more"),
+                true,
+                false,
+            );
+            egui::Popup::menu(&more)
+                .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
+                .align(egui::RectAlign::TOP_START)
+                .show(|ui| {
+                    // What the group's settings reserve to admins is greyed out, with the reason.
+                    let entry = |ui: &mut Ui, icon: &str, label: &str, allowed: bool| {
+                        ui.add_enabled(allowed, egui::Button::new(format!("{icon}  {label}")))
+                            .on_disabled_hover_text(t("gadmin.err_permission"))
+                            .clicked()
+                    };
+                    let may_poll = state.may(conv, Action::CreatePoll);
+                    let may_post = state.may(conv, Action::CreateNote);
+                    if group && entry(ui, icons::CHART_BAR, t("tools.create_poll"), may_poll) {
+                        actions.push(ComposerAction::CreatePoll);
+                    }
+                    if entry(ui, icons::ALARM, t("tools.create_reminder"), may_post) {
+                        actions.push(ComposerAction::CreateReminder);
+                    }
+                    if group && entry(ui, icons::NOTE_PENCIL, t("tools.create_note"), may_post) {
+                        actions.push(ComposerAction::CreateNote);
+                    }
+                });
+        },
+    );
     let rule = ui.available_rect_before_wrap();
     ui.painter().hline(
         rule.x_range(),
-        rule.min.y + 2.0,
+        rule.min.y + 0.5,
         egui::Stroke::new(1.0, p.divider),
     );
-    ui.add_space(6.0);
+    ui.add_space(1.0);
+}
+
+/// The quick "like" button: Zalo's thumbs-up emoji when its sheet is installed, else the
+/// Phosphor thumbs-up in the warm yellow of the official client's.
+fn like_button(ui: &mut Ui, hint: &str) -> egui::Response {
+    if crate::emoji_art::installed(ui.ctx()).is_some() {
+        return crate::emoji_art::button(ui, "\u{1F44D}", 22.0, 32.0).on_hover_text(hint);
+    }
+    crate::widgets::icon_button_colored(
+        ui,
+        crate::icons::THUMBS_UP,
+        32.0,
+        hint,
+        true,
+        false,
+        Some(egui::Color32::from_rgb(0xf7, 0xb5, 0x00)),
+    )
 }
 
 /// In place of the input when only the owner and admins may send in the group.

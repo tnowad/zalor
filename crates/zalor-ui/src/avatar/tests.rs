@@ -577,7 +577,7 @@ fn my_documents_and_official_accounts() {
     let painted = render(&ctx, false, |ui| {
         Avatar::conversation(&cloud).paint(ui, &state, pos2(60.0, 60.0), 48.0);
     });
-    assert_eq!(painted.texts, [icons::CLOUD]);
+    assert_eq!(painted.texts, [icons::FOLDER, icons::CLOUD]);
 
     let mut oa = Conversation::new(
         ConvId::new("u:5"),

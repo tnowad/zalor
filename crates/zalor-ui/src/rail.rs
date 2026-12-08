@@ -8,8 +8,8 @@ use zalor_model::State;
 
 use crate::{avatar, icons, theme};
 
-pub const WIDTH: f32 = 64.0;
-const TILE: Vec2 = vec2(48.0, 48.0);
+pub const WIDTH: f32 = 70.0;
+const TILE: Vec2 = vec2(54.0, 48.0);
 
 /// The rail's sections.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]

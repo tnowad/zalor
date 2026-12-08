@@ -138,7 +138,7 @@ impl Default for Settings {
             notifications: true,
             show_preview: true,
             ui_zoom_percent: 100,
-            chat_list_width: 320,
+            chat_list_width: 345,
             sidebar_collapsed: false,
             info_panel_open: true,
             theme: zalor_ui::ThemeChoice::System,

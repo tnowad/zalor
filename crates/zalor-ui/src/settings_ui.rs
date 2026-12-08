@@ -136,32 +136,67 @@ fn note(ui: &mut Ui, text: &str) {
     ui.label(RichText::new(text).size(12.0).color(p.text_secondary));
 }
 
+/// A dropdown that looks like the official one: a white field with a 1 px border and a 4 px
+/// radius, the chosen text on the left and a caret at the right.
+pub(crate) fn dropdown(ui: &mut Ui, id: &str, shown: &str, items: impl FnOnce(&mut Ui)) {
+    let p = theme::palette(ui);
+    let border = if ui.visuals().dark_mode {
+        p.divider
+    } else {
+        egui::Color32::from_rgb(0xe5, 0xe5, 0xe5)
+    };
+    ui.scope(|ui| {
+        let visuals = ui.visuals_mut();
+        for w in [
+            &mut visuals.widgets.inactive,
+            &mut visuals.widgets.hovered,
+            &mut visuals.widgets.active,
+            &mut visuals.widgets.open,
+        ] {
+            w.weak_bg_fill = p.surface;
+            w.bg_stroke = egui::Stroke::new(1.0, border);
+            w.corner_radius = egui::CornerRadius::same(4);
+            w.expansion = 0.0;
+        }
+        visuals.widgets.hovered.bg_stroke = egui::Stroke::new(1.0, p.text_secondary);
+        ui.spacing_mut().button_padding = egui::vec2(12.0, 11.0);
+        egui::ComboBox::from_id_salt(id)
+            .selected_text(RichText::new(shown).color(p.text))
+            .width(DROPDOWN_WIDTH)
+            .icon(move |ui, rect, _visuals, _open| {
+                ui.painter().text(
+                    rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    crate::icons::CARET_DOWN,
+                    egui::FontId::proportional(12.0),
+                    p.text_secondary,
+                );
+            })
+            .show_ui(ui, items);
+    });
+}
+
+/// The least width of a [`dropdown`] field, and its height with the default padding.
+const DROPDOWN_WIDTH: f32 = 127.0;
+const DROPDOWN_HEIGHT: f32 = 41.0;
+
 // ---- general ---------------------------------------------------------------------------------
 
 pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("settings.language"), |ui| {
         ui.horizontal(|ui| {
+            ui.set_min_height(DROPDOWN_HEIGHT);
             ui.label(t("settings.language_label"));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 let shown = prefs
                     .language
                     .map_or(t("settings.language_system"), Lang::native_name);
-                egui::ComboBox::from_id_salt("zalor-language")
-                    .selected_text(shown)
-                    .show_ui(ui, |ui| {
-                        ui.selectable_value(
-                            &mut prefs.language,
-                            None,
-                            t("settings.language_system"),
-                        );
-                        for lang in Lang::ALL {
-                            ui.selectable_value(
-                                &mut prefs.language,
-                                Some(lang),
-                                lang.native_name(),
-                            );
-                        }
-                    });
+                dropdown(ui, "zalor-language", shown, |ui| {
+                    ui.selectable_value(&mut prefs.language, None, t("settings.language_system"));
+                    for lang in Lang::ALL {
+                        ui.selectable_value(&mut prefs.language, Some(lang), lang.native_name());
+                    }
+                });
             });
         });
         note(ui, t("settings.language_note"));

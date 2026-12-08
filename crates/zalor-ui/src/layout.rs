@@ -25,7 +25,7 @@ pub const MIN_CONVERSATION: f32 = 360.0;
 /// Chat-list width limits and default (the reference's list is ~345 px).
 pub const LIST_MIN: f32 = 260.0;
 pub const LIST_MAX: f32 = 480.0;
-pub const LIST_DEFAULT: f32 = 320.0;
+pub const LIST_DEFAULT: f32 = 345.0;
 /// Height of the bottom nav bar in narrow mode.
 pub const NAV_BAR_HEIGHT: f32 = 56.0;
 /// Zoom limits and step, as in a browser.

@@ -474,33 +474,42 @@ pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
         return None;
     }
     let p = theme::palette(ui);
-    ui.horizontal_wrapped(|ui| {
-        for u in &uploads {
-            egui::Frame::new()
-                .fill(p.input_bg)
-                .corner_radius(egui::CornerRadius::same(12))
-                .inner_margin(egui::Margin::symmetric(8, 4))
-                .show(ui, |ui| {
-                    ui.horizontal(|ui| {
-                        let name: String = if u.name.chars().count() > 24 {
-                            u.name.chars().take(23).chain(['…']).collect()
-                        } else {
-                            u.name.clone()
-                        };
-                        ui.label(name);
-                        ui.add(
-                            egui::ProgressBar::new(u.fraction())
-                                .desired_width(80.0)
-                                .show_percentage(),
-                        );
-                        if widgets::icon_button(ui, icons::X, 20.0, t("common.cancel"), true, false)
+    widgets::chip_inset().show(ui, |ui| {
+        ui.horizontal_wrapped(|ui| {
+            for u in &uploads {
+                egui::Frame::new()
+                    .fill(p.input_bg)
+                    .corner_radius(egui::CornerRadius::same(12))
+                    .inner_margin(egui::Margin::symmetric(8, 4))
+                    .show(ui, |ui| {
+                        ui.horizontal(|ui| {
+                            let name: String = if u.name.chars().count() > 24 {
+                                u.name.chars().take(23).chain(['…']).collect()
+                            } else {
+                                u.name.clone()
+                            };
+                            ui.label(name);
+                            ui.add(
+                                egui::ProgressBar::new(u.fraction())
+                                    .desired_width(80.0)
+                                    .show_percentage(),
+                            );
+                            if widgets::icon_button(
+                                ui,
+                                icons::X,
+                                20.0,
+                                t("common.cancel"),
+                                true,
+                                false,
+                            )
                             .clicked()
-                        {
-                            cancel = state.cancel_upload(u.local_id);
-                        }
+                            {
+                                cancel = state.cancel_upload(u.local_id);
+                            }
+                        });
                     });
-                });
-        }
+            }
+        });
     });
     cancel
 }

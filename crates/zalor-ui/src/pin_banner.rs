@@ -1,6 +1,7 @@
-//! The pinned-messages banner under the conversation header, after Zalo PC's pin board.
+//! The pinned-messages banner under the conversation header, after Zalo PC's pin board: a white
+//! card (radius 6) floating on the page background.
 //!
-//! - Collapsed: a push-pin tile, "Message" with the sender and one line of the newest pin, and on
+//! - Collapsed: a chat icon, "Message" with the sender and one line of the newest pin, and on
 //!   the right a "+N" toggle when more are pinned and a menu with Unpin.
 //! - Expanded: every pin as a row (sender, one line, Unpin); a "Collapse" link closes it.
 //! - Clicking a pin asks to jump to the message ([`PinAction::Open`]); the log scrolls to it, or
@@ -21,7 +22,9 @@ pub enum PinAction {
 }
 
 /// The height of one pin row.
-pub const ROW_HEIGHT: f32 = 52.0;
+pub const ROW_HEIGHT: f32 = 50.0;
+/// The card's corner radius.
+const CARD_RADIUS: u8 = 6;
 /// The expanded list's height before it scrolls (five rows).
 const MAX_LIST_HEIGHT: f32 = ROW_HEIGHT * 5.0;
 
@@ -50,6 +53,33 @@ impl PinBanner {
             return Vec::new();
         }
         let expanded = self.expanded.as_ref() == Some(conv) && pins.len() > 1;
+        let p = theme::palette(ui);
+        let card = egui::Frame::new()
+            .fill(p.surface)
+            .corner_radius(CornerRadius::same(CARD_RADIUS))
+            .show(ui, |ui| self.card(ui, state, conv, expanded));
+        // The card's soft lower edge, in the gap under it.
+        let rect = card.response.rect;
+        ui.painter().hline(
+            rect.x_range(),
+            rect.max.y + 0.5,
+            (1.0, Color32::from_black_alpha(15)),
+        );
+        card.inner
+    }
+
+    /// The card's rows: the newest pin, or (expanded) the list of every pin.
+    fn card(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        conv: &ConvId,
+        expanded: bool,
+    ) -> Vec<PinAction> {
+        let Some(board) = state.pins(conv) else {
+            return Vec::new();
+        };
+        let pins = board.items();
         let p = theme::palette(ui);
         ui.spacing_mut().item_spacing.y = 0.0;
         let mut rows = Vec::new();
@@ -118,16 +148,17 @@ fn pin_row(
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(t("pin.go_to"));
     let painter = ui.painter_at(rect);
-    painter.rect_filled(
-        rect,
-        CornerRadius::ZERO,
-        if response.hovered() {
-            p.row_hover
-        } else {
-            p.surface
-        },
-    );
-    painter.hline(rect.x_range(), rect.max.y - 0.5, (1.0, p.divider));
+    if response.hovered() {
+        painter.rect_filled(rect, CornerRadius::same(CARD_RADIUS), p.row_hover);
+    }
+    if more.is_none() {
+        // Between the rows of the expanded list.
+        painter.hline(
+            rect.x_range().shrink(12.0),
+            rect.max.y - 0.5,
+            (1.0, p.divider),
+        );
+    }
 
     let buttons = if more.is_some_and(|n| n > 0) {
         96.0
@@ -200,7 +231,7 @@ fn pin_row(
     actions
 }
 
-/// The push-pin tile, "Message" and the sender and preview line of a pin row at `rect`, leaving
+/// The chat icon, "Message" and the sender and preview line of a pin row at `rect`, leaving
 /// `buttons` points on the right.
 fn paint_pin_text(
     painter: &egui::Painter,
@@ -211,18 +242,17 @@ fn paint_pin_text(
     buttons: f32,
 ) {
     let tile = Rect::from_center_size(
-        egui::pos2(rect.min.x + 12.0 + 16.0, rect.center().y),
-        vec2(32.0, 32.0),
+        egui::pos2(rect.min.x + 25.5, rect.center().y),
+        vec2(24.0, 24.0),
     );
-    painter.rect_filled(tile, CornerRadius::same(6), p.row_selected);
     painter.text(
         tile.center(),
         Align2::CENTER_CENTER,
-        icons::PUSH_PIN,
-        theme::regular(16.0),
+        icons::CHAT_CIRCLE_DOTS,
+        theme::regular(20.0),
         p.primary,
     );
-    let text_left = tile.max.x + 10.0;
+    let text_left = rect.min.x + 44.0;
     let text_width = (rect.max.x - buttons - text_left).max(40.0);
     let heading =
         painter.layout_no_wrap(t("pin.message").to_owned(), theme::semibold(13.0), p.text);

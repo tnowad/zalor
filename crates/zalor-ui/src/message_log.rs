@@ -42,7 +42,8 @@ use egui::{
 };
 use zalor_model::group_tools::PollId;
 use zalor_model::{
-    AttachmentKind, ConvId, DeliveryStatus, LocalId, Message, MessageBody, MessageWindow, State,
+    AttachmentKind, ConvId, DeliveryStatus, LocalId, Message, MessageBody, MessageWindow,
+    SpecialChat, State,
 };
 
 use crate::group_tools::cards::{self, PollAction};
@@ -133,7 +134,7 @@ const TIME_LINE: f32 = 18.0;
 /// Above the send time.
 const TIME_GAP: f32 = 4.0;
 /// Date and time separators: a pill at least this wide, with this much room above and below.
-const PILL_HEIGHT: f32 = 22.0;
+const PILL_HEIGHT: f32 = 24.0;
 const PILL_MIN_WIDTH: f32 = 116.0;
 const PILL_TEXT: f32 = 13.0;
 const SEPARATOR_MARGIN: f32 = 16.0;
@@ -1146,15 +1147,20 @@ fn body_text(body: &MessageBody) -> (String, bool) {
     }
 }
 
+/// A size as the official client shows it: decimal units, two decimals ("36.49 KB", "3.19 MB").
+#[expect(clippy::cast_precision_loss, reason = "a size shown to two decimals")]
 pub(crate) fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["B", "KB", "MB", "GB"];
-    let mut value = bytes;
+    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
+    if bytes < 1000 {
+        return format!("{bytes} B");
+    }
+    let mut value = bytes as f64 / 1000.0;
     let mut unit = 0;
-    while value >= 1024 * 10 && unit < UNITS.len() - 1 {
-        value /= 1024;
+    while value >= 1000.0 && unit < UNITS.len() - 1 {
+        value /= 1000.0;
         unit += 1;
     }
-    format!("{value} {}", UNITS[unit])
+    format!("{value:.2} {}", UNITS[unit])
 }
 
 /// Byte ranges of the links in `text`: `http://`, `https://` and `www.` up to whitespace, without
@@ -1565,7 +1571,15 @@ fn paint_pill(
     fill: Color32,
 ) -> Rect {
     let size = vec2((galley.size().x + 2.0 * 10.0).max(min_width), height);
-    let pill = Rect::from_center_size(center, size);
+    // The translucent fill, pre-blended over the page: a translucent shape would come out with
+    // a darker line along its top and bottom edge. On whole pixels.
+    let fill = theme::palette(ui).page_bg.blend(fill);
+    let ppp = ui.pixels_per_point();
+    let min = Rect::from_center_size(center, size).min;
+    let pill = Rect::from_min_size(
+        Pos2::new((min.x * ppp).round() / ppp, (min.y * ppp).round() / ppp),
+        size,
+    );
     ui.painter()
         .rect_filled(pill, CornerRadius::from(height / 2.0), fill);
     ui.painter().galley(
@@ -1708,7 +1722,7 @@ fn paint_row(
         ui.scope_id().with(("bubble", m.uid)),
         Sense::click(),
     );
-    let mut actions = paint_bubble_text(ui, state, group, layout, bubble, &response);
+    let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
     actions.extend(hover_actions(ui, state, conv, m, bubble, &response));
     actions
@@ -1773,6 +1787,7 @@ fn paint_live_poll(
 fn paint_bubble_text(
     ui: &Ui,
     state: &State,
+    conv: &ConvId,
     group: &[&Message],
     layout: &RowLayout,
     bubble: Rect,
@@ -1843,6 +1858,9 @@ fn paint_bubble_text(
                 m,
                 Rect::from_min_size(body_pos, size),
                 response,
+                state
+                    .conversation(conv)
+                    .is_some_and(|c| c.special == SpecialChat::MyCloud),
             ));
             y += size.y;
         }
@@ -1979,17 +1997,41 @@ fn paint_picture(
     }
 }
 
-/// The colour of a file-type tile, by extension.
-fn file_tile_color(ext: &str) -> Color32 {
-    match ext {
-        "pdf" => Color32::from_rgb(0xdc, 0x26, 0x26),
-        "doc" | "docx" => Color32::from_rgb(0x25, 0x63, 0xeb),
-        "xls" | "xlsx" | "csv" => Color32::from_rgb(0x16, 0xa3, 0x4a),
-        "ppt" | "pptx" => Color32::from_rgb(0xea, 0x58, 0x0c),
-        "zip" | "rar" | "7z" | "gz" => Color32::from_rgb(0x79, 0x55, 0x48),
-        "mp3" | "aac" | "m4a" | "wav" | "ogg" => Color32::from_rgb(0x0d, 0x94, 0x88),
-        "mp4" | "mov" | "mkv" | "webm" | "avi" => Color32::from_rgb(0x7c, 0x3a, 0xed),
-        _ => Color32::from_rgb(0x64, 0x74, 0x8b),
+/// The gradient `(top, bottom)` of a file-type tile, by extension: audio light blue, video
+/// purple, documents and archives in their own hue, anything else blue.
+fn file_tile_colors(ext: &str) -> (Color32, Color32) {
+    let (top, bottom) = match ext {
+        "mp3" | "aac" | "m4a" | "wav" | "ogg" => ((0x1a, 0xa7, 0xea), (0x5e, 0xcf, 0xf6)),
+        "mp4" | "mov" | "mkv" | "webm" | "avi" => ((0x8d, 0x5f, 0xf2), (0x6a, 0x3d, 0xe0)),
+        "pdf" => ((0xf0, 0x5a, 0x5a), (0xd9, 0x2e, 0x2e)),
+        "doc" | "docx" => ((0x4a, 0x86, 0xf5), (0x2a, 0x5f, 0xe0)),
+        "xls" | "xlsx" | "csv" => ((0x3a, 0xc0, 0x6c), (0x1c, 0x9a, 0x4c)),
+        "ppt" | "pptx" => ((0xf5, 0x84, 0x4a), (0xe8, 0x5f, 0x1c)),
+        "zip" | "rar" | "7z" | "gz" => ((0x9a, 0x78, 0x6a), (0x75, 0x52, 0x46)),
+        _ => ((0x4d, 0x8f, 0xff), (0x1f, 0x6b, 0xf0)),
+    };
+    let c = |(r, g, b)| Color32::from_rgb(r, g, b);
+    (c(top), c(bottom))
+}
+
+/// "☁ In cloud" after a file's size on the My Cloud chat, clipped at `max_x`.
+fn paint_in_cloud(painter: &egui::Painter, detail: Rect, max_x: f32, color: Color32) {
+    let text = t("parts.in_cloud");
+    let icon = painter.text(
+        Pos2::new(detail.max.x + 8.0, detail.center().y),
+        Align2::LEFT_CENTER,
+        extras::icons::CLOUD_CHECK,
+        FontId::proportional(16.0),
+        color,
+    );
+    if icon.max.x + 4.0 < max_x {
+        painter.text(
+            Pos2::new(icon.max.x + 4.0, detail.center().y),
+            Align2::LEFT_CENTER,
+            text,
+            theme::regular(13.0),
+            color,
+        );
     }
 }
 
@@ -2006,6 +2048,7 @@ fn paint_file_card(
     m: &Message,
     rect: Rect,
     response: &egui::Response,
+    cloud: bool,
 ) -> Vec<LogAction> {
     let mut actions = Vec::new();
     let MessageBody::Attachment(a) = &m.body else {
@@ -2032,7 +2075,7 @@ fn paint_file_card(
     if voice {
         painter.circle_filled(tile.center(), tile.width() / 2.0, p.primary);
     } else {
-        painter.rect_filled(tile, CornerRadius::same(4), file_tile_color(&ext));
+        extras::paint_file_tile(painter, tile, file_tile_colors(&ext));
     }
     if downloading {
         egui::Spinner::new()
@@ -2082,13 +2125,16 @@ fn paint_file_card(
             name,
             Color32::PLACEHOLDER,
         );
-        painter.text(
+        let detail = painter.text(
             Pos2::new(text_left, rect.max.y - 4.0),
             Align2::LEFT_BOTTOM,
             parts::file_detail(a),
             theme::regular(13.0),
             p.text_secondary,
         );
+        if cloud {
+            paint_in_cloud(painter, detail, text_left + text_width, p.text_secondary);
+        }
     }
     let Some(url) = &a.url else {
         return actions;
@@ -2114,7 +2160,7 @@ fn paint_file_card(
         button.center(),
         Align2::CENTER_CENTER,
         icons::DOWNLOAD_SIMPLE,
-        FontId::proportional(14.0),
+        FontId::proportional(24.0),
         if save.hovered() { p.primary } else { p.text },
     );
     if save.clicked() {
@@ -2557,8 +2603,10 @@ mod tests {
     #[test]
     fn sizes() {
         assert_eq!(human_size(512), "512 B");
-        assert_eq!(human_size(20 * 1024), "20 KB");
-        assert_eq!(human_size(30 * 1024 * 1024), "30 MB");
+        assert_eq!(human_size(36_490), "36.49 KB");
+        assert_eq!(human_size(3_190_000), "3.19 MB");
+        assert_eq!(human_size(30_000_000), "30.00 MB");
+        assert_eq!(human_size(2_500_000_000), "2.50 GB");
     }
 
     fn msg(uid: u64, sender: &str, minutes: i64, outgoing: bool) -> Message {

@@ -699,7 +699,7 @@ mod tests {
             size: 2048,
             ..Attachment::default()
         };
-        assert_eq!(file_detail(&file), "2048 B");
+        assert_eq!(file_detail(&file), "2.05 KB");
         let photo = Attachment {
             kind: AttachmentKind::Image {
                 width: 1,
