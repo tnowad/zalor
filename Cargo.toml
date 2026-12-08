@@ -37,6 +37,7 @@ rustls = { version = "0.23", default-features = false }
 # [patch.crates-io] below.
 zalor-model = { path = "crates/zalor-model" }
 zalor-ui = { path = "crates/zalor-ui" }
+zalor-fake = { path = "crates/zalor-fake" }
 egui = { version = "0.37", default-features = false }
 eframe = { version = "0.37", default-features = false }
 tokio = { version = "1", default-features = false }
@@ -63,6 +64,12 @@ debug = false
 lto = "thin"
 codegen-units = 16
 strip = true
+
+# wasm-bindgen reads the `target_features` custom section to learn which WebAssembly features
+# (bulk memory, reference types, ...) the module uses. The global `strip = true` removes it, so
+# keep sections in the web crate's wasm artifact; only the web bundle is affected.
+[profile.release.package.zalor-web]
+strip = false
 
 [workspace.lints.rust]
 unsafe_code = "deny"

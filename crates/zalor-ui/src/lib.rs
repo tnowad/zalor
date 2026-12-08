@@ -21,6 +21,7 @@ mod call_bar;
 mod call_text;
 mod chat_list;
 mod chat_list_menu;
+mod clock;
 mod composer;
 mod contacts;
 mod conversation;
@@ -72,6 +73,7 @@ pub mod shortcuts;
 #[cfg(test)]
 mod snapshot_tests;
 mod special_chat;
+#[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;
 mod texture;
@@ -82,6 +84,7 @@ mod video_player_tests;
 #[cfg(test)]
 mod video_tests;
 mod video_view;
+#[cfg(not(target_arch = "wasm32"))]
 mod video_viewer;
 mod voice;
 mod widget_card;
@@ -105,6 +108,7 @@ pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 
 use app::WindowSpec;
+#[cfg(not(target_arch = "wasm32"))]
 use eframe::RootViewportMode;
 
 /// The error [`launch`] returns when the window cannot be created.
@@ -150,6 +154,7 @@ impl Default for LaunchOptions {
 ///
 /// `waker` is attached to the egui context here, so the model thread and the shell channel start
 /// waking the UI from the first pass on.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn launch(
     options: &LaunchOptions,
     waker: &Waker,
@@ -196,33 +201,17 @@ pub fn launch(
                 native,
                 Box::new(|cc| {
                     created = true;
-                    fonts::install(&cc.egui_ctx);
-                    // Segoe UI, the official client's face, when the system has it (never bundled).
-                    system_font::spawn_discovery(&cc.egui_ctx);
-                    theme::apply(&cc.egui_ctx);
-                    // The zoom keys are handled by the app (layout::zoom_keys), once per press. The
-                    // zoom multiplies the display's own scale factor, which eframe applies.
-                    cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
-                    cc.egui_ctx.set_zoom_factor(prefs.zoom);
-                    waker.attach(&cc.egui_ctx);
-                    let (model, mut desktop) = parts.take().ok_or("the UI was already created")?;
-                    // The saved theme and language are in effect from the first frame.
-                    let app_prefs = desktop.as_mut().and_then(|d| d.hooks.app_prefs());
-                    if let Some(app_prefs) = &app_prefs {
-                        cc.egui_ctx.set_theme(app_prefs.theme.preference());
-                        i18n::set_language(app_prefs.effective_language());
-                    }
-                    let mut app = UiApp::with_surface(model, surface, window.clone())
-                        .with_window_state(options.window.unwrap_or_default())
-                        .with_prefs(prefs);
-                    if let Some(app_prefs) = app_prefs {
-                        app = app.with_app_prefs(app_prefs);
-                    }
-                    log::info!("window surface: {surface:?}");
-                    Ok(Box::new(match desktop {
-                        Some(desktop) => app.with_desktop(desktop),
-                        None => app,
-                    }))
+                    let (model, desktop) = parts.take().ok_or("the UI was already created")?;
+                    Ok(Box::new(build_app(
+                        cc,
+                        waker,
+                        model,
+                        surface,
+                        window.clone(),
+                        options.window.unwrap_or_default(),
+                        prefs,
+                        desktop,
+                    )))
                 }),
             );
             match result {
@@ -246,9 +235,156 @@ pub fn launch(
     }))
 }
 
+/// Builds the [`UiApp`] from a fresh eframe creation context: installs the fonts and theme, applies
+/// the zoom and saved preferences, attaches the [`Waker`] and wires the optional [`Desktop`]. Shared
+/// by [`launch`] (native) and [`launch_web`] (web) so both start the UI identically.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one parameter per piece of startup state; a struct would have no behavior"
+)]
+fn build_app(
+    cc: &eframe::CreationContext<'_>,
+    waker: &Waker,
+    model: SharedModel,
+    surface: Surface,
+    window: WindowSpec,
+    window_state: WindowState,
+    prefs: UiPrefs,
+    desktop: Option<Desktop>,
+) -> UiApp {
+    fonts::install(&cc.egui_ctx);
+    // Segoe UI, the official client's face, when the system has it (never bundled). There is no
+    // system font scan on the web.
+    #[cfg(not(target_arch = "wasm32"))]
+    system_font::spawn_discovery(&cc.egui_ctx);
+    theme::apply(&cc.egui_ctx);
+    // The zoom keys are handled by the app (layout::zoom_keys), once per press. The zoom
+    // multiplies the display's own scale factor, which eframe applies.
+    cc.egui_ctx.options_mut(|o| o.zoom_with_keyboard = false);
+    cc.egui_ctx.set_zoom_factor(prefs.zoom);
+    waker.attach(&cc.egui_ctx);
+    let mut desktop = desktop;
+    // The saved theme and language are in effect from the first frame.
+    let app_prefs = desktop.as_mut().and_then(|d| d.hooks.app_prefs());
+    if let Some(app_prefs) = &app_prefs {
+        cc.egui_ctx.set_theme(app_prefs.theme.preference());
+        i18n::set_language(app_prefs.effective_language());
+    }
+    let mut app = UiApp::with_surface(model, surface, window)
+        .with_window_state(window_state)
+        .with_prefs(prefs);
+    if let Some(app_prefs) = app_prefs {
+        app = app.with_app_prefs(app_prefs);
+    }
+    log::info!("window surface: {surface:?}");
+    match desktop {
+        Some(desktop) => app.with_desktop(desktop),
+        None => app,
+    }
+}
+
+/// A [`UiApp`] whose model is pumped on the UI thread. There is no [`ModelThread`] on the web
+/// (`std::thread` is unavailable), so [`launch_web`] applies queued [`zalor_model::ClientEvent`]s
+/// here, once per frame, before the UI is drawn.
+#[cfg(target_arch = "wasm32")]
+struct WebApp {
+    inner: UiApp,
+    model: SharedModel,
+    events: std::sync::mpsc::Receiver<zalor_model::ClientEvent>,
+}
+
+#[cfg(target_arch = "wasm32")]
+impl eframe::App for WebApp {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // Apply queued events before the frame renders. There are no desktop notifications on the
+        // web, so the notices are discarded.
+        let mut notices = Vec::new();
+        let pump = self.model.pump(&self.events, &mut notices);
+        // A burst larger than one batch leaves more in the channel; come back for it even if no
+        // new event (and so no wake) arrives.
+        if pump.more_pending {
+            ctx.request_repaint();
+        }
+        eframe::App::logic(&mut self.inner, ctx, frame);
+    }
+
+    fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
+        eframe::App::ui(&mut self.inner, ui, frame);
+    }
+
+    fn on_exit(&mut self, gl: Option<&eframe::glow::Context>) {
+        eframe::App::on_exit(&mut self.inner, gl);
+    }
+}
+
+/// Runs the same [`UiApp`] in a browser canvas via `eframe::WebRunner`. The caller (the
+/// `apps/zalor-web` crate) resolves `canvas_id` in the document and feeds [`zalor_model::ClientEvent`]s
+/// into `events`; fonts, theme and prefs are applied here exactly as [`launch`] does. There is no
+/// tray, so the surface is a root window that cannot be hidden, and no [`Desktop`] is wired. The
+/// model is pumped on the UI thread, once per frame (see [`WebApp`]).
+#[cfg(target_arch = "wasm32")]
+pub async fn launch_web(
+    options: &LaunchOptions,
+    waker: &Waker,
+    model: SharedModel,
+    events: std::sync::mpsc::Receiver<zalor_model::ClientEvent>,
+    canvas_id: &str,
+    web_options: eframe::WebOptions,
+) -> Result<(), eframe::wasm_bindgen::JsValue> {
+    use eframe::wasm_bindgen::JsCast as _;
+    use eframe::wasm_bindgen::JsValue;
+
+    let window = WindowSpec {
+        title: options.title.clone(),
+        app_id: options.app_id.clone(),
+    };
+    let prefs = options.prefs.sanitized();
+    let surface = Surface::Root { can_hide: false };
+    // The app creator must be 'static: own the waker and the saved placement rather than borrow
+    // the launch options. The model is cloned: one goes into the UI, one stays here to pump.
+    let waker = waker.clone();
+    let window_state = options.window.unwrap_or_default();
+    let app_model = model.clone();
+
+    let document = eframe::web_sys::window()
+        .and_then(|w| w.document())
+        .ok_or_else(|| JsValue::from_str("no document"))?;
+    let element = document
+        .get_element_by_id(canvas_id)
+        .ok_or_else(|| JsValue::from_str("no canvas with that id"))?;
+    let canvas = element
+        .dyn_into::<eframe::web_sys::HtmlCanvasElement>()
+        .map_err(|_| JsValue::from_str("the element is not a canvas"))?;
+
+    eframe::WebRunner::new()
+        .start(
+            canvas,
+            web_options,
+            Box::new(move |cc| {
+                let inner = build_app(
+                    cc,
+                    &waker,
+                    app_model,
+                    surface,
+                    window,
+                    window_state,
+                    prefs,
+                    None,
+                );
+                Ok(Box::new(WebApp {
+                    inner,
+                    model,
+                    events,
+                }))
+            }),
+        )
+        .await
+}
+
 /// The wgpu configuration eframe starts with. In safe mode a custom adapter selector prefers a
 /// software (CPU) or integrated GPU that can present to the window, so a machine whose discrete
 /// GPU driver crashes on startup still runs.
+#[cfg(not(target_arch = "wasm32"))]
 fn gpu_configuration(safe: bool) -> eframe::WgpuConfiguration {
     let mut config = eframe::WgpuConfiguration::default();
     if safe && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
@@ -279,6 +415,7 @@ fn gpu_configuration(safe: bool) -> eframe::WgpuConfiguration {
 
 /// Whether winit will connect to Wayland: it does when `WAYLAND_DISPLAY` or `WAYLAND_SOCKET` is
 /// set. Only used for the windowed fallback, where a Wayland toplevel cannot be hidden.
+#[cfg(not(target_arch = "wasm32"))]
 fn wayland_session(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
     let set = |var: &str| env(var).is_some_and(|v| !v.is_empty());
     cfg!(all(unix, not(target_os = "macos"))) && (set("WAYLAND_DISPLAY") || set("WAYLAND_SOCKET"))

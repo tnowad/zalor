@@ -103,6 +103,9 @@ cargo run -p zalor-cli -- login     # CLI: QR login, saves the session
 cargo run -p zalor-cli -- chats
 ```
 
+- **Web.** Try the UI in the browser — a WebAssembly build of the egui app on its scripted fake
+  backend (chat-only, no account): <https://tnowad.github.io/zalor/> ([docs/web.md](docs/web.md)).
+
 ## Build from source
 
 Rust 1.95 or newer (`rust-version` in `Cargo.toml`). On Linux, `zalo-client`'s keyring

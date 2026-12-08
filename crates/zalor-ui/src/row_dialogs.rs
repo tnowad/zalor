@@ -6,7 +6,7 @@
 //! [`State::unfriend`], [`State::report_conversation`], [`State::set_hidden_pin`]) and the
 //! model's command goes to the client through [`ModelCore::dispatch`].
 
-use std::time::{Duration, Instant};
+use crate::clock::{Duration, Instant};
 
 use egui::{Align, Context, Layout, RichText, Ui};
 use zalor_model::text::matches_search;

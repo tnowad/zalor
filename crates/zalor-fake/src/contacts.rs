@@ -8,7 +8,7 @@ use zalor_model::{
     GroupInvitation, PersonCard, Relation, Resolution, UserId,
 };
 
-use super::{Shared, now};
+use crate::fake::{Shared, now};
 
 fn request(id: &str, name: &str, message: &str) -> FriendRequest {
     FriendRequest {

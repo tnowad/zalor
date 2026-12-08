@@ -3,8 +3,8 @@
 //! next retry), a stopped client, the last error, and the progress of "sync messages from phone".
 //! They replace the old top status bar.
 
+use crate::clock::Duration;
 use crate::i18n::{t, tf};
-use std::time::Duration;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{ConnectionState, State, SyncPhase, Timestamp};
@@ -175,8 +175,8 @@ pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerActio
 }
 
 fn now() -> Timestamp {
-    let ms = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
+    let ms = crate::clock::SystemTime::now()
+        .duration_since(crate::clock::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     Timestamp::from_millis(i64::try_from(ms).unwrap_or(i64::MAX))
 }

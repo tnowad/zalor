@@ -147,6 +147,7 @@ impl Deck {
     }
 
     /// The bytes of `url` arrived: decode them on a thread.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn on_bytes(&mut self, url: &str, bytes: Arc<[u8]>) {
         if !matches!(self.entries.get(url), Some(Entry::Fetching)) {
             return;
@@ -165,6 +166,25 @@ impl Deck {
         if let Err(e) = spawned {
             log::warn!("cannot start the voice decoder: {e}");
         }
+    }
+
+    /// The bytes of `url` arrived: decode them inline (there are no worker threads on the web).
+    #[cfg(target_arch = "wasm32")]
+    #[expect(
+        clippy::needless_pass_by_value,
+        reason = "shares the native signature; the web decodes on the UI thread"
+    )]
+    pub fn on_bytes(&mut self, url: &str, bytes: Arc<[u8]>) {
+        if !matches!(self.entries.get(url), Some(Entry::Fetching)) {
+            return;
+        }
+        self.entries.insert(url.to_owned(), Entry::Decoding);
+        self.taken.push(url.to_owned());
+        let result = decode(&bytes);
+        self.done
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .push((url.to_owned(), result));
     }
 
     /// The fetch of `url` failed.

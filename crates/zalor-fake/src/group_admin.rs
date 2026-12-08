@@ -6,7 +6,7 @@ use std::sync::Arc;
 use zalor_model::group_admin::{GroupLink, GroupSettings, JoinOutcome, JoinRequest, LinkPreview};
 use zalor_model::{AdminCommand, AdminEvent, ClientEvent, UserId};
 
-use super::Shared;
+use crate::fake::Shared;
 
 const DEMO_LINK: &str = "https://zalo.me/g/demo0001";
 

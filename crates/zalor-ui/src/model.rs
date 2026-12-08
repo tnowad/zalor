@@ -9,11 +9,11 @@
 //! Lock order: the UI thread may call egui while holding the model lock; the model thread never
 //! holds the lock while it wakes the UI or calls the [`NoticeSink`].
 
+use crate::clock::{Duration, Instant};
 use crate::i18n::{t, tf};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
-use std::time::{Duration, Instant};
 
 use zalor_model::{ClientEvent, Command, State, VideoFeed};
 

@@ -5,24 +5,14 @@
 //! events go client → model thread through [`EventSink`] (`zalor_ui::ModelThread` applies them,
 //! then wakes the UI).
 
-use std::future::Future;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, UnboundedSender};
 use zalor_model::Command;
 use zalor_ui::{CommandSink, EventSink};
 
-/// Something that turns [`Command`]s into [`zalor_model::ClientEvent`]s:
-/// [`crate::real::RealBackend`] (zalo-client) or [`crate::fake::FakeBackend`] (scripted).
-pub trait Backend: Send + 'static {
-    /// Runs until [`Command::Shutdown`] arrives or the command channel closes.
-    fn run(
-        self,
-        commands: UnboundedReceiver<Command>,
-        events: EventSink,
-    ) -> impl Future<Output = ()> + Send;
-}
+pub use zalor_fake::Backend;
 
 /// The UI's end of the command channel.
 pub struct TokioCommandSink(UnboundedSender<Command>);

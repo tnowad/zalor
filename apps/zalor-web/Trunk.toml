@@ -1,0 +1,8 @@
+# Trunk configuration for the web demo. See docs/web.md.
+#
+# The site is a GitHub project page, served under the repository subpath
+# (https://tnowad.github.io/zalor/), so every asset URL must be rooted at /zalor/. The deploy
+# workflow also passes `--public-url /zalor/`; this makes a plain `trunk build --release` (and
+# `trunk serve`) correct too.
+[build]
+public_url = "/zalor/"

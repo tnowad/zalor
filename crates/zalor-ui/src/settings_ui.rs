@@ -8,7 +8,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::sync::mpsc::{Receiver, TryRecvError};
 
 use chrono::{Local, TimeZone};
 use egui::{RichText, Ui};
@@ -45,15 +45,17 @@ enum Pick {
 }
 
 /// The extension of zalor's own archives.
+#[cfg(not(target_arch = "wasm32"))]
 pub const ARCHIVE_EXTENSION: &str = "zalorbak";
 
 impl SettingsState {
     /// Opens a native file dialog on its own thread; the answer arrives in [`Self::poll`].
+    #[cfg(not(target_arch = "wasm32"))]
     fn pick(&mut self, ctx: &egui::Context, what: Pick) {
         if self.pending.is_some() {
             return;
         }
-        let (tx, rx) = mpsc::channel();
+        let (tx, rx) = std::sync::mpsc::channel();
         let ctx = ctx.clone();
         let spawned = std::thread::Builder::new()
             .name("zalor-backup-dialog".into())
@@ -82,6 +84,14 @@ impl SettingsState {
             Err(e) => log::warn!("cannot open the file dialog: {e}"),
         }
     }
+
+    /// No native file dialog on the web: nothing to open.
+    #[cfg(target_arch = "wasm32")]
+    #[expect(
+        clippy::unused_self,
+        reason = "matches the native signature; the web has no dialog"
+    )]
+    fn pick(&mut self, _ctx: &egui::Context, _what: Pick) {}
 
     /// Takes a finished file dialog's answer. Returns a request when the pick completes a job.
     fn poll(&mut self) -> Option<BackupRequest> {

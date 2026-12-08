@@ -28,11 +28,11 @@
 //! - Links in text are clickable.
 //! - Asks for older history when the viewport nears the top.
 
+use crate::clock::{Duration, Instant};
 use crate::i18n::{t, tf};
 use std::collections::HashMap;
 use std::ops::Range;
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use chrono::{NaiveDate, NaiveDateTime};
 use egui::text::LayoutJob;

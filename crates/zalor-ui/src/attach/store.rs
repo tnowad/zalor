@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use serde::{Deserialize, Serialize};
 use zalor_model::BankCard;
 
+#[cfg(not(target_arch = "wasm32"))]
 const FILE_NAME: &str = "attachments.json";
 
 /// One saved account.
@@ -52,11 +53,18 @@ pub struct PrefsStore {
 
 impl PrefsStore {
     /// `<data dir>/attachments.json` (`~/.local/share/zalor` on Linux, as the session).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn locate() -> Self {
         Self {
             path: directories::ProjectDirs::from("", "", "zalor")
                 .map(|d| d.data_dir().join(FILE_NAME)),
         }
+    }
+
+    /// There is no local data directory on the web: saved bank accounts stay in memory.
+    #[cfg(target_arch = "wasm32")]
+    pub fn locate() -> Self {
+        Self::memory()
     }
 
     pub fn at(path: impl Into<PathBuf>) -> Self {

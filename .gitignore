@@ -6,6 +6,9 @@
 # reviewed; see crates/*/tests/fixtures/README.md. Add a reviewed set with `git add -f`.
 crates/*/tests/fixtures/captured/
 
+# Trunk's web build output (apps/zalor-web) is generated; it is never committed.
+apps/zalor-web/dist/
+
 # Logs, local environment and scratch files.
 *.log
 .env

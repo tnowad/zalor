@@ -28,6 +28,9 @@ screen-share = ["dep:xcap"]
 [dependencies]
 zalor-model.workspace = true
 zalor-ui.workspace = true
+# The scripted fake backend (`--fake`), shared with the web build. The desktop keeps the
+# simulated-call state machine (the web build is chat-only).
+zalor-fake = { workspace = true, features = ["calls"] }
 # `unverified-api` (enabled once, here): the 1-1 text send (`SendText`), reactions and pinned
 # messages (docs/re/reactions-and-pins.md), and stickers, mentions, replies, formatted text and
 # quick messages (zalo_client::api::composer, docs/re/rich-text.md).

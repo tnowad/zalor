@@ -50,19 +50,34 @@ impl std::fmt::Debug for Waker {
 #[derive(Clone, Debug)]
 pub struct EventSink {
     tx: Sender<ClientEvent>,
+    /// Set on the web, where no model thread wakes the UI after the event is applied.
+    waker: Option<Waker>,
 }
 
 impl EventSink {
     /// Sends `event`. Returns `false` once the model thread is gone.
     pub fn send(&self, event: ClientEvent) -> bool {
-        self.tx.send(event).is_ok()
+        let sent = self.tx.send(event).is_ok();
+        if let Some(waker) = &self.waker {
+            waker.wake();
+        }
+        sent
+    }
+
+    /// Makes every [`send`](Self::send) also request a UI pass.
+    ///
+    /// The desktop [`ModelThread`](crate::ModelThread) wakes the UI itself after it has applied a
+    /// batch; the web pumps the model inside the frame loop, so the UI must be woken as events
+    /// arrive. Setting this is harmless on the desktop (an extra repaint request).
+    pub fn wake_on_send(&mut self, waker: Waker) {
+        self.waker = Some(waker);
     }
 }
 
 /// Creates the client → model event channel.
 pub fn event_channel() -> (EventSink, Receiver<ClientEvent>) {
     let (tx, rx) = mpsc::channel();
-    (EventSink { tx }, rx)
+    (EventSink { tx, waker: None }, rx)
 }
 
 /// Where the UI sends [`Command`]s. Sending must not block the frame.

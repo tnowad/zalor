@@ -4,21 +4,21 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use tokio::time::sleep;
 use zalor_model::{AttachCommand, AttachEvent, Bank, ClientEvent, ConvId, LocalId, OutgoingItem};
 
-use super::{Shared, now};
+use crate::fake::{Shared, now};
+use crate::rt::{sleep, spawn};
 
 pub(super) fn command(shared: &Arc<Shared>, command: AttachCommand) {
     match command {
         AttachCommand::SendPhotos { conv, items, .. }
         | AttachCommand::SendFiles { conv, items } => {
-            tokio::spawn(uploads(shared.clone(), conv, items));
+            spawn(uploads(shared.clone(), conv, items));
         }
         AttachCommand::SendContactCard { conv, local_id, .. }
         | AttachCommand::SendBankCard { conv, local_id, .. } => {
             let shared = shared.clone();
-            tokio::spawn(async move {
+            spawn(async move {
                 sleep(shared.script.ack_after).await;
                 ack(&shared, conv, local_id);
             });

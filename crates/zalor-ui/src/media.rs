@@ -11,6 +11,7 @@
 //! least-recently-used cache in the egui context.
 
 use std::collections::HashMap;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc::{Receiver, Sender, channel};
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -32,7 +33,8 @@ const MAX_SIDE: u32 = 512;
 /// The image viewer's pictures. 2048 px is plenty for a windowed viewer and caps one texture at
 /// 16 MB rather than the 64 MB a 4096 px picture would cost.
 const MAX_FULL_SIDE: u32 = 2048;
-/// Decoder threads.
+/// Decoder threads (native only; the web decodes inline, see [`lookup`]).
+#[cfg(not(target_arch = "wasm32"))]
 const DECODERS: usize = 2;
 
 /// How large a texture of a URL is kept.
@@ -81,11 +83,13 @@ fn texture_bytes(texture: &TextureHandle) -> usize {
     w.saturating_mul(h).saturating_mul(4)
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 struct Job {
     key: Key,
     bytes: Arc<[u8]>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 type Done = Arc<Mutex<Vec<(Key, Result<ColorImage, String>)>>>;
 
 #[derive(Default)]
@@ -98,7 +102,9 @@ struct Cache {
     wanted: Vec<String>,
     /// URLs whose bytes went to a decoder and can leave the model.
     taken: Vec<String>,
+    #[cfg(not(target_arch = "wasm32"))]
     jobs: Option<Sender<Job>>,
+    #[cfg(not(target_arch = "wasm32"))]
     done: Done,
 }
 
@@ -141,6 +147,7 @@ pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
 }
 
 /// Starts the decoder threads. They end when the cache (and so the sender) is dropped.
+#[cfg(not(target_arch = "wasm32"))]
 fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
     let (tx, rx) = channel::<Job>();
     let rx = Arc::new(Mutex::new(rx));
@@ -156,6 +163,7 @@ fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
     tx
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
     loop {
         let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
@@ -171,6 +179,7 @@ fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
 }
 
 /// Uploads the pictures the decoders finished.
+#[cfg(not(target_arch = "wasm32"))]
 fn collect(ctx: &Context, cache: &mut Cache) {
     let finished = std::mem::take(&mut *cache.done.lock().unwrap_or_else(PoisonError::into_inner));
     let frame = cache.frame;
@@ -229,6 +238,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
     }
     let shared = shared(ctx);
     let mut cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    #[cfg(not(target_arch = "wasm32"))]
     collect(ctx, &mut cache);
     let frame = cache.frame;
     let key = (url.to_owned(), size);
@@ -250,21 +260,52 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
         Some(Media::Pending | Media::Failed) => None,
         Some(Media::Loaded(bytes)) => {
             let bytes = bytes.clone();
-            let done = cache.done.clone();
-            let jobs = cache
-                .jobs
-                .get_or_insert_with(|| spawn_decoders(ctx, &done))
-                .clone();
-            cache.insert(key.clone(), Entry::Decoding);
-            cache.taken.push(url.to_owned());
-            if jobs
-                .send(Job {
-                    key: key.clone(),
-                    bytes,
-                })
-                .is_err()
+            #[cfg(not(target_arch = "wasm32"))]
             {
-                cache.insert(key, Entry::Broken);
+                let done = cache.done.clone();
+                let jobs = cache
+                    .jobs
+                    .get_or_insert_with(|| spawn_decoders(ctx, &done))
+                    .clone();
+                cache.insert(key.clone(), Entry::Decoding);
+                cache.taken.push(url.to_owned());
+                if jobs
+                    .send(Job {
+                        key: key.clone(),
+                        bytes,
+                    })
+                    .is_err()
+                {
+                    cache.insert(key, Entry::Broken);
+                }
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                // There are no worker threads on the web, so the picture is decoded inline. Chat
+                // pictures are small and capped at MAX_SIDE/MAX_FULL_SIDE, so this stays a short,
+                // one-frame hitch rather than a frozen tab.
+                cache.insert(key.clone(), Entry::Decoding);
+                cache.taken.push(url.to_owned());
+                let texture = decode_max(&bytes, key.1.max_side()).and_then(|image| {
+                    crate::texture::load(
+                        ctx,
+                        format!("media:{:?}:{}", key.1, key.0),
+                        image,
+                        TextureOptions::LINEAR,
+                    )
+                    .ok_or_else(|| "the picture has no pixels".to_owned())
+                });
+                let entry = match texture {
+                    Ok(texture) => Entry::Ready {
+                        texture,
+                        used: frame,
+                    },
+                    Err(e) => {
+                        log::debug!("cannot decode a picture: {e}");
+                        Entry::Broken
+                    }
+                };
+                cache.insert(key, entry);
             }
             None
         }

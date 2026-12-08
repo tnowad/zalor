@@ -232,8 +232,8 @@ mod tests {
         };
 
         use crate::backend::ClientThread;
-        use crate::fake::{FakeBackend, FakeScript};
         use crate::notify::{CoalesceLimits, Coalescer, Toast, should_notify};
+        use zalor_fake::{FakeBackend, FakeScript};
 
         type Seen = Arc<Mutex<Vec<(MessageNotice, ShellStatus)>>>;
         struct Record(Seen);

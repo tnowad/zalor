@@ -984,7 +984,9 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "1aa79e62e7697b8e29b513a68abacf485adcd1fe8284a4316c5ae868e6633327"
 dependencies = [
  "iana-time-zone",
+ "js-sys",
  "num-traits",
+ "wasm-bindgen",
  "windows-link 0.2.1",
 ]
 
@@ -1153,6 +1155,26 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4ca0197aee26d1ae37445ee532fefce43251d24cc7c166799f4d46817f1d3973"
 dependencies = [
  "crossbeam-utils",
+]
+
+[[package]]
+name = "console_error_panic_hook"
+version = "0.1.7"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a06aeb73f470f66dcdbf7223caeebb85984942f22f1adb2a088cf9668146bbbc"
+dependencies = [
+ "cfg-if 1.0.5",
+ "wasm-bindgen",
+]
+
+[[package]]
+name = "console_log"
+version = "1.1.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "86919cef3e37b9356ccf54d4421208c17ecfda01beae61393e7ffd72916c0ef1"
+dependencies = [
+ "log",
+ "web-sys",
 ]
 
 [[package]]
@@ -1754,6 +1776,7 @@ dependencies = [
  "egui-wgpu",
  "egui-winit",
  "egui_glow",
+ "glow",
  "glutin",
  "glutin-winit",
  "image",
@@ -2425,6 +2448,18 @@ name = "glob"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "e4eba85ea1d0a966a983acd07deee566e67395d2d96b6fb39e62b5a833f1eb0b"
+
+[[package]]
+name = "gloo-timers"
+version = "0.3.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "bbb143cf96099802033e0d4f4963b19fd2e0b728bcf076cd9cf7f6634f092994"
+dependencies = [
+ "futures-channel",
+ "futures-core",
+ "js-sys",
+ "wasm-bindgen",
+]
 
 [[package]]
 name = "glow"
@@ -7603,6 +7638,7 @@ dependencies = [
  "zalo-realtime",
  "zalo-sync",
  "zalor-audio",
+ "zalor-fake",
  "zalor-model",
  "zalor-ui",
 ]
@@ -7644,6 +7680,22 @@ dependencies = [
 ]
 
 [[package]]
+name = "zalor-fake"
+version = "0.1.1-nightly.20261207"
+dependencies = [
+ "futures-util",
+ "gloo-timers",
+ "js-sys",
+ "log",
+ "qrcode",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "zalor-model",
+ "zalor-ui",
+]
+
+[[package]]
 name = "zalor-model"
 version = "0.1.1-nightly.20261207"
 dependencies = [
@@ -7671,6 +7723,7 @@ dependencies = [
  "serde",
  "serde_json",
  "url",
+ "web-time",
  "xcap",
  "zalor-audio",
  "zalor-model",
@@ -7688,6 +7741,22 @@ dependencies = [
  "zalo-call-media",
  "zalor-audio",
  "zalor-video",
+]
+
+[[package]]
+name = "zalor-web"
+version = "0.1.1-nightly.20261207"
+dependencies = [
+ "console_error_panic_hook",
+ "console_log",
+ "eframe",
+ "log",
+ "tokio",
+ "wasm-bindgen",
+ "wasm-bindgen-futures",
+ "zalor-fake",
+ "zalor-model",
+ "zalor-ui",
 ]
 
 [[package]]

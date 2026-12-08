@@ -1,0 +1,30 @@
+[package]
+name = "zalor-web"
+description = "zalor web demo: the egui app running on the scripted fake backend, compiled to WebAssembly"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+# This crate is wasm-only. Its dependencies and code are gated on wasm32 so a native
+# `cargo check --workspace` (and the rest of CI) still compiles an empty crate here.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+zalor-model.workspace = true
+zalor-ui.workspace = true
+zalor-fake.workspace = true
+# Same wasm feature set as zalor-ui (glow = WebGL2 backend). eframe re-exports wasm_bindgen.
+eframe = { workspace = true, default-features = false, features = ["glow", "default_fonts", "web_screen_reader"] }
+# Unbounded mpsc for the command channel (runtime-independent; needs no tokio runtime on wasm).
+tokio = { workspace = true, features = ["sync"] }
+log.workspace = true
+wasm-bindgen = "0.2.130"
+wasm-bindgen-futures = "0.4"
+console_error_panic_hook = "0.1"
+console_log = "1"
+
+[lints]
+workspace = true

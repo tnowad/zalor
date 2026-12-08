@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+    <meta name="description" content="zalor — the Zalo client's web demo (scripted fake backend, no account)." />
+    <title>zalor — web demo</title>
+    <!-- `data-wasm-opt="0"` skips the optional binaryen pass: its bundled wasm-opt (v131) rejects
+         the newer wasm features (bulk memory, non-trapping float-to-int) that rustc emits. The
+         release LLVM build is already optimized, so this only forgoes a small extra size win. -->
+    <link data-trunk rel="rust" data-wasm-opt="0" />
+    <style>
+        html {
+            /* Remove touch delay: */
+            touch-action: manipulation;
+        }
+
+        body {
+            /* Background for what is not covered by the egui canvas. */
+            background: #909090;
+        }
+
+        @media (prefers-color-scheme: dark) {
+            body {
+                background: #404040;
+            }
+        }
+
+        /* Allow the canvas to fill the entire page: */
+        html,
+        body {
+            overflow: hidden;
+            margin: 0 !important;
+            padding: 0 !important;
+            height: 100%;
+            width: 100%;
+        }
+
+        canvas {
+            margin-right: auto;
+            margin-left: auto;
+            display: block;
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+        }
+    </style>
+</head>
+<body>
+    <canvas id="zalor"></canvas>
+</body>
+</html>

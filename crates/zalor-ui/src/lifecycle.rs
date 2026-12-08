@@ -217,6 +217,7 @@ impl Lifecycle {
 
     /// The document window could not be created. With a tray the app stays there (and a later
     /// Show tries again); without one there is no way back, so it quits.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn open_failed(&mut self, has_tray: bool) -> Vec<Effect> {
         self.open = false;
         self.focused = false;

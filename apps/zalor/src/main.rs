@@ -21,7 +21,7 @@ mod backend;
 mod backup;
 mod cache;
 mod desktop;
-mod fake;
+mod fake_video;
 mod notify;
 mod real;
 mod settings;
@@ -31,6 +31,9 @@ mod start_guard;
 mod tray;
 mod video;
 
+#[cfg(test)]
+mod fake_tests;
+
 use std::process::ExitCode;
 use std::time::Duration;
 
@@ -38,12 +41,13 @@ use zalor_model::{Command, VideoFeed};
 
 use backend::ClientThread;
 use desktop::DesktopIntegration;
-use fake::{FakeBackend, FakeScript};
+use fake_video::fake_call_video_factory;
 use notify::{CoalesceLimits, Notifier, SystemToaster};
 use real::{RealBackend, SystemPlatform};
 use settings::{AppDirs, SharedSettings};
 use single_instance::{Instance, InstancePaths};
 use start_guard::StartGuard;
+use zalor_fake::{FakeBackend, FakeScript};
 use zalor_ui::{
     Desktop, LaunchOptions, ModelOptions, ModelThread, NoticeSink, SharedModel, ShellRequest,
     Waker, event_channel, shell_channel,
@@ -78,7 +82,9 @@ fn spawn_client(
 ) -> std::io::Result<(ClientThread, backend::TokioCommandSink)> {
     if fake {
         log::info!("using the fake backend (--fake / ZALOR_FAKE=1)");
-        let backend = FakeBackend::new(FakeScript::from_env()).with_video(video.clone());
+        let backend = FakeBackend::new(FakeScript::from_env())
+            .with_video(video.clone())
+            .with_call_video(fake_call_video_factory());
         ClientThread::spawn(backend, events)
     } else {
         let backend = RealBackend::new(SystemPlatform).with_video(video.clone());

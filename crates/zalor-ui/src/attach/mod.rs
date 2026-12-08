@@ -21,7 +21,9 @@ use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
-use egui::{Context, Ui, ViewportCommand, ViewportId};
+use egui::{Context, Ui};
+#[cfg(not(target_arch = "wasm32"))]
+use egui::{ViewportCommand, ViewportId};
 use zalor_model::{Command, ConvId, State};
 
 use crate::model::ModelCore;
@@ -45,6 +47,7 @@ pub enum AttachRequest {
 }
 
 /// How long the window gets to disappear before the capture (Zalo PC waits 200 ms).
+#[cfg(not(target_arch = "wasm32"))]
 const HIDE_DELAY: Duration = Duration::from_millis(400);
 
 type CaptureResult = Result<image::RgbaImage, String>;
@@ -125,6 +128,7 @@ impl AttachUi {
         }
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn start_capture(&mut self, ctx: &Context, conv: &ConvId, hide: bool) {
         if matches!(self.shot.1, Shot::Capturing(_)) {
             return;
@@ -157,6 +161,17 @@ impl AttachUi {
             Ok(_) => self.shot = (Some(conv.clone()), Shot::Capturing(rx)),
             Err(e) => self.notice = Some(tf("attach.err_screenshot", &[("e", &e.to_string())])),
         }
+    }
+
+    /// The web has no screen capture and no worker threads, so fail with a notice immediately.
+    #[cfg(target_arch = "wasm32")]
+    fn start_capture(&mut self, _ctx: &Context, conv: &ConvId, _hide: bool) {
+        if matches!(self.shot.1, Shot::Capturing(_)) {
+            return;
+        }
+        let (tx, rx) = mpsc::channel();
+        let _ = tx.send(self.capture.capture());
+        self.shot = (Some(conv.clone()), Shot::Capturing(rx));
     }
 
     /// Runs every pass while `conv` is open; see the module docs.

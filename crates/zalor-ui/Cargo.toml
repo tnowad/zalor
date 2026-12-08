@@ -10,7 +10,8 @@ publish = false
 [dependencies]
 zalor-model.workspace = true
 zalor-audio.workspace = true
-zalor-video.workspace = true
+# zalor-video (video message playback) depends on zalo-call-media (OpenH264, a native C build) and
+# so cannot build to wasm; it is gated out below and its call sites compiled away on the web.
 # The monochrome emoji fonts: Noto Color Emoji lacks a few newer/symbol emoji, so egui's
 # NotoEmoji/emoji-icon-font faces are still needed as fallbacks.
 egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
@@ -19,20 +20,27 @@ egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
 epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
 # Decodes the Brotli-compressed bundled fonts (src/fonts.rs) once at startup.
 brotli-decompressor = { version = "6", default-features = false, features = ["std"] }
-eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard"] }
 log.workspace = true
-chrono = { workspace = true, features = ["clock", "std"] }
+# `wasmbind` makes `Utc::now`/`Local::now` read the browser clock instead of `SystemTime`, which
+# panics on `wasm32-unknown-unknown`. It only pulls js-sys/wasm-bindgen under the wasm target, so
+# the native build is unchanged.
+chrono = { workspace = true, features = ["clock", "std", "wasmbind"] }
 # PNG for the QR code and the zalor icon; JPEG, WebP and GIF (first frame) for avatars and
 # pictures fetched with Command::FetchMedia.
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
+serde.workspace = true
+serde_json.workspace = true
 
+# eframe and the native-only integrations live in the target sections below so the web build can
+# swap the renderer and drop everything that needs a native window, filesystem or font scan.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+zalor-video.workspace = true
+eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard"] }
 # Attachments (src/attach): the native file dialog (xdg-desktop-portal on Linux, no GTK), the
 # saved bank accounts file, and screen capture (X11, Wayland via the portal / GNOME / wlroots,
 # Windows, macOS). xcap needs libpipewire, libxcb and libclang at build time on Linux; build with
 # `--no-default-features` on zalor-ui to leave the screenshot tool out.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
-serde.workspace = true
-serde_json.workspace = true
 directories.workspace = true
 xcap = { version = "0.9", default-features = false, optional = true }
 # Finds Segoe UI among the installed fonts (src/system_font.rs); it is never bundled.
@@ -44,6 +52,14 @@ fontdb = "0.24"
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot"], optional = true }
 pollster = { version = "1", optional = true }
 url = { version = "2", optional = true }
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+# WebGL2 via glow; the fork's default features pull in native-only accesskit/clipboard/wayland/
+# wgpu/x11/system_fonts/links, so they are left off here.
+eframe = { workspace = true, default-features = false, features = ["glow", "default_fonts", "web_screen_reader"] }
+# `std::time::Instant::now`/`SystemTime::now` panic on wasm32-unknown-unknown; `web-time` reads
+# `performance.now()`/`Date.now()` there and re-exports `std::time` on native (see src/clock.rs).
+web-time = "1"
 
 [features]
 default = ["screenshot"]

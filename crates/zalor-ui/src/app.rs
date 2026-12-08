@@ -5,9 +5,9 @@
 //! depends on frames being drawn. The root viewport's `logic` handles shell requests and reports the
 //! status to the desktop hooks on every pass, with or without a window.
 
+use crate::clock::Instant;
 use crate::i18n::t;
 use std::sync::Arc;
-use std::time::Instant;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
 use zalor_model::{Command, ConvId, MsgId, Session, State, Timestamp};
@@ -693,6 +693,7 @@ impl UiApp {
             let command = core.state_mut().save_file(&url, &name);
             core.dispatch_all(command);
         }
+        #[cfg(not(target_arch = "wasm32"))]
         match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
             Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
             Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
@@ -1236,7 +1237,16 @@ impl UiApp {
                             core.state_mut().set_pinned_id(conv, &msg, false)
                         }
                         ConversationAction::Log(LogAction::PlayVideo { url, name }) => {
-                            crate::video_viewer::open(ui.ctx(), core.state_mut(), &url, &name)
+                            // On the web there is no in-app video player; hand the video to the
+                            // browser (a new tab), the same as "open file".
+                            #[cfg(not(target_arch = "wasm32"))]
+                            {
+                                crate::video_viewer::open(ui.ctx(), core.state_mut(), &url, &name)
+                            }
+                            #[cfg(target_arch = "wasm32")]
+                            {
+                                core.state_mut().open_file(&url, &name)
+                            }
                         }
                         ConversationAction::Log(LogAction::OpenFile { url, name }) => {
                             core.state_mut().open_file(&url, &name)
@@ -1317,6 +1327,7 @@ impl eframe::App for UiApp {
         self.note_window_frame();
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_viewport_open_failed(&mut self, failure: &eframe::ViewportOpenFailure) {
         if failure.viewport_id != document_id() {
             return;
@@ -1335,7 +1346,21 @@ impl eframe::App for UiApp {
         self.pending.extend(effects);
     }
 
+    #[cfg(not(target_arch = "wasm32"))]
     fn on_exit(&mut self) {
+        self.exit();
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.exit();
+    }
+}
+
+impl UiApp {
+    /// The shutdown shared by the native and web `on_exit` (whose signatures differ: glow's takes
+    /// a context, wgpu's does not).
+    fn exit(&mut self) {
         // A last report so a resize made just before the quit is stored.
         self.sync();
         if let Some(desktop) = &mut self.desktop {

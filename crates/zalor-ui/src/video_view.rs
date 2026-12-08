@@ -168,7 +168,7 @@ pub fn grid_layout(area: Rect, n: usize) -> Vec<Rect> {
 }
 
 /// The monitors and windows the screen share picker offers.
-#[cfg(feature = "screenshot")]
+#[cfg(all(feature = "screenshot", not(target_arch = "wasm32")))]
 pub fn screen_sources() -> Vec<ScreenSource> {
     let mut out = Vec::new();
     if let Ok(monitors) = xcap::Monitor::all() {
@@ -198,7 +198,7 @@ pub fn screen_sources() -> Vec<ScreenSource> {
 }
 
 /// No screen capture in this build: nothing to share.
-#[cfg(not(feature = "screenshot"))]
+#[cfg(not(all(feature = "screenshot", not(target_arch = "wasm32"))))]
 pub fn screen_sources() -> Vec<ScreenSource> {
     Vec::new()
 }

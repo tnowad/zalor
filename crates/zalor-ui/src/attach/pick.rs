@@ -1,6 +1,7 @@
 //! Native file dialogs (rfd, run on a background thread so the frame never blocks), dropped
 //! files and pasted images, turned into what the model's send intents take.
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::i18n::t;
 use std::io::Cursor;
 use std::path::{Path, PathBuf};
@@ -23,6 +24,7 @@ pub enum PickKind {
 
 /// Opens the native dialog on a thread; the answer (empty when cancelled) arrives on the
 /// receiver.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -41,6 +43,15 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
     if let Err(e) = spawned {
         log::warn!("cannot open the file dialog: {e}");
     }
+    rx
+}
+
+/// There is no native file dialog on the web; the receiver is disconnected so the caller drops the
+/// pending dialog at once (a real browser file input would live in the web app, not here).
+#[cfg(target_arch = "wasm32")]
+pub fn spawn_dialog(_kind: PickKind) -> Receiver<Vec<PathBuf>> {
+    let (tx, rx) = mpsc::channel();
+    drop(tx);
     rx
 }
 
