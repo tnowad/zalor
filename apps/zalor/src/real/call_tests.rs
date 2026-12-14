@@ -5,12 +5,15 @@
 //! the real encoder, relay session, decoder and feed.
 
 use std::net::SocketAddr;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
 use serde_json::{Value, json};
 use tokio::net::UdpSocket;
 use tokio::sync::mpsc::{self, UnboundedSender};
+use zalo_call::group::{GroupCallSetting, GroupInfo};
+use zalo_call::group_call::Invitee;
 use zalo_call::signal::{
     AnswerStatus, CallControl, CallKind, ExtendData, IncomingCall, PeerEnd, RelayServer,
     RequestCallResponse, VoipControl,
@@ -20,12 +23,15 @@ use zalo_call_media::device::FakeDevice;
 use zalo_call_media::{ApmConfig, PcmQueue};
 use zalor_model::{CallOutcome, CallPhase, ClientEvent, ConvId, UserId, VideoFeed, VideoSource};
 
-use super::{AudioGuard, AudioIo, CallDriver, CallInput, SignalTransport};
+use super::{AudioGuard, AudioIo, CallDriver, CallInput, GroupInput, SignalTransport};
 use crate::video::PatternCamera;
 
 const SESS: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCD";
 const MY_UID: u32 = 111_222_333;
 const PEER_UID: u32 = 444_555_666;
+const SRTP_KEY: &str = "0123456789abcdef0123456789abcd";
+/// The `shareScreenId` the fake server hands out.
+const SHARE_ID: u32 = 777_000;
 
 fn conv_for(id: &str) -> ConvId {
     ConvId::new(format!("u:{id}"))
@@ -83,6 +89,141 @@ async fn fake_relay() -> SocketAddr {
     addr
 }
 
+/// What the fake SFU saw.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Seen {
+    /// An `InitZRTP`; `share`: the screen share peer's (extra `[0, 0xff, 1, 0]`).
+    Init {
+        from: SocketAddr,
+        uid: u32,
+        share: bool,
+    },
+    Ping {
+        from: SocketAddr,
+        uid: u32,
+    },
+    Video {
+        from: SocketAddr,
+        ssrc: u32,
+    },
+    EndCall {
+        from: SocketAddr,
+        uid: u32,
+    },
+}
+
+/// A group call's SFU on a localhost socket: takes every `InitZRTP` (or, with `refuse_share`,
+/// refuses the share peer's), and records what arrives.
+#[derive(Clone)]
+struct FakeSfu {
+    addr: SocketAddr,
+    seen: Arc<Mutex<Vec<Seen>>>,
+    refuse_share: Arc<AtomicBool>,
+}
+
+impl FakeSfu {
+    async fn start() -> Self {
+        let socket = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let sfu = Self {
+            addr: socket.local_addr().unwrap(),
+            seen: Arc::default(),
+            refuse_share: Arc::default(),
+        };
+        let (seen, refuse) = (sfu.seen.clone(), sfu.refuse_share.clone());
+        tokio::spawn(async move {
+            let mut buf = vec![0u8; 2048];
+            while let Ok((n, from)) = socket.recv_from(&mut buf).await {
+                let note = |s: Seen| seen.lock().unwrap_or_else(PoisonError::into_inner).push(s);
+                match zrtp::unwrap_packet(&buf[..n]) {
+                    Some(Packet::Control(cp))
+                        if cp.header.cmd == command::INIT_CALL_CALLER
+                            || cp.header.cmd == command::INIT_CALL_CALLEE =>
+                    {
+                        let share = buf[..n].ends_with(&[0, 0xff, 1, 0]);
+                        note(Seen::Init {
+                            from,
+                            uid: cp.header.uid,
+                            share,
+                        });
+                        let mut b = ControlHeader {
+                            msg_type: msg_type::SERVER_REPLY,
+                            ..ControlHeader::new(cp.header.cmd)
+                        }
+                        .build()
+                        .to_vec();
+                        if share && refuse.load(Ordering::Relaxed) {
+                            b.extend_from_slice(&7u32.to_le_bytes());
+                        } else {
+                            b.extend_from_slice(&0u32.to_le_bytes());
+                            b.extend_from_slice(&0u32.to_le_bytes());
+                            b.extend_from_slice(&(0x5000 + u32::from(from.port())).to_le_bytes());
+                        }
+                        let _ = socket.send_to(&b, from).await;
+                    }
+                    Some(Packet::Control(cp)) if cp.header.cmd == command::INIT_ZAVI_PING => {
+                        note(Seen::Ping {
+                            from,
+                            uid: cp.header.uid,
+                        });
+                    }
+                    Some(Packet::Control(cp)) if cp.header.cmd == command::END_CALL => {
+                        note(Seen::EndCall {
+                            from,
+                            uid: cp.header.uid,
+                        });
+                    }
+                    Some(Packet::Media {
+                        msg_type: msg_type::VIDEO_RTP,
+                        payload,
+                        ..
+                    }) if payload.len() >= 12 => {
+                        let ssrc =
+                            u32::from_be_bytes([payload[8], payload[9], payload[10], payload[11]]);
+                        note(Seen::Video { from, ssrc });
+                    }
+                    _ => {}
+                }
+            }
+        });
+        sfu
+    }
+
+    fn seen(&self) -> Vec<Seen> {
+        self.seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// The source address of the first (camera / audio) `InitZRTP`.
+    fn main_peer(&self) -> Option<SocketAddr> {
+        self.seen().into_iter().find_map(|s| match s {
+            Seen::Init {
+                from, share: false, ..
+            } => Some(from),
+            _ => None,
+        })
+    }
+
+    /// The source address of the screen share peer's `InitZRTP`.
+    fn share_peer(&self) -> Option<SocketAddr> {
+        self.seen().into_iter().find_map(|s| match s {
+            Seen::Init {
+                from, share: true, ..
+            } => Some(from),
+            _ => None,
+        })
+    }
+
+    /// Video packets seen from `from` with `ssrc`.
+    fn video(&self, from: SocketAddr, ssrc: u32) -> usize {
+        self.seen()
+            .iter()
+            .filter(|s| **s == Seen::Video { from, ssrc })
+            .count()
+    }
+}
+
 fn server(relay: SocketAddr) -> RelayServer {
     RelayServer {
         rtp_addr: relay.to_string(),
@@ -94,6 +235,10 @@ fn server(relay: SocketAddr) -> RelayServer {
 /// The `voice_call` API: records every signal and plays the callee's side for 416.
 struct FakeSignals {
     relay: SocketAddr,
+    /// The SFU of group calls.
+    sfu: SocketAddr,
+    /// What 12044 answers.
+    share_answer: Mutex<Value>,
     inputs: UnboundedSender<CallInput>,
     sent: Mutex<Vec<(u32, Value)>>,
 }
@@ -152,6 +297,23 @@ impl SignalTransport for FakeSignals {
                 });
                 Ok(json!({}))
             }
+            12433 => {
+                let setting = GroupCallSetting {
+                    servers: vec![server(self.sfu)],
+                    session: SESS.into(),
+                    zrtc_config: json!({"srtpKey": SRTP_KEY, "maxShrScreenBr": 800}),
+                };
+                Ok(json!({"data": json!({
+                    "hostCall": MY_UID,
+                    "callSetting": setting.to_value().to_string(),
+                    "toId": [PEER_UID], "noise": ["100"], "interval": 9
+                }).to_string()}))
+            }
+            12044 => Ok(self
+                .share_answer
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .clone()),
             _ => Ok(json!({})),
         }
     }
@@ -182,16 +344,22 @@ struct Rig {
     tick: usize,
     played: Vec<f32>,
     relay: SocketAddr,
+    sfu: FakeSfu,
     feed: VideoFeed,
 }
 
 impl Rig {
     async fn new() -> Self {
         let relay = fake_relay().await;
+        let sfu = FakeSfu::start().await;
         let (sink, events) = zalor_ui::event_channel();
         let (inputs, rx) = mpsc::unbounded_channel();
         let signals = Arc::new(FakeSignals {
             relay,
+            sfu: sfu.addr,
+            share_answer: Mutex::new(
+                json!({"data": json!({"shareScreenId": SHARE_ID}).to_string()}),
+            ),
             inputs: inputs.clone(),
             sent: Mutex::new(Vec::new()),
         });
@@ -230,6 +398,7 @@ impl Rig {
             tick: 0,
             played: Vec::new(),
             relay,
+            sfu,
             feed,
         }
     }
@@ -715,6 +884,280 @@ async fn screen_share_replaces_the_camera_and_tells_the_peer() {
         .filter(|(id, p)| *id == 12064 && p["status"] == 0)
         .collect();
     assert_eq!(stops.len(), 1);
+    rig.inputs.send(CallInput::HangUp).unwrap();
+    rig.until(is_ended).await;
+}
+
+// ---- screen sharing in group calls (`docs/re/calls.md` §9.8, §10.5 "Screen") ----------------
+
+fn screen_source() -> zalor_model::ScreenSource {
+    zalor_model::ScreenSource::Monitor {
+        id: 1,
+        name: "Screen 1".into(),
+    }
+}
+
+fn sharing_event(on: bool) -> impl Fn(&ClientEvent) -> bool {
+    move |e| {
+        matches!(
+            e,
+            ClientEvent::CallUpdate(zalor_model::CallUpdate::Sharing { on: o, .. }) if *o == on
+        )
+    }
+}
+
+impl Rig {
+    /// Dials a group call with video and waits until its media is up and the camera previews.
+    async fn group_call(&mut self) -> u32 {
+        self.inputs
+            .send(CallInput::Group(GroupInput::Dial {
+                conv: ConvId::new("g:5"),
+                info: GroupInfo {
+                    group_id: "5".into(),
+                    name: "Team".into(),
+                    avatar: String::new(),
+                    max_users: 8,
+                },
+                invitees: vec![Invitee {
+                    zalo_id: "100".into(),
+                    name: "An".into(),
+                    avatar: String::new(),
+                }],
+                video: true,
+            }))
+            .unwrap();
+        // 12434 goes out once the SFU took our InitZRTP.
+        assert!(wait_for(self, 10, |r| r.signals.ids().contains(&12434)).await);
+        let feed = self.feed.clone();
+        assert!(
+            wait_for(self, 10, |_| feed.latest(VideoSource::Local).1.is_some()).await,
+            "the camera previews"
+        );
+        let sent = self.signals.sent();
+        let first = sent.iter().find(|(id, _)| *id == 12433).unwrap();
+        let call_id = u32::try_from(first.1["callId"].as_u64().unwrap()).unwrap();
+        // The member answers, so leaving is a real hang-up (12438), not a cancel.
+        self.inputs
+            .send(CallInput::Control {
+                act: "group_answer".into(),
+                data: json!({"id": call_id, "userId": PEER_UID}),
+                ts: None,
+            })
+            .unwrap();
+        call_id
+    }
+
+    /// The 12044 requests so far (`status`, `data`).
+    fn shares(&self) -> Vec<(i64, String)> {
+        self.signals
+            .sent()
+            .into_iter()
+            .filter(|(id, _)| *id == 12044)
+            .map(|(_, p)| {
+                (
+                    p["status"].as_i64().unwrap(),
+                    p["data"].as_str().unwrap().to_owned(),
+                )
+            })
+            .collect()
+    }
+
+    /// The width of our local picture, when there is one.
+    fn local_width(&self) -> Option<u32> {
+        self.feed.latest(VideoSource::Local).1.map(|p| p.width)
+    }
+}
+
+/// 12044 names a share UID: a second peer (own socket, share `InitZRTP`, `ZaviPing`) carries the
+/// screen under that SSRC while the camera goes on on the main peer; stopping sends status 0
+/// with the share UID and `EndCall` on the share peer, and brings the camera preview back.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn group_screen_share_opens_a_share_peer_next_to_the_camera() {
+    let mut rig = Rig::new().await;
+    let call_id = rig.group_call().await;
+    let main = rig.sfu.main_peer().expect("the call joined the SFU");
+    assert_ne!(rig.local_width(), Some(320), "the camera, not a screen");
+
+    rig.inputs
+        .send(CallInput::ShareScreen(Some(screen_source())))
+        .unwrap();
+    rig.until(sharing_event(true)).await;
+    assert!(wait_for(&mut rig, 5, |r| !r.shares().is_empty()).await);
+    let sent = rig.signals.sent();
+    let ask = sent.iter().find(|(id, _)| *id == 12044).unwrap();
+    assert_eq!(ask.1["status"], 1);
+    assert_eq!(ask.1["userId"], MY_UID);
+    assert_eq!(ask.1["hostCall"], MY_UID);
+    assert_eq!(ask.1["callId"], call_id);
+    assert_eq!(ask.1["data"], "{\"shareScreenId\":0}\n");
+
+    // The share peer: its own socket, the share InitZRTP under the share UID, then ZaviPing
+    // and the screen's video under the share SSRC.
+    let sfu = rig.sfu.clone();
+    assert!(wait_for(&mut rig, 10, |_| sfu.share_peer().is_some()).await);
+    let share = sfu.share_peer().unwrap();
+    assert_ne!(share, main, "a socket of its own");
+    assert!(sfu.seen().contains(&Seen::Init {
+        from: share,
+        uid: SHARE_ID,
+        share: true
+    }));
+    assert!(wait_for(&mut rig, 10, |_| sfu.video(share, SHARE_ID) > 3).await);
+    assert!(sfu.seen().contains(&Seen::Ping {
+        from: share,
+        uid: SHARE_ID
+    }));
+    // The screen is what we see of ourselves, and the camera goes on, on the main peer.
+    let feed = rig.feed.clone();
+    assert!(
+        wait_for(&mut rig, 10, |_| feed
+            .latest(VideoSource::Local)
+            .1
+            .is_some_and(|p| p.width == 320))
+        .await
+    );
+    let camera = sfu.video(main, MY_UID);
+    assert!(
+        wait_for(&mut rig, 10, |_| sfu.video(main, MY_UID) > camera + 5).await,
+        "the camera keeps its own stream"
+    );
+    // Nothing of the screen on the main peer, nothing of the camera on the share peer.
+    assert!(!sfu.seen().iter().any(|s| matches!(s,
+            Seen::Video { from, ssrc } if (*from == main && *ssrc == SHARE_ID)
+                || (*from == share && *ssrc == MY_UID))));
+
+    // Stop: 12044 status 0 naming the share UID, EndCall on the share peer, the camera preview.
+    rig.inputs.send(CallInput::ShareScreen(None)).unwrap();
+    rig.until(sharing_event(false)).await;
+    assert!(wait_for(&mut rig, 5, |r| r.shares().len() == 2).await);
+    assert_eq!(
+        rig.shares()[1],
+        (0, format!("{{\"shareScreenId\":{SHARE_ID}}}\n"))
+    );
+    assert!(
+        wait_for(&mut rig, 5, |_| sfu.seen().contains(&Seen::EndCall {
+            from: share,
+            uid: SHARE_ID
+        }))
+        .await
+    );
+    let feed = rig.feed.clone();
+    assert!(
+        wait_for(&mut rig, 10, |_| feed
+            .latest(VideoSource::Local)
+            .1
+            .is_some_and(|p| p.width != 320))
+        .await,
+        "the camera preview is back"
+    );
+    // The share peer is quiet for good.
+    let after = sfu.video(share, SHARE_ID);
+    wait_for(&mut rig, 1, |_| false).await;
+    assert_eq!(sfu.video(share, SHARE_ID), after);
+
+    // Sharing again opens a new peer; hanging up while sharing stops it first.
+    rig.inputs
+        .send(CallInput::ShareScreen(Some(screen_source())))
+        .unwrap();
+    assert!(wait_for(&mut rig, 5, |r| r.shares().len() == 3).await);
+    let sfu2 = rig.sfu.clone();
+    assert!(
+        wait_for(&mut rig, 10, |_| {
+            sfu2.seen()
+                .iter()
+                .filter(|s| matches!(s, Seen::Init { share: true, .. }))
+                .count()
+                == 2
+        })
+        .await
+    );
+    rig.inputs.send(CallInput::HangUp).unwrap();
+    rig.until(is_ended).await;
+    assert!(wait_for(&mut rig, 5, |r| r.shares().len() == 4).await);
+    let ids = rig.signals.ids();
+    let stop = ids.iter().rposition(|i| *i == 12044).unwrap();
+    let end = ids.iter().position(|i| *i == 12438).unwrap();
+    assert!(
+        stop < end,
+        "the share is stopped before the call ends: {ids:?}"
+    );
+}
+
+/// 12044 fails or names no `shareScreenId`: no share peer is opened and the screen replaces the
+/// camera on our own stream, as before.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn group_screen_share_without_a_share_id_goes_on_the_camera_stream() {
+    for answer in [json!({}), json!({"data": "{\"shareScreenId\":0}\n"})] {
+        let mut rig = Rig::new().await;
+        *rig.signals.share_answer.lock().unwrap() = answer;
+        rig.group_call().await;
+        let main = rig.sfu.main_peer().unwrap();
+        rig.inputs
+            .send(CallInput::ShareScreen(Some(screen_source())))
+            .unwrap();
+        rig.until(sharing_event(true)).await;
+        assert!(wait_for(&mut rig, 5, |r| r.shares().len() == 1).await);
+        let feed = rig.feed.clone();
+        assert!(
+            wait_for(&mut rig, 10, |_| feed
+                .latest(VideoSource::Local)
+                .1
+                .is_some_and(|p| p.width == 320))
+            .await,
+            "the screen is previewed"
+        );
+        // The screen's frames go up on the main peer, under our own SSRC.
+        let sfu = rig.sfu.clone();
+        let before = sfu.video(main, MY_UID);
+        assert!(wait_for(&mut rig, 10, |_| sfu.video(main, MY_UID) > before + 5).await);
+        assert!(sfu.share_peer().is_none(), "no share peer was opened");
+        // Stopping has nothing to tell the server (12044 never named a share), and the camera
+        // is back.
+        rig.inputs.send(CallInput::ShareScreen(None)).unwrap();
+        rig.until(sharing_event(false)).await;
+        let feed = rig.feed.clone();
+        assert!(
+            wait_for(&mut rig, 10, |_| feed
+                .latest(VideoSource::Local)
+                .1
+                .is_some_and(|p| p.width != 320))
+            .await
+        );
+        wait_for(&mut rig, 1, |_| false).await;
+        assert_eq!(rig.shares().len(), 1);
+        rig.inputs.send(CallInput::HangUp).unwrap();
+        rig.until(is_ended).await;
+    }
+}
+
+/// The SFU refuses the share peer: 12044 is stopped (it did name a share) and the screen goes on
+/// the camera stream.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn group_screen_share_falls_back_when_the_sfu_refuses_the_share_peer() {
+    let mut rig = Rig::new().await;
+    rig.sfu.refuse_share.store(true, Ordering::Relaxed);
+    rig.group_call().await;
+    let main = rig.sfu.main_peer().unwrap();
+    rig.inputs
+        .send(CallInput::ShareScreen(Some(screen_source())))
+        .unwrap();
+    rig.until(sharing_event(true)).await;
+    let sfu = rig.sfu.clone();
+    assert!(wait_for(&mut rig, 10, |_| sfu.share_peer().is_some()).await);
+    // Told the server the share is over, since we do not use the peer it named.
+    assert!(wait_for(&mut rig, 5, |r| r.shares().len() == 2).await);
+    assert_eq!(
+        rig.shares()[1],
+        (0, format!("{{\"shareScreenId\":{SHARE_ID}}}\n"))
+    );
+    let before = sfu.video(main, MY_UID);
+    assert!(wait_for(&mut rig, 10, |_| sfu.video(main, MY_UID) > before + 5).await);
+    let share = sfu.share_peer().unwrap();
+    assert_eq!(sfu.video(share, SHARE_ID), 0, "nothing on the refused peer");
+    rig.inputs.send(CallInput::ShareScreen(None)).unwrap();
+    rig.until(sharing_event(false)).await;
+    wait_for(&mut rig, 1, |_| false).await;
+    assert_eq!(rig.shares().len(), 2, "no second stop");
     rig.inputs.send(CallInput::HangUp).unwrap();
     rig.until(is_ended).await;
 }

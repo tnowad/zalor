@@ -6,7 +6,6 @@
 //! status to the desktop hooks on every pass, with or without a window.
 
 use crate::clock::Instant;
-use crate::i18n::t;
 use std::sync::Arc;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
@@ -37,7 +36,7 @@ use crate::shell::{Desktop, ShellRequest, ShellStatus};
 use crate::shortcuts::Action;
 use crate::video_view::VideoView;
 use crate::window_state::WindowState;
-use crate::{brand, image_viewer, media, theme, time_fmt};
+use crate::{image_viewer, media, theme, time_fmt};
 
 /// The document viewport that holds the UI under a windowless root.
 pub(crate) fn document_id() -> ViewportId {
@@ -52,25 +51,6 @@ const NAV_GAP: f32 = 7.0;
 
 /// How many painted frames with the window open count as "the window is up" for the start guard.
 const READY_FRAMES: u8 = 3;
-
-/// The empty state when no conversation is open: the zalor icon and a hint.
-fn empty_state(ui: &mut Ui) {
-    let p = theme::palette(ui);
-    ui.vertical_centered(|ui| {
-        ui.add_space((ui.available_height() / 2.0 - 110.0).max(16.0));
-        if let Some(icon) = brand::icon(ui.ctx()) {
-            ui.add(egui::Image::new(&icon).fit_to_exact_size(Vec2::splat(96.0)));
-        }
-        ui.add_space(16.0);
-        ui.label(
-            egui::RichText::new(t("app.welcome"))
-                .font(theme::semibold(22.0))
-                .color(p.text),
-        );
-        ui.add_space(6.0);
-        ui.label(egui::RichText::new(t("app.pick_conversation")).color(p.text_secondary));
-    });
-}
 
 /// Title, app id and size of the window.
 #[derive(Clone, Debug)]
@@ -764,6 +744,27 @@ impl UiApp {
         self.dialog
     }
 
+    /// Opens the "Create Poll" dialog for `conv`, as the composer's "more" menu does (snapshot
+    /// tests).
+    #[cfg(test)]
+    pub(crate) fn open_create_poll(&mut self, conv: &ConvId) {
+        use crate::group_tools::{Intent, ToolDialog};
+        let model = self.model.clone();
+        self.tools.handle(
+            &mut model.lock(),
+            Intent::Open(ToolDialog::create_poll(conv)),
+        );
+    }
+
+    /// The open "Create Poll" form (snapshot tests fill it in).
+    #[cfg(test)]
+    pub(crate) fn poll_form_mut(&mut self) -> Option<&mut crate::group_tools::forms::PollForm> {
+        match self.tools.dialog_mut() {
+            Some(crate::group_tools::ToolDialog::CreatePoll { form, .. }) => Some(form),
+            _ => None,
+        }
+    }
+
     /// Errors while signed out (a failed login, a stopped client) above the login screen.
     fn signed_out_banners(ui: &mut Ui, core: &mut ModelCore) {
         if core.state().last_error().is_none() && !core.client_gone() {
@@ -981,6 +982,18 @@ impl UiApp {
             Some(RailAction::Section(section)) => self.section = section,
             Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
             Some(RailAction::Settings) => self.dialog = Some(Dialog::Settings(Page::default())),
+            Some(RailAction::Cloud) => {
+                let cloud = core
+                    .state()
+                    .conversations()
+                    .find(|c| c.special == zalor_model::SpecialChat::MyCloud)
+                    .map(|c| c.id.clone());
+                if let Some(conv) = cloud {
+                    self.section = Section::Messages;
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                }
+            }
             Some(RailAction::ToggleSidebar) => {
                 self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
             }
@@ -1124,8 +1137,8 @@ impl UiApp {
             match active {
                 None => {
                     egui::CentralPanel::default()
-                        .frame(egui::Frame::new().fill(theme::palette(ui).chat_bg))
-                        .show(ui, empty_state);
+                        .frame(egui::Frame::new().fill(theme::palette(ui).surface))
+                        .show(ui, crate::welcome::show);
                 }
                 Some(conv) => self.conversation_pane(ui, core, &conv, mode),
             }
@@ -1146,6 +1159,14 @@ impl UiApp {
         }
         let mutes = self.info.take_mutes();
         self.apply_mutes(mutes);
+        if self.info.take_add_members()
+            && let Some(conv) = core.state().active().cloned()
+        {
+            self.conversation.open_add_members(&conv);
+            if let Some(c) = core.state_mut().request_group_members(&conv) {
+                core.dispatch_all(Some(c));
+            }
+        }
     }
 
     /// The open conversation, with the docked info panel in the wide layout.
@@ -2135,7 +2156,7 @@ mod tests {
         // 1000 px leave too little room: the panel starts hidden; the header's toggle opens it,
         // and closes it again.
         let texts = painted_texts(&frame_shapes(&ctx, &mut rig, time, Vec::new()));
-        assert!(!texts.iter().any(|t| t == "Group info"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "Group Info"), "{texts:?}");
         // The click lands while the panels are laid out; the next frame shows the change.
         let toggle = |rig: &mut Rig, time: &mut f64| {
             // The rail has one too; the header's is painted last.
@@ -2146,10 +2167,10 @@ mod tests {
             painted_texts(&frame_shapes(&ctx, rig, *time, Vec::new()))
         };
         let texts = toggle(&mut rig, &mut time);
-        assert!(texts.iter().any(|t| t == "Group info"), "{texts:?}");
+        assert!(texts.iter().any(|t| t == "Group Info"), "{texts:?}");
         assert!(texts.iter().any(|t| t.ends_with("7 members")), "{texts:?}");
         let texts = toggle(&mut rig, &mut time);
-        assert!(!texts.iter().any(|t| t == "Group info"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "Group Info"), "{texts:?}");
 
         click(&ctx, &mut rig, &mut time, crate::icons::ADDRESS_BOOK);
         time += 0.05;

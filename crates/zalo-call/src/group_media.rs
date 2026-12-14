@@ -450,6 +450,15 @@ pub struct GroupSession {
     wall: (Instant, f64),
 }
 
+/// The SRTP keys of `zrtcConfig.srtpKey` (`None`: plain RTP).
+pub(crate) fn derive_keys(setting: &crate::group::GroupCallSetting) -> Option<SessionKeys> {
+    let key = setting.srtp_key();
+    (key.len() >= 30)
+        .then(|| srtp::master_from_sess_id(key.as_bytes()).ok())
+        .flatten()
+        .and_then(|m| srtp::session_keys(m).ok())
+}
+
 /// Errors creating a session.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GroupMediaError {
@@ -479,11 +488,7 @@ impl GroupSession {
         if servers.is_empty() {
             return Err(GroupMediaError::NoServer);
         }
-        let key = params.setting.srtp_key();
-        let keys = (key.len() >= 30)
-            .then(|| srtp::master_from_sess_id(key.as_bytes()).ok())
-            .flatten()
-            .and_then(|m| srtp::session_keys(m).ok());
+        let keys = derive_keys(&params.setting);
         Ok(Self {
             cfg,
             servers,
@@ -545,6 +550,26 @@ impl GroupSession {
 
     pub fn video_plan(&self) -> Option<&GroupVideoPlan> {
         self.plan.as_ref()
+    }
+
+    /// A screen share peer for `share_screen_id` on the SFU in use (`docs/re/calls.md` §10.5
+    /// "Screen"). `None` before an SFU accepted our `InitZRTP`.
+    pub fn open_share(
+        &self,
+        share_screen_id: u32,
+        seq: u16,
+    ) -> Option<crate::group_share::ShareSession> {
+        let (server, addr) = self.active.map(|(i, _)| self.servers[i].clone())?;
+        crate::group_share::ShareSession::new(
+            &self.params,
+            &server,
+            addr,
+            share_screen_id,
+            self.cfg,
+            self.plan.as_ref().and_then(|p| p.sfu),
+            seq,
+        )
+        .ok()
     }
 
     /// The SFU in use.

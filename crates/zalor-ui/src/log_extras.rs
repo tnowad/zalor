@@ -11,7 +11,6 @@ use crate::theme;
 
 /// Icons of the message area's new buttons (Phosphor regular code points).
 pub mod icons {
-    pub const ARROW_DOWN: &str = "\u{E032}";
     pub const CARET_UP: &str = "\u{E13C}";
     pub const TRASH: &str = "\u{E4A6}";
     pub const PAUSE: &str = "\u{E39E}";
@@ -21,7 +20,6 @@ pub mod icons {
     /// Every icon above, for the coverage test.
     #[cfg(test)]
     pub const ALL: &[(&str, &str)] = &[
-        ("ARROW_DOWN", ARROW_DOWN),
         ("CARET_UP", CARET_UP),
         ("TRASH", TRASH),
         ("PAUSE", PAUSE),
@@ -239,8 +237,8 @@ pub fn scroll_button(ui: &Ui, area: Rect, unread: u32) -> bool {
     painter.text(
         center,
         Align2::CENTER_CENTER,
-        icons::ARROW_DOWN,
-        theme::regular(18.0),
+        crate::icons::CARET_DOUBLE_DOWN,
+        theme::regular(22.0),
         p.text,
     );
     if unread > 0 {

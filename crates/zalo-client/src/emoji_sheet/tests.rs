@@ -140,3 +140,39 @@ fn a_new_version_replaces_the_old_sheet() {
     sheet.index.sheet_url = "https://x/assets/..%2f..%2fevil.png?".into();
     assert!(cache.png_path(&sheet.index).is_none());
 }
+
+fn builtin() -> SheetIndex {
+    SheetIndex {
+        sheet_url: SHEET.into(),
+        cells: BTreeMap::from([(":)".to_owned(), (42, 8))]),
+    }
+}
+
+#[tokio::test]
+async fn load_falls_back_to_the_built_in_table() {
+    let dir = TempDir::new("emoji-sheet-fallback");
+    let cache = Cache::new(dir.path().join("emoji"));
+    // The page has no bundle with the config, but the CDN has the sheet.
+    let t = ScriptedTransport::new();
+    t.serve_bytes(WEB_ORIGIN, 200, b"<html></html>".to_vec());
+    t.serve_bytes(SHEET, 200, png());
+    assert!(load(&t, Some(&cache)).await.is_err());
+    let sheet = load_with_fallback(&t, Some(&cache), Some(&builtin()))
+        .await
+        .unwrap();
+    assert_eq!(sheet.index, builtin());
+    // Cached, but the next start looks for the full table again and keeps this one if none.
+    assert_eq!(cache.read(), Some(sheet.clone()));
+    let again = load_with_fallback(&t, Some(&cache), Some(&builtin()))
+        .await
+        .unwrap();
+    assert_eq!(again, sheet);
+
+    // Once the web client can be read, the full table replaces the fallback one.
+    let full = served();
+    let upgraded = load_with_fallback(&full, Some(&cache), Some(&builtin()))
+        .await
+        .unwrap();
+    assert_eq!(upgraded.index.cells.len(), 25);
+    assert_eq!(upgraded.index.cells["/-heart"], (43, 5));
+}

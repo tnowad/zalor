@@ -1,8 +1,8 @@
 //! Zalo's classic text emoticons (`:)`, `/-heart`, ...).
 //!
 //! The official clients keep these as text on the wire and draw them from a sprite sheet when
-//! they display a message (docs/re/rich-text.md §7). zalor has no sprite, so it draws the
-//! closest Unicode emoji instead. The mapping is zalor's own choice; only the key spellings are
+//! they display a message (docs/re/rich-text.md §7). When zalor has the sheet it draws them from
+//! it; without the sheet it draws the closest Unicode emoji instead. The mapping is zalor's own choice; only the key spellings are
 //! Zalo's. The text that is sent is never changed.
 
 use std::ops::Range;
@@ -65,6 +65,45 @@ pub const EMOTICONS: &[(&str, &str)] = &[
     (":b", "😋"),
     (":q", "😩"),
     (";-d", "😁"),
+    // The rest of Zalo's own set (its picker's "Zalo" section), with the nearest Unicode emoji.
+    ("&-(", "😓"),
+    (";-)", "😏"),
+    ("/-showlove", "🙈"),
+    (";d", "🤔"),
+    (";o", "🧐"),
+    (";g", "😝"),
+    ("|-)", "🤢"),
+    (":!", "🥵"),
+    (":l", "😤"),
+    (":;", "😎"),
+    (";f", "😠"),
+    (":v", "😮"),
+    (":wipe", "😅"),
+    (":-dig", "🤫"),
+    ("b-)", "😁"),
+    (":-r", "😖"),
+    (":-<", "😒"),
+    (":-o", "🥱"),
+    (";-s", "😡"),
+    (";?", "😲"),
+    (";-x", "😠"),
+    (":-f", "😵"),
+    ("8*)", "😳"),
+    (";!", "💣"),
+    (";-!", "💀"),
+    (";xx", "🔨"),
+    (">-|", "😠"),
+    ("p-(", "😟"),
+    (":--|", "😔"),
+    ("x-)", "😁"),
+    (";-a", "😱"),
+    ("8*", "🥺"),
+    (":t", "🤮"),
+    (";-/", "😵"),
+    (":-l", "😠"),
+    ("$-)", "🤑"),
+    ("/-bd", "🔪"),
+    ("/-loveu", "🤟"),
 ];
 
 fn boundary_before(text: &str, at: usize) -> bool {
@@ -115,6 +154,17 @@ mod tests {
         assert!(find("a:)b").is_empty());
         assert!(find("x/-heartx").is_empty());
         assert_eq!(find(":d.").len(), 1);
+    }
+
+    #[test]
+    fn every_code_of_zalos_picker_is_an_emoticon() {
+        use zalor_model::emoji_set::{ZALO_SET, ZALO_SET_SHOWN};
+        for (code, ..) in &ZALO_SET[..ZALO_SET_SHOWN] {
+            let text = format!("a {code} b");
+            let found = find(&text);
+            assert_eq!(found.len(), 1, "{code}");
+            assert_eq!(&text[found[0].0.clone()], *code);
+        }
     }
 
     #[test]

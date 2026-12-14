@@ -30,7 +30,7 @@
 
 use crate::clock::{Duration, Instant};
 use crate::i18n::{t, tf};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -105,8 +105,14 @@ pub enum LogAction {
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
 
 const HEADER: f32 = 32.0;
+/// The top of a group's log once its whole history is loaded: the name and a grid of members
+/// (the official client's "group created" block).
+const INTRO_HEIGHT: f32 = 196.0;
+/// Avatars in the intro's grid, the last cell being the "+N" count when members are left.
+const INTRO_CELLS: usize = 8;
+const INTRO_AVATAR: f32 = 56.0;
 /// Space under the newest row, so it does not touch the composer.
-const BOTTOM_PAD: f32 = 20.0;
+const BOTTOM_PAD: f32 = 24.0;
 /// Inside a framed bubble: 12 px of padding within a 1 px border.
 const PAD: Vec2 = vec2(13.0, 13.0);
 const RADIUS: u8 = 6;
@@ -120,7 +126,7 @@ const WRAPPER_SLACK: f32 = 88.0;
 /// Space under a row: before the same sender's next row, before another sender's, and around
 /// system lines. None before a separator, which brings its own.
 const GAP_SAME_SENDER: u8 = 4;
-const GAP_OTHER_SENDER: u8 = 8;
+const GAP_OTHER_SENDER: u8 = 7;
 const GAP_BLOCK: u8 = 16;
 /// Text sizes, with the line heights the reference lays them out at.
 const BODY_SIZE: f32 = 15.0;
@@ -128,7 +134,7 @@ const BODY_LINE: f32 = 22.0;
 const NAME_SIZE: f32 = 13.0;
 const NAME_LINE: f32 = 19.5;
 /// Under the sender name.
-const NAME_GAP: f32 = 4.0;
+const NAME_GAP: f32 = 2.0;
 const TIME_SIZE: f32 = 12.0;
 const TIME_LINE: f32 = 18.0;
 /// Above the send time.
@@ -142,6 +148,8 @@ const SEPARATOR: f32 = SEPARATOR_MARGIN + PILL_HEIGHT + SEPARATOR_MARGIN;
 /// The react button and the reaction chip straddle the bubble's bottom edge, this far in from
 /// its right side; this much room under the bubble keeps them off the next row.
 const REACT_SPACE: f32 = 12.0;
+/// A reply quote is at least this wide.
+const MIN_QUOTE_WIDTH: f32 = 120.0;
 const REACT_SIZE: f32 = 24.0;
 const REACT_INSET: f32 = 4.0;
 const CHIP_HEIGHT: f32 = 22.0;
@@ -201,6 +209,8 @@ struct HeightKey {
     divider: bool,
     /// The characters of an album's caption (0: none).
     album_caption: u16,
+    /// A "View more" pill sits above the row ([`RowSpec::more`]).
+    more: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -237,6 +247,9 @@ struct RowSpec {
     divider: bool,
     /// The first photo of an album: the characters of the caption under the grid (0: none).
     album_caption: u16,
+    /// The last of several vote notices on one poll folded together: a "View more" pill above
+    /// it shows the others ([`fold_poll_events`]).
+    more: bool,
 }
 
 impl RowSpec {
@@ -265,6 +278,7 @@ impl RowSpec {
             },
             divider: self.divider,
             album_caption: self.album_caption,
+            more: self.more,
         }
     }
 }
@@ -412,6 +426,12 @@ struct RowLayout {
     gap: f32,
     /// The "new messages" divider is drawn above the row.
     divider: bool,
+    /// A poll notice: its pill leads with the green chart icon.
+    poll_pill: bool,
+    /// The "View" link of a poll notice, with the poll it opens.
+    poll_link: Option<(Arc<Galley>, PollId)>,
+    /// The "View more" pill above the row ([`RowSpec::more`]).
+    more: Option<Arc<Galley>>,
 }
 
 impl RowLayout {
@@ -423,6 +443,9 @@ impl RowLayout {
         }
         if self.divider {
             h += extras::DIVIDER_HEIGHT;
+        }
+        if self.more.is_some() {
+            h += MORE_BLOCK;
         }
         if self.sender_above && self.sender.is_some() {
             h += NAME_LINE + NAME_GAP;
@@ -449,6 +472,8 @@ struct Rows {
     board: u64,
     /// The row id the "new messages" divider sits above.
     divider: Option<u64>,
+    /// Height of the block above the first row ([`HEADER`] or [`INTRO_HEIGHT`]).
+    header: f32,
     /// The rows that start a day, for the sticky day pill.
     day_starts: Vec<(usize, NaiveDate)>,
     specs: Vec<RowSpec>,
@@ -473,9 +498,10 @@ impl Rows {
         width: f32,
         board: u64,
         divider: Option<u64>,
+        expanded: &HashSet<u64>,
         cache: &HashMap<HeightKey, f32>,
     ) -> Self {
-        let specs = row_specs_with(messages, group, divider);
+        let specs = row_specs_with(messages, group, divider, expanded);
         let day_starts = specs
             .iter()
             .enumerate()
@@ -500,7 +526,8 @@ impl Rows {
                 cached.unwrap_or_else(|| estimate_height(m, *spec, width))
             })
             .collect();
-        let geometry = Geometry::new(HEADER, heights.iter().copied(), 0.0);
+        let header = header_height(window, group);
+        let geometry = Geometry::new(header, heights.iter().copied(), 0.0);
         Self {
             conv: conv.clone(),
             rev: window.rev(),
@@ -508,6 +535,7 @@ impl Rows {
             width_bits: width.round().to_bits(),
             board,
             divider,
+            header,
             day_starts,
             unscanned: specs.len(),
             specs,
@@ -569,7 +597,14 @@ struct View {
     /// The newest row id in view the last time the log was at the bottom: what the scroll
     /// button's unread count is measured from.
     seen_newest: Option<u64>,
+    /// The scroll offset of the last frame, and when it last changed (the sticky day pill shows
+    /// only while the user scrolls, like the official client's floating date).
+    last_offset: f32,
+    scrolled_at: Option<f64>,
 }
+
+/// How long the sticky day pill stays after the last scroll movement.
+const STICKY_SECS: f64 = 1.2;
 
 /// What the last [`MessageLog::show`] painted.
 #[cfg(test)]
@@ -604,6 +639,10 @@ pub struct MessageLog {
     to_bottom: bool,
     /// The open search's matches, painted over the message text.
     highlight: Option<Arc<Highlight>>,
+    /// Folded poll notices shown in full: the row ids of the last notice of each run, and a
+    /// count of changes so the rows are built again ([`fold_poll_events`]).
+    expanded: HashSet<u64>,
+    expanded_rev: u64,
 }
 
 /// Where the log leaves the open search's highlight for the painters of its rows.
@@ -657,7 +696,8 @@ impl MessageLog {
         let board = state
             .group_tools()
             .rev()
-            .wrapping_add(crate::widget_card::revision() << 40);
+            .wrapping_add(crate::widget_card::revision() << 40)
+            .wrapping_add(self.expanded_rev << 52);
         let divider = state.first_unread(conv);
         if !self
             .rows
@@ -672,6 +712,7 @@ impl MessageLog {
                 width,
                 board,
                 divider,
+                &self.expanded,
                 &self.heights,
             ));
         }
@@ -698,7 +739,7 @@ impl MessageLog {
         };
         changed |= measure_some(ui, state, &messages, rows, &mut self.heights, width);
         if changed {
-            rows.geometry = Geometry::new(HEADER, rows.heights.iter().copied(), 0.0);
+            rows.geometry = Geometry::new(rows.header, rows.heights.iter().copied(), 0.0);
         }
         if !rows.all_measured() {
             // Keep measuring in the following frames.
@@ -742,6 +783,11 @@ impl MessageLog {
         }
         let settled = view.placed;
         let now = ui.input(|i| i.time);
+        let sticky_visible = view.scrolled_at.is_some_and(|at| now - at < STICKY_SECS);
+        if sticky_visible {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(300));
+        }
         let flash = self
             .flash
             .filter(|(_, at)| now - at < FLASH_SECS)
@@ -763,7 +809,13 @@ impl MessageLog {
         let output = area.show_viewport(ui, |ui, viewport| {
             ui.set_min_size(vec2(width, content_height));
             let origin = ui.max_rect().min;
-            paint_header(ui, window, Rect::from_min_size(origin, vec2(width, HEADER)));
+            paint_header(
+                ui,
+                state,
+                conv,
+                window,
+                Rect::from_min_size(origin, vec2(width, rows.header)),
+            );
             for row in geometry.visible(viewport.min.y, viewport.max.y) {
                 let rect = Rect::from_min_size(
                     origin + vec2(0.0, geometry.top(row)),
@@ -799,7 +851,11 @@ impl MessageLog {
                     rect,
                 ));
             }
-            let shown = paint_sticky_day(ui, rows, origin, width, viewport.min.y);
+            let shown = if sticky_visible {
+                paint_sticky_day(ui, rows, origin, width, viewport.min.y)
+            } else {
+                None
+            };
             #[cfg(test)]
             {
                 sticky_day = shown;
@@ -808,10 +864,22 @@ impl MessageLog {
             let _ = shown;
         });
 
+        let folded: Vec<u64> = ui
+            .data_mut(|d| d.remove_temp::<Vec<u64>>(expand_id()))
+            .unwrap_or_default();
+        if !folded.is_empty() {
+            self.expanded.extend(folded);
+            self.expanded_rev += 1;
+            ui.ctx().request_repaint();
+        }
         let offset = output.state.clamped_offset().y;
         let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
         let view = self.views.entry(conv.clone()).or_default();
         view.at_bottom = offset >= max_offset - 1.0;
+        if view.placed && (offset - view.last_offset).abs() > 0.5 {
+            view.scrolled_at = Some(now);
+        }
+        view.last_offset = offset;
         view.anchor = Anchor::take(geometry, &rows.uids, offset);
         view.placed |= !geometry.is_empty();
         if view.at_bottom {
@@ -847,7 +915,7 @@ impl MessageLog {
             changed |= rows.set_measured(row, height, &mut self.heights);
         }
         if changed {
-            rows.geometry = Geometry::new(HEADER, rows.heights.iter().copied(), 0.0);
+            rows.geometry = Geometry::new(rows.header, rows.heights.iter().copied(), 0.0);
             ui.ctx().request_repaint();
         }
         if settled && offset < LOAD_OLDER_WITHIN && window.has_older() && !window.is_loading_older()
@@ -927,7 +995,7 @@ fn below_height(m: &Message, spec: RowSpec, media: bool) -> f32 {
         return STATUS_GAP + STATUS_HEIGHT;
     }
     let failed = matches!(m.status, DeliveryStatus::Failed { .. });
-    let react = if m.outgoing || !spec.time || !m.reactions.is_empty() {
+    let react = if m.outgoing || spec.time || !m.reactions.is_empty() {
         REACT_SPACE
     } else {
         0.0
@@ -1007,6 +1075,9 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
     if spec.divider {
         h += extras::DIVIDER_HEIGHT;
     }
+    if spec.more {
+        h += MORE_BLOCK;
+    }
     h
 }
 
@@ -1016,11 +1087,17 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
 /// a date separator and a long pause a time separator.
 #[cfg(test)]
 fn row_specs(messages: &[&Message], is_group: bool) -> Vec<RowSpec> {
-    row_specs_with(messages, is_group, None)
+    row_specs_with(messages, is_group, None, &HashSet::new())
 }
 
-/// [`row_specs`] with the "new messages" divider above the message with row id `divider`.
-fn row_specs_with(messages: &[&Message], is_group: bool, divider: Option<u64>) -> Vec<RowSpec> {
+/// [`row_specs`] with the "new messages" divider above the message with row id `divider`, and
+/// the folded vote notices of `expanded` (the row ids of their last notices) shown in full.
+fn row_specs_with(
+    messages: &[&Message],
+    is_group: bool,
+    divider: Option<u64>,
+    expanded: &HashSet<u64>,
+) -> Vec<RowSpec> {
     let mut specs: Vec<RowSpec> = Vec::with_capacity(messages.len());
     let mut prev: Option<(&Message, Option<NaiveDate>)> = None;
     let mut clock = time_fmt::LocalClock::default();
@@ -1035,14 +1112,14 @@ fn row_specs_with(messages: &[&Message], is_group: bool, divider: Option<u64>) -
         } else {
             None
         };
-        let notice = m.body.is_notice();
+        let notice = stands_alone(&m.body);
         // System lines stand alone: they end the block before them and start a new one after.
         let new_run = new_day
             || separator.is_some()
             || pause > BLOCK_BREAK_MS
             || notice
             || prev.is_none_or(|(p, _)| {
-                p.sender != m.sender || p.outgoing != m.outgoing || p.body.is_notice()
+                p.sender != m.sender || p.outgoing != m.outgoing || stands_alone(&p.body)
             });
         specs.push(RowSpec {
             separator,
@@ -1056,6 +1133,7 @@ fn row_specs_with(messages: &[&Message], is_group: bool, divider: Option<u64>) -
             gap: 0,
             divider: divider == Some(m.uid),
             album_caption: 0,
+            more: false,
         });
         prev = Some((m, date));
     }
@@ -1067,7 +1145,7 @@ fn row_specs_with(messages: &[&Message], is_group: bool, divider: Option<u64>) -
         let (a, b) = (messages[i - 1], messages[i]);
         specs[i - 1].gap = if specs[i].separator.is_some() {
             0
-        } else if a.body.is_notice() || b.body.is_notice() {
+        } else if stands_alone(&a.body) || stands_alone(&b.body) {
             GAP_BLOCK
         } else if a.sender == b.sender && a.outgoing == b.outgoing {
             GAP_SAME_SENDER
@@ -1075,6 +1153,7 @@ fn row_specs_with(messages: &[&Message], is_group: bool, divider: Option<u64>) -
             GAP_OTHER_SENDER
         };
     }
+    fold_poll_events(messages, &mut specs, expanded);
     group_albums(messages, &mut specs);
     if let Some(mut i) = messages.iter().rposition(|m| m.outgoing)
         && !matches!(messages[i].status, DeliveryStatus::Failed { .. })
@@ -1087,6 +1166,59 @@ fn row_specs_with(messages: &[&Message], is_group: bool, divider: Option<u64>) -
         specs[i].status = true;
     }
     specs
+}
+
+/// Rows with no sender, avatar or time, centred in the log: system lines, and the card of a
+/// created poll (Zalo PC shows it on its own, without the creator).
+fn stands_alone(body: &MessageBody) -> bool {
+    body.is_notice() || live_poll_id(body).is_some()
+}
+
+/// The poll a vote, change or close notice names.
+fn poll_event_id(body: &MessageBody) -> Option<PollId> {
+    match body {
+        MessageBody::Poll(zalor_model::Poll {
+            event: Some(_),
+            poll_id,
+            ..
+        }) => *poll_id,
+        _ => None,
+    }
+}
+
+/// Notices of one poll that follow each other (no date or time separator between them) fold
+/// into the last one, which gets a "View more" pill that shows the others. The folded rows have
+/// no height; a separator that was on the first of them moves to the last. Zalo PC groups its
+/// poll notices by poll the same way.
+fn fold_poll_events(messages: &[&Message], specs: &mut [RowSpec], expanded: &HashSet<u64>) {
+    let mut i = 0;
+    while i < messages.len() {
+        let Some(poll) = poll_event_id(&messages[i].body) else {
+            i += 1;
+            continue;
+        };
+        let mut end = i + 1;
+        while end < messages.len()
+            && poll_event_id(&messages[end].body) == Some(poll)
+            && specs[end].separator.is_none()
+        {
+            end += 1;
+        }
+        let last = end - 1;
+        if last > i && !expanded.contains(&messages[last].uid) {
+            let (separator, divider) = (specs[i].separator, specs[i].divider);
+            for spec in &mut specs[i..last] {
+                spec.hidden = true;
+                spec.separator = None;
+                spec.divider = false;
+                spec.gap = 0;
+            }
+            specs[last].separator = separator;
+            specs[last].divider |= divider;
+            specs[last].more = true;
+        }
+        i = end;
+    }
 }
 
 /// Consecutive photos of one album from one sender become one grid: the first row draws it
@@ -1125,6 +1257,7 @@ fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
                     gap: 0,
                     divider: false,
                     album_caption: 0,
+                    more: false,
                 };
             }
         }
@@ -1343,15 +1476,27 @@ fn layout_group(
         painter.layout_job(job)
     });
     let (body, links) = match (visual, &m.body) {
-        (Visual::Notice, body) => (
-            parts::notice_galley(
-                painter,
-                p,
-                parts::notice_text(body).unwrap_or_default(),
-                width,
-            ),
-            Vec::new(),
-        ),
+        (Visual::Notice, body) if is_poll_event(body) => {
+            let (text, question) = poll_event_text(parts::notice_text(body).unwrap_or_default());
+            let mut bold = Vec::new();
+            let name = state.display_name(&m.sender);
+            if !name.is_empty() && text.starts_with(name) {
+                bold.push(0..name.len());
+            }
+            bold.extend(question);
+            (
+                parts::notice_galley(painter, p, &text, width - POLL_PILL_EXTRA, &bold),
+                Vec::new(),
+            )
+        }
+        (Visual::Notice, body) => {
+            let text = parts::notice_text(body).unwrap_or_default();
+            let bold = notice_bold(state, m, text);
+            (
+                parts::notice_galley(painter, p, text, width, &bold),
+                Vec::new(),
+            )
+        }
         // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
         // composer's renderer (composer::styled) so sent and received text look the same.
         (Visual::Text, body)
@@ -1400,7 +1545,9 @@ fn layout_group(
     let live = live_poll_id(&m.body).and_then(|id| state.group_tools().find_poll(id));
     let live_poll = live.map(|poll| poll.id);
     let card = if let Some(poll) = live {
-        let w = parts::card_width(inner_max);
+        let w = (cards::CARD_WIDTH - 2.0 * cards::CARD_PAD)
+            .min(max_bubble - 2.0 * cards::CARD_PAD)
+            .max(160.0);
         let h = cards::poll_widget_height(ui, poll, time_fmt::now(), w);
         visual = Visual::Card { size: vec2(w, h) };
         None
@@ -1414,10 +1561,43 @@ fn layout_group(
         None
     };
     let quote = visual == Visual::Text && parts::quote_of(&m.body).is_some();
+    let poll_pill = visual == Visual::Notice && is_poll_event(&m.body);
+    let poll_link = (visual == Visual::Notice)
+        .then(|| poll_event_id(&m.body))
+        .flatten()
+        .map(|id| {
+            (
+                painter.layout_no_wrap(t("parts.view").to_owned(), theme::regular(13.0), p.primary),
+                id,
+            )
+        });
+    let more = spec.more.then(|| {
+        painter.layout_no_wrap(
+            t("parts.view_more").to_owned(),
+            theme::regular(14.0),
+            p.primary,
+        )
+    });
     if matches!(visual, Visual::Notice | Visual::Hidden) {
         let bubble = if visual == Visual::Notice {
-            // 6 px above and below, 8 px left and 12 px right of the text.
-            body.size() + vec2(20.0, 12.0)
+            if poll_pill {
+                let link = poll_link
+                    .as_ref()
+                    .map_or(0.0, |(g, _)| POLL_LINK_GAP + g.size().x);
+                vec2(
+                    POLL_PILL_LEAD + body.size().x + link + POLL_PILL_TRAIL,
+                    body.size().y + 12.0,
+                )
+            } else if notice_avatar(state, m) {
+                // The actor's avatar: 8 px in, 24 px wide, 8 px before the text, 14 px after.
+                vec2(
+                    body.size().x + 54.0,
+                    (body.size().y + 12.0).max(NOTICE_AVATAR_HEIGHT),
+                )
+            } else {
+                // 6 px above and below, 8 px left and 12 px right of the text.
+                body.size() + vec2(20.0, 12.0)
+            }
         } else {
             Vec2::ZERO
         };
@@ -1441,6 +1621,9 @@ fn layout_group(
             below: 0.0,
             gap: f32::from(spec.gap),
             divider: spec.divider,
+            poll_pill,
+            poll_link,
+            more,
         };
     }
     let meta = if let DeliveryStatus::Failed { .. } = m.status {
@@ -1478,6 +1661,7 @@ fn layout_group(
 
     let framed = !media;
     let pad = match visual {
+        Visual::Card { .. } if live_poll.is_some() => Vec2::splat(cards::CARD_PAD),
         Visual::Text | Visual::File { .. } | Visual::Card { .. } => PAD,
         _ => Vec2::ZERO,
     };
@@ -1499,7 +1683,9 @@ fn layout_group(
         }
     }
     if quote {
-        inner.x = inner.x.max(inner_max.min(260.0));
+        inner.x = inner
+            .x
+            .max(inner_max.min(quote_width(painter, state, &m.body)));
         inner.y += QUOTE_HEIGHT + QUOTE_GAP;
     }
     if !sender_above && let Some(s) = &sender {
@@ -1537,10 +1723,171 @@ fn layout_group(
         below: below_height(m, spec, media),
         gap: f32::from(spec.gap),
         divider: spec.divider,
+        poll_pill: false,
+        poll_link: None,
+        more,
     }
 }
 
-fn paint_header(ui: &Ui, window: &MessageWindow, rect: Rect) {
+/// The width the quote block of a reply needs: its text left (11), the longer of the quoted
+/// name and line, and 8 on the right (an attached picture takes 48 more).
+fn quote_width(painter: &egui::Painter, state: &State, body: &MessageBody) -> f32 {
+    let Some(quote) = parts::quote_of(body) else {
+        return 0.0;
+    };
+    let name = quote
+        .sender
+        .as_ref()
+        .map_or(t("common.reply"), |s| state.display_name(s));
+    let first = quote.text.lines().next().unwrap_or_default();
+    let head = painter
+        .layout_no_wrap(name.to_owned(), theme::semibold(13.0), Color32::BLACK)
+        .size()
+        .x;
+    let line = painter
+        .layout_no_wrap(first.to_owned(), theme::regular(13.0), Color32::BLACK)
+        .size()
+        .x;
+    let thumb = if quote.thumb_url.is_some() { 48.0 } else { 0.0 };
+    (11.0 + thumb + head.max(line) + 8.0).max(MIN_QUOTE_WIDTH)
+}
+
+/// Corner radius of a poll's card.
+const POLL_CARD_RADIUS: u8 = 12;
+
+/// Where the "View more" clicks of the frame are left for [`MessageLog::show`].
+fn expand_id() -> egui::Id {
+    egui::Id::NULL.with("zalor-log-expand")
+}
+
+/// The chart icon of a poll notice: three outlined bars in green, 14 px wide, whose left edge is
+/// at `left_centre.x` and whose baseline is 5 px under `left_centre.y`.
+fn paint_poll_icon(painter: &egui::Painter, left_centre: Pos2) {
+    let green = Color32::from_rgb(0x34, 0xb7, 0x63);
+    let base = left_centre.y + 4.8;
+    for (dx, width, height) in [(0.0, 3.8, 10.8), (5.4, 4.0, 14.6), (11.1, 3.4, 7.8)] {
+        let bar = Rect::from_min_size(
+            Pos2::new(left_centre.x + dx, base - height),
+            vec2(width, height),
+        );
+        painter.rect_stroke(
+            bar,
+            CornerRadius::same(2),
+            Stroke::new(1.2, green),
+            egui::StrokeKind::Inside,
+        );
+    }
+}
+
+/// The pill of a notice that names who did it is 36 px tall with their avatar in it.
+const NOTICE_AVATAR_HEIGHT: f32 = 36.0;
+
+/// A poll notice's pill: the green chart icon 10 px in and 14 wide, 11 px before the text; the
+/// "View" link 10 px after it; 10 px after the link. The text wraps this much narrower than a
+/// plain notice.
+const POLL_PILL_LEAD: f32 = 35.0;
+const POLL_LINK_GAP: f32 = 10.0;
+const POLL_PILL_TRAIL: f32 = 10.0;
+const POLL_PILL_EXTRA: f32 = 80.0;
+/// A question longer than this is cut in a poll notice and ends in an ellipsis.
+const POLL_NOTICE_QUESTION: usize = 24;
+/// The "View more" pill above a folded poll notice: its height, and with the room under it.
+const MORE_HEIGHT: f32 = 30.0;
+const MORE_BLOCK: f32 = MORE_HEIGHT + 17.0;
+
+/// A vote, change or close notice of a poll.
+fn is_poll_event(body: &MessageBody) -> bool {
+    matches!(
+        body,
+        MessageBody::Poll(zalor_model::Poll { event: Some(_), .. })
+    )
+}
+
+/// A poll notice's text with the question (what follows the first ": ") cut to
+/// [`POLL_NOTICE_QUESTION`] characters, and the byte range of the question in it.
+fn poll_event_text(text: &str) -> (String, Option<Range<usize>>) {
+    let Some(at) = text.find(": ") else {
+        return (text.to_owned(), None);
+    };
+    let head = &text[..at + 2];
+    let question = text[at + 2..].trim();
+    let question = if question.chars().count() > POLL_NOTICE_QUESTION {
+        let cut: String = question.chars().take(POLL_NOTICE_QUESTION).collect();
+        format!("{}\u{2026}", cut.trim_end())
+    } else {
+        question.to_owned()
+    };
+    let range = head.len()..head.len() + question.len();
+    (format!("{head}{question}"), Some(range))
+}
+
+/// Whether a notice leads with its actor (the sender's name, or "You" for the account): it then
+/// gets the actor's avatar in its pill.
+fn notice_avatar(state: &State, m: &Message) -> bool {
+    if m.sender.as_str().is_empty() || is_poll_event(&m.body) {
+        return false;
+    }
+    let Some(text) = parts::notice_text(&m.body) else {
+        return false;
+    };
+    text.starts_with(state.display_name(&m.sender))
+        || (m.outgoing && text.starts_with(t("chats.you")))
+}
+
+/// The picture of a notice's actor: their profile's, or the account's own.
+fn notice_avatar_url<'a>(state: &'a State, m: &Message) -> Option<&'a str> {
+    state
+        .profile(&m.sender)
+        .and_then(|p| p.avatar_url.as_deref())
+        .or_else(|| {
+            state
+                .account()
+                .filter(|a| a.user_id == m.sender)
+                .and_then(|a| a.avatar_url.as_deref())
+        })
+}
+
+/// Byte ranges of a notice that are names, drawn semibold: the actor at the start and whoever
+/// follows the last " by ".
+fn notice_bold(state: &State, m: &Message, text: &str) -> Vec<std::ops::Range<usize>> {
+    let mut bold = Vec::new();
+    let name = state.display_name(&m.sender);
+    if !name.is_empty() && text.starts_with(name) {
+        bold.push(0..name.len());
+    }
+    if let Some(at) = text.rfind(" by ") {
+        let from = at + 4;
+        if from < text.len() {
+            bold.push(from..text.len());
+        }
+    }
+    bold
+}
+
+/// Whether the top of the log is the group intro: a group whose history starts on screen.
+fn has_intro(window: &MessageWindow, group: bool) -> bool {
+    group && !window.has_older() && !window.is_loading_older() && window.notice().is_none()
+}
+
+fn header_height(window: &MessageWindow, group: bool) -> f32 {
+    if has_intro(window, group) {
+        INTRO_HEIGHT
+    } else {
+        HEADER
+    }
+}
+
+fn paint_header(ui: &Ui, state: &State, conv: &ConvId, window: &MessageWindow, rect: Rect) {
+    let group = state
+        .conversation(conv)
+        .filter(|c| c.is_group())
+        .map(|c| (c.name.clone(), c.kind.clone()));
+    if let Some((name, kind)) = group
+        && has_intro(window, true)
+    {
+        paint_intro(ui, state, conv, &name, &kind, rect);
+        return;
+    }
     let text = if let Some(notice) = window.notice() {
         notice
     } else if window.is_loading_older() {
@@ -1558,6 +1905,101 @@ fn paint_header(ui: &Ui, window: &MessageWindow, rect: Rect) {
             theme::regular(12.0),
             theme::palette(ui).text_secondary,
         );
+    }
+}
+
+/// The group's name and up to seven member avatars in two rows of four, the last cell being
+/// "+N" when there are more members than cells.
+fn paint_intro(
+    ui: &Ui,
+    state: &State,
+    conv: &ConvId,
+    name: &str,
+    kind: &zalor_model::ConversationKind,
+    rect: Rect,
+) {
+    let p = theme::palette(ui);
+    let total = match kind {
+        zalor_model::ConversationKind::Group { member_count } => *member_count as usize,
+        zalor_model::ConversationKind::Direct { .. } => 0,
+    };
+    ui.painter().text(
+        Pos2::new(rect.center().x, rect.min.y + 26.0),
+        Align2::CENTER_CENTER,
+        name,
+        theme::semibold(22.0),
+        p.text,
+    );
+    // Who to show: the loaded member list, else the first members the chat list carries.
+    let people: Vec<(String, String, Option<String>)> =
+        if let Some(members) = state.composer().members(conv) {
+            members
+                .members
+                .iter()
+                .take(INTRO_CELLS)
+                .map(|u| {
+                    (
+                        state.display_name(u).to_owned(),
+                        u.as_str().to_owned(),
+                        state.profile(u).and_then(|p| p.avatar_url.clone()),
+                    )
+                })
+                .collect()
+        } else {
+            state
+                .conversation(conv)
+                .map(|c| {
+                    c.top_members
+                        .iter()
+                        .map(|m| {
+                            (
+                                m.name.clone(),
+                                m.user_id.as_str().to_owned(),
+                                m.avatar_url.clone(),
+                            )
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
+    let shown = if total > INTRO_CELLS || total == 0 {
+        people.len().min(INTRO_CELLS - 1)
+    } else {
+        people.len().min(INTRO_CELLS)
+    };
+    let more = total.saturating_sub(shown);
+    let cells = shown + usize::from(more > 0 && shown < INTRO_CELLS);
+    let pitch = 70.0;
+    for i in 0..cells {
+        let (row, col) = (i / 4, i % 4);
+        #[expect(clippy::cast_precision_loss, reason = "four columns")]
+        let center = Pos2::new(
+            rect.center().x + (col as f32 - 1.5) * pitch,
+            rect.min.y + 84.0 + row as f32 * 71.0,
+        );
+        if let Some((name, id, url)) = people.get(i).filter(|_| i < shown) {
+            avatar::Avatar::new(name, id).url(url.as_deref()).paint(
+                ui,
+                state,
+                center,
+                INTRO_AVATAR,
+            );
+        } else {
+            ui.painter()
+                .circle_filled(center, INTRO_AVATAR / 2.0, p.input_bg);
+            ui.painter().circle_stroke(
+                center,
+                INTRO_AVATAR / 2.0 - 0.5,
+                Stroke::new(1.0, p.divider),
+            );
+            ui.painter().text(
+                center,
+                Align2::CENTER_CENTER,
+                format!("+{more}"),
+                theme::regular(26.0),
+                p.text_secondary,
+            );
+        }
     }
 }
 
@@ -1592,13 +2034,13 @@ fn paint_pill(
 
 /// A bubble's fill with the reference's shadow: a faint halo and a 1 px line under it (and the
 /// dark theme's inset ring).
-fn paint_bubble_frame(ui: &Ui, rect: Rect, fill: Color32) {
+fn paint_bubble_frame(ui: &Ui, rect: Rect, fill: Color32, corner: u8) {
     let p = theme::palette(ui);
     let painter = ui.painter();
-    let radius = CornerRadius::same(RADIUS);
+    let radius = CornerRadius::same(corner);
     painter.rect_filled(
         rect.expand(1.0),
-        CornerRadius::same(RADIUS + 1),
+        CornerRadius::same(corner + 1),
         p.bubble_halo,
     );
     painter.rect_filled(rect.translate(vec2(0.0, 1.0)), radius, p.bubble_shadow);
@@ -1615,6 +2057,7 @@ fn paint_bubble_frame(ui: &Ui, rect: Rect, fill: Color32) {
 
 /// Paints the row of `group[0]`; `group` is the row's message and, for an album, the rows its
 /// grid shows.
+#[expect(clippy::too_many_lines, reason = "every kind of row")]
 fn paint_row(
     ui: &Ui,
     state: &State,
@@ -1649,32 +2092,104 @@ fn paint_row(
         );
         y += extras::DIVIDER_HEIGHT;
     }
+    if let Some(more) = &layout.more {
+        // Folded poll notices: a white pill that shows them.
+        let pill = Rect::from_center_size(
+            Pos2::new(rect.center().x, y + MORE_HEIGHT / 2.0),
+            vec2(more.size().x + 28.0, MORE_HEIGHT),
+        );
+        painter.rect_filled(pill, CornerRadius::from(MORE_HEIGHT / 2.0), p.notice_bg);
+        painter.galley(
+            pill.center() - more.size() / 2.0,
+            more.clone(),
+            Color32::PLACEHOLDER,
+        );
+        let click = ui
+            .interact(pill, ui.scope_id().with(("more", m.uid)), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        if click.clicked() {
+            ui.data_mut(|d| {
+                d.get_temp_mut_or_default::<Vec<u64>>(expand_id())
+                    .push(m.uid);
+            });
+            ui.ctx().request_repaint();
+        }
+        y += MORE_BLOCK;
+    }
     match layout.visual {
         Visual::Hidden => return Vec::new(),
         Visual::Notice => {
+            let mut actions = Vec::new();
             let pill = Rect::from_center_size(
                 Pos2::new(rect.center().x, y + layout.bubble.y / 2.0),
                 layout.bubble,
             );
-            painter.rect_filled(pill, CornerRadius::same(16), p.notice_bg);
+            painter.rect_filled(
+                pill,
+                CornerRadius::same(if pill.height() <= NOTICE_AVATAR_HEIGHT + 0.5 {
+                    18
+                } else {
+                    16
+                }),
+                p.notice_bg,
+            );
+            let mut center = pill.center();
+            if notice_avatar(state, m) {
+                // The actor's avatar, with the text to its right.
+                let at = Pos2::new(pill.min.x + 8.0 + 12.0, pill.center().y);
+                avatar::Avatar::new(state.display_name(&m.sender), m.sender.as_str())
+                    .url(notice_avatar_url(state, m))
+                    .paint(ui, state, at, 24.0);
+                center.x = pill.min.x + 40.0 + layout.body.size().x / 2.0;
+            }
+            if layout.poll_pill {
+                paint_poll_icon(painter, Pos2::new(pill.min.x + 10.0, pill.center().y));
+                center.x = pill.min.x + POLL_PILL_LEAD + layout.body.size().x / 2.0;
+            }
             // A centred galley's rect is not anchored at its origin: place its centre, not its
             // top-left, on the pill's centre.
             painter.galley(
-                pill.center() - layout.body.rect.center().to_vec2(),
+                center - layout.body.rect.center().to_vec2(),
                 layout.body.clone(),
                 Color32::PLACEHOLDER,
             );
-            return Vec::new();
+            if let Some((link, poll)) = &layout.poll_link {
+                let at = Rect::from_min_size(
+                    Pos2::new(
+                        pill.min.x + POLL_PILL_LEAD + layout.body.size().x + POLL_LINK_GAP,
+                        pill.center().y - link.size().y / 2.0,
+                    ),
+                    link.size(),
+                );
+                painter.galley(at.min, link.clone(), Color32::PLACEHOLDER);
+                let click = ui
+                    .interact(
+                        at.expand(4.0),
+                        ui.scope_id().with(("poll-view", m.uid)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if click.clicked() {
+                    actions.push(LogAction::Poll {
+                        poll: *poll,
+                        action: PollAction::Details,
+                    });
+                }
+            }
+            return actions;
         }
         _ => {}
     }
 
-    let x = if m.outgoing {
+    let x = if layout.live_poll.is_some() || live_poll_id(&m.body).is_some() {
+        // The poll's card stands in the middle of the log.
+        rect.center().x - layout.bubble.x / 2.0
+    } else if m.outgoing {
         rect.max.x - EDGE - layout.bubble.x
     } else {
         rect.min.x + EDGE + AVATAR_COLUMN
     };
-    let admin = admin_role(state, conv, m);
+    let admin = admin_role(state, conv, m).filter(|_| live_poll_id(&m.body).is_none());
     if spec.avatar {
         let center = Pos2::new(rect.min.x + EDGE + AVATAR / 2.0, y + AVATAR / 2.0);
         avatar::Avatar::new(state.display_name(&m.sender), m.sender.as_str())
@@ -1706,7 +2221,16 @@ fn paint_row(
         } else {
             p.bubble_other
         };
-        paint_bubble_frame(ui, bubble, fill);
+        paint_bubble_frame(
+            ui,
+            bubble,
+            fill,
+            if live_poll_id(&m.body).is_some() {
+                POLL_CARD_RADIUS
+            } else {
+                RADIUS
+            },
+        );
     }
     if admin.is_some() {
         // `.card.admin`: a 1 px `--border-highlight` outline around the bubble or the media.
@@ -2302,7 +2826,7 @@ fn paint_below(
     }
     if let Some(meta) = media_meta {
         let mut top = bubble.max.y;
-        if m.outgoing || !spec.time || !m.reactions.is_empty() {
+        if m.outgoing || spec.time || !m.reactions.is_empty() {
             top += REACT_SPACE;
         }
         let x = if m.outgoing {
@@ -2361,6 +2885,7 @@ fn hover_actions(
         && (hovered
             || response.context_menu_opened()
             || reactions::palette_open(ui, m.uid)
+            || !m.reactions.is_empty()
             || last_incoming(state, conv) == Some(m.uid))
         && let Some(pick) = reactions::react_button(ui, m.uid, like, current, has_mine)
     {
@@ -3143,8 +3668,8 @@ mod tests {
                     "{:?}",
                     plain.bubble
                 );
-                // Others' rows without a time keep room for the react button under them.
-                assert!((plain.below - REACT_SPACE).abs() < 0.01);
+                // Others' rows without a time or reactions need no room under them.
+                assert!(plain.below.abs() < 0.01);
                 // The reacted row ends its block: time inside, room for its chip below.
                 assert!(reacted.meta.is_some() && (reacted.below - REACT_SPACE).abs() < 0.01);
                 // The newest own row carries the status pill instead.
@@ -3217,6 +3742,130 @@ mod tests {
         assert!((pill.center().x - text.center().x).abs() < 0.6);
         assert!((pill.center().x - row.center().x).abs() < 0.6);
         assert!(pill.min.y >= row.min.y && pill.max.y <= row.max.y);
+    }
+
+    fn poll_event(uid: u64, poll: i64, minutes: i64) -> Message {
+        let mut m = msg(uid, "lan", minutes, false);
+        m.body = MessageBody::Poll(zalor_model::Poll {
+            question: String::new(),
+            event: Some("Lan voted in the poll: Lunch".into()),
+            poll_id: Some(poll),
+        });
+        m
+    }
+
+    /// Vote notices of one poll that follow each other fold into the last, which gets the
+    /// "View more" pill; the pill shows them again, and they keep a separator that was theirs.
+    #[test]
+    fn poll_notices_of_one_poll_fold_into_the_last() {
+        let mut messages = vec![
+            msg(1, "an", 0, false),
+            poll_event(2, 7, 1),
+            poll_event(3, 7, 2),
+            poll_event(4, 7, 3),
+            // Another poll, then a message: no run longer than one.
+            poll_event(5, 8, 4),
+            msg(6, "an", 5, false),
+            // A day later: the separator belongs to the first of the next run.
+            poll_event(7, 7, 24 * 60),
+            poll_event(8, 7, 24 * 60 + 1),
+        ];
+        let refs: Vec<&Message> = messages.iter().collect();
+        let folded = row_specs_with(&refs, true, None, &HashSet::new());
+        let hidden: Vec<bool> = folded.iter().map(|s| s.hidden).collect();
+        assert_eq!(
+            hidden,
+            [false, true, true, false, false, false, true, false]
+        );
+        let more: Vec<bool> = folded.iter().map(|s| s.more).collect();
+        assert_eq!(more, [false, false, false, true, false, false, false, true]);
+        assert!(
+            matches!(folded[7].separator, Some(Separator::Day(_))),
+            "the day's separator moved to the notice that is shown"
+        );
+        assert!(folded[6].separator.is_none());
+
+        // Expanded: every notice shows, no pill.
+        let open: HashSet<u64> = [4, 8].into();
+        let shown = row_specs_with(&refs, true, None, &open);
+        assert!(shown.iter().all(|s| !s.hidden && !s.more));
+        assert!(matches!(shown[6].separator, Some(Separator::Day(_))));
+
+        // Notices without a poll id are never folded.
+        for m in &mut messages {
+            if let MessageBody::Poll(p) = &mut m.body {
+                p.poll_id = None;
+            }
+        }
+        let refs: Vec<&Message> = messages.iter().collect();
+        assert!(
+            row_specs_with(&refs, true, None, &HashSet::new())
+                .iter()
+                .all(|s| !s.hidden && !s.more)
+        );
+    }
+
+    #[test]
+    fn a_folded_row_has_the_pill_in_its_height_and_the_hidden_ones_none() {
+        let messages = [poll_event(1, 7, 0), poll_event(2, 7, 1)];
+        let refs: Vec<&Message> = messages.iter().collect();
+        let folded = row_specs_with(&refs, true, None, &HashSet::new());
+        let plain = RowSpec {
+            more: false,
+            ..folded[1]
+        };
+        assert!(
+            (estimate_height(&messages[1], folded[1], 800.0)
+                - estimate_height(&messages[1], plain, 800.0)
+                - MORE_BLOCK)
+                .abs()
+                < 0.01
+        );
+        assert_ne!(
+            folded[1].key(&messages[1], 800.0, 0),
+            plain.key(&messages[1], 800.0, 0)
+        );
+        assert!(estimate_height(&messages[0], folded[0], 800.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn a_poll_notice_cuts_a_long_question() {
+        let (text, question) = poll_event_text("An voted in the poll: Which seat do you want?");
+        assert_eq!(text, "An voted in the poll: Which seat do you want?");
+        let range = question.unwrap();
+        assert_eq!(&text[range], "Which seat do you want?");
+        let (text, question) =
+            poll_event_text("An closed the poll: A question that is much too long for a pill");
+        assert_eq!(text, "An closed the poll: A question that is much\u{2026}");
+        assert_eq!(&text[question.unwrap()], "A question that is much\u{2026}");
+        assert_eq!(
+            poll_event_text("No colon here"),
+            ("No colon here".into(), None)
+        );
+    }
+
+    /// A created poll that names its board poll stands alone in the middle of the log: no
+    /// avatar, no name, no time. One without an id is an ordinary bubble.
+    #[test]
+    fn a_poll_card_stands_alone() {
+        let mut card = msg(1, "lan", 0, false);
+        card.body = MessageBody::Poll(zalor_model::Poll {
+            question: "Lunch?".into(),
+            event: None,
+            poll_id: Some(7),
+        });
+        let mut plain = card.clone();
+        plain.uid = 2;
+        plain.body = MessageBody::Poll(zalor_model::Poll {
+            question: "Lunch?".into(),
+            event: None,
+            poll_id: None,
+        });
+        let s = specs(&[card.clone(), plain.clone()], true);
+        assert!(!s[0].avatar && !s[0].sender && !s[0].time);
+        assert!(s[1].avatar && s[1].sender && s[1].time);
+        assert!(s[1].new_run, "the card ends the block before the bubble");
+        assert!(stands_alone(&card.body) && !stands_alone(&plain.body));
     }
 
     #[test]
@@ -3668,7 +4317,9 @@ mod tests {
         let rows = log.rows.as_ref().unwrap();
         let starts: Vec<NaiveDate> = rows.day_starts.iter().map(|(_, d)| *d).collect();
         assert!(starts.len() > 20, "{} days", starts.len());
-        let sticky = log.frame.sticky.expect("a day sticks at the bottom");
+        // The pill only shows while the user scrolls, so scroll before expecting it.
+        scroll_up(&ctx, &mut log, &state);
+        let sticky = log.frame.sticky.expect("a day sticks after scrolling");
         assert!(starts.contains(&sticky));
         scroll_up(&ctx, &mut log, &state);
         assert!(log.frame.sticky.is_some());

@@ -82,7 +82,48 @@ runtime, as the web client does, and caches them per user.
 Lookup tolerates U+FE0F differences (`EmojiSheet::cell`): exact key, then the key without
 variation selectors, then with one after the first character.
 
-## 5. Live check (read-only)
+## 5. The picker's order (research notes, 2026-12-11)
+
+- **[V]** The official picker (PC bundle, component with `STR_EMOJI_ZALO`, `STR_EMOJI_PEOPLE`, ...)
+  builds its list from the key order of `emojiMapPos` (the same table the web bundle has as module
+  `owK0`, 2735 keys): it skips entries 87 to 145 (counted from 1) and the hidden codes `:-|`,
+  `:+`, `;8`, `/-jj`, `/-JJ`, and stops at 1440. Sections start at offsets 0 (Zalo), 86 (People),
+  290, 437, 504, 561, 676, 854 and 1124 (Flags). 8 emoji per row.
+- **[V]** So "Zalo" is the first 86 keys: `:)`, `:~`, `:b`, `:')`, `8-)`, `:-((`, `:$`, `:3`, `:z`,
+  ... up to `/-no`, `/-bad`, `/-loveu`. They are the 88 cells of sheet columns 42 to 44
+  (column-major: column 42 rows 1-41, column 43 rows 1-41, column 44 rows 1-6); `:-|` and `:+`
+  are the two hidden ones. The grid of picture-4 matches this order cell for cell.
+- **[V]** A picker item is `<span class="emoji-sizer" style="background-size: 5100% auto;
+  background-position: X% Y%; width: 26px; height: 26px; margin: -1px">:d</span>`; `:d` is
+  `82% 0%`: zero-based column 41 of 51 (`82 / 100 * 50`), row 0, i.e. `emojiRC[":d"] = "42 1"`.
+  The inverse is `x% = (col-1) / 50 * 100`, `y% = (row-1) / 40 * 100`.
+- zalor writes down only these facts by hand: `zalor_model::emoji_set::ZALO_SET` (88 codes in
+  picker order with their cells), the sheet URL and the 51 columns. The Unicode emoji cells still
+  come from the web bundle at runtime (section 4); the Unicode categories of the picker use
+  zalor's own generated table (`emoji_data.rs`), not Zalo's order.
+- Picking a Zalo emoticon inserts its code (`:d`), which is what the official client sends and
+  other clients draw from the sheet; picking a Unicode emoji inserts that emoji.
+
+### Offline, tests and fallbacks
+
+What is drawn for an emoji: Zalo's sheet if it has the cell, else zalor's own procedural art
+(`emoji_art/faces.rs`, nothing traced from the sheet), else the emoji font. Tests use a synthetic
+sheet built in the test (a 51 x 41 grid of 2 px cells), never Zalo's image. If the bundle
+changes shape so the table cannot be read, `load_with_fallback` still downloads the sheet from
+the known URL and uses the built-in table of Zalo's own emoticons (Unicode emoji then use the
+fonts until a later start finds the table). The request is cookie-less with a generic user agent.
+
+To look at the real sheet in a headless render (the sheet is never committed; it must be fetched
+by hand into an empty folder, with `cells.tsv` holding `key<TAB>col<TAB>row` lines from the
+bundle's `emojiRC`):
+
+```sh
+ZALOR_EMOJI_SPRITE_DIR=/tmp/zemoji-sprite ZALOR_SNAPSHOT_DIR=/tmp/zemoji-out \
+  ZALOR_SNAPSHOT_ONLY=emoji-recent,emoji-inline \
+  cargo test -p zalor-ui --release snapshot_new_screens
+```
+
+## 6. Live check (read-only)
 
 ```sh
 curl -sI 'https://chat.zalo.me/assets/emoji.1e7786c93c8a0c1773f165e2de2fd129.png'   # 200 image/png

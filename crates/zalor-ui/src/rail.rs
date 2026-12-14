@@ -24,8 +24,14 @@ pub enum RailAction {
     Section(Section),
     Account,
     Settings,
+    /// Open the "My Cloud" conversation.
+    Cloud,
     /// Collapse or expand the chat-list sidebar.
     ToggleSidebar,
+}
+
+fn is_cloud(c: &zalor_model::Conversation) -> bool {
+    c.special == zalor_model::SpecialChat::MyCloud
 }
 
 /// The rail badge: the count, capped at "5+" like the reference.
@@ -38,12 +44,18 @@ pub fn badge_label(unread: u32) -> Option<String> {
 }
 
 /// Draws the rail into `ui` (the whole rail panel).
+#[expect(clippy::too_many_lines, reason = "the avatar and the two tile stacks")]
 pub fn show(
     ui: &mut Ui,
     state: &State,
     section: Section,
     sidebar_collapsed: bool,
 ) -> Option<RailAction> {
+    let cloud = state
+        .active()
+        .and_then(|id| state.conversation(id))
+        .is_some_and(is_cloud);
+    let has_cloud = state.conversations().any(is_cloud);
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
@@ -74,19 +86,19 @@ pub fn show(
             action = Some(RailAction::Account);
         }
         ui.painter()
-            .circle_stroke(center, 20.5, (1.5, p.rail_icon.gamma_multiply(0.6)));
+            .circle_stroke(center, 20.5, (1.0, p.rail_icon.gamma_multiply(0.8)));
     }
 
-    let mut y = avatar_rect.max.y + 20.0;
+    let mut y = avatar_rect.max.y + 22.0;
     let tiles = [
         (
-            icons::CHAT_CIRCLE_DOTS,
+            Icon::Chat,
             t("rail.messages"),
             Section::Messages,
             badge_label(state.total_unread()),
         ),
         (
-            icons::ADDRESS_BOOK,
+            Icon::Glyph(icons::ADDRESS_BOOK),
             t("rail.contacts"),
             Section::Contacts,
             None,
@@ -94,42 +106,74 @@ pub fn show(
     ];
     for (icon, hint, target, badge) in tiles {
         let tile = Rect::from_min_size(Pos2::new(x - TILE.x / 2.0, y), TILE);
-        if self::tile(ui, tile, icon, hint, section == target, badge.as_deref()) {
+        // The cloud tile takes the highlight while My Cloud is the open conversation.
+        let selected = section == target && !(cloud && target == Section::Messages);
+        if self::tile(ui, tile, icon, hint, selected, badge.as_deref()) {
             action = Some(RailAction::Section(target));
         }
         y += TILE.y + 8.0;
     }
 
+    // The bottom stack, bottom up: settings, tools, storage, My Cloud (the official rail's
+    // order). Tools and storage have no screen in zalor yet.
+    let step = vec2(0.0, -(TILE.y + 8.0));
     let settings = Rect::from_min_size(
-        Pos2::new(x - TILE.x / 2.0, rect.max.y - 12.0 - TILE.y),
+        Pos2::new(x - TILE.x / 2.0, rect.max.y - 15.0 - TILE.y),
         TILE,
     );
     if tile(
         ui,
         settings,
-        icons::GEAR_SIX,
+        Icon::Glyph(icons::GEAR_SIX),
         t("info.settings"),
         false,
         None,
     ) {
         action = Some(RailAction::Settings);
     }
-    // Above Settings: the sidebar toggle, lit while the sidebar is shown.
-    let toggle = settings.translate(vec2(0.0, -(TILE.y + 8.0)));
-    let hint = if sidebar_collapsed {
-        t("rail.show_sidebar")
-    } else {
-        t("rail.hide_sidebar")
-    };
+    let tools = settings.translate(step);
+    tile(
+        ui,
+        tools,
+        Icon::Glyph(icons::BRIEFCASE),
+        t("rail.tools"),
+        false,
+        None,
+    );
+    let storage = tools.translate(step);
+    tile(
+        ui,
+        storage,
+        Icon::FolderCloud,
+        t("rail.storage"),
+        false,
+        None,
+    );
+    let cloud_tile = storage.translate(step);
     if tile(
         ui,
-        toggle,
-        icons::SIDEBAR_SIMPLE,
-        hint,
-        !sidebar_collapsed,
+        cloud_tile,
+        Icon::CloudZ,
+        t("special.cloud"),
+        cloud && section == Section::Messages,
         None,
-    ) {
-        action = Some(RailAction::ToggleSidebar);
+    ) && has_cloud
+    {
+        action = Some(RailAction::Cloud);
+    }
+    // The chat list's toggle (Ctrl+Shift+B) shows up on the rail only while the list is hidden.
+    if sidebar_collapsed {
+        let toggle = cloud_tile.translate(step);
+        if tile(
+            ui,
+            toggle,
+            Icon::Glyph(icons::SIDEBAR_SIMPLE),
+            t("rail.show_sidebar"),
+            true,
+            None,
+        ) {
+            action = Some(RailAction::ToggleSidebar);
+        }
     }
     action
 }
@@ -169,18 +213,18 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     }
     let tiles = [
         (
-            icons::CHAT_CIRCLE_DOTS,
+            Icon::Chat,
             t("rail.messages"),
             Some(Section::Messages),
             badge_label(state.total_unread()),
         ),
         (
-            icons::ADDRESS_BOOK,
+            Icon::Glyph(icons::ADDRESS_BOOK),
             t("rail.contacts"),
             Some(Section::Contacts),
             None,
         ),
-        (icons::GEAR_SIX, t("info.settings"), None, None),
+        (Icon::Glyph(icons::GEAR_SIX), t("info.settings"), None, None),
     ];
     for (i, (icon, hint, target, badge)) in tiles.into_iter().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "three tiles")]
@@ -193,7 +237,74 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     action
 }
 
-fn tile(ui: &Ui, rect: Rect, icon: &str, hint: &str, selected: bool, badge: Option<&str>) -> bool {
+/// What a rail tile shows.
+#[derive(Clone, Copy)]
+enum Icon {
+    Glyph(&'static str),
+    /// The Messages bubble: solid when its tile is selected, an outline otherwise.
+    Chat,
+    /// A cloud with a "Z" in it: My Cloud.
+    CloudZ,
+    /// A folder with a small cloud at its corner: cloud storage.
+    FolderCloud,
+}
+
+fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon, selected: bool) {
+    let white = p.rail_icon;
+    if matches!(icon, Icon::Chat) {
+        crate::widgets::locator(painter, at, icons::CHAT_CIRCLE_DOTS);
+    }
+    let glyph = |c: Pos2, g: &str, size: f32, color| {
+        painter.text(
+            c,
+            Align2::CENTER_CENTER,
+            g,
+            FontId::proportional(size),
+            color,
+        );
+    };
+    match icon {
+        Icon::Glyph(g) => glyph(at, g, 28.0, white),
+        Icon::Chat if !selected => glyph(at, icons::CHAT_CIRCLE_TEXT, 28.0, white),
+        Icon::Chat => {
+            // A solid bubble with a tail at the lower left and two bars of the tile's colour.
+            painter.circle_filled(at + vec2(1.0, -1.0), 10.5, white);
+            painter.add(egui::Shape::convex_polygon(
+                vec![
+                    at + vec2(-8.0, 4.0),
+                    at + vec2(-12.0, 12.0),
+                    at + vec2(-2.0, 9.5),
+                ],
+                white,
+                egui::Stroke::NONE,
+            ));
+            for (dy, w) in [(-3.0, 9.0), (1.0, 7.0)] {
+                painter.rect_filled(
+                    Rect::from_min_size(at + vec2(-3.5, dy - 1.0), vec2(w, 2.0)),
+                    CornerRadius::same(1),
+                    p.rail_active,
+                );
+            }
+        }
+        Icon::CloudZ => {
+            glyph(at, icons::CLOUD, 30.0, white);
+            painter.text(
+                at + vec2(0.0, 2.0),
+                Align2::CENTER_CENTER,
+                "Z",
+                theme::semibold(12.0),
+                white,
+            );
+        }
+        Icon::FolderCloud => {
+            glyph(at + vec2(-1.0, -1.0), icons::FOLDER, 30.0, white);
+            painter.circle_filled(at + vec2(7.0, 7.0), 7.5, p.rail_bg);
+            glyph(at + vec2(7.0, 7.5), icons::CLOUD, 15.0, white);
+        }
+    }
+}
+
+fn tile(ui: &Ui, rect: Rect, icon: Icon, hint: &str, selected: bool, badge: Option<&str>) -> bool {
     let p = theme::palette(ui);
     let response = ui
         .interact(rect, ui.scope_id().with(("rail", hint)), Sense::click())
@@ -209,13 +320,7 @@ fn tile(ui: &Ui, rect: Rect, icon: &str, hint: &str, selected: bool, badge: Opti
             p.rail_active.gamma_multiply(0.5),
         );
     }
-    painter.text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        icon,
-        FontId::proportional(24.0),
-        p.rail_icon,
-    );
+    paint_icon(painter, p, rect.center(), icon, selected);
     if let Some(badge) = badge {
         let label = painter.layout_no_wrap(
             badge.to_owned(),
@@ -223,14 +328,8 @@ fn tile(ui: &Ui, rect: Rect, icon: &str, hint: &str, selected: bool, badge: Opti
             egui::Color32::WHITE,
         );
         let size = vec2((label.size().x + 8.0).max(16.0), 16.0);
-        let badge_rect = Rect::from_center_size(rect.center() + vec2(12.0, -11.0), size);
-        painter.rect(
-            badge_rect,
-            CornerRadius::same(8),
-            p.badge,
-            (1.5, p.rail_bg),
-            egui::StrokeKind::Outside,
-        );
+        let badge_rect = Rect::from_center_size(rect.center() + vec2(9.5, -12.0), size);
+        painter.rect_filled(badge_rect, CornerRadius::same(8), p.badge);
         painter.galley(
             badge_rect.center() - label.size() / 2.0,
             label,

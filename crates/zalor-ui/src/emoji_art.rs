@@ -14,9 +14,20 @@
 //!
 //! Galleys stay valid when the sheet arrives (nothing in the layout depends on it), so cached
 //! row heights do not change.
+//!
+//! What is drawn for an emoji, first match wins:
+//!
+//! 1. Zalo's sprite sheet, when the client has downloaded it and it has a cell for the emoji;
+//! 2. zalor's own art in Zalo's style ([`faces`], drawn procedurally into a small atlas the first
+//!    time it is needed, no download): the common faces, the like, the heart. This is what shows
+//!    offline, before the sheet arrives and in headless tests;
+//! 3. the emoji font.
 
 use std::ops::Range;
 use std::sync::Arc;
+
+mod faces;
+mod raster;
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -29,6 +40,8 @@ use zalor_model::EmojiSheet;
 pub const TAIL_SIZE: f32 = 1.0;
 /// Sprites are this much larger than the text size, as in the official client.
 const SCALE: f32 = 1.25;
+/// See [`append_cluster`]: too small to see, big enough that sections do not merge.
+const NO_MERGE: f32 = 0.001;
 /// First code point of the emoticon markers (Supplementary Private Use Area-A, which no bundled
 /// font uses); marker `n` names `super::composer::shortcuts::EMOTICONS[n]`.
 const MARKER_BASE: u32 = 0xF_0000;
@@ -44,6 +57,12 @@ pub struct Installed {
 }
 
 impl Installed {
+    /// The texture of the whole sheet.
+    #[cfg(test)]
+    pub fn texture_id(&self) -> egui::TextureId {
+        self.texture.id()
+    }
+
     /// The texture coordinates of `key`'s cell.
     #[expect(clippy::cast_precision_loss, reason = "sheet sides are far below 2^23")]
     pub fn uv(&self, key: &str) -> Option<Rect> {
@@ -95,6 +114,80 @@ pub fn install(ctx: &Context, mut sheet: EmojiSheet) {
 /// The installed sheet, if any.
 pub fn installed(ctx: &Context) -> Option<Arc<Installed>> {
     ctx.data(|d| d.get_temp::<Arc<Installed>>(slot()))
+}
+
+// ---- zalor's own art ----------------------------------------------------------------------------
+
+/// The atlas of [`faces`]: [`OWN_COLUMNS`] pictures across, [`faces::CELL`] pixels each.
+struct Own {
+    texture: TextureHandle,
+    rows: usize,
+}
+
+const OWN_COLUMNS: usize = 10;
+
+impl Own {
+    #[expect(clippy::cast_precision_loss, reason = "atlas sides are tiny")]
+    fn uv(&self, c: char) -> Option<Rect> {
+        let n = faces::KEYS.iter().position(|k| *k == c)?;
+        let (col, row) = (n % OWN_COLUMNS, n / OWN_COLUMNS);
+        let (w, h) = (1.0 / OWN_COLUMNS as f32, 1.0 / self.rows as f32);
+        Some(Rect::from_min_size(
+            pos2(col as f32 * w, row as f32 * h),
+            vec2(w, h),
+        ))
+    }
+}
+
+fn build_own(ctx: &Context) -> Option<Own> {
+    let cell = faces::CELL;
+    let rows = faces::KEYS.len().div_ceil(OWN_COLUMNS);
+    let mut atlas = ColorImage::filled([cell * OWN_COLUMNS, cell * rows], Color32::TRANSPARENT);
+    for (n, c) in faces::KEYS.iter().enumerate() {
+        let Some(picture) = faces::render(*c) else {
+            continue;
+        };
+        let (x0, y0) = ((n % OWN_COLUMNS) * cell, (n / OWN_COLUMNS) * cell);
+        for y in 0..cell {
+            let from = y * cell;
+            let to = (y0 + y) * atlas.size[0] + x0;
+            atlas.pixels[to..to + cell].copy_from_slice(&picture.pixels[from..from + cell]);
+        }
+    }
+    let options = TextureOptions {
+        mipmap_mode: Some(egui::TextureFilter::Linear),
+        ..TextureOptions::LINEAR
+    };
+    let texture = crate::texture::load(ctx, "zalor-emoji-art", atlas, options)?;
+    Some(Own { texture, rows })
+}
+
+/// The atlas of zalor's own art, drawn on first use.
+fn own(ctx: &Context) -> Option<Arc<Own>> {
+    let id = Id::unique("zalor-emoji-own-art");
+    if let Some(found) = ctx.data(|d| d.get_temp::<Option<Arc<Own>>>(id)) {
+        return found;
+    }
+    let built = build_own(ctx).map(Arc::new);
+    ctx.data_mut(|d| d.insert_temp(id, built.clone()));
+    built
+}
+
+/// The code point whose own art stands for `key`: the emoji itself, or for a classic emoticon
+/// (`:)`, `/-heart`) the Unicode emoji it stands for.
+fn own_char(key: &str, fallback: &str) -> Option<char> {
+    let c = if key.is_ascii() {
+        faces::base_char(fallback)?
+    } else {
+        faces::base_char(key)?
+    };
+    faces::has(c).then_some(c)
+}
+
+/// Whether zalor draws `emoji` itself (what shows when there is no sheet).
+#[cfg(test)]
+fn has_art(emoji: &str) -> bool {
+    faces::base_char(emoji).is_some_and(faces::has)
 }
 
 // ---- finding emoji in text --------------------------------------------------------------------
@@ -207,7 +300,10 @@ fn append_cluster(job: &mut LayoutJob, cluster: &str, leading: f32, format: &Tex
     let mut head = format.clone();
     head.color = Color32::TRANSPARENT;
     head.underline = egui::Stroke::NONE;
-    job.append(&cluster[..first], leading, head);
+    // `LayoutJob::append` merges a section into the previous one when the format is the same and
+    // there is no leading space: two emoji in a row would become one section and one picture.
+    // A leading space of a thousandth of a point keeps them apart.
+    job.append(&cluster[..first], leading.max(NO_MERGE), head);
     if first < cluster.len() {
         job.append(&cluster[first..], 0.0, tail_format(format));
     }
@@ -329,8 +425,8 @@ pub fn spots(galley: &egui::Galley) -> Vec<Spot> {
     out
 }
 
-/// Draws the emoji of `galley` (painted at `pos`): from the sheet when it has them, else with
-/// the fonts in `fallback_color`.
+/// Draws the emoji of `galley` (painted at `pos`): from zalor's own art or the sheet when there
+/// is one, else with the fonts in `fallback_color`.
 pub fn paint(painter: &Painter, galley: &egui::Galley, pos: Pos2, fallback_color: Color32) {
     let spots = spots(galley);
     if spots.is_empty() {
@@ -339,49 +435,75 @@ pub fn paint(painter: &Painter, galley: &egui::Galley, pos: Pos2, fallback_color
     let sheet = installed(painter.ctx());
     for spot in spots {
         let rect = spot.rect.translate(pos.to_vec2());
-        draw(
-            painter,
-            sheet.as_deref(),
-            &spot.key,
-            &spot.fallback,
-            &spot.font,
-            rect,
-            fallback_color,
-        );
+        let what = What {
+            key: &spot.key,
+            fallback: &spot.fallback,
+            font: &spot.font,
+            side: None,
+        };
+        draw(painter, sheet.as_deref(), &what, rect, fallback_color);
     }
 }
 
+/// What [`draw`] shows.
+struct What<'a> {
+    key: &'a str,
+    fallback: &'a str,
+    font: &'a FontId,
+    /// The picture's side in points (default: the font size, a little larger).
+    side: Option<f32>,
+}
+
 /// Draws one emoji centred in `rect`.
-fn draw(
-    painter: &Painter,
-    sheet: Option<&Installed>,
-    key: &str,
-    fallback: &str,
-    font: &FontId,
-    rect: Rect,
-    color: Color32,
-) {
+fn draw(painter: &Painter, sheet: Option<&Installed>, what: &What, rect: Rect, color: Color32) {
+    let side = what
+        .side
+        .unwrap_or_else(|| (what.font.size * SCALE).min(rect.height().max(what.font.size)));
+    let target = Rect::from_center_size(rect.center(), Vec2::splat(side));
     if let Some(sheet) = sheet
-        && let Some(uv) = sheet.uv(key)
+        && let Some(uv) = sheet.uv(what.key)
     {
-        let side = (font.size * SCALE).min(rect.height().max(font.size));
-        let target = Rect::from_center_size(rect.center(), Vec2::splat(side));
         painter.image(sheet.texture.id(), target, uv, Color32::WHITE);
+    } else if let Some(c) = own_char(what.key, what.fallback)
+        && let Some(own) = own(painter.ctx())
+        && let Some(uv) = own.uv(c)
+    {
+        painter.image(own.texture.id(), target, uv, Color32::WHITE);
     } else {
         painter.text(
             rect.center(),
             Align2::CENTER_CENTER,
-            fallback,
-            font.clone(),
+            what.fallback,
+            what.font.clone(),
             color,
         );
     }
 }
 
-/// An emoji at `size` in a `cell`-sized square (picker, reaction palette): from the sheet when it
-/// has it, else with the emoji font. Clickable.
+/// An emoji at `size` in a `cell`-sized square (reaction palette): from zalor's art or the sheet
+/// when it has it, else with the emoji font. Clickable.
 pub fn button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Response {
-    let (rect, response) = ui.allocate_exact_size(Vec2::splat(cell), Sense::click());
+    button_in(ui, emoji, size, Vec2::splat(cell))
+}
+
+/// Draws the emoji with sheet key `key` as a `side` point picture centred in `rect` (the picker's
+/// 26 px pictures in their roomier cells), with no hover or click handling of its own. `fallback`
+/// is what the emoji font draws when neither the sheet nor zalor's art has it.
+pub fn sprite(ui: &Ui, key: &str, fallback: &str, rect: Rect, side: f32) {
+    let sheet = installed(ui.ctx());
+    let color = ui.visuals().text_color();
+    let font = FontId::proportional(side * 0.8);
+    let what = What {
+        key,
+        fallback,
+        font: &font,
+        side: Some(side),
+    };
+    draw(ui.painter(), sheet.as_deref(), &what, rect, color);
+}
+
+fn button_in(ui: &mut Ui, emoji: &str, size: f32, cell: Vec2) -> Response {
+    let (rect, response) = ui.allocate_exact_size(cell, Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             let p = crate::theme::palette(ui);
@@ -390,17 +512,15 @@ pub fn button(ui: &mut Ui, emoji: &str, size: f32, cell: f32) -> Response {
         let sheet = installed(ui.ctx());
         let color = ui.visuals().text_color();
         let font = FontId::proportional(size);
-        // Without the sheet, draw what the font can: the first code point.
+        // Without art, draw what the font can: the first code point.
         let fallback = emoji.chars().next().map(String::from).unwrap_or_default();
-        draw(
-            ui.painter(),
-            sheet.as_deref(),
-            emoji,
-            &fallback,
-            &font,
-            rect,
-            color,
-        );
+        let what = What {
+            key: emoji,
+            fallback: &fallback,
+            font: &font,
+            side: None,
+        };
+        draw(ui.painter(), sheet.as_deref(), &what, rect, color);
     }
     response.on_hover_cursor(egui::CursorIcon::PointingHand)
 }

@@ -45,7 +45,7 @@ impl StickerPanel {
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> (Option<StickerInfo>, Vec<Request>) {
         let mut requests = vec![Request::StickerPacks];
         let mut picked = None;
-        ui.set_width(4.0 * (CELL + 4.0) + 16.0);
+        ui.set_width(crate::emoji_picker::PANEL_WIDTH);
         let now = ui.input(|i| i.time);
         let edit = ui.add(
             egui::TextEdit::singleline(&mut self.search)

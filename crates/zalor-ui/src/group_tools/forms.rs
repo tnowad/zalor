@@ -1,21 +1,18 @@
 //! The creation and edit dialogs, laid out like Zalo PC's (`docs/re/group-tools.md` §2–4):
 //!
-//! - "Create poll": question (200 characters), options ("Option N", "+ Add option", 2..=30), then
-//!   the settings: deadline ("No due date" or a time), pin, multiple choice, adding options,
-//!   hide results until voted, hide voters.
+//! - "Create Poll": see [`super::poll_form`] (question, options, and the settings column the gear
+//!   opens).
 //! - "Create reminder" / "Edit reminder": content, time chips (15 min, 30 min, 9:00 tomorrow,
 //!   other), repeat.
 //! - "Create note" / "Edit note": content (3000 characters) and "Pin to the top of the chat".
 
-use crate::i18n::{t, tf};
+use crate::i18n::t;
 use egui::{Context, RichText, Ui};
-use zalor_model::group_tools::{
-    POLL_MAX_OPTIONS, POLL_MAX_QUESTION, PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT,
-    clean_note,
-};
+use zalor_model::group_tools::{PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT, clean_note};
 use zalor_model::{Command, ConvId, State, Timestamp, ToolCommand, UserId};
 
 use super::cards::{PollAction, poll_widget};
+use super::poll_form;
 use super::time::{Quick, TimeInput};
 use super::{Intent, ToolDialog};
 use crate::{modal, theme};
@@ -26,6 +23,10 @@ pub struct PollForm {
     pub draft: PollDraft,
     pub has_deadline: bool,
     pub deadline: TimeInput,
+    /// The right column (deadline and settings) is open: the gear in the footer.
+    pub settings_open: bool,
+    /// The month the deadline calendar shows (`None`: the picked date's, else this one).
+    pub picker_month: Option<(i32, u32)>,
     pub error: Option<String>,
 }
 
@@ -39,6 +40,8 @@ impl Default for PollForm {
                 quick: Quick::In15,
                 ..TimeInput::default()
             },
+            settings_open: false,
+            picker_month: None,
             error: None,
         }
     }
@@ -192,93 +195,6 @@ pub enum Outcome {
     Then(Intent),
 }
 
-fn poll_form(ui: &mut Ui, form: &mut PollForm, conv: &ConvId, now: Timestamp) -> Outcome {
-    body(ui, |ui| {
-        heading(ui, t("tools.poll_question"));
-        ui.add(
-            egui::TextEdit::multiline(&mut form.draft.question)
-                .id_salt("poll-question")
-                .hint_text(t("tools.enter_question"))
-                .char_limit(POLL_MAX_QUESTION)
-                .desired_rows(2)
-                .desired_width(f32::INFINITY),
-        );
-        ui.label(
-            RichText::new(format!(
-                "{}/{POLL_MAX_QUESTION}",
-                form.draft.question.chars().count()
-            ))
-            .size(11.0)
-            .weak(),
-        );
-        heading(ui, t("tools.options"));
-        let mut remove = None;
-        let count = form.draft.options.len();
-        egui::ScrollArea::vertical()
-            .max_height(220.0)
-            .id_salt("poll-options")
-            .show(ui, |ui| {
-                for (i, option) in form.draft.options.iter_mut().enumerate() {
-                    ui.horizontal(|ui| {
-                        ui.add(
-                            egui::TextEdit::singleline(option)
-                                .id_salt(("poll-option", i))
-                                .hint_text(tf("tools.option_n", &[("n", &(i + 1).to_string())]))
-                                .desired_width(ui.available_width() - 32.0),
-                        );
-                        if count > 2
-                            && ui
-                                .small_button("✕")
-                                .on_hover_text(t("common.remove"))
-                                .clicked()
-                        {
-                            remove = Some(i);
-                        }
-                    });
-                }
-            });
-        if let Some(i) = remove {
-            form.draft.options.remove(i);
-        }
-        if form.draft.options.len() < POLL_MAX_OPTIONS
-            && ui.link(t("tools.add_option_plus")).clicked()
-        {
-            form.draft.options.push(String::new());
-        }
-        ui.separator();
-        ui.checkbox(&mut form.has_deadline, t("tools.set_deadline"));
-        if form.has_deadline {
-            form.deadline.show(ui, "poll-deadline");
-        } else {
-            ui.weak(t("tools.no_due"));
-        }
-        heading(ui, t("tools.advanced"));
-        ui.checkbox(&mut form.draft.pin, t("tools.pin_top"));
-        ui.checkbox(&mut form.draft.multi, t("tools.multi_select"));
-        ui.add_enabled_ui(!form.draft.hide_results, |ui| {
-            let mut allow = form.draft.allow_add && !form.draft.hide_results;
-            if ui.checkbox(&mut allow, t("tools.members_add")).changed() {
-                form.draft.allow_add = allow;
-            }
-        });
-        heading(ui, t("tools.anonymous"));
-        ui.checkbox(&mut form.draft.hide_results, t("tools.hide_until"));
-        ui.checkbox(&mut form.draft.anonymous, t("tools.hide_voters"));
-        error(ui, form.error.as_ref());
-        match footer(ui, t("tools.create_poll")) {
-            (true, _) => Outcome::Close,
-            (_, true) => match form.submit(conv, now) {
-                Ok(c) => Outcome::Send(c),
-                Err(e) => {
-                    form.error = Some(e);
-                    Outcome::Open
-                }
-            },
-            _ => Outcome::Open,
-        }
-    })
-}
-
 fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, conv: &ConvId, now: Timestamp) -> Outcome {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
@@ -424,6 +340,9 @@ fn poll_details(
                     poll,
                 });
             }
+            if p.joined && p.is_open(now) && ui.button(t("tools.unvote")).clicked() {
+                outcome = Outcome::Then(super::cards::poll_intent(conv, poll, PollAction::Unvote));
+            }
             // The server checks who may lock (creator or admin); zalor offers it to the creator.
             if !p.closed
                 && me == Some(&p.creator)
@@ -492,10 +411,10 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
         ToolDialog::CreatePoll { conv, form } => modal::show(
             ctx,
             "zalor-create-poll",
-            t("tools.create_poll"),
-            440.0,
+            t("tools.poll_dialog"),
+            poll_form::width(form.settings_open),
             true,
-            |ui| poll_form(ui, form, conv, now),
+            |ui| poll_form::show(ui, form, conv, now),
         ),
         ToolDialog::Poll {
             conv,

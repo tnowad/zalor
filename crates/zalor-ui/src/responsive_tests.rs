@@ -192,7 +192,7 @@ fn layout_mode_follows_the_window_width() {
         assert_eq!(bench.app.mode(), mode, "at {width}");
         // The docked info panel shows only when wide; narrow has a back button instead of the
         // rail; the others have the rail and the chat list beside the conversation.
-        assert_eq!(painted(&output, "Group info"), mode == LayoutMode::Wide);
+        assert_eq!(painted(&output, "Group Info"), mode == LayoutMode::Wide);
         assert_eq!(
             painted(&output, icons::CARET_LEFT),
             mode == LayoutMode::Narrow
@@ -269,11 +269,11 @@ fn info_drawer_in_medium_layout() {
     let mut bench = Bench::new(model, vec2(1000.0, 700.0));
     open(&bench, "g:1");
     let output = frames(&mut bench, 2);
-    assert!(!painted(&output, "Group info"));
+    assert!(!painted(&output, "Group Info"));
     let pos = last_text_at(&frames(&mut bench, 1), icons::SIDEBAR_SIMPLE).expect("header toggle");
     let output = click_at(&mut bench, pos);
-    assert!(painted(&output, "Group info"), "{:?}", texts(&output));
-    let title = text_at(&output, "Group info").unwrap();
+    assert!(painted(&output, "Group Info"), "{:?}", texts(&output));
+    let title = text_at(&output, "Group Info").unwrap();
     assert!(
         title.x > 1000.0 - crate::info_panel::WIDTH,
         "on the right: {title:?}"
@@ -287,11 +287,11 @@ fn info_drawer_in_medium_layout() {
     };
     bench.run(vec![escape]);
     let output = frames(&mut bench, 2);
-    assert!(!painted(&output, "Group info"));
+    assert!(!painted(&output, "Group Info"));
     // Going wide docks it (open by default there).
     bench.size = vec2(1600.0, 900.0);
     let output = frames(&mut bench, 2);
-    assert!(painted(&output, "Group info"));
+    assert!(painted(&output, "Group Info"));
 }
 
 /// The list's width and the zoom reach the desktop hooks as preferences; saved ones apply.

@@ -554,7 +554,8 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
   1280 px, 10 fps, 1.5 Mb/s). **[V-engine]** The peer's `share_screen` control is assumed to be
   `params.type` 1 / 0 like `onoff_camera`. **[I]**
 - Group calls use 12044 and a separate share peer (UID = `shareScreenId`). **[V-engine]** zalor
-  shares on its camera stream instead (§10.5). **[I]**
+  opens that peer (§10.5 "Screen"); the 1-1 behaviour above (the screen replaces the camera in
+  the same stream) is also its fallback in a group call when 12044 gives no peer. **[I]**
 - zalor: `CallEngine::set_sharing` sends 12064 (connected calls only); the app swaps the camera
   for a screen source (`apps/zalor/src/video.rs` `ScreenCamera`, profile `screen_config`: up to
   1280x720, 10 fps, `maxShrScreenBr` or 1.5 Mb/s, a key frame at least every 5 s) and back. The
@@ -746,9 +747,34 @@ incoming: group_request -> 12439 -> ring
   feedback the SFU kept us on the members' lowest layer. PLI (type 15) per member, at most one a
   second. **[V-engine]**
 - **Screen.** The helper shares the screen on a second peer (its own socket, `InitZRTP`
-  (`[0, 0xff, 1, 0]`), `ZaviPing`, SSRC = the `shareScreenId` of 12044's answer). zalor does not
-  open that peer: in a group call the screen replaces our camera on our own stream and 12044 is
-  not sent. **[I]** (other clients show it as our camera).
+  (`[0, 0xff, 1, 0]`), `ZaviPing`, SSRC = the `shareScreenId` of 12044's answer).
+  **[V-engine]** zalor does the same, in this order (`zalo_call::group_share::ShareSession`,
+  `apps/zalor/src/real/call_group.rs`):
+  1. 12044 `{userId (our media UID), callId, hostCall, status 1, audiostate, videostate, data
+     {"shareScreenId":0}}`; `audiostate` / `videostate` as in 12098 (`videostate` 1 = camera
+     off). The values 0 for `shareScreenId` in the ask, and `status` 1 / 0, are **[I]**.
+  2. `shareScreenId` of the answer (in `data`, a nested `data` / `params`, as for 12433).
+  3. A second UDP socket; share `InitZRTP` (cmd 12, sub 4, `u32 0, u32 0, session, [0, 0xff, 1,
+     0]`, control header UID = the share UID **[I]**) to the SFU our own session joined **[I]**;
+     the reply's token goes on every later packet; retried 3 times a second.
+  4. `ZaviPing` (no extra) with the share UID every 5 s **[I]** (period as the group's).
+  5. The screen's video (H.264, `screen_config`: up to 1280x720, 10 fps, `maxShrScreenBr` or 1.5
+     Mb/s, key frame at least every 5 s) as PT 98 / 97 with SSRC = the share UID, our group
+     key (SRTP context of the share SSRC) and the camera's RTP extensions (abs-send-time,
+     transport-cc, SFU layer, capture time) **[I]**. Our camera goes on on the main peer
+     meanwhile, with its own preview off (the screen takes the local picture) **[I]**.
+  6. Stop: 12044 `status 0, data {"shareScreenId": id}`, then `EndCall` (cmd 3, payload callId)
+     under the share UID on the share peer **[I]**, and the camera preview is back. Leaving the
+     call while sharing sends the 12044 stop before 12438.
+  - **Fallback (the old behaviour).** 12044 failing, naming no `shareScreenId` (0 or absent), the
+    share socket not opening, or the SFU refusing / not answering the share `InitZRTP` (a
+    refusal at once, silence after 3 tries): no share peer; the screen replaces our camera on
+    our own stream as in 1-1 calls, our state still says camera on. When the SFU had named a
+    peer that is not used, 12044 status 0 is sent for it. **[I]**
+  - **What other members see is not verified**: that Zalo clients show the share peer as a
+    screen tile, and how they tell it from a member (the `shareScreenId` -> owner mapping is
+    unknown), needs a capture. zalor does not show other members' shared screens as a distinct
+    tile: a video stream whose SSRC is no member's UID is decoded into a feed nobody draws.
 
 ### 10.6 zalor's code
 
@@ -757,11 +783,17 @@ incoming: group_request -> 12439 -> ring
 | requests, controls, answers (12433 / 12044 / 12097), `callSetting` | `zalo_call::group` |
 | the state machine: dialling, ringing, accept / decline, members, greeting, ping, alone, cancel / leave / finish, joinable calls, invites | `zalo_call::group_call::GroupCallEngine` |
 | the SFU session: group `InitZRTP` with layout fallback, `ZaviPing`, `VidQual`, room / left, per-member SRTP or plain audio and video, speaking, our audio and paced camera, PLI, transport-cc | `zalo_call::group_media::GroupSession` |
+| the screen share peer: share `InitZRTP`, `ZaviPing`, paced screen video under `shareScreenId`, `EndCall`, PLI / FIR; the engine's 12044 state (`set_sharing`, `GroupMediaCommand::{ShareStart, ShareStop}`, `GroupEvent::ShareFailed`) | `zalo_call::group_share::ShareSession`, `GroupCallEngine` |
 | driver: signals of both families on one worker, one jitter buffer and decoder per member mixed to the speaker, one decode thread per member's camera | `apps/zalor/src/real/call_group.rs` |
 | model: `Call::group` (members, speaking), `OngoingGroupCall`, `CallCommand` / `CallUpdate` | `zalor_model::call`, `state/call_group.rs` |
 | UI: the header's call buttons start a group call in a group; the incoming group prompt (group, inviter, who is in it, our camera's preview); the grid (tiles, names, muted, ringing, a green ring while speaking); "group call in progress" banner with Join / Join with video | `zalor_ui` `call_bar.rs`, `video_view.rs` |
 
-Tests: `crates/zalo-call/tests/group.rs` (request shapes byte for byte, answers and controls,
+Tests: `crates/zalo-call/tests/group_share.rs` (12044 in the engine: ask, answer, failure, stop
+before the answer, leaving; the share peer against a fake SFU: init bytes, token, ping, SSRC and
+PT of the screen's packets, pacing, EndCall, PLI / FIR, refusal, retries, plain RTP),
+`apps/zalor/src/real/call_tests.rs` (`group_screen_share_*`: a group call through the driver
+against a localhost fake SFU: share peer opened, camera unaffected, stop, fallback without an id
+and on a refusal) and `crates/zalo-call/tests/group.rs` (request shapes byte for byte, answers and controls,
 the engine through outgoing / incoming / decline / join later / busy / cancel / ping errors /
 invites, and the session against a fake SFU: layout fallback, retries, per-member decryption,
 plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/call_group.rs`,
@@ -773,4 +805,8 @@ plain RTP, speaking, room and leave, pacing, `VidQual`), `zalor-model` `state/ca
   is accepted, the `ZaviPing` period.
 - 12043 `group/join` values and when the official clients send it; 12445 `group/state`'s answer
   (a better way to know whether a missed call is still going on).
-- The member tile size → layer request (`VidQual` ids) and the share peer.
+- The member tile size → layer request (`VidQual` ids).
+- Screen share on a capture: 12044's answer, the share peer's `InitZRTP` header UID and which
+  SFU it goes to, the `ZaviPing` period, whether `EndCall` (or just silence) ends it, the SRTP
+  context of the share SSRC, how members' share streams are announced (to show them as a tile),
+  and whether the camera may run next to the screen.

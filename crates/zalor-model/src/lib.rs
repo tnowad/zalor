@@ -17,6 +17,7 @@ mod content;
 mod domain;
 pub mod e2ee;
 pub mod emoji;
+pub mod emoji_set;
 mod event;
 pub mod group_admin;
 pub mod group_create;

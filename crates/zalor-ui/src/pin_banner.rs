@@ -248,28 +248,44 @@ fn paint_pin_text(
     painter.text(
         tile.center(),
         Align2::CENTER_CENTER,
-        icons::CHAT_CIRCLE_DOTS,
+        icons::CHAT_CIRCLE_TEXT,
         theme::regular(20.0),
         p.primary,
     );
     let text_left = rect.min.x + 44.0;
     let text_width = (rect.max.x - buttons - text_left).max(40.0);
     let heading =
-        painter.layout_no_wrap(t("pin.message").to_owned(), theme::semibold(13.0), p.text);
+        painter.layout_no_wrap(t("pin.message").to_owned(), theme::semibold(14.0), p.text);
     let sender = sender_name(state, pin);
+    let text = egui::TextFormat {
+        font_id: theme::regular(14.0),
+        color: p.text,
+        valign: egui::Align::Center,
+        ..egui::TextFormat::default()
+    };
     let mut job = egui::text::LayoutJob::default();
     if !sender.is_empty() {
-        job.append(
-            &format!("{sender}: "),
-            0.0,
-            egui::TextFormat::simple(theme::regular(13.0), p.text_secondary),
-        );
+        job.append(&format!("{sender}: "), 0.0, text.clone());
     }
-    job.append(
-        &pin.preview,
-        0.0,
-        egui::TextFormat::simple(theme::regular(13.0), p.text_secondary),
-    );
+    // A link shows its icon and "Link · address", other types the icon the chat list uses.
+    let (icon, body) = crate::chat_list::preview_parts(&pin.preview);
+    if let Some(icon) = icon {
+        job.append(
+            icon,
+            0.0,
+            egui::TextFormat {
+                font_id: egui::FontId::proportional(14.0),
+                ..text.clone()
+            },
+        );
+        job.append(" ", 0.0, text.clone());
+    }
+    let body = if icon == Some(icons::LINK) {
+        format!("{} · {body}", t("pin.link"))
+    } else {
+        body
+    };
+    job.append(&body, 0.0, text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let line = painter.layout_job(job);
     let top = rect.center().y - (heading.size().y + line.size().y + 2.0) / 2.0;

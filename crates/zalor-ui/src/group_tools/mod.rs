@@ -13,6 +13,7 @@
 
 pub mod cards;
 pub mod forms;
+mod poll_form;
 pub mod time;
 
 use crate::i18n::t;
@@ -188,12 +189,21 @@ pub struct GroupToolsUi {
     dialog: Option<ToolDialog>,
     /// The conversation whose board was asked for last.
     loaded_for: Option<ConvId>,
+    /// Whether the "Create Poll" dialog's settings column was open when it was last shown: the
+    /// next one opens the same way (kept for the session).
+    poll_settings_open: bool,
 }
 
 impl GroupToolsUi {
     #[cfg_attr(not(test), expect(dead_code, reason = "for the composer and tests"))]
     pub fn dialog(&self) -> Option<&ToolDialog> {
         self.dialog.as_ref()
+    }
+
+    /// The open dialog, to fill in a form from a snapshot test.
+    #[cfg(test)]
+    pub(crate) fn dialog_mut(&mut self) -> Option<&mut ToolDialog> {
+        self.dialog.as_mut()
     }
 
     /// Opens the creation dialog of `kind` for `conv` (the composer's "more" menu). Returns
@@ -207,12 +217,21 @@ impl GroupToolsUi {
             return false;
         }
         self.dialog = match kind {
-            ToolKind::Poll if group => Some(ToolDialog::create_poll(conv)),
+            ToolKind::Poll if group => Some(self.new_poll_dialog(conv)),
             ToolKind::Note if group => Some(ToolDialog::create_note(conv)),
             ToolKind::Reminder => Some(ToolDialog::create_reminder(conv)),
             ToolKind::Poll | ToolKind::Note => return false,
         };
         true
+    }
+
+    /// A "Create Poll" dialog laid out as the last one was.
+    fn new_poll_dialog(&self, conv: &ConvId) -> ToolDialog {
+        let mut dialog = ToolDialog::create_poll(conv);
+        if let ToolDialog::CreatePoll { form, .. } = &mut dialog {
+            form.settings_open = self.poll_settings_open;
+        }
+        dialog
     }
 
     /// Runs `intent`.
@@ -227,7 +246,10 @@ impl GroupToolsUi {
             {
                 None
             }
-            Intent::Open(dialog) => {
+            Intent::Open(mut dialog) => {
+                if let ToolDialog::CreatePoll { form, .. } = &mut dialog {
+                    form.settings_open = self.poll_settings_open;
+                }
                 let follow = match &dialog {
                     ToolDialog::Poll { conv, poll, .. } => {
                         Some(zalor_model::Command::GroupTools(ToolCommand::RefreshPoll {
@@ -302,7 +324,11 @@ impl GroupToolsUi {
         }
         if let Some(dialog) = &mut self.dialog {
             let keep_open = matches!(dialog, ToolDialog::Poll { .. });
-            match forms::show(ctx, dialog, core.state(), time_fmt::now()) {
+            let outcome = forms::show(ctx, dialog, core.state(), time_fmt::now());
+            if let ToolDialog::CreatePoll { form, .. } = dialog {
+                self.poll_settings_open = form.settings_open;
+            }
+            match outcome {
                 Outcome::Open => {}
                 Outcome::Close => self.dialog = None,
                 Outcome::Send(command) => {

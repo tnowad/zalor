@@ -26,7 +26,7 @@ use crate::{avatar, icons, media};
 /// Height of a reply quote block inside a bubble (8 px padding around a 13 px title and line,
 /// each on a 19.5 px line, 4 px apart), and its gap to the text.
 pub(crate) const QUOTE_HEIGHT: f32 = 59.0;
-pub(crate) const QUOTE_GAP: f32 = 8.0;
+pub(crate) const QUOTE_GAP: f32 = 4.0;
 /// Gap between album cells.
 const ALBUM_GAP: f32 = 2.0;
 const ALBUM_MAX_WIDTH: f32 = 360.0;
@@ -647,17 +647,42 @@ pub(crate) fn notice_wrap_width(width: f32) -> f32 {
     (width * 0.9 - 20.0).max(120.0)
 }
 
-/// A system line: 13 px, grey, centred, on 19.5 px lines.
-pub(crate) fn notice_galley(painter: &Painter, p: &Palette, text: &str, width: f32) -> Arc<Galley> {
-    let mut job = LayoutJob::simple(
-        text.to_owned(),
-        theme::regular(13.0),
-        p.text_secondary,
-        notice_wrap_width(width),
-    );
-    for section in &mut job.sections {
-        section.format.line_height = Some(19.5);
+/// A system line: 13 px, grey, centred, on 19.5 px lines; the `bold` byte ranges (names) are
+/// semibold.
+pub(crate) fn notice_galley(
+    painter: &Painter,
+    p: &Palette,
+    text: &str,
+    width: f32,
+    bold: &[std::ops::Range<usize>],
+) -> Arc<Galley> {
+    let mut job = LayoutJob::default();
+    let mut at = 0;
+    let part = |job: &mut LayoutJob, range: std::ops::Range<usize>, font: FontId| {
+        if range.is_empty() {
+            return;
+        }
+        job.append(
+            &text[range],
+            0.0,
+            egui::TextFormat {
+                font_id: font,
+                color: p.text_secondary,
+                line_height: Some(19.5),
+                ..egui::TextFormat::default()
+            },
+        );
+    };
+    for range in bold {
+        if range.start < at || range.end > text.len() {
+            continue;
+        }
+        part(&mut job, at..range.start, theme::regular(13.0));
+        part(&mut job, range.clone(), theme::semibold(13.0));
+        at = range.end;
     }
+    part(&mut job, at..text.len(), theme::regular(13.0));
+    job.wrap.max_width = notice_wrap_width(width);
     job.halign = egui::Align::Center;
     painter.layout_job(job)
 }

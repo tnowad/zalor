@@ -87,6 +87,7 @@ mod video_view;
 #[cfg(not(target_arch = "wasm32"))]
 mod video_viewer;
 mod voice;
+mod welcome;
 mod widget_card;
 mod widgets;
 mod window_state;

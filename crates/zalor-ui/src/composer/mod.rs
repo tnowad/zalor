@@ -19,6 +19,7 @@ pub mod action;
 mod draft;
 mod format;
 pub mod icons;
+mod panel;
 pub(crate) mod shortcuts;
 mod stickers;
 pub mod styled;
@@ -330,6 +331,7 @@ impl Composer {
         let mut actions = Vec::new();
         let mut sticker = None;
         let mut quick_pick = None;
+        let mut emoji: Option<String> = None;
         toolbar(
             ui,
             state,
@@ -337,6 +339,8 @@ impl Composer {
             group,
             &mut self.format,
             &mut self.stickers,
+            &mut self.emoji,
+            &mut emoji,
             &mut actions,
             &mut sticker,
             &mut out,
@@ -354,7 +358,6 @@ impl Composer {
         let suggesting = trig.is_some();
         let old = draft.text.clone();
         let mut like = false;
-        let mut emoji = None;
         let mut input_rect = ui.available_rect_before_wrap();
         ui.horizontal(|ui| {
             // Right of the input: the emoji and the like (or send) button, 36 px apart and 13 px
@@ -468,20 +471,28 @@ impl Composer {
                 }
                 output.response.request_focus();
             }
-            let button = crate::widgets::icon_button(
+            let button = crate::widgets::thin_icon_button(
                 ui,
-                crate::icons::SMILEY,
                 32.0,
                 t("composer.emoji"),
-                true,
                 false,
+                &|p, c, color| crate::widgets::thin_glyph(p, c, crate::icons::SMILEY, 25.0, color),
             );
+            if button.clicked() {
+                self.emoji.tab = crate::emoji_picker::Tab::Emoji;
+            }
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .align(egui::RectAlign::TOP_END)
                 .show(|ui| {
-                    if let Some(e) = crate::emoji_picker::picker(ui, &mut self.emoji) {
-                        emoji = Some(e);
+                    let chosen = panel::show(ui, &mut self.emoji, &mut self.stickers, state);
+                    out.extend(chosen.requests.into_iter().map(ComposerOutput::Request));
+                    if chosen.sticker.is_some() {
+                        sticker = chosen.sticker;
+                        ui.close();
+                    }
+                    if chosen.emoji.is_some() {
+                        emoji = chosen.emoji;
                     }
                 });
         });
@@ -494,6 +505,7 @@ impl Composer {
             let at = TextEditState::load(&ctx, id)
                 .and_then(|s| s.cursor.char_range())
                 .map_or(draft.text.chars().count(), |r| r.primary.index.0);
+            let e = spaced(&draft.text, at, &e);
             new_caret = Some(draft.replace(at..at, &e));
         }
         if let Some(caret) = new_caret {
@@ -575,6 +587,28 @@ impl Composer {
         }
         out
     }
+}
+
+/// What to insert at char index `at` of `text` for the picked `emoji`. One of Zalo's text codes
+/// (`:d`) only counts as an emoticon when whitespace or the text's ends surround it, so it gets
+/// spaces from its neighbours; a Unicode emoji goes in as it is.
+fn spaced(text: &str, at: usize, emoji: &str) -> String {
+    if !emoji.is_ascii() {
+        return emoji.to_owned();
+    }
+    let before = at.checked_sub(1).and_then(|i| text.chars().nth(i));
+    let after = text.chars().nth(at);
+    let lead = if before.is_some_and(|c| !c.is_whitespace()) {
+        " "
+    } else {
+        ""
+    };
+    let trail = if after.is_none_or(|c| !c.is_whitespace()) {
+        " "
+    } else {
+        ""
+    };
+    format!("{lead}{emoji}{trail}")
 }
 
 /// Takes a key press with exactly `modifiers` out of this frame's events. Unlike
@@ -701,13 +735,20 @@ fn toolbar(
     group: bool,
     format_open: &mut bool,
     stickers: &mut stickers::StickerPanel,
+    picker: &mut crate::emoji_picker::Picker,
+    emoji: &mut Option<String>,
     actions: &mut Vec<ComposerAction>,
     sticker: &mut Option<StickerInfo>,
     out: &mut Vec<ComposerOutput>,
     quick_pick: &mut Option<String>,
 ) {
-    use crate::widgets::icon_button;
     const B: f32 = 32.0;
+    // The official toolbar draws thin 20 px icons.
+    let thin = |ui: &mut Ui, icon: &str, hint: &str, active: bool| {
+        crate::widgets::thin_icon_button(ui, B, hint, active, &|p, c, color| {
+            crate::widgets::thin_glyph(p, c, icon, 23.0, color);
+        })
+    };
     let p = crate::theme::palette(ui);
     let width = ui.available_width();
     // 40 px tall, the icons 44 px apart (the official client's pitch), 8 px in from the edge.
@@ -718,69 +759,48 @@ fn toolbar(
             ui.set_min_size(egui::vec2(width, TOOLBAR_HEIGHT));
             ui.spacing_mut().item_spacing.x = 44.0 - B;
             ui.add_space(8.0 - (44.0 - B) / 2.0);
-            let button = icon_button(
-                ui,
-                crate::icons::STICKER,
-                B,
-                t("composer.stickers"),
-                true,
-                false,
-            );
+            let button = thin(ui, crate::icons::STICKER, t("composer.stickers"), false);
+            if button.clicked() {
+                picker.tab = crate::emoji_picker::Tab::Sticker;
+            }
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .align(egui::RectAlign::TOP_START)
                 .show(|ui| {
-                    let (picked, requests) = stickers.show(ui, state);
-                    out.extend(requests.into_iter().map(ComposerOutput::Request));
-                    if picked.is_some() {
-                        *sticker = picked;
+                    let chosen = panel::show(ui, picker, stickers, state);
+                    out.extend(chosen.requests.into_iter().map(ComposerOutput::Request));
+                    if chosen.sticker.is_some() {
+                        *sticker = chosen.sticker;
                         ui.close();
                     }
+                    if chosen.emoji.is_some() {
+                        *emoji = chosen.emoji;
+                    }
                 });
-            if icon_button(
-                ui,
-                crate::icons::IMAGE,
-                B,
-                t("attach.send_photos"),
-                true,
-                false,
-            )
-            .clicked()
-            {
+            if thin(ui, crate::icons::IMAGE, t("attach.send_photos"), false).clicked() {
                 actions.push(ComposerAction::PickPhotos);
             }
-            if icon_button(
+            if thin(
                 ui,
                 crate::icons::PAPERCLIP,
-                B,
                 t("composer.attach_file"),
-                true,
                 false,
             )
             .clicked()
             {
                 actions.push(ComposerAction::AttachFile);
             }
-            if icon_button(
+            if thin(
                 ui,
                 crate::icons::IDENTIFICATION_CARD,
-                B,
                 t("composer.name_card"),
-                true,
                 false,
             )
             .clicked()
             {
                 actions.push(ComposerAction::ShareContact);
             }
-            let shot = icon_button(
-                ui,
-                crate::icons::SELECTION,
-                B,
-                t("composer.screenshot"),
-                true,
-                false,
-            );
+            let shot = thin(ui, crate::icons::SELECTION, t("composer.screenshot"), false);
             if shot.clicked() {
                 actions.push(ComposerAction::Screenshot { hide_window: false });
             }
@@ -790,24 +810,20 @@ fn toolbar(
                     ui.close();
                 }
             });
-            if icon_button(
+            if thin(
                 ui,
                 crate::icons::TEXT_AA,
-                B,
                 t("composer.format_text"),
-                true,
                 *format_open,
             )
             .clicked()
             {
                 *format_open = !*format_open;
             }
-            let quick = icon_button(
+            let quick = thin(
                 ui,
                 crate::icons::LIGHTNING,
-                B,
                 t("composer.quick_messages"),
-                true,
                 false,
             );
             if quick.clicked() {
@@ -858,17 +874,10 @@ fn toolbar(
                         }
                     }
                 });
-            if icon_button(ui, icons::BANK, B, t("attach.send_bank"), true, false).clicked() {
+            if thin(ui, icons::BANK, t("attach.send_bank"), false).clicked() {
                 actions.push(ComposerAction::BankAccount);
             }
-            let more = icon_button(
-                ui,
-                crate::icons::DOTS_THREE,
-                B,
-                t("common.more"),
-                true,
-                false,
-            );
+            let more = thin(ui, crate::icons::DOTS_THREE, t("common.more"), false);
             egui::Popup::menu(&more)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
                 .align(egui::RectAlign::TOP_START)
@@ -908,15 +917,16 @@ fn like_button(ui: &mut Ui, hint: &str) -> egui::Response {
     if crate::emoji_art::installed(ui.ctx()).is_some() {
         return crate::emoji_art::button(ui, "\u{1F44D}", 22.0, 32.0).on_hover_text(hint);
     }
-    crate::widgets::icon_button_colored(
-        ui,
-        crate::icons::THUMBS_UP,
-        32.0,
-        hint,
-        true,
-        false,
-        Some(egui::Color32::from_rgb(0xf7, 0xb5, 0x00)),
-    )
+    // The system emoji font draws the thumbs-up in colour.
+    crate::widgets::thin_icon_button(ui, 32.0, hint, false, &|p, c, _| {
+        p.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            "\u{1F44D}",
+            egui::FontId::proportional(22.0),
+            egui::Color32::WHITE,
+        );
+    })
 }
 
 /// In place of the input when only the owner and admins may send in the group.

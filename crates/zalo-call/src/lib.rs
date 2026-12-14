@@ -29,6 +29,7 @@
 //! | [`group`]  | typed `/api/voicecall/group/*` requests and `group_*` controls |
 //! | [`group_call`] | the group call state machine: members, ringing, joining later |
 //! | [`group_media`] | the group (SFU) media session: group `InitZRTP`, `ZaviPing`, per-member audio and video |
+//! | [`group_share`] | the screen share peer of a group call: its own `InitZRTP` / `ZaviPing` and the screen's video under `shareScreenId` |
 //! | [`bwe`]    | 1-1 video send-side rate control on the `zrtc_config` ladder (`native-engine/send-rate.js`) |
 //!
 //! These are reimplementations from the behaviour of the JS engine and of the
@@ -45,6 +46,7 @@ pub mod callv2;
 pub mod group;
 pub mod group_call;
 pub mod group_media;
+pub mod group_share;
 pub mod relay;
 pub mod rtcp;
 pub mod rtp;

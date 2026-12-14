@@ -315,12 +315,44 @@ impl Cache {
     }
 }
 
+/// The built-in fallback table holds Zalo's own emoticons only (ASCII codes); the web client's
+/// table also has the Unicode emoji.
+fn is_partial(index: &SheetIndex) -> bool {
+    index.cells.keys().all(|k| k.is_ascii())
+}
+
 /// The sheet from `cache`, or else discovered and downloaded with `fetch` and then cached.
 pub async fn load<F: Fetch>(fetch: &F, cache: Option<&Cache>) -> Result<Sheet, String> {
-    if let Some(sheet) = cache.and_then(Cache::read) {
-        return Ok(sheet);
+    load_with_fallback(fetch, cache, None).await
+}
+
+/// Like [`load`], but when the web client's bundle cannot be read (it changed, or only the CDN
+/// is reachable) the sheet at `fallback.sheet_url` is used with `fallback.cells`, a small
+/// built-in table. A cached fallback sheet is replaced by the full one as soon as discovery
+/// works again.
+pub async fn load_with_fallback<F: Fetch>(
+    fetch: &F,
+    cache: Option<&Cache>,
+    fallback: Option<&SheetIndex>,
+) -> Result<Sheet, String> {
+    let cached = cache.and_then(Cache::read);
+    if let Some(sheet) = &cached
+        && !is_partial(&sheet.index)
+    {
+        return Ok(sheet.clone());
     }
-    let index = discover(fetch).await?;
+    let index = match discover(fetch).await {
+        Ok(index) => index,
+        // Keep what is cached, else fall back to the built-in table.
+        Err(e) => match (cached, fallback) {
+            (Some(sheet), _) => return Ok(sheet),
+            (None, Some(fallback)) => {
+                log::info!("emoji table not found in the web client ({e}); using the built-in one");
+                fallback.clone()
+            }
+            (None, None) => return Err(e),
+        },
+    };
     let png = fetch.get(&index.sheet_url).await?;
     if !png.starts_with(b"\x89PNG") {
         return Err("the sheet is not a PNG".into());

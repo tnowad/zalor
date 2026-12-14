@@ -61,7 +61,7 @@ use crate::video::{CameraIo, Downlink, PatternCamera, ScreenCamera, Uplink, scre
 #[path = "call_group.rs"]
 mod group;
 pub use group::{GroupInput, prepare_group_dial};
-use group::{GroupState, Sig, SigCmd};
+use group::{GroupShare, GroupState, Sig, SigCmd};
 
 /// Something the backend hands the call task.
 #[derive(Debug)]
@@ -201,6 +201,11 @@ struct Video {
     uplink: Option<Uplink>,
     frames_tx: UnboundedSender<EncodedFrame>,
     frames_rx: UnboundedReceiver<EncodedFrame>,
+    /// Our shared screen in a group call: its frames go to the share peer (or, when 12044 gave
+    /// none, to the camera stream), never through `frames_rx`.
+    screen: Option<Uplink>,
+    screen_tx: UnboundedSender<EncodedFrame>,
+    screen_rx: UnboundedReceiver<EncodedFrame>,
     want_key_rx: UnboundedReceiver<()>,
     /// How to encode (the start rung of the call's ladder).
     sender: SenderConfig,
@@ -294,6 +299,10 @@ enum Step {
     VideoError(Option<String>),
     /// An encoded frame of our camera.
     Encoded(EncodedFrame),
+    /// An encoded frame of our shared screen (group calls).
+    Screen(EncodedFrame),
+    /// A datagram for the screen share peer.
+    ShareDatagram(std::io::Result<(usize, SocketAddr)>),
     /// The decoder wants a key frame from the peer.
     PeerKey,
     /// A group member's decoder wants a key frame.
@@ -447,6 +456,7 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     /// Runs until `inputs` closes (sign-out or shutdown), hanging up a running call first.
+    #[allow(clippy::too_many_lines)] // one select arm per source
     pub async fn run<S: SignalTransport>(
         mut self,
         transport: Arc<S>,
@@ -462,12 +472,21 @@ impl<A: AudioIo> CallDriver<A> {
         ));
         self.signals = Some(signal_tx);
         let mut buf = vec![0u8; 2048];
+        let mut share_buf = vec![0u8; 2048];
         loop {
             let deadline = self.deadline();
-            let (frames_rx, want_key_rx) = match self.video.as_mut() {
-                Some(v) => (Some(&mut v.frames_rx), Some(&mut v.want_key_rx)),
-                None => (None, None),
+            let (frames_rx, want_key_rx, screen_rx) = match self.video.as_mut() {
+                Some(v) => (
+                    Some(&mut v.frames_rx),
+                    Some(&mut v.want_key_rx),
+                    Some(&mut v.screen_rx),
+                ),
+                None => (None, None, None),
             };
+            let share_socket = self
+                .group_state
+                .as_ref()
+                .and_then(|g| g.share_socket.as_ref());
             let step = tokio::select! {
                 i = inputs.recv() => Step::Input(i),
                 r = answers.recv() => Step::Response(r),
@@ -477,6 +496,8 @@ impl<A: AudioIo> CallDriver<A> {
                 e = self.audio_errors.recv() => Step::AudioError(e),
                 e = self.video_errors.recv() => Step::VideoError(e),
                 Some(f) = recv_opt(frames_rx) => Step::Encoded(f),
+                Some(f) = recv_opt(screen_rx) => Step::Screen(f),
+                d = recv_datagram(share_socket, &mut share_buf) => Step::ShareDatagram(d),
                 Some(()) = recv_opt(want_key_rx) => Step::PeerKey,
                 Some(uid) = self.group_key_rx.recv() => Step::MemberKey(uid),
             };
@@ -524,6 +545,11 @@ impl<A: AudioIo> CallDriver<A> {
                     });
                 }
                 Step::Encoded(frame) => self.send_video(&frame, now),
+                Step::Screen(frame) => self.group_send_screen(&frame, now),
+                Step::ShareDatagram(Ok((n, from))) => {
+                    self.group_share_datagram(from, &share_buf[..n], now);
+                }
+                Step::ShareDatagram(Err(e)) => log::debug!("call: share UDP receive error: {e}"),
                 Step::MemberKey(uid) => self.group_member_key(uid, now),
                 Step::PeerKey => {
                     if let Some(m) = &mut self.media
@@ -706,20 +732,23 @@ impl<A: AudioIo> CallDriver<A> {
         } else {
             self.engine.set_camera(on);
         }
-        if self.sharing.is_some() {
+        if self.screen_on_camera() {
             // The screen keeps the stream; the camera comes back when sharing stops.
             return;
         }
+        // A camera that runs next to a shared screen (own share peer) leaves the preview to it.
+        let preview = self.sharing.is_none();
         let Some(v) = &mut self.video else { return };
         if !on {
             v.uplink = None;
         } else if v.uplink.is_none() {
-            v.uplink = Some(Uplink::start(
+            v.uplink = Some(Uplink::start_with(
                 self.camera_io.as_mut(),
                 v.sender,
                 self.feed.clone(),
                 v.frames_tx.clone(),
                 self.video_errors_tx.clone(),
+                preview,
             ));
         }
     }
@@ -736,26 +765,28 @@ impl<A: AudioIo> CallDriver<A> {
 
     /// The video state with our camera (when on) encoding at `sender`, without a decoder.
     fn ensure_video(&mut self, sender: SenderConfig) {
+        let on_camera = self.screen_on_camera();
         if let Some(v) = &mut self.video {
             if v.sender != sender {
                 v.sender = sender;
-                if self.sharing.is_none()
-                    && let Some(u) = &v.uplink
-                {
+                if !on_camera && let Some(u) = &v.uplink {
                     u.set_config(sender);
                 }
             }
             return;
         }
         let (frames_tx, frames_rx) = mpsc::unbounded_channel();
+        let (screen_tx, screen_rx) = mpsc::unbounded_channel();
         let (_want_key_tx, want_key_rx) = mpsc::unbounded_channel();
+        let preview = self.sharing.is_none();
         let uplink = self.camera_on.then(|| {
-            Uplink::start(
+            Uplink::start_with(
                 self.camera_io.as_mut(),
                 sender,
                 self.feed.clone(),
                 frames_tx.clone(),
                 self.video_errors_tx.clone(),
+                preview,
             )
         });
         self.video = Some(Video {
@@ -763,11 +794,24 @@ impl<A: AudioIo> CallDriver<A> {
             uplink,
             frames_tx,
             frames_rx,
+            screen: None,
+            screen_tx,
+            screen_rx,
             want_key_rx,
             sender,
             sent_frames: 0,
             stats_at: Instant::now(),
         });
+    }
+
+    /// The shared screen rides on our camera stream: always in 1-1 calls, in a group call only
+    /// when 12044 gave no share peer.
+    fn screen_on_camera(&self) -> bool {
+        self.sharing.is_some()
+            && match &self.group_state {
+                Some(g) if self.group.is_active() => matches!(g.share, GroupShare::OnCamera),
+                _ => true,
+            }
     }
 
     /// Camera, screen, decoders and preview off.
@@ -815,49 +859,38 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     /// Shares `source` in place of the camera, or goes back to the camera. 1-1 calls tell the
-    /// peer with 12064; group calls keep our camera stream on (the screen rides on it).
+    /// peer with 12064; group calls go through [`Self::group_share_screen`].
     fn share_screen(&mut self, source: Option<ScreenSource>) {
-        let group = self
-            .group_state
-            .as_ref()
-            .filter(|g| g.connected)
-            .map(|g| (g.call_id, g.share_kbps()));
+        if self.group.is_active() && self.group_state.as_ref().is_some_and(|g| g.connected) {
+            self.group_share_screen(source);
+            return;
+        }
         let one = self
             .current
             .as_ref()
             .filter(|c| c.connected && c.video)
             .and_then(|c| c.call_id);
-        let (call_id, kbps) = match (group, one) {
-            (Some((id, kbps)), _) => (id, kbps),
-            (None, Some(id)) => (id, None),
-            _ => {
-                log::info!("call: screen sharing needs a connected video call");
-                if let Some(id) = self.current.as_ref().and_then(|c| c.call_id) {
-                    self.emit(ClientEvent::CallUpdate(CallUpdate::Sharing {
-                        call_id: id,
-                        on: false,
-                    }));
-                }
-                return;
+        let Some(call_id) = one else {
+            log::info!("call: screen sharing needs a connected video call");
+            if let Some(id) = self.current.as_ref().and_then(|c| c.call_id) {
+                self.emit(ClientEvent::CallUpdate(CallUpdate::Sharing {
+                    call_id: id,
+                    on: false,
+                }));
             }
+            return;
         };
         let on = source.is_some();
         if self.sharing.is_none() && !on {
             return;
         }
-        if group.is_none() && !self.engine.set_sharing(on) {
+        if !self.engine.set_sharing(on) {
             return;
         }
         log::info!(
             "call video: screen share {}",
             source.as_ref().map_or("off", ScreenSource::label)
         );
-        if group.is_some() {
-            let camera = self.camera_on;
-            if let Some(s) = self.group_state.as_mut().and_then(|g| g.session.as_mut()) {
-                s.set_camera(on || camera);
-            }
-        }
         self.sharing.clone_from(&source);
         let camera_cfg = self
             .video
@@ -871,7 +904,7 @@ impl<A: AudioIo> CallDriver<A> {
         v.uplink = match source {
             Some(source) => Some(Uplink::start(
                 (self.screen_io)(source).as_mut(),
-                screen_config(kbps),
+                screen_config(None),
                 self.feed.clone(),
                 v.frames_tx.clone(),
                 self.video_errors_tx.clone(),

@@ -37,6 +37,10 @@ impl EmojiSheet {
         if let Some(c) = self.cells.get(&bare) {
             return Some(*c);
         }
+        if bare.is_ascii() && bare.bytes().any(|b| b.is_ascii_uppercase()) {
+            // The official client looks emoticons up in lower case (`:D` is `:d`).
+            return self.cells.get(&bare.to_ascii_lowercase()).copied();
+        }
         let mut chars = bare.chars();
         let first = chars.next()?;
         let with: String = std::iter::once(first)
@@ -78,13 +82,16 @@ mod tests {
             ("\u{2764}", (5, 6)),
             ("\u{263a}\u{fe0f}", (7, 8)),
             (":)", (42, 8)),
+            (":d", (42, 1)),
         ]);
         assert_eq!(s.cell_px(), 2);
         assert_eq!(s.cell(":)"), Some((42, 8)));
         assert_eq!(s.cell("\u{2764}\u{fe0f}"), Some((5, 6)));
         assert_eq!(s.cell("\u{263a}"), Some((7, 8)));
+        assert_eq!(s.cell(":D"), Some((42, 1)));
+        assert_eq!(s.cell(":X"), None);
         assert_eq!(s.cell("x"), None);
         assert_eq!(s.cell(""), None);
-        assert!(format!("{s:?}").contains("cells: 3"));
+        assert!(format!("{s:?}").contains("cells: 4"));
     }
 }

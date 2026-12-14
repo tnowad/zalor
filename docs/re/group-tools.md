@@ -107,8 +107,27 @@ It shows the options in this order:
      - "Hide voters" / "Ẩn người bình chọn" (`is_anonymous`)
 4. Footer: Cancel / "Create poll".
 
-zalor's dialog (`crates/zalor-ui/src/group_tools/forms.rs`) has the same sections in the same
-order. The deadline uses the reminder time chips (§3.3), because egui has no date picker.
+zalor's dialog (`crates/zalor-ui/src/group_tools/poll_form.rs`) has the same sections. It is
+drawn from three screenshots of the official English client (1916x931, light theme):
+
+- **Narrow, 482 px.** Title bar with ×; "Poll question" and a 106 px multi-line box with a `0/200`
+  counter; "Options" with 38 px inputs ("Option 1", "Option 2", 8 px apart), "+ Add option" in
+  blue; a footer with the settings gear at the left and Cancel (grey, 82 px) and Create Poll
+  (113 px) at the right. Create Poll is light blue and does nothing until the question and two
+  options are filled in.
+- **Wide, 740 px.** The gear opens a 232 px column to the right of the 448 px question column
+  (26 px gap): "Set deadline" (a field that reads "No due date" with a calendar icon),
+  "Advanced Settings" (Pin conversation note, Multiple select, Approve add options) and
+  "Anonymous voting" (Hide results when not voted, Hide voters). The toggles are 34 x 20 px;
+  Multiple select and Approve add options start on, the rest off, as in §2.2's defaults. The
+  gear has a light-blue tile while the column is open. zalor keeps whether it is open for the
+  session (`GroupToolsUi::poll_settings_open`), so the next dialog opens the same way.
+- Every toggle is a field of `PollDraft` (table at the top of `poll_form.rs`); none is local only.
+  "Approve add options" is `allow_add_new_option` ("Cho phép thêm lựa chọn"), and is shown off
+  and disabled while "Hide results when not voted" is on, as PC sends it.
+- The deadline field opens a popup with the time chips (§3.3), a month calendar (past days are
+  disabled) and a `HH:MM` field; "No due date" clears it. egui has no date picker of its own, so
+  this one is `time::month_grid` plus the picker in `poll_form.rs`.
 
 ### 2.3 Poll shape
 
@@ -257,6 +276,22 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
 - A `group.poll` message carries `params.pollId`; when the open group's board has that poll, the
   log draws the live `poll_widget` in the bubble (votes go through the group tools), otherwise
   the static poll card.
+- **Log.** The official log draws polls in three ways (screenshot of the English client), and
+  zalor matches them in `message_log.rs`:
+  - A created poll is a white card, 373 px wide, centred in the log and without the creator's
+    avatar or name or a time. Inside, 12 px of padding: the question (semibold 16, at most two
+    lines), "Finish at HH:MM dd/mm/yyyy", a blue "N members voted" link with a small triangle,
+    one 37 px bar per option (grey `--blue-quote` tint up to votes over voters, the count in a
+    30 px column to the right, a blue check on the options the account voted for) and a full-width
+    white button with a blue outline, "View votes". Both the link and the button open the
+    details dialog.
+  - A vote, change or close notice (`MessageBody::Poll` with an `event`) is a white pill with a
+    green outlined bar-chart icon, "<Name> voted in the poll: <question>" (name and question
+    semibold; zalor cuts the question at 24 characters, ending in "...") and a blue "View" link
+    that opens the poll.
+  - Notices of one poll that follow each other fold into the last one, which gets a white
+    "View more" pill above it that shows the others again (`fold_poll_events`). A separator the
+    first of them had moves to the last. Notices without a `pollId` are never folded.
 
 ## 6. zalor wiring
 

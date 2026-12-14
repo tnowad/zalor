@@ -210,6 +210,233 @@ fn polls_and_notes_only_open_in_groups() {
 }
 
 #[test]
+fn create_poll_needs_a_question_and_two_options() {
+    use super::poll_form::ready;
+    let mut form = PollForm::default();
+    assert!(!ready(&form), "an empty form");
+    form.draft.question = "  ".into();
+    form.draft.options = vec!["Pho".into(), "Bun".into()];
+    assert!(!ready(&form), "a blank question");
+    form.draft.question = "Lunch?".into();
+    assert!(ready(&form));
+    form.draft.options[1] = "   ".into();
+    assert!(!ready(&form), "one option is not a poll");
+    form.draft.options.push("Com".into());
+    assert!(ready(&form), "blank options do not count, three of four do");
+}
+
+#[test]
+fn the_poll_dialog_is_wider_with_the_settings_open() {
+    use super::poll_form::width;
+    assert!((width(false) - 482.0).abs() < 0.01);
+    assert!((width(true) - 740.0).abs() < 0.01);
+}
+
+#[test]
+fn the_settings_column_is_kept_for_the_session() {
+    let (model, _rx) = rig();
+    let ctx = context();
+    let mut ui = GroupToolsUi::default();
+    assert!(ui.open(&model.lock(), ToolKind::Poll, &group()));
+    let Some(ToolDialog::CreatePoll { form, .. }) = &mut ui.dialog else {
+        panic!("a poll form");
+    };
+    assert!(!form.settings_open, "closed at first");
+    form.settings_open = true;
+    frame(&ctx, Vec::new(), |eui| {
+        ui.show(&eui.ctx().clone(), &mut model.lock());
+    });
+    // Closing and opening again, from the menu or from the info panel, keeps it open.
+    ui.dialog = None;
+    assert!(ui.open(&model.lock(), ToolKind::Poll, &group()));
+    assert!(matches!(
+        ui.dialog(),
+        Some(ToolDialog::CreatePoll { form, .. }) if form.settings_open
+    ));
+    ui.dialog = None;
+    ui.handle(
+        &mut model.lock(),
+        Intent::Open(ToolDialog::create_poll(&group())),
+    );
+    assert!(matches!(
+        ui.dialog(),
+        Some(ToolDialog::CreatePoll { form, .. }) if form.settings_open
+    ));
+    // Shut it with the gear's state, and the next one starts narrow again.
+    if let Some(ToolDialog::CreatePoll { form, .. }) = &mut ui.dialog {
+        form.settings_open = false;
+    }
+    frame(&ctx, Vec::new(), |eui| {
+        ui.show(&eui.ctx().clone(), &mut model.lock());
+    });
+    ui.dialog = None;
+    assert!(ui.open(&model.lock(), ToolKind::Poll, &group()));
+    assert!(matches!(
+        ui.dialog(),
+        Some(ToolDialog::CreatePoll { form, .. }) if !form.settings_open
+    ));
+}
+
+#[test]
+fn the_poll_widget_is_as_tall_as_it_was_measured() {
+    let ctx = context();
+    let p = poll();
+    let now = time_fmt::now();
+    for width in [220.0, 349.0] {
+        let mut measured = 0.0;
+        let mut drawn = 0.0;
+        frame(&ctx, Vec::new(), |ui| {
+            ui.set_width(width);
+            measured = super::cards::poll_widget_height(ui, &p, now, width);
+            let top = ui.cursor().min.y;
+            poll_widget(ui, &p, now);
+            drawn = ui.min_rect().max.y - top;
+        });
+        assert!(
+            (measured - drawn).abs() < 0.5,
+            "width {width}: measured {measured}, drawn {drawn}"
+        );
+    }
+}
+
+#[test]
+fn the_poll_widget_shows_what_zalo_shows() {
+    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(t) => out.push(t.galley.text().to_owned()),
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let ctx = context();
+    let mut p = poll();
+    p.deadline = Some(Timestamp(time_fmt::now().millis() + 3_600_000));
+    p.options[0].votes = 14;
+    p.options[0].voted = true;
+    p.options[0].voters.clear();
+    p.voter_count = 15;
+    p.joined = true;
+    frame(&ctx, Vec::new(), |_| {});
+    let input = egui::RawInput {
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 800.0),
+        )),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |ui| {
+        ui.set_width(349.0);
+        poll_widget(ui, &p, time_fmt::now());
+    });
+    output.textures_delta.clear();
+    let mut texts = Vec::new();
+    for clipped in &output.shapes {
+        walk(&clipped.shape, &mut texts);
+    }
+    let has = |s: &str| texts.iter().any(|t| t.contains(s));
+    assert!(has("Ăn gì?"), "the question: {texts:?}");
+    assert!(has("Finish at"), "the deadline: {texts:?}");
+    assert!(has("15 members voted"), "the voters: {texts:?}");
+    assert!(has("View votes"), "the button: {texts:?}");
+    assert!(has("14"), "the count of the first option: {texts:?}");
+}
+
+/// One frame of the tool dialog; returns what it painted.
+fn dialog_frame(
+    ctx: &egui::Context,
+    ui: &mut GroupToolsUi,
+    model: &SharedModel,
+    events: Vec<egui::Event>,
+) -> Vec<egui::epaint::ClippedShape> {
+    let input = egui::RawInput {
+        events,
+        screen_rect: Some(egui::Rect::from_min_size(
+            egui::Pos2::ZERO,
+            egui::vec2(1000.0, 800.0),
+        )),
+        ..Default::default()
+    };
+    let mut output = ctx.run_ui(input, |eui| {
+        ui.show(&eui.ctx().clone(), &mut model.lock());
+    });
+    output.textures_delta.clear();
+    output.shapes
+}
+
+/// Where the painted text `want` last appears (a modal's button comes after its title).
+fn last_text_at(shapes: &[egui::epaint::ClippedShape], want: &str) -> Option<egui::Pos2> {
+    fn walk(shape: &egui::Shape, want: &str, found: &mut Option<egui::Pos2>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == want => {
+                *found = Some(t.pos + t.galley.rect.center().to_vec2());
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, want, found)),
+            _ => {}
+        }
+    }
+    let mut found = None;
+    for clipped in shapes {
+        walk(&clipped.shape, want, &mut found);
+    }
+    found
+}
+
+/// Clicks the "Create Poll" button of the open dialog.
+fn click_create(ctx: &egui::Context, ui: &mut GroupToolsUi, model: &SharedModel) {
+    let shapes = dialog_frame(ctx, ui, model, Vec::new());
+    let at = last_text_at(&shapes, "Create Poll").expect("the button is painted");
+    let button = |pressed| egui::Event::PointerButton {
+        pos: at,
+        button: egui::PointerButton::Primary,
+        pressed,
+        modifiers: egui::Modifiers::NONE,
+    };
+    dialog_frame(ctx, ui, model, vec![egui::Event::PointerMoved(at)]);
+    dialog_frame(ctx, ui, model, vec![button(true)]);
+    dialog_frame(ctx, ui, model, vec![button(false)]);
+}
+
+/// The Create Poll button does nothing until the question and two options are in, then sends
+/// the draft with the toggles as they are.
+#[test]
+fn the_create_button_sends_the_poll_once_it_is_filled_in() {
+    let (model, rx) = rig();
+    let ctx = context();
+    let mut ui = GroupToolsUi::default();
+    assert!(ui.open(&model.lock(), ToolKind::Poll, &group()));
+    for _ in 0..3 {
+        dialog_frame(&ctx, &mut ui, &model, Vec::new());
+    }
+    // Empty: nothing is sent and the dialog stays.
+    click_create(&ctx, &mut ui, &model);
+    assert!(matches!(ui.dialog(), Some(ToolDialog::CreatePoll { .. })));
+    assert!(
+        tools(&rx)
+            .iter()
+            .all(|c| !matches!(c, ToolCommand::CreatePoll { .. }))
+    );
+    // Filled in, with one setting changed: it goes out.
+    if let Some(ToolDialog::CreatePoll { form, .. }) = ui.dialog_mut() {
+        form.draft.question = "Lunch?".into();
+        form.draft.options = vec!["Pho".into(), "Bun".into()];
+        form.draft.hide_results = true;
+    }
+    click_create(&ctx, &mut ui, &model);
+    assert!(ui.dialog().is_none(), "the dialog closes");
+    let sent: Vec<ToolCommand> = tools(&rx)
+        .into_iter()
+        .filter(|c| matches!(c, ToolCommand::CreatePoll { .. }))
+        .collect();
+    let [ToolCommand::CreatePoll { conv, draft }] = sent.as_slice() else {
+        panic!("one CreatePoll, got {sent:?}");
+    };
+    assert_eq!(conv, &group());
+    assert_eq!(draft.question, "Lunch?");
+    assert_eq!(draft.options, ["Pho", "Bun"]);
+    assert!(draft.hide_results && draft.multi && !draft.anonymous);
+}
+
+#[test]
 fn votes_go_out_optimistically() {
     let (model, rx) = rig();
     let mut ui = GroupToolsUi::default();

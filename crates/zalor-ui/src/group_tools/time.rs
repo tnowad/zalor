@@ -2,7 +2,7 @@
 //! "In 30 minutes" (the default), "9:00 tomorrow" or "Other" (a typed date and time).
 
 use crate::i18n::t;
-use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
+use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use egui::{RichText, Ui};
 use zalor_model::Timestamp;
 
@@ -21,7 +21,7 @@ pub enum Quick {
 impl Quick {
     const ALL: [Self; 4] = [Self::In15, Self::In30, Self::TomorrowNine, Self::Other];
 
-    fn label(self) -> &'static str {
+    pub(super) fn label(self) -> &'static str {
         match self {
             Self::In15 => t("tools.in_15"),
             Self::In30 => t("tools.in_30"),
@@ -128,6 +128,35 @@ impl TimeInput {
     }
 }
 
+/// The month `delta` months from `(year, month)`.
+pub fn shift_month(year: i32, month: u32, delta: i32) -> (i32, u32) {
+    let index = year * 12 + i32::try_from(month).unwrap_or(1) - 1 + delta;
+    (
+        index.div_euclid(12),
+        u32::try_from(index.rem_euclid(12)).unwrap_or(0) + 1,
+    )
+}
+
+/// The weeks (Monday first) that cover `month`; the first and last may hold days of the
+/// neighbouring months.
+pub fn month_grid(year: i32, month: u32) -> Vec<[NaiveDate; 7]> {
+    let Some(first) = NaiveDate::from_ymd_opt(year, month, 1) else {
+        return Vec::new();
+    };
+    let start = first - Duration::days(i64::from(first.weekday().num_days_from_monday()));
+    let (next_year, next_month) = shift_month(year, month, 1);
+    let end = NaiveDate::from_ymd_opt(next_year, next_month, 1).unwrap_or(first);
+    let mut weeks = Vec::new();
+    let mut day = start;
+    while day < end {
+        weeks.push(std::array::from_fn(|i| {
+            day + Duration::days(i64::try_from(i).unwrap_or(0))
+        }));
+        day += Duration::days(7);
+    }
+    weeks
+}
+
 /// `HH:MM dd/mm/yyyy` of a timestamp.
 pub fn when(ts: Timestamp) -> String {
     local(ts.millis()).map_or_else(String::new, |t| t.format("%H:%M %d/%m/%Y").to_string())
@@ -157,6 +186,21 @@ mod tests {
             at.date(),
             local(now.millis()).unwrap().date() + Duration::days(1)
         );
+    }
+
+    #[test]
+    fn months_shift_and_lay_out_in_weeks() {
+        assert_eq!(shift_month(2026, 12, 1), (2027, 1));
+        assert_eq!(shift_month(2026, 1, -1), (2025, 12));
+        assert_eq!(shift_month(2026, 6, 0), (2026, 6));
+        // December 2026 starts on a Tuesday and ends on a Thursday: five weeks, Monday first.
+        let weeks = month_grid(2026, 12);
+        assert_eq!(weeks.len(), 5);
+        assert_eq!(weeks[0][1], NaiveDate::from_ymd_opt(2026, 12, 1).unwrap());
+        assert_eq!(weeks[0][0], NaiveDate::from_ymd_opt(2026, 11, 30).unwrap());
+        assert_eq!(weeks[4][6], NaiveDate::from_ymd_opt(2027, 1, 3).unwrap());
+        // A month that fills exactly four weeks (Feb 2027 starts on a Monday).
+        assert_eq!(month_grid(2027, 2).len(), 4);
     }
 
     #[test]

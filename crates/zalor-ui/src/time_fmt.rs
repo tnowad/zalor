@@ -73,14 +73,14 @@ fn weekday_short(day: Weekday) -> &'static str {
     }
 }
 
-/// Day separator text: "Today", "Yesterday", the weekday and date within the last week
+/// Day separator text: "Today", "Yesterday", the weekday and date within the last two months
 /// ("Fri 04/12/2026"), else `dd/mm/yyyy` (the order Vietnamese users read).
 pub fn day_label(date: NaiveDate, today: NaiveDate) -> String {
     let days = (today - date).num_days();
     match days {
         0 => t("time.today").to_owned(),
         1 => t("time.yesterday").to_owned(),
-        2..=6 => format!(
+        2..=60 => format!(
             "{} {}",
             weekday_short(date.weekday()),
             date.format("%d/%m/%Y")
@@ -92,7 +92,14 @@ pub fn day_label(date: NaiveDate, today: NaiveDate) -> String {
 /// Separator for a long pause within a day: the clock and the day label ("15:38 Today",
 /// "09:02 02/01/2026").
 pub fn time_separator(at: NaiveDateTime, today: NaiveDate) -> String {
-    format!("{} {}", at.format("%H:%M"), day_label(at.date(), today))
+    // The weekday is left out: the clock and the date are enough ("09:14 30/11/2026").
+    let days = (today - at.date()).num_days();
+    let day = if (2..=60).contains(&days) {
+        at.format("%d/%m/%Y").to_string()
+    } else {
+        day_label(at.date(), today)
+    };
+    format!("{} {}", at.format("%H:%M"), day)
 }
 
 /// "1 min" / "5 mins": the singular key for 1, the plural one otherwise.
@@ -149,7 +156,8 @@ mod tests {
         assert_eq!(day_label(date(2026, 12, 5), today), "Yesterday");
         assert_eq!(day_label(date(2026, 12, 4), today), "Fri 04/12/2026");
         assert_eq!(day_label(date(2026, 11, 30), today), "Mon 30/11/2026");
-        assert_eq!(day_label(date(2026, 11, 29), today), "29/11/2026");
+        assert_eq!(day_label(date(2026, 11, 29), today), "Sun 29/11/2026");
+        assert_eq!(day_label(date(2026, 8, 1), today), "01/08/2026");
         assert_eq!(day_label(date(2026, 1, 2), today), "02/01/2026");
     }
 
@@ -212,7 +220,7 @@ mod tests {
             assert_eq!(day_label(date(2026, 12, 5), today), "Hôm qua");
             assert_eq!(day_label(date(2026, 12, 4), today), "T6 04/12/2026");
             assert_eq!(day_label(date(2026, 12, 1), today), "T3 01/12/2026");
-            assert_eq!(day_label(date(2026, 11, 29), today), "29/11/2026");
+            assert_eq!(day_label(date(2026, 11, 29), today), "CN 29/11/2026");
             assert_eq!(
                 time_separator(at(2026, 12, 6, 15, 38), today),
                 "15:38 Hôm nay"

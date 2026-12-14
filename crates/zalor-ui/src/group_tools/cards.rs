@@ -3,7 +3,9 @@
 //! them.
 
 use crate::i18n::{t, tf};
+use egui::text::Galley;
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, vec2};
+use std::sync::Arc;
 use zalor_model::group_tools::{
     Note, Poll, PollId, PollResults, Reminder, ReminderResponse, Repeat,
 };
@@ -23,26 +25,39 @@ pub enum PollAction {
     Details,
 }
 
-/// The line under a poll's question: locked or deadline, choice kind, hidden voters.
-fn poll_tags(poll: &Poll, results: &PollResults, now: Timestamp) -> String {
+// ---- the poll card -----------------------------------------------------------------------------
+//
+// Zalo PC's poll card (picture-5 of the reference): the question, the deadline, a blue "N members
+// voted" link, one tinted bar per option with its count at the right and a check on the options
+// the account picked, and a "View votes" button. The log puts it in a white card of
+// [`CARD_WIDTH`] with [`CARD_PAD`] of padding; the info panel and the details dialog draw the
+// same content without the frame.
+
+/// Width of the card in the log, padding included.
+pub const CARD_WIDTH: f32 = 373.0;
+/// Padding between the card's edge and its content.
+pub const CARD_PAD: f32 = 12.0;
+const TITLE_LINE: f32 = 26.0;
+const SUBTITLE_LINE: f32 = 20.0;
+const VOTERS_LINE: f32 = 20.0;
+const ROW_HEIGHT: f32 = 37.0;
+const ROW_GAP: f32 = 8.0;
+const BUTTON_HEIGHT: f32 = 32.0;
+/// Room right of the bars for the counts.
+const COUNT_WIDTH: f32 = 30.0;
+
+/// The line under a poll's question: when it finishes (or that it is closed), then the settings
+/// that change how people vote.
+fn poll_subtitle(poll: &Poll, results: &PollResults) -> String {
     let mut tags = Vec::new();
-    if poll.closed {
-        tags.push(t("tools.locked").to_owned());
-    } else if let Some(d) = poll.deadline {
-        if now >= d {
-            tags.push(t("tools.ended").to_owned());
-        } else {
-            tags.push(tf("tools.ends", &[("when", &when(d))]));
-        }
+    if let Some(d) = poll.deadline {
+        tags.push(tf("tools.finish_at", &[("when", &when(d))]));
+    } else if poll.closed {
+        tags.push(t("tools.closed_poll").to_owned());
     }
-    tags.push(
-        if poll.multi {
-            t("tools.multiple")
-        } else {
-            t("tools.single")
-        }
-        .to_owned(),
-    );
+    if !poll.multi {
+        tags.push(t("tools.single").to_owned());
+    }
     if poll.anonymous {
         tags.push(t("tools.hidden_voters").to_owned());
     }
@@ -52,154 +67,250 @@ fn poll_tags(poll: &Poll, results: &PollResults, now: Timestamp) -> String {
     tags.join(" · ")
 }
 
-/// The height [`poll_widget`] takes `width` points wide, so the message log can size a poll
-/// bubble before drawing it. It follows the widget's layout: question, tags, one row per option
-/// and the voter line, with the style's item spacing between them.
-pub fn poll_widget_height(ui: &Ui, poll: &Poll, now: Timestamp, width: f32) -> f32 {
-    let p = theme::palette(ui);
-    let gap = ui.spacing().item_spacing.y;
-    let painter = ui.painter();
-    let results = poll.results();
-    let question = painter
-        .layout(poll.question.clone(), theme::semibold(15.0), p.text, width)
-        .size()
-        .y;
-    let tags = painter
-        .layout(
-            poll_tags(poll, &results, now),
-            FontId::proportional(12.0),
-            p.text_secondary,
-            width,
-        )
-        .size()
-        .y;
-    let rows = f32::from(u16::try_from(results.rows.len()).unwrap_or(u16::MAX));
-    let footer = ui
-        .spacing()
-        .interact_size
-        .y
-        .max(ui.text_style_height(&egui::TextStyle::Body));
-    question + gap + tags + gap + 4.0 + rows * (34.0 + gap + 4.0) + footer
+/// The "N members voted" text.
+fn voters_text(results: &PollResults) -> String {
+    match results.voters {
+        0 => t("tools.no_votes").to_owned(),
+        1 => t("tools.one_member_voted").to_owned(),
+        n => tf("tools.members_voted", &[("n", &n.to_string())]),
+    }
 }
 
-/// A poll with its options as vote buttons and result bars. Usable in the message log (for
-/// `group.poll` messages) as well as in the info panel.
+/// One line of `text` that ends in an ellipsis where it does not fit `width`.
+fn one_line(
+    painter: &egui::Painter,
+    text: &str,
+    font: FontId,
+    color: egui::Color32,
+    width: f32,
+) -> Arc<Galley> {
+    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
+    painter.layout_job(job)
+}
+
+/// What [`poll_widget`] draws and where, measured once so the log can size the card first.
+struct PollLayout {
+    title: Arc<Galley>,
+    subtitle: Option<Arc<Galley>>,
+    voters: Arc<Galley>,
+    options: Vec<Arc<Galley>>,
+    subtitle_y: f32,
+    voters_y: f32,
+    rows_y: f32,
+    button_y: f32,
+    height: f32,
+}
+
+fn layout(
+    painter: &egui::Painter,
+    p: &theme::Palette,
+    poll: &Poll,
+    results: &PollResults,
+    width: f32,
+) -> PollLayout {
+    let mut title =
+        egui::text::LayoutJob::simple(poll.question.clone(), theme::semibold(16.0), p.text, width);
+    title.wrap.max_rows = 2;
+    title.first_row_min_height = TITLE_LINE;
+    for section in &mut title.sections {
+        section.format.line_height = Some(TITLE_LINE);
+    }
+    let title = painter.layout_job(title);
+    let mut y = title.size().y;
+    let sub = poll_subtitle(poll, results);
+    let (subtitle, subtitle_y) = if sub.is_empty() {
+        (None, y)
+    } else {
+        let at = y + 3.0;
+        y = at + SUBTITLE_LINE;
+        (
+            Some(one_line(
+                painter,
+                &sub,
+                theme::regular(13.0),
+                p.text_secondary,
+                width,
+            )),
+            at,
+        )
+    };
+    let voters_y = y + 15.0;
+    let voters = painter.layout_no_wrap(voters_text(results), theme::regular(14.0), p.primary);
+    let rows_y = voters_y + VOTERS_LINE + 10.0;
+    let reserved = |voted: bool| 24.0 + if voted { 24.0 } else { 0.0 };
+    let options: Vec<Arc<Galley>> = results
+        .rows
+        .iter()
+        .map(|row| {
+            one_line(
+                painter,
+                &row.content,
+                theme::regular(14.0),
+                p.text,
+                width - COUNT_WIDTH - reserved(row.voted),
+            )
+        })
+        .collect();
+    let rows = f32::from(u16::try_from(options.len()).unwrap_or(u16::MAX));
+    let rows_height = if options.is_empty() {
+        0.0
+    } else {
+        rows * ROW_HEIGHT + (rows - 1.0) * ROW_GAP
+    };
+    let button_y = rows_y + rows_height + 9.0;
+    PollLayout {
+        title,
+        subtitle,
+        voters,
+        options,
+        subtitle_y,
+        voters_y,
+        rows_y,
+        button_y,
+        height: button_y + BUTTON_HEIGHT,
+    }
+}
+
+/// The height [`poll_widget`] takes `width` points wide, so the message log can size a poll
+/// bubble before drawing it.
+pub fn poll_widget_height(ui: &Ui, poll: &Poll, _now: Timestamp, width: f32) -> f32 {
+    layout(
+        ui.painter(),
+        theme::palette(ui),
+        poll,
+        &poll.results(),
+        width,
+    )
+    .height
+}
+
+/// A small filled triangle pointing right: the "›" after "N members voted".
+fn paint_arrow(painter: &egui::Painter, center: Pos2, color: egui::Color32) {
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            center + vec2(-2.0, -4.0),
+            center + vec2(-2.0, 4.0),
+            center + vec2(3.0, 0.0),
+        ],
+        color,
+        egui::Stroke::NONE,
+    ));
+}
+
+/// A poll as Zalo PC draws it: see the section comment above. Usable in the message log (for
+/// `group.poll` messages) as well as in the info panel and the details dialog; it is as wide as
+/// `ui`'s available width.
 #[allow(clippy::too_many_lines, reason = "one widget, drawn in order")]
 pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollAction> {
     let p = theme::palette(ui);
     let mut action = None;
     let open = poll.is_open(now);
     let results = poll.results();
-    ui.label(
-        RichText::new(&poll.question)
-            .font(theme::semibold(15.0))
-            .color(p.text),
+    let width = ui.available_width();
+    let l = layout(ui.painter(), p, poll, &results, width);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, l.height), Sense::hover());
+    let at = |y: f32| Pos2::new(rect.min.x, rect.min.y + y);
+    let painter = ui.painter().clone();
+    painter.galley(at(0.0), l.title.clone(), egui::Color32::PLACEHOLDER);
+    if let Some(sub) = &l.subtitle {
+        painter.galley(at(l.subtitle_y), sub.clone(), egui::Color32::PLACEHOLDER);
+    }
+    // "N members voted ›" opens the voters.
+    let voters = Rect::from_min_size(at(l.voters_y), vec2(l.voters.size().x + 22.0, VOTERS_LINE));
+    painter.galley(
+        Pos2::new(voters.min.x, voters.center().y - l.voters.size().y / 2.0),
+        l.voters.clone(),
+        egui::Color32::PLACEHOLDER,
     );
-    ui.label(
-        RichText::new(poll_tags(poll, &results, now))
-            .size(12.0)
-            .color(p.text_secondary),
+    paint_arrow(
+        &painter,
+        Pos2::new(voters.min.x + l.voters.size().x + 10.0, voters.center().y),
+        p.primary,
     );
-    ui.add_space(4.0);
-    for row in &results.rows {
-        let width = ui.available_width();
-        let (rect, response) = ui.allocate_exact_size(
-            vec2(width, 34.0),
-            if open { Sense::click() } else { Sense::hover() },
-        );
-        let painter = ui.painter();
-        painter.rect_filled(rect, CornerRadius::same(6), p.page_bg);
+    if ui
+        .interact(voters, ui.scope_id().with("voters"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+    {
+        action = Some(PollAction::Details);
+    }
+    // The options: a grey bar tinted blue up to the share of the voters.
+    let bar_width = width - COUNT_WIDTH;
+    for (i, row) in results.rows.iter().enumerate() {
+        let top = l.rows_y + f32::from(u16::try_from(i).unwrap_or(0)) * (ROW_HEIGHT + ROW_GAP);
+        let bar = Rect::from_min_size(at(top), vec2(bar_width, ROW_HEIGHT));
+        painter.rect_filled(bar, CornerRadius::same(3), p.quote_other);
         if results.visible && row.fraction > 0.0 {
-            let bar =
-                Rect::from_min_size(rect.min, vec2(rect.width() * row.fraction, rect.height()));
-            let color = if row.voted {
-                p.primary
-            } else {
-                p.text_secondary
-            };
-            painter.rect_filled(bar, CornerRadius::same(6), color.gamma_multiply(0.18));
-        }
-        if row.voted {
-            painter.rect_stroke(
-                rect,
-                CornerRadius::same(6),
-                (1.0, p.primary),
-                egui::StrokeKind::Inside,
+            painter.rect_filled(
+                Rect::from_min_size(bar.min, vec2(bar_width * row.fraction, ROW_HEIGHT)),
+                CornerRadius::same(3),
+                p.quote_own,
             );
         }
-        // A box for multiple choice, a ring for one choice.
-        let mark = Rect::from_center_size(
-            Pos2::new(rect.min.x + 16.0, rect.center().y),
-            vec2(14.0, 14.0),
-        );
-        let radius = if poll.multi { 3 } else { 7 };
-        if row.voted {
-            painter.rect_filled(mark, CornerRadius::same(radius), p.primary);
-            painter.text(
-                mark.center(),
-                Align2::CENTER_CENTER,
-                icons::CHECK,
-                FontId::proportional(10.0),
-                p.on_primary,
-            );
-        } else {
-            painter.rect_stroke(
-                mark,
-                CornerRadius::same(radius),
-                (1.0, p.text_secondary),
-                egui::StrokeKind::Inside,
-            );
-        }
-        let mut job = egui::text::LayoutJob::simple_singleline(
-            row.content.clone(),
-            if row.leading && results.visible {
-                theme::semibold(14.0)
-            } else {
-                theme::regular(14.0)
-            },
-            p.text,
-        );
-        job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 84.0);
-        let galley = painter.layout_job(job);
+        let text = &l.options[i];
         painter.galley(
-            Pos2::new(rect.min.x + 32.0, rect.center().y - galley.size().y / 2.0),
-            galley,
-            p.text,
+            Pos2::new(bar.min.x + 12.0, bar.center().y - text.size().y / 2.0),
+            text.clone(),
+            egui::Color32::PLACEHOLDER,
         );
+        if row.voted {
+            let badge = Pos2::new(bar.max.x - 20.0, bar.center().y);
+            painter.circle_filled(badge, 8.5, p.primary);
+            crate::widgets::paint_icon(&painter, badge, icons::CHECK, 11.0, p.on_primary);
+        }
         if results.visible {
             painter.text(
-                Pos2::new(rect.max.x - 10.0, rect.center().y),
+                Pos2::new(rect.max.x, bar.center().y),
                 Align2::RIGHT_CENTER,
                 row.votes.to_string(),
-                theme::regular(13.0),
-                p.text_secondary,
+                theme::regular(14.0),
+                p.text,
             );
         }
-        if response
-            .on_hover_cursor(if open {
-                egui::CursorIcon::PointingHand
-            } else {
-                egui::CursorIcon::Default
-            })
-            .clicked()
+        let response = ui.interact(
+            bar,
+            ui.scope_id().with(("option", row.id)),
+            if open { Sense::click() } else { Sense::hover() },
+        );
+        if open
+            && response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
         {
             action = Some(PollAction::Vote(row.id));
         }
-        ui.add_space(4.0);
     }
-    ui.horizontal(|ui| {
-        let voters = match results.voters {
-            0 => t("tools.no_votes").to_owned(),
-            1 => t("tools.one_voted").to_owned(),
-            n => tf("tools.people_voted", &[("n", &n.to_string())]),
-        };
-        if ui.link(voters).on_hover_text(t("tools.details")).clicked() {
-            action = Some(PollAction::Details);
-        }
-        if open && poll.joined && ui.small_button(t("tools.unvote")).clicked() {
-            action = Some(PollAction::Unvote);
-        }
-    });
+    // "View votes": white, with a blue outline.
+    let button = Rect::from_min_size(at(l.button_y), vec2(width, BUTTON_HEIGHT));
+    let response = ui
+        .interact(button, ui.scope_id().with("view-votes"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    painter.rect_filled(
+        button,
+        CornerRadius::same(3),
+        if response.hovered() {
+            p.row_selected
+        } else {
+            p.surface
+        },
+    );
+    painter.rect_stroke(
+        button,
+        CornerRadius::same(3),
+        egui::Stroke::new(1.0, p.primary),
+        egui::StrokeKind::Inside,
+    );
+    painter.text(
+        button.center(),
+        Align2::CENTER_CENTER,
+        t("tools.view_votes"),
+        theme::semibold(15.0),
+        p.primary,
+    );
+    if response.clicked() {
+        action = Some(PollAction::Details);
+    }
     action
 }
 

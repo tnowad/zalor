@@ -29,6 +29,10 @@ pub struct InfoPanel {
     shared: Option<(ConvId, u64, Shared)>,
     /// The Mute button's choices, until the window takes them ([`InfoPanel::take_mutes`]).
     mutes: Vec<crate::mute::MuteRequest>,
+    /// The quick action "Add members" was clicked ([`InfoPanel::take_add_members`]).
+    add_members: bool,
+    /// The group board rows that are open, by key.
+    boards: HashSet<&'static str>,
 }
 
 /// Pictures (name, url, video), files and links of the loaded messages, newest first.
@@ -127,7 +131,13 @@ impl InfoPanel {
         std::mem::take(&mut self.mutes)
     }
 
+    /// Whether "Add members" was clicked since the last call.
+    pub(crate) fn take_add_members(&mut self) -> bool {
+        std::mem::take(&mut self.add_members)
+    }
+
     /// Draws the panel. Returns what the user did in the poll, reminder and note sections.
+    #[expect(clippy::too_many_lines, reason = "the sections of one panel")]
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
         let p = theme::palette(ui);
         let spacing = std::mem::replace(&mut ui.spacing_mut().item_spacing.y, 0.0);
@@ -156,9 +166,11 @@ impl InfoPanel {
             ui.spacing_mut().item_spacing.y = 0.0;
             let muted =
                 crate::mute::is_muted(ui.ctx(), conv.as_str(), crate::time_fmt::now().millis());
-            if let Some(request) = top_block(ui, state, conv, c, muted) {
+            let (request, add_members) = top_block(ui, state, conv, c, muted);
+            if let Some(request) = request {
                 self.mutes.push(request);
             }
+            self.add_members |= add_members;
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {
@@ -174,31 +186,29 @@ impl InfoPanel {
                 return;
             };
             if let ConversationKind::Group { member_count } = c.kind {
-                self.section(ui, t("info.members"), |ui| {
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0);
-                        ui.label(
-                            egui::RichText::new(format!(
-                                "{} {}",
-                                icons::USERS,
-                                tf("conv.members", &[("n", &member_count.to_string())])
-                            ))
-                            .color(p.text),
+                self.section(ui, t("info.group_member"), |ui| {
+                    let text = tf("conv.members", &[("n", &member_count.to_string())]);
+                    if info_row(ui, icons::USERS, &text, None) {
+                        crate::group_admin::request(
+                            &ui.ctx().clone(),
+                            crate::group_admin::Request::Members(conv.clone()),
                         );
-                    });
+                    }
                 });
             }
-            if group {
-                self.section(ui, t("gadmin.section"), |ui| {
-                    crate::group_admin::rows(ui, state, conv);
-                });
-            }
-            intents.extend(self.tool_sections(ui, state, conv, group));
+            intents.extend(self.board_sections(ui, state, conv, group));
             self.section(ui, t("info.photos_videos"), |ui| {
                 media_grid(ui, state, &shared.media);
-                crate::group_admin::storage_link(ui, conv, crate::group_admin::StorageTab::Media);
+                if !shared.media.is_empty() {
+                    crate::group_admin::storage_link(
+                        ui,
+                        conv,
+                        crate::group_admin::StorageTab::Media,
+                    );
+                    ui.add_space(9.0);
+                }
             });
-            self.section(ui, t("info.files"), |ui| {
+            self.section(ui, t("info.sec_files"), |ui| {
                 list(
                     ui,
                     shared.files.iter().map(|(name, size)| {
@@ -206,9 +216,15 @@ impl InfoPanel {
                     }),
                     t("info.no_files"),
                 );
-                crate::group_admin::storage_link(ui, conv, crate::group_admin::StorageTab::Files);
+                if !shared.files.is_empty() {
+                    crate::group_admin::storage_link(
+                        ui,
+                        conv,
+                        crate::group_admin::StorageTab::Files,
+                    );
+                }
             });
-            self.section(ui, t("info.links"), |ui| {
+            self.section(ui, t("info.sec_links"), |ui| {
                 list(
                     ui,
                     shared
@@ -217,8 +233,19 @@ impl InfoPanel {
                         .map(|url| (icons::LINK, url.clone(), Some(url.as_str()))),
                     t("info.no_links"),
                 );
-                crate::group_admin::storage_link(ui, conv, crate::group_admin::StorageTab::Links);
+                if !shared.links.is_empty() {
+                    crate::group_admin::storage_link(
+                        ui,
+                        conv,
+                        crate::group_admin::StorageTab::Links,
+                    );
+                }
             });
+            if group {
+                self.section(ui, t("info.privacy"), |ui| {
+                    crate::group_admin::rows(ui, state, conv);
+                });
+            }
             ui.add_space(16.0);
             self.shared = Some((conv.clone(), rev, shared));
         });
@@ -226,8 +253,9 @@ impl InfoPanel {
         intents
     }
 
-    /// The reminder section, and for groups the poll and note sections (`group_tools`).
-    fn tool_sections(
+    /// A group's "Group board": the reminder board and "Note, pin, poll" rows, each opening its
+    /// cards (`group_tools`) below it. A direct chat has a plain "Reminders" section.
+    fn board_sections(
         &mut self,
         ui: &mut Ui,
         state: &State,
@@ -236,17 +264,34 @@ impl InfoPanel {
     ) -> Vec<Intent> {
         let mut intents = Vec::new();
         let now = group_tools::now();
-        self.section(ui, t("composer.reminders"), |ui| {
-            intents.extend(cards::reminders_section(ui, state, conv, group, now));
-        });
-        if group {
-            self.section(ui, t("composer.polls"), |ui| {
-                intents.extend(cards::polls_section(ui, state, conv, now));
+        if !group {
+            self.section(ui, t("composer.reminders"), |ui| {
+                intents.extend(cards::reminders_section(ui, state, conv, group, now));
             });
-            self.section(ui, t("composer.notes"), |ui| {
-                intents.extend(cards::notes_section(ui, state, conv));
-            });
+            return intents;
         }
+        let mut open = std::mem::take(&mut self.boards);
+        self.section(ui, t("info.group_board"), |ui| {
+            for (key, icon, label) in [
+                ("reminders", icons::ALARM, t("info.reminder_board")),
+                ("notes", icons::FILE, t("info.note_pin_poll")),
+            ] {
+                let expanded = open.contains(key);
+                if info_row(ui, icon, label, None) && !open.remove(key) {
+                    open.insert(key);
+                }
+                if !expanded {
+                    continue;
+                }
+                if key == "reminders" {
+                    intents.extend(cards::reminders_section(ui, state, conv, group, now));
+                } else {
+                    intents.extend(cards::polls_section(ui, state, conv, now));
+                    intents.extend(cards::notes_section(ui, state, conv));
+                }
+            }
+        });
+        self.boards = open;
         intents
     }
 
@@ -256,7 +301,7 @@ impl InfoPanel {
         let (band, _) = ui.allocate_exact_size(vec2(ui.available_width(), BAND), Sense::hover());
         ui.painter().rect_filled(band, 0.0, p.page_bg);
         let (rect, response) =
-            ui.allocate_exact_size(vec2(ui.available_width(), 44.0), Sense::click());
+            ui.allocate_exact_size(vec2(ui.available_width(), 41.0), Sense::click());
         let collapsed = self.collapsed.entry(title).or_default();
         if response
             .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -279,7 +324,6 @@ impl InfoPanel {
         );
         if !*collapsed {
             body(ui);
-            ui.add_space(12.0);
         }
     }
 }
@@ -298,9 +342,44 @@ fn paint_caret(painter: &egui::Painter, center: Pos2, collapsed: bool, color: Co
     ));
 }
 
+/// A row of a section: a 20 px icon, a label, and for a board row a caret on the right (`Some`:
+/// whether it is open). 48 px tall like the official panel's. Returns whether it was clicked.
+fn info_row(ui: &mut Ui, icon: &str, label: &str, open: Option<bool>) -> bool {
+    let p = theme::palette(ui);
+    let (rect, response) = ui.allocate_exact_size(vec2(ui.available_width(), 48.0), Sense::click());
+    if response.hovered() {
+        ui.painter().rect_filled(rect, 0.0, p.row_hover);
+    }
+    crate::widgets::thin_glyph(
+        ui.painter(),
+        Pos2::new(rect.min.x + 29.0, rect.center().y),
+        icon,
+        24.0,
+        p.text,
+    );
+    ui.painter().text(
+        Pos2::new(rect.min.x + 49.0, rect.center().y),
+        Align2::LEFT_CENTER,
+        label,
+        theme::regular(14.0),
+        p.text,
+    );
+    if let Some(open) = open {
+        paint_caret(
+            ui.painter(),
+            Pos2::new(rect.max.x - 24.0, rect.center().y),
+            !open,
+            p.text_secondary,
+        );
+    }
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
+}
+
 /// Where things sit in the top block, from its top (just under the title bar's divider).
 const AVATAR_TOP: f32 = 23.0;
-const NAME_Y: f32 = 103.0;
+const NAME_Y: f32 = 105.0;
 /// The name of the cloud chat, which has no pencil and sits a little lower.
 const CLOUD_NAME_Y: f32 = 107.0;
 const CIRCLES_TOP: f32 = 133.0;
@@ -341,7 +420,7 @@ fn top_block(
     conv: &ConvId,
     c: &zalor_model::Conversation,
     muted: bool,
-) -> Option<crate::mute::MuteRequest> {
+) -> (Option<crate::mute::MuteRequest>, bool) {
     let p = theme::palette(ui);
     let cloud = c.special == zalor_model::SpecialChat::MyCloud;
     let group = c.is_group();
@@ -383,7 +462,7 @@ fn top_block(
     let pencil = group;
     let room = width - 32.0 - if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
     let mut job =
-        egui::text::LayoutJob::simple_singleline(c.name.clone(), theme::semibold(16.0), p.text);
+        egui::text::LayoutJob::simple_singleline(c.name.clone(), theme::semibold(17.0), p.text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.min(250.0));
     let name = painter.layout_job(job);
     let total = name.size().x + if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
@@ -433,7 +512,7 @@ fn top_block(
             d,
             Color32::PLACEHOLDER,
         );
-        return None;
+        return (None, false);
     }
     quick_actions(ui, conv, rect, actions, &labels, muted)
 }
@@ -443,14 +522,21 @@ fn cloud_description() -> &'static str {
     t("info.cloud_description")
 }
 
-fn quick_action_list(group: bool, pinned: bool, muted: bool) -> Vec<(&'static str, &'static str)> {
+/// The icon of a quick action.
+#[derive(Clone, Copy)]
+enum QuickIcon {
+    Glyph(&'static str),
+    UsersPlus,
+}
+
+fn quick_action_list(group: bool, pinned: bool, muted: bool) -> Vec<(QuickIcon, &'static str)> {
     let mut actions = vec![
         (
-            if muted {
-                icons::BELL
-            } else {
+            QuickIcon::Glyph(if muted {
                 icons::BELL_SLASH
-            },
+            } else {
+                icons::BELL
+            }),
             if muted {
                 t("mute.turn_on")
             } else {
@@ -458,7 +544,7 @@ fn quick_action_list(group: bool, pinned: bool, muted: bool) -> Vec<(&'static st
             },
         ),
         (
-            icons::PUSH_PIN,
+            QuickIcon::Glyph(icons::PUSH_PIN),
             if pinned {
                 t("info.unpin")
             } else {
@@ -467,38 +553,52 @@ fn quick_action_list(group: bool, pinned: bool, muted: bool) -> Vec<(&'static st
         ),
     ];
     if group {
-        actions.push((icons::USER_PLUS, t("info.add_members")));
+        actions.push((QuickIcon::UsersPlus, t("info.add_members")));
     }
-    actions.push((icons::GEAR_SIX, t("info.settings")));
+    actions.push((
+        QuickIcon::Glyph(icons::GEAR_SIX),
+        if group {
+            t("info.manage_group")
+        } else {
+            t("info.settings")
+        },
+    ));
     actions
 }
 
 /// Mute, pin, add members (groups) and settings, in a row of grey circles with their labels
 /// (dark, 12 px, wrapped) under them. Mute opens the chat list menu's choices (or turns
-/// notifications back on) and returns the choice; the others have no command yet.
+/// notifications back on) and returns the choice; Add members and the group settings open
+/// their dialogs; pin has no command yet. The flag is whether Add members was clicked.
 #[expect(clippy::cast_precision_loss, reason = "at most four buttons")]
 fn quick_actions(
     ui: &mut Ui,
     conv: &ConvId,
     block: Rect,
-    actions: Vec<(&'static str, &'static str)>,
+    actions: Vec<(QuickIcon, &'static str)>,
     labels: &[std::sync::Arc<egui::Galley>],
     muted: bool,
-) -> Option<crate::mute::MuteRequest> {
+) -> (Option<crate::mute::MuteRequest>, bool) {
     let p = theme::palette(ui);
     let mut request = None;
-    let start = block.center().x - CELL * actions.len() as f32 / 2.0;
+    let mut add_members = false;
+    let is_group = actions
+        .iter()
+        .any(|(icon, _)| matches!(icon, QuickIcon::UsersPlus));
+    let count = actions.len();
+    let start = block.center().x - CELL * count as f32 / 2.0;
     for (i, ((icon, label), galley)) in actions.into_iter().zip(labels).enumerate() {
         let x = start + CELL * (i as f32 + 0.5);
         let circle = Pos2::new(x, block.min.y + CIRCLES_TOP + CIRCLE / 2.0);
         ui.painter().circle_filled(circle, CIRCLE / 2.0, p.input_bg);
-        ui.painter().text(
-            circle,
-            Align2::CENTER_CENTER,
-            icon,
-            FontId::proportional(18.0),
-            p.text,
-        );
+        match icon {
+            QuickIcon::Glyph(g) => {
+                crate::widgets::thin_glyph(ui.painter(), circle, g, 18.0, p.text);
+            }
+            QuickIcon::UsersPlus => {
+                crate::widgets::paint_users_plus(ui.painter(), circle, 17.0, p.text);
+            }
+        }
         ui.painter().galley(
             Pos2::new(x - galley.rect.center().x, block.min.y + LABELS_TOP),
             galley.clone(),
@@ -508,35 +608,55 @@ fn quick_actions(
             Pos2::new(x - CELL / 2.0, block.min.y + CIRCLES_TOP),
             Pos2::new(x + CELL / 2.0, block.min.y + LABELS_TOP + galley.size().y),
         );
-        if i > 0 {
-            ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::hover())
-                .on_hover_text(tf("info.coming_soon", &[("label", label)]));
-            continue;
-        }
-        // Mute: the same choices as the chat list's row menu.
-        let button = ui
-            .interact(hit, ui.scope_id().with(("quick", "mute")), Sense::click())
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        if muted {
-            if button.clicked() {
-                request = Some(crate::mute::MuteRequest {
-                    conv: conv.as_str().to_owned(),
-                    choice: None,
-                });
-            }
-        } else {
-            egui::Popup::menu(&button).show(|ui| {
-                if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
+        if i == 0 {
+            // Mute: the same choices as the chat list's row menu.
+            let button = ui
+                .interact(hit, ui.scope_id().with(("quick", "mute")), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if muted {
+                if button.clicked() {
                     request = Some(crate::mute::MuteRequest {
                         conv: conv.as_str().to_owned(),
-                        choice: Some(choice),
+                        choice: None,
                     });
-                    ui.close();
                 }
-            });
+            } else {
+                egui::Popup::menu(&button).show(|ui| {
+                    if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
+                        request = Some(crate::mute::MuteRequest {
+                            conv: conv.as_str().to_owned(),
+                            choice: Some(choice),
+                        });
+                        ui.close();
+                    }
+                });
+            }
+            continue;
+        }
+        let response = ui.interact(hit, ui.scope_id().with(("quick", label)), Sense::click());
+        match icon {
+            QuickIcon::UsersPlus => {
+                add_members |= response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked();
+            }
+            QuickIcon::Glyph(_) if is_group && i + 1 == count => {
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    crate::group_admin::request(
+                        &ui.ctx().clone(),
+                        crate::group_admin::Request::Settings(conv.clone()),
+                    );
+                }
+            }
+            QuickIcon::Glyph(_) => {
+                response.on_hover_text(tf("info.coming_soon", &[("label", label)]));
+            }
         }
     }
-    request
+    (request, add_members)
 }
 
 #[expect(clippy::cast_precision_loss, reason = "at most eight tiles")]
@@ -546,13 +666,14 @@ fn media_grid(ui: &mut Ui, state: &State, media: &[(String, Option<String>, bool
         empty(ui, t("info.no_photos"));
         return;
     }
-    let gap = 4.0;
+    let gap = 8.0;
     let inner = ui.available_width() - 32.0;
     let side = ((inner - 3.0 * gap) / 4.0).floor();
     let shown = &media[..media.len().min(SHOWN)];
     let rows = shown.len().div_ceil(4);
+    ui.add_space(2.0 - 0.0);
     let (rect, _) = ui.allocate_exact_size(
-        vec2(ui.available_width(), rows as f32 * (side + gap)),
+        vec2(ui.available_width(), rows as f32 * (side + gap) - gap),
         Sense::hover(),
     );
     for (i, (name, url, video)) in shown.iter().enumerate() {
@@ -566,21 +687,44 @@ fn media_grid(ui: &mut Ui, state: &State, media: &[(String, Option<String>, bool
         );
         let url = url.as_deref();
         let texture = url.and_then(|u| media::texture(ui, state, u));
-        if let Some(texture) = texture.filter(|_| !video) {
+        if let Some(texture) = texture {
             egui::Image::new(&texture)
                 .uv(avatar::square_uv(texture.size_vec2()))
-                .corner_radius(6.0)
+                .corner_radius(4.0)
                 .paint_at(ui, tile);
         } else {
             ui.painter()
-                .rect_filled(tile, CornerRadius::same(6), p.input_bg);
-            ui.painter().text(
-                tile.center(),
-                Align2::CENTER_CENTER,
-                if *video { icons::PLAY } else { icons::IMAGE },
-                FontId::proportional(20.0),
-                p.text_secondary,
-            );
+                .rect_filled(tile, CornerRadius::same(4), p.input_bg);
+            if !*video {
+                ui.painter().text(
+                    tile.center(),
+                    Align2::CENTER_CENTER,
+                    icons::IMAGE,
+                    FontId::proportional(20.0),
+                    p.text_secondary,
+                );
+            }
+        }
+        ui.painter().rect_stroke(
+            tile,
+            CornerRadius::same(4),
+            egui::Stroke::new(1.0, p.divider),
+            egui::StrokeKind::Inside,
+        );
+        if *video {
+            // A dark disc with a white triangle over the picture's centre.
+            let c = tile.center();
+            ui.painter()
+                .circle_filled(c, 17.0, Color32::from_black_alpha(190));
+            ui.painter().add(egui::Shape::convex_polygon(
+                vec![
+                    c + vec2(-4.5, -7.5),
+                    c + vec2(-4.5, 7.5),
+                    c + vec2(8.0, 0.0),
+                ],
+                Color32::WHITE,
+                egui::Stroke::NONE,
+            ));
         }
         let response = ui
             .interact(tile, ui.scope_id().with(("media", i)), Sense::click())
@@ -593,7 +737,7 @@ fn media_grid(ui: &mut Ui, state: &State, media: &[(String, Option<String>, bool
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
     }
-    more(ui, media.len());
+    ui.add_space(7.0);
 }
 
 fn list<'a>(
@@ -660,11 +804,28 @@ fn more(ui: &mut Ui, total: usize) {
     }
 }
 
+/// The note of an empty section: centred, secondary, 14 px on 20 px lines.
 fn empty(ui: &mut Ui, text: &str) {
-    ui.vertical_centered(|ui| {
-        ui.add_space(4.0);
-        ui.weak(text);
-    });
+    let p = theme::palette(ui);
+    let width = ui.available_width();
+    let mut job = egui::text::LayoutJob::single_section(
+        text.to_owned(),
+        egui::TextFormat {
+            font_id: theme::regular(14.0),
+            color: p.text_secondary,
+            line_height: Some(20.0),
+            ..egui::TextFormat::default()
+        },
+    );
+    job.wrap.max_width = (width - 112.0).max(80.0);
+    job.halign = egui::Align::Center;
+    let galley = ui.painter().layout_job(job);
+    let (rect, _) = ui.allocate_exact_size(vec2(width, galley.size().y + 22.0), Sense::hover());
+    ui.painter().galley(
+        Pos2::new(rect.center().x - galley.rect.center().x, rect.min.y + 1.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
 }
 
 #[cfg(test)]

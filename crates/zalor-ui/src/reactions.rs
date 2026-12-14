@@ -165,13 +165,7 @@ pub fn react_button(
     painter.circle_filled(rect.center(), r, p.reaction_bg);
     match current {
         Some(icon) => {
-            painter.text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                icon,
-                FontId::proportional(14.0),
-                p.text,
-            );
+            crate::emoji_art::sprite(ui, icon, icon, rect, 17.0);
         }
         None => {
             painter.text(

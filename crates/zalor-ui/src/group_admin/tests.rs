@@ -857,7 +857,10 @@ fn an_empty_storage_view_says_so() {
     let shown = frame(&ctx, |_| {
         view.show(&ctx, core.state());
     });
-    assert!(has(&shown, "No photos or videos in the loaded messages"));
+    assert!(has(
+        &shown,
+        "No Photos/Videos is shared in this conversation"
+    ));
 }
 
 // ---- avatars ---------------------------------------------------------------------------------------

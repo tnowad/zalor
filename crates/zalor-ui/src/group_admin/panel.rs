@@ -10,7 +10,7 @@ use super::{Request, request};
 use crate::i18n::{t, tf};
 use crate::{icons, theme};
 
-const ROW: f32 = 38.0;
+const ROW: f32 = 48.0;
 
 /// One clickable row: an icon, a label and an optional note on the right.
 fn row(ui: &mut Ui, icon: &str, label: &str, note: Option<&str>, tint: Option<Color32>) -> bool {
@@ -21,14 +21,14 @@ fn row(ui: &mut Ui, icon: &str, label: &str, note: Option<&str>, tint: Option<Co
     }
     let color = tint.unwrap_or(p.text);
     ui.painter().text(
-        Pos2::new(rect.min.x + 26.0, rect.center().y),
+        Pos2::new(rect.min.x + 29.0, rect.center().y),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(18.0),
-        tint.unwrap_or(p.text_secondary),
+        FontId::proportional(24.0),
+        tint.unwrap_or(p.text),
     );
     ui.painter().text(
-        Pos2::new(rect.min.x + 44.0, rect.center().y),
+        Pos2::new(rect.min.x + 49.0, rect.center().y),
         Align2::LEFT_CENTER,
         label,
         theme::regular(14.0),

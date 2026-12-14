@@ -163,6 +163,10 @@ pub enum GroupEvent {
     OngoingGone {
         call_id: u32,
     },
+    /// 12044 failed or named no `shareScreenId`: the screen has to ride on the camera stream.
+    ShareFailed {
+        call_id: u32,
+    },
     Ended {
         call_id: u32,
         outgoing: bool,
@@ -199,6 +203,12 @@ pub enum GroupMediaCommand {
     Start,
     Mute(bool),
     Camera(bool),
+    /// 12044's answer named a share peer: open it (`docs/re/calls.md` §10.5 "Screen").
+    ShareStart {
+        share_screen_id: u32,
+    },
+    /// Close the share peer.
+    ShareStop,
     Stop,
 }
 
@@ -228,6 +238,18 @@ enum State {
     Connected,
 }
 
+/// Where our screen share is (12044).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Share {
+    Off,
+    /// 12044 status 1 sent, the answer is pending.
+    Requested,
+    /// Stopped while the answer was pending: the answer's id is stopped at once.
+    Cancelled,
+    /// The answer named the share peer's UID.
+    Active(u32),
+}
+
 #[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)] // independent flags of one call
 struct Current {
@@ -254,6 +276,7 @@ struct Current {
     greeted: Vec<u32>,
     media_since: Option<Instant>,
     joined_ms: i64,
+    share: Share,
     /// The invite we answered (kept so a failed join can be offered again).
     invite: Option<Box<GroupInvite>>,
 }
@@ -397,6 +420,7 @@ impl GroupCallEngine {
             greeted: Vec::new(),
             media_since: None,
             joined_ms: 0,
+            share: Share::Off,
             invite: None,
         });
         self.signal(GroupSignal::RequestCall {
@@ -496,6 +520,52 @@ impl GroupCallEngine {
         c.camera_on = on;
         self.media(GroupMediaCommand::Camera(on));
         self.broadcast();
+    }
+
+    /// Our screen share on or off (12044, connected calls only). Starting sends status 1; the
+    /// answer's `shareScreenId` then comes back as [`GroupMediaCommand::ShareStart`], or as
+    /// [`GroupEvent::ShareFailed`] when 12044 failed or named none (the app shares on the camera
+    /// stream then). Returns whether anything changed.
+    pub fn set_sharing(&mut self, on: bool) -> bool {
+        let Some(c) = self
+            .current
+            .as_mut()
+            .filter(|c| c.state == State::Connected)
+        else {
+            return false;
+        };
+        match (on, c.share) {
+            (true, Share::Off) => {
+                c.share = Share::Requested;
+                let sig = share_signal(c, true, 0);
+                self.signal(sig);
+                true
+            }
+            (true, Share::Cancelled) => {
+                c.share = Share::Requested;
+                true
+            }
+            (false, Share::Requested) => {
+                c.share = Share::Cancelled;
+                true
+            }
+            (false, Share::Active(id)) => {
+                c.share = Share::Off;
+                let sig = share_signal(c, false, id);
+                self.signal(sig);
+                self.media(GroupMediaCommand::ShareStop);
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The UID of our share peer, once 12044's answer named one.
+    pub fn share_peer(&self) -> Option<u32> {
+        match self.current.as_ref().map(|c| c.share) {
+            Some(Share::Active(id)) => Some(id),
+            _ => None,
+        }
     }
 
     /// Invites more members into the running call (12435; its `data` is inferred).
@@ -659,10 +729,36 @@ impl GroupCallEngine {
                     self.finish(GroupEndReason::PingFailed, true, now);
                 }
             }
-            GroupCommand::ShareScreen => {
-                let _ = share_screen_id(data);
-            }
+            GroupCommand::ShareScreen => self.on_share_answered(data),
             _ => {}
+        }
+    }
+
+    fn on_share_answered(&mut self, data: &Value) {
+        let Some(c) = &mut self.current else { return };
+        let id = share_screen_id(data);
+        match c.share {
+            Share::Requested if id != 0 => {
+                c.share = Share::Active(id);
+                self.media(GroupMediaCommand::ShareStart {
+                    share_screen_id: id,
+                });
+            }
+            Share::Requested => {
+                // Nothing to stop: the server named no peer (or refused).
+                c.share = Share::Off;
+                let call_id = c.call_id;
+                self.out
+                    .push_back(GroupOutput::Event(GroupEvent::ShareFailed { call_id }));
+            }
+            Share::Cancelled => {
+                c.share = Share::Off;
+                if id != 0 {
+                    let sig = share_signal(c, false, id);
+                    self.signal(sig);
+                }
+            }
+            Share::Off | Share::Active(_) => {}
         }
     }
 
@@ -1116,6 +1212,9 @@ impl GroupCallEngine {
             .filter(|_| connected)
             .map_or(0, |t| now.saturating_duration_since(t).as_secs() as u32);
         if signals && connected {
+            if let Share::Active(id) = c.share {
+                self.signal(share_signal(&c, false, id));
+            }
             self.signal(GroupSignal::EndCall {
                 call_id: c.call_id,
                 kind: c.kind,
@@ -1225,6 +1324,7 @@ fn incoming_current(invite: &GroupInvite, config: &GroupCallConfig, now: Instant
         greeted: Vec::new(),
         media_since: None,
         joined_ms: 0,
+        share: Share::Off,
         invite: Some(Box::new(invite.clone())),
     }
 }
@@ -1253,6 +1353,15 @@ fn wire_state(c: &Current) -> MemberStateWire {
         call_state: 3,
         muted: c.muted,
         camera_on: c.camera_on,
+    }
+}
+
+/// 12044: our screen share on (`sharing`) or off, naming `share_screen_id` (0 when asking).
+fn share_signal(c: &Current, sharing: bool, share_screen_id: u32) -> GroupSignal {
+    GroupSignal::ShareScreen {
+        state: wire_state(c),
+        sharing,
+        share_screen_id,
     }
 }
 

@@ -68,11 +68,15 @@ pub const HEADER_HEIGHT: f32 = 69.0;
 /// The header divider's colour in the light theme (the dark theme keeps its own divider).
 const HEADER_DIVIDER_LIGHT: egui::Color32 = egui::Color32::from_rgb(0xc8, 0xc8, 0xcc);
 /// The gap between the name and the subtitle under it.
-const NAME_GAP: f32 = 6.0;
+const NAME_GAP: f32 = 4.5;
 const HEADER_AVATAR: f32 = 48.0;
 
 /// The header (docs/ui-reference.md §2 S3): avatar, name and subtitle, then icon buttons: voice
 /// and video call (1-1 chats), add member (groups), search and the info-panel toggle.
+#[expect(
+    clippy::too_many_lines,
+    reason = "avatar, name, subtitle and buttons of one header"
+)]
 fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<ConversationAction> {
     let mut actions = Vec::new();
     let p = crate::theme::palette(ui);
@@ -135,22 +139,40 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                 if *typing { p.primary } else { p.text_secondary },
             ),
         ))),
-        (None, ConversationKind::Group { member_count }) => Some(ui.painter().layout_no_wrap(
-            format!(
-                "{} {}",
+        (None, ConversationKind::Group { member_count }) => {
+            let mut job = egui::text::LayoutJob::default();
+            job.append(
                 crate::icons::USER,
-                tf("conv.members", &[("n", &member_count.to_string())])
-            ),
-            crate::theme::regular(13.0),
-            p.text_secondary,
-        )),
+                0.0,
+                egui::TextFormat {
+                    font_id: egui::FontId::proportional(16.0),
+                    color: p.text,
+                    valign: egui::Align::Center,
+                    ..egui::TextFormat::default()
+                },
+            );
+            job.append(
+                &format!(
+                    " {}",
+                    tf("conv.members", &[("n", &member_count.to_string())])
+                ),
+                0.0,
+                egui::TextFormat {
+                    font_id: crate::theme::regular(14.0),
+                    color: p.text,
+                    valign: egui::Align::Center,
+                    ..egui::TextFormat::default()
+                },
+            );
+            Some(ui.painter().layout_job(job))
+        }
         (None, ConversationKind::Direct { .. }) => crate::special_chat::subtitle(c).map(|s| {
             ui.painter()
                 .layout_no_wrap(s.to_owned(), crate::theme::regular(13.0), p.text_secondary)
         }),
     };
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
-    let mut y = rect.center().y - total / 2.0;
+    let mut y = rect.center().y - total / 2.0 + 2.25;
     ui.painter().galley(
         egui::pos2(text_left, y),
         name.clone(),
@@ -166,6 +188,20 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     y += name.size().y + NAME_GAP;
     if let Some(subtitle) = subtitle {
         crate::presence::paint_text(ui.painter(), egui::pos2(text_left, y), &subtitle);
+        // A group's subtitle ends with a divider and the label (tag) icon.
+        if live.is_none() && matches!(c.kind, ConversationKind::Group { .. }) {
+            let x = text_left + subtitle.size().x + 9.0;
+            let mid = y + subtitle.size().y / 2.0;
+            ui.painter()
+                .vline(x, mid - 7.0..=mid + 7.0, (1.0, p.divider));
+            crate::widgets::thin_glyph(
+                ui.painter(),
+                egui::pos2(x + 15.0, mid),
+                crate::icons::TAG_SIMPLE,
+                17.0,
+                p.text_secondary,
+            );
+        }
     }
 
     actions.extend(header_buttons(ui, state, direct, calls, chrome));
@@ -204,8 +240,8 @@ fn has_calls(c: &Conversation) -> bool {
 }
 
 /// The header's icon buttons, right to left: info panel, search, then add member (groups) and
-/// the voice and video call (not in the cloud chat). Compact headers keep only the info panel
-/// and the calls.
+/// the voice and video call (1-1 chats, not the cloud chat). Compact headers keep only the info
+/// panel and the calls. The official client's header has thin, 20 px icons.
 fn header_buttons(
     ui: &mut Ui,
     state: &State,
@@ -213,36 +249,30 @@ fn header_buttons(
     calls: bool,
     chrome: Chrome,
 ) -> Vec<ConversationAction> {
+    use crate::widgets::{paint_panel_toggle, paint_users_plus, thin_glyph, thin_icon_button};
     let info_open = chrome.info_open;
     let mut actions = Vec::new();
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        use crate::widgets::icon_button;
-        ui.spacing_mut().item_spacing.x = 4.0;
+        ui.spacing_mut().item_spacing.x = 3.0;
         let hint = if info_open {
             t("conv.hide_info")
         } else {
             t("conv.show_info")
         };
-        if icon_button(
-            ui,
-            crate::icons::SIDEBAR_SIMPLE,
-            32.0,
-            hint,
-            true,
-            info_open,
-        )
+        if thin_icon_button(ui, 32.0, hint, info_open, &|p, c, color| {
+            paint_panel_toggle(p, c, color);
+        })
         .clicked()
         {
             actions.push(ConversationAction::ToggleInfoPanel);
         }
         if !chrome.compact
-            && icon_button(
+            && thin_icon_button(
                 ui,
-                crate::icons::MAGNIFYING_GLASS,
                 32.0,
                 t("chat.search_hint"),
-                true,
                 chrome.search_open,
+                &|p, c, color| thin_glyph(p, c, crate::icons::MAGNIFYING_GLASS, 20.0, color),
             )
             .clicked()
         {
@@ -250,20 +280,16 @@ fn header_buttons(
         }
         if !direct
             && !chrome.compact
-            && icon_button(
-                ui,
-                crate::icons::USER_PLUS,
-                32.0,
-                t("info.add_members"),
-                true,
-                false,
-            )
+            && thin_icon_button(ui, 32.0, t("info.add_members"), false, &|p, c, color| {
+                paint_users_plus(p, c, 20.0, color);
+            })
             .clicked()
         {
             actions.push(ConversationAction::AddMember);
         }
         // A group call goes to the whole group (`docs/re/calls.md` §10).
         if calls {
+            use crate::widgets::icon_button;
             let idle = state.call().is_none();
             let hint = match (idle, direct) {
                 (false, _) => t("conv.call_running"),

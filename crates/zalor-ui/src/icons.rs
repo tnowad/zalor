@@ -7,6 +7,10 @@
 
 pub const CHAT_CIRCLE: &str = "\u{E168}";
 pub const CHAT_CIRCLE_DOTS: &str = "\u{E16C}";
+pub const CHAT_CIRCLE_TEXT: &str = "\u{E16E}";
+pub const TAG_SIMPLE: &str = "\u{E47A}";
+pub const ALARM: &str = "\u{E006}";
+pub const CARET_DOUBLE_DOWN: &str = "\u{E126}";
 pub const ADDRESS_BOOK: &str = "\u{E6F8}";
 pub const GEAR_SIX: &str = "\u{E272}";
 pub const CLOUD: &str = "\u{E1AA}";
@@ -61,6 +65,8 @@ pub const PENCIL_SIMPLE: &str = "\u{E3B4}";
 pub const MAP_PIN: &str = "\u{E316}";
 pub const BANK: &str = "\u{E0B4}";
 pub const CHART_BAR: &str = "\u{E150}";
+pub const CALENDAR_BLANK: &str = "\u{E10A}";
+pub const QUESTION: &str = "\u{E3E8}";
 pub const LIST_CHECKS: &str = "\u{EADC}";
 pub const MAGNIFYING_GLASS_PLUS: &str = "\u{E310}";
 pub const MAGNIFYING_GLASS_MINUS: &str = "\u{E30E}";
@@ -85,6 +91,10 @@ pub const ALL: &[(&str, &str)] = &[
     ("ARROWS_OUT_SIMPLE", ARROWS_OUT_SIMPLE),
     ("ARROWS_IN_SIMPLE", ARROWS_IN_SIMPLE),
     ("CHAT_CIRCLE_DOTS", CHAT_CIRCLE_DOTS),
+    ("CHAT_CIRCLE_TEXT", CHAT_CIRCLE_TEXT),
+    ("TAG_SIMPLE", TAG_SIMPLE),
+    ("ALARM", ALARM),
+    ("CARET_DOUBLE_DOWN", CARET_DOUBLE_DOWN),
     ("ADDRESS_BOOK", ADDRESS_BOOK),
     ("GEAR_SIX", GEAR_SIX),
     ("CLOUD", CLOUD),
@@ -138,6 +148,8 @@ pub const ALL: &[(&str, &str)] = &[
     ("MAP_PIN", MAP_PIN),
     ("BANK", BANK),
     ("CHART_BAR", CHART_BAR),
+    ("CALENDAR_BLANK", CALENDAR_BLANK),
+    ("QUESTION", QUESTION),
     ("LIST_CHECKS", LIST_CHECKS),
     ("MAGNIFYING_GLASS_PLUS", MAGNIFYING_GLASS_PLUS),
     ("MAGNIFYING_GLASS_MINUS", MAGNIFYING_GLASS_MINUS),

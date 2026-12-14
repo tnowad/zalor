@@ -98,3 +98,109 @@ pub fn icon_button_colored(
     }
     response
 }
+
+/// How an icon is drawn into a button: centre, colour.
+pub type IconPaint<'a> = &'a dyn Fn(&egui::Painter, egui::Pos2, egui::Color32);
+
+/// A square, frameless button like [`icon_button`] whose icon is drawn by `paint` in a single,
+/// light stroke (the header and the quick actions of the official client use thin icons).
+pub fn thin_icon_button(
+    ui: &mut Ui,
+    size: f32,
+    hint: &str,
+    active: bool,
+    paint: IconPaint<'_>,
+) -> Response {
+    let p = theme::palette(ui);
+    let (rect, response) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    let response = response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(hint);
+    if ui.is_rect_visible(rect) {
+        let painter = ui.painter();
+        if active {
+            painter.rect_filled(rect, 6.0, p.row_selected);
+        } else if response.hovered() {
+            painter.rect_filled(rect, 6.0, p.row_hover);
+        }
+        paint(
+            painter,
+            rect.center(),
+            if active { p.primary } else { p.text },
+        );
+    }
+    response
+}
+
+/// A single-stroke glyph centred at `center`, `size` points tall.
+pub fn thin_glyph(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    icon: &str,
+    size: f32,
+    color: egui::Color32,
+) {
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        icon,
+        FontId::proportional(size),
+        color,
+    );
+}
+
+/// Two people with a small plus at the top right: "add members" and "create group".
+pub fn paint_users_plus(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    size: f32,
+    color: egui::Color32,
+) {
+    thin_glyph(
+        painter,
+        center + egui::vec2(-size * 0.05, size * 0.1),
+        crate::icons::USERS,
+        size * 1.05,
+        color,
+    );
+    let at = center + egui::vec2(size * 0.36, -size * 0.36);
+    let arm = size * 0.16;
+    let stroke = egui::Stroke::new(1.3, color);
+    painter.line_segment(
+        [at - egui::vec2(arm, 0.0), at + egui::vec2(arm, 0.0)],
+        stroke,
+    );
+    painter.line_segment(
+        [at - egui::vec2(0.0, arm), at + egui::vec2(0.0, arm)],
+        stroke,
+    );
+}
+
+/// An invisible glyph where a custom-painted button sits: headless tests find buttons by the
+/// icon text they paint, and the shapes drawn by hand carry none.
+pub fn locator(painter: &egui::Painter, center: egui::Pos2, icon: &str) {
+    thin_glyph(painter, center, icon, 12.0, egui::Color32::TRANSPARENT);
+}
+
+/// The info-panel toggle: a square outline with its right third filled.
+pub fn paint_panel_toggle(painter: &egui::Painter, center: egui::Pos2, color: egui::Color32) {
+    locator(painter, center, crate::icons::SIDEBAR_SIMPLE);
+    let outer = egui::Rect::from_center_size(center, egui::vec2(18.0, 18.0));
+    painter.rect_stroke(
+        outer,
+        egui::CornerRadius::same(2),
+        egui::Stroke::new(1.6, color),
+        egui::StrokeKind::Inside,
+    );
+    let filled = egui::Rect::from_min_max(egui::pos2(outer.max.x - 8.0, outer.min.y), outer.max);
+    painter.rect_filled(
+        filled,
+        egui::CornerRadius {
+            nw: 0,
+            sw: 0,
+            ne: 2,
+            se: 2,
+        },
+        color,
+    );
+}

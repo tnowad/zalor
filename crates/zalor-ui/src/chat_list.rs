@@ -152,26 +152,24 @@ impl ChatList {
             });
             ui.add_space(6.0);
             // The add-friend flow lives on the Contacts page: the window opens it.
-            if crate::widgets::icon_button(
+            if crate::widgets::thin_icon_button(
                 ui,
-                icons::USER_PLUS,
                 SEARCH_HEIGHT,
                 t("chats.add_friend"),
-                true,
                 false,
+                &|p, c, color| crate::widgets::thin_glyph(p, c, icons::USER_PLUS, 20.0, color),
             )
             .clicked()
             {
                 self.add_friend = true;
             }
             ui.add_space(2.0);
-            if crate::widgets::icon_button(
+            if crate::widgets::thin_icon_button(
                 ui,
-                icons::USERS_THREE,
                 SEARCH_HEIGHT,
                 t("chats.create_group"),
-                true,
                 self.new_group.is_some(),
+                &|p, c, color| crate::widgets::paint_users_plus(p, c, 20.0, color),
             )
             .clicked()
             {
@@ -212,6 +210,14 @@ impl ChatList {
         match label_filter(ui, state, self.filter, tab_rect) {
             Some(FilterPick::All) => self.filter = None,
             Some(FilterPick::Label(id)) => self.filter = Some(id),
+            Some(FilterPick::Manage) => self.labels.open(),
+            Some(FilterPick::MarkAllRead) => {
+                for c in state.conversations().filter(|c| c.has_unread()) {
+                    self.out
+                        .intents
+                        .push(ListIntent::MarkUnread(c.id.clone(), false));
+                }
+            }
             None => {}
         }
         if self.strangers && strangers_header(ui) {
@@ -476,73 +482,123 @@ impl ChatList {
     }
 }
 
-/// What the label filter dropdown picked.
+/// What the label filter dropdown or the "…" menu picked.
 enum FilterPick {
     All,
     Label(i64),
+    Manage,
+    MarkAllRead,
 }
 
-/// The label filter at the right end of the tab row ("Phân loại"): a dropdown of the labels.
-/// Shown when there are labels. Returns what was picked.
+/// The right end of the tab row: the "Labels" dropdown and the "…" menu, as plain text and
+/// icons (no button fill). Labels filters the list; "…" holds "Mark all as read".
 fn label_filter(
     ui: &mut Ui,
     state: &State,
     current: Option<i64>,
     tab_row: Rect,
 ) -> Option<FilterPick> {
-    if state.labels().is_empty() {
-        return None;
-    }
+    let p = theme::palette(ui);
     let mut picked = None;
     let selected = current.and_then(|id| state.labels().iter().find(|l| l.id == id));
-    let area = Rect::from_min_max(
-        Pos2::new(tab_row.center().x, tab_row.min.y),
-        Pos2::new(tab_row.max.x - HEADER_INSET, tab_row.max.y - 1.0),
+    let title = selected.map_or_else(
+        || t("list.filter_title").to_owned(),
+        zalor_model::Label::display_name,
     );
-    let layout = egui::Layout::right_to_left(egui::Align::Center);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(area).layout(layout));
-    child.scope(|ui| {
-        let title = selected.map_or_else(
-            || t("list.filter_title").to_owned(),
-            zalor_model::Label::display_name,
-        );
-        ui.menu_button(format!("{title} {}", icons::CARET_DOWN), |ui| {
-            ui.set_min_width(170.0);
-            if ui
-                .selectable_label(current.is_none(), t("list.filter_all"))
-                .clicked()
-            {
-                picked = Some(FilterPick::All);
+    let centre_y = tab_row.center().y - 1.0;
+
+    // "…": 24 points wide, its right edge at the header's inset.
+    let dots = Rect::from_center_size(
+        Pos2::new(tab_row.max.x - HEADER_INSET - 12.0, centre_y),
+        vec2(24.0, 24.0),
+    );
+    let response = ui
+        .interact(dots, ui.scope_id().with("list-more"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("common.more"));
+    if response.hovered() {
+        ui.painter()
+            .rect_filled(dots, CornerRadius::same(4), p.row_hover);
+    }
+    for dx in [-6.0, 0.0, 6.0] {
+        ui.painter()
+            .circle_filled(dots.center() + vec2(dx, 0.0), 1.6, p.text);
+    }
+    egui::Popup::menu(&response).show(|ui| {
+        ui.set_min_width(170.0);
+        if ui.button(t("list.mark_all_read")).clicked() {
+            picked = Some(FilterPick::MarkAllRead);
+            ui.close();
+        }
+    });
+
+    // "Labels" with its caret, left of the dots.
+    let galley = ui
+        .painter()
+        .layout_no_wrap(title, theme::regular(14.0), p.text);
+    let caret = ui.painter().layout_no_wrap(
+        icons::CARET_DOWN.to_owned(),
+        FontId::proportional(18.0),
+        p.text,
+    );
+    let right = dots.min.x - 10.0;
+    let width = galley.size().x + 8.0 + caret.size().x;
+    let area = Rect::from_min_size(Pos2::new(right - width, centre_y - 12.0), vec2(width, 24.0));
+    let response = ui
+        .interact(area, ui.scope_id().with("list-labels"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    ui.painter().galley(
+        Pos2::new(area.min.x, centre_y - galley.size().y / 2.0),
+        galley.clone(),
+        Color32::PLACEHOLDER,
+    );
+    ui.painter().galley(
+        Pos2::new(
+            area.min.x + galley.size().x + 8.0,
+            centre_y - caret.size().y / 2.0 + 1.0,
+        ),
+        caret,
+        Color32::PLACEHOLDER,
+    );
+    egui::Popup::menu(&response).show(|ui| {
+        ui.set_min_width(170.0);
+        if ui
+            .selectable_label(current.is_none(), t("list.filter_all"))
+            .clicked()
+        {
+            picked = Some(FilterPick::All);
+            ui.close();
+        }
+        for l in state.labels() {
+            let (rect, response) =
+                ui.allocate_exact_size(vec2(ui.available_width().max(170.0), 24.0), Sense::click());
+            let p = theme::palette(ui);
+            if response.hovered() || current == Some(l.id) {
+                ui.painter().rect_filled(rect, 4.0, p.row_hover);
+            }
+            chat_list_menu::tag_glyph(
+                ui.painter(),
+                rect.left_center() + vec2(10.0, 0.0),
+                13.0,
+                chat_list_menu::label_color(&l.color),
+            );
+            ui.painter().text(
+                rect.left_center() + vec2(26.0, 0.0),
+                Align2::LEFT_CENTER,
+                l.display_name(),
+                theme::regular(14.0),
+                p.text,
+            );
+            if response.clicked() {
+                picked = Some(FilterPick::Label(l.id));
                 ui.close();
             }
-            for l in state.labels() {
-                let (rect, response) = ui.allocate_exact_size(
-                    vec2(ui.available_width().max(170.0), 24.0),
-                    Sense::click(),
-                );
-                let p = theme::palette(ui);
-                if response.hovered() || current == Some(l.id) {
-                    ui.painter().rect_filled(rect, 4.0, p.row_hover);
-                }
-                chat_list_menu::tag_glyph(
-                    ui.painter(),
-                    rect.left_center() + vec2(10.0, 0.0),
-                    13.0,
-                    chat_list_menu::label_color(&l.color),
-                );
-                ui.painter().text(
-                    rect.left_center() + vec2(26.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    l.display_name(),
-                    theme::regular(14.0),
-                    p.text,
-                );
-                if response.clicked() {
-                    picked = Some(FilterPick::Label(l.id));
-                    ui.close();
-                }
-            }
-        });
+        }
+        ui.separator();
+        if ui.button(t("list.manage_labels")).clicked() {
+            picked = Some(FilterPick::Manage);
+            ui.close();
+        }
     });
     picked
 }
@@ -728,10 +784,10 @@ fn format(font: FontId, color: Color32) -> TextFormat {
     }
 }
 
-/// The unread badge text: the count, capped at "99+".
+/// The unread badge text: the count, capped at "5+" like the official client's list.
 pub(crate) fn badge_label(unread: u32) -> String {
-    if unread > 99 {
-        "99+".to_owned()
+    if unread > 5 {
+        "5+".to_owned()
     } else {
         unread.to_string()
     }
@@ -830,7 +886,7 @@ fn row(
     let unread = conv.has_unread();
 
     // Line 1, right: [pin] time.
-    let x = paint_time_and_pin(painter, p, conv, unread, now, right, line1);
+    let x = paint_time_and_pin(painter, p, conv, unread, muted, now, right, line1);
 
     // Line 1, left: [group icon] name.
     let mut job = LayoutJob::default();
@@ -860,20 +916,17 @@ fn row(
     // hand), or the bell-slash of a muted one, with the "@" marker to its left.
     let mut preview_right = right;
     if conv.unread > 0 {
-        let badge_rect = paint_badge(painter, p, conv.unread, Pos2::new(right, line2), muted);
+        let badge_rect = paint_badge(
+            painter,
+            p,
+            conv.unread,
+            Pos2::new(right - 4.0, line2),
+            muted,
+        );
         preview_right = badge_rect.min.x - 8.0;
     } else if conv.marked_unread {
         painter.circle_filled(Pos2::new(right - 5.0, line2), 5.0, p.badge);
         preview_right = right - 18.0;
-    } else if muted {
-        painter.text(
-            Pos2::new(right - 7.0, line2),
-            Align2::CENTER_CENTER,
-            icons::BELL_SLASH,
-            FontId::proportional(14.0),
-            p.text_secondary,
-        );
-        preview_right = right - 22.0;
     }
     if state.has_mention(&conv.id) {
         let at = paint_mention(painter, p, Pos2::new(preview_right, line2));
@@ -980,7 +1033,7 @@ fn strangers_row(
     let has_unread = unread > 0;
     let mut view = newest.clone();
     view.pin_ts = None;
-    let x = paint_time_and_pin(painter, p, &view, has_unread, now, right, line1);
+    let x = paint_time_and_pin(painter, p, &view, has_unread, false, now, right, line1);
     let name_font = if has_unread {
         theme::semibold(16.0)
     } else {
@@ -1028,11 +1081,16 @@ fn strangers_row(
 
 /// Paints the time (and a pin for pinned conversations) right-aligned at `right` on the line
 /// centred at `line1`. Returns the left edge of what it painted.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the row's time, pin and mute state"
+)]
 fn paint_time_and_pin(
     painter: &egui::Painter,
     p: &Palette,
     conv: &Conversation,
     unread: bool,
+    muted: bool,
     now: Timestamp,
     right: f32,
     line1: f32,
@@ -1059,6 +1117,20 @@ fn paint_time_and_pin(
         time_galley,
         Color32::PLACEHOLDER,
     );
+    if muted {
+        // The bell with a slash before the time, as the official list draws a muted chat.
+        let bell = painter.layout_no_wrap(
+            icons::BELL_SLASH.to_owned(),
+            FontId::proportional(15.0),
+            p.time_text,
+        );
+        x -= bell.size().x + 6.0;
+        painter.galley(
+            Pos2::new(x, line1 - bell.size().y / 2.0),
+            bell,
+            Color32::PLACEHOLDER,
+        );
+    }
     if conv.is_pinned() {
         let pin = painter.layout_no_wrap(
             icons::PUSH_PIN.to_owned(),
@@ -1085,14 +1157,14 @@ pub(crate) fn paint_badge(
     muted: bool,
 ) -> Rect {
     let label = painter.layout_no_wrap(badge_label(unread), theme::semibold(11.0), Color32::WHITE);
-    let size = vec2((label.size().x + 10.0).max(18.0), 18.0);
+    let size = vec2((label.size().x + 10.0).max(16.0), 16.0);
     let rect = Rect::from_min_size(
         Pos2::new(right_center.x - size.x, right_center.y - size.y / 2.0),
         size,
     );
     painter.rect_filled(
         rect,
-        CornerRadius::same(9),
+        CornerRadius::same(8),
         if muted { p.badge_muted } else { p.badge },
     );
     painter.galley(
@@ -1134,16 +1206,17 @@ mod tests {
         });
         out.textures_delta.clear();
         assert!((rect.max.x - 300.0).abs() < 0.01);
-        assert!((rect.height() - 18.0).abs() < 0.01);
-        assert!(rect.width() >= 18.0);
+        assert!((rect.height() - 16.0).abs() < 0.01);
+        assert!(rect.width() >= 16.0);
         assert!((rect.center().y - 50.0).abs() < 0.01);
     }
 
     #[test]
-    fn badge_labels_cap_at_99() {
+    fn badge_labels_cap_at_five() {
         assert_eq!(badge_label(1), "1");
-        assert_eq!(badge_label(99), "99");
-        assert_eq!(badge_label(100), "99+");
+        assert_eq!(badge_label(5), "5");
+        assert_eq!(badge_label(6), "5+");
+        assert_eq!(badge_label(100), "5+");
     }
 
     #[test]

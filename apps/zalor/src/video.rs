@@ -140,6 +140,9 @@ pub struct Uplink {
     /// Cleared (under its lock) before the preview is removed, so a picture still on its way
     /// from the camera thread cannot bring it back.
     alive: Arc<std::sync::Mutex<bool>>,
+    /// Whether the pictures go to the local preview (a camera that runs next to a shared screen
+    /// leaves the preview to the screen).
+    show: Arc<AtomicBool>,
     capture: Option<Box<dyn CaptureGuard>>,
 }
 
@@ -152,6 +155,18 @@ impl Uplink {
         feed: VideoFeed,
         out: UnboundedSender<EncodedFrame>,
         errors: UnboundedSender<String>,
+    ) -> Self {
+        Self::start_with(camera, cfg, feed, out, errors, true)
+    }
+
+    /// Like [`Self::start`]; `preview` says whether the pictures are shown locally.
+    pub fn start_with(
+        camera: &mut dyn CameraIo,
+        cfg: SenderConfig,
+        feed: VideoFeed,
+        out: UnboundedSender<EncodedFrame>,
+        errors: UnboundedSender<String>,
+        preview: bool,
     ) -> Self {
         log::info!(
             "call video: sending {}x{} at {} fps, {} kb/s, key frame at least every {:?}",
@@ -166,6 +181,8 @@ impl Uplink {
         let pending = next_config.clone();
         let alive = Arc::new(std::sync::Mutex::new(true));
         let live = alive.clone();
+        let show = Arc::new(AtomicBool::new(preview));
+        let showing = show.clone();
         let mut sender = VideoSender::new(cfg);
         let key = force_key.clone();
         let preview = feed.clone();
@@ -192,7 +209,9 @@ impl Uplink {
                 if !*on {
                     return;
                 }
-                preview.publish(VideoSource::Local, img);
+                if showing.load(Ordering::Relaxed) {
+                    preview.publish(VideoSource::Local, img);
+                }
             }
             if let Some(cfg) = pending
                 .lock()
@@ -246,8 +265,15 @@ impl Uplink {
             next_config,
             feed,
             alive,
+            show,
             capture: Some(capture),
         }
+    }
+
+    /// Shows the pictures locally or not. The local picture of a camera that stops showing is
+    /// the caller's to clear (or replace).
+    pub fn set_preview(&self, on: bool) {
+        self.show.store(on, Ordering::Relaxed);
     }
 
     /// The next encoded frame is a key frame.
@@ -272,7 +298,9 @@ impl Drop for Uplink {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = false;
         self.capture = None;
-        self.feed.clear(VideoSource::Local);
+        if self.show.load(Ordering::Relaxed) {
+            self.feed.clear(VideoSource::Local);
+        }
     }
 }
 

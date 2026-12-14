@@ -7,19 +7,34 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use zalo_client::CookieJar;
-use zalo_client::emoji_sheet::{self, SHEET_COLUMNS, Sheet};
+use zalo_client::emoji_sheet::{self, SHEET_COLUMNS, Sheet, SheetIndex};
 use zalor_model::{ClientEvent, EmojiSheet};
 use zalor_ui::EventSink;
 
 use super::platform::Platform;
+
+/// What the request presents itself as: not Zalo's client, not tied to the account.
+const USER_AGENT: &str = "Mozilla/5.0 (X11; Linux x86_64)";
+
+/// The built-in table: the sheet's URL and the cells of Zalo's own emoticons, for when the web
+/// client's table cannot be read.
+fn builtin_index() -> SheetIndex {
+    SheetIndex {
+        sheet_url: zalor_model::emoji_set::SHEET_URL.to_owned(),
+        cells: zalor_model::emoji_set::ZALO_SET
+            .iter()
+            .map(|(key, col, row)| ((*key).to_owned(), (*col, *row)))
+            .collect(),
+    }
+}
 
 /// Starts loading the sheet if the platform has a cache for it.
 pub(super) fn spawn_load<P: Platform>(platform: &P, events: &EventSink) {
     let Some(cache) = platform.emoji_cache() else {
         return;
     };
-    let agent = zalo_client::imei::default_user_agent(zalo_client::http::native_zpw_type());
-    let transport = match platform.transport(&agent, CookieJar::new()) {
+    // The sheet is a public asset: a generic user agent and no cookies, nothing of the account.
+    let transport = match platform.transport(USER_AGENT, CookieJar::new()) {
         Ok(t) => t,
         Err(e) => {
             log::warn!("no transport for the emoji sheet: {e}");
@@ -28,7 +43,10 @@ pub(super) fn spawn_load<P: Platform>(platform: &P, events: &EventSink) {
     };
     let events = events.clone();
     tokio::spawn(async move {
-        let sheet = match emoji_sheet::load(&transport, Some(&cache)).await {
+        let fallback = builtin_index();
+        let sheet = match emoji_sheet::load_with_fallback(&transport, Some(&cache), Some(&fallback))
+            .await
+        {
             Ok(sheet) => sheet,
             Err(e) => {
                 log::info!("Zalo's emoji sheet is not available, emoji use fonts: {e}");
@@ -76,7 +94,19 @@ pub(super) fn decode(sheet: &Sheet) -> Result<EmojiSheet, String> {
 mod tests {
     use super::*;
     use std::collections::BTreeMap;
-    use zalo_client::emoji_sheet::SheetIndex;
+
+    #[test]
+    fn the_built_in_table_names_the_sheet_and_zalos_emoticons() {
+        let index = builtin_index();
+        assert!(
+            index
+                .sheet_url
+                .starts_with("https://chat.zalo.me/assets/emoji.")
+        );
+        assert_eq!(index.cells[":d"], (42, 1));
+        assert_eq!(index.cells.len(), zalor_model::emoji_set::ZALO_SET.len());
+        assert!(!USER_AGENT.contains("Zalo"));
+    }
 
     #[test]
     fn decodes_a_sheet_and_drops_cells_outside_it() {
