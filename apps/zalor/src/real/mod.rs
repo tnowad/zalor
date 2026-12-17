@@ -2271,7 +2271,7 @@ impl<P: Platform> Runner<P> {
             }
             RealtimeEvent::Control(c) if chat_list::handles(&c) => chat_list::control(&live, &c),
             RealtimeEvent::Control(c) if c.act_type == "conv_settings" => {
-                vanish::control(&live, &c)
+                vanish::control(&live, &c);
             }
             RealtimeEvent::Control(c) if attach::is_upload_control(&c) => {
                 if !live.attachments.control(&c) {
