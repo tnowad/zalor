@@ -97,7 +97,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             ConnectionState::Offline => out.push(Banner {
                 icon: Some(icons::WIFI_SLASH),
                 text: t("banners.offline").into(),
-                hover: None,
+                hover: Some(t("banners.offline").into()),
                 tone: Tone::Warn,
                 button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
                 close: None,
@@ -254,7 +254,7 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
     }
     let mut job =
         egui::text::LayoutJob::simple_singleline(banner.text.clone(), theme::regular(13.0), fg);
-    job.wrap = egui::text::TextWrapping::truncate_at_width(rect.width() - 32.0 - right);
+    job.wrap = egui::text::TextWrapping::truncate_at_width((rect.width() - 32.0 - right).max(0.0));
     let galley = ui.painter().layout_job(job);
     ui.painter().galley(
         Pos2::new(rect.min.x + 30.0, rect.center().y - galley.size().y / 2.0),
@@ -320,7 +320,7 @@ mod tests {
     #[test]
     fn banners_follow_the_state() {
         let mut s = signed_in();
-        assert_eq!(texts(&s, false), ["Offline"]);
+        assert_eq!(texts(&s, false), [t("banners.offline")]);
         assert_eq!(button(&s), Some(BannerAction::Reconnect));
         s.apply(ClientEvent::Connection(ConnectionState::Reconnecting {
             attempt: 2,
@@ -369,5 +369,45 @@ mod tests {
         let sync = banners(&s, false, NOW).pop().unwrap();
         assert_eq!(sync.text, "Confirm on your phone");
         assert_eq!(sync.close.map(|c| c.0), Some(BannerAction::CancelSync));
+    }
+
+    /// The banners are their own rows: they never cover the chat list's search row, at any width.
+    #[test]
+    fn banners_stay_clear_of_the_search_row() {
+        for width in [230.0_f32, 300.0, 400.0] {
+            let ctx = egui::Context::default();
+            crate::fonts::install(&ctx);
+            theme::apply(&ctx);
+            let state = signed_in();
+            let mut list = crate::chat_list::ChatList::default();
+            let mut banner_rect = Rect::NOTHING;
+            for _ in 0..2 {
+                let input = egui::RawInput {
+                    screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(width, 600.0))),
+                    ..Default::default()
+                };
+                let mut out = ctx.run_ui(input, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(8, 12))
+                        .show(ui, |ui| {
+                            let top = ui.cursor().min.y;
+                            show(ui, &state, false);
+                            banner_rect = Rect::from_min_max(
+                                Pos2::new(ui.min_rect().min.x, top),
+                                Pos2::new(ui.min_rect().max.x, ui.cursor().min.y),
+                            );
+                            list.show(ui, &state);
+                        });
+                });
+                out.textures_delta.clear();
+            }
+            let header = list.header_rect();
+            assert!(banner_rect.height() > 30.0, "no banner drawn");
+            assert!(
+                !banner_rect.intersects(header),
+                "banner {banner_rect:?} overlaps search row {header:?} at width {width}"
+            );
+            assert!(banner_rect.max.y <= header.min.y);
+        }
     }
 }

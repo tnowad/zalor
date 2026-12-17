@@ -88,6 +88,8 @@ pub struct ChatList {
     cached: Option<((String, u64), zalor_model::search::SearchResults)>,
     /// Put the cursor in the search field on the next frame ([`ChatList::focus_search`]).
     focus_search: bool,
+    /// Where the search row was drawn last frame (the banners must stay clear of it).
+    header_rect: Option<Rect>,
     /// Mute choices made in a row's right-click menu, until the window takes them.
     mute_requests: Vec<crate::mute::MuteRequest>,
     /// The add-friend button was clicked; the window takes it and opens the Contacts search.
@@ -122,8 +124,9 @@ impl ChatList {
     /// Shows the list. Returns the conversation the user clicked.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
         // Edge to edge over the frame's margin, and no gap between list lines.
+        // It starts at the cursor, not the panel's top, so banners drawn above stay clear.
         let area = Rect::from_min_max(
-            ui.max_rect().min - vec2(FRAME_MARGIN.x, 0.0),
+            Pos2::new(ui.max_rect().min.x, ui.cursor().min.y) - vec2(FRAME_MARGIN.x, 0.0),
             ui.max_rect().max + FRAME_MARGIN,
         );
         // A child that claims nothing from the parent, so it cannot make the panel grow.
@@ -139,7 +142,7 @@ impl ChatList {
     /// `inset` px from the column's edges, starting [`HEADER_TOP`] from its top.
     fn header_row(&mut self, ui: &mut Ui, inset: f32) {
         ui.add_space(HEADER_TOP - FRAME_MARGIN.y);
-        ui.horizontal(|ui| {
+        let row = ui.horizontal(|ui| {
             let spacing = ui.spacing_mut();
             spacing.item_spacing.x = 0.0;
             ui.add_space(inset);
@@ -176,12 +179,19 @@ impl ChatList {
                 self.new_group = Some(crate::new_group::NewGroupDialog::default());
             }
         });
+        self.header_rect = Some(row.response.rect);
     }
 
     /// The header on its own, above the Contacts navigation (which keeps it, as Zalo PC does).
     /// The column's frame supplies [`FRAME_MARGIN`].
     pub fn contacts_header(&mut self, ui: &mut Ui) {
         self.header_row(ui, HEADER_INSET - FRAME_MARGIN.x);
+    }
+
+    /// Where the search row was drawn in the last frame.
+    #[cfg(test)]
+    pub(crate) fn header_rect(&self) -> Rect {
+        self.header_rect.unwrap_or(Rect::NOTHING)
     }
 
     /// Whether the search field has text: the window then shows the results in Messages.
