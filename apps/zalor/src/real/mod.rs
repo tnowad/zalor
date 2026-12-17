@@ -34,11 +34,13 @@
 
 mod actions;
 mod attach;
+mod avatar_renew;
 mod call;
 mod chat_list;
 mod composer;
 mod connection;
 mod contacts;
+mod download_index;
 mod e2ee;
 mod emoji;
 mod files;
@@ -55,8 +57,10 @@ mod phrases;
 mod platform;
 mod presence;
 mod remote_delete;
+mod resp_cache;
 mod row_sync;
 mod social;
+mod sticker_store;
 #[cfg(test)]
 mod tests;
 
@@ -715,6 +719,7 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     ));
     chat_list::after_load(&live, &list.state.hidden, &list.hidden);
     group_avatars::spawn(&live, &list.groups);
+    avatar_renew::spawn(&live);
 }
 
 /// 1-1 history: the copy synced from the phone, or a notice that points at the sync.
@@ -931,27 +936,58 @@ async fn fetch_body<T: Transport + 'static>(
     target: &str,
 ) -> Result<Vec<u8>, String> {
     let Some(cache) = cache else {
-        return download_media(live, target).await;
+        return download_guarded(live, url, target).await;
     };
     let key = url.to_owned();
-    if let Some(body) = read_cached(cache, &key).await {
+    // A sticker file whose checksum does not match is downloaded again.
+    let valid = |body: Vec<u8>| sticker_store::checks().verify(url, &body).then_some(body);
+    if let Some(body) = read_cached(cache, &key).await.and_then(valid) {
         return Ok(body);
     }
     // Requests for the same picture wait for the first download and then read it from disk.
     let lock = cache.download_lock(&key);
     let _guard = lock.lock().await;
-    if let Some(body) = read_cached(cache, &key).await {
+    if let Some(body) = read_cached(cache, &key).await.and_then(valid) {
         return Ok(body);
     }
-    let mut body = download_media(live, target).await?;
+    let mut body = download_guarded(live, url, target).await?;
     if body.is_empty() {
         // The original retries once on an empty buffer.
-        body = download_media(live, target).await?;
+        body = download_guarded(live, url, target).await?;
     }
     let (stored, k) = (body.clone(), key);
     let _ = tokio::task::spawn_blocking(move || cache.put(&k, &stored)).await;
     Ok(body)
 }
+
+/// [`download_media`] under the original's download rules: a URL that answered 404 a moment ago
+/// is not asked again ([`resp_cache`]), and a sticker file must match its checksum
+/// ([`sticker_store::download_verified`]).
+async fn download_guarded<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+    target: &str,
+) -> Result<Vec<u8>, String> {
+    let negative = resp_cache::RespCache::global();
+    let now = resp_cache::now_secs();
+    if negative.is_some_and(|n| n.has(url, now)) {
+        return Err(format!(
+            "{HTTP_NOT_FOUND} (asked a moment ago, not asked again)"
+        ));
+    }
+    let now_ms = u64::try_from(map::now().millis()).unwrap_or(0);
+    let result =
+        sticker_store::download_verified(url, now_ms, || download_media(live, target)).await;
+    if let (Some(n), Err(e)) = (negative, &result)
+        && e == HTTP_NOT_FOUND
+    {
+        n.add(url, now);
+    }
+    result
+}
+
+/// The error of [`download_media`] for a 404.
+const HTTP_NOT_FOUND: &str = "HTTP 404";
 
 /// GETs `target` with the session's cookies.
 async fn download_media<T: Transport + 'static>(
@@ -1690,6 +1726,8 @@ impl<P: Platform> Runner<P> {
                     log::warn!("cannot remove the synced history: {e}");
                 }
                 list_store::remove(&root, &uid);
+                sticker_store::remove(&root, &uid);
+                download_index::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
                 }

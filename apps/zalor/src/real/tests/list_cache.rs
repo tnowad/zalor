@@ -8,7 +8,7 @@ use zalo_client::api::{GetFriends, GetGroupInfo, GetGroupList, GetLastMsgs};
 
 use super::*;
 
-fn cache_file(dir: &Path) -> std::path::PathBuf {
+pub(super) fn cache_file(dir: &Path) -> std::path::PathBuf {
     dir.join("list-cache").join(format!("{UID}.json"))
 }
 
@@ -30,7 +30,7 @@ fn wait_for_cache(dir: &Path) -> Value {
     }
 }
 
-fn last_msgs_reply(http: &ScriptedTransport) {
+pub(super) fn last_msgs_reply(http: &ScriptedTransport) {
     http.push_ok(
         &url::<GetLastMsgs>(),
         200,
@@ -45,7 +45,7 @@ fn last_msgs_reply(http: &ScriptedTransport) {
 }
 
 /// A second start whose data directory holds `cache`.
-fn warm(cache: &Value, script: impl FnOnce(&ScriptedTransport)) -> Harness {
+pub(super) fn warm(cache: &Value, script: impl FnOnce(&ScriptedTransport)) -> Harness {
     let device = device();
     let cache = cache.clone();
     Harness::start_with(
@@ -63,7 +63,7 @@ fn warm(cache: &Value, script: impl FnOnce(&ScriptedTransport)) -> Harness {
     )
 }
 
-fn first_cache() -> Value {
+pub(super) fn first_cache() -> Value {
     let (h, _conn) = restored();
     wait_for_cache(h.dir.path())
 }
