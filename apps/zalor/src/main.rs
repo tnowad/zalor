@@ -23,6 +23,7 @@ mod cache;
 mod dbus_extras;
 mod desktop;
 mod fake_video;
+mod launcher_search;
 mod notify;
 mod real;
 mod settings;
@@ -248,6 +249,13 @@ fn main() -> ExitCode {
         settings.clone(),
         waker.clone(),
     );
+    // Contacts and conversations in KRunner and GNOME Shell; gated by a setting read per call.
+    let _desktop_search =
+        launcher_search::Service::spawn(std::sync::Arc::new(launcher_search::ModelBackend {
+            model: model.clone(),
+            settings: settings.clone(),
+            shell: shell.clone(),
+        }));
     let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
         .with_backups(backups)
         .start_hidden(start_minimized());

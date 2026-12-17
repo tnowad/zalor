@@ -136,6 +136,8 @@ pub struct AppPrefs {
     pub autostart: bool,
     /// ... and keep the window hidden (in the tray) until asked.
     pub start_minimized: bool,
+    /// Contacts and conversations show up in the desktop's search (KDE `KRunner`, GNOME Shell).
+    pub desktop_search: bool,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).

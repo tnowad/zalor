@@ -5,6 +5,8 @@
 #   PREFIX/bin/zalor-desktop, PREFIX/bin/zalor (CLI, unless --no-cli)
 #   PREFIX/share/applications/io.github.tnowad.Zalor.desktop
 #   PREFIX/share/metainfo/io.github.tnowad.Zalor.metainfo.xml
+#   PREFIX/share/krunner/dbusplugins/io.github.tnowad.Zalor.runner.desktop (KDE KRunner)
+#   PREFIX/share/gnome-shell/search-providers/io.github.tnowad.Zalor.search-provider.ini
 #   PREFIX/share/icons/hicolor/{NxN,scalable}/apps/io.github.tnowad.Zalor.{png,svg}
 #
 # usage: install-files.sh [--no-cli] BIN_DIR PREFIX
@@ -19,7 +21,7 @@ if [[ ${1:-} == --no-cli ]]; then
     shift
 fi
 if [[ $# -ne 2 ]]; then
-    sed -n '2,13p' "$0" >&2
+    sed -n '2,15p' "$0" >&2
     exit 2
 fi
 bin_dir=$1
@@ -32,6 +34,10 @@ if [[ $with_cli == 1 ]]; then
 fi
 install -Dm644 "$pkg/linux/$app_id.desktop" "$prefix/share/applications/$app_id.desktop"
 install -Dm644 "$pkg/linux/$app_id.metainfo.xml" "$prefix/share/metainfo/$app_id.metainfo.xml"
+install -Dm644 "$pkg/linux/$app_id.runner.desktop" \
+    "$prefix/share/krunner/dbusplugins/$app_id.runner.desktop"
+install -Dm644 "$pkg/linux/$app_id.search-provider.ini" \
+    "$prefix/share/gnome-shell/search-providers/$app_id.search-provider.ini"
 for size in 16 24 32 48 64 128 256 512; do
     install -Dm644 "$pkg/icons/png/${size}x${size}.png" \
         "$prefix/share/icons/hicolor/${size}x${size}/apps/$app_id.png"

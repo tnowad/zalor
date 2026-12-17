@@ -1,0 +1,13 @@
+[Desktop Entry]
+Name=zalor
+Comment=Find Zalo contacts and conversations
+Comment[vi]=Tìm liên hệ và cuộc trò chuyện Zalo
+Icon=io.github.tnowad.Zalor
+Type=Service
+X-KDE-ServiceTypes=Plasma/Runner
+X-KDE-PluginInfo-Name=io.github.tnowad.Zalor
+X-KDE-PluginInfo-Version=1
+X-KDE-PluginInfo-License=BSD-3-Clause
+X-Plasma-API=DBus
+X-Plasma-DBusRunner-Service=io.github.tnowad.Zalor.SearchProvider
+X-Plasma-DBusRunner-Path=/runner

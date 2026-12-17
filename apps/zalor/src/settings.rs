@@ -50,6 +50,8 @@ pub struct Settings {
     pub autostart: bool,
     /// ... with the window closed to the tray.
     pub start_minimized: bool,
+    /// Contacts and conversations are found by the desktop's search (KDE `KRunner`, GNOME Shell).
+    pub desktop_search: bool,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -89,6 +91,7 @@ impl Settings {
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
             start_minimized: self.start_minimized,
+            desktop_search: self.desktop_search,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
@@ -112,6 +115,7 @@ impl Settings {
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
+        self.desktop_search = prefs.desktop_search;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.store_in_keyring = prefs.keyring;
@@ -159,6 +163,7 @@ impl Default for Settings {
             dnd: zalor_ui::DoNotDisturb::default(),
             autostart: false,
             start_minimized: false,
+            desktop_search: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             window: zalor_ui::WindowState::default(),
@@ -330,6 +335,7 @@ mod tests {
             },
             autostart: true,
             start_minimized: true,
+            desktop_search: false,
             mutes: {
                 let mut mutes = zalor_ui::MuteList::default();
                 mutes.mute("g1", 1_900_000_000_000);
@@ -439,6 +445,18 @@ mod tests {
         settings.chat_list_width = 0;
         let prefs = settings.ui_prefs();
         assert!(prefs.zoom <= 3.0 && prefs.chat_list_width >= 260.0);
+    }
+
+    #[test]
+    fn desktop_search_is_on_unless_switched_off() {
+        let dir = temp_dir("desktop-search");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join("settings.json"), r#"{"close_to_tray": false}"#).unwrap();
+        assert!(load(&dir).desktop_search);
+        assert!(load(&dir).app_prefs().desktop_search);
+        fs::write(dir.join("settings.json"), r#"{"desktop_search": false}"#).unwrap();
+        assert!(!load(&dir).desktop_search);
+        fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

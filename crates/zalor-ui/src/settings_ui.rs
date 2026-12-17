@@ -257,6 +257,18 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
             }),
         );
     });
+    // Only Linux has a desktop search to join (KRunner, GNOME Shell).
+    if cfg!(target_os = "linux") {
+        card(ui, t("settings.desktop"), |ui| {
+            switch(
+                ui,
+                &mut prefs.desktop_search,
+                t("settings.desktop_search"),
+                Some(t("settings.desktop_search_hint")),
+                true,
+            );
+        });
+    }
 }
 
 // ---- notifications ---------------------------------------------------------------------------

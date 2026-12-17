@@ -21,6 +21,7 @@ dialog edits).
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
 | Close to the tray | `close_to_tray` | |
 | Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
+| Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
 
 ## Login storage
 
@@ -202,3 +203,23 @@ into the running app: the chat cache and history are merged into the open model,
 at once, and the files on disk are replaced. This machine's start-at-login switches are kept. The
 archive is not encrypted: it holds your chat cache and message history in readable form, so keep it
 somewhere private.
+
+## Desktop search
+
+`apps/zalor/src/launcher_search.rs`. While zalor runs it owns the session-bus name
+`io.github.tnowad.Zalor.SearchProvider` with two objects: `/runner` (KRunner,
+`org.kde.krunner1`) and `/io/github/tnowad/Zalor/SearchProvider` (GNOME Shell,
+`org.gnome.Shell.SearchProvider2`). The packages install
+`packaging/linux/io.github.tnowad.Zalor.runner.desktop` to `/usr/share/krunner/dbusplugins/` and
+`io.github.tnowad.Zalor.search-provider.ini` to `/usr/share/gnome-shell/search-providers/`.
+
+- Matching reads only the local caches (conversations and known friends); no network call.
+  Case and Vietnamese diacritics are ignored ("gia dinh" finds "Nhóm Gia Đình"). Better matches
+  rank first, then the most recent conversation. Conversations hidden behind the PIN are never
+  listed.
+- A result shows the name, the last message (or "Group · N members") and the cached avatar, else
+  the app icon.
+- Activating a result shows and focuses the window on that conversation (the same request a
+  notification click sends). A friend with no conversation yet opens an empty one.
+- With zalor not running there is no owner of the name, so the shells show nothing from it.
+- Switching the setting off makes every call answer empty at once; no restart.

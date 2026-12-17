@@ -29,6 +29,9 @@ finish-args:
   - --socket=pulseaudio
   # notify-rust talks to the notification server directly.
   - --talk-name=org.freedesktop.Notifications
+  # Desktop search (KRunner, GNOME Shell): the app owns this name. The search-provider files sit
+  # in /app/share, which the host shells do not read, so this only matters for a manual copy.
+  - --own-name=io.github.tnowad.Zalor.SearchProvider
   # Tray (ksni, StatusNotifierItem). ksni owns org.kde.StatusNotifierItem-<pid>-<n>; the app is
   # pid 2 inside the sandbox and creates one tray.
   - --talk-name=org.kde.StatusNotifierWatcher
