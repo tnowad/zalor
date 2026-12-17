@@ -1256,7 +1256,7 @@ impl State {
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
             ClientEvent::DeleteFailed { reason, .. } => self.set_error(reason),
-            ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, reason),
+            ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
                 conv,
                 added,

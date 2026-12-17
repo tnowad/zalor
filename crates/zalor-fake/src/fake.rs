@@ -543,7 +543,7 @@ fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
             shared.emit(ClientEvent::StickerSuggestionsLoaded {
                 keyword,
                 stickers: (0..4).map(|i| demo_sticker(1, 100 + i)).collect(),
-            })
+            });
         }
         Command::SearchStickers { keyword } => {
             shared.emit(ClientEvent::StickerSearchLoaded {

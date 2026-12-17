@@ -3235,6 +3235,7 @@ fn star_item(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message, actions: &m
 
 /// The bubble's menu: the reaction palette, Pin/Unpin, Reply, Copy text, and Save / Open / Copy link
 /// for attachments.
+#[allow(clippy::too_many_lines)]
 fn menu_items(
     ui: &mut Ui,
     state: &State,

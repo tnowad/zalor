@@ -111,7 +111,7 @@ mod tests {
             ts: Timestamp::from_millis(ts),
             body: MessageBody::Text("hi".into()),
             status: DeliveryStatus::Sent,
-            reactions: Default::default(),
+            reactions: crate::Reactions::default(),
             rev: 0,
         }
     }
