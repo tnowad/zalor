@@ -395,6 +395,7 @@ impl Backend for FakeBackend {
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
+                Command::Privacy(c) => crate::privacy::command(&shared, &c),
                 Command::CreateGroup(group) => {
                     // A local group: the scripted backend has no server to ask.
                     let name = if group.name.trim().is_empty() {
@@ -530,10 +531,12 @@ fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
             keywords: vec!["hello".into(), "xin chào".into()],
             max_words: 2,
         }),
-        Command::SuggestStickers { keyword } => shared.emit(ClientEvent::StickerSuggestionsLoaded {
-            keyword,
-            stickers: (0..4).map(|i| demo_sticker(1, 100 + i)).collect(),
-        }),
+        Command::SuggestStickers { keyword } => {
+            shared.emit(ClientEvent::StickerSuggestionsLoaded {
+                keyword,
+                stickers: (0..4).map(|i| demo_sticker(1, 100 + i)).collect(),
+            })
+        }
         Command::SearchStickers { keyword } => {
             shared.emit(ClientEvent::StickerSearchLoaded {
                 keyword,

@@ -11,6 +11,7 @@ pub mod backend;
 mod contacts;
 mod fake;
 mod group_admin;
+mod privacy;
 pub mod rt;
 
 pub use backend::Backend;

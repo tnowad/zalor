@@ -30,6 +30,7 @@ pub mod media_hub;
 mod pins;
 pub mod recall;
 pub mod quick;
+pub mod privacy;
 mod reactions;
 pub mod search;
 pub mod segments;
@@ -77,6 +78,7 @@ pub use list_actions::{
 };
 pub use pins::{PinBoard, PinnedMessage};
 pub use quick::{QuickError, QuickOp, QuickOutcome};
+pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
 pub use reactions::Reactions;
 pub use segments::{CloudSegment, SegmentLog};
 pub use state::contacts::direct_conv_id;

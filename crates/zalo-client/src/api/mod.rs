@@ -42,6 +42,8 @@ mod models;
 #[cfg(feature = "unverified-api")]
 pub mod pins;
 mod presence;
+// Privacy settings, `setting/me` and `setting/update`; unverified (shapes from the PC bundle).
+pub mod privacy;
 mod profile;
 #[cfg(feature = "unverified-api")]
 pub mod quick_messages;

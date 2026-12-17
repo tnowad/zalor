@@ -37,6 +37,8 @@ pub(crate) struct SettingsState {
     /// The do-not-disturb fields as typed.
     dnd_start: Option<String>,
     dnd_end: Option<String>,
+    /// The Privacy page: whether the block list is open.
+    pub(crate) privacy: crate::privacy_ui::PrivacyView,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

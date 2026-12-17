@@ -62,6 +62,7 @@ mod phrases;
 mod platform;
 mod presence;
 mod quick_manage;
+mod privacy;
 mod remote_delete;
 mod resp_cache;
 mod row_sync;
@@ -1963,6 +1964,12 @@ impl<P: Platform> Runner<P> {
             Command::Link(c) => link::command(live, |e| emit_to(&self.events, e), c),
             Command::Contacts(c) => match live {
                 Some(live) => contacts::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::Privacy(c) => match live {
+                Some(live) => privacy::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: "Not signed in.".into(),
                 }),

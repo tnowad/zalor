@@ -343,6 +343,8 @@ pub enum ClientEvent {
     Contacts(ContactsEvent),
     /// The card of a link typed in a composer ([`crate::link_preview`]).
     Link(crate::link_preview::LinkEvent),
+    /// The privacy settings ([`crate::privacy`]).
+    Privacy(crate::privacy::PrivacyEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
     E2eeStatus {
         conv: ConvId,
@@ -579,6 +581,9 @@ pub enum Command {
     Contacts(ContactsCommand),
     /// Fetch a link's card or send a link message ([`crate::link_preview`]).
     Link(crate::link_preview::LinkCommand),
+    /// Read or change a privacy setting ([`crate::privacy`]); send it through
+    /// [`crate::State::set_privacy`].
+    Privacy(crate::privacy::PrivacyCommand),
     /// Create a group (the chat list's "New group"). Answered with
     /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
     CreateGroup(NewGroup),

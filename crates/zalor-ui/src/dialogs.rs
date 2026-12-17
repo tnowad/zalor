@@ -27,6 +27,8 @@ pub enum Page {
     #[default]
     General,
     Notifications,
+    /// Seen status, online status, birthday, who can message or call, search sources, blocks.
+    Privacy,
     Shortcuts,
     /// Sync from the phone, Zalo PC backup import, zalor's own export and restore.
     Sync,
@@ -41,6 +43,14 @@ pub enum DialogAction {
     CancelSync,
     DismissSync,
     Backup(BackupRequest),
+    /// Ask for the privacy settings (the page is open and they are not loaded).
+    PrivacyLoad,
+    /// Ask for the block list.
+    PrivacyLoadBlocked,
+    /// Change a privacy setting.
+    PrivacySet(zalor_model::PrivacyKey, i64),
+    /// Take someone off the block list.
+    PrivacyUnblock(zalor_model::UserId),
 }
 
 /// What the dialogs edit and show besides the model: the app preferences, the backup job's
@@ -380,6 +390,7 @@ fn settings(
             t("settings.page_notifications"),
             Page::Notifications,
         ),
+        (icons::LOCK, t("settings.page_privacy"), Page::Privacy),
         (
             icons::LIGHTNING,
             t("settings.page_shortcuts"),
@@ -449,6 +460,9 @@ fn settings(
             Page::General => crate::settings_ui::general(body, extra.prefs),
             Page::Notifications => {
                 crate::settings_ui::notifications(body, extra.prefs, state, extra.page);
+            }
+            Page::Privacy => {
+                crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
             }
             Page::Shortcuts => crate::settings_ui::shortcuts_page(body),
             Page::Sync => {
