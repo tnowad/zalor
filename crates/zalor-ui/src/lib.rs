@@ -401,6 +401,11 @@ pub async fn launch_web(
 #[cfg(not(target_arch = "wasm32"))]
 fn gpu_configuration(safe: bool) -> eframe::WgpuConfiguration {
     let mut config = eframe::WgpuConfiguration::default();
+    // Not vsynced: a vsynced present waits for the compositor's frame callback, and Wayland
+    // compositors withhold those from a window that is not shown (another workspace, covered).
+    // The UI thread would sit in that wait and handle no tray, notification or search request
+    // until the window came back. egui paints on demand, so nothing spins.
+    config.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     if safe && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
         let selector: eframe::egui_wgpu::NativeAdapterSelectorMethod = std::sync::Arc::new(
             |adapters: &[eframe::wgpu::Adapter], surface: Option<&eframe::wgpu::Surface<'_>>| {
@@ -437,6 +442,24 @@ fn wayland_session(env: impl Fn(&str) -> Option<std::ffi::OsString>) -> bool {
 
 #[cfg(test)]
 mod tests {
+    /// A vsynced present waits for a compositor frame callback, which Wayland withholds from a
+    /// window on another workspace; the UI thread must not sit in that wait.
+    #[cfg(not(target_arch = "wasm32"))]
+    #[test]
+    fn presenting_does_not_wait_for_vsync() {
+        use eframe::wgpu::PresentMode;
+        for safe in [false, true] {
+            let mode = gpu_configuration(safe).surface.present_mode;
+            assert!(
+                !matches!(
+                    mode,
+                    PresentMode::AutoVsync | PresentMode::Fifo | PresentMode::FifoRelaxed
+                ),
+                "{mode:?}"
+            );
+        }
+    }
+
     use super::*;
 
     #[test]

@@ -139,6 +139,8 @@ fn main() -> ExitCode {
     let waker = Waker::new();
     let video = video_feed(&waker);
     let (shell, shell_requests) = shell_channel(&waker);
+    // Quit from the tray must not wait for a window that is not being drawn (see `ShellSender`).
+    let shell = shell.with_quit_watchdog(Duration::from_secs(3));
     let dirs = AppDirs::locate();
 
     // What this launch was asked to do besides starting: links, files, desktop actions. A second
@@ -251,6 +253,8 @@ fn main() -> ExitCode {
         }
     };
     let model = SharedModel::new(Box::new(commands), &model_options(fake, &video));
+    // Notification "Mark as read" and reply need no frame.
+    shell.attach_model(model.clone());
     // The media keys and the shell's now-playing view (MPRIS); the UI feeds the hub.
     #[cfg(target_os = "linux")]
     if let Err(e) = mpris::spawn(zalor_model::media_hub::hub()) {

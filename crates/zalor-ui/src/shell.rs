@@ -6,10 +6,14 @@
 //! window exists (see [`crate::launch`]). New-message notices do not go through the hooks: the
 //! model thread hands them to a [`crate::NoticeSink`], so they never wait for a frame.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, OnceLock};
+use std::time::Duration;
 
 use zalor_model::{ConvId, IncomingMessage, State, Timestamp, UserId};
 
+use crate::model::SharedModel;
 use crate::wiring::Waker;
 
 /// What a launch from outside asked zalor to do once the window is up and signed in: a `zalo:`
@@ -69,14 +73,71 @@ pub fn usable_token(token: &str) -> bool {
     !token.is_empty() && !token.chars().any(char::is_control)
 }
 
+/// Set while a quit request waits for the UI to take it; see [`ShellSender::with_quit_watchdog`].
+static QUIT_PENDING: AtomicBool = AtomicBool::new(false);
+
+/// The UI took the quit request: the watchdog stands down.
+pub(crate) fn quit_acknowledged() {
+    QUIT_PENDING.store(false, Ordering::SeqCst);
+}
+
+/// Applies the requests that only touch the model (notification "Mark as read" and the inline
+/// reply) to `model`. Returns whether `request` was one of them. Needs no window and no frame.
+pub(crate) fn apply_conversation_request(model: &SharedModel, request: &ShellRequest) -> bool {
+    let mut core = model.lock();
+    let commands = match request {
+        ShellRequest::MarkRead(conv) => core.state_mut().mark_conversation_read(conv),
+        ShellRequest::Reply { conv, text } => {
+            let now = crate::time_fmt::now();
+            let state = core.state_mut();
+            let mut commands: Vec<_> = state.send_text(conv, text, now).into_iter().collect();
+            commands.extend(state.mark_conversation_read(conv));
+            commands
+        }
+        _ => return false,
+    };
+    core.dispatch_all(commands);
+    true
+}
+
 /// The desktop side's handle for sending [`ShellRequest`]s. Wakes the UI after each send.
-#[derive(Clone, Debug)]
+///
+/// Requests that need no window are applied on the calling thread once a model is attached
+/// ([`Self::attach_model`]); the rest queue for the UI's next root pass. That pass can be late: a
+/// Wayland compositor withholds frame callbacks from a window on another workspace, and a
+/// presenting thread then waits for one. [`Self::with_quit_watchdog`] makes Quit independent of it.
+#[derive(Clone)]
 pub struct ShellSender {
     tx: Sender<ShellRequest>,
     waker: Waker,
+    model: Arc<OnceLock<SharedModel>>,
+    quit_watchdog: Option<Duration>,
+}
+
+impl std::fmt::Debug for ShellSender {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ShellSender")
+            .field("model_attached", &self.model.get().is_some())
+            .field("quit_watchdog", &self.quit_watchdog)
+            .finish_non_exhaustive()
+    }
 }
 
 impl ShellSender {
+    /// Lets [`ShellRequest::MarkRead`] and [`ShellRequest::Reply`] run on the sending thread
+    /// instead of waiting for a UI frame. Only the first model counts.
+    pub fn attach_model(&self, model: SharedModel) {
+        let _ = self.model.set(model);
+    }
+
+    /// If the UI has not taken a [`ShellRequest::Quit`] within `after`, the process exits: the
+    /// UI thread is stuck (a blocked present, a driver), and Quit must not depend on it.
+    #[must_use]
+    pub fn with_quit_watchdog(mut self, after: Duration) -> Self {
+        self.quit_watchdog = Some(after);
+        self
+    }
+
     /// Sends `request` preceded by its activation token, when there is a usable one.
     pub fn send_activated(&self, token: Option<String>, request: ShellRequest) -> bool {
         if let Some(token) = token.filter(|t| usable_token(t)) {
@@ -87,6 +148,32 @@ impl ShellSender {
 
     /// Returns `false` once the UI is gone.
     pub fn send(&self, request: ShellRequest) -> bool {
+        if let Some(model) = self.model.get()
+            && apply_conversation_request(model, &request)
+        {
+            // The window shows the change on its next frame.
+            self.waker.wake();
+            return true;
+        }
+        if request == ShellRequest::Quit
+            && let Some(after) = self.quit_watchdog
+        {
+            QUIT_PENDING.store(true, Ordering::SeqCst);
+            let spawned = std::thread::Builder::new()
+                .name("zalor-quit-watchdog".into())
+                .spawn(move || {
+                    std::thread::sleep(after);
+                    if QUIT_PENDING.load(Ordering::SeqCst) {
+                        log::warn!(
+                            "the window did not take the quit request in {after:?}; exiting"
+                        );
+                        std::process::exit(0);
+                    }
+                });
+            if let Err(e) = spawned {
+                log::warn!("cannot start the quit watchdog: {e}");
+            }
+        }
         let ok = self.tx.send(request).is_ok();
         self.waker.wake();
         ok
@@ -100,6 +187,8 @@ pub fn shell_channel(waker: &Waker) -> (ShellSender, Receiver<ShellRequest>) {
         ShellSender {
             tx,
             waker: waker.clone(),
+            model: Arc::default(),
+            quit_watchdog: None,
         },
         rx,
     )

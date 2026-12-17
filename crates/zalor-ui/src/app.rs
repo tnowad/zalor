@@ -574,6 +574,9 @@ impl UiApp {
             .unwrap_or_default();
         for request in requests {
             log::debug!("shell request: {request:?}");
+            if request == ShellRequest::Quit {
+                crate::shell::quit_acknowledged();
+            }
             if let ShellRequest::Launch(intent) = &request {
                 self.launches.push(intent.clone());
             }
@@ -599,19 +602,9 @@ impl UiApp {
     /// A notification button for a conversation: "Mark as read" and the inline reply. Neither
     /// shows the window.
     fn conversation_request(&self, request: &ShellRequest) {
-        let mut core = self.model.lock();
-        let commands = match request {
-            ShellRequest::MarkRead(conv) => core.state_mut().mark_conversation_read(conv),
-            ShellRequest::Reply { conv, text } => {
-                let now = crate::time_fmt::now();
-                let state = core.state_mut();
-                let mut commands: Vec<_> = state.send_text(conv, text, now).into_iter().collect();
-                commands.extend(state.mark_conversation_read(conv));
-                commands
-            }
-            _ => return,
-        };
-        core.dispatch_all(commands);
+        // Normally already applied by `ShellSender::send` (no frame needed); this covers a sender
+        // without a model attached.
+        crate::shell::apply_conversation_request(&self.model, request);
     }
 
     /// A notification button for a call: answer or decline it, if it still rings.
@@ -2178,6 +2171,32 @@ mod tests {
                 if conv == ConvId::new("b") && text == "ok nhé")
         });
         assert!(sent, "the reply goes out through the send path");
+    }
+
+    /// With a model attached to the sender, "Mark as read" and the inline reply are applied by
+    /// `send` itself: no root pass (no frame) runs between the request and its effect.
+    #[test]
+    fn mark_read_and_reply_apply_without_a_frame() {
+        let (rig, shell, _seen) = with_desktop(Rig::new());
+        rig.signed_in();
+        rig.events.send(ClientEvent::ConversationsLoaded(vec![
+            conv("a", 2),
+            conv("b", 3),
+        ]));
+        rig.pump();
+        shell.attach_model(rig.app.model().clone());
+        assert!(shell.send(ShellRequest::MarkRead(ConvId::new("a"))));
+        assert_eq!(rig.app.model().lock().state().total_unread(), 3);
+        assert!(shell.send(ShellRequest::Reply {
+            conv: ConvId::new("b"),
+            text: "ok".into(),
+        }));
+        assert_eq!(rig.app.model().lock().state().total_unread(), 0);
+        assert!(
+            rig.commands
+                .try_iter()
+                .any(|c| matches!(c, Command::SendText { .. }))
+        );
     }
 
     /// A second launch while the window is closed reopens it.
