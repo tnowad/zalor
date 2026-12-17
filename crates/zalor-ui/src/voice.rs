@@ -12,6 +12,7 @@ use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use zalor_audio::{DecodeError, Output, Pcm, Player, decode, peaks};
+use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
 
 /// Bars in a waveform.
 pub const BARS: usize = 36;
@@ -60,6 +61,8 @@ pub struct Deck {
     active: Option<String>,
     /// Called when a decode finishes (the UI wakes up).
     wake: Box<dyn Fn()>,
+    /// Who sent each voice message, as the cards painted it (for the media controls).
+    senders: HashMap<String, String>,
 }
 
 impl Deck {
@@ -73,6 +76,92 @@ impl Deck {
             player: Player::new(output),
             active: None,
             wake,
+            senders: HashMap::new(),
+        }
+    }
+
+    /// Remembers who sent the voice message at `url` (the card calls this while painting).
+    pub fn set_sender(&mut self, url: &str, sender: &str) {
+        if self.senders.get(url).map(String::as_str) != Some(sender) {
+            self.senders.insert(url.to_owned(), sender.to_owned());
+        }
+    }
+
+    /// The message in the player, for the desktop's media controls. A message that played to
+    /// its end is not offered any more.
+    pub fn now_playing(&self) -> Option<NowPlaying> {
+        let url = self.active.as_deref()?;
+        if !self.player.is_loaded() {
+            return None;
+        }
+        let playing = self.player.is_playing();
+        if !playing && self.player.progress() <= 0.0 {
+            // Stopped or finished (playback leaves the position at the start or the end).
+            return None;
+        }
+        let length_ms = self.player.duration_ms();
+        let position_ms = self.player.position_ms();
+        if !playing && position_ms + 50 >= length_ms {
+            return None;
+        }
+        Some(NowPlaying {
+            kind: MediaKind::Voice,
+            id: media_hub::id_of(url),
+            title: crate::i18n::t("chat.voice_message").to_owned(),
+            artist: self.senders.get(url).cloned().unwrap_or_default(),
+            length_ms,
+            position_ms,
+            playing,
+            can_seek: length_ms > 0,
+        })
+    }
+
+    /// Pauses what plays (a call started).
+    pub fn pause(&mut self) {
+        self.player.pause();
+    }
+
+    /// Applies a media key to the message in the player.
+    pub fn control(&mut self, control: MediaControl) {
+        if self.active.is_none() || !self.player.is_loaded() {
+            return;
+        }
+        let length = self.player.duration_ms();
+        #[expect(
+            clippy::cast_precision_loss,
+            clippy::cast_possible_truncation,
+            reason = "a voice message is minutes long"
+        )]
+        let fraction = |ms: i128| {
+            if length == 0 {
+                0.0
+            } else {
+                (ms.clamp(0, i128::from(length)) as f64 / length as f64) as f32
+            }
+        };
+        let played = match control {
+            MediaControl::Play => self.player.play(),
+            MediaControl::Pause => {
+                self.player.pause();
+                Ok(())
+            }
+            MediaControl::PlayPause => self.player.toggle(),
+            MediaControl::Stop => {
+                self.player.stop();
+                Ok(())
+            }
+            MediaControl::SeekBy(ms) => {
+                let to = i128::from(self.player.position_ms()) + i128::from(ms);
+                self.player.seek(fraction(to));
+                Ok(())
+            }
+            MediaControl::SeekTo(ms) => {
+                self.player.seek(fraction(i128::from(ms)));
+                Ok(())
+            }
+        };
+        if let Err(e) = played {
+            log::warn!("cannot play the voice message: {e}");
         }
     }
 
@@ -344,12 +433,14 @@ pub fn fraction_at(x: f32, wave: egui::Rect) -> f32 {
 /// The voice card's body: the play/pause button on `tile`, the waveform right of it (up to
 /// `right`), the duration under it. Returns the actions of a click.
 #[expect(clippy::cast_precision_loss, reason = "a few dozen bars")]
+#[expect(clippy::too_many_lines, reason = "the card: button, waveform, label")]
 pub fn paint(
     ui: &egui::Ui,
     rect: egui::Rect,
     tile: egui::Rect,
     right: f32,
     uid: u64,
+    sender: &str,
     attachment: &zalor_model::Attachment,
 ) -> Vec<crate::message_log::LogAction> {
     use egui::{Color32, Pos2, Rect, Sense};
@@ -360,6 +451,7 @@ pub fn paint(
     };
     let p = crate::theme::palette(ui);
     let (entry, playing, progress, position) = with_deck(ui.ctx(), |d| {
+        d.set_sender(url, sender);
         (
             d.entry(url).cloned(),
             d.is_playing(url),

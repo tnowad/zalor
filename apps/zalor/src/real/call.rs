@@ -112,6 +112,12 @@ pub trait AudioIo: Send + 'static {
         speaker: PcmQueue,
         errors: UnboundedSender<String>,
     ) -> Box<dyn AudioGuard>;
+
+    /// What the desktop does while the call's audio runs (stay awake, pause other players).
+    /// Dropped with the call's audio, whichever way the call ends. Test devices have none.
+    fn call_media(&mut self) -> Option<crate::call_media::CallMedia> {
+        None
+    }
 }
 
 /// The default input and output through cpal, on a thread of their own.
@@ -133,6 +139,12 @@ impl AudioIo for CpalIo {
 
 #[cfg(feature = "call-audio")]
 impl AudioIo for CpalIo {
+    fn call_media(&mut self) -> Option<crate::call_media::CallMedia> {
+        Some(crate::call_media::CallMedia::start(
+            zalor_model::media_hub::hub().pause_in_calls(),
+        ))
+    }
+
     fn start(
         &mut self,
         mic: PcmQueue,
@@ -179,6 +191,8 @@ struct Audio {
     mic: PcmQueue,
     speaker: PcmQueue,
     _device: Box<dyn AudioGuard>,
+    /// The desktop's side of the call (sleep inhibit, paused players), released with the audio.
+    _desktop: Option<crate::call_media::CallMedia>,
     encode_errors: u64,
     /// Echo cancellation, noise suppression and gain control of the microphone; the speaker's
     /// frames are its echo reference.
@@ -1371,12 +1385,14 @@ fn start_audio(
     let mic = PcmQueue::new(10);
     let speaker = PcmQueue::new(10);
     let device = io.start(mic.clone(), speaker.clone(), errors.clone());
+    let desktop = io.call_media();
     Ok(Audio {
         sender,
         receiver,
         mic,
         speaker,
         _device: device,
+        _desktop: desktop,
         encode_errors: 0,
         apm: AudioProcessor::new(apm),
     })

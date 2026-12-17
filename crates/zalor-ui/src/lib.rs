@@ -50,6 +50,7 @@ mod login;
 mod media;
 mod member_dialog;
 mod message_log;
+mod media_session;
 mod message_parts;
 mod modal;
 mod model;

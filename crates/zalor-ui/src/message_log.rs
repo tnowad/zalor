@@ -2662,6 +2662,7 @@ fn paint_file_card(
             tile,
             rect.max.x - 32.0,
             m.uid,
+            state.display_name(&m.sender),
             a,
         ));
     } else {

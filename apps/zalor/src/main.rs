@@ -20,11 +20,15 @@ mod autostart;
 mod backend;
 mod backup;
 mod cache;
+mod call_media;
 mod dbus_extras;
 mod desktop;
 mod fake_video;
 mod launcher_search;
 mod launch;
+mod inhibit;
+#[cfg(target_os = "linux")]
+mod mpris;
 mod notify;
 mod real;
 mod settings;
@@ -247,6 +251,11 @@ fn main() -> ExitCode {
         }
     };
     let model = SharedModel::new(Box::new(commands), &model_options(fake, &video));
+    // The media keys and the shell's now-playing view (MPRIS); the UI feeds the hub.
+    #[cfg(target_os = "linux")]
+    if let Err(e) = mpris::spawn(zalor_model::media_hub::hub()) {
+        log::warn!("media keys are off: cannot start the MPRIS thread: {e}");
+    }
     // Before the model thread starts: nothing the backend reports can come first.
     let cache_saver = if fake { None } else { start_cache(&model) };
     let data_dir = zalo_client::session::data_dir().ok();

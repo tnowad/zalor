@@ -36,6 +36,11 @@ finish-args:
   # pid 2 inside the sandbox and creates one tray.
   - --talk-name=org.kde.StatusNotifierWatcher
   - --own-name=org.kde.StatusNotifierItem-2-1
+  # Media keys (src/mpris.rs): zalor owns its player name (a sandbox may only own names under
+  # its app id) and pauses the other players while a call runs. Screen and sleep inhibit go
+  # through the Inhibit portal, which needs no permission.
+  - --own-name=org.mpris.MediaPlayer2.io.github.tnowad.Zalor
+  - --talk-name=org.mpris.MediaPlayer2.*
   # Session secrets go to the Secret Service (keyring crate, zalo-client).
   - --talk-name=org.freedesktop.secrets
 build-options:

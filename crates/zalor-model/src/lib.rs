@@ -23,6 +23,7 @@ pub mod group_admin;
 pub mod group_create;
 pub mod group_tools;
 mod ids;
+pub mod media_hub;
 pub mod list_actions;
 mod pins;
 mod reactions;

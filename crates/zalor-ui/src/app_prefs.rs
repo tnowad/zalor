@@ -136,7 +136,7 @@ impl Default for NotifyPrefs {
 }
 
 /// Everything the Settings dialog edits besides the layout ([`crate::UiPrefs`]).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
 pub struct AppPrefs {
     pub theme: ThemeChoice,
@@ -151,6 +151,9 @@ pub struct AppPrefs {
     pub start_minimized: bool,
     /// Contacts and conversations show up in the desktop's search (KDE `KRunner`, GNOME Shell).
     pub desktop_search: bool,
+    /// Pause other players (and our own voice messages and videos) while a call is connected,
+    /// and resume what was paused afterwards.
+    pub pause_media_in_calls: bool,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
@@ -173,6 +176,24 @@ pub enum LoginStorage {
     File,
     /// In a private file because the keyring is not available or locked.
     FileKeyringUnavailable,
+}
+
+impl Default for AppPrefs {
+    fn default() -> Self {
+        Self {
+            theme: ThemeChoice::default(),
+            language: None,
+            notify: NotifyPrefs::default(),
+            close_to_tray: false,
+            autostart: false,
+            start_minimized: false,
+            pause_media_in_calls: true,
+            mutes: Arc::default(),
+            mutes_synced: false,
+            keyring: false,
+            login_storage: LoginStorage::default(),
+        }
+    }
 }
 
 impl AppPrefs {

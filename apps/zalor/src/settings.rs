@@ -57,6 +57,8 @@ pub struct Settings {
     pub start_minimized: bool,
     /// Contacts and conversations are found by the desktop's search (KDE `KRunner`, GNOME Shell).
     pub desktop_search: bool,
+    /// Pause other media players while a call is connected, and resume them after it.
+    pub pause_media_in_calls: bool,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -101,6 +103,7 @@ impl Settings {
             autostart: self.autostart,
             start_minimized: self.start_minimized,
             desktop_search: self.desktop_search,
+            pause_media_in_calls: self.pause_media_in_calls,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
@@ -126,6 +129,7 @@ impl Settings {
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
         self.desktop_search = prefs.desktop_search;
+        self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.store_in_keyring = prefs.keyring;
@@ -192,6 +196,7 @@ impl Default for Settings {
             autostart: false,
             start_minimized: false,
             desktop_search: true,
+            pause_media_in_calls: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             muted_until_ms: 0,
@@ -357,6 +362,7 @@ mod tests {
             notify_sound: false,
             notify_calls: false,
             notify_muted_mentions: false,
+            pause_media_in_calls: false,
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

@@ -124,6 +124,8 @@ pub struct UiApp {
     /// Theme, language, notifications, start-up and mutes: edited in Settings, stored by the app
     /// (`reported_app_prefs` is what the app last had).
     app_prefs: AppPrefs,
+    /// Media keys and the desktop's now-playing view.
+    media: crate::media_session::MediaSession,
     reported_app_prefs: AppPrefs,
     /// The mutes as the server last had them (or as this window last sent them), to find what
     /// the user changed since ([`UiApp::sync_mutes`]).
@@ -214,6 +216,7 @@ impl UiApp {
             prefs: UiPrefs::default(),
             reported_prefs: UiPrefs::default(),
             app_prefs: AppPrefs::default(),
+            media: crate::media_session::MediaSession::default(),
             reported_app_prefs: AppPrefs::default(),
             mutes_known: crate::mute::MuteList::default(),
             applied_theme: None,
@@ -749,6 +752,12 @@ impl UiApp {
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
+        let keys = self.media.frame(
+            ui.ctx(),
+            core.state_mut(),
+            self.app_prefs.pause_media_in_calls,
+        );
+        core.dispatch_all(keys);
         let widgets = crate::widget_card::revision();
         let fetches = crate::widget_card::after_frame(core.state_mut());
         if widgets != crate::widget_card::revision() {
@@ -1383,7 +1392,16 @@ impl UiApp {
                             // browser (a new tab), the same as "open file".
                             #[cfg(not(target_arch = "wasm32"))]
                             {
-                                crate::video_viewer::open(ui.ctx(), core.state_mut(), &url, &name)
+                                let command = crate::video_viewer::open(
+                                    ui.ctx(),
+                                    core.state_mut(),
+                                    &url,
+                                    &name,
+                                );
+                                if let Some(c) = core.state().conversation(conv) {
+                                    crate::video_viewer::set_artist(&c.name);
+                                }
+                                command
                             }
                             #[cfg(target_arch = "wasm32")]
                             {

@@ -134,6 +134,47 @@ call history lines ("Outgoing call · 1:05"), notices of the group-event kind, a
 details from the OS. The preview labels in the chat list are, by matching the model's English
 markers.
 
+## Calls and media
+
+| Setting | Key | Notes |
+|---|---|---|
+| Pause media during calls | `pause_media_in_calls` (default on) | When a call connects, other media players that are playing are paused, and zalor's own playing voice message or video too; afterwards the players zalor paused (and only those still paused) are resumed. |
+
+### Desktop media integration (Linux)
+
+- **Media keys and now-playing (MPRIS).** `apps/zalor/src/mpris.rs`. While a voice message or a
+  video plays, or a call is connected, zalor owns `org.mpris.MediaPlayer2.zalor`
+  (`org.mpris.MediaPlayer2.io.github.tnowad.Zalor` in Flatpak) with title, sender and length, and
+  the headset and media keys, `playerctl` and the shell's media widget control it. With nothing
+  playing the name is released, so zalor never takes the keys of another player. The UI side is
+  `crates/zalor-ui/src/media_session.rs`; the two meet in `zalor_model::media_hub`.
+
+  | On | Play | Pause | Play/Pause | Stop | Seek |
+  |---|---|---|---|---|---|
+  | Connected call | unmute | mute | toggle mute | **hang up** | no |
+  | Video player | play | pause | toggle | close the player | yes |
+  | Voice message | play | pause | toggle | stop, back to the start | yes |
+
+  A connected call takes the keys over from a video or voice message. The Play/Pause key is a mute
+  button during a call and never hangs up; only Stop does, and few keyboards have one.
+- **No sleep, no screen saver.** `apps/zalor/src/inhibit.rs`. A call (from the moment its audio
+  starts) and a playing video hold an xdg-desktop-portal `Inhibit` request (idle and suspend),
+  falling back to `org.freedesktop.ScreenSaver.Inhibit`. The request lives in an RAII guard: it
+  is released when the call's audio is dropped (hang-up, failure, sign-out, panic unwinding) or
+  when the video pauses or ends. A video the UI stops reporting about (a hung window) is let go
+  after 5 s. If the process dies, the session bus drops the request with the connection.
+- **Call audio and PipeWire.** Call audio goes through cpal's ALSA host, which the host routes to
+  PipeWire (`pipewire-alsa`) or PulseAudio. The stream is not tagged `media.role=Communication`
+  (ALSA's PCM API has no way to set it per stream, and cpal 0.18 offers no property hook on its
+  PipeWire and PulseAudio hosts), so the desktop's role-based ducking and echo-cancel routing do
+  not see a call; zalor runs its own echo cancellation and noise suppression instead
+  (`docs/re/calls.md` §9).
+- **Screen share and camera.** Group and 1-1 calls already carry video and screen sharing
+  (`docs/re/calls.md` §9.8). A screen or window is captured with `xcap`, which on Wayland uses the
+  ScreenCast portal and a PipeWire stream (the portal asks which screen); the camera is read
+  directly from V4L2 (`nokhwa`), not through the Camera portal, so a Flatpak build needs
+  `--device=all` for a camera until that changes.
+
 ## Start at login
 
 `apps/zalor/src/autostart.rs`. Linux writes `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop`;

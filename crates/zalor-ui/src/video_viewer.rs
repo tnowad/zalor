@@ -17,6 +17,7 @@ use egui::{
     TextureHandle, TextureOptions, Vec2, ViewportCommand, pos2, vec2,
 };
 use zalor_audio::Output;
+use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
 use zalor_model::{Command, State, VideoLoad, format_duration};
 use zalor_video::VideoPlayer;
 
@@ -50,6 +51,8 @@ struct Session {
     fullscreen: bool,
     volume: f32,
     muted: bool,
+    /// Who sent it (the conversation's name), for the desktop's media controls.
+    artist: String,
 }
 
 struct Viewer {
@@ -107,9 +110,72 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             fullscreen: false,
             volume: 1.0,
             muted: false,
+            artist: String::new(),
         });
     });
     state.request_video(url)
+}
+
+/// Names who sent the video that is open, for the media controls of the desktop.
+pub fn set_artist(artist: &str) {
+    VIEWER.with(|v| {
+        if let Some(s) = &mut v.borrow_mut().session {
+            artist.clone_into(&mut s.artist);
+        }
+    });
+}
+
+/// The open video as the desktop's media controls see it (`None` before it plays).
+pub fn now_playing() -> Option<NowPlaying> {
+    VIEWER.with(|v| {
+        let v = v.borrow();
+        let s = v.session.as_ref()?;
+        let p = s.player.as_ref()?;
+        Some(NowPlaying {
+            kind: MediaKind::Video,
+            id: media_hub::id_of(&s.url),
+            title: s.name.clone(),
+            artist: s.artist.clone(),
+            length_ms: p.duration_ms(),
+            position_ms: p.position_ms(),
+            playing: p.is_playing(),
+            can_seek: p.duration_ms() > 0,
+        })
+    })
+}
+
+/// Pauses the open video (a call started).
+pub fn pause() {
+    VIEWER.with(|v| {
+        if let Some(p) = v.borrow_mut().session.as_mut().and_then(|s| s.player.as_mut()) {
+            p.pause();
+        }
+    });
+}
+
+/// Applies a media key to the open video. Stop closes the overlay.
+pub fn control(ctx: &Context, state: &mut State, control: MediaControl) {
+    if control == MediaControl::Stop {
+        close(ctx, state);
+        return;
+    }
+    VIEWER.with(|v| {
+        let mut v = v.borrow_mut();
+        let Some(p) = v.session.as_mut().and_then(|s| s.player.as_mut()) else {
+            return;
+        };
+        match control {
+            MediaControl::Play => p.play(),
+            MediaControl::Pause => p.pause(),
+            MediaControl::PlayPause => p.toggle(),
+            MediaControl::SeekBy(ms) => {
+                p.seek_ms(p.position_ms().saturating_add_signed(ms));
+            }
+            MediaControl::SeekTo(ms) => p.seek_ms(ms),
+            MediaControl::Stop => {}
+        }
+    });
+    ctx.request_repaint();
 }
 
 /// Closes the overlay: stops the player and deletes the temporary file.

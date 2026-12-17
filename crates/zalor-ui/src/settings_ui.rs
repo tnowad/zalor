@@ -215,6 +215,15 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
         });
         note(ui, t("settings.theme_note"));
     });
+    card(ui, t("settings.calls_media"), |ui| {
+        switch(
+            ui,
+            &mut prefs.pause_media_in_calls,
+            t("settings.pause_media_calls"),
+            Some(t("settings.pause_media_calls_hint")),
+            true,
+        );
+    });
     card(ui, t("settings.startup"), |ui| {
         switch(
             ui,
