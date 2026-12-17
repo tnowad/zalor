@@ -136,7 +136,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Group notices (member added, left, renamed, pins, notes, admins, join approval) — ✅ — folded after two in a row — — `msginfo.actionlist`; STR_MSGINFO_*
 - [ ] Notices not covered: join-request lines, "block sharing on", disappearing on/off, community upgrade, translation on/off, E2EE on/off — 🟡 — logged and skipped — S — STR_MSGINFO_GROUP_UPGRADE_COMMUNITY, STR_VANISH_*, STR_BSHA_MSGINFO_*, STR_AI_TRANS_MSGINFO_*
 - [x] Recalled message line — ✅ — "Message recalled" — — `chat.undo`
-- [ ] To-do message line — 🟡 — a single line, no card, no actions — S — `chat.todo` (actions `todo.create/update/delete/remind/ding`)
+- [x] To-do message line — ✅ — a card with the task, its status, due time and assignees; a live line updates the board — — `chat.todo` (actions `todo.create/update/delete/remind/ding`); docs/re/todo.md
 - [x] E-card, Official Account templates (list, header, button), zinstant widget cards — ✅ — `template_card`, `widget_card` — — `chat.ecard`, `chat.list.action`, `chat.webcontent(.v2)`
 - [ ] Birthday e-card with greeting action — 🟡 — "Today is X's birthday" line only — S — STR_ECARD_BIRTHDAY_TODAY; Modal EVENT_ECARD @12652996
 - [x] Unsupported message fallback line — ✅ — — — `Unsupported{msg_type}`
@@ -317,8 +317,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Group reminders and 1-1 reminders, due notification — ✅ — — — Modal REMINDER_COMPOSE
 - [x] Notes (board notes) — ✅ — — — Modal NOTICE_COMPOSE
-- [ ] Personal Todo board (create, edit, status, ding, filters, statistics) — ❌ — client has the endpoints; the to-do line is the only thing shown — L — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
-- [ ] Assign a task to a friend or group member (assignee, followers, due date, repeat, reminders) — ❌ — — L — STR_TODO_*, PC@12400001
+- [ ] Personal Todo board (create, edit, status, ding, filters, statistics) — 🟡 — rail "To-do" section: tabs, Doing / Completed, filters, accept / complete / reopen / remind / delete / jump, unverified calls; no edit, search or statistics — L — Modal TODO_EDITOR @330632, TODO_PREVIEW, TODO_MULTI_VIEW @1469730; `/api/board/personal/*`; STR_TODO_* (168 keys)
+- [ ] Assign a task to a friend or group member (assignee, followers, due date, repeat, reminders) — 🟡 — "Assign task" dialog: chat, text, description, assignees, followers, due date; no repeat or reminder, not from a message's menu — L — STR_TODO_*, PC@12400001
 - [ ] Task banners in a conversation ("N tasks assigned to you") — ❌ — — M — STR_TODO_BANNER_*
 - [ ] Todo notifications (due soon, overdue, accepted, reopened) — ❌ — — M — STR_TODO_DUE_TASK, STR_TODO_OVERDUE
 - [ ] Todo onboarding and statistics popups — ⛔ — marketing UI — — STR_TODO_ONBOARDING_*

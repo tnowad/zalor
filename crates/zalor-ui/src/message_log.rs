@@ -392,6 +392,7 @@ impl Visual {
             | MessageBody::Location(_)
             | MessageBody::Poll(_)
             | MessageBody::Todo(_)
+            | MessageBody::Task(_)
             | MessageBody::Template(_)
             | MessageBody::BankAccount(_) => Self::Card { size: Vec2::ZERO },
             MessageBody::Text(_)

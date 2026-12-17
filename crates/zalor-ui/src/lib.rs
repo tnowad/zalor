@@ -93,6 +93,7 @@ mod special_chat;
 mod starred_list;
 mod sticker_pack_dialog;
 pub(crate) mod sticker_view;
+mod todo_ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;

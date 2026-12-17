@@ -348,6 +348,8 @@ pub enum ClientEvent {
     Gif(crate::gif::GifEvent),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
+    /// The To-do board ([`crate::todo`]).
+    Todo(crate::todo::TodoEvent),
     /// The account's own profile and online mode ([`crate::my_profile`]).
     MyProfile(MyProfileEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
@@ -591,6 +593,9 @@ pub enum Command {
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),
+    /// Read or change the To-do board ([`crate::todo`]); send it through the `State` methods
+    /// (`request_todos`, `create_task`, `set_task_status`, ...).
+    Todo(crate::todo::TodoCommand),
     /// Edit the account's own profile, picture or online mode ([`crate::my_profile`]); send it
     /// through [`crate::State::update_my_profile`] and friends.
     MyProfile(MyProfileCommand),

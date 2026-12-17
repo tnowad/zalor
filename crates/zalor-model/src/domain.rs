@@ -252,6 +252,8 @@ pub enum MessageBody {
     Poll(Poll),
     /// A to-do assigned in the chat.
     Todo(String),
+    /// A `chat.todo` line that says which task it is about: drawn as a task card.
+    Task(Box<crate::todo::TaskCard>),
     /// A bank account card the account sent ("send bank account", `crate::attach`). The
     /// server's copy comes back as a web card; this is the pending message's body.
     BankAccount(crate::attach::BankCard),
@@ -308,6 +310,7 @@ impl MessageBody {
                 None => tagged("Poll", &p.question),
             },
             Self::Todo(t) => tagged("To-do", t),
+            Self::Task(c) => tagged("To-do", &c.task.content),
             Self::BankAccount(b) => tagged("Bank account", &b.bank_name),
             Self::Template(t) => t.preview_text(),
             Self::Notice(t) => first(t),

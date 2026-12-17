@@ -38,6 +38,13 @@ pub enum Content {
         poll_id: Option<i64>,
     },
     Todo(String),
+    /// A `chat.todo` line that carries the task (`params.item` with an `id`): `action` is
+    /// `todo.create`, `todo.update`, `todo.delete`, `todo.remind` and so on. Read the task with
+    /// `api::todo::TodoItem::from_value`.
+    Task {
+        action: String,
+        item: serde_json::Value,
+    },
     /// An Official Account list, e-card, widget or other card ([`Template`]).
     Template(Template),
     /// A system line: member and group changes, pins, reminders, ...
@@ -1001,7 +1008,18 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value, names: Names<'_>) -> 
         "chat.location.new" | "chat.location" => Content::Location(location(content, &params)),
         "chat.todo" => {
             let item = params.get("item").cloned().unwrap_or(Value::Null);
-            Content::Todo(or(first(&item, &["content"]), s(content, "title")))
+            let has_id = item.get("id").is_some_and(|i| match i {
+                Value::String(s) => !s.is_empty(),
+                other => other.is_number(),
+            });
+            if has_id {
+                Content::Task {
+                    action: s(content, "action"),
+                    item,
+                }
+            } else {
+                Content::Todo(or(first(&item, &["content"]), s(content, "title")))
+            }
         }
         "group.poll" | "chat.poll" => poll(m, content, &params, names),
         "chat.ecard" => Content::Template(template::ecard(content, &params)),

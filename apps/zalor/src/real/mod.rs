@@ -70,6 +70,7 @@ mod resp_cache;
 mod row_sync;
 mod search_index;
 mod social;
+mod todo;
 mod sticker_store;
 #[cfg(test)]
 mod tests;
@@ -1978,6 +1979,12 @@ impl<P: Platform> Runner<P> {
             },
             Command::Contacts(c) => match live {
                 Some(live) => contacts::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::Todo(c) => match live {
+                Some(live) => todo::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: "Not signed in.".into(),
                 }),

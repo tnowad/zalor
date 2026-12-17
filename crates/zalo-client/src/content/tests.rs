@@ -356,6 +356,19 @@ fn polls_notices_todos() {
         json!({"title": "", "params": "{\"item\":{\"content\":\"Mua sữa\"}}"}),
     );
     assert_eq!(content(&todo), Content::Todo("Mua sữa".into()));
+    // With the task's id the line carries the task.
+    let task = web(
+        "chat.todo",
+        json!({"title": "", "action": "todo.create",
+               "params": "{\"item\":{\"id\":7,\"content\":\"Mua sữa\"}}"}),
+    );
+    assert_eq!(
+        content(&task),
+        Content::Task {
+            action: "todo.create".into(),
+            item: json!({"id": 7, "content": "Mua sữa"}),
+        }
+    );
 }
 
 #[test]

@@ -145,6 +145,26 @@ fn own_name<'a>(
     }
 }
 
+/// A `chat.todo` line that carries its task: a card; without a readable task, an empty line.
+fn task_body(
+    action: String,
+    item: &serde_json::Value,
+    names: &dyn Fn(&str) -> Option<String>,
+) -> MessageBody {
+    let Some(t) = zalo_client::api::todo::TodoItem::from_value(item) else {
+        return MessageBody::Todo(String::new());
+    };
+    MessageBody::Task(Box::new(zalor_model::TaskCard {
+        action,
+        names: t
+            .assignees
+            .iter()
+            .map(|a| names(&a.user_id).unwrap_or_default())
+            .collect(),
+        task: super::todo::task_of(&t, None),
+    }))
+}
+
 /// `body`, with `names` for the users a system line mentions without naming them.
 pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> MessageBody {
     let own = own_name(m, mine, names);
@@ -239,6 +259,7 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             poll_id,
         }),
         Content::Todo(t) => MessageBody::Todo(t),
+        Content::Task { action, item } => task_body(action, &item, &own),
         Content::Template(t) => MessageBody::Template(Box::new(template(t))),
         Content::Notice(t) => MessageBody::Notice(t),
         Content::Recalled => MessageBody::Recalled,

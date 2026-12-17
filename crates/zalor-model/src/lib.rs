@@ -41,6 +41,7 @@ pub mod search;
 pub mod search_filter;
 pub mod segments;
 pub mod starred;
+pub mod todo;
 mod state;
 pub mod sticker;
 pub mod template;
@@ -87,6 +88,10 @@ pub use my_profile::{
     MyProfileState, ProfileEdit, UserMode,
 };
 pub use pins::{PinBoard, PinnedMessage};
+pub use todo::{
+    Assignee, NewTask, NewTaskProblem, Task, TaskCard, TaskDraft, TodoCommand, TodoEvent,
+    TodoNotice, TodoState, TodoStatus,
+};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
 pub use quick::{QuickError, QuickOp, QuickOutcome};
 pub use reactions::Reactions;

@@ -110,6 +110,8 @@ pub struct UiApp {
     /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
     noti: NotiCenter,
     noti_open: bool,
+    /// The To-do board ([`Section::Todo`]).
+    todo: crate::todo_ui::TodoUi,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -216,6 +218,7 @@ impl UiApp {
             my_docs: MyDocs::default(),
             noti: NotiCenter::default(),
             noti_open: false,
+            todo: crate::todo_ui::TodoUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -1221,7 +1224,9 @@ impl UiApp {
         self.call_bar(ui, core);
         if !self.video_stage(ui, core) {
             match self.section {
-                Section::Messages | Section::Starred => self.messages_section(ui, core, mode),
+                Section::Messages | Section::Starred | Section::Todo => {
+                    self.messages_section(ui, core, mode);
+                }
                 Section::Contacts => self.contacts_section(ui, core, mode),
                 Section::Cloud => self.cloud_section(ui, core),
             }
@@ -1263,6 +1268,7 @@ impl UiApp {
         let time = ctx.input(|i| i.time);
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
+        self.todo.dialogs(&ctx, core);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -1280,6 +1286,10 @@ impl UiApp {
         }
         if self.noti_open {
             self.noti_pane(ui, core);
+            return;
+        }
+        if self.section == Section::Todo {
+            self.todo_pane(ui, core);
             return;
         }
         let gone = core.client_gone();
@@ -1334,6 +1344,19 @@ impl UiApp {
                         core.dispatch(command);
                     }
                 }
+            }
+        }
+    }
+
+    /// The To-do board, in the chat list's place: "Jump to message" opens the task's chat and
+    /// scrolls to the message it was made from.
+    fn todo_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        if let Some(open) = self.todo.pane(ui, core) {
+            let commands = core.state_mut().open_conversation(&open.conv);
+            core.dispatch_all(commands);
+            self.section = Section::Messages;
+            if let Some(msg) = open.msg {
+                self.pending_jump = Some(((open.conv, msg), time_fmt::now()));
             }
         }
     }
@@ -2117,6 +2140,97 @@ mod tests {
             walk(&s.shape, &mut out);
         }
         out
+    }
+
+    /// The To-do section paints its tabs and the tasks, and a `chat.todo` line is a card.
+    #[test]
+    fn todo_section_and_task_card_are_painted() {
+        use zalor_model::{Assignee, Task, TaskCard, TodoEvent, TodoStatus};
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut rig = Rig::new();
+        rig.signed_in();
+        let conv = ConvId::new("g:1");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 3 },
+                "Nhóm",
+            )]));
+        let task = Task {
+            id: "7".into(),
+            creator: UserId::new("lan"),
+            assignees: vec![Assignee {
+                user: UserId::new("me"),
+                status: TodoStatus::Waiting,
+            }],
+            content: "Gửi báo cáo tuần".into(),
+            conv: Some(conv.clone()),
+            ..Task::default()
+        };
+        rig.events.send(ClientEvent::Todo(TodoEvent::Synced {
+            tasks: vec![task.clone()],
+            deleted: vec![],
+        }));
+        rig.pump();
+        rig.app.section = Section::Todo;
+        let frames = |rig: &mut Rig, from: i32| {
+            let mut texts = Vec::new();
+            for i in from..from + 4 {
+                rig.pump();
+                let input = egui::RawInput {
+                    screen_rect: Some(egui::Rect::from_min_size(
+                        egui::Pos2::ZERO,
+                        egui::vec2(1000.0, 700.0),
+                    )),
+                    time: Some(f64::from(i) * 0.05),
+                    ..Default::default()
+                };
+                let mut output = ctx.run_ui(input, |ui| rig.app.draw(ui));
+                output.textures_delta.clear();
+                texts = painted_texts(&output.shapes);
+            }
+            texts
+        };
+        let texts = frames(&mut rig, 0);
+        for want in ["To-Do", "Assigned", "Received", "Follow", "Doing: 1", "Gửi báo cáo tuần"] {
+            assert!(
+                texts.iter().any(|t| t == want),
+                "{want:?} not painted; painted: {texts:?}"
+            );
+        }
+        // The board asked the service for its tasks once.
+        let loads = rig
+            .commands
+            .try_iter()
+            .filter(|c| matches!(c, Command::Todo(zalor_model::TodoCommand::Load)))
+            .count();
+        assert_eq!(loads, 0, "the board was already loaded");
+        // A line about the task in its chat is a card.
+        rig.app.section = Section::Messages;
+        rig.app.model().lock().state_mut().open_conversation(&conv);
+        rig.events.send(ClientEvent::MessageReceived {
+            conv,
+            message: IncomingMessage {
+                server_id: MsgId::new("9"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_700_000_100_000),
+                body: MessageBody::Task(Box::new(TaskCard {
+                    action: "todo.create".into(),
+                    task,
+                    names: vec!["Tôi".into()],
+                })),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        let texts = frames(&mut rig, 10);
+        for want in ["Gửi báo cáo tuần", "Task assigned"] {
+            assert!(
+                texts.iter().any(|t| t == want),
+                "{want:?} not painted; painted: {texts:?}"
+            );
+        }
     }
 
     /// A short conversation (history plus a live message) is painted, text included.

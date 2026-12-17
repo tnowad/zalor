@@ -274,6 +274,16 @@ async fn send_rich_e2ee<T: Transport + 'static>(
     .await
 }
 
+/// A plain text to an end-to-end encrypted peer (the message a new task is made from).
+pub(super) async fn send_text_e2ee<T: Transport + 'static>(
+    live: &Live<T>,
+    peer: &str,
+    client_id: i64,
+    message: &str,
+) -> Result<MsgId, String> {
+    send_rich_e2ee(live, peer, client_id, message, Vec::new(), None).await
+}
+
 async fn send_rich<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,

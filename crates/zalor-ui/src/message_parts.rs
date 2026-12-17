@@ -534,6 +534,53 @@ pub(crate) fn card_layout(
             t("parts.bank_account").to_owned(),
             None,
         ),
+        MessageBody::Task(card) => {
+            let task = &card.task;
+            let status = match task.status {
+                zalor_model::TodoStatus::Waiting => t("todo.status.open"),
+                zalor_model::TodoStatus::InProcess => t("todo.status.accepted"),
+                zalor_model::TodoStatus::Done => t("todo.status.done"),
+            };
+            let mut lines = vec![status.to_owned()];
+            if let Some(due) = task.due
+                && let Some(at) = crate::time_fmt::local_naive(zalor_model::Timestamp(due))
+            {
+                let when = at.format("%d/%m/%Y %H:%M").to_string();
+                lines[0] = format!("{status} · {}", tf("todo.card.due", &[("when", &when)]));
+            }
+            let named: Vec<&str> = card
+                .names
+                .iter()
+                .map(String::as_str)
+                .filter(|n| !n.is_empty())
+                .collect();
+            if !named.is_empty() {
+                lines.push(tf("todo.card.assignee", &[("names", &named.join(", "))]));
+            }
+            let caption = match card.action.trim_start_matches("todo.") {
+                "create" => t("todo.card.created"),
+                "delete" => t("todo.card.deleted"),
+                "remind" | "ding" | "ding_ack" | "repeat" | "daily_remind" => {
+                    t("todo.card.reminded")
+                }
+                _ => t("todo.card.updated"),
+            };
+            (
+                None,
+                Some(Lead::Icon(
+                    icons::LIST_CHECKS,
+                    if card.is_delete() {
+                        p.text_secondary
+                    } else {
+                        Color32::from_rgb(0x16, 0xa3, 0x4a)
+                    },
+                )),
+                task.content.clone(),
+                lines.join("\n"),
+                caption.to_owned(),
+                None,
+            )
+        }
         MessageBody::Todo(task) => (
             None,
             Some(Lead::Icon(

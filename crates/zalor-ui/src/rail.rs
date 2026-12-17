@@ -21,6 +21,9 @@ pub enum Section {
     Starred,
     /// The zCloud tab's My Documents page (`SidebarTab.ZCLOUD_TAB`, `SHOW_ZCLOUD_PAGE`).
     Cloud,
+    /// The To-do board (`TODO_TAB`): tasks assigned to and by the account, in the chat list's
+    /// place (docs/re/todo.md).
+    Todo,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -120,6 +123,12 @@ pub fn show(
             Section::Starred,
             None,
         ),
+        (
+            Icon::Glyph(icons::LIST_CHECKS),
+            t("rail.todo"),
+            Section::Todo,
+            None,
+        ),
     ];
     for (icon, hint, target, badge) in tiles {
         let tile = Rect::from_min_size(Pos2::new(x - TILE.x / 2.0, y), TILE);
@@ -198,12 +207,12 @@ pub fn show(
 }
 
 /// The rail as a bottom bar for narrow windows (the whole bar panel): account, Messages,
-/// Contacts, Starred and Settings spread evenly.
+/// Contacts, Starred, To-do, Cloud storage and Settings spread evenly.
 pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> {
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
-    let cell = rect.width() / 5.0;
+    let cell = rect.width() / 7.0;
     let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
 
     if let Some(account) = state.account() {
@@ -249,10 +258,22 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
             Some(Section::Starred),
             None,
         ),
+        (
+            Icon::Glyph(icons::LIST_CHECKS),
+            t("rail.todo"),
+            Some(Section::Todo),
+            None,
+        ),
+        (
+            Icon::FolderCloud,
+            t("rail.storage"),
+            Some(Section::Cloud),
+            None,
+        ),
         (Icon::Glyph(icons::GEAR_SIX), t("info.settings"), None, None),
     ];
     for (i, (icon, hint, target, badge)) in tiles.into_iter().enumerate() {
-        #[expect(clippy::cast_precision_loss, reason = "four tiles")]
+        #[expect(clippy::cast_precision_loss, reason = "six tiles")]
         let tile_rect = Rect::from_center_size(center(i as f32 + 1.0), TILE);
         let selected = target == Some(section);
         if tile(ui, tile_rect, icon, hint, selected, badge.as_deref()) {

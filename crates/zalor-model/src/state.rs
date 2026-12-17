@@ -20,6 +20,9 @@ mod snapshot;
 mod starred;
 #[cfg(test)]
 mod starred_tests;
+mod todo;
+#[cfg(test)]
+mod todo_tests;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
@@ -171,6 +174,8 @@ pub struct State {
     group_admin: crate::group_admin::GroupAdmin,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
+    /// The personal To-do board ([`crate::todo`]).
+    todo: crate::todo::TodoState,
     /// The account's own profile fields and online mode ([`crate::my_profile`]).
     my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
@@ -1381,6 +1386,7 @@ impl State {
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
+            ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
@@ -1658,6 +1664,9 @@ impl State {
 
     fn message_received(&mut self, conv: ConvId, message: IncomingMessage) -> Vec<Command> {
         let mut follow_ups = Vec::new();
+        if let MessageBody::Task(card) = &message.body {
+            self.todo_line(&conv, card);
+        }
         self.extend_segment(&conv, &message);
         if !self.conversations.contains_key(&conv) {
             self.insert_placeholder(&conv, &message.sender);
@@ -1793,6 +1802,7 @@ impl State {
         self.group_admin = crate::group_admin::GroupAdmin::default();
         self.contacts.clear();
         self.privacy.clear();
+        self.todo.clear();
         self.my_profile.clear();
         self.active = None;
         self.unread_marks.clear();
@@ -1822,6 +1832,7 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::Todo(_)
                 | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }

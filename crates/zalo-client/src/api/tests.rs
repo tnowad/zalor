@@ -870,6 +870,8 @@ mod pin_shapes;
 mod quick_message_shapes;
 #[cfg(feature = "unverified-api")]
 mod row_shapes;
+#[cfg(feature = "unverified-api")]
+mod todo_shapes;
 
 #[cfg(feature = "unverified-api")]
 mod unverified_shapes {
