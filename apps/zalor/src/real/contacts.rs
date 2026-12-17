@@ -27,7 +27,7 @@ use zalo_client::api::contacts::{
     ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend,
     SRC_GLOBAL_PHONE, SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
 };
-use zalo_client::api::{GetFriends, GetProfilesV2, Profile as ApiProfile};
+use zalo_client::api::{GetFriends, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
@@ -590,16 +590,15 @@ async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
 
 async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
     let uid = user.to_string();
-    let profile_call = GetProfilesV2::for_uids(&[uid.as_str()]);
     let related_call = RelatedGroups {
         friend_ids: vec![uid.clone()],
     };
     let (profiles, related) = tokio::join!(
-        live.api.call_api(&profile_call, &live.codec),
+        live.profile_for_details(&uid),
         live.api.call_api_raw(&related_call, &live.codec),
     );
     let profile = match profiles {
-        Ok(r) => r.changed_profiles.get(&uid).cloned(),
+        Ok(p) => p,
         Err(e) => {
             log::debug!("profile details unavailable: {e}");
             None

@@ -64,6 +64,17 @@ pub struct ListCache {
     /// When it was fetched; 0 forces a fetch.
     pub friends_fetched_ms: u64,
     pub minis: BTreeMap<String, MiniEntry>,
+    /// `<uid>_z_phonebook_version`: the version the server last answered to
+    /// `friend/verify` (sent back with the next one).
+    pub phonebook_version: i64,
+    /// When the friend list was last verified (`last_time_verify_fr_list`); 0: never.
+    pub friends_verified_ms: u64,
+    /// The last good `pinconvers/list`, `archivedchat/list` and `conv/getUnreadMark` answers
+    /// (Index.db has them as tables), shown when the call fails. `hiddenconvers/get-all` is
+    /// deliberately not kept: it carries the hidden-chat PIN hash.
+    pub pinned: Option<Value>,
+    pub archived: Option<Value>,
+    pub unread_marks: Option<Value>,
 }
 
 fn within(now_ms: u64, then_ms: u64, ttl_ms: u64) -> bool {
@@ -145,6 +156,17 @@ impl ListCache {
     /// A realtime friend event arrived: read the friend list again at the next load.
     pub fn invalidate_friends(&mut self) {
         self.friends_fetched_ms = 0;
+        self.friends_verified_ms = 0;
+    }
+
+    /// The cached friend list is still inside its 36 hours but was last verified more than
+    /// [`crate::versions::VERIFY_FRIENDS_INTERVAL_MS`] ago (`time_interval_verify_fr_list`):
+    /// ask `friend/verify` for what changed instead of reading the whole list.
+    pub fn friends_need_verify(&self, now_ms: u64) -> bool {
+        let last = self.friends_verified_ms.max(self.friends_fetched_ms);
+        self.friends.is_some()
+            && self.friends_fetched_ms != 0
+            && now_ms.abs_diff(last) >= crate::versions::VERIFY_FRIENDS_INTERVAL_MS
     }
 
     /// Whether `uid`'s mini profile is fresh enough not to ask again.
@@ -242,6 +264,10 @@ mod tests {
         assert!(!c.friends_fresh(5 + FRIENDS_TTL_MS));
         c.invalidate_friends();
         assert!(!c.friends_fresh(6));
+        assert!(
+            !c.friends_need_verify(6),
+            "an invalidated list is refetched, not verified"
+        );
         c.store_mini(
             "u1",
             MiniEntry {

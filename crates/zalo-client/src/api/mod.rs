@@ -74,7 +74,7 @@ pub use presence::{
 };
 pub use profile::{
     AliasList, DecryptGlobalIds, GetFriends, GetMe, GetMiniProfiles, GetMute, GetProfilesV2,
-    GlobalIdMap, ListAliases, MeResp, MuteList, ProfilesV2Resp,
+    GlobalIdMap, ListAliases, MeResp, MuteList, ProfilesV2Resp, VerifyFriends, VerifyFriendsResp,
 };
 pub use types::{IntOrStr, JsonString, NumStr, from_value_lenient, strip_nulls};
 

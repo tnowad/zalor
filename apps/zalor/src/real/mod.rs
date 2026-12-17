@@ -65,6 +65,8 @@ mod social;
 mod sticker_store;
 #[cfg(test)]
 mod tests;
+mod versions_live;
+mod versions_store;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
@@ -179,6 +181,10 @@ struct Live<T> {
     names: Mutex<Names>,
     /// What the chat-list load may skip ([`zalo_client::list_cache`]), kept in [`list_store`].
     list_cache: Mutex<zalo_client::list_cache::ListCache>,
+    /// Versioned labels, quick messages, mutes, nicknames and profile stamps ([`versions_store`]).
+    versions: Mutex<zalo_client::versions::VersionCache>,
+    /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
+    server_versions: zalo_client::versions::ServerVersions,
     recent: Mutex<VecDeque<GroupMsg>>,
     receipts: UnboundedSender<(ThreadKind, GroupMsg)>,
     /// Per 1-1 peer: the newest message id a read receipt already covered.
@@ -1554,6 +1560,7 @@ impl<P: Platform> Runner<P> {
             }
             None => zalo_client::list_cache::ListCache::new(),
         };
+        let (versions, server_versions) = versions_live::open(sync_root.clone(), &session).await;
         let live = Arc::new(Live {
             uid: session.uid.clone(),
             imei: device.imei.clone(),
@@ -1569,6 +1576,8 @@ impl<P: Platform> Runner<P> {
             events: self.events.clone(),
             names: Mutex::new(Names::new()),
             list_cache: Mutex::new(list_cache),
+            versions: Mutex::new(versions),
+            server_versions,
             recent: Mutex::new(VecDeque::new()),
             receipts,
             seen_sent: Mutex::default(),
@@ -1738,6 +1747,7 @@ impl<P: Platform> Runner<P> {
                 search_index::remove(&root, &uid);
                 sticker_store::remove(&root, &uid);
                 download_index::remove(&root, &uid);
+                versions_store::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
                 }

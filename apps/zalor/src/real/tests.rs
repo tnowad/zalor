@@ -112,6 +112,7 @@ fn stored_session(device: &DeviceId) -> Session {
         created_at: 0,
         socket_settings: None,
         send2me_id: None,
+        extra_ver: None,
     }
 }
 
@@ -2236,6 +2237,7 @@ mod list_cache;
 mod media_rules;
 mod message_actions;
 mod row_sync;
+mod versions;
 
 // --- an expired session --------------------------------------------------------------------
 

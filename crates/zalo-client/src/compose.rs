@@ -11,7 +11,7 @@ use crate::api::{
     ArchivedChats, GetFriends, GetGroupInfo, GetGroupList, GetGroupRecent, GetLastMsgs,
     GetMiniProfiles, GetUnreadMarks, GroupInfo, GroupInfoResp, GroupList, GroupMsg, GroupRecent,
     HiddenConvs, JsonString, LastMsgs, ListArchived, ListHidden, ListPinned, MiniProfile,
-    PinnedConvs, Profile, UnreadMarksResp, from_value_lenient,
+    PinnedConvs, Profile, UnreadMarksResp, VerifyFriends, from_value_lenient,
 };
 use crate::codec::SessionCodec;
 use crate::error::Result;
@@ -252,6 +252,24 @@ fn optional(what: &str, r: Result<Value>) -> Value {
     })
 }
 
+/// [`optional`] that keeps the last good answer in `kept` and returns it when the call fails
+/// (the PC client reads these lists from its local tables; a failed call does not empty them).
+fn optional_kept(what: &str, r: Result<Value>, kept: &mut Option<Value>) -> Value {
+    match r {
+        Ok(v) => {
+            *kept = Some(v.clone());
+            v
+        }
+        Err(e) => match kept {
+            Some(v) => {
+                log::warn!("chat list: {what} failed, using the stored copy: {e}");
+                v.clone()
+            }
+            None => optional(what, Err(e)),
+        },
+    }
+}
+
 impl ConvState {
     /// Parses the four optional answers (`Null` for a failed call).
     pub fn parse(pinned: &Value, hidden: &Value, archived: &Value, marks: &Value) -> Self {
@@ -344,21 +362,24 @@ pub async fn fetch_chat_list_cached<T: Transport>(
         fetch_group_infos(client, codec, &mut cache, &mut group_info).await;
     }
     let (friend_list, friends) = friends_cached(client, codec, &mut cache, now_ms).await?;
-    let pinned = optional(
+    let pinned = optional_kept(
         "pinconvers/list",
         client.call_api_raw(&ListPinned, codec).await,
+        &mut cache.pinned,
     );
     let hidden = optional(
         "hiddenconvers/get-all",
         client.call_api_raw(&ListHidden, codec).await,
     );
-    let archived = optional(
+    let archived = optional_kept(
         "archivedchat/list",
         client.call_api_raw(&ListArchived::default(), codec).await,
+        &mut cache.archived,
     );
-    let unread_marks = optional(
+    let unread_marks = optional_kept(
         "conv/getUnreadMark",
         client.call_api_raw(&GetUnreadMarks, codec).await,
+        &mut cache.unread_marks,
     );
     let chat_list = ChatList {
         last,
@@ -418,7 +439,9 @@ async fn fetch_group_infos<T: Transport>(
     }
 }
 
-/// The friend list: the cached one while fresh and readable, else `getfriends`.
+/// The friend list: the cached one while fresh and readable, else `getfriends`. A cached list
+/// not verified for 24 hours is first brought up to date with `friend/verify`
+/// ([`verify_friends`]); if that fails the cached list is used as it is.
 async fn friends_cached<T: Transport>(
     client: &ApiClient<T>,
     codec: &SessionCodec,
@@ -429,13 +452,55 @@ async fn friends_cached<T: Transport>(
         && let Some(raw) = cache.friends.clone()
         && let Ok(friends) = parse::<Vec<Profile>>(raw.clone())
     {
+        if cache.friends_need_verify(now_ms) {
+            verify_friends(client, codec, cache, now_ms).await;
+            if let Some(raw) = cache.friends.clone()
+                && let Ok(friends) = parse::<Vec<Profile>>(raw.clone())
+            {
+                return Ok((raw, friends));
+            }
+        }
         return Ok((raw, friends));
     }
     let raw = client.call_api_raw(&GetFriends::default(), codec).await?;
     let friends = parse(raw.clone())?;
     cache.friends = Some(raw.clone());
     cache.friends_fetched_ms = now_ms;
+    cache.friends_verified_ms = now_ms;
     Ok((raw, friends))
+}
+
+/// `friend/verify` (`VerifyFriendsManager`): sends the stored phonebook version and every
+/// friend's `<uid>_<lastUpdateTime>`, merges the changed friends and drops the ones that left.
+/// Any failure leaves the cache as it was and the stamp unset, so the next load tries again.
+async fn verify_friends<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    cache: &mut ListCache,
+    now_ms: u64,
+) {
+    let Some(stored) = cache.friends.clone() else {
+        return;
+    };
+    let map = crate::versions::friend_pversion_map(&stored, None);
+    if map.is_empty() {
+        // The PC client's "NO_DATA_FRIEND": nothing to verify.
+        return;
+    }
+    let call = VerifyFriends {
+        phonebook_version: cache.phonebook_version,
+        friend_pversion_map: map,
+    };
+    match client.call_api(&call, codec).await {
+        Ok(resp) => {
+            cache.friends = Some(crate::versions::merge_verified_friends(&stored, &resp));
+            cache.friends_verified_ms = now_ms;
+            if resp.phonebook_version != 0 {
+                cache.phonebook_version = resp.phonebook_version;
+            }
+        }
+        Err(e) => log::warn!("chat list: friend/verify failed, keeping the stored friends: {e}"),
+    }
 }
 
 /// One conversation of the chat list.
@@ -1160,5 +1225,16 @@ mod tests {
         );
         assert_eq!(retry_cursor(&page(vec![], 1, 0, "40"), Some("40")), None);
         assert_eq!(retry_cursor(&page(vec![], 1, 0, "0"), None), None);
+    }
+
+    #[test]
+    fn a_failed_optional_list_falls_back_to_the_stored_copy() {
+        let mut kept = None;
+        let fail = || Err(crate::error::Error::Storage("down".into()));
+        assert_eq!(optional_kept("x", fail(), &mut kept), Value::Null);
+        assert_eq!(optional_kept("x", Ok(json!([1])), &mut kept), json!([1]));
+        assert_eq!(kept, Some(json!([1])));
+        assert_eq!(optional_kept("x", fail(), &mut kept), json!([1]));
+        assert_eq!(kept, Some(json!([1])), "a failure does not empty it");
     }
 }

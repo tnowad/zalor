@@ -52,14 +52,24 @@ pub(super) fn mute_entries(list: &MuteList, now_ms: i64) -> Vec<MuteEntry> {
 
 /// Reads the account's mutes and hands them to the model (the settings apply them).
 pub(super) async fn load_mutes<T: Transport + 'static>(live: &Live<T>) {
-    match live.api.call_api(&GetMute, &live.codec).await {
+    // No server version exists for mutes (`getmute` has no version): always read, the stored
+    // copy only serves a failed read.
+    let list = match live.api.call_api(&GetMute, &live.codec).await {
         Ok(list) => {
-            let entries = mute_entries(&list, map::now().millis());
-            log::info!("mutes on the server: {}", entries.len());
-            live.emit(ClientEvent::List(ListEvent::MutesLoaded(entries)));
+            live.keep_mutes(&list);
+            list
         }
-        Err(e) => log::warn!("cannot read the mutes: {e}"),
-    }
+        Err(e) => {
+            log::warn!("cannot read the mutes: {e}");
+            let Some(list) = live.stored_mutes() else {
+                return;
+            };
+            list
+        }
+    };
+    let entries = mute_entries(&list, map::now().millis());
+    log::info!("mutes on the server: {}", entries.len());
+    live.emit(ClientEvent::List(ListEvent::MutesLoaded(entries)));
 }
 
 /// Mirrors a mute decision on the server. `until_ms` is the end (`None`: unmute).
@@ -94,21 +104,33 @@ pub(super) async fn set_mute<T: Transport + 'static>(
 
 /// Reads the nicknames and hands them to the model.
 pub(super) async fn load_nicknames<T: Transport + 'static>(live: &Live<T>) {
-    match live
+    // Hook: the PC client skips this read when `extra_ver.alias` is not ahead of
+    // `version_alias`, but only for the legacy `alias` flow; `alias/list/v2` (used here)
+    // syncs by `updateTime` and periodically, and its request for "changes since" is not
+    // verified. So: always read; the stored copy only serves a failed read.
+    let list = match live
         .api
         .call_api(&ListAliases::default(), &live.codec)
         .await
     {
         Ok(list) => {
-            let all: Vec<(UserId, String)> = nicknames(&list.items)
-                .into_iter()
-                .map(|(id, nick)| (UserId::new(id), nick))
-                .collect();
-            log::info!("nicknames: {}", all.len());
-            live.emit(ClientEvent::List(ListEvent::NicknamesLoaded(all)));
+            live.keep_aliases(&list);
+            list
         }
-        Err(e) => log::warn!("cannot read the nicknames: {e}"),
-    }
+        Err(e) => {
+            log::warn!("cannot read the nicknames: {e}");
+            let Some(list) = live.stored_aliases() else {
+                return;
+            };
+            list
+        }
+    };
+    let all: Vec<(UserId, String)> = nicknames(&list.items)
+        .into_iter()
+        .map(|(id, nick)| (UserId::new(id), nick))
+        .collect();
+    log::info!("nicknames: {}", all.len());
+    live.emit(ClientEvent::List(ListEvent::NicknamesLoaded(all)));
 }
 
 /// Tells the model about the PIN the chat list's `hiddenconvers/get-all` answer carries: its hash,

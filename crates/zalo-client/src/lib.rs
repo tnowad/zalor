@@ -39,6 +39,7 @@ pub mod login;
 pub mod realtime;
 pub mod session;
 pub mod sync2;
+pub mod versions;
 
 /// Test doubles (scripted transport, fake codecs, temp dirs); public with the
 /// `testing` feature for tests in dependent crates.

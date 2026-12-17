@@ -495,16 +495,40 @@ pub(super) fn label_to_wire(label: &Label) -> LabelItem {
 }
 
 pub(super) async fn load_labels<T: Transport + 'static>(live: &Live<T>) {
+    // The server's `conv_label` version (login `extra_ver`) is not ahead of the stored labels:
+    // no call (PC label manager `getAll`: "use cache").
+    if let Some(l) = live.labels_to_reuse() {
+        log::info!(
+            "labels: {} from the store (version {})",
+            l.label_data.len(),
+            l.version
+        );
+        announce_labels(live, &l);
+        return;
+    }
     match live.api.call_api(&GetLabels, &live.codec).await {
         Ok(l) => {
             log::info!("labels: {} (version {})", l.label_data.len(), l.version);
-            live.emit(ClientEvent::List(ListEvent::LabelsLoaded {
-                labels: l.label_data.iter().map(label_from_wire).collect(),
-                version: l.version,
-            }));
+            live.keep_labels(&l);
+            announce_labels(live, &l);
         }
-        Err(e) => log::warn!("cannot load the labels: {e}"),
+        Err(e) => {
+            log::warn!("cannot load the labels: {e}");
+            if let Some(l) = live.stored_labels() {
+                announce_labels(live, &l);
+            }
+        }
     }
+}
+
+fn announce_labels<T: Transport + 'static>(
+    live: &Live<T>,
+    l: &zalo_client::api::chat_actions::Labels,
+) {
+    live.emit(ClientEvent::List(ListEvent::LabelsLoaded {
+        labels: l.label_data.iter().map(label_from_wire).collect(),
+        version: l.version,
+    }));
 }
 
 async fn save_labels<T: Transport + 'static>(
