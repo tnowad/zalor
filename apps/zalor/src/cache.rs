@@ -5,6 +5,12 @@
 //! already shows the chat list. [`CacheSaver`] keeps the file current in the background: it
 //! watches [`zalor_model::State::changes`], and writes at most once per interval. When the
 //! account signs out, the file is removed.
+//!
+//! One file per account, `<data dir>/chat-cache/<uid>.json`, like the original's per-uid
+//! stores (`Database/_production/<uid>/`; docs/re/cache-system.md): signing in as another
+//! account does not discard this one's chats. The cache of the account of the stored session
+//! (else the most recently written one) is restored at start-up. The single
+//! `<data dir>/chat-cache.json` of earlier versions is adopted once and removed.
 
 use std::fs;
 use std::io;
@@ -16,16 +22,65 @@ use std::time::Duration;
 use zalor_model::{ClientEvent, Snapshot};
 use zalor_ui::SharedModel;
 
-/// Messages kept per conversation.
-pub const MESSAGES_PER_CONVERSATION: usize = 50;
-const FILE_NAME: &str = "chat-cache.json";
+/// Messages kept per conversation: `new_msgcache.msgs_per_conv` of the original (68), the depth
+/// it rolls an inactive conversation down to. Conversations are bounded by
+/// [`zalor_model::MAX_CACHED_CONVERSATIONS`] (`new_msgcache.max_conv`, 1000). The original's
+/// `preload` (15 conversations read into memory at start) has no counterpart: the cache holds
+/// only conversations that were opened, all restored at once.
+pub const MESSAGES_PER_CONVERSATION: usize = 68;
+/// The file of earlier versions, one for every account.
+const LEGACY_FILE: &str = "chat-cache.json";
+const DIR_NAME: &str = "chat-cache";
 const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 
-/// `<data dir>/chat-cache.json`, next to the session. `None` without a home directory.
-pub fn default_path() -> Option<PathBuf> {
-    zalo_client::session::data_dir()
-        .ok()
-        .map(|dir| dir.join(FILE_NAME))
+/// `<data dir>`, where the session is. `None` without a home directory.
+pub fn data_dir() -> Option<PathBuf> {
+    zalo_client::session::data_dir().ok()
+}
+
+/// `<data_dir>/chat-cache/<uid>.json`; `None` for a uid that is not a plain id (never a path).
+pub fn path_for(data_dir: &Path, uid: &str) -> Option<PathBuf> {
+    (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
+        .then(|| data_dir.join(DIR_NAME).join(format!("{uid}.json")))
+}
+
+/// The cache to restore at start-up: the stored session's account, else the cache file written
+/// last (the account that was signed in when the session was lost).
+fn startup_path(data_dir: &Path) -> Option<PathBuf> {
+    let session = zalo_client::session::FileSessionStore::new(
+        data_dir.join(zalo_client::session::SESSION_FILE),
+    );
+    if let Some(path) = session
+        .stored_uid()
+        .and_then(|uid| path_for(data_dir, &uid))
+    {
+        return Some(path);
+    }
+    fs::read_dir(data_dir.join(DIR_NAME))
+        .ok()?
+        .filter_map(Result::ok)
+        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+        .filter_map(|e| Some((e.metadata().ok()?.modified().ok()?, e.path())))
+        .max()
+        .map(|(_, path)| path)
+}
+
+/// Moves the single cache file of earlier versions to its account's file, unless that account
+/// already has one. An unreadable legacy file is just removed.
+fn adopt_legacy(data_dir: &Path) {
+    let legacy = data_dir.join(LEGACY_FILE);
+    let Some(snapshot) = load(&legacy) else {
+        remove(&legacy);
+        return;
+    };
+    if let Some(path) = path_for(data_dir, snapshot.account.user_id.as_str())
+        && !path.exists()
+        && let Err(e) = save(&path, &snapshot)
+    {
+        log::warn!("cannot move the chat cache to {}: {e}", path.display());
+        return;
+    }
+    remove(&legacy);
 }
 
 /// Reads the cache. A missing, unreadable or foreign-version file gives `None`.
@@ -50,6 +105,9 @@ pub fn load(path: &Path) -> Option<Snapshot> {
 
 /// Writes the cache atomically, readable only by the owner.
 pub fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
     let bytes = serde_json::to_vec(snapshot).map_err(io::Error::other)?;
     zalo_client::session::write_private_with(path, &bytes, false).map_err(io::Error::other)
 }
@@ -62,23 +120,23 @@ pub fn remove(path: &Path) {
     }
 }
 
-/// Puts the cached chat list into the model. Sends no command, so nothing touches the network.
-/// Returns whether there was a cache.
-pub fn restore(model: &SharedModel, path: &Path) -> bool {
-    let Some(snapshot) = load(path) else {
-        return false;
-    };
+/// Puts the cached chat list of the account that starts into the model. Sends no command, so
+/// nothing touches the network. Returns the account's id when there was a cache.
+pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
+    adopt_legacy(data_dir);
+    let snapshot = load(&startup_path(data_dir)?)?;
     log::info!(
         "chat cache: {} conversation(s), {} with messages",
         snapshot.conversations.len(),
         snapshot.messages.len()
     );
+    let uid = snapshot.account.user_id.as_str().to_owned();
     // `apply` of a `Restored` event never returns follow-up commands.
     model
         .lock()
         .state_mut()
         .apply(ClientEvent::Restored(Box::new(snapshot)));
-    true
+    Some(uid)
 }
 
 /// The background writer.
@@ -88,18 +146,24 @@ pub struct CacheSaver {
 }
 
 impl CacheSaver {
-    pub fn spawn(model: SharedModel, path: PathBuf) -> io::Result<Self> {
+    /// Saves into `data_dir`, one file per account; `restored` is the account [`restore`] found.
+    pub fn spawn(
+        model: SharedModel,
+        data_dir: PathBuf,
+        restored: Option<String>,
+    ) -> io::Result<Self> {
         let (stop, rx) = mpsc::channel::<()>();
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
                 let mut written = None;
+                let mut account = restored;
                 loop {
                     let done = !matches!(
                         rx.recv_timeout(SAVE_INTERVAL),
                         Err(RecvTimeoutError::Timeout)
                     );
-                    Self::tick(&model, &path, &mut written);
+                    Self::tick(&model, &data_dir, &mut account, &mut written);
                     if done {
                         break;
                     }
@@ -108,7 +172,12 @@ impl CacheSaver {
         Ok(Self { stop, handle })
     }
 
-    fn tick(model: &SharedModel, path: &Path, written: &mut Option<u64>) {
+    fn tick(
+        model: &SharedModel,
+        data_dir: &Path,
+        account: &mut Option<String>,
+        written: &mut Option<u64>,
+    ) {
         let (changes, snapshot) = {
             let core = model.lock();
             let state = core.state();
@@ -118,13 +187,23 @@ impl CacheSaver {
             (state.changes(), state.snapshot(MESSAGES_PER_CONVERSATION))
         };
         if let Some(snapshot) = snapshot {
-            match save(path, &snapshot) {
-                Ok(()) => *written = Some(changes),
+            let uid = snapshot.account.user_id.as_str().to_owned();
+            let Some(path) = path_for(data_dir, &uid) else {
+                *written = Some(changes);
+                return;
+            };
+            match save(&path, &snapshot) {
+                Ok(()) => {
+                    *written = Some(changes);
+                    *account = Some(uid);
+                }
                 Err(e) => log::warn!("cannot save the chat cache: {e}"),
             }
         } else {
-            // Nobody is signed in: forget the account's chats.
-            remove(path);
+            // Nobody is signed in: forget the account's chats (other accounts keep theirs).
+            if let Some(path) = account.take().and_then(|uid| path_for(data_dir, &uid)) {
+                remove(&path);
+            }
             *written = Some(changes);
         }
     }
@@ -221,7 +300,7 @@ mod tests {
     #[test]
     fn startup_state_comes_from_the_cache_without_network() {
         let d = dir("startup");
-        let path = d.join(FILE_NAME);
+        let path = path_for(&d, "me").unwrap();
         let saved = populated();
         let snapshot = saved
             .lock()
@@ -231,7 +310,7 @@ mod tests {
         save(&path, &snapshot).unwrap();
 
         let (model, sent) = quiet_model();
-        assert!(restore(&model, &path));
+        assert_eq!(restore(&model, &d).as_deref(), Some("me"));
         let core = model.lock();
         let state = core.state();
         assert_eq!(state.account().unwrap().user_id.as_str(), "me");
@@ -239,6 +318,7 @@ mod tests {
         assert_eq!(names, ["Team"]);
         let window = state.messages(&ConvId::new("g1")).unwrap();
         assert_eq!(window.len(), MESSAGES_PER_CONVERSATION);
+        assert_eq!(MESSAGES_PER_CONVERSATION, 68, "new_msgcache.msgs_per_conv");
         assert_eq!(
             window.last().map(|m| m.body.clone()),
             Some(MessageBody::Text("hello 119".into()))
@@ -253,7 +333,7 @@ mod tests {
     fn the_cache_file_is_private() {
         use std::os::unix::fs::PermissionsExt;
         let d = dir("mode");
-        let path = d.join(FILE_NAME);
+        let path = path_for(&d, "me").unwrap();
         let snapshot = populated().lock().state().snapshot(10).unwrap();
         save(&path, &snapshot).unwrap();
         let mode = fs::metadata(&path).unwrap().permissions().mode();
@@ -264,14 +344,15 @@ mod tests {
     #[test]
     fn saver_writes_then_removes_on_sign_out() {
         let d = dir("saver");
-        let path = d.join(FILE_NAME);
+        let path = path_for(&d, "me").unwrap();
         let model = populated();
-        let mut written = None;
-        CacheSaver::tick(&model, &path, &mut written);
+        let (mut written, mut account) = (None, None);
+        CacheSaver::tick(&model, &d, &mut account, &mut written);
         assert!(load(&path).is_some());
+        assert_eq!(account.as_deref(), Some("me"));
         // Nothing changed: nothing is written again.
         fs::remove_file(&path).unwrap();
-        CacheSaver::tick(&model, &path, &mut written);
+        CacheSaver::tick(&model, &d, &mut account, &mut written);
         assert!(!path.exists());
         model
             .lock()
@@ -279,8 +360,52 @@ mod tests {
             .apply(ClientEvent::LoggedOut { reason: None });
         // Re-create to see the removal.
         save(&path, &populated().lock().state().snapshot(1).unwrap()).unwrap();
-        CacheSaver::tick(&model, &path, &mut written);
+        CacheSaver::tick(&model, &d, &mut account, &mut written);
         assert!(!path.exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// Two accounts keep their own files; signing out of one leaves the other's.
+    #[test]
+    fn each_account_has_its_own_file() {
+        let d = dir("accounts");
+        let mut snapshot = populated().lock().state().snapshot(10).unwrap();
+        save(&path_for(&d, "me").unwrap(), &snapshot).unwrap();
+        snapshot.account.user_id = UserId::new("other");
+        save(&path_for(&d, "other").unwrap(), &snapshot).unwrap();
+        assert_eq!(
+            load(&path_for(&d, "other").unwrap())
+                .unwrap()
+                .account
+                .user_id
+                .as_str(),
+            "other"
+        );
+        assert_eq!(
+            load(&path_for(&d, "me").unwrap())
+                .unwrap()
+                .account
+                .user_id
+                .as_str(),
+            "me"
+        );
+        // No session file: the most recently written cache is restored.
+        let (model, _) = quiet_model();
+        assert_eq!(restore(&model, &d).as_deref(), Some("other"));
+        assert!(path_for(&d, "../x").is_none());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// The single file of earlier versions moves to its account's file.
+    #[test]
+    fn the_legacy_file_is_adopted_once() {
+        let d = dir("legacy");
+        let snapshot = populated().lock().state().snapshot(10).unwrap();
+        save(&d.join(LEGACY_FILE), &snapshot).unwrap();
+        let (model, _) = quiet_model();
+        assert_eq!(restore(&model, &d).as_deref(), Some("me"));
+        assert!(!d.join(LEGACY_FILE).exists());
+        assert!(load(&path_for(&d, "me").unwrap()).is_some());
         fs::remove_dir_all(d).unwrap();
     }
 
@@ -288,7 +413,7 @@ mod tests {
     fn a_broken_or_foreign_file_is_ignored() {
         let d = dir("broken");
         fs::create_dir_all(&d).unwrap();
-        let path = d.join(FILE_NAME);
+        let path = d.join("x.json");
         fs::write(&path, b"{ nope").unwrap();
         assert!(load(&path).is_none());
         fs::remove_dir_all(d).unwrap();

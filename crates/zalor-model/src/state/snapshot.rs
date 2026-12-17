@@ -7,9 +7,13 @@ use serde::{Deserialize, Serialize};
 use super::{Session, State};
 use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Profile};
 use crate::ids::ConvId;
+use crate::segments::SegmentLog;
 
 /// Bumped when the stored shape changes incompatibly; older files are ignored.
 pub const SNAPSHOT_VERSION: u32 = 1;
+
+/// `new_msgcache.max_conv` of the original: conversations whose messages a snapshot keeps.
+pub const MAX_CACHED_CONVERSATIONS: usize = crate::segments::MAX_SEGMENT_CONVERSATIONS;
 
 /// The latest messages of one conversation, oldest first.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -30,6 +34,10 @@ pub struct Snapshot {
     /// in caches written before it was kept.
     #[serde(default)]
     pub mentions: Vec<ConvId>,
+    /// Which stretches of each group's history the cloud verified (`cloud_segment`). Absent in
+    /// caches written before it was kept: every restored window is then fetched once.
+    #[serde(default, skip_serializing_if = "SegmentLog::is_empty")]
+    pub segments: SegmentLog,
 }
 
 impl State {
@@ -75,6 +83,7 @@ impl State {
                     messages: newest,
                 })
             })
+            .take(MAX_CACHED_CONVERSATIONS)
             .collect();
         let mut mentions: Vec<ConvId> = self.list.mentions.iter().cloned().collect();
         mentions.sort();
@@ -85,6 +94,7 @@ impl State {
             conversations: self.conversations().cloned().collect(),
             messages,
             mentions,
+            segments: self.segments.clone(),
         })
     }
 
@@ -112,6 +122,9 @@ impl State {
             self.conversations.insert(c.id.clone(), c);
         }
         self.resort();
+        let mut segments = snapshot.segments;
+        segments.retain(|c| self.conversations.contains_key(c));
+        self.segments.absorb(segments);
         for conv in snapshot.mentions {
             if self.conversations.contains_key(&conv) {
                 self.list.mentions.insert(conv);
@@ -135,10 +148,12 @@ impl State {
         self.changes += 1;
     }
 
-    /// The first chat list from the server after a restore: a restored window whose newest
-    /// message is the list's last message for the conversation is up to date, so opening it
-    /// asks for nothing. The tip is dropped either way: anything that arrives later (live
-    /// messages) cannot prove the cached page has no gap.
+    /// The first chat list from the server after a restore: a restored window is up to date when
+    /// its newest message is the list's last message for the conversation **and** the cloud
+    /// segment log proves the cached messages contiguous with the server
+    /// ([`crate::segments::SegmentLog::covers`], the original's `isVerifiedSegment`), so
+    /// opening it asks for nothing. The tip is dropped either way: anything that arrives later
+    /// (live messages) cannot prove the cached page has no gap.
     pub(crate) fn verify_restored_windows(&mut self, list: &[Conversation]) {
         for incoming in list {
             let Some(window) = self.windows.get_mut(&incoming.id) else {
@@ -147,8 +162,14 @@ impl State {
             let Some(tip) = window.restored_tip.take() else {
                 continue;
             };
-            if !window.requested && incoming.last_message.as_ref().is_some_and(|p| p.ts == tip) {
-                window.requested = true;
+            let current = incoming.last_message.as_ref().is_some_and(|p| p.ts == tip);
+            if current
+                && !self.windows[&incoming.id].requested
+                && self.window_verified(&incoming.id)
+            {
+                if let Some(window) = self.windows.get_mut(&incoming.id) {
+                    window.requested = true;
+                }
             }
         }
     }

@@ -313,12 +313,12 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 
 | Layer | zalor | Status |
 |---|---|---|
-| Conversation list + previews on disk | `chat-cache.json` (`apps/zalor/src/cache.rs`, `Snapshot` in `crates/zalor-model/src/state/snapshot.rs`): chat list, names, avatar urls, mention markers, profiles; restored before the window opens, saved at most every 2 s, removed on sign-out. The refresh at login still makes the 8 list calls (pins, hidden, Other, unread marks, last msgs). | **partial** (instant start: yes; refresh cost: unchanged for the five small calls) |
-| Messages: memory + store | the model's `MessageWindow` (capped); the snapshot keeps the newest 50 of every conversation that has a window. One JSON file for all accounts, replaced when the account differs. No per-conversation DB. | **partial** |
-| Opening a conversation | before: always `getrecentv2` for a restored group window. (this change) skipped when the server's chat list ends at the cached newest message (`State::verify_restored_windows`, `MessageWindow::restored_tip`); paging back still works. Not done for a gap proof like `cloudSegmentCheck`. | **partial** |
-| Cloud segments / `hasMore` / `lastGetMaxRecentTs` / 5-min polling rule | none | **missing** |
-| `get-last-msgs` cursor (`threadIdLocalMsgId`) | sends `{}` (the unverified server behaviour is not safe to guess) | **missing** |
-| Realtime queue cursors | `FileQueueStore` (`zalo_client::realtime`), cleared on sign-out | **matches** (kept per account? one file; see work items) |
+| Conversation list + previews on disk | `chat-cache/<uid>.json` (`apps/zalor/src/cache.rs`, `Snapshot` in `crates/zalor-model/src/state/snapshot.rs`): chat list, names, avatar urls, mention markers, profiles, the cloud segment log; restored before the window opens (the stored session's account, else the file written last), saved at most every 2 s, that account's file removed on sign-out. The single `chat-cache.json` of earlier versions is adopted once. The refresh at login still makes the 8 list calls (pins, hidden, Other, unread marks, last msgs). | **partial** (instant start: yes; refresh cost: unchanged for the five small calls) |
+| Messages: memory + store | the model's `MessageWindow` (capped at 500); the snapshot keeps the newest **68** (`new_msgcache.msgs_per_conv`) of every conversation that has a window, at most 1000 conversations (`max_conv`). Per account. No per-conversation DB, so no `preload: 15` (everything cached is restored at once; only opened conversations are cached). | **partial** |
+| Opening a conversation | a restored group window is not fetched on open when the server's chat list ends at the cached newest message **and** the segment log proves the cached messages contiguous (`State::verify_restored_windows`, `SegmentLog::covers` = `isVerifiedSegment`); paging back still works. | **matches** for the open path; a cached page older than the in-memory 68 is refetched (no message DB to serve it from) |
+| Cloud segments / `hasMore` / `lastGetMaxRecentTs` / 5-min polling rule | `zalor_model::segments::SegmentLog` (`cloudSegmentCheck` ranges merged like `mergeNewSegment`, `cloudFirstSmsLocalId`, `hasMore`, `maxCloudMsgId`, `lastGetMaxRecentTs`), fed by `ClientEvent::CloudPageLoaded` from `getrecentv2` pages and by tail-adjacent realtime messages, persisted in the snapshot, bounded to 1000 conversations; `request_older_at` applies `checkVerifyId` (scroll-top, `hasMore == 0 && id <= first` and the `preventCloudLoadPolling` 5 min rule); the `reset_cloud_old` control sets `hasMore = 1` (`apps/zalor/src/real/cloud_segments.rs`). Not kept: `cloudSegmentCheckAutoFetch`, `lastCloudVerifiedDttm`, `lastDeletedMsgID`, the 10 s `preventCloudLoadSameParams` dedupe (the model already never has two page requests in flight). | **matches** (rules); **deviation**: a verified range does not stop a scroll-top fetch, because there is no local DB to serve it |
+| `get-last-msgs` cursor (`threadIdLocalMsgId`) | request shape implemented and unit-tested (`GetLastMsgs::with_local_ids`, `thread_key`: `<id>_0` user, `<id>_1` group, newest server msg id) but **not sent**; the answer shape for a non-empty map is unverified. Default stays `{}`. | **partial** (needs live verification, see item 1) |
+| Realtime queue cursors | `FileQueueStore` (`zalo_client::realtime`): `queues/<uid>.json` per account (the original keys `sock_msg_<uid>`, `sock_ac_<uid>`, ... per uid); earlier versions had one `queues.json` that the next account overwrote; all cursors are removed on sign-out | **matches** |
 | Groups: list + versions | before: `getlg/v4` + `getmg-v2` (all, version 0) on every load. (this change) `zalo_client::list_cache::ListCache`: group list at most every 7 days, `getmg-v2` only for new/changed versions, a group in `get-last-msgs` unknown to the cache forces a list read, realtime `group` controls invalidate (`apps/zalor/src/real/list_store.rs` persists it per account). | **matches** for the start-up flow; **missing**: 1-day background version check, silent refresh of a group opened with `lastUpdate` older than 1 day |
 | Group members / `social/group/members` per-member versions | fetched on demand, not cached | **missing** |
 | Friends | before: `getfriends` every load. (this change) cached 36 h, invalidated by realtime `fr` controls. `getprofiles/v2` delta (`phonebook_version`, `friend_pversion_map`) not used. | **partial** |
@@ -334,7 +334,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Drafts | in memory in the composer (`composer/mod.rs`), like the original | **matches** |
 | Negative cache (`resp_cache`) | none; a 404 media URL is asked again | **missing** |
 | Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache. The original keeps its databases. | **deliberate deviation** (privacy) |
-| Per-account separation | `list-cache/<uid>.json`, `history/<uid>/`; `chat-cache.json` is one file (a snapshot of another account is ignored) | **partial** |
+| Per-account separation | `list-cache/<uid>.json`, `history/<uid>/`, `chat-cache/<uid>.json`, `queues/<uid>.json` | **matches** |
 
 ## 6. Rules zalor now follows, and deliberate deviations
 
@@ -346,8 +346,14 @@ Implemented (this change; tests in `apps/zalor/src/real/tests/list_cache.rs`,
 2. Friend list from the cache for 36 h; mini profiles for 1 day.
 3. Realtime invalidation: `group` controls drop the group's entry and force the next list read;
    `fr` controls force the next friend list read.
-4. A restored conversation whose cached newest message is the chat list's last message is not
-   fetched on open.
+4. A restored conversation whose cached newest message is the chat list's last message **and**
+   whose cached messages lie in one verified cloud segment is not fetched on open.
+5. Cloud segment log (`zalor_model::segments`, tests in that file and `crates/zalor-model/src/tests.rs`):
+   `checkVerifyId` for scroll-top (nothing older when `hasMore == 0` and the cursor is at or below
+   `cloudFirstSmsLocalId`; no cloud call within 5 minutes of learning the newest id when the cursor
+   is newer than it), `reset_cloud_old` re-opens it, persisted per account.
+6. `chat-cache/<uid>.json` per account, 68 messages per conversation, 1000 conversations;
+   `queues/<uid>.json` per account.
 
 Deviations:
 
@@ -357,17 +363,30 @@ Deviations:
 - The 1-day background group version check is not scheduled (zalor reads the list at start-up
   only; a long-running session relies on realtime events).
 - The mini profile TTL (1 day) is borrowed from `time_interval_verify_fr_list`.
-- A cached page is only proven current against the chat list, not against a segment log.
+- The segment log's "verified" answer for a scroll-top inside a known range does not skip the
+  fetch: the original then reads the page from its message DB, zalor has none (only the newest 68
+  per conversation are cached). The two rules that need no local data (nothing older, polling) are
+  applied; the polling rule holds the request back (scrolling up again after 5 minutes asks).
+- `new_msgcache.preload: 15` has no counterpart (the cache only holds opened conversations and is
+  restored whole). The model reads no clock: `request_older_at` takes the time from the UI,
+  `request_older` uses the newest event time.
+- Live messages extend a segment only when they directly follow the newest cloud id; a gap during
+  a disconnect is not detected (same trust as before the log existed).
 - Logout deletes the cache (the original keeps its DB).
 
 ## 7. Work items left (self-contained)
 
-1. **`get-last-msgs` incremental cursor**: send `threadIdLocalMsgId` built from the cached newest
-   local id per conversation and merge the delta (needs a live-verified answer shape; do not guess).
-2. **Cloud segment log per conversation** (`cloud_segment`): persist `[min,max]` ranges, `hasMore`,
-   `maxCloudMsgId`, `lastGetMaxRecentTs`; implement `isVerifiedSegment` and the 5-minute
-   polling rule; reset on the `reset_cloud_old` control. Replaces the `restored_tip` heuristic and
-   also covers scrolling up.
+1. **`get-last-msgs` incremental cursor** (partly done): the request is built from the bundle
+   (`getLocalMsgIdForPreload`: `{"<id>_0": msgId}` users, `{"<id>_1": msgId}` groups, newest
+   server id, at most `max_preload_msg` 40 threads, kept by `updateLastMsg`; reply handled by
+   `_doPreload` as `allmsgs`/`clearUnreads`) and implemented in
+   `GetLastMsgs::with_local_ids`. What remains is live verification of the **answer** to a
+   non-empty map (delta of `msgs`/`groupMsgs` only? are unchanged threads still listed?), then
+   persisting the 40-entry cursor map and merging a delta in `merge_chats`. Do not enable before
+   that: a delta answer would drop rows from the list zalor builds from the full answer.
+2. **Cloud segment log per conversation** (done, see section 6): remaining is a message store to
+   serve verified ranges without the cloud, and `cloudSegmentCheckAutoFetch`/
+   `lastCloudVerifiedDttm`/`lastDeletedMsgID`.
 3. **Group member cache and silent refresh**: persist `social/group/members` results per member
    version (`friend_pversion_map`), the 1-day `_checkSilentFetchInfo`, and a timer for the 1-day group
    version check.
@@ -385,6 +404,8 @@ Deviations:
 9. **Download index**: remember downloaded files (`localPath`) per message and reopen without
    downloading again; honour the 7-day shelf life.
 10. **Persistent search index**: an on-disk FTS of message text per account.
-11. **Per-account `chat-cache.json`** and message store: key by uid, keep both accounts' caches,
-    raise the per-conversation snapshot depth to the original's 68.
-12. **Queue cursor per account** (`FileQueueStore`): confirm it is keyed by uid.
+11. **Per-account `chat-cache.json`** (done): `chat-cache/<uid>.json`, 68 messages, 1000
+    conversations. Remaining: a per-conversation message DB (`Core/Message/<conv>.db`) instead of
+    one JSON per account, which would also allow the `preload: 15` start-up read.
+12. **Queue cursor per account** (done): it was one `queues.json` with the uid inside (another
+    account's sign-in discarded the cursors); now `queues/<uid>.json`.

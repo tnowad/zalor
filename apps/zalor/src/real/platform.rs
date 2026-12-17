@@ -175,9 +175,7 @@ impl Platform for SystemPlatform {
     }
 
     fn clear_queue_store(&self) {
-        if let Ok(path) = FileQueueStore::default_path()
-            && let Err(e) = FileQueueStore::remove(&path)
-        {
+        if let Err(e) = FileQueueStore::remove_all() {
             log::warn!("cannot remove the queue cursors: {e}");
         }
     }

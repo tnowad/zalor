@@ -56,6 +56,20 @@ pub enum ClientEvent {
         messages: Vec<IncomingMessage>,
         has_older: bool,
     },
+    /// A page of a group's history came from the cloud (sent before the
+    /// [`ClientEvent::HistoryLoaded`] of the same page). Feeds the cloud segment log
+    /// ([`crate::SegmentLog`]): `before` is the cursor the page was requested with (`None` for the
+    /// newest page), `ids` its server message ids, `at` the time it arrived.
+    CloudPageLoaded {
+        conv: ConvId,
+        before: Option<MsgId>,
+        ids: Vec<MsgId>,
+        has_more: bool,
+        at: Timestamp,
+    },
+    /// The `reset_cloud_old` control: the server has older messages for these conversations
+    /// after all, so "nothing older" no longer holds.
+    CloudSegmentsReset(Vec<ConvId>),
     /// A realtime message, including the echo of one sent from this client.
     MessageReceived {
         conv: ConvId,

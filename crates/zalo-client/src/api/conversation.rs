@@ -16,10 +16,48 @@ use crate::http::{ClientInfo, Method};
 ///
 /// The web sends `threadIdLocalMsgId` as `"{}"` (nothing known locally),
 /// which is what [`GetLastMsgs::default`] does.
+///
+/// # The incremental cursor (not used by default)
+///
+/// The PC client's preload (`getLastMessagesForPreview`, `_doPreload`) sends a map built by its
+/// preload cache (`getLocalMsgIdForPreload`): for every conversation in the cache (at most
+/// `max_preload_msg` = 40, oldest by time dropped; `updateLastMsg` sets the entry from every
+/// message it receives) one entry `"<id>_0": <msgId>` for a user thread and `"<id>_1": <msgId>`
+/// for a group thread, the value being the newest server message id held locally. That request
+/// shape is read from the bundle: [`thread_key`] and [`GetLastMsgs::with_local_ids`] build it.
+///
+/// What is **not** known is what the server answers for such a map: whether `msgs`/`groupMsgs`
+/// then hold only messages newer than the given ids (a delta), and whether threads that are
+/// absent from the delta are still listed. zalor builds its chat list from the unfiltered answer
+/// ([`crate::compose::merge_chats`]), so a delta answer would drop rows; until a live capture of
+/// the answer with a non-empty map exists, nothing sends it and the default stays `{}`. To
+/// verify: sign in a throwaway session, send the map for two known threads, and compare the
+/// answer with the `{}` answer (see `docs/re/cache-system.md`, work item 1).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GetLastMsgs {
     /// `(thread id, newest local message id)`, sent in this order.
     pub thread_id_local_msg_id: Vec<(String, String)>,
+}
+
+/// The key of a thread in `threadIdLocalMsgId`: `<id>_0` for a user, `<id>_1` for a group
+/// (`getLocalMsgIdForPreload`).
+pub fn thread_key(id: &str, group: bool) -> String {
+    format!("{id}_{}", u8::from(group))
+}
+
+impl GetLastMsgs {
+    /// The request that tells the server which message each thread already has locally.
+    /// `threads` are `(thread id, is group, newest server message id)`. Not used by default; see
+    /// the type's documentation for what is unverified. Entries with an empty id are skipped.
+    pub fn with_local_ids<'a>(threads: impl IntoIterator<Item = (&'a str, bool, &'a str)>) -> Self {
+        Self {
+            thread_id_local_msg_id: threads
+                .into_iter()
+                .filter(|(id, _, msg)| !id.is_empty() && !msg.is_empty())
+                .map(|(id, group, msg)| (thread_key(id, group), msg.to_owned()))
+                .collect(),
+        }
+    }
 }
 
 impl ApiCall for GetLastMsgs {

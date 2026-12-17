@@ -36,6 +36,7 @@ mod actions;
 mod attach;
 mod call;
 mod chat_list;
+mod cloud_segments;
 mod composer;
 mod connection;
 mod contacts;
@@ -801,6 +802,13 @@ async fn load_group_history<T: Transport + 'static>(
             live.learn_senders(&page.group_msgs);
             live.remember(&page.group_msgs);
             live.know(&conv, &page.group_msgs);
+            live.emit(cloud_segments::page_event(
+                &conv,
+                before.as_ref(),
+                &page.group_msgs,
+                page.has_more != 0,
+                map::now(),
+            ));
             live.emit(ClientEvent::HistoryLoaded {
                 conv: conv.clone(),
                 messages: page
@@ -2089,6 +2097,11 @@ impl<P: Platform> Runner<P> {
                 for conv in reload {
                     tokio::spawn(social::load_pins(live.clone(), conv));
                 }
+            }
+            RealtimeEvent::Control(c) if cloud_segments::handles(&c) => {
+                self.emit(ClientEvent::CloudSegmentsReset(
+                    cloud_segments::reset_conversations(&c.data),
+                ));
             }
             RealtimeEvent::Control(c) if chat_list::handles(&c) => chat_list::control(&live, &c),
             RealtimeEvent::Control(c) if attach::is_upload_control(&c) => {

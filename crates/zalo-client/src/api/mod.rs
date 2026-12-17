@@ -58,7 +58,7 @@ use serde_json::Value;
 pub use conversation::{
     ArchivedChats, ArchivedItem, GetLastMsgs, GetUnreadMarks, HiddenConvs, HiddenThread, LastMsgs,
     ListArchived, ListHidden, ListPinned, PinnedConvs, SeenResult, SubtabSeen, SubtabSeenInfo,
-    SubtabSeenItem, UnreadMark, UnreadMarks, UnreadMarksResp,
+    SubtabSeenItem, UnreadMark, UnreadMarks, UnreadMarksResp, thread_key,
 };
 pub use group::{
     DeliveredInfo, DeliveredItem, GetGroupInfo, GetGroupList, GetGroupMembers, GetGroupRecent,
