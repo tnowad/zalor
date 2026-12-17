@@ -156,7 +156,7 @@ impl State {
             name: "voice.mp3".to_owned(),
             data: mp3.clone(),
         };
-        let item = self.start_upload(conv, source, size, AttachmentKind::Voice, now);
+        let item = self.start_upload(conv, source, size, AttachmentKind::Voice, duration_ms, now);
         let url = local_voice_url(item.local_id);
         self.media.insert(url.clone(), super::Media::Loaded(mp3));
         if let Some(window) = self.windows.get_mut(conv)
