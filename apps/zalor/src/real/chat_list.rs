@@ -34,6 +34,11 @@ use zalor_model::{
 };
 use zalor_ui::i18n::t;
 
+use std::path::Path;
+
+use zalo_client::sync2::StoredConversation;
+
+use super::search_index::{self, Doc, SearchIndex};
 use super::{Live, map, row_sync};
 
 /// The control `act_type`s of changes made on another device.
@@ -521,42 +526,101 @@ async fn save_labels<T: Transport + 'static>(
 
 // ---- search -------------------------------------------------------------------------------------
 
-/// Messages of the synced history that match `query`, newest conversations first.
+/// Messages of the synced history that match `query`, newest first. They come from the
+/// persistent search index ([`super::search_index`]), brought up to date with the synced
+/// conversations that changed since it was written.
 async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: String) {
     let Some(q) = Query::new(&query) else {
         return;
     };
     let stored = live.stored_conversations().await;
-    let uid = live.uid.clone();
-    let hits = super::blocking(move || {
-        let mut hits: Vec<StoredHit> = Vec::new();
-        for s in &stored {
-            let conv = s.to_synced();
-            let kind = if s.group {
-                ThreadKind::Group
-            } else {
-                ThreadKind::User
-            };
-            let id = map::conv_id(kind, &s.thread_id);
-            for m in s.messages.iter().rev() {
-                let g = zalo_client::sync2::to_group_msg(&conv, m, &uid);
-                let message = map::incoming(&g, &uid);
-                if searchable_text(&message.body).is_some_and(|t| q.score(&t).is_some()) {
-                    hits.push(StoredHit {
-                        conv: id.clone(),
-                        message,
-                    });
-                    if hits.len() >= STORED_LIMIT {
-                        return Ok(hits);
-                    }
-                }
-            }
-        }
-        Ok(hits)
-    })
-    .await
-    .unwrap_or_default();
+    let (uid, root) = (live.uid.clone(), live.sync_root.clone());
+    let hits = super::blocking(move || Ok(stored_hits(root.as_deref(), &uid, &stored, &q)))
+        .await
+        .unwrap_or_default();
     live.emit(ClientEvent::List(ListEvent::StoredHits { query, hits }));
+}
+
+fn stored_hits(
+    root: Option<&Path>,
+    uid: &str,
+    stored: &[StoredConversation],
+    q: &Query,
+) -> Vec<StoredHit> {
+    let run = |index: &mut SearchIndex| {
+        for s in stored {
+            let sig = (s.synced_at, s.last_ts, s.messages.len());
+            if !index.is_stale(s.group, &s.thread_id, sig) {
+                continue;
+            }
+            let conv = s.to_synced();
+            let docs = s
+                .messages
+                .iter()
+                .filter_map(|m| {
+                    let message =
+                        map::incoming(&zalo_client::sync2::to_group_msg(&conv, m, uid), uid);
+                    if message.body.is_notice() {
+                        return None;
+                    }
+                    Some(Doc {
+                        key: m.key(),
+                        ts: m.ts,
+                        text: searchable_text(&message.body)?,
+                    })
+                })
+                .collect();
+            index.set_conv(s.group, &s.thread_id, sig, docs);
+        }
+        let keep = stored
+            .iter()
+            .map(|s| search_index::conv_key(s.group, &s.thread_id))
+            .collect();
+        index.retain(&keep);
+        let changed = index.take_dirty();
+        if changed {
+            index.reindex();
+        }
+        let found: Vec<_> = index
+            .search(q, STORED_LIMIT)
+            .into_iter()
+            .map(|(f, _)| f)
+            .collect();
+        (found, changed)
+    };
+    let found = match root {
+        Some(root) => search_index::with(root, uid, |index| {
+            let (found, changed) = run(index);
+            if changed {
+                search_index::save(root, uid, index);
+            }
+            found
+        }),
+        None => run(&mut SearchIndex::new()).0,
+    };
+    let mut hits = Vec::new();
+    for f in found {
+        let Some(s) = stored
+            .iter()
+            .find(|s| s.group == f.group && s.thread_id == f.thread)
+        else {
+            continue;
+        };
+        let Some(m) = s.messages.iter().find(|m| m.key() == f.key) else {
+            continue;
+        };
+        let kind = if s.group {
+            ThreadKind::Group
+        } else {
+            ThreadKind::User
+        };
+        let g = zalo_client::sync2::to_group_msg(&s.to_synced(), m, uid);
+        hits.push(StoredHit {
+            conv: map::conv_id(kind, &s.thread_id),
+            message: map::incoming(&g, uid),
+        });
+    }
+    hits
 }
 
 // ---- other devices ------------------------------------------------------------------------------

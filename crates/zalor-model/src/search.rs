@@ -41,6 +41,11 @@ impl Query {
         })
     }
 
+    /// The folded words of the query.
+    pub fn tokens(&self) -> &[String] {
+        &self.tokens
+    }
+
     /// How well `text` matches (higher is better), or `None` when some word of the query is
     /// missing. Order: the whole text equals the query, starts with it, a word starts with it,
     /// it occurs inside, every word occurs.

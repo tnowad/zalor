@@ -56,6 +56,7 @@ mod platform;
 mod presence;
 mod remote_delete;
 mod row_sync;
+mod search_index;
 mod social;
 #[cfg(test)]
 mod tests;
@@ -1690,6 +1691,7 @@ impl<P: Platform> Runner<P> {
                     log::warn!("cannot remove the synced history: {e}");
                 }
                 list_store::remove(&root, &uid);
+                search_index::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
                 }

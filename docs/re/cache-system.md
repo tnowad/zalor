@@ -265,6 +265,15 @@ invalidation, per-account separation, citations.
   `recent_search` (server list, `recentsearch/list {version}`) and `z_trackfrecency_v2`,
   `z_his_decay` (frecency counters in localStorage). `time_cache_user_rank` 3e5 [CA@8491117].
   Cleared per account on logout? No (3.12).
+- **Schema** (read from `ftsm_<uid>.db`, no rows): `CREATE VIRTUAL TABLE searchIndex USING
+  FTS5(msgId, content, msgKey, msgType, ts, fromUid)`; no `tokenize=` option, so the default
+  `unicode61` tokenizer (case folding, diacritics removed, but not `đ`). **Only messages** are
+  indexed; contacts and groups are searched from the in-memory/`Index.db` lists.
+- **Updates**: `indexSearch(msgs, {queueIndexSearch})` in the shared worker, either queued
+  (`searchIndexQueue.queueIdxs`, paused during backup restore) or run directly
+  (`executeMessageDbData`) as messages are stored; `getOldestTime` (`SELECT ts FROM searchIndex
+  ORDER BY ts ASC LIMIT 1`) and `getTotalSearchIdxInSqlite` report coverage.
+- **Queries**: `searchGlobalMessagesIPC` (compact-app) posts to the search worker, with progress.
 
 ### 3.12 Drafts, UI state, logout
 
@@ -330,7 +339,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Avatar URL expiry renewal | none: an expired signed URL fails and is not renewed | **missing** |
 | File downloads | `Command::OpenFile/SaveFile` download each time into `open_dir`/Downloads | **partial** (no `localPath` index, no re-download skip) |
 | Link previews | `LinkPreview` is parsed from the message; no fetch, no cache | **n/a** |
-| Search index | in-memory (`zalor_model::search`) over the loaded windows | **missing** (persistent FTS) |
+| Search index | in-memory (`zalor_model::search`) over the loaded windows, plus `search-index/<uid>.json` (`real/search_index.rs`): persisted inverted index of the synced history, folded terms, refreshed per conversation when its stored copy changes | **partial** (JSON not FTS5; synced history only, live messages reach it once synced) |
 | Drafts | in memory in the composer (`composer/mod.rs`), like the original | **matches** |
 | Negative cache (`resp_cache`) | none; a 404 media URL is asked again | **missing** |
 | Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache. The original keeps its databases. | **deliberate deviation** (privacy) |
@@ -384,7 +393,9 @@ Deviations:
    with a cap) and skip them unless the user asks.
 9. **Download index**: remember downloaded files (`localPath`) per message and reopen without
    downloading again; honour the 7-day shelf life.
-10. **Persistent search index**: an on-disk FTS of message text per account.
+10. **Persistent search index**: DONE for the synced history: per-account `search-index/<uid>.json`,
+    removed on logout. Not SQLite (not in the workspace). Left: index live/incoming messages as they
+    arrive (the original's `indexSearch` on store), and the cached group windows.
 11. **Per-account `chat-cache.json`** and message store: key by uid, keep both accounts' caches,
     raise the per-conversation snapshot depth to the original's 68.
 12. **Queue cursor per account** (`FileQueueStore`): confirm it is keyed by uid.

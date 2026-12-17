@@ -1631,6 +1631,13 @@ fn stored_sync_fills_the_chat_list_and_one_to_one_history() {
     let w = h.state.messages(&u9).unwrap();
     assert_eq!(w.len(), 1);
     assert!(w.notice().is_none());
+    // The synced copy is searchable (accent-insensitive) through the persisted index.
+    let command = h.state.search_stored("da luu").unwrap();
+    h.send(command);
+    h.run_until("the stored hits", |s, _| s.stored_hits().is_some());
+    let (_, hits) = h.state.stored_hits().unwrap();
+    assert_eq!(hits.len(), 1);
+    assert_eq!(hits[0].conv, u9);
 }
 
 /// A dropped socket shows "reconnecting" (with the retry number) and comes back by itself; a
