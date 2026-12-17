@@ -255,7 +255,7 @@ impl AttachUi {
     }
 
     /// Photos go as albums of at most nine, other files one message each.
-    fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
+    pub(crate) fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
         let (photos, files) = pick::split_paths(paths);
         let now = time_fmt::now();
         for batch in photos.chunks(MAX_PER_SEND) {

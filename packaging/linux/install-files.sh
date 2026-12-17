@@ -3,7 +3,7 @@
 # recipe, the Flatpak manifest, the Arch PKGBUILD and the release tarballs, so they all install
 # the same layout:
 #   PREFIX/bin/zalor-desktop, PREFIX/bin/zalor (CLI, unless --no-cli)
-#   PREFIX/share/applications/io.github.tnowad.Zalor.desktop
+#   PREFIX/share/applications/io.github.tnowad.Zalor.desktop (and .OpenWith.desktop)
 #   PREFIX/share/metainfo/io.github.tnowad.Zalor.metainfo.xml
 #   PREFIX/share/krunner/dbusplugins/io.github.tnowad.Zalor.runner.desktop (KDE KRunner)
 #   PREFIX/share/gnome-shell/search-providers/io.github.tnowad.Zalor.search-provider.ini
@@ -33,6 +33,7 @@ if [[ $with_cli == 1 ]]; then
     install -Dm755 "$bin_dir/zalor" "$prefix/bin/zalor"
 fi
 install -Dm644 "$pkg/linux/$app_id.desktop" "$prefix/share/applications/$app_id.desktop"
+install -Dm644 "$pkg/linux/$app_id.OpenWith.desktop" "$prefix/share/applications/$app_id.OpenWith.desktop"
 install -Dm644 "$pkg/linux/$app_id.metainfo.xml" "$prefix/share/metainfo/$app_id.metainfo.xml"
 install -Dm644 "$pkg/linux/$app_id.runner.desktop" \
     "$prefix/share/krunner/dbusplugins/$app_id.runner.desktop"

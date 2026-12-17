@@ -31,8 +31,9 @@ use crate::login::{LoginAction, LoginScreen};
 use crate::message_log::LogAction;
 use crate::model::{ModelCore, SharedModel};
 use crate::rail::{self, RailAction, Section};
+use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
-use crate::shell::{Desktop, ShellRequest, ShellStatus};
+use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus};
 use crate::shortcuts::Action;
 use crate::video_view::VideoView;
 use crate::window_state::WindowState;
@@ -158,6 +159,10 @@ pub struct UiApp {
     pending: Vec<Effect>,
     /// The pictures of a video call.
     video: VideoView,
+    /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
+    launches: Vec<LaunchIntent>,
+    /// The "Send to..." picker for files from "Open with".
+    send_to: Option<SendToDialog>,
 }
 
 impl UiApp {
@@ -217,6 +222,8 @@ impl UiApp {
             stats: FrameStats::from_env(),
             section: Section::default(),
             dialog: None,
+            launches: Vec::new(),
+            send_to: None,
             lifecycle: Lifecycle::new(surface),
             window,
             document: None,
@@ -546,6 +553,9 @@ impl UiApp {
             .unwrap_or_default();
         for request in requests {
             log::debug!("shell request: {request:?}");
+            if let ShellRequest::Launch(intent) = &request {
+                self.launches.push(intent.clone());
+            }
             self.call_request(&request);
             self.conversation_request(&request);
             let (more, conv) = self.lifecycle.request(request);
@@ -724,6 +734,9 @@ impl UiApp {
         if self.contacts.dialog(ui.ctx(), &mut core).is_some() {
             self.section = Section::Messages;
         }
+        if matches!(core.state().session(), Session::SignedIn(_)) {
+            self.run_launches(ui.ctx(), &mut core);
+        }
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
@@ -750,6 +763,58 @@ impl UiApp {
         let time = ui.input(|i| i.time);
         self.stats.record(time, started.elapsed(), lock_wait);
         self.stats.show(ui.ctx());
+    }
+
+    /// Carries out what other launches asked for (links, files, desktop actions) now that the
+    /// account is signed in, and draws the "Send to..." picker.
+    fn run_launches(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        for intent in std::mem::take(&mut self.launches) {
+            match intent {
+                LaunchIntent::NewMessage => {
+                    if self.mode.single_pane() {
+                        core.state_mut().close_conversation();
+                    }
+                    self.focus_search();
+                }
+                LaunchIntent::FindPhone(phone) => {
+                    self.section = Section::Contacts;
+                    self.contacts.find_phone(core, &phone);
+                }
+                LaunchIntent::JoinGroup(link) => {
+                    crate::group_admin::request(
+                        ctx,
+                        crate::group_admin::Request::JoinLink(Some(link)),
+                    );
+                }
+                LaunchIntent::CreateGroup => {
+                    self.section = Section::Messages;
+                    self.chat_list.open_new_group();
+                }
+                LaunchIntent::SendFiles(files) => match &mut self.send_to {
+                    Some(dialog) => dialog.add_files(files),
+                    None => self.send_to = SendToDialog::new(files),
+                },
+            }
+        }
+        let Some(dialog) = &mut self.send_to else {
+            return;
+        };
+        match dialog.show(ctx, core.state()) {
+            SendToOutcome::Open => {}
+            SendToOutcome::Cancelled => self.send_to = None,
+            SendToOutcome::Send(targets) => {
+                let files = dialog.files().to_vec();
+                self.send_to = None;
+                for conv in &targets {
+                    AttachUi::send_paths(core, conv, files.clone());
+                }
+                if let [conv] = targets.as_slice() {
+                    self.section = Section::Messages;
+                    let commands = core.state_mut().open_conversation(conv);
+                    core.dispatch_all(commands);
+                }
+            }
+        }
     }
 
     /// The layout of the last drawn frame.
@@ -1839,6 +1904,46 @@ mod tests {
 
     fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {
         seen.borrow().statuses.last().cloned().unwrap()
+    }
+
+    /// Launch intents wait for the sign-in, then open the page, dialog or picker they name.
+    #[test]
+    fn launch_intents_wait_for_sign_in_and_then_run() {
+        let mut h = Headless::new();
+        let (mut rig, shell, _seen) = with_desktop(Rig::new());
+        let dir = std::env::temp_dir().join(format!("zalor-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.txt");
+        std::fs::write(&file, b"x").unwrap();
+
+        assert!(shell.send(ShellRequest::Launch(LaunchIntent::FindPhone(
+            "0912345678".into()
+        ))));
+        assert!(shell.send(ShellRequest::Launch(LaunchIntent::SendFiles(vec![file]))));
+        assert!(shell.send(ShellRequest::Raise));
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(rig.app.launches.len(), 2, "queued, nothing ran yet");
+
+        rig.signed_in();
+        h.frame(&mut rig, vec![]);
+        assert!(rig.app.launches.is_empty());
+        assert_eq!(rig.app.section(), Section::Contacts);
+        assert!(rig.app.send_to.is_some(), "the picker is open for the file");
+        let sent: Vec<_> = rig.commands.try_iter().collect();
+        assert!(
+            sent.iter().any(|c| matches!(
+                c,
+                Command::Contacts(zalor_model::ContactsCommand::FindByPhone { phone })
+                    if phone == "0912345678"
+            )),
+            "{sent:?}"
+        );
+
+        rig.app.section = Section::Contacts;
+        rig.app.launches.push(LaunchIntent::NewMessage);
+        h.frame(&mut rig, vec![]);
+        assert_eq!(rig.app.section(), Section::Messages);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The document window opens, closes to the tray, reopens on a notification click with the

@@ -145,6 +145,21 @@ impl Lifecycle {
         }
     }
 
+    /// `show`, plus a request for attention when the window was already open but is not the
+    /// focused one. Wayland's `Focus` is a no-op in winit, so without this a second launch
+    /// would do nothing visible; the compositor turns the request into urgency or, if it
+    /// allows, focus.
+    fn raise(&mut self) -> Vec<Effect> {
+        let attention = self.open && self.visible() && !self.focused();
+        let mut effects = self.show();
+        if attention {
+            effects.push(Effect::Window(ViewportCommand::RequestUserAttention(
+                egui::UserAttentionType::Informational,
+            )));
+        }
+        effects
+    }
+
     fn hide(&mut self) -> Vec<Effect> {
         if !self.can_hide() {
             log::info!("this window cannot be hidden here; leaving it shown");
@@ -172,7 +187,10 @@ impl Lifecycle {
         }
         match request {
             // A notification's Accept: the app answers the call in the model; the window comes up.
-            ShellRequest::Show | ShellRequest::AnswerCall { .. } => (self.show(), None),
+            ShellRequest::Show | ShellRequest::AnswerCall { .. } | ShellRequest::Launch(_) => {
+                (self.show(), None)
+            }
+            ShellRequest::Raise => (self.raise(), None),
             ShellRequest::Hide => (self.hide(), None),
             ShellRequest::ToggleVisible => {
                 if self.visible() {
@@ -375,6 +393,34 @@ mod tests {
         let mut l = Lifecycle::new(Surface::Root { can_hide: false });
         assert_eq!(l.request(ShellRequest::Hide), (vec![], None));
         assert!(l.is_open());
+    }
+
+    #[test]
+    fn raise_asks_for_attention_only_when_the_window_is_up_but_not_focused() {
+        let attention = Effect::Window(ViewportCommand::RequestUserAttention(
+            egui::UserAttentionType::Informational,
+        ));
+        // Focused already: nothing more than `show` does.
+        let mut l = Lifecycle::new(X11);
+        l.observe(Some(true), Some(false));
+        let (effects, _) = l.request(ShellRequest::Raise);
+        assert!(!effects.contains(&attention));
+        // Open, not focused (another window has the focus): the compositor is asked.
+        l.observe(Some(false), None);
+        let (effects, _) = l.request(ShellRequest::Raise);
+        assert_eq!(effects.last(), Some(&attention));
+        // Hidden to the tray: showing it creates the window, no attention needed.
+        l.request(ShellRequest::Hide);
+        let (effects, _) = l.request(ShellRequest::Raise);
+        assert!(!effects.contains(&attention));
+        // A launch intent shows the window like Show.
+        l.request(ShellRequest::Hide);
+        let launch = ShellRequest::Launch(crate::shell::LaunchIntent::NewMessage);
+        assert_eq!(l.request(launch), (l_show_effects(), None));
+    }
+
+    fn l_show_effects() -> Vec<Effect> {
+        Lifecycle::new(X11).show()
     }
 
     #[test]

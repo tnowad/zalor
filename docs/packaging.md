@@ -111,7 +111,7 @@ packaging/linux/install-files.sh target/release ~/.local   # a quick per-user in
 Validate the metadata (the `packaging lint` job in `ci.yml` runs the same):
 
 ```sh
-desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop
+desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop packaging/linux/io.github.tnowad.Zalor.OpenWith.desktop
 appstreamcli validate --no-net --explain packaging/linux/io.github.tnowad.Zalor.metainfo.xml
 ```
 

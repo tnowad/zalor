@@ -12,9 +12,30 @@ use zalor_model::{ConvId, IncomingMessage, State, Timestamp, UserId};
 
 use crate::wiring::Waker;
 
+/// What a launch from outside asked zalor to do once the window is up and signed in: a `zalo:`
+/// or `https://zalo.me/...` link, files from "Open with", a desktop action.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum LaunchIntent {
+    /// Start a new chat: the chat list with the search box focused ("New message" action).
+    NewMessage,
+    /// A `zalo.me/<phone>` link: look the number up (Message or Add friend).
+    FindPhone(String),
+    /// A `zalo.me/g/<id>` link (the full `https://zalo.me/g/<id>` form): the join-group dialog.
+    JoinGroup(String),
+    /// `zalo://creategroup`: the new-group dialog.
+    CreateGroup,
+    /// Files to send: a "send to..." conversation picker, then the usual attach path.
+    SendFiles(Vec<std::path::PathBuf>),
+}
+
 /// Something the desktop side asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellRequest {
+    /// Bring the window forward for a second launch (and, where the compositor will not move
+    /// focus, ask for the user's attention). Same as `Show` otherwise.
+    Raise,
+    /// Open the window and carry out a launch intent (queued until signed in).
+    Launch(LaunchIntent),
     /// Open (or raise and focus) the window (tray "Show", a second launch).
     Show,
     /// Close the window to the tray.

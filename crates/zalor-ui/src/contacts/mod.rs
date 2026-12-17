@@ -307,6 +307,14 @@ impl ContactsView {
         self.tab = ContactsTab::Find;
     }
 
+    /// Shows the find-by-phone page with `phone` filled in and looks it up (a `zalo.me/<phone>`
+    /// link). A number too short for a lookup is shown with the page's own error.
+    pub fn find_phone(&mut self, core: &mut ModelCore, phone: &str) {
+        self.tab = ContactsTab::Find;
+        phone.trim().clone_into(&mut self.phone);
+        self.handle(core, [ContactsAction::Find(phone.trim().to_owned())]);
+    }
+
     /// Opens the profile dialog of `user`.
     pub fn open_profile(&mut self, user: UserId) {
         self.profile = Some(profile::ProfileDialog::new(user));

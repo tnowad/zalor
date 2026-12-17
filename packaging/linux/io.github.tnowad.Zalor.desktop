@@ -5,12 +5,32 @@ GenericName=Messenger
 GenericName[vi]=Ứng dụng nhắn tin
 Comment=Unofficial native Zalo client
 Comment[vi]=Ứng dụng Zalo không chính thức
-Exec=zalor-desktop
+Exec=zalor-desktop %U
 Icon=io.github.tnowad.Zalor
 Terminal=false
 Categories=Network;InstantMessaging;Chat;
 Keywords=Zalo;chat;message;IM;
+MimeType=x-scheme-handler/zalo;
+Actions=new-message;mute-1h;quit;
 StartupNotify=true
 SingleMainWindow=true
 StartupWMClass=io.github.tnowad.Zalor
 X-GNOME-UsesNotifications=true
+
+[Desktop Action new-message]
+Name=New message
+Name[vi]=Tin nhắn mới
+Exec=zalor-desktop --new-message
+Icon=io.github.tnowad.Zalor
+
+[Desktop Action mute-1h]
+Name=Mute notifications for 1 hour
+Name[vi]=Tắt thông báo trong 1 giờ
+Exec=zalor-desktop --toggle-mute
+Icon=io.github.tnowad.Zalor
+
+[Desktop Action quit]
+Name=Quit
+Name[vi]=Thoát
+Exec=zalor-desktop --quit
+Icon=io.github.tnowad.Zalor

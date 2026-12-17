@@ -15,8 +15,15 @@
 //!
 //! ```text
 //! -> zalor/1 activate <token>\n     token: XDG_ACTIVATION_TOKEN / DESKTOP_STARTUP_ID or "-"
+//! -> arg <percent-encoded>\n        zero or more: the second launch's command line (links, files,
+//!                                  desktop actions), see `crate::launch`
+//! -> end\n
 //! <- zalor/1 ok\n
 //! ```
+//!
+//! The first line alone was the whole request before arguments were added. A primary of that
+//! version answers `ok` right after it and closes; the newer second launch ignores a failed
+//! write of the rest, so the two interoperate across an upgrade.
 //!
 //! craft-ipc (docs/stage2-ui.md §1.5) covers the same ground with discovery records and token
 //! auth; this is the small version until craft-libs is adopted.
@@ -31,7 +38,9 @@ use interprocess::local_socket::{ListenerOptions, Name, Stream, prelude::*};
 
 const MAGIC: &str = "zalor/1";
 /// Longest line either side accepts.
-const MAX_LINE: u64 = 4096;
+const MAX_LINE: u64 = 16384;
+/// Most arguments a second launch hands over.
+pub const MAX_ARGS: usize = 64;
 
 /// Where the lock and socket live.
 #[derive(Clone, Debug)]
@@ -84,8 +93,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Activation {
     /// The launcher's activation token, for focus hand-off on Wayland (xdg-activation) and X11
-    /// (startup notification). egui does not expose a way to apply it yet, so it is only logged.
+    /// (startup notification). The windowing layer has no way to apply it to a window that
+    /// exists already (see docs/launch.md), so it is only logged.
     pub token: Option<String>,
+    /// The second launch's command line without the program name.
+    pub args: Vec<String>,
 }
 
 /// The result of [`acquire`].
@@ -140,14 +152,16 @@ const CONNECT_PATIENCE: Duration = Duration::from_secs(3);
 pub fn acquire(
     paths: &InstancePaths,
     token: Option<&str>,
+    args: &[String],
     on_activate: impl Fn(Activation) + Send + 'static,
 ) -> Result<Instance, InstanceError> {
-    acquire_with(paths, token, CONNECT_PATIENCE, on_activate)
+    acquire_with(paths, token, args, CONNECT_PATIENCE, on_activate)
 }
 
 fn acquire_with(
     paths: &InstancePaths,
     token: Option<&str>,
+    args: &[String],
     patience: Duration,
     on_activate: impl Fn(Activation) + Send + 'static,
 ) -> Result<Instance, InstanceError> {
@@ -169,7 +183,7 @@ fn acquire_with(
             }))
         }
         Err(TryLockError::WouldBlock) => {
-            activate_running(paths, token, patience).map_err(InstanceError::NoAnswer)?;
+            activate_running(paths, token, args, patience).map_err(InstanceError::NoAnswer)?;
             Ok(Instance::Secondary)
         }
         Err(TryLockError::Error(e)) => Err(InstanceError::Io(e)),
@@ -224,8 +238,24 @@ fn answer(conn: Stream) -> io::Result<Activation> {
     conn.set_recv_timeout(Some(Duration::from_secs(2)))?;
     let mut reader = BufReader::new(conn);
     let line = read_line(&mut reader)?;
-    let activation = parse_request(&line)
+    let mut activation = parse_request(&line)
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidData, format!("{line:?}")))?;
+    // The arguments, up to `end`. A second launch of the version before arguments sends none
+    // and waits for `ok` at once, so a closed or silent connection simply ends the list.
+    // (so a short wait for them, not the full timeout).
+    reader
+        .get_mut()
+        .set_recv_timeout(Some(Duration::from_millis(300)))?;
+    while activation.args.len() < MAX_ARGS {
+        let Ok(line) = read_line(&mut reader) else {
+            break;
+        };
+        if let Some(arg) = line.strip_prefix("arg ") {
+            activation.args.push(percent_decode(arg));
+        } else {
+            break;
+        }
+    }
     reader
         .get_mut()
         .write_all(format!("{MAGIC} ok\n").as_bytes())?;
@@ -245,24 +275,76 @@ fn request_line(token: Option<&str>) -> String {
     format!("{MAGIC} activate {token}\n")
 }
 
+/// The whole request: the activation line, the arguments and `end`.
+fn request_text(token: Option<&str>, args: &[String]) -> String {
+    let mut text = request_line(token);
+    for arg in args.iter().take(MAX_ARGS) {
+        text.push_str("arg ");
+        text.push_str(&percent_encode(arg));
+        text.push('\n');
+    }
+    text.push_str("end\n");
+    text
+}
+
+/// Escapes everything but unreserved characters and `/`, `:`: one line, no spaces.
+fn percent_encode(text: &str) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::with_capacity(text.len());
+    for byte in text.bytes() {
+        if byte.is_ascii_alphanumeric() || b"-._~/:".contains(&byte) {
+            out.push(char::from(byte));
+        } else {
+            let _ = write!(out, "%{byte:02X}");
+        }
+    }
+    out
+}
+
+fn percent_decode(text: &str) -> String {
+    let bytes = text.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hex = |b: u8| char::from(b).to_digit(16);
+        if bytes[i] == b'%'
+            && let (Some(hi), Some(lo)) = (
+                bytes.get(i + 1).and_then(|b| hex(*b)),
+                bytes.get(i + 2).and_then(|b| hex(*b)),
+            )
+        {
+            out.push(u8::try_from(hi * 16 + lo).unwrap_or(b'?'));
+            i += 3;
+        } else {
+            out.push(bytes[i]);
+            i += 1;
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 fn parse_request(line: &str) -> Option<Activation> {
     let mut words = line.split(' ');
     if (words.next(), words.next()) != (Some(MAGIC), Some("activate")) {
         return None;
     }
     let token = words.next().filter(|t| *t != "-").map(str::to_owned);
-    words.next().is_none().then_some(Activation { token })
+    words.next().is_none().then_some(Activation {
+        token,
+        args: Vec::new(),
+    })
 }
 
 /// Asks the running primary to show itself, retrying while it starts up.
 fn activate_running(
     paths: &InstancePaths,
     token: Option<&str>,
+    args: &[String],
     patience: Duration,
 ) -> io::Result<()> {
     let deadline = Instant::now() + patience;
     loop {
-        match try_activate(paths, token) {
+        match try_activate(paths, token, args) {
             Ok(()) => return Ok(()),
             Err(e) if Instant::now() >= deadline => return Err(e),
             Err(e) => {
@@ -273,11 +355,18 @@ fn activate_running(
     }
 }
 
-fn try_activate(paths: &InstancePaths, token: Option<&str>) -> io::Result<()> {
+fn try_activate(paths: &InstancePaths, token: Option<&str>, args: &[String]) -> io::Result<()> {
     let conn = Stream::connect(paths.name()?)?;
     conn.set_recv_timeout(Some(Duration::from_secs(2)))?;
     let mut reader = BufReader::new(conn);
-    reader.get_mut().write_all(request_line(token).as_bytes())?;
+    // A primary of the version before arguments answers after the first line and closes, which
+    // can make the rest of this write fail; the reply is still there to read.
+    if let Err(e) = reader
+        .get_mut()
+        .write_all(request_text(token, args).as_bytes())
+    {
+        log::debug!("the running instance closed early: {e}");
+    }
     let reply = read_line(&mut reader)?;
     if reply == format!("{MAGIC} ok") {
         Ok(())
@@ -315,12 +404,16 @@ mod tests {
         assert_eq!(
             parse_request(request_line(Some("abc_123")).trim_end()),
             Some(Activation {
-                token: Some("abc_123".into())
+                token: Some("abc_123".into()),
+                args: vec![]
             })
         );
         assert_eq!(
             parse_request(request_line(None).trim_end()),
-            Some(Activation { token: None })
+            Some(Activation {
+                token: None,
+                args: vec![]
+            })
         );
         // A token with spaces would break the line format; it is dropped.
         assert_eq!(request_line(Some("a b")), "zalor/1 activate -\n");
@@ -330,27 +423,43 @@ mod tests {
     }
 
     #[test]
+    fn arguments_survive_the_wire_format() {
+        let tricky = "a b%20/é\n\"x\"".to_owned();
+        assert_eq!(percent_decode(&percent_encode(&tricky)), tricky);
+        assert!(!percent_encode(&tricky).contains(char::is_whitespace));
+        assert_eq!(percent_decode("100%"), "100%");
+        assert_eq!(percent_decode("%zz%4"), "%zz%4");
+        let text = request_text(Some("t"), &["x".into()]);
+        assert_eq!(text, "zalor/1 activate t\narg x\nend\n");
+    }
+
+    #[test]
     fn second_launch_activates_the_first() {
         let (dir, paths) = paths("handoff");
         let (tx, rx) = mpsc::channel();
-        let Ok(Instance::Primary(guard)) = acquire(&paths, None, move |a| {
+        let Ok(Instance::Primary(guard)) = acquire(&paths, None, &[], move |a| {
             let _ = tx.send(a);
         }) else {
             panic!("first launch should be primary");
         };
 
-        let second = acquire(&paths, Some("tok"), |_| panic!("not primary"));
+        let args = vec![
+            "https://zalo.me/g/x y".to_owned(),
+            "/tmp/a b/é.txt".to_owned(),
+        ];
+        let second = acquire(&paths, Some("tok"), &args, |_| panic!("not primary"));
         assert!(matches!(second, Ok(Instance::Secondary)));
         assert_eq!(
             rx.recv_timeout(Duration::from_secs(5)).unwrap(),
             Activation {
-                token: Some("tok".into())
+                token: Some("tok".into()),
+                args
             }
         );
 
         // And again: the listener keeps serving.
         assert!(matches!(
-            acquire(&paths, None, |_| {}),
+            acquire(&paths, None, &[], |_| {}),
             Ok(Instance::Secondary)
         ));
         assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap().token, None);
@@ -370,14 +479,14 @@ mod tests {
             drop(stale);
             assert!(Path::new(&paths.socket).exists());
         }
-        let first = acquire(&paths, None, |_| {});
+        let first = acquire(&paths, None, &[], |_| {});
         assert!(matches!(first, Ok(Instance::Primary(_))));
         drop(first);
         // The guard cleaned up, so the next start is primary again.
         #[cfg(unix)]
         assert!(!Path::new(&paths.socket).exists());
         assert!(matches!(
-            acquire(&paths, None, |_| {}),
+            acquire(&paths, None, &[], |_| {}),
             Ok(Instance::Primary(_))
         ));
         let _ = fs::remove_dir_all(&dir);
@@ -389,7 +498,7 @@ mod tests {
         fs::create_dir_all(&dir).unwrap();
         let holder = File::create(&paths.lock).unwrap();
         holder.lock().unwrap();
-        let result = acquire_with(&paths, None, Duration::from_millis(300), |_| {});
+        let result = acquire_with(&paths, None, &[], Duration::from_millis(300), |_| {});
         assert!(matches!(result, Err(InstanceError::NoAnswer(_))));
         drop(holder);
         let _ = fs::remove_dir_all(&dir);

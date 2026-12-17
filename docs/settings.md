@@ -19,6 +19,7 @@ dialog edits).
 | Zoom | `ui_zoom_percent` | Also `Ctrl +`, `Ctrl -`, `Ctrl 0`. |
 | Start zalor when I log in | `autostart` | See Start at login. |
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
+| (desktop action only) | `muted_until_ms` | "Mute notifications for 1 hour" from the launcher's right-click menu (`zalor-desktop --toggle-mute`); see `launch.md`. |
 | Close to the tray | `close_to_tray` | |
 | Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |

@@ -178,7 +178,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends appstream desktop-file-utils libxml2-utils shellcheck
-      - run: desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop
+      - run: desktop-file-validate packaging/linux/io.github.tnowad.Zalor.desktop packaging/linux/io.github.tnowad.Zalor.OpenWith.desktop
       - run: appstreamcli validate --no-net --explain packaging/linux/io.github.tnowad.Zalor.metainfo.xml
       - run: xmllint --noout packaging/macos/Info.plist packaging/macos/entitlements.plist packaging/icons/io.github.tnowad.Zalor.svg
       - run: shellcheck packaging/*/*.sh

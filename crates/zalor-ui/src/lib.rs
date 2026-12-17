@@ -70,6 +70,7 @@ mod row_dialogs;
 mod search_bar;
 mod search_panel;
 mod seen_dialog;
+mod send_to;
 mod settings_ui;
 mod shell;
 pub mod shortcuts;
@@ -105,8 +106,8 @@ pub use lifecycle::Surface;
 pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{MuteChoice, MuteList};
 pub use shell::{
-    CallNotice, Desktop, DesktopHooks, MessageNotice, ShellRequest, ShellSender, ShellStatus,
-    shell_channel,
+    CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, ShellRequest, ShellSender,
+    ShellStatus, shell_channel,
 };
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};

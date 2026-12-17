@@ -1,0 +1,16 @@
+[Desktop Entry]
+Type=Application
+Name=Send with zalor
+Name[vi]=Gửi bằng zalor
+Comment=Send files to a Zalo conversation
+Comment[vi]=Gửi tệp tới một cuộc trò chuyện Zalo
+Exec=zalor-desktop %F
+Icon=io.github.tnowad.Zalor
+Terminal=false
+# Only for "Open with" in file managers. It is a separate entry so zalor is never offered as the
+# default viewer of the types below, and NoDisplay keeps it out of the application menu.
+NoDisplay=true
+Categories=Network;InstantMessaging;
+StartupNotify=true
+SingleMainWindow=true
+MimeType=image/png;image/jpeg;image/gif;image/webp;image/bmp;image/svg+xml;video/mp4;video/x-matroska;video/webm;video/quicktime;audio/mpeg;audio/ogg;audio/flac;audio/x-wav;audio/mp4;application/pdf;application/zip;application/x-7z-compressed;application/vnd.rar;application/x-tar;application/gzip;text/plain;text/csv;text/markdown;application/msword;application/vnd.openxmlformats-officedocument.wordprocessingml.document;application/vnd.ms-excel;application/vnd.openxmlformats-officedocument.spreadsheetml.sheet;application/vnd.ms-powerpoint;application/vnd.openxmlformats-officedocument.presentationml.presentation;application/vnd.oasis.opendocument.text;application/vnd.oasis.opendocument.spreadsheet;application/vnd.oasis.opendocument.presentation;application/octet-stream;

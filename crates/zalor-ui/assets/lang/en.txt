@@ -1009,3 +1009,6 @@ files.open_with = Open with…
 files.saved = Saved to {path}
 files.image_copied = Image copied to the clipboard
 files.err = Could not finish: {e}
+sendto.title = Send to...
+sendto.send = Send
+sendto.files = {n} files

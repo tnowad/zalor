@@ -56,6 +56,9 @@ pub struct Settings {
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
     pub mutes_synced: bool,
+    /// Message notifications are silenced until this time (Unix milliseconds), set by the
+    /// "Mute notifications for 1 hour" desktop action. Zero or in the past: not muted.
+    pub muted_until_ms: i64,
     /// The main window's normal placement, restored at startup.
     pub window: zalor_ui::WindowState,
     /// Keep the login secrets in the system keyring (Secret Service) instead of the session
@@ -134,6 +137,22 @@ impl Settings {
         self.info_panel_open = prefs.info_open;
     }
 
+    /// Whether the timed "mute everything" is running at `now_ms`.
+    pub fn paused_at(&self, now_ms: i64) -> bool {
+        self.muted_until_ms > now_ms
+    }
+
+    /// The "Mute notifications for 1 hour" action: starts the mute, or lifts it when it runs.
+    /// Returns whether notifications are muted afterwards.
+    pub fn toggle_pause(&mut self, now_ms: i64, duration_ms: i64) -> bool {
+        if self.paused_at(now_ms) {
+            self.muted_until_ms = 0;
+        } else {
+            self.muted_until_ms = now_ms.saturating_add(duration_ms);
+        }
+        self.paused_at(now_ms)
+    }
+
     /// The main window's saved placement, sanitized for use.
     pub fn window_state(&self) -> zalor_ui::WindowState {
         self.window.sanitized()
@@ -166,6 +185,7 @@ impl Default for Settings {
             desktop_search: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
+            muted_until_ms: 0,
             window: zalor_ui::WindowState::default(),
             store_in_keyring: true,
         }
@@ -344,6 +364,7 @@ mod tests {
             },
             mutes_synced: true,
             store_in_keyring: false,
+            muted_until_ms: 1_900_000_000_000,
             window: zalor_ui::WindowState {
                 position: Some([120, 80]),
                 size: [1440, 900],
@@ -355,6 +376,20 @@ mod tests {
         assert_eq!(load(&dir), settings);
         assert!(!dir.join("settings.json.tmp").exists());
         fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_hour_mute_starts_and_lifts() {
+        let mut s = Settings::default();
+        assert!(!s.paused_at(1_000));
+        assert!(s.toggle_pause(1_000, 3_600_000));
+        assert!(s.paused_at(1_000 + 3_599_999));
+        assert!(!s.paused_at(1_000 + 3_600_000), "it ends by itself");
+        // Toggling while it runs lifts it.
+        let mut s = Settings::default();
+        s.toggle_pause(0, 10);
+        assert!(!s.toggle_pause(5, 10));
+        assert!(!s.paused_at(5));
     }
 
     /// The Settings dialog's view and the stored settings convert both ways without loss, and

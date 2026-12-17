@@ -1009,3 +1009,6 @@ files.open_with = Mở bằng…
 files.saved = Đã lưu vào {path}
 files.image_copied = Đã sao chép ảnh vào bảng nhớ tạm
 files.err = Không thực hiện được: {e}
+sendto.title = Gửi tới...
+sendto.send = Gửi
+sendto.files = {n} tệp

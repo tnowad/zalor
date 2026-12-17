@@ -60,7 +60,9 @@ impl Clock {
 pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
     let muted = settings.mutes.is_muted(notice.conv.as_str(), clock.now_ms);
     let mention_breaks_mute = notice.mention && settings.notify_muted_mentions;
-    (!muted || mention_breaks_mute) && !settings.dnd.active_at(clock.minute_of_day)
+    (!muted || mention_breaks_mute)
+        && !settings.dnd.active_at(clock.minute_of_day)
+        && !settings.paused_at(clock.now_ms)
 }
 
 /// Whether a call notice may become a notification: notifications and call notifications are

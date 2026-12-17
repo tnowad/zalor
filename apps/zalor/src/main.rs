@@ -24,6 +24,7 @@ mod dbus_extras;
 mod desktop;
 mod fake_video;
 mod launcher_search;
+mod launch;
 mod notify;
 mod real;
 mod settings;
@@ -51,8 +52,8 @@ use single_instance::{Instance, InstancePaths};
 use start_guard::StartGuard;
 use zalor_fake::{FakeBackend, FakeScript};
 use zalor_ui::{
-    Desktop, LaunchOptions, ModelOptions, ModelThread, NoticeSink, SharedModel, ShellRequest,
-    Waker, event_channel, shell_channel,
+    Desktop, LaunchOptions, ModelOptions, ModelThread, NoticeSink, SharedModel, Waker,
+    event_channel, shell_channel,
 };
 
 /// `--minimized`: start with the window closed to the tray (what the autostart entry passes).
@@ -135,21 +136,26 @@ fn main() -> ExitCode {
     let (shell, shell_requests) = shell_channel(&waker);
     let dirs = AppDirs::locate();
 
+    // What this launch was asked to do besides starting: links, files, desktop actions. A second
+    // launch hands them to the first (relative paths made absolute: its working directory
+    // differs); the first reads its own after the settings exist.
+    let raw_args: Vec<String> = std::env::args().skip(1).collect();
+    let args = std::env::current_dir().map_or_else(
+        |_| raw_args.clone(),
+        |cwd| launch::absolutize(&raw_args, &cwd),
+    );
+    let (launch_tx, launch_rx) = std::sync::mpsc::channel();
+
     // Single instance first: a second launch only has to knock and leave.
     let _instance = if let Some(dirs) = &dirs {
         let paths = InstancePaths::in_dir(&dirs.runtime, "zalor");
-        let activate = shell.clone();
         let token = single_instance::launch_token();
-        match single_instance::acquire(&paths, token.as_deref(), move |a| {
-            log::info!(
-                "another launch asked to show the window (token: {:?})",
-                a.token
-            );
-            activate.send(ShellRequest::Show);
+        match single_instance::acquire(&paths, token.as_deref(), &args, move |a| {
+            let _ = launch_tx.send(a);
         }) {
             Ok(Instance::Primary(guard)) => Some(guard),
             Ok(Instance::Secondary) => {
-                log::info!("zalor is already running; asked it to show its window");
+                log::info!("zalor is already running; handed this launch to it");
                 return ExitCode::SUCCESS;
             }
             Err(e @ single_instance::InstanceError::NoAnswer(_)) => {
@@ -204,6 +210,12 @@ fn main() -> ExitCode {
         log::warn!("cannot refresh the start-at-login entry: {e}");
     }
     let settings = SharedSettings::new(loaded, config_dir.clone());
+    if let Err(e) = launch::spawn_worker(launch_rx, shell.clone(), settings.clone()) {
+        log::warn!("later launches cannot be handled: {e}");
+    }
+    // This launch's own links and files wait in the window until the account is signed in.
+    let own_plan = launch::plan(&args);
+    launch::apply(&own_plan, own_plan.own_requests(), &shell, &settings);
     if safe_mode {
         // A saved placement that cannot open (an unplugged monitor) is a plausible cause of the
         // previous failed start, so it is dropped.
