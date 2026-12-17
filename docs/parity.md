@@ -277,8 +277,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Global search (contacts, groups, messages) with highlights and "show all" — ✅ — local, like the PC (its search is a local worker; no server message search) — — Ctrl+F; search-worker
 - [x] Search inside a conversation with next/previous and match count — ✅ — — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
-- [ ] Search filters: by sender, date range, conversation, status, label, type — ❌ — — M — STR_FILTER_BY_STATUS @13479774, STR_FILTER_DATE_*, STR_FILTER_BY_TAG
-- [ ] Search files and links by name across conversations ("Manage files") — ❌ — — M — STR_FILTER_FILE_TIP, STR_MENU_MANAGE_FILE
+- [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search_filter_ui.rs`, `zalor-model/src/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
+- [x] Search files by name across conversations (global search "Files" tab) — ✅ — the per-chat media / files / links view with sender and date filters already exists (storage view) — — STR_SEARCH_RESULTS_TAB_FILE
 - [ ] Recent searches list — ❌ — — S — `/api/recentsearch/*`; PC@13650869
 - [x] Desktop search integration (KRunner, GNOME) — ✅ — plus for zalor — — `launcher_search.rs`
 - [ ] Server-side message search — ⛔ — Zalo PC has none either: it searches its local database; zalor searches its cache and the synced history — — STR_PREVIEW_SYNC_*
@@ -305,7 +305,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] My Cloud conversation (send and receive text, files, links) — ✅ — pinned, with its description — — STR_SEND2ME_*
 - [x] Cloud storage screen (My Documents view: filter, sort, view as list, delete) — 🟡 — the rail tile opens it: usage tiles per kind, sort, list/grid, select, download, jump, delete; lists only the loaded history (no local zCloud store); Media message tab is paid-only and absent — M — STR_MY_CLOUD_FILTER @16438594, STR_MY_CLOUD_SORT_*, STR_ZCLOUD_TOOL_VIEW_AS_LIST
-- [ ] Manage files (all files across chats, recent, folders, search) — ❌ — — M — STR_MENU_MANAGE_FILE, STR_FILE_RECENT, Modal FSS_PREVIEW
+- [ ] Manage files (all files across chats, recent, folders, search) — ⛔ — dead in the PC bundle: STR_MENU_MANAGE_FILE, STR_FILTER_FILE_TIP, STR_FILE_RECENT exist only in the lang files, no code uses them; the per-chat storage view is the PC's file view — — STR_MENU_MANAGE_FILE
 - [ ] zCloud (paid cloud) storage, plan info, offload, grace period — ⛔ — a paid VNG service with its own API — — Modal ZCLOUD_PACKAGE_INFO, ZCLOUD_MEMBERS; STR_ZCLOUD_*
 - [ ] Data & storage management (usage by conversation, clear chat data, cache, other accounts, move storage location) — ❌ — — M — STR_RESMGMT_* @8711738, Modal RES_MNT_CLEAR_CACHE_MODAL
 - [ ] Auto-download rules (file types, size under 30 MB, thumbnails) and "save file in folder" — ❌ — — S — STR_FILES_CONF_SEC_AUTO_DOWNLOAD @8642048, STR_SETTINGS_FILE_SAVE @8640507, Modal WHITE_LIST_MODAL @3280711

@@ -1,0 +1,320 @@
+//! The filter row of the searches: "Filter:" then a sender chip (or a file-type chip) and a
+//! sent-date chip, as in Zalo PC's `search-message-filter` bar (compact-app-pc @9146500, used
+//! by the in-chat search @11785000 and the global search @13728000; `enable_ux_enhance` is on
+//! by default, @4555669). The sender and type are dropdowns, the date a range with a clear
+//! button on the active chip.
+//!
+//! The date range is two `DD/MM/YYYY` fields (the original shows dates in that format, @9149000)
+//! where the original opens a calendar; egui has no calendar. A range typed backwards is
+//! swapped (`_changeDateFilter`, @13592000), and a date with one end open runs to now or from
+//! the oldest message (`onFilterDate`, @13727267).
+
+use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
+use egui::{Color32, RichText, Ui};
+use zalor_model::search_filter::{FileType, Filter};
+use zalor_model::{Timestamp, UserId};
+
+use crate::i18n::t;
+use crate::theme;
+
+/// The date format of the fields and of the chip.
+const DATE_FORMAT: &str = "%d/%m/%Y";
+
+/// What the row shows beside the filter it edits.
+#[derive(Default)]
+pub struct FilterRow {
+    /// The two date fields while the popup is open.
+    from_text: String,
+    to_text: String,
+    /// The last "Apply" had a date that did not parse.
+    bad_date: bool,
+}
+
+/// Which chips a search has.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Chips {
+    /// Sender and date: messages.
+    Sender,
+    /// File type and date: the "Files" tab.
+    FileType,
+    /// Date only (a chat with yourself has no sender to pick, @9148000).
+    None,
+}
+
+impl FilterRow {
+    /// Draws the row for `filter`. `senders` are the people the sender chip offers (the first
+    /// is pinned, as the original pins the account's own entry). Returns whether `filter` changed.
+    pub fn show(
+        &mut self,
+        ui: &mut Ui,
+        filter: &mut Filter,
+        chips: Chips,
+        senders: &[(UserId, String)],
+    ) -> bool {
+        let before = filter.clone();
+        let p = theme::palette(ui);
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(12.0);
+            ui.label(RichText::new(t("search.filter")).color(p.text_secondary));
+            match chips {
+                Chips::Sender => sender_chip(ui, filter, senders),
+                Chips::FileType => type_chip(ui, filter),
+                Chips::None => {}
+            }
+            self.date_chip(ui, filter);
+        });
+        *filter != before
+    }
+
+    fn date_chip(&mut self, ui: &mut Ui, filter: &mut Filter) {
+        let active = filter.from.is_some() || filter.to.is_some();
+        let label = if active {
+            chip_text(filter.from, filter.to)
+        } else {
+            t("search.send_date").to_owned()
+        };
+        let mut clear = false;
+        ui.horizontal(|ui| {
+            let response = ui.menu_button(format!("{label}  \u{25be}"), |ui| {
+                ui.set_min_width(220.0);
+                ui.label(t("search.from_date"));
+                ui.text_edit_singleline(&mut self.from_text);
+                ui.label(t("search.to_date"));
+                ui.text_edit_singleline(&mut self.to_text);
+                if self.bad_date {
+                    ui.colored_label(Color32::from_rgb(0xd9, 0x30, 0x25), t("search.bad_date"));
+                }
+                ui.horizontal(|ui| {
+                    if ui.button(t("search.apply")).clicked() {
+                        match parse_range(&self.from_text, &self.to_text) {
+                            Some((from, to)) => {
+                                filter.from = from;
+                                filter.to = to;
+                                self.bad_date = false;
+                                ui.close();
+                            }
+                            None => self.bad_date = true,
+                        }
+                    }
+                    if ui.button(t("search.clear")).clicked() {
+                        clear = true;
+                        ui.close();
+                    }
+                });
+            });
+            if response.response.clicked() && !active {
+                // Start from empty fields when no date is set.
+                self.bad_date = false;
+            }
+            if active
+                && ui
+                    .small_button("\u{2715}")
+                    .on_hover_text(t("search.clear"))
+                    .clicked()
+            {
+                clear = true;
+            }
+        });
+        if clear {
+            filter.from = None;
+            filter.to = None;
+            self.from_text.clear();
+            self.to_text.clear();
+            self.bad_date = false;
+        }
+    }
+}
+
+fn sender_chip(ui: &mut Ui, filter: &mut Filter, senders: &[(UserId, String)]) {
+    let shown = filter
+        .sender
+        .as_ref()
+        .and_then(|s| senders.iter().find(|(id, _)| id == s))
+        .map_or_else(|| t("search.sender").to_owned(), |(_, name)| name.clone());
+    egui::ComboBox::from_id_salt("zalor-search-filter-sender")
+        .selected_text(shown)
+        .width(150.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut filter.sender, None, t("search.sender"));
+            for (id, name) in senders {
+                ui.selectable_value(&mut filter.sender, Some(id.clone()), name);
+            }
+        });
+}
+
+fn type_chip(ui: &mut Ui, filter: &mut Filter) {
+    let shown = filter
+        .file_type
+        .map_or_else(|| t("search.file_type"), FileType::label);
+    egui::ComboBox::from_id_salt("zalor-search-filter-type")
+        .selected_text(shown)
+        .width(120.0)
+        .show_ui(ui, |ui| {
+            ui.selectable_value(&mut filter.file_type, None, t("search.file_type"));
+            for ty in FileType::ALL {
+                ui.selectable_value(&mut filter.file_type, Some(ty), ty.label());
+            }
+        });
+}
+
+/// The chip's text for a range: "On 05/12/2026", or "From 01/12/2026 to 05/12/2026", or
+/// "From …" / "To …" for one open end (`STR_ON_DAY`, `STR_FROM`, `STR_TO_3`, `STR_TO_2`).
+pub fn chip_text(from: Option<Timestamp>, to: Option<Timestamp>) -> String {
+    let day = |ts: Timestamp| {
+        crate::time_fmt::local_date(ts)
+            .map(|d| d.format(DATE_FORMAT).to_string())
+            .unwrap_or_default()
+    };
+    match (from, to) {
+        (Some(f), Some(t_))
+            if crate::time_fmt::local_date(f) == crate::time_fmt::local_date(t_) =>
+        {
+            format!("{} {}", t("search.on_day"), day(f))
+        }
+        (Some(f), Some(t_)) => format!(
+            "{} {} {} {}",
+            t("search.from"),
+            day(f),
+            t("search.to_lower"),
+            day(t_)
+        ),
+        (Some(f), None) => format!("{} {}", t("search.from"), day(f)),
+        (None, Some(t_)) => format!("{} {}", t("search.to"), day(t_)),
+        (None, None) => String::new(),
+    }
+}
+
+/// `DD/MM/YYYY`, as the fields take it.
+pub fn parse_date(text: &str) -> Option<NaiveDate> {
+    NaiveDate::parse_from_str(text.trim(), DATE_FORMAT).ok()
+}
+
+/// The range the two fields give: the start of the first day to the end of the last, swapped
+/// when backwards; one empty field leaves that end open. `None` when a filled field is not a
+/// date, or both are empty.
+pub fn parse_range(from: &str, to: &str) -> Option<(Option<Timestamp>, Option<Timestamp>)> {
+    let parse = |s: &str| {
+        if s.trim().is_empty() {
+            Some(None)
+        } else {
+            parse_date(s).map(Some)
+        }
+    };
+    let (mut a, mut b) = (parse(from)?, parse(to)?);
+    if a.is_none() && b.is_none() {
+        return None;
+    }
+    if let (Some(x), Some(y)) = (a, b)
+        && x > y
+    {
+        (a, b) = (Some(y), Some(x));
+    }
+    Some((a.and_then(day_start), b.and_then(day_end)))
+}
+
+fn day_start(d: NaiveDate) -> Option<Timestamp> {
+    at(d, NaiveTime::MIN)
+}
+
+fn day_end(d: NaiveDate) -> Option<Timestamp> {
+    at(d, NaiveTime::from_hms_milli_opt(23, 59, 59, 999)?)
+}
+
+fn at(d: NaiveDate, time: NaiveTime) -> Option<Timestamp> {
+    Local
+        .from_local_datetime(&d.and_time(time))
+        .earliest()
+        .map(|dt| Timestamp(dt.timestamp_millis()))
+}
+
+/// "Sender" entries for a conversation: the people who sent the given messages, the account's
+/// own entry first ("You"), then the rest in order of first appearance.
+pub fn senders_of<'a>(
+    messages: impl Iterator<Item = &'a UserId>,
+    me: Option<&UserId>,
+    name_of: impl Fn(&UserId) -> String,
+) -> Vec<(UserId, String)> {
+    let mut seen: Vec<UserId> = Vec::new();
+    for id in messages {
+        if !seen.contains(id) {
+            seen.push(id.clone());
+        }
+    }
+    let mut out: Vec<(UserId, String)> = Vec::new();
+    if let Some(me) = me
+        && seen.contains(me)
+    {
+        out.push((me.clone(), t("search.you").to_owned()));
+    }
+    out.extend(seen.into_iter().filter(|id| Some(id) != me).map(|id| {
+        let name = name_of(&id);
+        (id, name)
+    }));
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dates_parse_as_dd_mm_yyyy() {
+        assert_eq!(
+            parse_date(" 05/12/2026 "),
+            NaiveDate::from_ymd_opt(2026, 12, 5)
+        );
+        assert_eq!(parse_date("2026-12-05"), None);
+        assert_eq!(parse_date("31/02/2026"), None);
+    }
+
+    #[test]
+    fn a_range_covers_whole_days_swaps_when_backwards_and_may_be_open() {
+        let (from, to) = parse_range("05/12/2026", "01/12/2026").unwrap();
+        let (from, to) = (from.unwrap(), to.unwrap());
+        assert_eq!(
+            crate::time_fmt::local_date(from),
+            NaiveDate::from_ymd_opt(2026, 12, 1)
+        );
+        assert_eq!(
+            crate::time_fmt::local_date(to),
+            NaiveDate::from_ymd_opt(2026, 12, 5)
+        );
+        // The last day is included to its last millisecond.
+        assert!(to.millis() - from.millis() >= 4 * 86_400_000 + 86_399_000);
+        let (open_from, open_to) = parse_range("", "01/12/2026").unwrap();
+        assert!(open_from.is_none() && open_to.is_some());
+        assert_eq!(parse_range("", ""), None);
+        assert_eq!(parse_range("x", "01/12/2026"), None);
+    }
+
+    #[test]
+    fn the_chip_names_the_range() {
+        let (from, to) = parse_range("01/12/2026", "05/12/2026").unwrap();
+        let text = chip_text(from, to);
+        assert!(
+            text.contains("01/12/2026") && text.contains("05/12/2026"),
+            "{text}"
+        );
+        let (day, day_to) = parse_range("03/12/2026", "03/12/2026").unwrap();
+        assert!(chip_text(day, day_to).contains("03/12/2026"));
+        assert_eq!(chip_text(None, None), "");
+    }
+
+    #[test]
+    fn senders_put_the_account_first_and_list_each_once() {
+        let me = UserId::new("me");
+        let ids = [
+            UserId::new("b"),
+            UserId::new("me"),
+            UserId::new("b"),
+            UserId::new("c"),
+        ];
+        let list = senders_of(ids.iter(), Some(&me), |id| format!("name-{}", id.as_str()));
+        let order: Vec<&str> = list.iter().map(|(id, _)| id.as_str()).collect();
+        assert_eq!(order, ["me", "b", "c"]);
+        assert_eq!(list[1].1, "name-b");
+        // Without messages of its own the account is not offered.
+        let list = senders_of([UserId::new("b")].iter(), Some(&me), |_| "B".into());
+        assert_eq!(list.len(), 1);
+    }
+}

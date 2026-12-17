@@ -285,7 +285,7 @@ fn search_groups_results_and_a_click_jumps_to_the_message() {
 
     // Click the first result row: scan down the panel for the message row.
     let mut picked = None;
-    for y in (80..400u16).step_by(8) {
+    for y in (130..400u16).step_by(8) {
         let at = Pos2::new(120.0, f32::from(y));
         rig.frame(vec![egui::Event::PointerMoved(at)]);
         let press = |pressed| egui::Event::PointerButton {
@@ -295,7 +295,9 @@ fn search_groups_results_and_a_click_jumps_to_the_message() {
             modifiers: egui::Modifiers::NONE,
         };
         let (_, clicked) = rig.frame(vec![press(true), press(false)]);
-        if clicked.is_some() {
+        // The filter row and the tabs sit above the results: only a click on the message row
+        // remembers a message to jump to.
+        if clicked.is_some() && rig.list.out.jump.is_some() {
             picked = clicked;
             break;
         }

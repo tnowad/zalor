@@ -9,7 +9,7 @@ use egui::{
     Align2, Color32, CornerRadius, FontId, Frame, Galley, Pos2, Rect, ScrollArea, Sense,
     TextFormat, Ui, vec2,
 };
-use zalor_model::search::search;
+use zalor_model::search::search_filtered;
 use zalor_model::{
     ChatTab, Command, ConvId, Conversation, ListEntry, MsgId, SendState, State, Timestamp,
 };
@@ -67,6 +67,9 @@ const SEARCH_FILL: Color32 = Color32::from_rgb(0xf1, 0xf2, 0xf4);
 
 const TAB_HEIGHT: f32 = 32.0;
 
+/// The people the global search's sender chip offers for a query and model revision.
+type SenderCache = ((String, u64), Vec<(zalor_model::UserId, String)>);
+
 #[derive(Default)]
 pub struct ChatList {
     search: String,
@@ -77,6 +80,10 @@ pub struct ChatList {
     new_group: Option<crate::new_group::NewGroupDialog>,
     /// The global search results, while the search field has text.
     panel: SearchPanel,
+    /// The global search's sender / type and date filters, and the row that edits them.
+    search_filter: zalor_model::search_filter::Filter,
+    search_filter_row: crate::search_filter_ui::FilterRow,
+    senders: Option<SenderCache>,
     /// Only the conversations with this label ("Phân loại" filter).
     filter: Option<i64>,
     /// The delete confirmation, while open.
@@ -85,7 +92,10 @@ pub struct ChatList {
     /// The synced-history search asked for the current query.
     stored_for: String,
     /// The last search: its query and the model's change count, and what it found.
-    cached: Option<((String, u64), zalor_model::search::SearchResults)>,
+    cached: Option<(
+        (String, u64, zalor_model::search_filter::Filter),
+        zalor_model::search::SearchResults,
+    )>,
     /// Put the cursor in the search field on the next frame ([`ChatList::focus_search`]).
     focus_search: bool,
     /// Where the search row was drawn last frame (the banners must stay clear of it).
@@ -416,10 +426,41 @@ impl ChatList {
             self.stored_for.clone_from(&query);
             self.out.commands.extend(state.search_stored(&query));
         }
-        let key = (query.clone(), state.changes());
-        if self.cached.as_ref().is_none_or(|(k, _)| *k != key) {
-            self.cached = Some((key, search(state, &query)));
+        // The sender filters the "All results" tab, the type the "Files" tab; the date both.
+        let mut filter = self.search_filter.clone();
+        if self.panel.files {
+            filter.sender = None;
+        } else {
+            filter.file_type = None;
         }
+        let key = (query.clone(), state.changes(), filter.clone());
+        if self.cached.as_ref().is_none_or(|(k, _)| *k != key) {
+            self.cached = Some((key, search_filtered(state, &query, &filter)));
+        }
+        let chips = if self.panel.files {
+            crate::search_filter_ui::Chips::FileType
+        } else {
+            crate::search_filter_ui::Chips::Sender
+        };
+        // The people the sender chip offers: those of the query's unfiltered hits, so picking
+        // one does not shrink the list.
+        let sender_key = (query.clone(), state.changes());
+        if self.senders.as_ref().is_none_or(|(k, _)| *k != sender_key) {
+            let all = search_filtered(
+                state,
+                &query,
+                &zalor_model::search_filter::Filter::default(),
+            );
+            let list = crate::search_filter_ui::senders_of(
+                all.messages.iter().map(|m| &m.sender),
+                state.account().map(|a| &a.user_id),
+                |id| state.display_name(id).to_owned(),
+            );
+            self.senders = Some((sender_key, list));
+        }
+        let senders = self.senders.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        self.search_filter_row
+            .show(ui, &mut self.search_filter, chips, senders);
         let results = &self.cached.as_ref()?.1;
         let pick = self.panel.show(ui, state, results)?;
         self.search.clear();

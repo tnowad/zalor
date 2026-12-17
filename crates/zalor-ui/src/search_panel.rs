@@ -39,6 +39,9 @@ pub enum SearchPick {
 pub struct SearchPanel {
     contacts_open: bool,
     groups_open: bool,
+    /// The "Files" tab is selected (`STR_SEARCH_RESULTS_TAB_FILE`): only file messages, with the
+    /// type filter; otherwise "All results".
+    pub files: bool,
 }
 
 impl SearchPanel {
@@ -49,6 +52,10 @@ impl SearchPanel {
         state: &State,
         results: &SearchResults,
     ) -> Option<SearchPick> {
+        self.tabs(ui, results);
+        if self.files {
+            return Self::show_files(ui, state, results);
+        }
         if results.is_empty() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| ui.weak(t("search.no_results")));
@@ -91,6 +98,54 @@ impl SearchPanel {
                                 msg: Some(hit.msg.clone()),
                             });
                         }
+                    }
+                }
+            });
+        picked
+    }
+}
+
+impl SearchPanel {
+    /// "All results" and "Files (n)": the tabs of the original's global search.
+    fn tabs(&mut self, ui: &mut Ui, results: &SearchResults) {
+        let files = results
+            .messages
+            .iter()
+            .filter(|m| m.file_name.is_some())
+            .count();
+        ui.horizontal(|ui| {
+            ui.add_space(12.0);
+            ui.selectable_value(&mut self.files, false, t("search.tab_all"));
+            ui.selectable_value(
+                &mut self.files,
+                true,
+                tf("search.tab_files", &[("count", &files.to_string())]),
+            );
+        });
+    }
+
+    fn show_files(ui: &mut Ui, state: &State, results: &SearchResults) -> Option<SearchPick> {
+        let hits: Vec<&MessageHit> = results
+            .messages
+            .iter()
+            .filter(|m| m.file_name.is_some())
+            .collect();
+        if hits.is_empty() {
+            ui.add_space(16.0);
+            ui.vertical_centered(|ui| ui.weak(t("search.no_results")));
+            return None;
+        }
+        let mut picked = None;
+        ScrollArea::vertical()
+            .auto_shrink(false)
+            .id_salt("zalor-search-files")
+            .show(ui, |ui| {
+                for hit in hits {
+                    if message_row(ui, state, hit) {
+                        picked = Some(SearchPick::Conv {
+                            conv: hit.conv.clone(),
+                            msg: Some(hit.msg.clone()),
+                        });
                     }
                 }
             });

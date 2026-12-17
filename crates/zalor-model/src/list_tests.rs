@@ -574,6 +574,52 @@ fn search_groups_contacts_groups_and_messages() {
 }
 
 #[test]
+fn search_filters_narrow_messages_by_sender_and_date_before_the_cap() {
+    use crate::search::search_filtered;
+    use crate::search_filter::Filter;
+    let mut s = state();
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("g"),
+        messages: vec![
+            text("m1", "alice", 10, "họp gia đình"),
+            text("m2", "bob", 20, "gia đình mình"),
+            text("m3", "bob", 30, "gia đình nữa"),
+        ],
+        has_older: false,
+    });
+    let ids = |f: &Filter| -> Vec<String> {
+        let mut v: Vec<String> = search_filtered(&s, "gia dinh", f)
+            .messages
+            .iter()
+            .map(|m| m.msg.as_str().to_owned())
+            .collect();
+        v.sort();
+        v
+    };
+    assert_eq!(ids(&Filter::default()), ["m1", "m2", "m3"]);
+    let by_bob = Filter {
+        sender: Some(UserId::new("bob")),
+        ..Filter::default()
+    };
+    assert_eq!(ids(&by_bob), ["m2", "m3"]);
+    let window = Filter {
+        sender: Some(UserId::new("bob")),
+        to: Some(Timestamp(25)),
+        ..Filter::default()
+    };
+    assert_eq!(ids(&window), ["m2"]);
+    // The in-chat search takes the same filter.
+    let uids = s.search_filtered(&conv("g"), "gia dinh", &window);
+    assert_eq!(uids.len(), 1);
+    // A type filter hides messages that are not files.
+    let pdf = Filter {
+        file_type: Some(crate::search_filter::FileType::Pdf),
+        ..Filter::default()
+    };
+    assert!(ids(&pdf).is_empty());
+}
+
+#[test]
 fn stored_hits_join_the_results_without_duplicates() {
     let mut s = state();
     s.apply(ClientEvent::HistoryLoaded {

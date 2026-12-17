@@ -13,6 +13,7 @@ use std::ops::Range;
 
 use crate::domain::{AttachmentKind, ConversationKind, MessageBody};
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
+use crate::search_filter::Filter;
 use crate::state::State;
 use crate::text::{fold_char, fold_vietnamese};
 
@@ -212,6 +213,8 @@ pub struct MessageHit {
     pub ranges: Vec<Range<usize>>,
     pub ts: Timestamp,
     pub score: u32,
+    /// The file's name when the message is a file (the "Files" tab and its type filter).
+    pub file_name: Option<String>,
 }
 
 /// Everything a query found, best first within each group.
@@ -230,6 +233,13 @@ impl SearchResults {
 
 /// Searches `state` for `raw`. Hidden conversations are left out.
 pub fn search(state: &State, raw: &str) -> SearchResults {
+    search_filtered(state, raw, &Filter::default())
+}
+
+/// [`search`] with the messages narrowed by sender and date (and, for files, type). The
+/// filter applies before the hits are capped, so a narrow filter still finds old messages.
+/// Contacts and groups are not filtered, as in the original.
+pub fn search_filtered(state: &State, raw: &str, filter: &Filter) -> SearchResults {
     let Some(q) = Query::new(raw) else {
         return SearchResults::default();
     };
@@ -275,15 +285,27 @@ pub fn search(state: &State, raw: &str) -> SearchResults {
     out.contacts.sort_by(by_score);
     out.groups.sort_by(by_score);
 
-    out.messages = message_hits(state, &q);
+    out.messages = message_hits(state, &q, filter);
     out
 }
 
-fn message_hits(state: &State, q: &Query) -> Vec<MessageHit> {
+fn message_hits(state: &State, q: &Query, filter: &Filter) -> Vec<MessageHit> {
     let mut hits: Vec<MessageHit> = Vec::new();
     let mut push =
         |conv: &ConvId, conv_name: &str, id: MsgId, sender: &UserId, ts, body: &MessageBody| {
-            if body.is_notice() {
+            if body.is_notice() || !filter.allows(sender, ts) {
+                return;
+            }
+            let file_name = match body {
+                MessageBody::Attachment(a) if a.kind == AttachmentKind::File => {
+                    Some(a.name.clone())
+                }
+                _ => None,
+            };
+            // The type narrows files only; it hides every other message.
+            if filter.file_type.is_some()
+                && !file_name.as_deref().is_some_and(|n| filter.allows_file(n))
+            {
                 return;
             }
             let Some(text) = searchable_text(body) else {
@@ -304,6 +326,7 @@ fn message_hits(state: &State, q: &Query) -> Vec<MessageHit> {
                 ranges,
                 ts,
                 score,
+                file_name,
             });
         };
     for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {

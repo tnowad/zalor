@@ -6,11 +6,18 @@
 //! history when the loaded ones run out.
 
 use egui::{Align, Layout, RichText, Ui};
+use zalor_model::search_filter::Filter;
 use zalor_model::{ConvId, State};
+
+use crate::search_filter_ui::{Chips, FilterRow};
 
 use crate::i18n::{t, tf};
 use crate::log_extras::{Highlight, icons};
 use crate::{theme, widgets};
+
+/// The longest keyword (`search_message.in_chat.max_kw_len`, compact-app-pc @4555669; the
+/// field's `maxLength` @11785000).
+pub const MAX_KEYWORD: usize = 100;
 
 /// Pages of older history the search loads by itself looking for a first match.
 pub const AUTO_PAGES: u32 = 20;
@@ -156,9 +163,12 @@ pub struct SearchBar {
     conv: Option<ConvId>,
     query: String,
     /// What the matches were computed for: the query and the window's revision.
-    computed: Option<(String, u64)>,
+    computed: Option<(String, u64, Filter)>,
     nav: SearchNav,
     focus: bool,
+    /// The sender and date filters, and the row that edits them.
+    filter: Filter,
+    filter_row: FilterRow,
 }
 
 impl SearchBar {
@@ -180,6 +190,7 @@ impl SearchBar {
         self.query.clear();
         self.computed = None;
         self.nav = SearchNav::default();
+        self.filter = Filter::default();
     }
 
     /// What the log highlights while the bar is open.
@@ -200,20 +211,27 @@ impl SearchBar {
         }
         let window = state.messages(conv)?;
         let has_older = window.has_older() && !window.is_loading_older();
-        let key = (self.query.trim().to_owned(), window.rev());
+        let key = (
+            self.query.trim().to_owned(),
+            window.rev(),
+            self.filter.clone(),
+        );
         if self.computed.as_ref() == Some(&key) {
             // Idle: nothing changed, but an unfinished wait for older history goes on once the
             // page in flight has arrived.
             return None;
         }
-        let same_query = self.computed.as_ref().is_some_and(|(q, _)| *q == key.0);
+        let same_query = self
+            .computed
+            .as_ref()
+            .is_some_and(|(q, _, f)| *q == key.0 && *f == key.2);
         self.computed = Some(key);
         if self.query.trim().is_empty() {
             self.nav = SearchNav::default();
             return None;
         }
         let hits: Vec<u64> = state
-            .search(conv, &self.query)
+            .search_filtered(conv, &self.query, &self.filter)
             .into_iter()
             .map(|h| h.uid)
             .collect();
@@ -222,6 +240,24 @@ impl SearchBar {
         } else {
             self.nav.restart(hits, has_older)
         }
+    }
+
+    /// The "Filter:" row under the field: sender (not in a chat with yourself) and date.
+    fn show_filters(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) {
+        let me = state.account().map(|a| a.user_id.clone());
+        let own_chat = state.conversation(conv).is_some_and(|c| {
+            matches!(&c.kind, zalor_model::ConversationKind::Direct { peer } if Some(peer) == me.as_ref())
+        });
+        let senders = state.messages(conv).map_or_else(Vec::new, |w| {
+            crate::search_filter_ui::senders_of(w.iter().map(|m| &m.sender), me.as_ref(), |id| {
+                state.display_name(id).to_owned()
+            })
+        });
+        if own_chat {
+            self.filter.sender = None;
+        }
+        let chips = if own_chat { Chips::None } else { Chips::Sender };
+        self.filter_row.show(ui, &mut self.filter, chips, &senders);
     }
 
     /// Shows the bar (when open) and returns what the screen should do.
@@ -248,6 +284,7 @@ impl SearchBar {
                         crate::icons::MAGNIFYING_GLASS,
                         t("chat.search_hint")
                     ))
+                    .char_limit(MAX_KEYWORD)
                     .desired_width((ui.available_width() - 220.0).max(120.0)),
             );
             if self.focus {
@@ -316,6 +353,7 @@ impl SearchBar {
                 }
             });
         });
+        self.show_filters(ui, state, conv);
         if escape {
             self.close();
         }

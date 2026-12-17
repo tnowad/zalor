@@ -307,11 +307,22 @@ impl State {
     /// The loaded messages of `conv` that contain `query` (ignoring case and accents), oldest
     /// first, with where the matches are.
     pub fn search(&self, conv: &ConvId, query: &str) -> Vec<SearchHit> {
+        self.search_filtered(conv, query, &crate::search_filter::Filter::default())
+    }
+
+    /// [`State::search`] narrowed by sender and sent date (the in-chat filter chips).
+    pub fn search_filtered(
+        &self,
+        conv: &ConvId,
+        query: &str,
+        filter: &crate::search_filter::Filter,
+    ) -> Vec<SearchHit> {
         let Some(window) = self.windows.get(conv) else {
             return Vec::new();
         };
         window
             .iter()
+            .filter(|m| filter.allows(&m.sender, m.ts))
             .filter_map(|m| {
                 let text = search::searchable_text(&m.body)?;
                 let ranges = search::find_matches(&text, query);

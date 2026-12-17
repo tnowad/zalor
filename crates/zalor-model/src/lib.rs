@@ -30,11 +30,12 @@ pub mod media_hub;
 pub mod my_profile;
 pub mod my_docs;
 mod pins;
-pub mod recall;
-pub mod quick;
 pub mod privacy;
+pub mod quick;
 mod reactions;
+pub mod recall;
 pub mod search;
+pub mod search_filter;
 pub mod segments;
 pub mod starred;
 mod state;
@@ -68,7 +69,6 @@ pub use drafts::StoredDraft;
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
-pub use sticker::StickerSource;
 pub use group_admin::{AdminCommand, AdminEvent};
 pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
@@ -83,8 +83,8 @@ pub use my_profile::{
     MyProfileState, ProfileEdit, UserMode,
 };
 pub use pins::{PinBoard, PinnedMessage};
-pub use quick::{QuickError, QuickOp, QuickOutcome};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
+pub use quick::{QuickError, QuickOp, QuickOutcome};
 pub use reactions::Reactions;
 pub use segments::{CloudSegment, SegmentLog};
 pub use state::contacts::direct_conv_id;
@@ -97,6 +97,7 @@ pub use state::{
     PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, SNAPSHOT_VERSION, SearchHit,
     SendState, Session, Snapshot, State, VideoLoad, forwardable,
 };
+pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use window::MessageWindow;
