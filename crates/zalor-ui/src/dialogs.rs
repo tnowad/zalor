@@ -30,6 +30,8 @@ pub enum Page {
     /// Seen status, online status, birthday, who can message or call, search sources, blocks.
     Privacy,
     Shortcuts,
+    /// Microphone, speaker and camera for calls and voice messages.
+    Calls,
     /// Sync from the phone, Zalo PC backup import, zalor's own export and restore.
     Sync,
     About,
@@ -426,6 +428,7 @@ fn settings(
             t("settings.page_shortcuts"),
             Page::Shortcuts,
         ),
+        (icons::PHONE, t("settings.page_calls"), Page::Calls),
         (icons::ARROW_CLOCKWISE, t("settings.page_sync"), Page::Sync),
         (icons::INFO, t("settings.page_about"), Page::About),
     ];
@@ -495,6 +498,7 @@ fn settings(
                 crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
             }
             Page::Shortcuts => crate::settings_ui::shortcuts_page(body),
+            Page::Calls => crate::call_devices_ui::calls_page(body, &mut extra.page.calls),
             Page::Sync => {
                 sync(body, state, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);

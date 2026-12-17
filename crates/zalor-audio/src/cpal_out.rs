@@ -22,8 +22,17 @@ pub struct CpalOutput {
 
 impl Output for CpalOutput {
     fn open(&mut self, feed: Arc<Feed>) -> Result<(), OutputError> {
-        let device = cpal::default_host()
-            .default_output_device()
+        let host = cpal::default_host();
+        // The speaker picked in Settings > Calls, or the default one when it is not plugged in.
+        let wanted = crate::devices::current().output;
+        let device = wanted
+            .as_deref()
+            .and_then(|w| {
+                host.output_devices()
+                    .ok()?
+                    .find(|d| d.description().ok().is_some_and(|x| x.name() == w))
+            })
+            .or_else(|| host.default_output_device())
             .ok_or(OutputError::NoDevice)?;
         let cfg = device.default_output_config().map_err(dev_err)?;
         let stream = match cfg.sample_format() {
@@ -70,4 +79,15 @@ where
             Some(OPEN_TIMEOUT),
         )
         .map_err(dev_err)
+}
+
+/// Names of the output devices of the default host (for a speaker picker).
+pub(crate) fn output_devices() -> Vec<String> {
+    cpal::default_host()
+        .output_devices()
+        .map(|d| {
+            d.filter_map(|d| d.description().ok().map(|x| x.name().to_owned()))
+                .collect()
+        })
+        .unwrap_or_default()
 }

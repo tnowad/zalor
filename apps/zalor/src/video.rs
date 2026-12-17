@@ -55,9 +55,15 @@ impl CameraIo for SystemCamera {
         frames: FrameSink,
         errors: UnboundedSender<String>,
     ) -> Box<dyn CaptureGuard> {
-        use zalo_call_media::video::camera::{CameraCapture, CameraChoice};
+        use zalo_call_media::video::camera::{CameraCapture, CameraChoice, index_of, list_cameras};
         let errs = errors.clone();
-        match CameraCapture::start(&CameraChoice::default(), frames, move |e| {
+        // The camera picked in Settings > Calls; the default one when it is not plugged in.
+        let wanted = zalor_audio::devices::current().camera;
+        let choice = CameraChoice {
+            index: index_of(wanted.as_deref(), &list_cameras()),
+            ..CameraChoice::default()
+        };
+        match CameraCapture::start(&choice, frames, move |e| {
             let _ = errs.send(e.to_string());
         }) {
             Ok(capture) => {
@@ -70,6 +76,15 @@ impl CameraIo for SystemCamera {
             }
         }
     }
+}
+
+/// Camera names for the Settings > Calls picker (registered at start-up).
+#[cfg(feature = "call-camera")]
+pub fn camera_names() -> Vec<String> {
+    zalo_call_media::video::camera::list_cameras()
+        .into_iter()
+        .map(|(_, n)| n)
+        .collect()
 }
 
 /// Lean dev build (`cargo dev`): no camera capture is compiled in.

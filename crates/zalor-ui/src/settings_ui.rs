@@ -39,6 +39,8 @@ pub(crate) struct SettingsState {
     dnd_end: Option<String>,
     /// The Privacy page: whether the block list is open.
     pub(crate) privacy: crate::privacy_ui::PrivacyView,
+    /// The Calls page: the device lists.
+    pub(crate) calls: crate::call_devices_ui::PageState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -787,6 +789,7 @@ mod tests {
                 "Báo tin nhắn mới",
             ),
             (Page::Shortcuts, "Keyboard shortcuts", "Phím tắt"),
+            (Page::Calls, "Speaker/Headphone", "Loa/Tai nghe"),
             (
                 Page::Sync,
                 "Import a Zalo PC backup",

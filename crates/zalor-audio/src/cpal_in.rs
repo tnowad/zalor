@@ -30,14 +30,15 @@ pub(crate) fn input_devices() -> Vec<String> {
 /// configuration and starts capturing.
 pub(crate) fn start(device: Option<&str>) -> Result<Recorder, RecordError> {
     let host = cpal::default_host();
-    let dev = match device {
-        Some(want) => host
-            .input_devices()
-            .map_err(dev_err)?
-            .find(|d| name(d).as_deref() == Some(want)),
-        None => host.default_input_device(),
-    }
-    .ok_or(RecordError::NoDevice)?;
+    // A device that is no longer plugged in falls back to the default one.
+    let dev = device
+        .and_then(|want| {
+            host.input_devices()
+                .ok()?
+                .find(|d| name(d).as_deref() == Some(want))
+        })
+        .or_else(|| host.default_input_device())
+        .ok_or(RecordError::NoDevice)?;
     let cfg = dev.default_input_config().map_err(dev_err)?;
     let capture = Capture::new(cfg.sample_rate());
     let channels = usize::from(cfg.channels());

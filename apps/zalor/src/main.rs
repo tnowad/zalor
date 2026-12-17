@@ -207,6 +207,10 @@ fn main() -> ExitCode {
     let ui_prefs = loaded.ui_prefs();
     // The saved language, or the system's, before any text is made.
     zalor_ui::i18n::set_language(loaded.app_prefs().effective_language());
+    // The microphone, speaker and camera picked in Settings > Calls.
+    #[cfg(feature = "call-camera")]
+    zalor_audio::devices::set_camera_lister(video::camera_names);
+    zalor_ui::call_devices_ui::load();
     if loaded.autostart
         && autostart::sandbox().is_none()
         && let Err(e) = autostart::set(true, loaded.start_minimized)

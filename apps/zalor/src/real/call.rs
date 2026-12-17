@@ -156,10 +156,16 @@ impl AudioIo for CpalIo {
             .name("zalor-audio".into())
             .spawn(move || {
                 let err = errors.clone();
+                // The devices picked in Settings > Calls; a missing one means the default.
+                let picked = zalor_audio::devices::current();
+                let choice = zalo_call_media::cpal_io::DeviceChoice {
+                    input: picked.input,
+                    output: picked.output,
+                };
                 let opened = zalo_call_media::cpal_io::CpalAudio::start(
                     mic,
                     speaker,
-                    &zalo_call_media::cpal_io::DeviceChoice::default(),
+                    &choice,
                     move |e| {
                         let _ = err.send(e.to_string());
                     },
@@ -1259,9 +1265,25 @@ impl<A: AudioIo> CallDriver<A> {
         let _ = now;
     }
 
+    /// Declines the ringing call when Settings > Calls says not to take it without a
+    /// microphone or speaker and one is missing.
+    fn decline_for_missing_device(&mut self, call_id: u32) -> bool {
+        if !missing_device_blocks_calls() {
+            return false;
+        }
+        log::info!("call {call_id}: declined, no microphone or speaker here");
+        if let Err(e) = self.engine.reject(Instant::now()) {
+            log::info!("call: decline: {e}");
+        }
+        true
+    }
+
     fn call_event(&mut self, event: CallEvent) {
         match event {
             CallEvent::Incoming(inc) => {
+                if self.decline_for_missing_device(inc.call_id) {
+                    return;
+                }
                 let conv = (self.conv_for)(&inc.caller_id);
                 let peer = UserId::new(inc.caller_id.as_str());
                 let video = inc.kind() == CallKind::Video;
@@ -1514,3 +1536,18 @@ impl<T: zalo_client::Transport + 'static> SignalTransport for LiveSignals<T> {
 #[cfg(test)]
 #[path = "call_tests.rs"]
 mod tests;
+
+/// Settings > Calls: "Do not receive call on this device when there is no microphone (speaker)
+/// detected". Without the real audio stack nothing can be detected, so nothing is blocked.
+fn missing_device_blocks_calls() -> bool {
+    #[cfg(feature = "call-audio")]
+    {
+        let d = zalor_audio::devices::current();
+        (d.block_without_mic && zalor_audio::input_devices().is_empty())
+            || (d.block_without_speaker && zalor_audio::devices::output_devices().is_empty())
+    }
+    #[cfg(not(feature = "call-audio"))]
+    {
+        false
+    }
+}

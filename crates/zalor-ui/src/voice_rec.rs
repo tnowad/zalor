@@ -69,9 +69,11 @@ impl VoiceRecorder {
         self.active.is_some()
     }
 
-    /// Opens the default microphone and records for `conv`.
+    /// Opens the microphone picked in Settings > Calls (the default one when none, or when it
+    /// is unplugged) and records for `conv`.
     pub fn start(&mut self, conv: &ConvId) -> Result<(), RecordError> {
-        self.start_with(conv, start_recording(None)?);
+        let mic = zalor_audio::devices::current().input;
+        self.start_with(conv, start_recording(mic.as_deref())?);
         Ok(())
     }
 

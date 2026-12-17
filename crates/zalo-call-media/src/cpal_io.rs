@@ -103,10 +103,9 @@ fn pick(
     default: Option<Device>,
     mut all: impl Iterator<Item = Device>,
 ) -> Option<Device> {
-    match want {
-        Some(w) => all.find(|d| name(d).as_deref() == Some(w)),
-        None => default,
-    }
+    // A saved device that is not plugged in any more falls back to the default one.
+    want.and_then(|w| all.find(|d| name(d).as_deref() == Some(w)))
+        .or(default)
 }
 
 fn build_input(

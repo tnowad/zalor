@@ -82,6 +82,7 @@ mod sticker_pack_dialog;
 pub(crate) mod sticker_view;
 mod send_to;
 mod settings_ui;
+pub mod call_devices_ui;
 mod shell;
 pub mod shortcuts;
 #[cfg(test)]

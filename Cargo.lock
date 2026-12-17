@@ -7680,6 +7680,8 @@ dependencies = [
  "nanomp3",
  "ogg",
  "opus-pure",
+ "serde",
+ "serde_json",
  "symphonia-codec-aac",
  "symphonia-core",
  "thiserror 2.0.21",

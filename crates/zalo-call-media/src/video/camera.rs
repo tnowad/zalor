@@ -39,6 +39,30 @@ impl Default for CameraChoice {
     }
 }
 
+/// The cameras the system lists, as `(index, name)`. A camera that shows several device nodes
+/// (V4L2 often adds a metadata node) is listed once, at its first index.
+pub fn list_cameras() -> Vec<(u32, String)> {
+    let found = nokhwa::query(nokhwa::utils::ApiBackend::Auto).unwrap_or_default();
+    let mut out: Vec<(u32, String)> = Vec::new();
+    for info in found {
+        let CameraIndex::Index(i) = info.index().clone() else {
+            continue;
+        };
+        let name = info.human_name();
+        if !out.iter().any(|(_, n)| *n == name) {
+            out.push((i, name));
+        }
+    }
+    out
+}
+
+/// The index of the camera called `want`; the default camera (index 0) when it is not plugged in
+/// or no name was chosen.
+pub fn index_of(want: Option<&str>, cameras: &[(u32, String)]) -> u32 {
+    want.and_then(|w| cameras.iter().find(|(_, n)| n == w))
+        .map_or(0, |(i, _)| *i)
+}
+
 /// A running capture; dropping it stops the camera (and joins its thread).
 pub struct CameraCapture {
     stop: Arc<AtomicBool>,
@@ -156,5 +180,18 @@ impl CameraCapture {
             stop,
             thread: Some(thread),
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::index_of;
+
+    #[test]
+    fn a_camera_is_found_by_name_and_a_missing_one_falls_back_to_the_default() {
+        let cams = vec![(0, "Integrated".to_owned()), (2, "USB cam".to_owned())];
+        assert_eq!(index_of(Some("USB cam"), &cams), 2);
+        assert_eq!(index_of(Some("Gone"), &cams), 0);
+        assert_eq!(index_of(None, &cams), 0);
     }
 }
