@@ -10,16 +10,14 @@ use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use zalo_client::Transport;
-use zalo_client::api::{GetGroupMembers, GroupInfo};
+use zalo_client::api::GroupInfo;
 use zalor_model::{ClientEvent, TopMember, UserId};
 
-use super::{Live, map};
+use super::{Live, group_cache, map};
 use zalo_realtime::ThreadKind;
 
 /// Members the official composite shows, counter tile included.
 const TILES: usize = 4;
-/// `memVerList` entries per `social/group/members` call.
-const PER_CALL: usize = 100;
 
 /// Looks the members up in the background; the chat list does not wait for it.
 pub(super) fn spawn<T: Transport + 'static>(
@@ -75,25 +73,12 @@ async fn load<T: Transport + 'static>(live: Arc<Live<T>>, wanted: Vec<(String, V
     let mut entries: Vec<String> = wanted.iter().flat_map(|(_, e)| e.iter().cloned()).collect();
     entries.sort();
     entries.dedup();
-    let mut profiles = BTreeMap::new();
-    for chunk in entries.chunks(PER_CALL) {
-        let call = GetGroupMembers {
-            friend_pversion_map: chunk.to_vec(),
-        };
-        match live.api.call_api(&call, &live.codec).await {
-            Ok(r) => profiles.extend(r.profiles),
-            Err(e) => log::warn!("member avatars: {e}"),
-        }
-    }
+    // Cached profiles when the member's version is unchanged, the rest in calls of PER_CALL.
+    let profiles = group_cache::members(&live, &entries).await;
     let groups = top_members(&wanted, |uid| {
-        profiles.get(uid).map(|p| {
-            let name = if p.display_name.is_empty() {
-                &p.zalo_name
-            } else {
-                &p.display_name
-            };
-            (name.clone(), p.avatar.clone())
-        })
+        profiles
+            .get(uid)
+            .map(|p| (p.name.clone(), p.avatar.clone()))
     });
     log::info!("member avatars: {} group(s)", groups.len());
     if !groups.is_empty() {

@@ -329,7 +329,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | `get-last-msgs` cursor (`threadIdLocalMsgId`) | request shape implemented and unit-tested (`GetLastMsgs::with_local_ids`, `thread_key`: `<id>_0` user, `<id>_1` group, newest server msg id) but **not sent**; the answer shape for a non-empty map is unverified. Default stays `{}`. | **partial** (needs live verification, see item 1) |
 | Realtime queue cursors | `FileQueueStore` (`zalo_client::realtime`): `queues/<uid>.json` per account (the original keys `sock_msg_<uid>`, `sock_ac_<uid>`, ... per uid); earlier versions had one `queues.json` that the next account overwrote; all cursors are removed on sign-out | **matches** |
 | Groups: list + versions | before: `getlg/v4` + `getmg-v2` (all, version 0) on every load. (this change) `zalo_client::list_cache::ListCache`: group list at most every 7 days, `getmg-v2` only for new/changed versions, a group in `get-last-msgs` unknown to the cache forces a list read, realtime `group` controls invalidate (`apps/zalor/src/real/list_store.rs` persists it per account). | **matches** for the start-up flow; **missing**: 1-day background version check, silent refresh of a group opened with `lastUpdate` older than 1 day |
-| Group members / `social/group/members` per-member versions | fetched on demand, not cached | **missing** |
+| Group members / `social/group/members` per-member versions | `ListCache::members`: profile per uid with the `memVerList` version it was read at; `group_sync::fetch_members` asks only for entries whose version is not stored (composite avatars and the member list both use it). Deviation: the request sends the group's current version, not the stored one (the original's exact request is not in the bundle's callers we read), so the saving is whole entries, not server-side `unchangeds_profile` | **partial** |
 | Friends | before: `getfriends` every load. (this change) cached 36 h, invalidated by realtime `fr` controls; a list older than 24 h is verified with `friend/verify` (`VerifyFriends`, 11138: stored `phonebook_version` + one `<uid>_<lastUpdateTime>` per friend; merge `friends`, drop `nonefriends`; failure keeps the stored list). The contact-details read is the `getprofiles/v2` delta (`<uid>_<lastUpdateTime>` of the stored friend, `unchanged_profiles` reuses the stored profile) and is throttled 60 s (`fresh_profile_refresh_throttle_ms`). Hooks, not wired: the 3-min `TIMEOUT_NEED_REQUEST_PROFILE_FR` (`VersionCache::profile_due`, no search-result profile read exists in zalor), and a timer for the 24 h verify. | **partial** |
 | Non-friend mini profiles | before: `getminiprofiles` every start. (this change) persisted, reused for 1 day (deviation: the original has no single constant). | **partial** |
 | Names learned from messages | in memory (`Names`), plus the snapshot's `profiles` | **partial** |
@@ -342,7 +342,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Search index | in-memory (`zalor_model::search`) over the loaded windows, plus `search-index/<uid>.json` (`real/search_index.rs`): persisted inverted index of the synced history, folded terms, refreshed per conversation when its stored copy changes | **partial** (JSON not FTS5; synced history only, live messages reach it once synced) |
 | Drafts | in memory in the composer (`composer/mod.rs`), like the original | **matches** |
 | Negative cache (`resp_cache`) | (this change) `apps/zalor/src/real/resp_cache.rs`: a media URL that answered 404 is not asked again for 120 s, kept in `<cache dir>/resp_cache/404.json` (capped at 20 000), user-started downloads bypass it (`srcAction.Manual`). The `.zdn.vn/default` placeholder check needs the final URL, which `Transport::get_bytes` does not return: only `resp_cache::is_placeholder` exists. | **partial** |
-| Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache. The original keeps its databases. | **deliberate deviation** (privacy) |
+| Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache; a background save of the cache in flight at that moment can no longer recreate the file (`list_store::Writer`: ticketed writes, closed at sign-out). The original keeps its databases. | **deliberate deviation** (privacy) |
 | Per-account separation | `list-cache/<uid>.json`, `history/<uid>/`, `chat-cache/<uid>.json`, `queues/<uid>.json` | **matches** |
 
 ## 6. Rules zalor now follows, and deliberate deviations
@@ -353,8 +353,18 @@ Implemented (this change; tests in `apps/zalor/src/real/tests/list_cache.rs`,
 1. Group list from the cache for 7 days; `getmg-v2` only for groups whose `gridVerMap` version
    differs from the one stored with their info (`ListCache::groups_to_fetch`).
 2. Friend list from the cache for 36 h; mini profiles for 1 day.
-3. Realtime invalidation: `group` controls drop the group's entry and force the next list read;
-   `fr` controls force the next friend list read.
+3. Realtime invalidation: a `group` control marks the group's entry stale
+   (`ListCache::invalidate_group`) and refetches that group at once with `getmg-v2` version 0
+   (`group_cache::refetch`, as `_handleEventAGroup`'s fallback does); if the call fails the entry stays
+   stale and the next list load fetches it. `fr` controls force the next friend list read.
+3a. Opening a group conversation (`LoadHistory` without `before`) whose stored info was read more than
+   `864e5` ago refetches it once, silently (`ListCache::take_silent_refresh`, `_checkSilentFetchInfo`).
+3b. A timer started after the first list load checks the group versions every `864e5`
+   (`interval_fetch_group_version`): `getlg/v4`, then `getmg-v2` for the changed groups only
+   (`group_sync::check_versions`). It runs at once if the last read is already over a day old; after a
+   check it never wakes within a minute.
+3c. Member profiles are persisted per uid and `memVerList` version (`ListCache::members`, capped at
+   20000 profiles).
 4. A restored conversation whose cached newest message is the chat list's last message **and**
    whose cached messages lie in one verified cloud segment is not fetched on open.
 5. Cloud segment log (`zalor_model::segments`, tests in that file and `crates/zalor-model/src/tests.rs`):
@@ -373,10 +383,12 @@ Implemented (this change; tests in `apps/zalor/src/real/tests/list_cache.rs`,
 Deviations:
 
 - JSON files instead of SQLite; one small file per account instead of many tables.
-- The original refetches an invalidated group at once; zalor does at the next list load (login or
-  unknown conversation) - the group controls still show the system line immediately.
-- The 1-day background group version check is not scheduled (zalor reads the list at start-up
-  only; a long-running session relies on realtime events).
+- After a refetch zalor updates the cache, the name table and the composite avatars, but the chat
+  list row of a renamed group is only redrawn at the next list load (no model event for it yet).
+- `removedsGroup` / `GROUP_NO_EXIST` drop the group from the cache, but the conversation is not
+  deleted (`_deleteGroupConversation`).
+- A failed silent refresh is not retried until the info is a day old again (zalor stamps the time
+  when it takes the refresh, to avoid a double call).
 - The mini profile TTL (1 day) is borrowed from `time_interval_verify_fr_list`.
 - The segment log's "verified" answer for a scroll-top inside a known range does not skip the
   fetch: the original then reads the page from its message DB, zalor has none (only the newest 68
@@ -402,9 +414,10 @@ Deviations:
 2. **Cloud segment log per conversation** (done, see section 6): remaining is a message store to
    serve verified ranges without the cloud, and `cloudSegmentCheckAutoFetch`/
    `lastCloudVerifiedDttm`/`lastDeletedMsgID`.
-3. **Group member cache and silent refresh**: persist `social/group/members` results per member
-   version (`friend_pversion_map`), the 1-day `_checkSilentFetchInfo`, and a timer for the 1-day group
-   version check.
+3. **Group member cache and silent refresh**: DONE (see 3, 3a-3c of section 6). Left: send the
+   stored member version in `friend_pversion_map` and use `unchangeds_profile` (needs a live check of
+   the server's behaviour); delete the conversation of a removed group; redraw a renamed group row
+   after a refetch.
 4. **Friend delta (rest)**: done: `friend/verify` after 24 h, the `getprofiles/v2` delta for details,
    stored `phonebook_version`. Left: (a) schedule the 24 h verify as a timer in a long session
    (`time_interval_verify_fr_list` + `random_time_call_verify_friend`; zalor verifies at load only);

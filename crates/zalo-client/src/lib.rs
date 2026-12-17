@@ -31,6 +31,7 @@ pub mod content;
 pub mod emoji_sheet;
 pub mod endpoints;
 pub mod error;
+pub mod group_sync;
 pub mod hosts;
 pub mod http;
 pub mod imei;

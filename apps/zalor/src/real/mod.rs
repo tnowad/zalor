@@ -47,6 +47,7 @@ mod emoji;
 mod files;
 mod group_admin;
 mod group_avatars;
+mod group_cache;
 mod group_create;
 mod group_tools;
 mod known;
@@ -185,6 +186,10 @@ struct Live<T> {
     versions: Mutex<zalo_client::versions::VersionCache>,
     /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
     server_versions: zalo_client::versions::ServerVersions,
+    /// Orders the cache's background writes and stops them at sign-out.
+    list_writer: list_store::Writer,
+    /// The daily group version check ([`group_cache`]).
+    group_timer: group_cache::Timer,
     recent: Mutex<VecDeque<GroupMsg>>,
     receipts: UnboundedSender<(ThreadKind, GroupMsg)>,
     /// Per 1-1 peer: the newest message id a read receipt already covered.
@@ -219,9 +224,13 @@ impl<T: Transport + 'static> Live<T> {
         let Some(root) = self.sync_root.clone() else {
             return;
         };
-        let (uid, cache) = (self.uid.clone(), self.list_cache().clone());
+        let (ticket, cache) = {
+            let cache = self.list_cache();
+            (self.list_writer.ticket(), cache.clone())
+        };
+        let (uid, writer) = (self.uid.clone(), self.list_writer.clone());
         drop(tokio::task::spawn_blocking(move || {
-            list_store::save(&root, &uid, &cache);
+            writer.save(&root, &uid, &cache, ticket);
         }));
     }
 
@@ -728,6 +737,7 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     chat_list::after_load(&live, &list.state.hidden, &list.hidden);
     group_avatars::spawn(&live, &list.groups);
     avatar_renew::spawn(&live);
+    group_cache::start_timer(&live);
 }
 
 /// 1-1 history: the copy synced from the phone, or a notice that points at the sync.
@@ -1578,6 +1588,8 @@ impl<P: Platform> Runner<P> {
             list_cache: Mutex::new(list_cache),
             versions: Mutex::new(versions),
             server_versions,
+            list_writer: list_store::Writer::default(),
+            group_timer: group_cache::Timer::default(),
             recent: Mutex::new(VecDeque::new()),
             receipts,
             seen_sent: Mutex::default(),
@@ -1732,6 +1744,7 @@ impl<P: Platform> Runner<P> {
 
     async fn logout(&mut self) {
         let uid = self.live.as_ref().map(|l| l.uid.clone());
+        let list_writer = self.live.as_ref().map(|l| l.list_writer.clone());
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
@@ -1742,6 +1755,10 @@ impl<P: Platform> Runner<P> {
             if let (Some(uid), Ok(root)) = (uid, p.sync_root()) {
                 if let Err(e) = HistoryStore::open(HistoryStore::dir_in(&root, &uid)).clear() {
                     log::warn!("cannot remove the synced history: {e}");
+                }
+                // A background save still running must not bring the file back.
+                if let Some(writer) = &list_writer {
+                    writer.close();
                 }
                 list_store::remove(&root, &uid);
                 search_index::remove(&root, &uid);
@@ -1794,6 +1811,9 @@ impl<P: Platform> Runner<P> {
             } => match (live, map::parse_conv(&conv)) {
                 (Some(live), Some((ThreadKind::Group, group))) => {
                     let group = group.to_owned();
+                    if before.is_none() {
+                        group_cache::opened(&live, &group);
+                    }
                     tokio::spawn(load_group_history(live, conv, group, before, limit));
                 }
                 (Some(live), Some((ThreadKind::User, uid))) => {
@@ -2204,8 +2224,11 @@ fn stale_group<T: Transport + 'static>(live: &Arc<Live<T>>, c: &zalo_realtime::C
 /// when members leave or are removed); then the log's system line.
 fn group_control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &zalo_realtime::ControlEvent) {
     stale_group(live, c);
-    if c.act == "join" {
-        group_create::joined(live, &c.data);
+    // The account's own join lists the group itself (`group_create`); any other event
+    // refetches the group at once, as the PC client does.
+    let listed = c.act == "join" && group_create::joined(live, &c.data);
+    if !listed && let Some(group) = zalo_client::content::group_event_group(&c.data) {
+        group_cache::refetch(live, group);
     }
     group_admin::control(live, c);
     live.group_event(c);

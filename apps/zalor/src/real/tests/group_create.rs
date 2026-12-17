@@ -143,6 +143,10 @@ fn create_group_sends_the_bundle_shape_and_opens_the_group() {
 #[test]
 fn a_group_line_names_its_actor_once_the_profile_arrives() {
     let (mut h, conn) = restored();
+    // The event refetches the group at once (`getmg-v2`); not under test here.
+    h.http.route(&url::<GetGroupInfo>(), |_| {
+        Ok(reply(ok(&json!({"gridInfoMap": {}}))))
+    });
     // The actor `u7` is nobody the client knows; the members carry their names.
     h.http.push_ok(
         &url::<GetMiniProfiles>(),

@@ -26,7 +26,7 @@ use zalo_client::api::composer::{
     SendUserQuote, SendUserStyled, StickerDetail, StyleWire, parse_mentions, parse_rtf_content,
 };
 use zalo_client::api::unverified::{SendGroupSticker, SendSticker, StickerRef};
-use zalo_client::api::{GetGroupInfo, GetGroupMembers, GroupMsg, SendResult};
+use zalo_client::api::{GetGroupInfo, GroupMsg, SendResult};
 use zalo_realtime::ThreadKind;
 use zalor_model::{
     AdminEvent, ClientEvent, Command, ComposerLoad, ConvId, GroupMembers, LocalId, Mention,
@@ -40,8 +40,6 @@ use super::{Live, map, sticker_store};
 const MAX_PACKS: usize = 40;
 /// Stickers asked for per search.
 const SEARCH_LIMIT: u32 = 40;
-/// Member profiles asked for per `social/group/members` call.
-const MEMBERS_PER_CALL: usize = 100;
 
 /// The still picture of sticker `id` when no detail is known (PC's fallback URL).
 pub fn sticker_url_by_id(id: u64) -> String {
@@ -438,27 +436,16 @@ async fn load_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, 
             .map(|u| u.as_str().to_owned())
             .collect();
     }
-    let mut profiles = Vec::new();
-    for chunk in info.mem_ver_list.chunks(MEMBERS_PER_CALL) {
-        let call = GetGroupMembers {
-            friend_pversion_map: chunk.to_vec(),
-        };
-        match live.api.call_api(&call, &live.codec).await {
-            Ok(r) => profiles.extend(r.profiles.into_iter().map(|(uid, p)| {
-                let name = if p.display_name.is_empty() {
-                    p.zalo_name.clone()
-                } else {
-                    p.display_name.clone()
-                };
-                Profile {
-                    user_id: UserId::new(uid),
-                    display_name: name,
-                    avatar_url: (!p.avatar.is_empty()).then(|| p.avatar.clone()),
-                }
-            })),
-            Err(e) => log::warn!("member profiles of {group}: {e}"),
-        }
-    }
+    // Members whose `memVerList` version is stored are not asked for again.
+    let profiles: Vec<Profile> = super::group_cache::members(&live, &info.mem_ver_list)
+        .await
+        .into_iter()
+        .map(|(uid, p)| Profile {
+            user_id: UserId::new(uid),
+            display_name: p.name,
+            avatar_url: (!p.avatar.is_empty()).then_some(p.avatar),
+        })
+        .collect();
     // The same answer carries the group's switches: who may send, pin, create polls and notes,
     // and whether admins' messages are highlighted. The composer and the log need them as soon
     // as the group is open, not only once the group tools are.
