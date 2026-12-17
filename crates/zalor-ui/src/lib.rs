@@ -405,6 +405,9 @@ fn gpu_configuration(safe: bool) -> eframe::WgpuConfiguration {
     // compositors withhold those from a window that is not shown (another workspace, covered).
     // The UI thread would sit in that wait and handle no tray, notification or search request
     // until the window came back. egui paints on demand, so nothing spins.
+    // AutoNoVsync resolves to Immediate, then Mailbox, then Fifo (wgpu-core 30 surface_config).
+    // Mailbox-first would avoid tearing, but an explicit unsupported mode is a configure error
+    // in wgpu 30 (no fallback), and egui-wgpu has no per-surface capability hook.
     config.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
     if safe && let eframe::egui_wgpu::WgpuSetup::CreateNew(setup) = &mut config.wgpu_setup {
         let selector: eframe::egui_wgpu::NativeAdapterSelectorMethod = std::sync::Arc::new(
