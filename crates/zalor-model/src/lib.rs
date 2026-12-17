@@ -28,6 +28,7 @@ pub mod link_preview;
 pub mod list_actions;
 pub mod media_hub;
 pub mod my_profile;
+pub mod my_docs;
 mod pins;
 pub mod recall;
 pub mod quick;

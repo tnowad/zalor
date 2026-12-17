@@ -304,7 +304,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 10. My Cloud, files and storage
 
 - [x] My Cloud conversation (send and receive text, files, links) — ✅ — pinned, with its description — — STR_SEND2ME_*
-- [ ] Cloud storage screen (My Documents view: filter, sort, view as list, delete) — ❌ — rail tile "Cloud storage" has no screen — M — STR_MY_CLOUD_FILTER @16438594, STR_MY_CLOUD_SORT_*, STR_ZCLOUD_TOOL_VIEW_AS_LIST
+- [x] Cloud storage screen (My Documents view: filter, sort, view as list, delete) — 🟡 — the rail tile opens it: usage tiles per kind, sort, list/grid, select, download, jump, delete; lists only the loaded history (no local zCloud store); Media message tab is paid-only and absent — M — STR_MY_CLOUD_FILTER @16438594, STR_MY_CLOUD_SORT_*, STR_ZCLOUD_TOOL_VIEW_AS_LIST
 - [ ] Manage files (all files across chats, recent, folders, search) — ❌ — — M — STR_MENU_MANAGE_FILE, STR_FILE_RECENT, Modal FSS_PREVIEW
 - [ ] zCloud (paid cloud) storage, plan info, offload, grace period — ⛔ — a paid VNG service with its own API — — Modal ZCLOUD_PACKAGE_INFO, ZCLOUD_MEMBERS; STR_ZCLOUD_*
 - [ ] Data & storage management (usage by conversation, clear chat data, cache, other accounts, move storage location) — ❌ — — M — STR_RESMGMT_* @8711738, Modal RES_MNT_CLEAR_CACHE_MODAL

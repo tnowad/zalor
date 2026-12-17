@@ -57,6 +57,7 @@ mod modal;
 mod model;
 mod msg_select;
 mod multi_actions;
+mod my_docs_ui;
 mod my_profile_ui;
 pub mod mute;
 mod new_group;

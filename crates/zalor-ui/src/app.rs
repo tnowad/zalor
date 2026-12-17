@@ -30,6 +30,7 @@ use crate::lifecycle::{Effect, Lifecycle, Surface};
 use crate::login::{LoginAction, LoginScreen};
 use crate::message_log::LogAction;
 use crate::model::{ModelCore, SharedModel};
+use crate::my_docs_ui::{DocsAction, MyDocs};
 use crate::rail::{self, RailAction, Section};
 use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
@@ -103,6 +104,8 @@ pub struct UiApp {
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
     /// The Starred tab ([`Section::Starred`]).
     starred: StarredList,
+    /// The Cloud storage page (My Documents).
+    my_docs: MyDocs,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -204,6 +207,7 @@ impl UiApp {
             chat_list: ChatList::default(),
             pending_jump: None,
             starred: StarredList::default(),
+            my_docs: MyDocs::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -1113,7 +1117,12 @@ impl UiApp {
             None
         };
         match rail_action {
-            Some(RailAction::Section(section)) => self.section = section,
+            Some(RailAction::Section(section)) => {
+                if section == Section::Cloud && self.section != Section::Cloud {
+                    self.enter_cloud(core);
+                }
+                self.section = section;
+            }
             Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
             Some(RailAction::Settings) => self.dialog = Some(Dialog::Settings(Page::default())),
             Some(RailAction::Cloud) => {
@@ -1138,6 +1147,7 @@ impl UiApp {
             match self.section {
                 Section::Messages | Section::Starred => self.messages_section(ui, core, mode),
                 Section::Contacts => self.contacts_section(ui, core, mode),
+                Section::Cloud => self.cloud_section(ui, core),
             }
             if let Some(call) = core
                 .state()
@@ -1520,6 +1530,64 @@ impl UiApp {
                     core.dispatch_all(command);
                 }
             });
+    }
+
+    /// Opens the Cloud storage page: loads the My Cloud history when it is not loaded yet.
+    fn enter_cloud(&mut self, core: &mut ModelCore) {
+        self.my_docs.enter();
+        let state = core.state();
+        let Some(conv) = zalor_model::my_docs::cloud_conv(state) else {
+            return;
+        };
+        if state
+            .messages(&conv)
+            .is_none_or(zalor_model::MessageWindow::is_empty)
+        {
+            let commands = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(commands);
+        }
+    }
+
+    /// The Cloud storage page, in the whole content area.
+    fn cloud_section(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        if self.my_docs.wants_older(core.state())
+            && let Some(conv) = zalor_model::my_docs::cloud_conv(core.state())
+            && let Some(command) = core.state_mut().request_older(&conv)
+        {
+            core.dispatch(command);
+        }
+        let actions = egui::CentralPanel::default()
+            .frame(egui::Frame::new())
+            .show(ui, |ui| self.my_docs.show(ui, core.state()))
+            .inner;
+        let Some(conv) = zalor_model::my_docs::cloud_conv(core.state()) else {
+            return;
+        };
+        for action in actions {
+            match action {
+                DocsAction::Download(files) => {
+                    for (url, name) in files {
+                        if let Some(command) = core.state_mut().save_file(&url, &name) {
+                            core.dispatch(command);
+                        }
+                    }
+                }
+                DocsAction::Jump(conv, msg) => {
+                    self.section = Section::Messages;
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                    self.pending_jump = Some(((conv, msg), time_fmt::now()));
+                }
+                DocsAction::Delete(uids) => {
+                    for uid in &uids {
+                        if let Some(command) = core.state_mut().delete_for_me(&conv, *uid) {
+                            core.dispatch(command);
+                        }
+                    }
+                    self.my_docs.forget(&uids);
+                }
+            }
+        }
     }
 
     fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {

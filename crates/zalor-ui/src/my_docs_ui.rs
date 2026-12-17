@@ -1,0 +1,704 @@
+//! The Cloud storage page, "My Documents" (the original's `MY_CLOUD` screen of the zCloud tab,
+//! `compact-app-pc.*.js` @16426000..16440000): the photos, videos, files and voice messages of
+//! the My Cloud conversation in one place.
+//!
+//! - A title (the conversation's name) and "You have X of storage" (`STR_MY_CLOUD_TITLE`).
+//! - "Data by media type" (`STR_GROUP_LABEL_MEDIA`): four tiles, Photos, Videos, Files and Voice
+//!   messages, each with its size; a tile narrows the list to that kind.
+//! - "All <name> data" (`STR_ALL_MEDIA_RAW`) with a toolbar: a select-all box ("Select" or
+//!   "Selected N item(s) (size)"), the sort menu, view as list / grid. With a selection the
+//!   toolbar turns into Download, Jump to message, Delete and Cancel.
+//! - The list has the columns Name, Size, Conversation, Sent date; sixty items a page with a
+//!   pager. Delete asks first (`STR_MY_CLOUD_DELETE_TITLE`, `STR_MY_CLOUD_DELETE_CONFIRM_DESC`)
+//!   and removes the message for this account only.
+//!
+//! The filter menu of the original (`STR_MEDIA_TYPE`) is not offered for My Cloud
+//! (`i && i !== sendToMeId`), only the tiles are. Paging and filtering are plain functions
+//! ([`page_range`], [`page_count`]) and tested without a window.
+
+use std::collections::BTreeSet;
+use std::ops::Range;
+
+use egui::{Align2, Color32, Rect, RichText, ScrollArea, Sense, Ui, vec2};
+use zalor_model::my_docs::{self, DocItem, DocKind, DocSort, DocView, PAGE};
+use zalor_model::{ConvId, MsgId, State};
+
+use crate::i18n::{t, tf};
+use crate::{modal, theme, time_fmt};
+
+const ROW_HEIGHT: f32 = 40.0;
+const TILE_HEIGHT: f32 = 64.0;
+const GRID_CELL: f32 = 132.0;
+
+/// What the user asked for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DocsAction {
+    /// Save these files (url, name) into the downloads folder.
+    Download(Vec<(String, String)>),
+    /// Open the chat at this message.
+    Jump(ConvId, MsgId),
+    /// Delete these messages (row uids) for this account.
+    Delete(Vec<u64>),
+}
+
+/// The page's own state.
+#[derive(Debug, Default)]
+pub struct MyDocs {
+    kind: Option<DocKind>,
+    sort: DocSort,
+    view: DocView,
+    page: usize,
+    selected: BTreeSet<u64>,
+    /// The delete confirmation is open for the selection.
+    confirming: bool,
+    /// How many messages were loaded when older history was last asked for.
+    asked_at: Option<usize>,
+}
+
+/// How many pages `len` items make (at least one), `Math.max(1, Math.ceil(count / 60))`.
+pub fn page_count(len: usize) -> usize {
+    len.div_ceil(PAGE).max(1)
+}
+
+/// The items of zero-based `page`, clamped to the last page.
+pub fn page_range(len: usize, page: usize) -> Range<usize> {
+    let page = page.min(page_count(len) - 1);
+    let start = page * PAGE;
+    start..(start + PAGE).min(len)
+}
+
+fn kind_key(kind: DocKind) -> &'static str {
+    match kind {
+        DocKind::Photo => "docs.photos",
+        DocKind::Video => "docs.videos",
+        DocKind::File => "docs.files",
+        DocKind::Voice => "docs.voice",
+    }
+}
+
+fn sort_key(sort: DocSort) -> &'static str {
+    match sort {
+        DocSort::SizeDesc => "docs.sort_size_desc",
+        DocSort::SizeAsc => "docs.sort_size_asc",
+        DocSort::TimeDesc => "docs.sort_time_desc",
+        DocSort::TimeAsc => "docs.sort_time_asc",
+    }
+}
+
+fn size_text(bytes: u64) -> String {
+    crate::message_log::human_size(bytes)
+}
+
+impl MyDocs {
+    /// Called when the page is opened: back to the first page, nothing selected.
+    pub fn enter(&mut self) {
+        self.kind = None;
+        self.page = 0;
+        self.selected.clear();
+        self.confirming = false;
+        self.asked_at = None;
+    }
+
+    /// Whether more history should be asked for: the list is only as complete as what is
+    /// loaded, so the page keeps paging back until the conversation's start.
+    pub fn wants_older(&mut self, state: &State) -> bool {
+        let loaded = my_docs::loaded(state);
+        if my_docs::has_older(state) && self.asked_at != Some(loaded) {
+            self.asked_at = Some(loaded);
+            return true;
+        }
+        false
+    }
+
+    /// Draws the page; returns what the user asked for.
+    pub fn show(&mut self, ui: &mut Ui, state: &State) -> Vec<DocsAction> {
+        let p = theme::palette(ui);
+        let mut out = Vec::new();
+        let conv = my_docs::cloud_conv(state);
+        let name = conv
+            .as_ref()
+            .and_then(|c| state.conversation(c))
+            .map_or_else(|| t("docs.title").to_owned(), |c| c.name.clone());
+        let all = my_docs::items(state, None, DocSort::TimeDesc);
+        let usage = my_docs::usage(state);
+        let items = my_docs::items(state, self.kind, self.sort);
+        // Rows deleted elsewhere leave the selection.
+        self.selected.retain(|u| items.iter().any(|i| i.uid == *u));
+        if all.is_empty() && my_docs::has_older(state) {
+            ui.ctx().request_repaint();
+        }
+
+        egui::Frame::new()
+            .fill(p.page_bg)
+            .inner_margin(egui::Margin::symmetric(24, 16))
+            .show(ui, |ui| {
+                ui.set_min_size(ui.available_size());
+                ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .id_salt("my-docs-scroll")
+                    .show(ui, |ui| {
+                        ui.label(
+                            RichText::new(&name)
+                                .font(theme::semibold(20.0))
+                                .color(p.text),
+                        );
+                        ui.label(
+                            RichText::new(tf(
+                                "docs.storage",
+                                &[("size", &size_text(usage.total()))],
+                            ))
+                            .color(p.text_secondary),
+                        );
+                        ui.add_space(16.0);
+                        self.tiles(ui, usage);
+                        ui.add_space(16.0);
+                        self.toolbar(ui, state, &name, &items, &mut out);
+                        ui.add_space(8.0);
+                        if items.is_empty() {
+                            ui.add_space(24.0);
+                            ui.vertical_centered(|ui| {
+                                ui.label(RichText::new(t("docs.empty")).color(p.text_secondary));
+                            });
+                        } else {
+                            let range = page_range(items.len(), self.page);
+                            match self.view {
+                                DocView::List => {
+                                    self.list(ui, state, &items[range.clone()], &name);
+                                }
+                                DocView::Grid => self.grid(ui, state, &items[range.clone()]),
+                            }
+                            self.pager(ui, items.len());
+                        }
+                    });
+            });
+        if self.confirming {
+            self.confirm(ui, &items, &mut out);
+        }
+        out
+    }
+
+    fn tiles(&mut self, ui: &mut Ui, usage: my_docs::Usage) {
+        let p = theme::palette(ui);
+        ui.label(
+            RichText::new(t("docs.by_type"))
+                .font(theme::semibold(14.0))
+                .color(p.text),
+        );
+        ui.add_space(6.0);
+        let gap = 12.0;
+        let width = ((ui.available_width() - 3.0 * gap) / 4.0).max(80.0);
+        ui.horizontal(|ui| {
+            ui.spacing_mut().item_spacing.x = gap;
+            for kind in DocKind::ALL {
+                let (rect, response) =
+                    ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
+                let active = self.kind == Some(kind);
+                let fill = if active {
+                    p.row_selected
+                } else if response.hovered() {
+                    p.row_hover
+                } else {
+                    p.surface
+                };
+                ui.painter().rect_filled(rect, 8.0, fill);
+                ui.painter().text(
+                    rect.left_top() + vec2(14.0, 14.0),
+                    Align2::LEFT_CENTER,
+                    t(kind_key(kind)),
+                    theme::semibold(13.0),
+                    p.text,
+                );
+                let bytes = usage.of(kind);
+                if bytes > 0 {
+                    ui.painter().text(
+                        rect.left_top() + vec2(14.0, 40.0),
+                        Align2::LEFT_CENTER,
+                        size_text(bytes),
+                        egui::FontId::proportional(12.0),
+                        p.text_secondary,
+                    );
+                }
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
+                    self.kind = if active { None } else { Some(kind) };
+                    self.page = 0;
+                    self.selected.clear();
+                }
+            }
+        });
+    }
+
+    fn toolbar(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        name: &str,
+        items: &[DocItem],
+        out: &mut Vec<DocsAction>,
+    ) {
+        let p = theme::palette(ui);
+        let heading = match self.kind {
+            Some(kind) => t(kind_key(kind)).to_owned(),
+            None => tf("docs.all_data", &[("name", name)]),
+        };
+        ui.label(
+            RichText::new(heading)
+                .font(theme::semibold(14.0))
+                .color(p.text),
+        );
+        ui.add_space(4.0);
+        ui.horizontal(|ui| {
+            let mut all_selected = !items.is_empty() && self.selected.len() == items.len();
+            let label = if self.selected.is_empty() {
+                t("docs.select").to_owned()
+            } else {
+                let bytes: u64 = items
+                    .iter()
+                    .filter(|i| self.selected.contains(&i.uid))
+                    .map(|i| i.size)
+                    .sum();
+                tf(
+                    "docs.selected",
+                    &[
+                        ("count", &self.selected.len().to_string()),
+                        ("size", &size_text(bytes)),
+                    ],
+                )
+            };
+            if ui
+                .add_enabled(
+                    !items.is_empty(),
+                    egui::Checkbox::new(&mut all_selected, label),
+                )
+                .changed()
+            {
+                if all_selected {
+                    self.selected = items.iter().map(|i| i.uid).collect();
+                } else {
+                    self.selected.clear();
+                }
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if self.selected.is_empty() {
+                    self.view_buttons(ui);
+                    self.sort_menu(ui);
+                } else {
+                    self.selection_buttons(ui, state, items, out);
+                }
+            });
+        });
+    }
+
+    fn view_buttons(&mut self, ui: &mut Ui) {
+        // Right to left: the grid button first.
+        for (view, key, glyph) in [
+            (DocView::Grid, "docs.view_grid", "\u{25A6}"),
+            (DocView::List, "docs.view_list", "\u{2630}"),
+        ] {
+            let active = self.view == view;
+            if ui
+                .add(egui::Button::selectable(active, glyph))
+                .on_hover_text(t(key))
+                .clicked()
+            {
+                self.view = view;
+            }
+        }
+    }
+
+    fn sort_menu(&mut self, ui: &mut Ui) {
+        egui::ComboBox::from_id_salt("my-docs-sort")
+            .selected_text(t(sort_key(self.sort)))
+            .width(220.0)
+            .show_ui(ui, |ui| {
+                for sort in DocSort::ALL {
+                    if ui
+                        .selectable_value(&mut self.sort, sort, t(sort_key(sort)))
+                        .clicked()
+                    {
+                        self.page = 0;
+                    }
+                }
+            });
+    }
+
+    /// Cancel, Delete, Jump to message, Download (drawn right to left).
+    fn selection_buttons(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        items: &[DocItem],
+        out: &mut Vec<DocsAction>,
+    ) {
+        let p = theme::palette(ui);
+        let picked: Vec<&DocItem> = items
+            .iter()
+            .filter(|i| self.selected.contains(&i.uid))
+            .collect();
+        if ui.button(t("docs.cancel_selection")).clicked() {
+            self.selected.clear();
+        }
+        if ui
+            .button(RichText::new(t("docs.delete")).color(p.error))
+            .clicked()
+        {
+            self.confirming = true;
+        }
+        let one = picked.len() == 1;
+        if ui
+            .add_enabled(one, egui::Button::new(t("docs.jump")))
+            .clicked()
+            && let (Some(item), Some(conv)) = (picked.first(), my_docs::cloud_conv(state))
+        {
+            out.push(DocsAction::Jump(conv, item.server_id.clone()));
+        }
+        if ui.button(t("docs.download")).clicked() {
+            let files: Vec<(String, String)> = picked
+                .iter()
+                .filter_map(|i| Some((i.url.clone()?, file_name(i))))
+                .collect();
+            if !files.is_empty() {
+                out.push(DocsAction::Download(files));
+            }
+            self.selected.clear();
+        }
+    }
+
+    #[expect(clippy::too_many_lines, reason = "the header and the row painter")]
+    fn list(&mut self, ui: &mut Ui, state: &State, page: &[DocItem], conv_name: &str) {
+        let p = theme::palette(ui);
+        let width = ui.available_width();
+        // Columns: check + thumb 56, name flexible, size 110, conversation 160, date 140.
+        let (size_w, conv_w, date_w) = (110.0, 160.0, 140.0);
+        let name_w = (width - 56.0 - size_w - conv_w - date_w).max(80.0);
+        let (head, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
+        let mut x = head.min.x + 56.0;
+        for (key, w, right) in [
+            ("docs.col_name", name_w, false),
+            ("docs.col_size", size_w, true),
+            ("docs.col_conv", conv_w, false),
+            ("docs.col_date", date_w, true),
+        ] {
+            let (pos, align) = if right {
+                (
+                    egui::pos2(x + w - 12.0, head.center().y),
+                    Align2::RIGHT_CENTER,
+                )
+            } else {
+                (egui::pos2(x, head.center().y), Align2::LEFT_CENTER)
+            };
+            ui.painter()
+                .text(pos, align, t(key), theme::semibold(12.0), p.text_secondary);
+            x += w;
+        }
+        ui.painter()
+            .hline(head.x_range(), head.max.y, (1.0, p.divider));
+        for item in page {
+            let (rect, response) = ui.allocate_exact_size(vec2(width, ROW_HEIGHT), Sense::click());
+            let checked = self.selected.contains(&item.uid);
+            if checked {
+                ui.painter().rect_filled(rect, 4.0, p.row_selected);
+            } else if response.hovered() {
+                ui.painter().rect_filled(rect, 4.0, p.row_hover);
+            }
+            let box_rect =
+                Rect::from_center_size(rect.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0));
+            ui.painter().rect_stroke(
+                box_rect,
+                3.0,
+                (1.5, if checked { p.primary } else { p.text_secondary }),
+                egui::StrokeKind::Inside,
+            );
+            if checked {
+                ui.painter()
+                    .rect_filled(box_rect.shrink(3.0), 1.5, p.primary);
+            }
+            let thumb =
+                Rect::from_center_size(rect.left_center() + vec2(40.0, 0.0), vec2(28.0, 28.0));
+            paint_thumb(ui, state, item, thumb, 4.0);
+            let mut x = rect.min.x + 56.0;
+            let cy = rect.center().y;
+            let name = file_name(item);
+            let shown = ui.painter().layout(
+                name,
+                egui::FontId::proportional(13.0),
+                p.text,
+                name_w - 12.0,
+            );
+            ui.painter().galley(
+                egui::pos2(x, cy - shown.size().y.min(16.0) / 2.0),
+                shown,
+                p.text,
+            );
+            x += name_w;
+            ui.painter().text(
+                egui::pos2(x + size_w - 12.0, cy),
+                Align2::RIGHT_CENTER,
+                if item.size > 0 {
+                    size_text(item.size)
+                } else {
+                    String::new()
+                },
+                egui::FontId::proportional(13.0),
+                p.text,
+            );
+            x += size_w;
+            let conv = ui.painter().layout(
+                conv_name.to_owned(),
+                egui::FontId::proportional(13.0),
+                p.text_secondary,
+                conv_w - 12.0,
+            );
+            ui.painter().galley(
+                egui::pos2(x, cy - conv.size().y.min(16.0) / 2.0),
+                conv,
+                p.text_secondary,
+            );
+            x += conv_w;
+            ui.painter().text(
+                egui::pos2(x + date_w - 12.0, cy),
+                Align2::RIGHT_CENTER,
+                date_text(item),
+                egui::FontId::proportional(13.0),
+                p.text_secondary,
+            );
+            if response
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
+                toggle(&mut self.selected, item.uid);
+            }
+        }
+    }
+
+    fn grid(&mut self, ui: &mut Ui, state: &State, page: &[DocItem]) {
+        let p = theme::palette(ui);
+        #[expect(
+            clippy::cast_sign_loss,
+            clippy::cast_possible_truncation,
+            reason = "a column count of a positive width"
+        )]
+        let per_row = ((ui.available_width() / GRID_CELL).floor() as usize).max(1);
+        for row in page.chunks(per_row) {
+            ui.horizontal(|ui| {
+                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                for item in row {
+                    let (rect, response) = ui.allocate_exact_size(
+                        vec2(GRID_CELL - 8.0, GRID_CELL - 8.0),
+                        Sense::click(),
+                    );
+                    let checked = self.selected.contains(&item.uid);
+                    ui.painter().rect_filled(rect, 8.0, p.surface);
+                    paint_thumb(
+                        ui,
+                        state,
+                        item,
+                        rect.shrink2(vec2(8.0, 8.0)).with_max_y(rect.max.y - 28.0),
+                        6.0,
+                    );
+                    let label = ui.painter().layout(
+                        file_name(item),
+                        egui::FontId::proportional(11.0),
+                        p.text,
+                        rect.width() - 12.0,
+                    );
+                    ui.painter().galley(
+                        egui::pos2(rect.min.x + 6.0, rect.max.y - 24.0),
+                        label,
+                        p.text,
+                    );
+                    if checked {
+                        ui.painter().rect_stroke(
+                            rect,
+                            8.0,
+                            (2.0, p.primary),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    if response
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        toggle(&mut self.selected, item.uid);
+                    }
+                }
+            });
+        }
+    }
+
+    /// Previous / next and "page / pages" (the original's `CloudToolPagination`).
+    fn pager(&mut self, ui: &mut Ui, len: usize) {
+        let pages = page_count(len);
+        if pages <= 1 {
+            return;
+        }
+        self.page = self.page.min(pages - 1);
+        ui.add_space(8.0);
+        ui.horizontal(|ui| {
+            if ui
+                .add_enabled(self.page > 0, egui::Button::new("\u{2039}"))
+                .clicked()
+            {
+                self.page -= 1;
+            }
+            ui.label(format!("{} / {pages}", self.page + 1));
+            if ui
+                .add_enabled(self.page + 1 < pages, egui::Button::new("\u{203A}"))
+                .clicked()
+            {
+                self.page += 1;
+            }
+        });
+    }
+
+    /// "Delete data": `STR_MY_CLOUD_DELETE_TITLE`, `STR_MY_CLOUD_DELETE_CONFIRM_DESC`.
+    fn confirm(&mut self, ui: &Ui, items: &[DocItem], out: &mut Vec<DocsAction>) {
+        let p = theme::palette(ui);
+        let picked: Vec<&DocItem> = items
+            .iter()
+            .filter(|i| self.selected.contains(&i.uid))
+            .collect();
+        let bytes: u64 = picked.iter().map(|i| i.size).sum();
+        let mut decided = None;
+        let ((), closed) = modal::show(
+            ui.ctx(),
+            "my-docs-delete",
+            t("docs.delete_title"),
+            400.0,
+            true,
+            |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.label(
+                        RichText::new(tf("docs.delete_desc", &[("size", &size_text(bytes))]))
+                            .color(p.text),
+                    );
+                });
+                ui.add_space(12.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    if ui
+                        .button(RichText::new(t("docs.delete_ok")).color(
+                            if ui.visuals().dark_mode {
+                                Color32::WHITE
+                            } else {
+                                p.error
+                            },
+                        ))
+                        .clicked()
+                    {
+                        decided = Some(true);
+                    }
+                    if ui.button(t("docs.cancel")).clicked() {
+                        decided = Some(false);
+                    }
+                });
+                ui.add_space(12.0);
+            },
+        );
+        if decided == Some(true) {
+            out.push(DocsAction::Delete(picked.iter().map(|i| i.uid).collect()));
+            self.selected.clear();
+        }
+        if decided.is_some() || closed {
+            self.confirming = false;
+        }
+    }
+
+    /// Rows that were deleted leave the selection (called after the model confirmed).
+    pub fn forget(&mut self, uids: &[u64]) {
+        for u in uids {
+            self.selected.remove(u);
+        }
+    }
+}
+
+fn toggle(selected: &mut BTreeSet<u64>, uid: u64) {
+    if !selected.remove(&uid) {
+        selected.insert(uid);
+    }
+}
+
+/// The name shown for an item: the file name, or a label for a photo or a voice message that
+/// has none.
+fn file_name(item: &DocItem) -> String {
+    let name = item.name.trim();
+    if !name.is_empty() && item.kind != DocKind::Photo {
+        return name.to_owned();
+    }
+    match item.kind {
+        DocKind::Photo => t("docs.photo_name").to_owned(),
+        DocKind::Voice => t("docs.voice_name").to_owned(),
+        DocKind::Video => t("docs.video_name").to_owned(),
+        DocKind::File => name.to_owned(),
+    }
+}
+
+fn date_text(item: &DocItem) -> String {
+    time_fmt::local_date(item.ts).map_or_else(String::new, |d| {
+        format!(
+            "{:02}/{:02}/{}",
+            chrono::Datelike::day(&d),
+            chrono::Datelike::month(&d),
+            chrono::Datelike::year(&d)
+        )
+    })
+}
+
+/// The picture of a photo or video; a tinted square with a letter for the other kinds.
+fn paint_thumb(ui: &Ui, state: &State, item: &DocItem, rect: Rect, radius: f32) {
+    let p = theme::palette(ui);
+    if let Some(texture) = item
+        .thumb_url
+        .as_deref()
+        .filter(|_| matches!(item.kind, DocKind::Photo | DocKind::Video))
+        .and_then(|u| crate::media::texture(ui, state, u))
+    {
+        egui::Image::new(&texture)
+            .corner_radius(radius)
+            .fit_to_exact_size(rect.size())
+            .paint_at(ui, rect);
+        return;
+    }
+    ui.painter().rect_filled(rect, radius, p.input_bg);
+    let glyph = match item.kind {
+        DocKind::Photo => crate::icons::IMAGE,
+        DocKind::Video => crate::icons::VIDEO,
+        DocKind::File => crate::icons::FILE,
+        DocKind::Voice => crate::icons::MICROPHONE,
+    };
+    ui.painter().text(
+        rect.center(),
+        Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::proportional((rect.height() * 0.5).clamp(12.0, 28.0)),
+        p.text_secondary,
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn pages_hold_sixty_items_and_there_is_always_one_page() {
+        assert_eq!(page_count(0), 1);
+        assert_eq!(page_count(60), 1);
+        assert_eq!(page_count(61), 2);
+        assert_eq!(page_range(130, 2), 120..130);
+        assert_eq!(page_range(130, 9), 120..130, "clamped to the last page");
+        assert_eq!(page_range(0, 0), 0..0);
+    }
+
+    #[test]
+    fn toggling_a_row_selects_and_deselects_it() {
+        let mut s = BTreeSet::new();
+        toggle(&mut s, 3);
+        assert!(s.contains(&3));
+        toggle(&mut s, 3);
+        assert!(s.is_empty());
+    }
+}

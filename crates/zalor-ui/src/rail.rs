@@ -19,6 +19,8 @@ pub enum Section {
     Contacts,
     /// The Starred tab (`SidebarTab.STAR_TAB`): the starred messages in the chat list's place.
     Starred,
+    /// The zCloud tab's My Documents page (`SidebarTab.ZCLOUD_TAB`, `SHOW_ZCLOUD_PAGE`).
+    Cloud,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -156,14 +158,16 @@ pub fn show(
         None,
     );
     let storage = tools.translate(step);
-    tile(
+    if tile(
         ui,
         storage,
         Icon::FolderCloud,
         t("rail.storage"),
-        false,
+        section == Section::Cloud,
         None,
-    );
+    ) {
+        action = Some(RailAction::Section(Section::Cloud));
+    }
     let cloud_tile = storage.translate(step);
     if tile(
         ui,
