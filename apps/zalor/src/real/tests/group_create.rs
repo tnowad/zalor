@@ -27,6 +27,11 @@ fn notices(h: &Harness, conv: &ConvId) -> Vec<String> {
 #[test]
 fn added_to_a_new_group_lists_it_at_once_then_refreshes_it() {
     let (mut h, conn) = restored();
+    // The event's unknown people (`u5`) are looked up in the background. The scripted transport
+    // answers in order whatever the URL, so without a route that lookup could take the group's
+    // answer queued below.
+    h.http
+        .route(&url::<GetMiniProfiles>(), |_| Ok(reply(ok(&json!({})))));
     h.http.push_ok(
         &url::<GetGroupInfo>(),
         200,

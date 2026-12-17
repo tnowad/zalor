@@ -85,12 +85,19 @@ impl Writer {
 
     /// Writes `cache` unless a newer snapshot is on disk or the writer is closed.
     pub(super) fn save(&self, root: &Path, uid: &str, cache: &ListCache, ticket: u64) {
+        self.run(ticket, || save(root, uid, cache));
+    }
+
+    /// Runs `write` (a file write of the snapshot that got `ticket`) unless a newer snapshot was
+    /// written already or the writer is closed. Writes are serialised, so a late one cannot
+    /// replace newer data or bring back a file removed at sign-out.
+    pub(super) fn run(&self, ticket: u64, write: impl FnOnce()) {
         let mut inner = self.0.inner.lock().unwrap_or_else(PoisonError::into_inner);
         if inner.closed || ticket <= inner.written {
             return;
         }
         inner.written = ticket;
-        save(root, uid, cache);
+        write();
     }
 
     /// No write starts after this returns (one in flight has finished): call before removing

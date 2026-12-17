@@ -166,10 +166,9 @@ impl State {
             if current
                 && !self.windows[&incoming.id].requested
                 && self.window_verified(&incoming.id)
+                && let Some(window) = self.windows.get_mut(&incoming.id)
             {
-                if let Some(window) = self.windows.get_mut(&incoming.id) {
-                    window.requested = true;
-                }
+                window.requested = true;
             }
         }
     }

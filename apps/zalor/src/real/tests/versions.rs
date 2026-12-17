@@ -267,19 +267,21 @@ fn a_failed_label_read_shows_the_stored_labels() {
 #[test]
 fn signing_out_removes_the_settings_cache() {
     let (mut h, _conn) = restored();
+    // The cache is written after each read of the login; wait for the one that holds the labels.
     let deadline = Instant::now() + WAIT;
-    while !settings_file(h.dir.path()).exists() {
+    loop {
+        let stored = fs::read(settings_file(h.dir.path()))
+            .ok()
+            .and_then(|b| serde_json::from_slice::<Value>(&b).ok());
+        if stored.is_some_and(|v| v["labels"].is_object()) {
+            break;
+        }
         assert!(
             Instant::now() < deadline,
-            "the settings cache was not written"
+            "the labels read at login were not stored"
         );
         std::thread::sleep(Duration::from_millis(5));
     }
-    let v: Value = serde_json::from_slice(&fs::read(settings_file(h.dir.path())).unwrap()).unwrap();
-    assert!(
-        v["labels"].is_object(),
-        "the labels read at login are stored"
-    );
     h.send(Command::Logout);
     h.run_until("signed out", |s, _| s.account().is_none());
     let deadline = Instant::now() + WAIT;

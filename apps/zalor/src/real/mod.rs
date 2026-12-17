@@ -184,6 +184,8 @@ struct Live<T> {
     list_cache: Mutex<zalo_client::list_cache::ListCache>,
     /// Versioned labels, quick messages, mutes, nicknames and profile stamps ([`versions_store`]).
     versions: Mutex<zalo_client::versions::VersionCache>,
+    /// Orders the settings cache's background writes and stops them at sign-out.
+    versions_writer: list_store::Writer,
     /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
     server_versions: zalo_client::versions::ServerVersions,
     /// Orders the cache's background writes and stops them at sign-out.
@@ -1504,6 +1506,7 @@ impl<P: Platform> Runner<P> {
         }
     }
 
+    #[allow(clippy::too_many_lines)] // one flow, step by step
     async fn sign_in(&mut self, session: Session, device: DeviceId, restored: bool) {
         self.end_session();
         let jar = CookieJar::from_cookies(session.cookies.iter().cloned());
@@ -1587,6 +1590,7 @@ impl<P: Platform> Runner<P> {
             names: Mutex::new(Names::new()),
             list_cache: Mutex::new(list_cache),
             versions: Mutex::new(versions),
+            versions_writer: list_store::Writer::default(),
             server_versions,
             list_writer: list_store::Writer::default(),
             group_timer: group_cache::Timer::default(),
@@ -1744,7 +1748,10 @@ impl<P: Platform> Runner<P> {
 
     async fn logout(&mut self) {
         let uid = self.live.as_ref().map(|l| l.uid.clone());
-        let list_writer = self.live.as_ref().map(|l| l.list_writer.clone());
+        let writers = self
+            .live
+            .as_ref()
+            .map(|l| [l.list_writer.clone(), l.versions_writer.clone()]);
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
@@ -1757,7 +1764,7 @@ impl<P: Platform> Runner<P> {
                     log::warn!("cannot remove the synced history: {e}");
                 }
                 // A background save still running must not bring the file back.
-                if let Some(writer) = &list_writer {
+                for writer in writers.iter().flatten() {
                     writer.close();
                 }
                 list_store::remove(&root, &uid);
@@ -2100,6 +2107,7 @@ impl<P: Platform> Runner<P> {
         false
     }
 
+    #[allow(clippy::too_many_lines)] // one flow, step by step
     fn realtime_event(&mut self, event: RealtimeEvent) {
         let Some(live) = self.live.clone() else {
             return;
@@ -2226,12 +2234,21 @@ fn group_control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &zalo_realtime:
     stale_group(live, c);
     // The account's own join lists the group itself (`group_create`); any other event
     // refetches the group at once, as the PC client does.
-    let listed = c.act == "join" && group_create::joined(live, &c.data);
-    if !listed && let Some(group) = zalo_client::content::group_event_group(&c.data) {
-        group_cache::refetch(live, group);
-    }
+    let joined = if c.act == "join" {
+        group_create::joined(live, &c.data)
+    } else {
+        None
+    };
     group_admin::control(live, c);
     live.group_event(c);
+    // The reads come last: the server's answer already holds the members this event changed,
+    // so it must reach the model after the event's own member changes (applying a join after
+    // the refreshed count counted the new members twice).
+    if let Some(group) = joined {
+        group_create::refresh_later(live, group);
+    } else if let Some(group) = zalo_client::content::group_event_group(&c.data) {
+        group_cache::refetch(live, group);
+    }
 }
 
 fn short_name(event: &RealtimeEvent) -> String {

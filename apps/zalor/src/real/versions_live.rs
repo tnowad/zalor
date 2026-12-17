@@ -49,14 +49,14 @@ impl<T: Transport + 'static> Live<T> {
         let Some(root) = self.sync_root.clone() else {
             return;
         };
-        let cache = {
+        let (ticket, cache) = {
             let mut v = self.versions();
             v.prune(now_ms());
-            v.clone()
+            (self.versions_writer.ticket(), v.clone())
         };
-        let uid = self.uid.clone();
+        let (uid, writer) = (self.uid.clone(), self.versions_writer.clone());
         drop(tokio::task::spawn_blocking(move || {
-            versions_store::save(&root, &uid, &cache);
+            writer.run(ticket, || versions_store::save(&root, &uid, &cache));
         }));
     }
 

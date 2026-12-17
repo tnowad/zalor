@@ -176,12 +176,12 @@ pub(super) async fn refresh<T: Transport + 'static>(live: &Live<T>, id: &str, op
 }
 
 /// The `join` group control (`act_type` `group`): when it adds the account (or the account
-/// created the group), the group joins the chat list from the event's own data, then is
-/// refreshed. Returns whether the event was about the account joining.
-pub(super) fn joined<T: Transport + 'static>(live: &Arc<Live<T>>, data: &Value) -> bool {
-    let Some(group) = zalo_client::content::group_event_group(data) else {
-        return false;
-    };
+/// created the group), the group joins the chat list from the event's own data. Returns the
+/// group when the event was about the account joining: the caller then calls
+/// [`refresh_later`] once the event's own effects (member joins, the system line) are emitted,
+/// so the server's member count lands after them and is not counted twice.
+pub(super) fn joined<T: Transport + 'static>(live: &Arc<Live<T>>, data: &Value) -> Option<String> {
+    let group = zalo_client::content::group_event_group(data)?;
     let me = live.uid.as_str();
     let ids: Vec<String> = data
         .get("updateMembers")
@@ -190,7 +190,7 @@ pub(super) fn joined<T: Transport + 'static>(live: &Arc<Live<T>>, data: &Value) 
         .unwrap_or_default();
     let creator = data.get("creatorId").and_then(id_of).unwrap_or_default();
     if !(ids.iter().any(|i| i == me) || creator == me) {
-        return false;
+        return None;
     }
     let name = data
         .get("groupName")
@@ -216,9 +216,13 @@ pub(super) fn joined<T: Transport + 'static>(live: &Arc<Live<T>>, data: &Value) 
             open: false,
         });
     }
+    Some(group)
+}
+
+/// Reads the group joined in [`joined`] and updates its row, in the background.
+pub(super) fn refresh_later<T: Transport + 'static>(live: &Arc<Live<T>>, group: String) {
     let live = live.clone();
     tokio::spawn(async move { refresh(&live, &group, false).await });
-    true
 }
 
 fn id_of(v: &Value) -> Option<String> {
