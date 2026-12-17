@@ -1585,7 +1585,11 @@ fn counted_unread_with(
     convs.sort_by_key(|c| std::cmp::Reverse(c.0));
     (
         total,
-        convs.into_iter().map(|(_, c)| c).take(TRAY_UNREAD_LIST).collect(),
+        convs
+            .into_iter()
+            .map(|(_, c)| c)
+            .take(TRAY_UNREAD_LIST)
+            .collect(),
     )
 }
 
@@ -2006,8 +2010,7 @@ mod tests {
         let names: Vec<_> = top.iter().map(|u| (u.conv.as_str(), u.count)).collect();
         assert_eq!(names, [("f", 6), ("e", 5), ("d", 4), ("c", 3), ("a", 1)]);
         // A mention in the muted group "g" counts it again.
-        let (count, top) =
-            counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
+        let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
         assert_eq!(count, 28 - 2);
         assert_eq!(top[0].conv.as_str(), "g");
     }

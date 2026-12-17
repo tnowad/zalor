@@ -101,10 +101,7 @@ fn video_control(_: &Context, _: &mut State, _: MediaControl) -> bool {
 
 /// What is on right now, by priority (see the module doc).
 fn now_playing(ctx: &Context, state: &State) -> Option<NowPlaying> {
-    if let Some(call) = state
-        .call()
-        .filter(|c| c.phase == CallPhase::Connected)
-    {
+    if let Some(call) = state.call().filter(|c| c.phase == CallPhase::Connected) {
         let who = call
             .group
             .as_ref()

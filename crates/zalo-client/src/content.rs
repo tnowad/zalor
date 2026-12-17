@@ -1020,26 +1020,63 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value, names: Names<'_>) -> 
     }
 }
 
-/// `group.poll`: `create` is a card with the question; votes and changes are lines.
+/// `group.poll` (Zalo PC `MSG_POLL`): every message of a poll, `create` included, is a system
+/// line ("X voted in the poll: Q"); the poll card is drawn under the newest message of the
+/// poll from the poll's detail, not from the message.
+///
+/// The line is `params.msg` (a `%1$s` actor and a `%2$s` question, as PC fills them) when the
+/// message has one, else the server's own text.
 fn poll(m: &GroupMsg, content: &Value, params: &Value, names: Names<'_>) -> Content {
-    let action = s(content, "action");
-    let label = notice_text(m, content, params, names);
     let poll_id = s(params, "pollId").parse().ok();
-    if action == "create" || action.is_empty() && s(content, "label").is_empty() {
-        Content::Poll {
-            question: or(
-                first(params, &["question"]),
-                or(first(content, &["title", "description"]), label),
-            ),
+    let question = s(params, "question");
+    let template = params.get("msg").map(localised).unwrap_or_default();
+    let label = if template.is_empty() {
+        notice_text(m, content, params, names)
+    } else {
+        poll_line(&template, m, params, &question, names)
+    };
+    if label.is_empty() {
+        // Nothing to say: a bare card with whatever question the message has.
+        return Content::Poll {
+            question: or(question, first(content, &["title", "description"])),
             event: None,
             poll_id,
-        }
+        };
+    }
+    Content::Poll {
+        question,
+        event: Some(label),
+        poll_id,
+    }
+}
+
+/// A poll message's `msg` template with `%1$s` the actor and `%2$s` the question. In an
+/// anonymous poll whose template does not name the actor "A member" leads (PC
+/// `STR_GROUP_POLL_ANONYMOUS_ACTION`).
+fn poll_line(
+    template: &str,
+    m: &GroupMsg,
+    params: &Value,
+    question: &str,
+    names: Names<'_>,
+) -> String {
+    let actor = known_name(names, m.uid_from.as_str());
+    let has_actor = template.contains("%1$s");
+    let anonymous = params.get("isAnonymous").is_some_and(|v| match v {
+        Value::Bool(b) => *b,
+        Value::Number(n) => n.as_i64() == Some(1),
+        Value::String(s) => s == "1" || s == "true",
+        _ => false,
+    });
+    let line = template
+        .replace("%2$s", question)
+        .replace("%1$s", &actor)
+        .trim()
+        .to_owned();
+    if anonymous && !has_actor {
+        format!("A member {line}")
     } else {
-        Content::Poll {
-            question: String::new(),
-            event: Some(label),
-            poll_id,
-        }
+        line
     }
 }
 

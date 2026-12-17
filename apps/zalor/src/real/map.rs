@@ -129,9 +129,26 @@ pub fn body(m: &GroupMsg, mine: bool) -> MessageBody {
     body_named(m, mine, &|_| None)
 }
 
+/// `names`, but the account's own messages name their sender "You" (PC `STR_YOU`) in the lines
+/// they make ("You voted in the poll: ...").
+fn own_name<'a>(
+    m: &'a GroupMsg,
+    mine: bool,
+    names: content::Names<'a>,
+) -> impl Fn(&str) -> Option<String> + 'a {
+    move |uid: &str| {
+        if mine && (uid == m.uid_from.as_str() || uid == "0") {
+            Some("You".to_owned())
+        } else {
+            names(uid)
+        }
+    }
+}
+
 /// `body`, with `names` for the users a system line mentions without naming them.
 pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> MessageBody {
-    let parsed = content::parse_named(m, names);
+    let own = own_name(m, mine, names);
+    let parsed = content::parse_named(m, &own);
     let quote = parsed.quote.map(|q| ReplyQuote {
         sender: opt(q.owner).map(UserId::new),
         msg: opt(q.msg_id).map(MsgId::new),
@@ -591,6 +608,32 @@ mod tests {
                 }),
                 ..Attachment::default()
             })
+        );
+    }
+
+    /// A poll notice names its actor; the account's own read "You" (PC `STR_YOU`).
+    #[test]
+    fn poll_notices_name_the_actor() {
+        let m = from_value_lenient::<GroupMsg>(json!({
+            "msgId": "1", "uidFrom": "42", "msgType": "group.poll", "ts": "1",
+            "content": {"action": "vote", "params": {"pollId": "5", "question": "Địa điểm",
+                "msg": {"en": "%1$s voted in the poll: %2$s"}}},
+        }))
+        .unwrap();
+        let line = |mine, name: &str| {
+            let names = |_: &str| Some(name.to_owned());
+            match body_named(&m, mine, &names) {
+                MessageBody::Poll(p) => (p.event.unwrap_or_default(), p.poll_id),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!(
+            line(true, "Lan"),
+            ("You voted in the poll: Địa điểm".into(), Some(5))
+        );
+        assert_eq!(
+            line(false, "Lan"),
+            ("Lan voted in the poll: Địa điểm".into(), Some(5))
         );
     }
 

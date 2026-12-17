@@ -311,7 +311,10 @@ mod tests {
         assert_eq!(v.hyperlink_color, Color32::from_rgb(0x35, 0x84, 0xe4));
         assert_eq!(v.panel_fill, DARK.surface);
         apply_accent(&ctx, None);
-        assert_eq!(ctx.style_of(Theme::Dark).visuals.hyperlink_color, DARK.primary);
+        assert_eq!(
+            ctx.style_of(Theme::Dark).visuals.hyperlink_color,
+            DARK.primary
+        );
     }
 
     #[test]

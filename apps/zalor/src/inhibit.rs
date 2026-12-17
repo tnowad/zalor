@@ -234,8 +234,7 @@ mod linux {
                 );
                 match reply {
                     Ok(reply) => {
-                        let cookie: u32 =
-                            reply.body().deserialize().map_err(|e| e.to_string())?;
+                        let cookie: u32 = reply.body().deserialize().map_err(|e| e.to_string())?;
                         return Ok(Box::new(ScreenSaverLease {
                             connection,
                             path,
@@ -286,7 +285,10 @@ mod tests {
                 return Err("no portal".into());
             }
             self.held.fetch_add(1, Ordering::SeqCst);
-            Ok(Box::new(FakeLease(self.held.clone(), self.released.clone())))
+            Ok(Box::new(FakeLease(
+                self.held.clone(),
+                self.released.clone(),
+            )))
         }
     }
 
@@ -350,7 +352,11 @@ mod tests {
         while c.held.load(Ordering::SeqCst) == 0 {
             thread::yield_now();
         }
-        assert_eq!(c.asked.load(Ordering::SeqCst), 2, "the third is never asked");
+        assert_eq!(
+            c.asked.load(Ordering::SeqCst),
+            2,
+            "the third is never asked"
+        );
         assert_eq!(c.held.load(Ordering::SeqCst), 1);
         guard.release();
         assert_eq!(c.released.load(Ordering::SeqCst), 1);

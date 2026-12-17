@@ -23,6 +23,8 @@ pub enum PollAction {
     Unvote,
     /// Open the details (voters, add an option, lock).
     Details,
+    /// Fetch the poll's details: its card in the log is due and the board does not have it.
+    Load,
 }
 
 // ---- the poll card -----------------------------------------------------------------------------
@@ -48,7 +50,10 @@ const COUNT_WIDTH: f32 = 30.0;
 
 /// The line under a poll's question: when it finishes (or that it is closed), then the settings
 /// that change how people vote.
-fn poll_subtitle(poll: &Poll, results: &PollResults) -> String {
+fn poll_subtitle(poll: &Poll, results: &PollResults, card: bool) -> String {
+    if card {
+        return card_subtitle(poll);
+    }
     let mut tags = Vec::new();
     if let Some(d) = poll.deadline {
         tags.push(tf("tools.finish_at", &[("when", &when(d))]));
@@ -65,6 +70,50 @@ fn poll_subtitle(poll: &Poll, results: &PollResults) -> String {
         tags.push(t("tools.results_after").to_owned());
     }
     tags.join(" · ")
+}
+
+/// The settings line of the card in the log, as PC's `setting-poll` lists it (`WYKB`): only what
+/// is on, in the order finish time, multiple options, hidden voters, hidden results.
+fn card_subtitle(poll: &Poll) -> String {
+    let mut tags = Vec::new();
+    if let Some(d) = poll.deadline {
+        tags.push(tf("tools.finish_at", &[("when", &when(d))]));
+    }
+    if poll.multi {
+        tags.push(t("tools.choose_multiple").to_owned());
+    }
+    if poll.anonymous {
+        tags.push(t("tools.hide_voters").to_owned());
+    }
+    if poll.hide_results {
+        tags.push(t("tools.hide_results").to_owned());
+    }
+    tags.join(" · ")
+}
+
+/// How many options the card in the log lists (PC `display_options_msg_poll`).
+const CARD_OPTIONS: usize = 3;
+
+/// The card's button, as PC picks it (`TpFm`): "View votes" once the poll is closed or when the
+/// results are hidden from someone who voted, "Change vote" after voting, else "Vote".
+pub fn card_button(poll: &Poll) -> &'static str {
+    if poll.closed || (poll.joined && poll.hide_results) {
+        t("tools.view_votes")
+    } else if poll.joined {
+        t("tools.change_vote")
+    } else {
+        t("tools.vote")
+    }
+}
+
+/// "* Remain N more options" under a card that lists only the first few.
+fn remain_text(hidden: usize) -> String {
+    let key = if hidden > 1 {
+        "tools.remain_options"
+    } else {
+        "tools.remain_option"
+    };
+    tf(key, &[("n", &hidden.to_string())])
 }
 
 /// The "N members voted" text.
@@ -95,6 +144,13 @@ struct PollLayout {
     subtitle: Option<Arc<Galley>>,
     voters: Arc<Galley>,
     options: Vec<Arc<Galley>>,
+    /// "* Remain N more options" under the listed ones (the card in the log), with its top.
+    remain: Option<(Arc<Galley>, f32)>,
+    /// "N members voted" is drawn (a card with nobody voted has no such line) ...
+    show_voters: bool,
+    /// ... and ends in a caret that opens the voters (not in anonymous polls or while the
+    /// results are hidden from someone who has not voted).
+    caret: bool,
     subtitle_y: f32,
     voters_y: f32,
     rows_y: f32,
@@ -108,6 +164,7 @@ fn layout(
     poll: &Poll,
     results: &PollResults,
     width: f32,
+    card: bool,
 ) -> PollLayout {
     let mut title =
         egui::text::LayoutJob::simple(poll.question.clone(), theme::semibold(16.0), p.text, width);
@@ -118,7 +175,7 @@ fn layout(
     }
     let title = painter.layout_job(title);
     let mut y = title.size().y;
-    let sub = poll_subtitle(poll, results);
+    let sub = poll_subtitle(poll, results, card);
     let (subtitle, subtitle_y) = if sub.is_empty() {
         (None, y)
     } else {
@@ -135,13 +192,17 @@ fn layout(
             at,
         )
     };
+    let show_voters = !card || results.voters > 0;
+    let caret = !card || !(poll.anonymous || poll.hide_results && !poll.joined);
     let voters_y = y + 15.0;
     let voters = painter.layout_no_wrap(voters_text(results), theme::regular(14.0), p.primary);
-    let rows_y = voters_y + VOTERS_LINE + 10.0;
+    let rows_y = voters_y + if show_voters { VOTERS_LINE + 10.0 } else { 0.0 };
     let reserved = |voted: bool| 24.0 + if voted { 24.0 } else { 0.0 };
+    let listed = if card { CARD_OPTIONS } else { usize::MAX };
     let options: Vec<Arc<Galley>> = results
         .rows
         .iter()
+        .take(listed)
         .map(|row| {
             one_line(
                 painter,
@@ -158,12 +219,25 @@ fn layout(
     } else {
         rows * ROW_HEIGHT + (rows - 1.0) * ROW_GAP
     };
-    let button_y = rows_y + rows_height + 9.0;
+    let mut below = rows_y + rows_height;
+    let hidden = results.rows.len().saturating_sub(options.len());
+    let remain = (hidden > 0).then(|| {
+        let at = below + 6.0;
+        below = at + SUBTITLE_LINE;
+        (
+            painter.layout_no_wrap(remain_text(hidden), theme::regular(13.0), p.text_secondary),
+            at,
+        )
+    });
+    let button_y = below + 9.0;
     PollLayout {
         title,
         subtitle,
         voters,
         options,
+        remain,
+        show_voters,
+        caret,
         subtitle_y,
         voters_y,
         rows_y,
@@ -181,6 +255,20 @@ pub fn poll_widget_height(ui: &Ui, poll: &Poll, _now: Timestamp, width: f32) -> 
         poll,
         &poll.results(),
         width,
+        false,
+    )
+    .height
+}
+
+/// The height [`poll_card`] takes `width` points wide.
+pub fn poll_card_height(ui: &Ui, poll: &Poll, width: f32) -> f32 {
+    layout(
+        ui.painter(),
+        theme::palette(ui),
+        poll,
+        &poll.results(),
+        width,
+        true,
     )
     .height
 }
@@ -201,33 +289,65 @@ fn paint_arrow(painter: &egui::Painter, center: Pos2, color: egui::Color32) {
 /// A poll as Zalo PC draws it: see the section comment above. Usable in the message log (for
 /// `group.poll` messages) as well as in the info panel and the details dialog; it is as wide as
 /// `ui`'s available width.
-#[allow(clippy::too_many_lines, reason = "one widget, drawn in order")]
 pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollAction> {
+    draw(ui, poll, now, false)
+}
+
+/// The card under a poll's newest message in the log (PC `TpFm`): the question and settings,
+/// "N members voted", the first three options (not clickable) and a "Vote" / "Change vote" /
+/// "View votes" button. Clicking anywhere on it opens the poll's details, where the vote is
+/// made.
+pub fn poll_card(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollAction> {
+    draw(ui, poll, now, true)
+}
+
+#[allow(clippy::too_many_lines, reason = "one widget, drawn in order")]
+fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollAction> {
     let p = theme::palette(ui);
     let mut action = None;
-    let open = poll.is_open(now);
+    let open = poll.is_open(now) && !card;
     let results = poll.results();
     let width = ui.available_width();
-    let l = layout(ui.painter(), p, poll, &results, width);
+    let l = layout(ui.painter(), p, poll, &results, width, card);
     let (rect, _) = ui.allocate_exact_size(vec2(width, l.height), Sense::hover());
     let at = |y: f32| Pos2::new(rect.min.x, rect.min.y + y);
     let painter = ui.painter().clone();
+    // The whole card opens the details; what sits on it (below, added later) takes the click
+    // first.
+    if card
+        && ui
+            .interact(rect, ui.scope_id().with("card"), Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+    {
+        action = Some(PollAction::Details);
+    }
     painter.galley(at(0.0), l.title.clone(), egui::Color32::PLACEHOLDER);
     if let Some(sub) = &l.subtitle {
         painter.galley(at(l.subtitle_y), sub.clone(), egui::Color32::PLACEHOLDER);
     }
     // "N members voted ›" opens the voters.
-    let voters = Rect::from_min_size(at(l.voters_y), vec2(l.voters.size().x + 22.0, VOTERS_LINE));
-    painter.galley(
-        Pos2::new(voters.min.x, voters.center().y - l.voters.size().y / 2.0),
-        l.voters.clone(),
-        egui::Color32::PLACEHOLDER,
+    let voters = Rect::from_min_size(
+        at(l.voters_y),
+        vec2(
+            l.voters.size().x + 22.0,
+            if l.show_voters { VOTERS_LINE } else { 0.0 },
+        ),
     );
-    paint_arrow(
-        &painter,
-        Pos2::new(voters.min.x + l.voters.size().x + 10.0, voters.center().y),
-        p.primary,
-    );
+    if l.show_voters {
+        painter.galley(
+            Pos2::new(voters.min.x, voters.center().y - l.voters.size().y / 2.0),
+            l.voters.clone(),
+            egui::Color32::PLACEHOLDER,
+        );
+    }
+    if l.show_voters && l.caret {
+        paint_arrow(
+            &painter,
+            Pos2::new(voters.min.x + l.voters.size().x + 10.0, voters.center().y),
+            p.primary,
+        );
+    }
     if ui
         .interact(voters, ui.scope_id().with("voters"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -237,7 +357,7 @@ pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollActio
     }
     // The options: a grey bar tinted blue up to the share of the voters.
     let bar_width = width - COUNT_WIDTH;
-    for (i, row) in results.rows.iter().enumerate() {
+    for (i, row) in results.rows.iter().take(l.options.len()).enumerate() {
         let top = l.rows_y + f32::from(u16::try_from(i).unwrap_or(0)) * (ROW_HEIGHT + ROW_GAP);
         let bar = Rect::from_min_size(at(top), vec2(bar_width, ROW_HEIGHT));
         painter.rect_filled(bar, CornerRadius::same(3), p.quote_other);
@@ -281,6 +401,9 @@ pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollActio
             action = Some(PollAction::Vote(row.id));
         }
     }
+    if let Some((remain, y)) = &l.remain {
+        painter.galley(at(*y), remain.clone(), egui::Color32::PLACEHOLDER);
+    }
     // "View votes": white, with a blue outline.
     let button = Rect::from_min_size(at(l.button_y), vec2(width, BUTTON_HEIGHT));
     let response = ui
@@ -304,7 +427,11 @@ pub fn poll_widget(ui: &mut Ui, poll: &Poll, now: Timestamp) -> Option<PollActio
     painter.text(
         button.center(),
         Align2::CENTER_CENTER,
-        t("tools.view_votes"),
+        if card {
+            card_button(poll)
+        } else {
+            t("tools.view_votes")
+        },
         theme::semibold(15.0),
         p.primary,
     );
@@ -532,6 +659,10 @@ pub fn poll_intent(conv: &ConvId, poll: PollId, action: PollAction) -> Intent {
             option,
         },
         PollAction::Unvote => Intent::Unvote {
+            conv: conv.clone(),
+            poll,
+        },
+        PollAction::Load => Intent::Refresh {
             conv: conv.clone(),
             poll,
         },

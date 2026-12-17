@@ -313,8 +313,8 @@ fn polls_notices_todos() {
     assert_eq!(
         content(&poll("create", "Lan created a poll: Ăn gì?")),
         Content::Poll {
-            question: "Lan created a poll: Ăn gì?".into(),
-            event: None,
+            question: String::new(),
+            event: Some("Lan created a poll: Ăn gì?".into()),
             poll_id: Some(3),
         }
     );
@@ -469,6 +469,78 @@ fn contact_card_with_the_uid_as_params() {
         panic!("not a contact")
     };
     assert_eq!((c.uid.as_str(), c.detail.as_str()), ("77", "0900"));
+}
+
+/// A poll message as the server sends it: `params.msg` with `%1$s` (who) and `%2$s` (the
+/// poll), the question in `params.question`.
+fn poll_template(action: &str, template: &str, extra: Value) -> GroupMsg {
+    let mut params = json!({"pollId": "1195247414", "question": "Địa điểm", "pollVer": 1,
+                            "msg": {"en": template, "vi": "x"}});
+    if let (Value::Object(o), Value::Object(e)) = (&mut params, extra) {
+        o.extend(e);
+    }
+    web("group.poll", json!({"action": action, "params": params}))
+}
+
+#[test]
+fn poll_lines_fill_in_the_actor_and_the_question() {
+    let names = |uid: &str| (uid == "42").then(|| "Đức Dũng".to_owned());
+    let line = |m: &GroupMsg| parse_named(m, &names).content;
+    let event = |text: &str| Content::Poll {
+        question: "Địa điểm".into(),
+        event: Some(text.into()),
+        poll_id: Some(1_195_247_414),
+    };
+    assert_eq!(
+        line(&poll_template(
+            "vote",
+            "%1$s voted in the poll: %2$s",
+            json!({})
+        )),
+        event("Đức Dũng voted in the poll: Địa điểm")
+    );
+    assert_eq!(
+        line(&poll_template(
+            "update",
+            "%1$s changed vote in the poll: %2$s",
+            json!({})
+        )),
+        event("Đức Dũng changed vote in the poll: Địa điểm")
+    );
+    // The account's own lines: the caller's names say "You".
+    let you = |_: &str| Some("You".to_owned());
+    let own = poll_template("vote", "%1$s voted in the poll: %2$s", json!({}));
+    assert_eq!(
+        parse_named(&own, &you).content,
+        event("You voted in the poll: Địa điểm")
+    );
+    // Anonymous: the template has no actor, "A member" leads.
+    let anon = poll_template(
+        "vote",
+        "voted in the poll: %2$s",
+        json!({"isAnonymous": true}),
+    );
+    assert_eq!(line(&anon), event("A member voted in the poll: Địa điểm"));
+}
+
+/// The shape of the real vote notices in the history cache (names sanitised): the server
+/// already wrote the line.
+#[test]
+fn poll_lines_the_server_already_wrote_are_kept() {
+    let m = synced(
+        26,
+        "Lan voted in the poll: Địa điểm",
+        json!({"action": "vote", "params": "{\"actions\":[{\"actionType\":\"action.groupchat.open.polldetail\",\"actionLabel\":\"View\"}],\"highLights\":[{\"uid\":1,\"pos\":0,\"len\":3}],\"highLightsV2\":[],\"iconType\":9,\"pollId\":\"1195247414\",\"pollVer\":1795955864808}"}),
+        json!({}),
+    );
+    assert_eq!(
+        content(&m),
+        Content::Poll {
+            question: String::new(),
+            event: Some("Lan voted in the poll: Địa điểm".into()),
+            poll_id: Some(1_195_247_414),
+        }
+    );
 }
 
 #[test]

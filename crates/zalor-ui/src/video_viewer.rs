@@ -147,7 +147,12 @@ pub fn now_playing() -> Option<NowPlaying> {
 /// Pauses the open video (a call started).
 pub fn pause() {
     VIEWER.with(|v| {
-        if let Some(p) = v.borrow_mut().session.as_mut().and_then(|s| s.player.as_mut()) {
+        if let Some(p) = v
+            .borrow_mut()
+            .session
+            .as_mut()
+            .and_then(|s| s.player.as_mut())
+        {
             p.pause();
         }
     });

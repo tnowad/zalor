@@ -12,8 +12,8 @@
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
-use zalor_ui::i18n::{t, tf};
 use zalor_model::ConvId;
+use zalor_ui::i18n::{t, tf};
 use zalor_ui::{ShellRequest, ShellSender, ShellStatus, UnreadConv};
 
 use crate::settings::SharedSettings;
@@ -250,9 +250,7 @@ mod platform {
     use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
     use ksni::{MenuItem, OfflineReason, ToolTip};
 
-    use super::{
-        DndChoice, Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t,
-    };
+    use super::{DndChoice, Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t};
 
     struct Sni {
         model: TrayModel,
@@ -660,7 +658,10 @@ mod tests {
     #[test]
     fn do_not_disturb_durations() {
         let hour = 3_600_000;
-        assert_eq!(DndChoice::OneHour.until_ms(0, clock(1_000, 600)), 1_000 + hour);
+        assert_eq!(
+            DndChoice::OneHour.until_ms(0, clock(1_000, 600)),
+            1_000 + hour
+        );
         // 22:30: tomorrow 08:00 is 9.5 hours away.
         assert_eq!(
             DndChoice::Tomorrow.until_ms(0, clock(0, 22 * 60 + 30)),

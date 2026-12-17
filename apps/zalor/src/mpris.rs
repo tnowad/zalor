@@ -80,20 +80,18 @@ impl View {
         if !n.playing {
             return base;
         }
-        let ran = i64::try_from(at.saturating_duration_since(self.at).as_micros())
-            .unwrap_or(i64::MAX);
+        let ran =
+            i64::try_from(at.saturating_duration_since(self.at).as_micros()).unwrap_or(i64::MAX);
         let end = i64::try_from(n.length_ms.saturating_mul(1000)).unwrap_or(i64::MAX);
         let pos = base.saturating_add(ran);
         if end > 0 { pos.min(end) } else { pos }
     }
 
     fn track_path(&self) -> String {
-        self.now
-            .as_ref()
-            .map_or_else(
-                || "/org/mpris/MediaPlayer2/TrackList/NoTrack".to_owned(),
-                |n| format!("/io/github/tnowad/Zalor/track/{:016x}", n.id),
-            )
+        self.now.as_ref().map_or_else(
+            || "/org/mpris/MediaPlayer2/TrackList/NoTrack".to_owned(),
+            |n| format!("/io/github/tnowad/Zalor/track/{:016x}", n.id),
+        )
     }
 
     fn metadata(&self) -> HashMap<String, OwnedValue> {
@@ -145,8 +143,14 @@ fn diff(old: &View, new: &View) -> Changes {
         (Some(a), Some(b)) => a.id == b.id && a.kind == b.kind,
         _ => false,
     };
-    let metadata = old.now.as_ref().map(|n| (n.id, &n.title, &n.artist, n.length_ms))
-        != new.now.as_ref().map(|n| (n.id, &n.title, &n.artist, n.length_ms));
+    let metadata = old
+        .now
+        .as_ref()
+        .map(|n| (n.id, &n.title, &n.artist, n.length_ms))
+        != new
+            .now
+            .as_ref()
+            .map(|n| (n.id, &n.title, &n.artist, n.length_ms));
     let seeked_us = if same_track {
         let expected = old.position_us(new.at);
         let actual = new.position_us(new.at);
@@ -363,7 +367,11 @@ impl Service {
         let changes = diff(&old, &new);
         let on = new.now.is_some();
         // The view first: the interface's getters read it while the signals go out.
-        *view(&self.shared) = if old.now == new.now { old.clone() } else { new.clone() };
+        *view(&self.shared) = if old.now == new.now {
+            old.clone()
+        } else {
+            new.clone()
+        };
         if on && self.connection.is_none() {
             self.connection = self.connect();
         } else if !on && self.connection.is_some() {
@@ -514,7 +522,10 @@ impl Players for SessionPlayers {
             .ok()
             .and_then(|r| r.body().deserialize().ok())
             .unwrap_or_default();
-        names.into_iter().filter(|n| n.starts_with(PREFIX)).collect()
+        names
+            .into_iter()
+            .filter(|n| n.starts_with(PREFIX))
+            .collect()
     }
 
     fn status(&self, name: &str) -> Option<String> {
@@ -700,7 +711,11 @@ mod tests {
 
     impl Players for Mock {
         fn names(&self) -> Vec<String> {
-            self.statuses.borrow().iter().map(|(n, _)| n.clone()).collect()
+            self.statuses
+                .borrow()
+                .iter()
+                .map(|(n, _)| n.clone())
+                .collect()
         }
 
         fn status(&self, name: &str) -> Option<String> {
@@ -712,7 +727,9 @@ mod tests {
         }
 
         fn call(&self, name: &str, method: &str) {
-            self.calls.borrow_mut().push((name.to_owned(), method.to_owned()));
+            self.calls
+                .borrow_mut()
+                .push((name.to_owned(), method.to_owned()));
         }
     }
 
@@ -727,7 +744,10 @@ mod tests {
         let paused = pause_others(&bus, "org.mpris.MediaPlayer2.zalor");
         assert_eq!(
             *bus.calls.borrow(),
-            [("org.mpris.MediaPlayer2.spotify".to_owned(), "Pause".to_owned())]
+            [(
+                "org.mpris.MediaPlayer2.spotify".to_owned(),
+                "Pause".to_owned()
+            )]
         );
         assert_eq!(paused.0, ["org.mpris.MediaPlayer2.spotify"]);
         bus.calls.borrow_mut().clear();
@@ -736,7 +756,10 @@ mod tests {
         resume(&bus, &paused);
         assert_eq!(
             *bus.calls.borrow(),
-            [("org.mpris.MediaPlayer2.spotify".to_owned(), "Play".to_owned())]
+            [(
+                "org.mpris.MediaPlayer2.spotify".to_owned(),
+                "Play".to_owned()
+            )]
         );
     }
 
@@ -825,7 +848,10 @@ mod tests {
     #[test]
     #[ignore = "needs a private session bus: dbus-run-session"]
     fn the_service_shows_the_hub_on_the_bus_and_takes_keys() {
-        assert!(private_bus(), "refusing to run on a session bus that is not private");
+        assert!(
+            private_bus(),
+            "refusing to run on a session bus that is not private"
+        );
         let hub: &'static MediaHub = Box::leak(Box::new(MediaHub::new()));
         let mut service = Service::new(hub);
         let client = Connection::session().unwrap();
@@ -877,7 +903,10 @@ mod tests {
     #[test]
     #[ignore = "needs a private session bus: dbus-run-session"]
     fn other_players_are_paused_and_resumed_over_the_bus() {
-        assert!(private_bus(), "refusing to run on a session bus that is not private");
+        assert!(
+            private_bus(),
+            "refusing to run on a session bus that is not private"
+        );
         let status = Arc::new(Mutex::new("Playing".to_owned()));
         let _mock = connection::Builder::session()
             .unwrap()

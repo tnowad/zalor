@@ -219,6 +219,8 @@ struct HeightKey {
     album_caption: u16,
     /// A "View more" pill sits above the row ([`RowSpec::more`]).
     more: bool,
+    /// The poll card under a notice ([`RowSpec::card`]).
+    card: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -258,6 +260,9 @@ struct RowSpec {
     /// The last of several vote notices on one poll folded together: a "View more" pill above
     /// it shows the others ([`fold_poll_events`]).
     more: bool,
+    /// The newest message of this poll: the poll's card is drawn under its notice
+    /// ([`latest_poll_messages`]).
+    card: Option<PollId>,
 }
 
 impl RowSpec {
@@ -279,7 +284,10 @@ impl RowSpec {
             hidden: self.hidden,
             gap: self.gap,
             width: width.round().to_bits(),
-            board: if live_poll_id(&m.body).is_some() || widget_url(&m.body).is_some() {
+            board: if live_poll_id(&m.body).is_some()
+                || widget_url(&m.body).is_some()
+                || self.card.is_some()
+            {
                 board
             } else {
                 0
@@ -287,6 +295,7 @@ impl RowSpec {
             divider: self.divider,
             album_caption: self.album_caption,
             more: self.more,
+            card: self.card.is_some(),
         }
     }
 }
@@ -440,6 +449,9 @@ struct RowLayout {
     poll_link: Option<(Arc<Galley>, PollId)>,
     /// The "View more" pill above the row ([`RowSpec::more`]).
     more: Option<Arc<Galley>>,
+    /// The card of a poll under its newest notice: the poll, and the width and height of the
+    /// content inside the card's padding.
+    poll_card: Option<(PollId, Vec2)>,
 }
 
 impl RowLayout {
@@ -651,6 +663,8 @@ pub struct MessageLog {
     /// count of changes so the rows are built again ([`fold_poll_events`]).
     expanded: HashSet<u64>,
     expanded_rev: u64,
+    /// Polls whose details were asked for because their card was due and the board lacked them.
+    asked_polls: HashSet<PollId>,
 }
 
 /// Where the log leaves the open search's highlight for the painters of its rows.
@@ -725,6 +739,18 @@ impl MessageLog {
                 &self.expanded,
                 &self.heights,
             ));
+        }
+        // The card under a poll's newest notice needs the poll: ask for the ones the board does
+        // not have (PC fetches `poll/detail` when the message renders), the newest first.
+        let mut due: Vec<(PollId, usize)> = latest_poll_messages(&messages).into_iter().collect();
+        due.sort_by_key(|&(_, at)| std::cmp::Reverse(at));
+        for (id, _) in due.into_iter().take(MAX_POLL_FETCHES) {
+            if state.group_tools().find_poll(id).is_none() && self.asked_polls.insert(id) {
+                actions.push(LogAction::Poll {
+                    poll: id,
+                    action: PollAction::Load,
+                });
+            }
         }
         let Some(rows) = self.rows.as_mut() else {
             return actions;
@@ -1094,6 +1120,10 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
     if spec.more {
         h += MORE_BLOCK;
     }
+    if spec.card.is_some() && visual == Visual::Notice {
+        // A typical poll card: question, settings, voters, three options and the button.
+        h += POLL_CARD_GAP + 250.0;
+    }
     h
 }
 
@@ -1150,6 +1180,7 @@ fn row_specs_with(
             divider: divider == Some(m.uid),
             album_caption: 0,
             more: false,
+            card: None,
         });
         prev = Some((m, date));
     }
@@ -1168,6 +1199,9 @@ fn row_specs_with(
         } else {
             GAP_OTHER_SENDER
         };
+    }
+    for (id, at) in latest_poll_messages(messages) {
+        specs[at].card = Some(id);
     }
     fold_poll_events(messages, &mut specs, expanded);
     group_albums(messages, &mut specs);
@@ -1202,10 +1236,12 @@ fn poll_event_id(body: &MessageBody) -> Option<PollId> {
     }
 }
 
-/// Notices of one poll that follow each other (no date or time separator between them) fold
-/// into the last one, which gets a "View more" pill that shows the others. The folded rows have
-/// no height; a separator that was on the first of them moves to the last. Zalo PC groups its
-/// poll notices by poll the same way.
+/// Poll notices of one poll that follow each other (nothing but notices of that poll between
+/// them) and number more than [`FOLDED_POLL_EVENTS`] fold into the last one, which gets a
+/// "View more" pill that shows the others. The folded rows have no height and no separator:
+/// only the last one's is drawn. Zalo PC does the same (`GroupPollInfoManager`
+/// `getContinuosPollInfoSection` / `getPollInfoShowStatus`, `max_info_msg_display` 2); a run
+/// that has been expanded stays expanded while it grows.
 fn fold_poll_events(messages: &[&Message], specs: &mut [RowSpec], expanded: &HashSet<u64>) {
     let mut i = 0;
     while i < messages.len() {
@@ -1214,27 +1250,45 @@ fn fold_poll_events(messages: &[&Message], specs: &mut [RowSpec], expanded: &Has
             continue;
         };
         let mut end = i + 1;
-        while end < messages.len()
-            && poll_event_id(&messages[end].body) == Some(poll)
-            && specs[end].separator.is_none()
-        {
+        while end < messages.len() && poll_event_id(&messages[end].body) == Some(poll) {
             end += 1;
         }
         let last = end - 1;
-        if last > i && !expanded.contains(&messages[last].uid) {
-            let (separator, divider) = (specs[i].separator, specs[i].divider);
+        let shown = expanded.contains(&messages[last].uid)
+            || (last > i && expanded.contains(&messages[last - 1].uid));
+        if end - i > FOLDED_POLL_EVENTS && !shown {
+            let divider = (i..=last).any(|k| specs[k].divider);
             for spec in &mut specs[i..last] {
                 spec.hidden = true;
                 spec.separator = None;
                 spec.divider = false;
                 spec.gap = 0;
+                spec.card = None;
             }
-            specs[last].separator = separator;
             specs[last].divider |= divider;
             specs[last].more = true;
         }
         i = end;
     }
+}
+
+/// Polls whose details are fetched at once for their cards (PC's fetch queue runs six).
+const MAX_POLL_FETCHES: usize = 6;
+
+/// Runs of at most this many notices of one poll are shown as they are (PC
+/// `groupPoll.max_info_msg_display`).
+const FOLDED_POLL_EVENTS: usize = 2;
+
+/// The newest message of every poll in `messages`, by row: the poll's card is drawn under it
+/// (PC `isShowPollCard`: the last message of the poll in the loaded list).
+fn latest_poll_messages(messages: &[&Message]) -> HashMap<PollId, usize> {
+    let mut latest = HashMap::new();
+    for (at, m) in messages.iter().enumerate() {
+        if let Some(id) = poll_event_id(&m.body) {
+            latest.insert(id, at);
+        }
+    }
+    latest
 }
 
 /// Consecutive photos of one album from one sender become one grid: the first row draws it
@@ -1274,6 +1328,7 @@ fn group_albums(messages: &[&Message], specs: &mut [RowSpec]) {
                     divider: false,
                     album_caption: 0,
                     more: false,
+                    card: None,
                 };
             }
         }
@@ -1493,11 +1548,21 @@ fn layout_group(
     });
     let (body, links) = match (visual, &m.body) {
         (Visual::Notice, body) if is_poll_event(body) => {
-            let (text, question) = poll_event_text(parts::notice_text(body).unwrap_or_default());
+            let asked = match body {
+                MessageBody::Poll(p) => p.question.as_str(),
+                _ => "",
+            };
+            let (text, question) =
+                poll_event_text(parts::notice_text(body).unwrap_or_default(), asked);
             let mut bold = Vec::new();
             let name = state.display_name(&m.sender);
+            let you = t("chats.you");
             if !name.is_empty() && text.starts_with(name) {
                 bold.push(0..name.len());
+            } else if m.outgoing && text.starts_with(you) {
+                bold.push(0..you.len());
+            } else if m.outgoing && text.starts_with("You") {
+                bold.push(0.."You".len());
             }
             bold.extend(question);
             (
@@ -1594,6 +1659,17 @@ fn layout_group(
             p.primary,
         )
     });
+    // The poll's card under its newest notice, when the poll is known.
+    let poll_card = (visual == Visual::Notice)
+        .then_some(spec.card)
+        .flatten()
+        .and_then(|id| {
+            let poll = state.group_tools().find_poll(id)?;
+            let w = (cards::CARD_WIDTH - 2.0 * cards::CARD_PAD)
+                .min(max_bubble - 2.0 * cards::CARD_PAD)
+                .max(160.0);
+            Some((id, vec2(w, cards::poll_card_height(ui, poll, w))))
+        });
     if matches!(visual, Visual::Notice | Visual::Hidden) {
         let bubble = if visual == Visual::Notice {
             if poll_pill {
@@ -1634,12 +1710,13 @@ fn layout_group(
             framed: false,
             pad: Vec2::ZERO,
             bubble,
-            below: 0.0,
+            below: poll_card.map_or(0.0, |(_, s)| POLL_CARD_GAP + s.y + 2.0 * cards::CARD_PAD),
             gap: f32::from(spec.gap),
             divider: spec.divider,
             poll_pill,
             poll_link,
             more,
+            poll_card,
         };
     }
     let meta = if let DeliveryStatus::Failed { .. } = m.status {
@@ -1742,6 +1819,7 @@ fn layout_group(
         poll_pill: false,
         poll_link: None,
         more,
+        poll_card: None,
     }
 }
 
@@ -1770,6 +1848,8 @@ fn quote_width(painter: &egui::Painter, state: &State, body: &MessageBody) -> f3
 
 /// Corner radius of a poll's card.
 const POLL_CARD_RADIUS: u8 = 12;
+/// Between a poll notice and the card under it (PC `mt-16`).
+const POLL_CARD_GAP: f32 = 16.0;
 
 /// Where the "View more" clicks of the frame are left for [`MessageLog::show`].
 fn expand_id() -> egui::Id {
@@ -1805,8 +1885,11 @@ const POLL_PILL_LEAD: f32 = 35.0;
 const POLL_LINK_GAP: f32 = 10.0;
 const POLL_PILL_TRAIL: f32 = 10.0;
 const POLL_PILL_EXTRA: f32 = 80.0;
-/// A question longer than this is cut in a poll notice and ends in an ellipsis.
-const POLL_NOTICE_QUESTION: usize = 24;
+/// A question longer than this is cut in a poll notice and ends in an ellipsis (PC
+/// `groupPoll.max_info_msg_question_length`) ...
+const POLL_NOTICE_QUESTION: usize = 50;
+/// ... as is one with more lines than this (`max_info_msg_lines`).
+const POLL_NOTICE_LINES: usize = 2;
 /// The "View more" pill above a folded poll notice: its height, and with the room under it.
 const MORE_HEIGHT: f32 = 30.0;
 const MORE_BLOCK: f32 = MORE_HEIGHT + 17.0;
@@ -1819,22 +1902,62 @@ fn is_poll_event(body: &MessageBody) -> bool {
     )
 }
 
-/// A poll notice's text with the question (what follows the first ": ") cut to
-/// [`POLL_NOTICE_QUESTION`] characters, and the byte range of the question in it.
-fn poll_event_text(text: &str) -> (String, Option<Range<usize>>) {
-    let Some(at) = text.find(": ") else {
-        return (text.to_owned(), None);
-    };
-    let head = &text[..at + 2];
-    let question = text[at + 2..].trim();
-    let question = if question.chars().count() > POLL_NOTICE_QUESTION {
-        let cut: String = question.chars().take(POLL_NOTICE_QUESTION).collect();
-        format!("{}\u{2026}", cut.trim_end())
+/// A poll question as a notice shows it (PC `getDisplayEllipsisText(question, 2, 50)`): at
+/// most [`POLL_NOTICE_LINES`] lines; one longer than [`POLL_NOTICE_QUESTION`] characters is cut
+/// at a word and ends in " ...".
+fn poll_question_text(question: &str) -> String {
+    let lines: Vec<&str> = question.split('\n').collect();
+    let mut shown = if lines.len() > POLL_NOTICE_LINES {
+        lines[..POLL_NOTICE_LINES].join("\n")
     } else {
         question.to_owned()
     };
-    let range = head.len()..head.len() + question.len();
-    (format!("{head}{question}"), Some(range))
+    if shown.chars().count() > POLL_NOTICE_QUESTION {
+        let mut kept = String::new();
+        for word in shown.split(' ') {
+            if kept.chars().count() + word.chars().count() >= POLL_NOTICE_QUESTION {
+                break;
+            }
+            kept.push(' ');
+            kept.push_str(word);
+        }
+        shown = if kept.is_empty() {
+            shown.chars().take(POLL_NOTICE_QUESTION).collect()
+        } else {
+            kept.trim().to_owned()
+        };
+    }
+    if shown.len() == question.len() {
+        shown
+    } else {
+        format!("{shown} ...")
+    }
+}
+
+/// A poll notice's text with its question (`question`, else what follows the first ": ") cut
+/// as [`poll_question_text`] does, and the byte range of the question in the result.
+fn poll_event_text(text: &str, question: &str) -> (String, Option<Range<usize>>) {
+    let at = if question.is_empty() {
+        text.find(": ").map(|i| i + 2)
+    } else {
+        text.find(question)
+    };
+    let Some(at) = at else {
+        return (text.to_owned(), None);
+    };
+    let full = if question.is_empty() {
+        text[at..].trim()
+    } else {
+        question
+    };
+    let shown = poll_question_text(full);
+    let end = if question.is_empty() {
+        text.len()
+    } else {
+        at + question.len()
+    };
+    let out = format!("{}{shown}{}", &text[..at], &text[end..]);
+    (out, Some(at..at + shown.len()))
 }
 
 /// Whether a notice leads with its actor (the sender's name, or "You" for the account): it then
@@ -2192,6 +2315,24 @@ fn paint_row(
                     });
                 }
             }
+            if let Some((id, size)) = layout.poll_card
+                && let Some(poll) = state.group_tools().find_poll(id)
+            {
+                let outer =
+                    Rect::from_center_size(Pos2::ZERO, size + Vec2::splat(2.0 * cards::CARD_PAD));
+                let outer = outer.translate(
+                    Pos2::new(rect.center().x, pill.max.y + POLL_CARD_GAP).to_vec2()
+                        + vec2(0.0, outer.height() / 2.0),
+                );
+                paint_bubble_frame(ui, outer, p.bubble_other, POLL_CARD_RADIUS);
+                actions.extend(paint_live_poll(
+                    ui,
+                    m,
+                    poll,
+                    outer.shrink(cards::CARD_PAD),
+                    true,
+                ));
+            }
             return actions;
         }
         _ => {}
@@ -2314,6 +2455,7 @@ fn paint_live_poll(
     m: &Message,
     poll: &zalor_model::group_tools::Poll,
     rect: Rect,
+    card: bool,
 ) -> Option<LogAction> {
     let mut child = Ui::new(
         ui.ctx().clone(),
@@ -2324,8 +2466,12 @@ fn paint_live_poll(
     );
     child.set_clip_rect(rect.intersect(ui.clip_rect()));
     let id = poll.id;
-    cards::poll_widget(&mut child, poll, time_fmt::now())
-        .map(|action| LogAction::Poll { poll: id, action })
+    let action = if card {
+        cards::poll_card(&mut child, poll, time_fmt::now())
+    } else {
+        cards::poll_widget(&mut child, poll, time_fmt::now())
+    };
+    action.map(|action| LogAction::Poll { poll: id, action })
 }
 
 /// The sender name, quote, body (text with clickable links, a picture, a file or a card),
@@ -2417,7 +2563,7 @@ fn paint_bubble_text(
             if let Some(id) = layout.live_poll
                 && let Some(poll) = state.group_tools().find_poll(id)
             {
-                actions.extend(paint_live_poll(ui, m, poll, rect));
+                actions.extend(paint_live_poll(ui, m, poll, rect, false));
             } else if let Some(card) = &layout.card {
                 parts::paint_card(ui, state, card, rect, response);
             }
@@ -3840,8 +3986,8 @@ mod tests {
         m
     }
 
-    /// Vote notices of one poll that follow each other fold into the last, which gets the
-    /// "View more" pill; the pill shows them again, and they keep a separator that was theirs.
+    /// More than two notices of one poll in a row fold into the last, which gets the "View more"
+    /// pill; the pill shows them again (Zalo PC `getContinuosPollInfoSection`).
     #[test]
     fn poll_notices_of_one_poll_fold_into_the_last() {
         let mut messages = vec![
@@ -3852,30 +3998,43 @@ mod tests {
             // Another poll, then a message: no run longer than one.
             poll_event(5, 8, 4),
             msg(6, "an", 5, false),
-            // A day later: the separator belongs to the first of the next run.
+            // Two of the same poll a day later: a run of two stays as it is.
             poll_event(7, 7, 24 * 60),
             poll_event(8, 7, 24 * 60 + 1),
+            // Three more, a time separator among them: still one run, only the last shows.
+            poll_event(9, 9, 24 * 60 + 2),
+            poll_event(10, 9, 24 * 60 + 40),
+            poll_event(11, 9, 24 * 60 + 41),
         ];
         let refs: Vec<&Message> = messages.iter().collect();
         let folded = row_specs_with(&refs, true, None, &HashSet::new());
         let hidden: Vec<bool> = folded.iter().map(|s| s.hidden).collect();
         assert_eq!(
             hidden,
-            [false, true, true, false, false, false, true, false]
+            [
+                false, true, true, false, false, false, false, false, true, true, false
+            ]
         );
         let more: Vec<bool> = folded.iter().map(|s| s.more).collect();
-        assert_eq!(more, [false, false, false, true, false, false, false, true]);
-        assert!(
-            matches!(folded[7].separator, Some(Separator::Day(_))),
-            "the day's separator moved to the notice that is shown"
+        assert_eq!(
+            more,
+            [
+                false, false, false, true, false, false, false, false, false, false, true
+            ]
         );
-        assert!(folded[6].separator.is_none());
+        assert!(
+            folded[8].separator.is_none() && folded[9].separator.is_none(),
+            "hidden rows draw no separator"
+        );
 
-        // Expanded: every notice shows, no pill.
-        let open: HashSet<u64> = [4, 8].into();
+        // Expanded: every notice shows, no pill; the run stays open when it grows.
+        let open: HashSet<u64> = [4, 11].into();
         let shown = row_specs_with(&refs, true, None, &open);
         assert!(shown.iter().all(|s| !s.hidden && !s.more));
-        assert!(matches!(shown[6].separator, Some(Separator::Day(_))));
+        let grown = [messages.as_slice(), &[poll_event(12, 9, 24 * 60 + 42)]].concat();
+        let refs: Vec<&Message> = grown.iter().collect();
+        let shown = row_specs_with(&refs, true, None, &open);
+        assert!(shown.iter().all(|s| !s.hidden && !s.more));
 
         // Notices without a poll id are never folded.
         for m in &mut messages {
@@ -3887,45 +4046,82 @@ mod tests {
         assert!(
             row_specs_with(&refs, true, None, &HashSet::new())
                 .iter()
-                .all(|s| !s.hidden && !s.more)
+                .all(|s| !s.hidden && !s.more && s.card.is_none())
         );
+    }
+
+    /// The card of a poll goes under its newest message, wherever the notices of other polls
+    /// and chat messages sit (Zalo PC `isShowPollCard`).
+    #[test]
+    fn the_poll_card_is_under_the_newest_message_of_the_poll() {
+        let messages = [
+            poll_event(1, 7, 0),
+            poll_event(2, 8, 1),
+            msg(3, "an", 2, false),
+            poll_event(4, 7, 3),
+            poll_event(5, 8, 4),
+            poll_event(6, 7, 5),
+        ];
+        let refs: Vec<&Message> = messages.iter().collect();
+        let specs = row_specs_with(&refs, true, None, &HashSet::new());
+        let cards: Vec<Option<i64>> = specs.iter().map(|s| s.card).collect();
+        assert_eq!(cards, [None, None, None, None, Some(8), Some(7)]);
     }
 
     #[test]
     fn a_folded_row_has_the_pill_in_its_height_and_the_hidden_ones_none() {
-        let messages = [poll_event(1, 7, 0), poll_event(2, 7, 1)];
+        let messages = [
+            poll_event(1, 7, 0),
+            poll_event(2, 7, 1),
+            poll_event(3, 7, 2),
+        ];
         let refs: Vec<&Message> = messages.iter().collect();
         let folded = row_specs_with(&refs, true, None, &HashSet::new());
         let plain = RowSpec {
             more: false,
-            ..folded[1]
+            ..folded[2]
         };
         assert!(
-            (estimate_height(&messages[1], folded[1], 800.0)
-                - estimate_height(&messages[1], plain, 800.0)
+            (estimate_height(&messages[2], folded[2], 800.0)
+                - estimate_height(&messages[2], plain, 800.0)
                 - MORE_BLOCK)
                 .abs()
                 < 0.01
         );
         assert_ne!(
-            folded[1].key(&messages[1], 800.0, 0),
-            plain.key(&messages[1], 800.0, 0)
+            folded[2].key(&messages[2], 800.0, 0),
+            plain.key(&messages[2], 800.0, 0)
         );
         assert!(estimate_height(&messages[0], folded[0], 800.0).abs() < 0.01);
     }
 
+    /// PC's `getDisplayEllipsisText(question, 2, 50)`.
     #[test]
     fn a_poll_notice_cuts_a_long_question() {
-        let (text, question) = poll_event_text("An voted in the poll: Which seat do you want?");
-        assert_eq!(text, "An voted in the poll: Which seat do you want?");
-        let range = question.unwrap();
-        assert_eq!(&text[range], "Which seat do you want?");
-        let (text, question) =
-            poll_event_text("An closed the poll: A question that is much too long for a pill");
-        assert_eq!(text, "An closed the poll: A question that is much\u{2026}");
-        assert_eq!(&text[question.unwrap()], "A question that is much\u{2026}");
+        // The question itself, when the message has it.
+        let (text, question) = poll_event_text(
+            "You voted in the poll: Which seat do you want?",
+            "Which seat do you want?",
+        );
+        assert_eq!(text, "You voted in the poll: Which seat do you want?");
+        assert_eq!(&text[question.unwrap()], "Which seat do you want?");
+        let long = "Which of these very different places should we all meet at for lunch?";
+        let (text, question) = poll_event_text(&format!("An closed the poll: {long}."), long);
         assert_eq!(
-            poll_event_text("No colon here"),
+            text,
+            "An closed the poll: Which of these very different places should we ...."
+        );
+        assert_eq!(
+            &text[question.unwrap()],
+            "Which of these very different places should we ..."
+        );
+        // Lines beyond the second are cut.
+        assert_eq!(poll_question_text("a\nb\nc"), "a\nb ...");
+        // A line without the question: what follows the first ": " is it.
+        let (text, question) = poll_event_text("An voted in the poll: Which seat do you want?", "");
+        assert_eq!(&text[question.unwrap()], "Which seat do you want?");
+        assert_eq!(
+            poll_event_text("No colon here", ""),
             ("No colon here".into(), None)
         );
     }

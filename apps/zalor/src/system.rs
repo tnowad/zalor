@@ -111,9 +111,7 @@ mod linux {
     fn unwrap(value: &Value<'_>) -> Value<'static> {
         match value {
             Value::Value(inner) => unwrap(inner),
-            other => other
-                .try_to_owned()
-                .map_or(Value::U32(0), Value::from),
+            other => other.try_to_owned().map_or(Value::U32(0), Value::from),
         }
     }
 
@@ -201,9 +199,7 @@ mod linux {
         }
         for message in changes {
             let message = message?;
-            let Ok((ns, key, value)) = message
-                .body()
-                .deserialize::<(String, String, OwnedValue)>()
+            let Ok((ns, key, value)) = message.body().deserialize::<(String, String, OwnedValue)>()
             else {
                 continue;
             };

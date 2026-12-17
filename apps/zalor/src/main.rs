@@ -24,9 +24,9 @@ mod call_media;
 mod dbus_extras;
 mod desktop;
 mod fake_video;
-mod launcher_search;
-mod launch;
 mod inhibit;
+mod launch;
+mod launcher_search;
 #[cfg(target_os = "linux")]
 mod mpris;
 mod notify;

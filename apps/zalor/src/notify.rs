@@ -1172,7 +1172,10 @@ mod tests {
             now_ms: 2_000,
             ..clock
         };
-        assert!(notice_allowed(&settings, &notice("c", "hi"), later), "it ended");
+        assert!(
+            notice_allowed(&settings, &notice("c", "hi"), later),
+            "it ended"
+        );
         settings.dnd_until_ms = zalor_ui::mute::FOREVER;
         assert!(!notice_allowed(&settings, &notice("c", "hi"), later));
         let ring = CallNotice::Incoming {

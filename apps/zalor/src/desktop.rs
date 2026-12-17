@@ -185,7 +185,9 @@ impl DesktopHooks for DesktopIntegration {
     }
 
     fn system_appearance(&mut self) -> Option<zalor_ui::SystemAppearance> {
-        self.system.as_ref().map(crate::system::SystemWatch::appearance)
+        self.system
+            .as_ref()
+            .map(crate::system::SystemWatch::appearance)
     }
 
     fn app_prefs_changed(&mut self, prefs: &AppPrefs) {

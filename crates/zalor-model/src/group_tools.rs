@@ -156,11 +156,12 @@ impl Poll {
         }
     }
 
-    /// The results as the widget shows them. Bars are each option's votes over the people who
-    /// voted (inferred from Zalo's mobile/PC rendering; see docs/re/group-tools.md §2.4).
+    /// The results as the widget shows them. Bars are each option's votes over the votes of all
+    /// options (Zalo PC's option list, `weight = votes / sum of votes`).
     #[allow(clippy::cast_precision_loss)] // vote counts are small
     pub fn results(&self) -> PollResults {
         let voters = self.distinct_voters();
+        let total: u32 = self.options.iter().map(|o| o.votes).sum();
         let max = self.options.iter().map(|o| o.votes).max().unwrap_or(0);
         let rows = self
             .options
@@ -169,10 +170,10 @@ impl Poll {
                 id: o.id,
                 content: o.content.clone(),
                 votes: o.votes,
-                fraction: if voters == 0 {
+                fraction: if total == 0 {
                     0.0
                 } else {
-                    (o.votes as f32 / voters as f32).min(1.0)
+                    o.votes as f32 / total as f32
                 },
                 voted: o.voted,
                 leading: max > 0 && o.votes == max,
@@ -181,7 +182,7 @@ impl Poll {
         PollResults {
             rows,
             voters,
-            votes: self.options.iter().map(|o| o.votes).sum(),
+            votes: total,
             visible: !self.hide_results || self.joined || self.closed,
         }
     }
@@ -1045,12 +1046,12 @@ mod tests {
     }
 
     #[test]
-    fn results_are_shares_of_voters() {
+    fn results_are_shares_of_all_votes() {
         let r = poll(true).results();
         assert_eq!(r.voters, 2);
         assert_eq!(r.votes, 3);
-        assert!((r.rows[0].fraction - 1.0).abs() < f32::EPSILON);
-        assert!((r.rows[1].fraction - 0.5).abs() < f32::EPSILON);
+        assert!((r.rows[0].fraction - 2.0 / 3.0).abs() < 1e-6);
+        assert!((r.rows[1].fraction - 1.0 / 3.0).abs() < 1e-6);
         assert!(r.rows[0].leading && !r.rows[1].leading && !r.rows[2].leading);
         assert!(r.visible);
     }
@@ -1076,7 +1077,7 @@ mod tests {
         }
         p.voter_count = 4;
         assert_eq!(p.results().voters, 4);
-        assert!((p.results().rows[0].fraction - 0.5).abs() < f32::EPSILON);
+        assert!((p.results().rows[0].fraction - 2.0 / 3.0).abs() < 1e-6);
     }
 
     #[test]

@@ -640,3 +640,19 @@ fn clicking_an_option_votes() {
     }
     assert_eq!(found, Some(PollAction::Vote(1)));
 }
+
+/// The log card's button, as PC picks it: Vote, Change vote, or View votes.
+#[test]
+fn the_card_button_follows_the_polls_state() {
+    use super::cards::card_button;
+    let mut p = poll();
+    p.joined = false;
+    assert_eq!(card_button(&p), "Vote");
+    p.joined = true;
+    assert_eq!(card_button(&p), "Change vote");
+    p.hide_results = true;
+    assert_eq!(card_button(&p), "View votes");
+    p.hide_results = false;
+    p.closed = true;
+    assert_eq!(card_button(&p), "View votes");
+}
