@@ -1222,7 +1222,7 @@ impl UiApp {
                             None
                         }
                         ConversationAction::Log(LogAction::LoadOlder) => {
-                            core.state_mut().request_older(conv)
+                            core.state_mut().request_older_at(conv, time_fmt::now())
                         }
                         ConversationAction::Log(LogAction::Retry(local_id)) => {
                             core.state_mut().retry_send(conv, local_id)

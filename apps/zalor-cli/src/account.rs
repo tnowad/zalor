@@ -25,10 +25,8 @@ pub fn logout() -> anyhow::Result<()> {
     let uid = store.load().ok().flatten().map(|s| s.uid);
     let had = uid.is_some();
     store.clear().context("clearing the session")?;
-    if let Ok(path) = zalo_client::realtime::FileQueueStore::default_path() {
-        zalo_client::realtime::FileQueueStore::remove(&path)
-            .context("removing the realtime queue cursors")?;
-    }
+    zalo_client::realtime::FileQueueStore::remove_all()
+        .context("removing the realtime queue cursors")?;
     // The sync identity key and the history synced from the phone (`zalor sync`).
     if let Ok(path) = SyncIdentity::default_path() {
         SyncIdentity::remove(&path).context("removing the sync identity key")?;

@@ -7,9 +7,10 @@ mod group_admin;
 mod list_actions;
 mod msg_actions;
 mod row_extras;
+mod segments;
 mod snapshot;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
-pub use snapshot::{CachedMessages, SNAPSHOT_VERSION, Snapshot};
+pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::Arc;
@@ -153,6 +154,11 @@ pub struct State {
     list: crate::list_actions::ListMeta,
     /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
+    /// Which stretches of each group's history the cloud verified ([`crate::segments`]).
+    pub(crate) segments: crate::segments::SegmentLog,
+    /// The newest time any event carried; the clock of [`State::request_older`] (the model
+    /// reads no clock).
+    pub(crate) clock: Timestamp,
     /// See [`State::changes`].
     changes: u64,
 }
@@ -681,16 +687,37 @@ impl State {
     }
 
     /// Asks for the page before the oldest loaded message, unless one is in flight, there is none,
-    /// or no loaded message has a server id to page from.
+    /// or no loaded message has a server id to page from. Uses the newest event time as "now"
+    /// (see [`Self::request_older_at`]).
     pub fn request_older(&mut self, conv: &ConvId) -> Option<Command> {
-        let window = self.windows.get_mut(conv)?;
+        let now = self.clock;
+        self.request_older_at(conv, now)
+    }
+
+    /// [`Self::request_older`] with the current time, which the cloud segment log's five-minute
+    /// polling rule needs ([`crate::segments::SegmentLog::check_scroll_top`]). The log can end
+    /// the request without a call: nothing older exists on the server (the window stops
+    /// offering older pages), or the cursor is a message learned from polling a moment ago
+    /// (nothing is requested now; scrolling up asks again).
+    pub fn request_older_at(&mut self, conv: &ConvId, now: Timestamp) -> Option<Command> {
+        let window = self.windows.get(conv)?;
         if !window.has_older || window.loading_older {
             return None;
         }
         // Without a server message there is no cursor; `before: None` would load the newest page
         // again rather than an older one.
         let before = window.oldest_server_id().cloned()?;
-        window.loading_older = true;
+        if let Some(id) = crate::segments::numeric_id(&before) {
+            let verdict = self.segments.check_scroll_top(conv, id, now);
+            if verdict.nothing_older {
+                self.windows.get_mut(conv)?.has_older = false;
+                return None;
+            }
+            if verdict.prevent_cloud {
+                return None;
+            }
+        }
+        self.windows.get_mut(conv)?.loading_older = true;
         Some(Command::LoadHistory {
             conv: conv.clone(),
             before: Some(before),
@@ -1124,6 +1151,18 @@ impl State {
                 messages,
                 has_older,
             } => self.history_loaded(&conv, messages, has_older),
+            ClientEvent::CloudPageLoaded {
+                conv,
+                before,
+                ids,
+                has_more,
+                at,
+            } => self.cloud_page_loaded(&conv, before.as_ref(), &ids, has_more, at),
+            ClientEvent::CloudSegmentsReset(convs) => {
+                for conv in &convs {
+                    self.segments.reset_old(conv);
+                }
+            }
             ClientEvent::MessageReceived { conv, message } => {
                 follow_ups = self.message_received(conv, message);
             }
@@ -1469,6 +1508,7 @@ impl State {
 
     fn message_received(&mut self, conv: ConvId, message: IncomingMessage) -> Vec<Command> {
         let mut follow_ups = Vec::new();
+        self.extend_segment(&conv, &message);
         if !self.conversations.contains_key(&conv) {
             self.insert_placeholder(&conv, &message.sender);
             follow_ups.push(Command::LoadConversations);
@@ -1584,6 +1624,7 @@ impl State {
         self.conversations.clear();
         self.order.clear();
         self.windows.clear();
+        self.segments = crate::segments::SegmentLog::default();
         self.profiles.clear();
         self.media.clear();
         self.downloads.clear();

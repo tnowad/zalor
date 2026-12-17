@@ -215,6 +215,12 @@ impl FileSessionStore {
         write_private(&self.path, &serde_json::to_vec_pretty(&file)?)
     }
 
+    /// The account id of the stored session, wherever its secrets are (the file always holds
+    /// the uid). `None` without a readable session file.
+    pub fn stored_uid(&self) -> Option<String> {
+        self.read().ok().flatten().map(|f| f.session.uid)
+    }
+
     fn remove(&self) -> Result<()> {
         match fs::remove_file(&self.path) {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),

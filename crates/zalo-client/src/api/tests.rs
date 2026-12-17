@@ -330,6 +330,20 @@ async fn get_mini_profiles() {
     assert_eq!(r["9"].zalo_name, "Nine");
 }
 
+#[test]
+fn last_msgs_cursor_keys_follow_the_preload_cache() {
+    use crate::api::conversation::thread_key;
+    assert_eq!(thread_key("123", false), "123_0");
+    assert_eq!(thread_key("456", true), "456_1");
+    let req = GetLastMsgs::with_local_ids([("1", false, "10"), ("2", true, "20"), ("", true, "9")]);
+    assert_eq!(
+        req.thread_id_local_msg_id,
+        [("1_0".into(), "10".into()), ("2_1".into(), "20".into())]
+    );
+    // The default request is still the empty map.
+    assert!(GetLastMsgs::default().thread_id_local_msg_id.is_empty());
+}
+
 #[tokio::test]
 async fn get_last_msgs() {
     let data = json!({

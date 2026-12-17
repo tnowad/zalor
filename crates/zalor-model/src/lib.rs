@@ -27,6 +27,7 @@ pub mod list_actions;
 mod pins;
 mod reactions;
 pub mod search;
+pub mod segments;
 mod state;
 pub mod template;
 pub mod text;
@@ -66,15 +67,16 @@ pub use list_actions::{
 };
 pub use pins::{PinBoard, PinnedMessage};
 pub use reactions::Reactions;
+pub use segments::{CloudSegment, SegmentLog};
 pub use state::contacts::direct_conv_id;
 pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, OnlineStatus, ReceiptLabel,
     TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CachedMessages, HISTORY_PAGE, MAX_WINDOW_MESSAGES, Media, PickedPhoto, QrLogin, QrPhase,
-    ReceiptRoster, SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot, State, VideoLoad,
-    forwardable,
+    CachedMessages, HISTORY_PAGE, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media,
+    PickedPhoto, QrLogin, QrPhase, ReceiptRoster, SNAPSHOT_VERSION, SearchHit, SendState, Session,
+    Snapshot, State, VideoLoad, forwardable,
 };
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 pub use video::{VideoFeed, VideoImage, VideoSource};

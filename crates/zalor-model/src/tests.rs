@@ -1997,21 +1997,45 @@ fn snapshot_restores_the_chat_list_and_messages_without_a_network_round() {
     assert_eq!(after, sorted, "no reordering");
 }
 
+/// A cloud page of `conv` (numeric server ids `base..base + 5`) reaches the state, history and
+/// segment log alike.
+fn cloud_page(s: &mut State, name: &str, base: i64) {
+    let ids: Vec<String> = (0..5).map(|i| (base + i).to_string()).collect();
+    s.apply(ClientEvent::CloudPageLoaded {
+        conv: conv(name),
+        before: None,
+        ids: ids.iter().map(MsgId::new).collect(),
+        has_more: true,
+        at: Timestamp(5_000),
+    });
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv(name),
+        messages: ids
+            .iter()
+            .enumerate()
+            .map(|(i, id)| incoming(id, "alice", 1000 + i64::try_from(i).unwrap(), "t"))
+            .collect(),
+        has_older: true,
+    });
+}
+
 /// A restored conversation whose newest cached message is the one the server's chat list ends
-/// with needs no history request on open (the PC client's cache-verify rule); one the list is
-/// ahead of, or that a live message touched first, still does.
+/// with, and whose cached messages the cloud segment log proves contiguous, needs no history
+/// request on open (the PC client's `isVerifiedSegment`); one the list is ahead of, one with no
+/// segment, or one a live message touched first, still does.
 #[test]
 fn a_verified_cached_page_is_not_fetched_on_open() {
     let mut s = signed_in();
-    for name in ["a", "b"] {
-        s.apply(ClientEvent::HistoryLoaded {
-            conv: conv(name),
-            messages: (0..5)
-                .map(|i| incoming(&format!("{name}{i}"), "alice", 1000 + i, "t"))
-                .collect(),
-            has_older: true,
-        });
-    }
+    cloud_page(&mut s, "a", 100);
+    cloud_page(&mut s, "b", 200);
+    // `c` was loaded without the cloud (no segment recorded).
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("c"),
+        messages: (0..5)
+            .map(|i| incoming(&format!("{}", 300 + i), "alice", 1000 + i, "t"))
+            .collect(),
+        has_older: true,
+    });
     let snapshot = s.snapshot(50).expect("signed in");
     let list_with = |name: &str, ts: i64| {
         let mut c = direct(name, "alice", ts);
@@ -2039,6 +2063,7 @@ fn a_verified_cached_page_is_not_fetched_on_open() {
     fresh.apply(ClientEvent::ConversationsLoaded(vec![
         list_with("a", 1004),
         list_with("b", 1010),
+        list_with("c", 1004),
     ]));
     let commands = fresh.open_conversation(&conv("a"));
     assert!(!asks(&commands), "{commands:?}");
@@ -2048,6 +2073,116 @@ fn a_verified_cached_page_is_not_fetched_on_open() {
         "paging back works"
     );
     assert!(asks(&fresh.open_conversation(&conv("b"))));
+    assert!(
+        asks(&fresh.open_conversation(&conv("c"))),
+        "the tip matches but nothing proves the page contiguous"
+    );
+}
+
+/// The segment log survives the cache file, `hasMore` and the 5-minute rule decide scroll-top.
+#[test]
+fn the_segment_log_gates_scrolling_back() {
+    let mut s = signed_in();
+    cloud_page(&mut s, "a", 100);
+    let mut s = {
+        let json = serde_json::to_string(&s.snapshot(50).unwrap()).unwrap();
+        let mut fresh = State::new();
+        fresh.apply(ClientEvent::Restored(Box::new(
+            serde_json::from_str::<Snapshot>(&json).unwrap(),
+        )));
+        fresh
+    };
+    let asks = |c: Option<Command>| {
+        matches!(
+            c,
+            Some(Command::LoadHistory {
+                before: Some(_),
+                ..
+            })
+        )
+    };
+    // Five minutes later the cursor (100) is inside the verified range: the page is still
+    // fetched (no local store), but a cursor newer than the newest cloud id is held back for
+    // five minutes after the newest page was learned.
+    assert!(asks(
+        s.request_older_at(&conv("a"), Timestamp(5_000 + 600_000))
+    ));
+    s.windows.get_mut(&conv("a")).unwrap().loading_older = false;
+
+    // The server says there is nothing older: scroll-top makes no call and stops offering it.
+    s.apply(ClientEvent::CloudPageLoaded {
+        conv: conv("a"),
+        before: Some(MsgId::new("100")),
+        ids: vec![MsgId::new("99"), MsgId::new("90")],
+        has_more: false,
+        at: Timestamp(6_000),
+    });
+    s.windows.get_mut(&conv("a")).unwrap().has_older = true;
+    // The oldest loaded message is 100; it is above `first_cloud_id` (90): ask.
+    assert!(asks(s.request_older_at(&conv("a"), Timestamp(900_000))));
+    s.windows.get_mut(&conv("a")).unwrap().loading_older = false;
+    // `reset_cloud_old` re-opens it, `hasMore` 0 is gone.
+    s.apply(ClientEvent::CloudSegmentsReset(vec![conv("a")]));
+    assert!(asks(s.request_older_at(&conv("a"), Timestamp(900_000))));
+}
+
+#[test]
+fn nothing_older_on_the_server_ends_scroll_top_without_a_call() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::CloudPageLoaded {
+        conv: conv("a"),
+        before: None,
+        ids: vec![MsgId::new("100"), MsgId::new("101")],
+        has_more: false,
+        at: Timestamp(1),
+    });
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![
+            incoming("100", "alice", 1, "t"),
+            incoming("101", "alice", 2, "t"),
+        ],
+        // A stale flag (restored cache): the window still offers older pages.
+        has_older: true,
+    });
+    assert!(s.messages(&conv("a")).unwrap().has_older());
+    assert_eq!(s.request_older_at(&conv("a"), Timestamp(10_000_000)), None);
+    assert!(!s.messages(&conv("a")).unwrap().has_older());
+    // `reset_cloud_old` after a fresh offer.
+    s.windows.get_mut(&conv("a")).unwrap().has_older = true;
+    s.apply(ClientEvent::CloudSegmentsReset(vec![conv("a")]));
+    assert!(
+        s.request_older_at(&conv("a"), Timestamp(10_000_000))
+            .is_some()
+    );
+}
+
+#[test]
+fn a_cursor_learned_from_polling_is_held_back_for_five_minutes() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::CloudPageLoaded {
+        conv: conv("a"),
+        before: None,
+        ids: vec![MsgId::new("100"), MsgId::new("90")],
+        has_more: true,
+        at: Timestamp(1_000),
+    });
+    // Live messages 150+ arrive but the window never held 100 (tail not adjacent): the oldest
+    // loaded id is newer than the newest cloud id.
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![incoming("150", "alice", 5, "t")],
+        has_older: true,
+    });
+    assert_eq!(
+        s.request_older_at(&conv("a"), Timestamp(1_000 + 299_999)),
+        None
+    );
+    assert!(s.messages(&conv("a")).unwrap().has_older(), "still offered");
+    assert!(
+        s.request_older_at(&conv("a"), Timestamp(1_000 + 300_000))
+            .is_some()
+    );
 }
 
 /// A live message that arrives before the list cannot prove the cached page has no gap.

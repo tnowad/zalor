@@ -28,6 +28,8 @@ use crate::session::{Session, data_dir, write_private_with};
 
 /// File name of the queue cursors inside the data directory.
 pub const QUEUE_FILE: &str = "queues.json";
+/// Directory (inside the data directory) of the per-account cursor files.
+const QUEUE_DIR: &str = "queues";
 
 /// A [`RealtimeConfig`] for `session` on `device`:
 ///
@@ -169,13 +171,35 @@ impl FileQueueStore {
         }
     }
 
-    /// `<data_dir>/queues.json`, next to the session.
+    /// `<data_dir>/queues.json`: the single shared file of earlier versions (one account at a
+    /// time). Kept only so it can be removed; cursors live in [`Self::path_for`].
     pub fn default_path() -> Result<PathBuf> {
         Ok(data_dir()?.join(QUEUE_FILE))
     }
 
+    /// `<data_dir>/queues/<uid>.json`: one file per account, like the original's per-uid
+    /// localStorage keys (`sock_msg_<uid>`, `sock_ac_<uid>`, ...; docs/re/cache-system.md), so
+    /// signing in as another account does not discard this account's cursors. A `uid` that is
+    /// not a plain id gives an error (it would be a path).
+    pub fn path_for(uid: &str) -> Result<PathBuf> {
+        if uid.is_empty() || !uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_') {
+            return Err(Error::Storage(format!("not an account id: {uid:?}")));
+        }
+        Ok(data_dir()?.join(QUEUE_DIR).join(format!("{uid}.json")))
+    }
+
     pub fn at_default_path(uid: &str) -> Result<Self> {
-        Ok(Self::open(Self::default_path()?, uid))
+        Ok(Self::open(Self::path_for(uid)?, uid))
+    }
+
+    /// Deletes every stored cursor, of every account (logout): the legacy file and the
+    /// per-account directory. Nothing stored is fine.
+    pub fn remove_all() -> Result<()> {
+        Self::remove(&Self::default_path()?)?;
+        match fs::remove_dir_all(data_dir()?.join(QUEUE_DIR)) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => Err(e.into()),
+            _ => Ok(()),
+        }
     }
 
     pub fn path(&self) -> &Path {
@@ -338,5 +362,28 @@ mod tests {
         FileQueueStore::remove(&path).unwrap();
         FileQueueStore::remove(&path).unwrap();
         assert_eq!(FileQueueStore::open(&path, "42").last_id(q), None);
+    }
+
+    #[test]
+    fn cursor_files_are_one_per_account() {
+        let a = FileQueueStore::path_for("42").unwrap();
+        let b = FileQueueStore::path_for("43").unwrap();
+        assert_ne!(a, b);
+        assert!(a.ends_with("queues/42.json"), "{a:?}");
+        assert!(FileQueueStore::path_for("../x").is_err());
+        assert!(FileQueueStore::path_for("").is_err());
+        // Two accounts at their own paths keep their own cursors.
+        let dir = TempDir::new("queues-per-uid");
+        let q = QueueId::new(510, 1);
+        let one = FileQueueStore::open(dir.path().join("42.json"), "42");
+        let two = FileQueueStore::open(dir.path().join("43.json"), "43");
+        one.set_last_id(q, "1");
+        two.set_last_id(q, "2");
+        assert_eq!(
+            FileQueueStore::open(dir.path().join("42.json"), "42")
+                .last_id(q)
+                .as_deref(),
+            Some("1")
+        );
     }
 }

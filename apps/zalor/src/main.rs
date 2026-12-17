@@ -115,9 +115,9 @@ fn model_options(fake: bool, video: &VideoFeed) -> ModelOptions {
 /// call, so the first frame is not empty (the backend then signs in and refreshes it in place),
 /// and starts saving it. `None` without a data directory.
 fn start_cache(model: &SharedModel) -> Option<cache::CacheSaver> {
-    let path = cache::default_path()?;
-    cache::restore(model, &path);
-    cache::CacheSaver::spawn(model.clone(), path)
+    let dir = cache::data_dir()?;
+    let restored = cache::restore(model, &dir);
+    cache::CacheSaver::spawn(model.clone(), dir, restored)
         .map_err(|e| log::warn!("the chat cache is not saved: {e}"))
         .ok()
 }
