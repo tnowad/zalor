@@ -189,6 +189,7 @@ fn main() -> ExitCode {
         .map(settings::load)
         .unwrap_or_default();
     log::info!("settings: {loaded:?}");
+    zalo_client::session::set_keyring_enabled(loaded.store_in_keyring);
     let ui_prefs = loaded.ui_prefs();
     // The saved language, or the system's, before any text is made.
     zalor_ui::i18n::set_language(loaded.app_prefs().effective_language());

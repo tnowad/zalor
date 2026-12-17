@@ -20,6 +20,35 @@ dialog edits).
 | Start zalor when I log in | `autostart` | See Start at login. |
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
 | Close to the tray | `close_to_tray` | |
+| Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
+
+## Login storage
+
+The session secrets (`zpw_enk`, the cookies including `zpw_sek`, the refresh token) are one
+keyring item per account: Secret Service (GNOME Keyring, KWallet, KeePassXC) through the
+`keyring` crate, service `zalor`, account `session:<uid>` (stored as the item's `service` and
+`username` attributes). `session.json` keeps only the non-secret fields (uid, device id, hosts,
+timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-client/src/session.rs`.
+
+- A keyring write counts only when it reads back identical. Otherwise (no Secret Service, locked
+  keyring, refused write) the whole session goes to `session.json`, mode 0600 in a 0700 folder.
+- At startup `SplitSessionStore::migrate` moves secrets still in the file into the keyring: write,
+  read back, compare, and only then rewrite the file without secrets (atomic rename). An
+  interrupted run leaves either the old file (secrets intact) or the new one; the next start
+  finishes it. A leftover `session.json.tmp` is deleted afterwards. A file with no secrets in it is
+  never migrated.
+- Turning the setting off moves the secrets back into the file first and deletes the keyring item
+  only after the file holds them again.
+- Logout (and signing in as another account) deletes the keyring item. If the keyring refuses the
+  delete the logout still completes and a warning is logged.
+- The status line under the switch shows where the login is: keyring, private file, or private file
+  because the keyring is unavailable. `zalor` (CLI) always follows the default (keyring when
+  available); it does not read this setting.
+- The E2EE key store's wrapping key (`e2ee:<uid>`) is separate and always uses the keyring when
+  there is one.
+- Backups never contain the session or any keyring item (`apps/zalor/src/backup.rs`: only the
+  chat caches and `settings.json` are archived). After a restore on a new machine you sign in
+  again. A restore keeps this machine's `store_in_keyring`.
 
 ## Notifications
 

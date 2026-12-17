@@ -180,6 +180,14 @@ impl DesktopHooks for DesktopIntegration {
         if (before.autostart, before.start_minimized) != (now.autostart, now.start_minimized) {
             autostart::apply(now.autostart, now.start_minimized, self.settings.clone());
         }
+        if before.store_in_keyring != now.store_in_keyring {
+            zalo_client::session::set_keyring_enabled(now.store_in_keyring);
+            // Moves the stored login now, off the UI thread (the keyring may prompt).
+            std::thread::spawn(|| match zalo_client::session::migrate_default() {
+                Ok(m) => log::info!("login storage: {m:?}"),
+                Err(e) => log::warn!("login storage: {e}"),
+            });
+        }
         // The tray's labels and ticks follow the language and the switches.
         zalor_ui::i18n::set_language(prefs.effective_language());
         if let Some(tray) = &mut self.tray {

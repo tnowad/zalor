@@ -11,6 +11,8 @@ use std::fmt;
 use std::fs;
 use std::io::Write as _;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU8, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -262,30 +264,190 @@ pub trait SecretBackend: Send + Sync {
     fn delete(&self, account: &str) -> Result<()>;
 }
 
-/// Non-secret fields in a file, secrets in a [`SecretBackend`]. If the
-/// backend fails on save (no keyring daemon, size limit), everything goes to
-/// the file instead.
+/// Whether new sessions go to the keyring (the "Store login in system keyring" setting). The
+/// desktop app sets it at startup from `settings.json`; [`default_store`] reads it.
+static KEYRING_ENABLED: AtomicBool = AtomicBool::new(true);
+/// Where the secrets of the stored session were last seen: 0 unknown or no session, 1 file,
+/// 2 keyring. Kept so the UI can show the status without touching the disk or the keyring.
+static LOCATION: AtomicU8 = AtomicU8::new(0);
+/// The keyring failed on the last attempt to use it (not running, locked, refused the write).
+static KEYRING_FAILED: AtomicBool = AtomicBool::new(false);
+/// Serialises session-store operations in this process (the UI toggling the setting must not
+/// interleave with a save or load).
+static STORE_LOCK: Mutex<()> = Mutex::new(());
+
+fn lock() -> MutexGuard<'static, ()> {
+    STORE_LOCK.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Sets the "use the keyring" preference for [`default_store`].
+pub fn set_keyring_enabled(on: bool) {
+    KEYRING_ENABLED.store(on, Ordering::Relaxed);
+}
+
+pub fn keyring_enabled() -> bool {
+    KEYRING_ENABLED.load(Ordering::Relaxed)
+}
+
+/// Where the login secrets are, as last observed; `None` before a session was seen or after
+/// logout.
+pub fn login_location() -> Option<SecretLocation> {
+    match LOCATION.load(Ordering::Relaxed) {
+        1 => Some(SecretLocation::File),
+        2 => Some(SecretLocation::Keyring),
+        _ => None,
+    }
+}
+
+/// The keyring was tried last and did not work (so the secrets are in the file).
+pub fn keyring_failed() -> bool {
+    KEYRING_FAILED.load(Ordering::Relaxed)
+}
+
+fn note_location(l: Option<SecretLocation>) {
+    LOCATION.store(
+        match l {
+            None => 0,
+            Some(SecretLocation::File) => 1,
+            Some(SecretLocation::Keyring) => 2,
+        },
+        Ordering::Relaxed,
+    );
+}
+
+/// What [`SplitSessionStore::migrate`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Migration {
+    NoSession,
+    /// Already where the preference wants it.
+    Unchanged,
+    /// Secrets moved from the file into the keyring and scrubbed from the file.
+    ToKeyring,
+    /// Secrets moved from the keyring back into the file and deleted from the keyring.
+    ToFile,
+    /// Nothing was changed, and the session is still readable as before.
+    Skipped(String),
+}
+
+/// Non-secret fields in a file, secrets in a [`SecretBackend`].
+///
+/// Rules (a bug here logs the user out, so they are strict):
+/// - a keyring write counts only if it reads back equal to what was written;
+/// - the file is switched to "secrets in keyring" only after that, and the file copy of the
+///   secrets is only removed by that same atomic rewrite;
+/// - if the keyring does not work or `use_keyring` is off, everything goes to the 0600 file;
+/// - nothing is ever deleted from the keyring before the file holds the secrets again.
 #[derive(Debug, Clone)]
 pub struct SplitSessionStore<B> {
     file: FileSessionStore,
     backend: B,
+    use_keyring: bool,
 }
 
 impl<B: SecretBackend> SplitSessionStore<B> {
     pub fn new(file: FileSessionStore, backend: B) -> Self {
-        Self { file, backend }
+        Self {
+            file,
+            backend,
+            use_keyring: true,
+        }
+    }
+
+    /// Whether secrets go to the keyring (default) or stay in the file.
+    #[must_use]
+    pub fn with_keyring(mut self, on: bool) -> Self {
+        self.use_keyring = on;
+        self
     }
 
     fn account(uid: &str) -> String {
         format!("session:{uid}")
     }
+
+    /// Writes `secrets` to the keyring and reads them back; `Ok` only if identical.
+    fn put_verified(&self, uid: &str, secrets: &SessionSecrets) -> Result<()> {
+        let account = Self::account(uid);
+        self.backend
+            .set(&account, &serde_json::to_string(secrets)?)?;
+        let back = self
+            .backend
+            .get(&account)?
+            .ok_or_else(|| Error::Storage("keyring entry missing after write".into()))?;
+        let back: SessionSecrets = serde_json::from_str(&back)?;
+        if &back == secrets {
+            Ok(())
+        } else {
+            Err(Error::Storage("keyring entry differs after write".into()))
+        }
+    }
+
+    /// A `session.json.tmp` left by an interrupted write holds a whole copy of the file.
+    fn forget_tmp(&self) {
+        let mut tmp = self.file.path().as_os_str().to_owned();
+        tmp.push(".tmp");
+        let _ = fs::remove_file(PathBuf::from(tmp));
+    }
+
+    /// Brings the stored session to where the preference wants its secrets. Idempotent; safe
+    /// to interrupt at any point (see the type docs). Never loses the secrets: on any doubt the
+    /// session is left as it was.
+    pub fn migrate(&self) -> Result<Migration> {
+        let _guard = lock();
+        let Some(f) = self.file.read()? else {
+            note_location(None);
+            return Ok(Migration::NoSession);
+        };
+        note_location(Some(f.secrets_in));
+        match (f.secrets_in, self.use_keyring) {
+            (SecretLocation::File, true) => {
+                let mut public = f.session.clone();
+                let secrets = public.take_secrets();
+                if secrets.zpw_enk.is_empty() && secrets.cookies.is_empty() {
+                    return Ok(Migration::Skipped("the file holds no secrets".into()));
+                }
+                if let Err(e) = self.put_verified(&f.session.uid, &secrets) {
+                    KEYRING_FAILED.store(true, Ordering::Relaxed);
+                    return Ok(Migration::Skipped(e.to_string()));
+                }
+                KEYRING_FAILED.store(false, Ordering::Relaxed);
+                self.file.write(&public, SecretLocation::Keyring)?;
+                note_location(Some(SecretLocation::Keyring));
+                self.forget_tmp();
+                Ok(Migration::ToKeyring)
+            }
+            (SecretLocation::Keyring, false) => {
+                let account = Self::account(&f.session.uid);
+                let secrets: SessionSecrets = match self.backend.get(&account) {
+                    Ok(Some(raw)) => serde_json::from_str(&raw)?,
+                    Ok(None) => return Ok(Migration::Skipped("no keyring entry".into())),
+                    Err(e) => return Ok(Migration::Skipped(e.to_string())),
+                };
+                let mut full = f.session;
+                full.put_secrets(secrets);
+                self.file.write(&full, SecretLocation::File)?;
+                // Only now, with the file holding them again, is the keyring copy removed.
+                let back = self.file.read()?;
+                if back.is_some_and(|b| b.secrets_in == SecretLocation::File && b.session == full)
+                    && self.backend.delete(&account).is_err()
+                {
+                    log::warn!("the keyring entry could not be removed");
+                }
+                note_location(Some(SecretLocation::File));
+                Ok(Migration::ToFile)
+            }
+            _ => Ok(Migration::Unchanged),
+        }
+    }
 }
 
 impl<B: SecretBackend> SessionStore for SplitSessionStore<B> {
     fn load(&self) -> Result<Option<Session>> {
+        let _guard = lock();
         let Some(f) = self.file.read()? else {
+            note_location(None);
             return Ok(None);
         };
+        note_location(Some(f.secrets_in));
         let mut session = f.session;
         if f.secrets_in == SecretLocation::Keyring {
             let raw = self
@@ -298,26 +460,52 @@ impl<B: SecretBackend> SessionStore for SplitSessionStore<B> {
     }
 
     fn save(&self, session: &Session) -> Result<()> {
+        let _guard = lock();
+        // The previous session's keyring item, if this replaces it.
+        let previous = self
+            .file
+            .read()
+            .ok()
+            .flatten()
+            .filter(|f| f.secrets_in == SecretLocation::Keyring)
+            .map(|f| f.session.uid);
         let mut public = session.clone();
         let secrets = public.take_secrets();
-        let account = Self::account(&session.uid);
-        if self
-            .backend
-            .set(&account, &serde_json::to_string(&secrets)?)
-            .is_ok()
-        {
-            self.file.write(&public, SecretLocation::Keyring)
+        let in_keyring = self.use_keyring && {
+            let ok = self.put_verified(&session.uid, &secrets).is_ok();
+            KEYRING_FAILED.store(!ok, Ordering::Relaxed);
+            ok
+        };
+        if in_keyring {
+            self.file.write(&public, SecretLocation::Keyring)?;
+            note_location(Some(SecretLocation::Keyring));
+            self.forget_tmp();
         } else {
-            self.file.write(session, SecretLocation::File)
+            self.file.write(session, SecretLocation::File)?;
+            note_location(Some(SecretLocation::File));
         }
+        // Housekeeping once the new state is committed: the stale entry of the replaced
+        // account, or of this one when the secrets now live in the file.
+        if let Some(old) = previous
+            && (old != session.uid || !in_keyring)
+        {
+            let _ = self.backend.delete(&Self::account(&old));
+        }
+        Ok(())
     }
 
     fn clear(&self) -> Result<()> {
-        if let Some(f) = self.file.read().ok().flatten() {
-            // Best effort: the entry may not exist.
-            let _ = self.backend.delete(&Self::account(&f.session.uid));
+        let _guard = lock();
+        if let Some(f) = self.file.read().ok().flatten()
+            && let Err(e) = self.backend.delete(&Self::account(&f.session.uid))
+        {
+            // Logging out must still take effect.
+            log::warn!("the keyring entry could not be removed: {e}");
         }
-        self.file.remove()
+        note_location(None);
+        self.file.remove()?;
+        self.forget_tmp();
+        Ok(())
     }
 }
 
@@ -373,20 +561,37 @@ impl SecretBackend for KeyringBackend {
     }
 }
 
-/// The default store at the default path: keyring-backed with the `keyring`
-/// feature, plain file otherwise.
+/// The default store at the default path: keyring-backed (with a file fallback) when the
+/// `keyring` feature is on and [`keyring_enabled`], plain file otherwise.
 pub fn default_store() -> Result<Box<dyn SessionStore>> {
     let file = FileSessionStore::at_default_path()?;
     #[cfg(feature = "keyring")]
     {
-        Ok(Box::new(SplitSessionStore::new(
-            file,
-            KeyringBackend::default(),
-        )))
+        Ok(Box::new(
+            SplitSessionStore::new(file, KeyringBackend::default()).with_keyring(keyring_enabled()),
+        ))
     }
     #[cfg(not(feature = "keyring"))]
     {
         Ok(Box::new(file))
+    }
+}
+
+/// Moves the default session's secrets to where the preference wants them (see
+/// [`SplitSessionStore::migrate`]). Blocking; call it off the UI thread.
+pub fn migrate_default() -> Result<Migration> {
+    #[cfg(feature = "keyring")]
+    {
+        SplitSessionStore::new(
+            FileSessionStore::at_default_path()?,
+            KeyringBackend::default(),
+        )
+        .with_keyring(keyring_enabled())
+        .migrate()
+    }
+    #[cfg(not(feature = "keyring"))]
+    {
+        Ok(Migration::Unchanged)
     }
 }
 
@@ -482,5 +687,301 @@ mod tests {
         assert!(fs::read_to_string(&path).unwrap().contains("\"file\""));
         assert_eq!(store.load().unwrap(), Some(sample()));
         assert_eq!(FileSessionStore::new(&path).load().unwrap(), Some(sample()));
+    }
+
+    /// A keyring that can lie on reads, drop writes silently or refuse deletes.
+    #[derive(Clone, Default)]
+    struct Flaky {
+        inner: MemorySecrets,
+        /// `get` returns a different value than was stored.
+        corrupt_reads: bool,
+        /// `set` succeeds but stores nothing (a locked collection that swallows writes).
+        drop_writes: bool,
+        fail_delete: bool,
+    }
+
+    impl SecretBackend for Flaky {
+        fn get(&self, account: &str) -> Result<Option<String>> {
+            let v = self.inner.get(account)?;
+            Ok(if self.corrupt_reads {
+                v.map(|s| s.replace("SEK", "XXX"))
+            } else {
+                v
+            })
+        }
+        fn set(&self, account: &str, secret: &str) -> Result<()> {
+            if self.drop_writes {
+                Ok(())
+            } else {
+                self.inner.set(account, secret)
+            }
+        }
+        fn delete(&self, account: &str) -> Result<()> {
+            if self.fail_delete {
+                Err(Error::Storage("locked".into()))
+            } else {
+                self.inner.delete(account)
+            }
+        }
+    }
+
+    fn file_text(path: &Path) -> String {
+        fs::read_to_string(path).unwrap()
+    }
+
+    fn has_secrets(text: &str) -> bool {
+        text.contains("SEK") || text.contains("c2VjcmV0")
+    }
+
+    #[cfg(unix)]
+    fn assert_private(path: &Path) {
+        use std::os::unix::fs::PermissionsExt;
+        assert_eq!(
+            fs::metadata(path).unwrap().permissions().mode() & 0o777,
+            0o600
+        );
+    }
+
+    /// A session file that predates the keyring (secrets in the file).
+    fn legacy(dir: &TempDir) -> PathBuf {
+        let path = dir.path().join(SESSION_FILE);
+        FileSessionStore::new(&path).save(&sample()).unwrap();
+        path
+    }
+
+    const ACCOUNT: &str = "session:123456789012345678";
+
+    #[test]
+    fn migration_moves_secrets_to_the_keyring_and_scrubs_the_file() {
+        let dir = TempDir::new("mig-ok");
+        let path = legacy(&dir);
+        let secrets = MemorySecrets::default();
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone());
+        assert!(has_secrets(&file_text(&path)));
+        assert_eq!(store.migrate().unwrap(), Migration::ToKeyring);
+        assert!(!has_secrets(&file_text(&path)));
+        assert!(!secrets.is_empty());
+        assert_eq!(store.load().unwrap(), Some(sample()));
+        #[cfg(unix)]
+        assert_private(&path);
+        // Idempotent.
+        assert_eq!(store.migrate().unwrap(), Migration::Unchanged);
+        assert_eq!(store.load().unwrap(), Some(sample()));
+    }
+
+    #[test]
+    fn migration_keeps_the_file_when_the_keyring_is_unavailable() {
+        let dir = TempDir::new("mig-fail");
+        let path = legacy(&dir);
+        let before = file_text(&path);
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), MemorySecrets::failing());
+        assert!(matches!(store.migrate().unwrap(), Migration::Skipped(_)));
+        assert_eq!(file_text(&path), before);
+        assert_eq!(store.load().unwrap(), Some(sample()));
+    }
+
+    #[test]
+    fn migration_keeps_the_file_unless_the_keyring_reads_back_identically() {
+        let dir = TempDir::new("mig-verify");
+        let path = legacy(&dir);
+        let before = file_text(&path);
+        // Reads come back altered.
+        let liar = Flaky {
+            corrupt_reads: true,
+            ..Flaky::default()
+        };
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), liar);
+        assert!(matches!(store.migrate().unwrap(), Migration::Skipped(_)));
+        assert_eq!(file_text(&path), before);
+        // Writes are swallowed: the read-back finds nothing.
+        let dropper = Flaky {
+            drop_writes: true,
+            ..Flaky::default()
+        };
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), dropper);
+        assert!(matches!(store.migrate().unwrap(), Migration::Skipped(_)));
+        assert_eq!(file_text(&path), before);
+        assert_eq!(store.load().unwrap(), Some(sample()));
+    }
+
+    #[test]
+    fn an_interrupted_migration_loses_nothing_and_resumes() {
+        let dir = TempDir::new("mig-interrupted");
+        let path = legacy(&dir);
+        let secrets = MemorySecrets::default();
+        // Interrupted after the keyring write, before the file was rewritten, with a stale
+        // temporary file from a half-done rewrite.
+        let mut copy = sample();
+        let s = copy.take_secrets();
+        secrets
+            .set(ACCOUNT, &serde_json::to_string(&s).unwrap())
+            .unwrap();
+        fs::write(dir.path().join("session.json.tmp"), file_text(&path)).unwrap();
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone());
+        // Still fully readable from the file.
+        assert_eq!(store.load().unwrap(), Some(sample()));
+        // The next start finishes the job.
+        assert_eq!(store.migrate().unwrap(), Migration::ToKeyring);
+        assert!(!has_secrets(&file_text(&path)));
+        assert!(!dir.path().join("session.json.tmp").exists());
+        assert_eq!(store.load().unwrap(), Some(sample()));
+        assert_eq!(store.migrate().unwrap(), Migration::Unchanged);
+    }
+
+    #[test]
+    fn a_stale_keyring_entry_does_not_win_over_the_file() {
+        let dir = TempDir::new("mig-stale");
+        let path = legacy(&dir);
+        let secrets = MemorySecrets::default();
+        secrets
+            .set(
+                ACCOUNT,
+                r#"{"zpw_enk":"old","cookies":[],"refresh_token":null}"#,
+            )
+            .unwrap();
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), secrets);
+        assert_eq!(store.migrate().unwrap(), Migration::ToKeyring);
+        assert_eq!(store.load().unwrap(), Some(sample()));
+    }
+
+    #[test]
+    fn a_file_without_secrets_is_not_migrated() {
+        let dir = TempDir::new("mig-empty");
+        let path = dir.path().join(SESSION_FILE);
+        let mut empty = sample();
+        empty.take_secrets();
+        FileSessionStore::new(&path).save(&empty).unwrap();
+        let secrets = MemorySecrets::default();
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone());
+        assert!(matches!(store.migrate().unwrap(), Migration::Skipped(_)));
+        assert!(secrets.is_empty());
+    }
+
+    #[test]
+    fn migrating_without_a_session_does_nothing() {
+        let dir = TempDir::new("mig-none");
+        let store = SplitSessionStore::new(
+            FileSessionStore::new(dir.path().join(SESSION_FILE)),
+            MemorySecrets::default(),
+        );
+        assert_eq!(store.migrate().unwrap(), Migration::NoSession);
+    }
+
+    #[test]
+    fn turning_the_keyring_off_moves_secrets_back_then_deletes_the_entry() {
+        let dir = TempDir::new("mig-back");
+        let path = dir.path().join(SESSION_FILE);
+        let secrets = MemorySecrets::default();
+        let on = SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone());
+        on.save(&sample()).unwrap();
+        assert!(!has_secrets(&file_text(&path)) && !secrets.is_empty());
+        let off = SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone())
+            .with_keyring(false);
+        assert_eq!(off.migrate().unwrap(), Migration::ToFile);
+        assert!(has_secrets(&file_text(&path)));
+        assert!(secrets.is_empty());
+        assert_eq!(FileSessionStore::new(&path).load().unwrap(), Some(sample()));
+        assert_eq!(off.migrate().unwrap(), Migration::Unchanged);
+        // A save while off keeps everything in the file.
+        off.save(&sample()).unwrap();
+        assert!(secrets.is_empty());
+        assert_eq!(off.load().unwrap(), Some(sample()));
+    }
+
+    #[test]
+    fn turning_the_keyring_off_with_the_entry_gone_keeps_the_file_as_is() {
+        let dir = TempDir::new("mig-back-gone");
+        let path = dir.path().join(SESSION_FILE);
+        let secrets = MemorySecrets::default();
+        SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone())
+            .save(&sample())
+            .unwrap();
+        secrets.delete(ACCOUNT).unwrap();
+        let off = SplitSessionStore::new(FileSessionStore::new(&path), secrets).with_keyring(false);
+        assert!(matches!(off.migrate().unwrap(), Migration::Skipped(_)));
+    }
+
+    #[test]
+    fn save_verifies_the_keyring_and_falls_back_to_the_private_file() {
+        let dir = TempDir::new("save-verify");
+        let path = dir.path().join(SESSION_FILE);
+        for flaky in [
+            Flaky {
+                drop_writes: true,
+                ..Flaky::default()
+            },
+            Flaky {
+                corrupt_reads: true,
+                ..Flaky::default()
+            },
+        ] {
+            let store = SplitSessionStore::new(FileSessionStore::new(&path), flaky);
+            store.save(&sample()).unwrap();
+            assert!(file_text(&path).contains("\"file\""));
+            assert_eq!(store.load().unwrap(), Some(sample()));
+            #[cfg(unix)]
+            assert_private(&path);
+        }
+    }
+
+    #[test]
+    fn a_keyring_that_stops_working_does_not_lose_a_refreshed_session() {
+        let dir = TempDir::new("save-down");
+        let path = dir.path().join(SESSION_FILE);
+        let secrets = MemorySecrets::default();
+        SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone())
+            .save(&sample())
+            .unwrap();
+        let mut newer = sample();
+        newer.refresh_token = Some("KT2".into());
+        let store = SplitSessionStore::new(
+            FileSessionStore::new(&path),
+            Flaky {
+                inner: secrets,
+                drop_writes: true,
+                ..Flaky::default()
+            },
+        );
+        store.save(&newer).unwrap();
+        assert_eq!(store.load().unwrap(), Some(newer));
+    }
+
+    #[test]
+    fn logout_deletes_the_keyring_item_and_the_file() {
+        let dir = TempDir::new("logout");
+        let path = dir.path().join(SESSION_FILE);
+        let secrets = MemorySecrets::default();
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone());
+        store.save(&sample()).unwrap();
+        fs::write(dir.path().join("session.json.tmp"), "leftover").unwrap();
+        store.clear().unwrap();
+        assert!(secrets.is_empty());
+        assert!(!path.exists() && !dir.path().join("session.json.tmp").exists());
+        assert_eq!(store.load().unwrap(), None);
+        // Twice is fine, and a locked keyring does not keep the user signed in.
+        store.clear().unwrap();
+        let locked = Flaky {
+            fail_delete: true,
+            ..Flaky::default()
+        };
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), locked);
+        store.save(&sample()).unwrap();
+        store.clear().unwrap();
+        assert!(!path.exists());
+    }
+
+    #[test]
+    fn signing_in_as_another_account_removes_the_old_account_entry() {
+        let dir = TempDir::new("switch");
+        let path = dir.path().join(SESSION_FILE);
+        let secrets = MemorySecrets::default();
+        let store = SplitSessionStore::new(FileSessionStore::new(&path), secrets.clone());
+        store.save(&sample()).unwrap();
+        let mut other = sample();
+        other.uid = "999".into();
+        store.save(&other).unwrap();
+        assert_eq!(secrets.get(ACCOUNT).unwrap(), None);
+        assert!(secrets.get("session:999").unwrap().is_some());
+        assert_eq!(store.load().unwrap(), Some(other));
     }
 }

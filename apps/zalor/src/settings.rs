@@ -56,6 +56,9 @@ pub struct Settings {
     pub mutes_synced: bool,
     /// The main window's normal placement, restored at startup.
     pub window: zalor_ui::WindowState,
+    /// Keep the login secrets in the system keyring (Secret Service) instead of the session
+    /// file; the file is the fallback when no keyring is available.
+    pub store_in_keyring: bool,
 }
 
 impl Settings {
@@ -88,6 +91,8 @@ impl Settings {
             start_minimized: self.start_minimized,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
+            keyring: self.store_in_keyring,
+            login_storage: login_storage(),
         }
     }
 
@@ -109,6 +114,7 @@ impl Settings {
         self.start_minimized = prefs.start_minimized;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
+        self.store_in_keyring = prefs.keyring;
     }
 
     /// Takes the window's layout preferences.
@@ -156,7 +162,21 @@ impl Default for Settings {
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             window: zalor_ui::WindowState::default(),
+            store_in_keyring: true,
         }
+    }
+}
+
+/// Where the login secrets are right now, for the Settings status line.
+fn login_storage() -> zalor_ui::LoginStorage {
+    use zalo_client::session::{SecretLocation, keyring_failed, login_location};
+    match login_location() {
+        None => zalor_ui::LoginStorage::None,
+        Some(SecretLocation::Keyring) => zalor_ui::LoginStorage::Keyring,
+        Some(SecretLocation::File) if keyring_failed() => {
+            zalor_ui::LoginStorage::FileKeyringUnavailable
+        }
+        Some(SecretLocation::File) => zalor_ui::LoginStorage::File,
     }
 }
 
@@ -317,6 +337,7 @@ mod tests {
                 mutes
             },
             mutes_synced: true,
+            store_in_keyring: false,
             window: zalor_ui::WindowState {
                 position: Some([120, 80]),
                 size: [1440, 900],

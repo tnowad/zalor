@@ -118,6 +118,15 @@ impl Platform for SystemPlatform {
     type Connector = TungsteniteConnector;
 
     fn load_session(&self) -> zalo_client::Result<Option<Session>> {
+        // Secrets still in the file move to the keyring (or back) first; a failure leaves the
+        // session as it was, so the load below still works.
+        match zalo_client::session::migrate_default() {
+            Ok(zalo_client::session::Migration::Skipped(why)) => {
+                log::warn!("the login stays where it was: {why}");
+            }
+            Ok(m) => log::info!("login storage: {m:?}"),
+            Err(e) => log::warn!("login storage: {e}"),
+        }
         default_store()?.load()
     }
 

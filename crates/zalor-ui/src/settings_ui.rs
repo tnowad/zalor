@@ -14,7 +14,9 @@ use chrono::{Local, TimeZone};
 use egui::{RichText, Ui};
 use zalor_model::{ConvId, State};
 
-use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice, format_minute, parse_minute};
+use crate::app_prefs::{
+    AppPrefs, LoginStorage, NotifyPrefs, ThemeChoice, format_minute, parse_minute,
+};
 use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
 use crate::dialogs::{DialogAction, card, zoom_row};
 use crate::i18n::{Lang, t, tf};
@@ -235,6 +237,24 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
             t("settings.close_to_tray"),
             Some(t("settings.close_to_tray_hint")),
             true,
+        );
+    });
+    card(ui, t("settings.security"), |ui| {
+        switch(
+            ui,
+            &mut prefs.keyring,
+            t("settings.keyring"),
+            Some(t("settings.keyring_hint")),
+            true,
+        );
+        note(
+            ui,
+            t(match prefs.login_storage {
+                LoginStorage::None => "settings.keyring_status_none",
+                LoginStorage::Keyring => "settings.keyring_status_keyring",
+                LoginStorage::File => "settings.keyring_status_file",
+                LoginStorage::FileKeyringUnavailable => "settings.keyring_status_unavailable",
+            }),
         );
     });
 }

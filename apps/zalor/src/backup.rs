@@ -536,6 +536,8 @@ impl BackupRunner {
                 {
                     restored.autostart = kept.autostart;
                     restored.start_minimized = kept.start_minimized;
+                    // Where this machine keeps the login is not the backup's to decide.
+                    restored.store_in_keyring = kept.store_in_keyring;
                     if let Ok(data) = serde_json::to_vec_pretty(&restored) {
                         return (name, data);
                     }

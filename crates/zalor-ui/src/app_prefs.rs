@@ -140,6 +140,24 @@ pub struct AppPrefs {
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
     pub mutes_synced: bool,
+    /// "Store login in system keyring".
+    pub keyring: bool,
+    /// Where the login is stored right now (a status line; the app fills it in).
+    pub login_storage: LoginStorage,
+}
+
+/// Where the login secrets are, for the Settings status line.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum LoginStorage {
+    /// Not signed in (or not known yet).
+    #[default]
+    None,
+    /// In the system keyring.
+    Keyring,
+    /// In a private file, by choice.
+    File,
+    /// In a private file because the keyring is not available or locked.
+    FileKeyringUnavailable,
 }
 
 impl AppPrefs {
