@@ -50,6 +50,7 @@ use crate::group_tools::cards::{self, PollAction};
 use crate::log_extras::{self as extras, DayPill, Highlight};
 use crate::log_geometry::{Anchor, Geometry};
 use crate::message_parts::{self as parts, CardLayout, QUOTE_GAP, QUOTE_HEIGHT};
+use crate::msg_select;
 use crate::reactions::{self, Pick};
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, media, time_fmt};
@@ -673,6 +674,8 @@ impl MessageLog {
     )]
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<LogAction> {
         let mut actions = Vec::new();
+        msg_select::sync_conv(ui.ctx(), conv.as_str());
+        msg_select::clear_on_press(ui.ctx());
         let Some(window) = state.messages(conv) else {
             ui.centered_and_justified(Ui::spinner);
             return actions;
@@ -863,6 +866,12 @@ impl MessageLog {
             #[cfg(not(test))]
             let _ = shown;
         });
+
+        msg_select::apply_click(ui.ctx(), &rows.uids);
+        msg_select::copy_shortcut(ui.ctx());
+        if let Some(uids) = msg_select::action_bar(ui.ctx(), state, &messages, output.inner_rect) {
+            actions.extend(uids.into_iter().map(LogAction::DeleteForMe));
+        }
 
         let folded: Vec<u64> = ui
             .data_mut(|d| d.remove_temp::<Vec<u64>>(expand_id()))
@@ -2241,13 +2250,20 @@ fn paint_row(
             egui::StrokeKind::Outside,
         );
     }
-    let response = ui.interact(
-        bubble,
-        ui.scope_id().with(("bubble", m.uid)),
-        Sense::click(),
-    );
+    // Text bubbles also take drags (selecting text); the rest only clicks.
+    let sense = if matches!(layout.visual, Visual::Text) {
+        Sense::click_and_drag()
+    } else {
+        Sense::click()
+    };
+    let response = ui.interact(bubble, ui.scope_id().with(("bubble", m.uid)), sense);
     let mut actions = paint_bubble_text(ui, state, conv, group, layout, bubble, &response);
     actions.extend(paint_below(ui, state, m, spec, layout, bubble));
+    if msg_select::multi_active(ui.ctx()) {
+        // Selection mode: the whole row toggles; no hover buttons or menu.
+        msg_select::row_overlay(ui, m.uid, rect, bubble);
+        return actions;
+    }
     actions.extend(hover_actions(ui, state, conv, m, bubble, &response));
     actions
 }
@@ -2345,6 +2361,7 @@ fn paint_bubble_text(
     let body_pos = Pos2::new(bubble.min.x + pad.x, y);
     match layout.visual {
         Visual::Text => {
+            msg_select::text_gestures(ui, m.uid, &layout.body, body_pos, response, &layout.links);
             paint_highlight(ui, &layout.body, body_pos, m.uid);
             painter.galley(body_pos, layout.body.clone(), Color32::PLACEHOLDER);
             crate::emoji_art::paint(painter, &layout.body, body_pos, theme::palette(ui).text);
@@ -2907,9 +2924,9 @@ fn hover_actions(
         let more = menu_button(ui, more_id, buttons[1], icons::DOTS_THREE, t("common.more"));
         egui::Popup::menu(&more)
             .align(egui::RectAlign::TOP_START)
-            .show(|ui| menu_items(ui, state, conv, m, has_mine, &mut actions));
+            .show(|ui| menu_items(ui, state, conv, m, has_mine, false, &mut actions));
     }
-    response.context_menu(|ui| menu_items(ui, state, conv, m, has_mine, &mut actions));
+    response.context_menu(|ui| menu_items(ui, state, conv, m, has_mine, true, &mut actions));
     actions
 }
 
@@ -2921,9 +2938,16 @@ fn menu_items(
     conv: &ConvId,
     m: &Message,
     has_mine: bool,
+    right_click: bool,
     actions: &mut Vec<LogAction>,
 ) {
     let reactable = m.server_id.is_some();
+    // What was under the pointer at the right-click: a link, or the selected text.
+    let found = if right_click {
+        msg_select::menu_ctx(ui.ctx(), m.uid)
+    } else {
+        msg_select::MenuCtx::default()
+    };
     let pinned = m
         .server_id
         .as_ref()
@@ -2975,10 +2999,30 @@ fn menu_items(
         actions.push(LogAction::Forward(m.uid));
         ui.close();
     }
+    if let Some(url) = &found.link {
+        if ui.button(t("msg.open_link")).clicked() {
+            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            ui.close();
+        }
+        if ui.button(t("common.copy_link")).clicked() {
+            ui.ctx().copy_text(url.clone());
+            ui.close();
+        }
+    }
+    if let Some(text) = &found.selected
+        && ui.button(t("msg.copy_selected")).clicked()
+    {
+        ui.ctx().copy_text(text.clone());
+        ui.close();
+    }
     if let Some(text) = m.body.text()
         && ui.button(t("parts.copy_text")).clicked()
     {
         ui.ctx().copy_text(text.to_owned());
+        ui.close();
+    }
+    if !matches!(m.body, MessageBody::Notice(_)) && ui.button(t("msg.select")).clicked() {
+        msg_select::begin(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
     }
     attachment_items(ui, m, actions);
@@ -3969,6 +4013,157 @@ mod tests {
         });
         out.textures_delta.clear();
         actions
+    }
+
+    /// One frame with `events`; the platform commands it produced.
+    fn frame_with(
+        ctx: &egui::Context,
+        log: &mut MessageLog,
+        state: &State,
+        events: Vec<egui::Event>,
+    ) -> Vec<egui::output::OutputCommand> {
+        let raw = egui::RawInput {
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+            events,
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(raw, |ui| {
+            log.show(ui, state, &ConvId::new("a"));
+        });
+        out.textures_delta.clear();
+        out.platform_output.commands
+    }
+
+    fn pointer(pos: Pos2, pressed: bool) -> egui::Event {
+        egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        }
+    }
+
+    fn text_state(text: &str) -> State {
+        use zalor_model::{ClientEvent, ConversationKind};
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(account()));
+        state.apply(ClientEvent::ConversationsLoaded(vec![
+            zalor_model::Conversation::new(
+                ConvId::new("a"),
+                ConversationKind::Group { member_count: 3 },
+                "a",
+            ),
+        ]));
+        let mut m = incoming(1, 1_700_000_000_000);
+        m.body = MessageBody::Text(text.into());
+        state.apply(ClientEvent::HistoryLoaded {
+            conv: ConvId::new("a"),
+            messages: vec![m],
+            has_older: false,
+        });
+        state
+    }
+
+    #[test]
+    fn dragging_across_text_selects_it_and_a_link_click_opens() {
+        let state = text_state("see https://example.com/x now");
+        let ctx = harness();
+        let mut log = MessageLog::default();
+        for _ in 0..4 {
+            frame_with(&ctx, &mut log, &state, vec![]);
+        }
+        // Drag along the bubble at the bottom of the log.
+        let mut selected = None;
+        for y in (270_u16..330).step_by(4) {
+            let y = f32::from(y);
+            let at = |x: f32| Pos2::new(x, y);
+            frame_with(
+                &ctx,
+                &mut log,
+                &state,
+                vec![egui::Event::PointerMoved(at(90.0))],
+            );
+            frame_with(&ctx, &mut log, &state, vec![pointer(at(90.0), true)]);
+            frame_with(
+                &ctx,
+                &mut log,
+                &state,
+                vec![egui::Event::PointerMoved(at(150.0))],
+            );
+            frame_with(
+                &ctx,
+                &mut log,
+                &state,
+                vec![egui::Event::PointerMoved(at(200.0))],
+            );
+            frame_with(&ctx, &mut log, &state, vec![pointer(at(200.0), false)]);
+            if let Some(text) = msg_select::selected_text(&ctx) {
+                selected = Some(text);
+                break;
+            }
+        }
+        let selected = selected.expect("a drag over the text selects it");
+        assert!(
+            "see https://example.com/x now".contains(&selected),
+            "{selected}"
+        );
+        // A click on the link opens it.
+        let mut opened = false;
+        for y in (270_u16..330).step_by(3) {
+            let at = Pos2::new(135.0, f32::from(y));
+            frame_with(&ctx, &mut log, &state, vec![egui::Event::PointerMoved(at)]);
+            frame_with(&ctx, &mut log, &state, vec![pointer(at, true)]);
+            let cmds = frame_with(&ctx, &mut log, &state, vec![pointer(at, false)]);
+            if cmds
+                .iter()
+                .any(|c| matches!(c, egui::output::OutputCommand::OpenUrl(u) if u.url == "https://example.com/x"))
+            {
+                opened = true;
+                break;
+            }
+        }
+        assert!(opened, "clicking the link opens it");
+    }
+
+    #[test]
+    fn selection_mode_copies_the_ticked_messages_as_lines() {
+        let state = text_state("hello there");
+        let ctx = harness();
+        let mut log = MessageLog::default();
+        let uid = state
+            .messages(&ConvId::new("a"))
+            .and_then(|w| w.iter().next().map(|m| m.uid))
+            .expect("one message");
+        frame_with(&ctx, &mut log, &state, vec![]);
+        msg_select::begin(&ctx, "a", uid);
+        frame_with(&ctx, &mut log, &state, vec![]);
+        let cmds = frame_with(&ctx, &mut log, &state, vec![egui::Event::Copy]);
+        let copied: Vec<&str> = cmds
+            .iter()
+            .filter_map(|c| match c {
+                egui::output::OutputCommand::CopyText(t) => Some(t.as_str()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(copied.len(), 1);
+        assert!(
+            copied[0].starts_with('[') && copied[0].ends_with("lan: hello there"),
+            "{copied:?}"
+        );
+        // Esc leaves the mode.
+        frame_with(
+            &ctx,
+            &mut log,
+            &state,
+            vec![egui::Event::Key {
+                key: egui::Key::Escape,
+                physical_key: None,
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+        );
+        assert!(!msg_select::multi_active(&ctx));
     }
 
     #[test]

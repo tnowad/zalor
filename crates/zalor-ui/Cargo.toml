@@ -35,7 +35,7 @@ serde_json.workspace = true
 # swap the renderer and drop everything that needs a native window, filesystem or font scan.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 zalor-video.workspace = true
-eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard"] }
+eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard", "links"] }
 # Attachments (src/attach): the native file dialog (xdg-desktop-portal on Linux, no GTK), the
 # saved bank accounts file, and screen capture (X11, Wayland via the portal / GNOME / wlroots,
 # Windows, macOS). xcap needs libpipewire, libxcb and libclang at build time on Linux; build with

@@ -1,0 +1,470 @@
+//! Selecting and copying message text: drag / double-click / triple-click selection inside one
+//! bubble, Ctrl+C, the right-click link and selection items, and the multi-message selection mode
+//! (the official client's "Select message": a check on every row and an action bar with
+//! "Copy text", Delete and Cancel; Shift-click selects a range).
+//!
+//! The log paints its text itself (galleys), so the browser's native selection of the official
+//! client has no equivalent here: the selection is kept in the egui context's temp data.
+
+use std::ops::Range;
+use std::sync::Arc;
+
+use egui::epaint::text::cursor::CCursor;
+use egui::{Context, FontId, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
+use zalor_model::{Message, State};
+
+use crate::i18n::{t, tf};
+use crate::{icons, theme, time_fmt};
+
+/// The selection inside one text body.
+#[derive(Clone, Debug, Default)]
+struct Sel {
+    uid: u64,
+    anchor: usize,
+    cursor: usize,
+    /// The selected characters, kept for Ctrl+C and the context menu.
+    text: String,
+}
+
+/// What a right-click on a bubble found under the pointer, for its menu.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct MenuCtx {
+    uid: u64,
+    pub link: Option<String>,
+    pub selected: Option<String>,
+}
+
+/// Multi-message selection state.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Multi {
+    conv: String,
+    /// Row ids, in the order they were picked.
+    pub selected: Vec<u64>,
+    last: Option<u64>,
+    /// A row clicked this frame (uid, shift held), applied by the log, which knows the row order.
+    click: Option<(u64, bool)>,
+}
+
+fn sel_id() -> Id {
+    Id::NULL.with("zalor-text-selection")
+}
+fn menu_id() -> Id {
+    Id::NULL.with("zalor-text-menu")
+}
+fn multi_id() -> Id {
+    Id::NULL.with("zalor-multi-select")
+}
+
+/// Characters of `galley` between `a` and `b` (either order), without the emoticon markers.
+fn slice(galley: &Galley, a: usize, b: usize) -> String {
+    let (lo, hi) = (a.min(b), a.max(b));
+    galley
+        .job
+        .text
+        .chars()
+        .skip(lo)
+        .take(hi - lo)
+        .filter(|c| (*c as u32) < 0xF_0000)
+        .collect()
+}
+
+/// The word around character `at` of `text`: a run of alphanumerics, or of the same kind of
+/// other character.
+fn word_at(text: &str, at: usize) -> Range<usize> {
+    let chars: Vec<char> = text.chars().collect();
+    if chars.is_empty() {
+        return 0..0;
+    }
+    let at = at.min(chars.len() - 1);
+    let kind = |c: char| {
+        if c.is_alphanumeric() || c == '_' {
+            0
+        } else if c.is_whitespace() {
+            1
+        } else {
+            2
+        }
+    };
+    let k = kind(chars[at]);
+    let mut lo = at;
+    while lo > 0 && kind(chars[lo - 1]) == k {
+        lo -= 1;
+    }
+    let mut hi = at + 1;
+    while hi < chars.len() && kind(chars[hi]) == k {
+        hi += 1;
+    }
+    lo..hi
+}
+
+fn paint_selection(ui: &Ui, galley: &Galley, pos: Pos2, ends: (usize, usize)) {
+    let (lo, hi) = (ends.0.min(ends.1), ends.0.max(ends.1));
+    if lo == hi {
+        return;
+    }
+    let color = ui.visuals().selection.bg_fill;
+    let mut start = 0;
+    for row in &galley.rows {
+        let len = row.row.char_count_excluding_newline().0;
+        let (s, e) = (lo.max(start), hi.min(start + len));
+        if s < e {
+            let r0 = galley.pos_from_cursor(CCursor::new(s));
+            let r1 = galley.pos_from_cursor(CCursor::new(e));
+            let rect = Rect::from_min_max(
+                Pos2::new(r0.min.x, r0.min.y),
+                Pos2::new(r1.min.x.max(r0.min.x + 1.0), r0.max.y),
+            )
+            .translate(pos.to_vec2());
+            ui.painter().rect_filled(rect, 2.0, color);
+        }
+        start += len + usize::from(row.ends_with_newline);
+    }
+}
+
+/// Selection, hover cursor and right-click bookkeeping for the text `galley` drawn at `pos` in the
+/// bubble whose interaction is `response` (`Sense::click_and_drag`). Call it before the galley is
+/// painted so the highlight sits behind the text. `links` are the body's character ranges.
+pub(crate) fn text_gestures(
+    ui: &Ui,
+    uid: u64,
+    galley: &Arc<Galley>,
+    pos: Pos2,
+    response: &Response,
+    links: &[(Range<usize>, String)],
+) {
+    let ctx = ui.ctx();
+    if multi_active(ctx) {
+        return;
+    }
+    let area = Rect::from_min_size(pos, galley.size()).expand(3.0);
+    let index_at = |p: Pos2| {
+        galley
+            .cursor_from_pos((p - pos).max(vec2(0.0, 0.0)))
+            .index
+            .0
+    };
+    let mut sel: Option<Sel> = ctx.data(|d| d.get_temp(sel_id()));
+    let origin = response.interact_pointer_pos();
+    if response.hovered() && response.hover_pos().is_some_and(|p| area.contains(p)) {
+        ctx.set_cursor_icon(egui::CursorIcon::Text);
+    }
+    let fresh = |anchor: usize, cursor: usize| Sel {
+        uid,
+        anchor,
+        cursor,
+        text: String::new(),
+    };
+    if response.drag_started_by(egui::PointerButton::Primary)
+        && let Some(o) = origin.filter(|o| area.contains(*o))
+    {
+        let i = index_at(o);
+        sel = Some(fresh(i, i));
+    } else if response.dragged_by(egui::PointerButton::Primary)
+        && let Some(s) = sel.as_mut().filter(|s| s.uid == uid)
+        && let Some(p) = ui.input(|i| i.pointer.latest_pos())
+    {
+        s.cursor = index_at(p);
+    } else if response.triple_clicked() && origin.is_some_and(|o| area.contains(o)) {
+        sel = Some(fresh(0, galley.job.text.chars().count()));
+    } else if response.double_clicked()
+        && let Some(o) = origin.filter(|o| area.contains(*o))
+    {
+        let w = word_at(&galley.job.text, index_at(o));
+        sel = Some(fresh(w.start, w.end));
+    }
+    if let Some(s) = sel.as_mut().filter(|s| s.uid == uid) {
+        s.text = slice(galley, s.anchor, s.cursor);
+        paint_selection(ui, galley, pos, (s.anchor, s.cursor));
+    }
+    if response.secondary_clicked() {
+        let link = origin
+            .filter(|o| area.contains(*o))
+            .map(index_at)
+            .and_then(|i| links.iter().find(|(r, _)| r.contains(&i)))
+            .map(|(_, url)| url.clone());
+        let selected = sel
+            .as_ref()
+            .filter(|s| s.uid == uid && !s.text.is_empty())
+            .map(|s| s.text.clone());
+        ctx.data_mut(|d| {
+            d.insert_temp(
+                menu_id(),
+                MenuCtx {
+                    uid,
+                    link,
+                    selected,
+                },
+            )
+        });
+    }
+    ctx.data_mut(|d| {
+        if let Some(s) = sel {
+            d.insert_temp(sel_id(), s);
+        } else {
+            d.remove::<Sel>(sel_id());
+        }
+    });
+}
+
+/// What the last right-click on message `uid` found.
+pub(crate) fn menu_ctx(ctx: &Context, uid: u64) -> MenuCtx {
+    ctx.data(|d| d.get_temp::<MenuCtx>(menu_id()))
+        .filter(|m| m.uid == uid)
+        .unwrap_or_default()
+}
+
+/// A press anywhere clears the text selection (a new one starts on the drag).
+pub(crate) fn clear_on_press(ctx: &Context) {
+    if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)) {
+        ctx.data_mut(|d| d.remove::<Sel>(sel_id()));
+    }
+}
+
+// ---- multi-message selection ---------------------------------------------------------------
+
+pub(crate) fn multi_active(ctx: &Context) -> bool {
+    multi_get(ctx).is_some()
+}
+
+fn multi_get(ctx: &Context) -> Option<Multi> {
+    ctx.data(|d| d.get_temp::<Option<Multi>>(multi_id()))
+        .flatten()
+}
+
+fn multi_set(ctx: &Context, m: Option<Multi>) {
+    ctx.data_mut(|d| d.insert_temp(multi_id(), m));
+}
+
+/// Enters selection mode with `uid` ticked.
+pub(crate) fn begin(ctx: &Context, conv: &str, uid: u64) {
+    ctx.data_mut(|d| d.remove::<Sel>(sel_id()));
+    multi_set(
+        ctx,
+        Some(Multi {
+            conv: conv.to_owned(),
+            selected: vec![uid],
+            last: Some(uid),
+            click: None,
+        }),
+    );
+}
+
+pub(crate) fn cancel(ctx: &Context) {
+    multi_set(ctx, None);
+}
+
+/// Leaves the mode when the log shows another conversation.
+pub(crate) fn sync_conv(ctx: &Context, conv: &str) {
+    if multi_get(ctx).is_some_and(|m| m.conv != conv) {
+        cancel(ctx);
+    }
+}
+
+/// Draws row `rect`'s check and takes its clicks while the mode is on.
+pub(crate) fn row_overlay(ui: &Ui, uid: u64, rect: Rect, bubble: Rect) {
+    let Some(multi) = multi_get(ui.ctx()) else {
+        return;
+    };
+    let on = multi.selected.contains(&uid);
+    let p = theme::palette(ui);
+    if on {
+        ui.painter()
+            .rect_filled(rect, 0.0, p.primary.gamma_multiply(0.10));
+    }
+    let centre = Pos2::new(rect.min.x + 14.0, bubble.min.y + 14.0);
+    if on {
+        ui.painter().circle_filled(centre, 8.0, p.primary);
+        ui.painter().text(
+            centre,
+            egui::Align2::CENTER_CENTER,
+            icons::CHECK,
+            FontId::proportional(11.0),
+            egui::Color32::WHITE,
+        );
+    } else {
+        ui.painter()
+            .circle_stroke(centre, 8.0, Stroke::new(1.5, p.text_secondary));
+    }
+    let r = ui
+        .interact(rect, ui.scope_id().with(("multi-row", uid)), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if r.clicked() {
+        let shift = ui.input(|i| i.modifiers.shift);
+        if let Some(mut m) = multi_get(ui.ctx()) {
+            m.click = Some((uid, shift));
+            multi_set(ui.ctx(), Some(m));
+        }
+    }
+}
+
+/// Applies the row clicked last frame; `order` is the rows' ids, top to bottom.
+pub(crate) fn apply_click(ctx: &Context, order: &[u64]) {
+    let Some(mut m) = multi_get(ctx) else { return };
+    let Some((uid, shift)) = m.click.take() else {
+        return;
+    };
+    toggle(&mut m, order, uid, shift);
+    multi_set(ctx, Some(m));
+    ctx.request_repaint();
+}
+
+fn toggle(m: &mut Multi, order: &[u64], uid: u64, shift: bool) {
+    let pos = |u: u64| order.iter().position(|o| *o == u);
+    if let (true, Some(last), Some(to)) = (shift, m.last.and_then(pos), pos(uid)) {
+        for u in &order[last.min(to)..=last.max(to)] {
+            if !m.selected.contains(u) {
+                m.selected.push(*u);
+            }
+        }
+    } else if let Some(i) = m.selected.iter().position(|u| *u == uid) {
+        m.selected.remove(i);
+    } else {
+        m.selected.push(uid);
+    }
+    m.last = Some(uid);
+}
+
+/// The line `[14:05 17/12/2026] Name: text` of the official client's "copy text" of several
+/// messages (`_getTextCopyMultiMsg`), or `None` for a message without text.
+fn line(state: &State, m: &Message) -> Option<String> {
+    let text = match m.body.text() {
+        Some(t) => t.to_owned(),
+        None => match &m.body {
+            zalor_model::MessageBody::Attachment(a) => {
+                let c = a.caption().unwrap_or_default();
+                if c.is_empty() {
+                    a.name.clone()
+                } else {
+                    c.to_owned()
+                }
+            }
+            _ => String::new(),
+        },
+    };
+    if text.is_empty() {
+        return None;
+    }
+    let when = time_fmt::local_naive(m.ts)
+        .map(|t| t.format("%H:%M %d/%m/%Y").to_string())
+        .unwrap_or_default();
+    Some(format!(
+        "[{when}] {}: {text}",
+        state.display_name(&m.sender)
+    ))
+}
+
+/// The selected messages as text, oldest first.
+pub(crate) fn multi_text(state: &State, messages: &[&Message], selected: &[u64]) -> String {
+    let lines: Vec<String> = messages
+        .iter()
+        .filter(|m| selected.contains(&m.uid))
+        .filter_map(|m| line(state, m))
+        .collect();
+    lines.join("\n")
+}
+
+/// The bar at the bottom of the log while the mode is on, plus Esc and Ctrl+C. `messages` are the
+/// window's rows in order. Returns the rows to delete for this account when asked.
+pub(crate) fn action_bar(
+    ctx: &Context,
+    state: &State,
+    messages: &[&Message],
+    area: Rect,
+) -> Option<Vec<u64>> {
+    let m = multi_get(ctx)?;
+    let mut out = None;
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        cancel(ctx);
+        return None;
+    }
+    if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
+        ctx.copy_text(multi_text(state, messages, &m.selected));
+    }
+    let width = 380.0_f32.min(area.width() - 16.0);
+    let pos = Pos2::new(area.center().x - width / 2.0, area.max.y - 56.0);
+    egui::Area::new(multi_id().with("bar"))
+        .fixed_pos(pos)
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.set_width(width - 20.0);
+                ui.horizontal(|ui| {
+                    ui.label(tf(
+                        "msg.selected_n",
+                        &[("n", &m.selected.len().to_string())],
+                    ));
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.button(t("common.cancel")).clicked() {
+                            cancel(ui.ctx());
+                        }
+                        let any = !m.selected.is_empty();
+                        if ui
+                            .add_enabled(any, egui::Button::new(t("chat.delete_for_me")))
+                            .clicked()
+                        {
+                            out = Some(m.selected.clone());
+                            cancel(ui.ctx());
+                        }
+                        if ui
+                            .add_enabled(any, egui::Button::new(t("msg.copy_multi")))
+                            .clicked()
+                        {
+                            ui.ctx().copy_text(multi_text(state, messages, &m.selected));
+                            cancel(ui.ctx());
+                        }
+                    });
+                });
+            });
+        });
+    out
+}
+
+/// Ctrl+C on a text selection when no text field has the keyboard.
+pub(crate) fn copy_shortcut(ctx: &Context) {
+    if multi_active(ctx) || ctx.egui_wants_keyboard_input() {
+        return;
+    }
+    if ctx.input(|i| i.events.contains(&egui::Event::Copy))
+        && let Some(s) = ctx.data(|d| d.get_temp::<Sel>(sel_id()))
+        && !s.text.is_empty()
+    {
+        ctx.copy_text(s.text);
+    }
+}
+
+/// The text selected right now (tests).
+#[cfg(test)]
+pub(crate) fn selected_text(ctx: &Context) -> Option<String> {
+    ctx.data(|d| d.get_temp::<Sel>(sel_id()))
+        .map(|s| s.text)
+        .filter(|t| !t.is_empty())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn words_are_runs_of_the_same_kind() {
+        assert_eq!(word_at("xin chào bạn", 5), 4..8);
+        assert_eq!(word_at("a, b", 1), 1..2);
+        assert_eq!(word_at("", 0), 0..0);
+        assert_eq!(word_at("abc", 9), 0..3);
+    }
+
+    #[test]
+    fn shift_click_takes_the_range_and_a_click_toggles() {
+        let order = [1, 2, 3, 4, 5];
+        let mut m = Multi {
+            selected: vec![2],
+            last: Some(2),
+            ..Multi::default()
+        };
+        toggle(&mut m, &order, 4, true);
+        assert_eq!(m.selected, [2, 3, 4]);
+        toggle(&mut m, &order, 3, false);
+        assert_eq!(m.selected, [2, 4]);
+        toggle(&mut m, &order, 5, false);
+        assert_eq!(m.selected, [2, 4, 5]);
+    }
+}
