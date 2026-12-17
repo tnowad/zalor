@@ -88,6 +88,13 @@ pub enum LogAction {
         url: String,
         name: String,
     },
+    /// A desktop file action from the context menu (save as, copy image, show in folder, open with).
+    #[cfg(not(target_arch = "wasm32"))]
+    FileAction {
+        url: String,
+        name: String,
+        action: crate::files::FileAction,
+    },
     /// Reply to the message with this row id (the composer shows a quote chip).
     Reply(u64),
     /// A vote, unvote or "details" on a poll bubble (`group_tools::cards::poll_widget`).
@@ -3066,10 +3073,12 @@ fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
     if ui.button(t("common.save_downloads")).clicked() {
         actions.push(LogAction::SaveFile {
             url: url.to_owned(),
-            name,
+            name: name.clone(),
         });
         ui.close();
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    file_items(ui, url, &name, a.kind, actions);
     if ui.button(t("common.open_browser")).clicked() {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         ui.close();
@@ -3077,6 +3086,38 @@ fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
     if ui.button(t("common.copy_link")).clicked() {
         ui.ctx().copy_text(url.to_owned());
         ui.close();
+    }
+}
+
+/// Save as..., Copy image, Show in folder and Open with... (they work on the downloaded copy).
+#[cfg(not(target_arch = "wasm32"))]
+fn file_items(
+    ui: &mut Ui,
+    url: &str,
+    name: &str,
+    kind: AttachmentKind,
+    actions: &mut Vec<LogAction>,
+) {
+    use crate::files::FileAction;
+    let copyable = matches!(
+        kind,
+        AttachmentKind::Image { .. } | AttachmentKind::Gif { .. }
+    );
+    let mut items = vec![(FileAction::SaveAs, "files.save_as")];
+    if copyable {
+        items.push((FileAction::CopyImage, "files.copy_image"));
+    }
+    items.push((FileAction::ShowInFolder, "files.show_in_folder"));
+    items.push((FileAction::OpenWith, "files.open_with"));
+    for (action, key) in items {
+        if ui.button(t(key)).clicked() {
+            actions.push(LogAction::FileAction {
+                url: url.to_owned(),
+                name: name.to_owned(),
+                action,
+            });
+            ui.close();
+        }
     }
 }
 

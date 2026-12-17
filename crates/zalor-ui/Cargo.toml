@@ -49,8 +49,10 @@ fontdb = "0.24"
 # Wayland screen capture comes from the xdg-desktop-portal (src/attach/capture.rs); these are the
 # same versions xcap already pulls in, so the dependency graph does not grow.
 [target.'cfg(target_os = "linux")'.dependencies]
-ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot"], optional = true }
-pollster = { version = "1", optional = true }
+# `open_uri`: "Open with..." (src/files/portal.rs); it also re-exports the zbus used for
+# FileManager1.ShowItems. These are always built on Linux, not only with `screenshot`.
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot", "open_uri"] }
+pollster = "1"
 url = { version = "2", optional = true }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
@@ -63,7 +65,7 @@ web-time = "1"
 
 [features]
 default = ["screenshot"]
-screenshot = ["dep:xcap", "dep:ashpd", "dep:pollster", "dep:url"]
+screenshot = ["dep:xcap", "dep:url"]
 
 [dev-dependencies]
 zalor-video = { workspace = true, features = ["testing"] }

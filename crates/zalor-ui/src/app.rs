@@ -104,6 +104,9 @@ pub struct UiApp {
     info: InfoPanel,
     /// Photos, files, cards and screenshots for the open conversation.
     attach: AttachUi,
+    /// Context-menu file actions waiting on a dialog or a download.
+    #[cfg(not(target_arch = "wasm32"))]
+    file_jobs: crate::files::FileJobs,
     /// Poll, reminder and note dialogs.
     tools: GroupToolsUi,
     admin: GroupAdminUi,
@@ -194,6 +197,8 @@ impl UiApp {
                 attach.show_toolbar = false;
                 attach
             },
+            #[cfg(not(target_arch = "wasm32"))]
+            file_jobs: crate::files::FileJobs::default(),
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
             info_open: true,
@@ -701,6 +706,11 @@ impl UiApp {
         {
             let command = core.state_mut().save_file(&url, &name);
             core.dispatch_all(command);
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            let commands = self.file_jobs.poll(ui.ctx(), core.state_mut());
+            core.dispatch_all(commands);
         }
         #[cfg(not(target_arch = "wasm32"))]
         match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
@@ -1309,6 +1319,11 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::OpenFile { url, name }) => {
                             core.state_mut().open_file(&url, &name)
+                        }
+                        #[cfg(not(target_arch = "wasm32"))]
+                        ConversationAction::Log(LogAction::FileAction { url, name, action }) => {
+                            self.file_jobs
+                                .request(core.state_mut(), &url, &name, action)
                         }
                         ConversationAction::Log(LogAction::SaveFile { url, name }) => {
                             core.state_mut().save_file(&url, &name)

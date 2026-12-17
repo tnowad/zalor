@@ -30,6 +30,8 @@ mod e2ee;
 mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod files;
 pub mod fonts;
 mod forward_dialog;
 mod frame_stats;

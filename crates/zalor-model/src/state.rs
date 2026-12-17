@@ -126,6 +126,8 @@ pub struct State {
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,
+    /// Where each finished [`Command::OpenFile`] / [`Command::SaveFile`] download landed.
+    downloaded: HashMap<String, String>,
     /// Videos fetched for the in-app player.
     videos: HashMap<String, VideoLoad>,
     /// A one-off message for the user (a file was saved).
@@ -465,6 +467,16 @@ impl State {
         self.downloads.contains(url)
     }
 
+    /// Where the download of `url` finished, if one did this session.
+    pub fn downloaded_path(&self, url: &str) -> Option<&str> {
+        self.downloaded.get(url).map(String::as_str)
+    }
+
+    /// Shows `text` in the info banner.
+    pub fn set_info(&mut self, text: String) {
+        self.info = Some(text);
+    }
+
     /// Opens the file at `url` with the system's default app (after downloading it). `None`
     /// when signed out, the URL is empty or a download of it is running.
     pub fn open_file(&mut self, url: &str, name: &str) -> Option<Command> {
@@ -552,6 +564,7 @@ impl State {
         match event {
             ClientEvent::FileDownloaded { url, path, opened } => {
                 self.downloads.remove(&url);
+                self.downloaded.insert(url, path.clone());
                 if !opened {
                     self.info = Some(format!("Saved to {path}"));
                 }
@@ -1664,6 +1677,7 @@ impl State {
         self.profiles.clear();
         self.media.clear();
         self.downloads.clear();
+        self.downloaded.clear();
         self.videos.clear();
         self.info = None;
         self.composer = ComposerData::default();

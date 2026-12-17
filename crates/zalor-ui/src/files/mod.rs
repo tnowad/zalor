@@ -1,0 +1,328 @@
+//! Files moving between the chat and the desktop: the context-menu actions on a received file or
+//! picture ("Save as...", "Copy image", "Show in folder", "Open with..."), the remembered dialog
+//! folder and file URIs pasted from a file manager.
+//!
+//! The actions work on the downloaded copy: [`FileJobs::request`] downloads the file into the
+//! downloads folder (`Command::SaveFile`) unless this session already did, and
+//! [`FileJobs::poll`], run every frame, carries the action out once the model reports where the
+//! download landed (`State::downloaded_path`).
+//!
+//! Dragging a file out of a message to another app is not offered: winit has no API to start a
+//! drag source (only to receive drops), so these menu items stand in for it.
+
+pub mod last_dir;
+mod portal;
+pub mod uri;
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::{self, Receiver, TryRecvError};
+use std::time::Duration;
+
+use egui::Context;
+use zalor_model::{Command, State};
+
+use crate::i18n::{t, tf};
+
+/// What the context menu asks for.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FileAction {
+    SaveAs,
+    OpenWith,
+    ShowInFolder,
+    CopyImage,
+}
+
+/// What to do with the file once it is on disk.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Job {
+    /// Put the file at this path (chosen in the save dialog).
+    SaveAs(PathBuf),
+    OpenWith,
+    ShowInFolder,
+    CopyImage,
+}
+
+struct Pending {
+    url: String,
+    job: Job,
+    /// This job started the download, so the file in the downloads folder is a stray copy a
+    /// "Save as" may move rather than copy.
+    fresh: bool,
+}
+
+type SaveAnswer = Option<PathBuf>;
+
+/// Context-menu file actions in progress.
+#[derive(Default)]
+pub struct FileJobs {
+    dialogs: Vec<(String, String, Receiver<SaveAnswer>)>,
+    pending: Vec<Pending>,
+}
+
+impl FileJobs {
+    /// Starts `action` on the file at `url`; returns the download to dispatch when it is needed.
+    pub fn request(
+        &mut self,
+        state: &mut State,
+        url: &str,
+        name: &str,
+        action: FileAction,
+    ) -> Option<Command> {
+        let job = match action {
+            FileAction::SaveAs => {
+                if !self.dialogs.iter().any(|(u, ..)| u == url) {
+                    self.dialogs
+                        .push((url.to_owned(), name.to_owned(), spawn_save(name)));
+                }
+                return None;
+            }
+            FileAction::OpenWith => Job::OpenWith,
+            FileAction::ShowInFolder => Job::ShowInFolder,
+            FileAction::CopyImage => Job::CopyImage,
+        };
+        self.begin(state, url, name, job)
+    }
+
+    fn begin(&mut self, state: &mut State, url: &str, name: &str, job: Job) -> Option<Command> {
+        let have = state
+            .downloaded_path(url)
+            .is_some_and(|p| Path::new(p).is_file());
+        let command = if have || state.is_downloading(url) {
+            None
+        } else {
+            state.save_file(url, name)
+        };
+        let fresh = command.is_some();
+        self.pending.push(Pending {
+            url: url.to_owned(),
+            job,
+            fresh,
+        });
+        command
+    }
+
+    /// Runs every frame: answers from save dialogs, and jobs whose download finished.
+    pub fn poll(&mut self, ctx: &Context, state: &mut State) -> Vec<Command> {
+        let mut commands = Vec::new();
+        let mut answered = Vec::new();
+        for (i, (_, _, rx)) in self.dialogs.iter().enumerate() {
+            match rx.try_recv() {
+                Ok(dest) => answered.push((i, dest)),
+                Err(TryRecvError::Disconnected) => answered.push((i, None)),
+                Err(TryRecvError::Empty) => ctx.request_repaint_after(Duration::from_millis(100)),
+            }
+        }
+        for (i, dest) in answered.into_iter().rev() {
+            let (url, name, _) = self.dialogs.remove(i);
+            if let Some(dest) = dest {
+                last_dir::remember(&dest);
+                commands.extend(self.begin(state, &url, &name, Job::SaveAs(dest)));
+            }
+        }
+        let mut waiting = Vec::new();
+        for p in std::mem::take(&mut self.pending) {
+            if state.is_downloading(&p.url) {
+                waiting.push(p);
+                continue;
+            }
+            // A failed download leaves no path (and the model already reports the error).
+            let Some(path) = state.downloaded_path(&p.url).map(PathBuf::from) else {
+                continue;
+            };
+            match run(ctx, &p, &path) {
+                Ok(Some(info)) => state.set_info(info),
+                Ok(None) => {}
+                Err(e) => state.set_info(tf("files.err", &[("e", e.as_str())])),
+            }
+        }
+        if !waiting.is_empty() {
+            ctx.request_repaint_after(Duration::from_millis(200));
+        }
+        self.pending = waiting;
+        commands
+    }
+}
+
+/// Carries out `p.job` on the downloaded file; the banner text to show, if any.
+fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String> {
+    match &p.job {
+        Job::SaveAs(dest) => {
+            save_as(path, dest, p.fresh)?;
+            Ok(Some(tf(
+                "files.saved",
+                &[("path", &dest.to_string_lossy())],
+            )))
+        }
+        Job::OpenWith => {
+            portal::open_with(path);
+            Ok(None)
+        }
+        Job::ShowInFolder => {
+            portal::show_in_folder(path);
+            Ok(None)
+        }
+        Job::CopyImage => {
+            ctx.copy_image(read_image(path)?);
+            Ok(Some(t("files.image_copied").to_owned()))
+        }
+    }
+}
+
+/// `from` to `to`: moved when `fresh` (it only exists for this save), else copied. Never leaves a
+/// half-written destination behind a failed rename across file systems.
+fn save_as(from: &Path, to: &Path, fresh: bool) -> Result<(), String> {
+    if from == to {
+        return Ok(());
+    }
+    if fresh && std::fs::rename(from, to).is_ok() {
+        return Ok(());
+    }
+    std::fs::copy(from, to).map_err(|e| format!("{}: {e}", to.display()))?;
+    if fresh {
+        let _ = std::fs::remove_file(from);
+    }
+    Ok(())
+}
+
+/// The picture at `path` as an egui image for the clipboard.
+fn read_image(path: &Path) -> Result<egui::ColorImage, String> {
+    let img = image::open(path)
+        .map_err(|e| format!("{}: {e}", path.display()))?
+        .to_rgba8();
+    let size = [img.width() as usize, img.height() as usize];
+    if size[0] == 0 || size[1] == 0 {
+        return Err("the picture is empty".into());
+    }
+    Ok(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
+}
+
+/// The native save dialog on a thread (empty answer when cancelled), starting in the last folder.
+fn spawn_save(name: &str) -> Receiver<SaveAnswer> {
+    let (tx, rx) = mpsc::channel();
+    let name = name.to_owned();
+    let spawned = std::thread::Builder::new()
+        .name("zalor-save-dialog".into())
+        .spawn(move || {
+            let mut dialog = rfd::FileDialog::new()
+                .set_title(t("files.save_as_title"))
+                .set_file_name(name);
+            if let Some(dir) = last_dir::get() {
+                dialog = dialog.set_directory(dir);
+            }
+            let _ = tx.send(dialog.save_file());
+        });
+    if let Err(e) = spawned {
+        log::warn!("cannot open the save dialog: {e}");
+    }
+    rx
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_model::{Account, ClientEvent, UserId};
+
+    fn signed_in() -> State {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "T".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s
+    }
+
+    fn tmp(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("zalor-files-{tag}-{}", std::process::id()));
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn a_job_waits_for_the_download_then_runs() {
+        let dir = tmp("job");
+        let (src, dest) = (dir.join("dl.bin"), dir.join("chosen.bin"));
+        std::fs::write(&src, "data").unwrap();
+        let ctx = Context::default();
+        let mut state = signed_in();
+        let mut jobs = FileJobs::default();
+
+        let cmd = jobs.begin(
+            &mut state,
+            "https://x/a",
+            "a.bin",
+            Job::SaveAs(dest.clone()),
+        );
+        assert!(matches!(cmd, Some(Command::SaveFile { .. })));
+        assert!(jobs.poll(&ctx, &mut state).is_empty());
+        assert!(!dest.exists(), "still downloading");
+
+        state.apply(ClientEvent::FileDownloaded {
+            url: "https://x/a".into(),
+            path: src.to_string_lossy().into_owned(),
+            opened: false,
+        });
+        jobs.poll(&ctx, &mut state);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"data");
+        assert!(!src.exists(), "a fresh download is moved, not left behind");
+        assert!(state.info().is_some_and(|i| i.contains("chosen.bin")));
+        assert!(jobs.pending.is_empty());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn an_existing_download_is_reused_and_copied() {
+        let dir = tmp("reuse");
+        let (src, dest) = (dir.join("dl.bin"), dir.join("copy.bin"));
+        std::fs::write(&src, "data").unwrap();
+        let ctx = Context::default();
+        let mut state = signed_in();
+        let url = "https://x/b";
+        state.apply(ClientEvent::FileDownloaded {
+            url: url.into(),
+            path: src.to_string_lossy().into_owned(),
+            opened: false,
+        });
+        let mut jobs = FileJobs::default();
+        assert!(
+            jobs.begin(&mut state, url, "b.bin", Job::SaveAs(dest.clone()))
+                .is_none(),
+            "no second download"
+        );
+        jobs.poll(&ctx, &mut state);
+        assert_eq!(std::fs::read(&dest).unwrap(), b"data");
+        assert!(src.exists(), "the earlier download is kept");
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_failed_download_drops_the_job() {
+        let ctx = Context::default();
+        let mut state = signed_in();
+        let mut jobs = FileJobs::default();
+        let url = "https://x/c";
+        let cmd = jobs.request(&mut state, url, "c.png", FileAction::CopyImage);
+        assert!(cmd.is_some());
+        state.apply(ClientEvent::FileFailed {
+            url: url.into(),
+            reason: "404".into(),
+        });
+        jobs.poll(&ctx, &mut state);
+        assert!(jobs.pending.is_empty());
+    }
+
+    #[test]
+    fn copy_image_reads_pixels() {
+        let dir = tmp("img");
+        let p = dir.join("a.png");
+        image::RgbaImage::from_pixel(3, 2, image::Rgba([10, 20, 30, 255]))
+            .save(&p)
+            .unwrap();
+        let img = read_image(&p).unwrap();
+        assert_eq!(img.size, [3, 2]);
+        assert_eq!(img.pixels[0], egui::Color32::from_rgb(10, 20, 30));
+        assert!(read_image(&dir.join("missing.png")).is_err());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+}

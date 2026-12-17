@@ -189,12 +189,24 @@ impl AttachUi {
             || self.bank.is_some()
             || matches!(self.shot.1, Shot::Cropping(_));
         let (dropped, pasted, shot, shot_hidden) = ctx.input_mut(|i| {
-            let dropped: Vec<PathBuf> = i
+            #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
+            let mut dropped: Vec<PathBuf> = i
                 .raw
                 .dropped_files
                 .iter()
                 .map(|f| f.path().to_path_buf())
                 .collect();
+            // Files copied in a file manager arrive as a paste of `file://` URIs: attach them
+            // instead of pasting the text.
+            #[cfg(not(target_arch = "wasm32"))]
+            i.events.retain(|e| {
+                let egui::Event::Paste(text) = e else {
+                    return true;
+                };
+                let files = crate::files::uri::paths_from_paste(text);
+                dropped.extend_from_slice(&files);
+                files.is_empty()
+            });
             let pasted: Vec<Arc<egui::ColorImage>> = i
                 .events
                 .iter()
@@ -524,6 +536,13 @@ fn drop_overlay(ctx: &Context) {
     let dark = ctx.style_of(ctx.theme()).visuals.dark_mode;
     let p = theme::palette_of(dark);
     painter.rect_filled(rect, 0.0, p.scrim);
+    // The drop zone: a rounded outline inset from the window edge.
+    painter.rect_stroke(
+        rect.shrink(16.0),
+        egui::CornerRadius::same(16),
+        egui::Stroke::new(3.0, p.primary),
+        egui::StrokeKind::Inside,
+    );
     painter.text(
         rect.center(),
         egui::Align2::CENTER_CENTER,

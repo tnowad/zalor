@@ -30,7 +30,10 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
     let spawned = std::thread::Builder::new()
         .name("zalor-file-dialog".into())
         .spawn(move || {
-            let dialog = rfd::FileDialog::new();
+            let mut dialog = rfd::FileDialog::new();
+            if let Some(dir) = crate::files::last_dir::get() {
+                dialog = dialog.set_directory(dir);
+            }
             let picked = match kind {
                 PickKind::Photos => dialog
                     .set_title(t("attach.send_photos"))
@@ -38,6 +41,9 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
                     .pick_files(),
                 PickKind::Files => dialog.set_title(t("attach.pick_files")).pick_files(),
             };
+            if let Some(first) = picked.as_ref().and_then(|p| p.first()) {
+                crate::files::last_dir::remember(first);
+            }
             let _ = tx.send(picked.unwrap_or_default());
         });
     if let Err(e) = spawned {
