@@ -605,6 +605,9 @@ pub struct SystemToaster {
     /// Closes notifications and hears inline replies (XDG only), connected on first use.
     #[cfg(all(unix, not(target_os = "macos")))]
     bus: Option<crate::dbus_extras::Bus>,
+    /// Activation tokens of clicked notifications (XDG only), filled by the bus listener.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    tokens: Arc<crate::dbus_extras::TokenBook>,
     /// Log a missing notification daemon once, not for every message.
     warned: bool,
     /// The notification sound, if its file could be written.
@@ -626,6 +629,8 @@ impl SystemToaster {
             caps: None,
             #[cfg(all(unix, not(target_os = "macos")))]
             bus: None,
+            #[cfg(all(unix, not(target_os = "macos")))]
+            tokens: Arc::default(),
             warned: false,
             chime: None,
         }
@@ -656,6 +661,7 @@ impl SystemToaster {
     fn bus(&mut self) -> Option<&crate::dbus_extras::Bus> {
         if self.bus.is_none() {
             let bus = crate::dbus_extras::Bus::session()?;
+            bus.listen_tokens(Arc::clone(&self.tokens));
             if self.caps().inline_reply {
                 let (shell, shown) = (self.shell.clone(), self.shown.clone());
                 bus.listen_replies(move |id, text| {
@@ -832,6 +838,10 @@ pub const DESKTOP_ENTRY: &str = "io.github.tnowad.Zalor";
 /// Action ids. `inline-reply` is the name servers know for the reply field.
 #[cfg(all(unix, not(target_os = "macos")))]
 const ACTION_MARK_READ: &str = "mark-read";
+/// How long a click waits for its `ActivationToken` signal, which the server sends just before.
+#[cfg(all(unix, not(target_os = "macos")))]
+const TOKEN_WAIT: Duration = Duration::from_millis(250);
+
 #[cfg(all(unix, not(target_os = "macos")))]
 const ACTION_REPLY: &str = "inline-reply";
 
@@ -840,6 +850,8 @@ impl SystemToaster {
     /// Waits for Accept, Decline or a click on a call notification.
     fn watch_call(&self, call_id: u32, conv: ConvId, handle: notify_rust::NotificationHandle) {
         let shell = self.shell.clone();
+        let tokens = Arc::clone(&self.tokens);
+        let id = handle.id();
         let spawned = thread::Builder::new()
             .name("zalor-call-wait".into())
             .spawn(move || {
@@ -850,7 +862,11 @@ impl SystemToaster {
                         "default" => zalor_ui::ShellRequest::OpenConversation(conv),
                         _ => return,
                     };
-                    shell.send(request);
+                    let token = match request {
+                        zalor_ui::ShellRequest::DeclineCall { .. } => None,
+                        _ => tokens.take_wait(id, TOKEN_WAIT),
+                    };
+                    shell.send_activated(token, request);
                 });
             });
         if let Err(e) = spawned {
@@ -872,6 +888,7 @@ impl SystemToaster {
         }
         let shell = self.shell.clone();
         let shown = self.shown.clone();
+        let tokens = Arc::clone(&self.tokens);
         let spawned = thread::Builder::new()
             .name("zalor-notify-wait".into())
             .spawn(move || {
@@ -887,7 +904,14 @@ impl SystemToaster {
                         (_, Some(conv)) => zalor_ui::ShellRequest::OpenConversation(conv),
                         (_, None) => zalor_ui::ShellRequest::Show,
                     };
-                    shell.send(request);
+                    // The click brings the window up: the server's token lets it take focus.
+                    let token = matches!(
+                        request,
+                        zalor_ui::ShellRequest::OpenConversation(_) | zalor_ui::ShellRequest::Show
+                    )
+                    .then(|| tokens.take_wait(id, TOKEN_WAIT))
+                    .flatten();
+                    shell.send_activated(token, request);
                 });
             });
         if let Err(e) = spawned {

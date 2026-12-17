@@ -115,11 +115,22 @@ pub fn spawn_worker(
                     launch.args,
                     launch.token
                 );
-                let requests = plan.requests();
+                let mut requests = plan.requests();
+                // The launcher's token goes right before the `Raise`, so the window takes focus.
+                if let Some(token) = token_request(&plan, launch.token.as_deref()) {
+                    requests.insert(0, token);
+                }
                 apply(&plan, requests, &shell, &settings);
             }
         })
         .map(drop)
+}
+
+/// The activation token a second launch brought, as the request that precedes its `Raise`; none
+/// when the launch does not raise the window or came without a usable token.
+pub fn token_request(plan: &Plan, token: Option<&str>) -> Option<ShellRequest> {
+    let token = token.filter(|t| zalor_ui::usable_token(t))?;
+    (plan.raises() && !plan.quit).then(|| ShellRequest::ActivationToken(token.to_owned()))
 }
 
 /// Reads a command line (without the program name).
@@ -395,6 +406,20 @@ mod tests {
                 "zalo:g"
             ]
         );
+    }
+
+    #[test]
+    fn a_second_launch_token_goes_before_the_raise_only_when_it_raises() {
+        let tok = Some("tok_1");
+        assert_eq!(
+            token_request(&plan(&args(&[])), tok),
+            Some(ShellRequest::ActivationToken("tok_1".into()))
+        );
+        assert_eq!(token_request(&plan(&args(&[])), None), None);
+        assert_eq!(token_request(&plan(&args(&[])), Some("")), None);
+        assert_eq!(token_request(&plan(&args(&["--minimized"])), tok), None);
+        assert_eq!(token_request(&plan(&args(&[QUIT_FLAG])), tok), None);
+        assert_eq!(token_request(&plan(&args(&[TOGGLE_MUTE_FLAG])), tok), None);
     }
 
     #[test]

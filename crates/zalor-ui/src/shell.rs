@@ -31,6 +31,11 @@ pub enum LaunchIntent {
 /// Something the desktop side asks the window to do.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ShellRequest {
+    /// An xdg-activation token for the request that follows (second launch, notification
+    /// click): Wayland moves focus to the window only when it presents one. Sent right before
+    /// the request it belongs to, on the same channel; dropped if that request does not show
+    /// the window.
+    ActivationToken(String),
     /// Bring the window forward for a second launch (and, where the compositor will not move
     /// focus, ask for the user's attention). Same as `Show` otherwise.
     Raise,
@@ -58,6 +63,12 @@ pub enum ShellRequest {
     Reply { conv: ConvId, text: String },
 }
 
+/// Whether `token` can be presented: not empty and one line, as the single-instance wire format
+/// and the protocol need.
+pub fn usable_token(token: &str) -> bool {
+    !token.is_empty() && !token.chars().any(char::is_control)
+}
+
 /// The desktop side's handle for sending [`ShellRequest`]s. Wakes the UI after each send.
 #[derive(Clone, Debug)]
 pub struct ShellSender {
@@ -66,6 +77,14 @@ pub struct ShellSender {
 }
 
 impl ShellSender {
+    /// Sends `request` preceded by its activation token, when there is a usable one.
+    pub fn send_activated(&self, token: Option<String>, request: ShellRequest) -> bool {
+        if let Some(token) = token.filter(|t| usable_token(t)) {
+            self.tx.send(ShellRequest::ActivationToken(token)).ok();
+        }
+        self.send(request)
+    }
+
     /// Returns `false` once the UI is gone.
     pub fn send(&self, request: ShellRequest) -> bool {
         let ok = self.tx.send(request).is_ok();
@@ -311,6 +330,13 @@ fn mentions_me(me: &UserId, body: &zalor_model::MessageBody) -> bool {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn tokens_must_be_one_clean_line() {
+        assert!(super::usable_token("abc_123-XYZ"));
+        assert!(!super::usable_token(""));
+        assert!(!super::usable_token("a\nb"));
+    }
+
     use zalor_model::{
         Account, ClientEvent, Conversation, ConversationKind, MessageBody, MsgId, Profile,
     };

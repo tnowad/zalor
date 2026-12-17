@@ -6,6 +6,9 @@
 //!   read.
 //! - [`Bus::listen_replies`]: the `NotificationReplied` signal (KDE Plasma and other servers
 //!   that advertise `inline-reply`), which carries what the user typed into the notification.
+//! - [`Bus::listen_tokens`] and [`TokenBook`]: the `ActivationToken` signal a server emits just
+//!   before `ActionInvoked`, the xdg-activation token that lets a clicked notification take
+//!   focus on Wayland (notify-rust does not expose it).
 //! - [`Badge`]: the unread count on the launcher icon through the
 //!   `com.canonical.Unity.LauncherEntry` signal, which KDE Plasma's task manager and Dash to
 //!   Dock show as a badge.
@@ -45,6 +48,78 @@ impl Caps {
             inline_reply: false,
             sound: false,
             markup: false,
+        }
+    }
+}
+
+/// How long a notification's activation token stays good. Tokens are single use and the
+/// compositor drops them soon; one nobody clicked is forgotten.
+pub const TOKEN_TTL: std::time::Duration = std::time::Duration::from_secs(10);
+
+/// The activation tokens notification servers handed out, by notification id, until the click
+/// they belong to arrives. The server emits `ActivationToken` right before `ActionInvoked`, on
+/// another thread than the one waiting for the click, so [`TokenBook::take_wait`] waits briefly.
+#[derive(Debug, Default)]
+pub struct TokenBook {
+    tokens: std::sync::Mutex<std::collections::HashMap<u32, (String, std::time::Instant)>>,
+    arrived: std::sync::Condvar,
+}
+
+impl TokenBook {
+    fn lock(
+        &self,
+    ) -> std::sync::MutexGuard<'_, std::collections::HashMap<u32, (String, std::time::Instant)>>
+    {
+        self.tokens
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Remembers `token` for notification `id`, forgetting expired ones.
+    pub fn put_at(&self, id: u32, token: String, now: std::time::Instant) {
+        let mut tokens = self.lock();
+        tokens.retain(|_, (_, at)| now.saturating_duration_since(*at) < TOKEN_TTL);
+        tokens.insert(id, (token, now));
+        drop(tokens);
+        self.arrived.notify_all();
+    }
+
+    pub fn put(&self, id: u32, token: String) {
+        self.put_at(id, token, std::time::Instant::now());
+    }
+
+    /// Takes the token of notification `id` if there is a fresh one. A token is used once.
+    #[cfg_attr(not(test), allow(dead_code))]
+    pub fn take_at(&self, id: u32, now: std::time::Instant) -> Option<String> {
+        Self::pop(&mut self.lock(), id, now)
+    }
+
+    fn pop(
+        tokens: &mut std::collections::HashMap<u32, (String, std::time::Instant)>,
+        id: u32,
+        now: std::time::Instant,
+    ) -> Option<String> {
+        let (token, at) = tokens.remove(&id)?;
+        (now.saturating_duration_since(at) < TOKEN_TTL).then_some(token)
+    }
+
+    /// Like [`Self::take_at`], waiting up to `wait` for a token that is still on its way.
+    pub fn take_wait(&self, id: u32, wait: std::time::Duration) -> Option<String> {
+        let deadline = std::time::Instant::now() + wait;
+        let mut tokens = self.lock();
+        loop {
+            if tokens.contains_key(&id) {
+                return Self::pop(&mut tokens, id, std::time::Instant::now());
+            }
+            let left = deadline.saturating_duration_since(std::time::Instant::now());
+            if left.is_zero() {
+                return None;
+            }
+            tokens = self
+                .arrived
+                .wait_timeout(tokens, left)
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .0;
         }
     }
 }
@@ -107,6 +182,21 @@ mod imp {
             }
         }
 
+        /// Collects every `ActivationToken` signal into `tokens`, on its own thread.
+        pub fn listen_tokens(&self, tokens: std::sync::Arc<super::TokenBook>) {
+            let conn = self.0.clone();
+            let spawned = thread::Builder::new()
+                .name("zalor-notify-token".into())
+                .spawn(move || {
+                    if let Err(e) = token_loop(&conn, &tokens) {
+                        log::debug!("not listening for activation tokens: {e}");
+                    }
+                });
+            if let Err(e) = spawned {
+                log::debug!("cannot start the activation token listener: {e}");
+            }
+        }
+
         /// Calls `on_reply(id, text)` for every `NotificationReplied` signal, on its own thread.
         pub fn listen_replies(&self, on_reply: impl Fn(u32, String) + Send + 'static) {
             let conn = self.0.clone();
@@ -121,6 +211,25 @@ mod imp {
                 log::debug!("cannot start the inline reply listener: {e}");
             }
         }
+    }
+
+    fn token_loop(
+        conn: &Connection,
+        tokens: &std::sync::Arc<super::TokenBook>,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let rule = zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(NOTIFICATIONS)?
+            .member("ActivationToken")?
+            .build();
+        for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
+            let message = message?;
+            match message.body().deserialize::<(u32, String)>() {
+                Ok((id, token)) => tokens.put(id, token),
+                Err(e) => log::debug!("odd ActivationToken signal: {e}"),
+            }
+        }
+        Ok(())
     }
 
     fn reply_loop(
@@ -203,6 +312,7 @@ mod imp {
         }
         pub fn close(&self, _id: u32) {}
         pub fn listen_replies(&self, _on_reply: impl Fn(u32, String) + Send + 'static) {}
+        pub fn listen_tokens(&self, _tokens: std::sync::Arc<super::TokenBook>) {}
     }
 
     pub struct Badge;
@@ -236,6 +346,39 @@ mod tests {
         let none = Caps::from_names::<&str>(&[]);
         assert_eq!(none, Caps::default());
         assert!(Caps::from_names(&["sound"]).sound);
+    }
+
+    #[test]
+    fn a_notification_token_is_used_once_and_expires() {
+        use std::time::{Duration, Instant};
+        let book = TokenBook::default();
+        let t0 = Instant::now();
+        book.put_at(7, "tok7".into(), t0);
+        book.put_at(8, "tok8".into(), t0);
+        assert_eq!(book.take_at(9, t0), None, "another notification's click");
+        assert_eq!(book.take_at(7, t0 + Duration::from_secs(1)), Some("tok7".into()));
+        assert_eq!(book.take_at(7, t0), None, "single use");
+        assert_eq!(book.take_at(8, t0 + TOKEN_TTL), None, "expired");
+        // A newer token for the same notification wins; old ones are pruned on insert.
+        book.put_at(8, "old".into(), t0);
+        book.put_at(8, "new".into(), t0 + Duration::from_secs(1));
+        book.put_at(1, "x".into(), t0 + TOKEN_TTL + Duration::from_secs(5));
+        assert_eq!(book.lock().len(), 1);
+    }
+
+    #[test]
+    fn a_click_waits_for_the_token_signal_that_is_a_moment_behind() {
+        use std::sync::Arc;
+        use std::time::Duration;
+        let book = Arc::new(TokenBook::default());
+        assert_eq!(book.take_wait(3, Duration::from_millis(20)), None);
+        let late = Arc::clone(&book);
+        let t = std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_millis(30));
+            late.put(3, "tok3".into());
+        });
+        assert_eq!(book.take_wait(3, Duration::from_secs(5)), Some("tok3".into()));
+        t.join().unwrap();
     }
 
     #[test]

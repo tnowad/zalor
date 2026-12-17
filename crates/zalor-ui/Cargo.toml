@@ -54,6 +54,12 @@ fontdb = "0.24"
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot", "open_uri"] }
 pollster = "1"
 url = { version = "2", optional = true }
+# Wayland focus hand-off (src/activation.rs): xdg-activation-v1 on eframe's own display and
+# surface, which `ViewportHooks` and raw-window-handle give us. Same crates winit already builds.
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+raw-window-handle = "0.6"
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # WebGL2 via glow; the fork's default features pull in native-only accesskit/clipboard/wayland/

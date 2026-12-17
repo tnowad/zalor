@@ -10,6 +10,7 @@
 //! (`[patch.crates-io]`), for its Vietnamese IME patches and its windowless root, which is what
 //! lets the window close to the tray on Wayland.
 
+mod activation;
 mod app;
 pub mod app_prefs;
 pub mod attach;
@@ -108,7 +109,7 @@ pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedMo
 pub use mute::{MuteChoice, MuteList};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, ShellRequest, ShellSender,
-    ShellStatus, SystemAppearance, UnreadConv, shell_channel,
+    ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
@@ -200,6 +201,7 @@ pub fn launch(
                 // Lets a failed windowless start return here and try the windowed root.
                 run_and_return: true,
                 wgpu_options: gpu_configuration(safe),
+                viewport_hooks: Some(activation::Hooks::shared()),
                 ..Default::default()
             };
             let result = eframe::run_native(

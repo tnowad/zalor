@@ -144,6 +144,8 @@ pub struct UiApp {
     section: Section,
     dialog: Option<Dialog>,
     lifecycle: Lifecycle,
+    /// Hands focus to the window with an activation token (Wayland).
+    activator: Box<dyn crate::activation::Activator>,
     window: WindowSpec,
     /// The builder of the open document window, kept unchanged while it is open so egui does not
     /// resize it every pass. `None` while closed.
@@ -231,6 +233,7 @@ impl UiApp {
             launches: Vec::new(),
             send_to: None,
             lifecycle: Lifecycle::new(surface),
+            activator: Box::<crate::activation::NativeActivator>::default(),
             window,
             document: None,
             window_state: WindowState::default(),
@@ -343,7 +346,7 @@ impl UiApp {
 
     /// Carries out lifecycle effects and asks for another root pass, which (un)declares the
     /// document to match.
-    fn apply_effects(&self, ctx: &egui::Context, effects: Vec<Effect>) {
+    fn apply_effects(&mut self, ctx: &egui::Context, effects: Vec<Effect>) {
         let target = match self.lifecycle.surface() {
             Surface::Document => document_id(),
             Surface::Root { .. } => ViewportId::ROOT,
@@ -351,6 +354,13 @@ impl UiApp {
         for effect in effects {
             match effect {
                 Effect::Window(command) => ctx.send_viewport_cmd_to(target, command),
+                Effect::Activate(token) => {
+                    // Needs the window to exist; a window still being created gets the
+                    // compositor's own focus for a new window.
+                    if !self.activator.activate(target, &token) {
+                        log::debug!("no way to present the activation token for {target:?}");
+                    }
+                }
                 Effect::Exit => ctx.send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Close),
             }
         }
@@ -2202,6 +2212,43 @@ mod tests {
         shell.send(ShellRequest::Show);
         rig.app.shell_logic(&h.ctx);
         assert!(rig.app.window_open());
+    }
+
+    /// A second launch or a notification click brings its activation token to the open window; a
+    /// request without one does not, and a stale token is not reused.
+    #[test]
+    fn activation_tokens_reach_the_window_with_the_request_that_raises_it() {
+        let h = Headless::new();
+        let (mut rig, shell, _seen) = with_desktop(Rig::new());
+        let recorder = crate::activation::tests::Recorder::default();
+        rig.app.activator = Box::new(recorder.clone());
+        let got = || recorder.0.lock().unwrap().clone();
+
+        shell.send_activated(Some("tok-launch".into()), ShellRequest::Raise);
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(got(), [(document_id(), "tok-launch".to_owned())]);
+
+        shell.send_activated(
+            Some("tok-click".into()),
+            ShellRequest::OpenConversation(ConvId::new("a")),
+        );
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(got().len(), 2);
+        assert_eq!(got()[1].1, "tok-click");
+
+        // The tray has no token: urgency only, nothing presented.
+        shell.send(ShellRequest::Raise);
+        shell.send(ShellRequest::Show);
+        // A token with a request that does not show the window is not kept for the next one.
+        shell.send_activated(
+            Some("tok-stale".into()),
+            ShellRequest::MarkRead(ConvId::new("a")),
+        );
+        shell.send(ShellRequest::Show);
+        // An unusable token is not sent at all.
+        shell.send_activated(Some("bad\ntoken".into()), ShellRequest::Raise);
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(got().len(), 2);
     }
 
     /// The centre of the first painted text equal to `want`.

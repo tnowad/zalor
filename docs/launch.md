@@ -48,16 +48,21 @@ Settings, General: "Start zalor when I log in" writes (or removes)
 
 ## Wayland focus
 
-winit's `focus_window` does nothing on Wayland, and the xdg-activation token a second launch
-(`XDG_ACTIVATION_TOKEN`) or a notification server (`ActivationToken` signal) provides can only be
-applied by winit at window creation, which the eframe fork reads for the first window only
-(`FailedOpens::startup_token`). So an external token cannot be applied to an existing window
-without a change to that fork (for example a `Frame` or `ViewportCommand` call that runs
-`WindowExtWayland::activate_with_token`, which the winit fork already has). What zalor does now:
+winit's `focus_window` does nothing on Wayland; a client takes focus only by presenting an
+xdg-activation token the compositor issued. The eframe fork applies only the launch's own
+`XDG_ACTIVATION_TOKEN`, to the first window. For later tokens zalor does it itself, with no fork
+change (`crates/zalor-ui/src/activation.rs`): eframe's `NativeOptions::viewport_hooks` tells it each
+window's `wl_display` and `wl_surface` pointers, and it binds `xdg_activation_v1` on that display
+and calls `activate(token, surface)`. Where the tokens come from:
 
-- The first launch's own `XDG_ACTIVATION_TOKEN` is applied by eframe to the first window.
-- A second launch raises the window: closed to the tray, a new window is created (compositors
-  normally focus a new window); open but unfocused, it asks for attention
-  (`xdg_activation` urgency through `RequestUserAttention`), which most compositors show as an
-  urgent window, and some focus.
-- The token is passed along and logged, ready for the day the fork can use it.
+- A second launch (launcher, `zalo:` link, "Open with"): `XDG_ACTIVATION_TOKEN` travels over the
+  single-instance socket and is applied with the `Raise` (`launch::token_request`).
+- A notification click: the server emits `ActivationToken(id, token)` just before
+  `ActionInvoked`; `dbus_extras::TokenBook` keeps it by notification id (10 s, single use) and the
+  click waits up to 250 ms for it. mako, KDE and GNOME send it.
+- The tray (StatusNotifierItem `Activate` has no token), KRunner (`Run`) and GNOME search
+  (`ActivateResult`: timestamp only) pass none, and a client can only request a token with an
+  input serial from its own surface, which it does not have in the background. Those still ask for
+  attention (`RequestUserAttention`: urgency, which some compositors turn into focus). A window
+  that was closed to the tray is recreated, and compositors normally focus a new window.
+- X11: `Focus` works (`focus_window`); tokens are not used.

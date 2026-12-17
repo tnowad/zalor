@@ -31,6 +31,8 @@ pub enum Surface {
 pub enum Effect {
     /// Send this to the window: the root viewport, or the document while it is open.
     Window(ViewportCommand),
+    /// Present this xdg-activation token for the window (Wayland's way to take focus).
+    Activate(String),
     /// End the app: close the root viewport, and do not intercept that close.
     Exit,
 }
@@ -54,6 +56,8 @@ pub struct Lifecycle {
     /// The focus the window system last reported, to treat only a change to focused as a
     /// restore: right after hiding, a stale `focused: true` may still arrive.
     observed_focus: Option<bool>,
+    /// The activation token that came with the request being handled, for `show` to use.
+    token: Option<String>,
 }
 
 impl Lifecycle {
@@ -66,6 +70,7 @@ impl Lifecycle {
             focused: false,
             minimized: false,
             observed_focus: None,
+            token: None,
         }
     }
 
@@ -123,6 +128,7 @@ impl Lifecycle {
     }
 
     fn show(&mut self) -> Vec<Effect> {
+        let token = self.token.take();
         let was_open = self.open;
         self.open = true;
         self.minimized = false;
@@ -133,15 +139,23 @@ impl Lifecycle {
                 self.observed_focus = None;
                 Vec::new()
             }
-            Surface::Document => vec![
-                Effect::Window(ViewportCommand::Minimized(false)),
-                Effect::Window(ViewportCommand::Focus),
-            ],
-            Surface::Root { .. } => vec![
-                Effect::Window(ViewportCommand::Visible(true)),
-                Effect::Window(ViewportCommand::Minimized(false)),
-                Effect::Window(ViewportCommand::Focus),
-            ],
+            Surface::Document => {
+                let mut effects = vec![
+                    Effect::Window(ViewportCommand::Minimized(false)),
+                    Effect::Window(ViewportCommand::Focus),
+                ];
+                effects.extend(token.map(Effect::Activate));
+                effects
+            }
+            Surface::Root { .. } => {
+                let mut effects = vec![
+                    Effect::Window(ViewportCommand::Visible(true)),
+                    Effect::Window(ViewportCommand::Minimized(false)),
+                    Effect::Window(ViewportCommand::Focus),
+                ];
+                effects.extend(token.map(Effect::Activate));
+                effects
+            }
         }
     }
 
@@ -185,6 +199,17 @@ impl Lifecycle {
         if self.is_quitting() {
             return (Vec::new(), None);
         }
+        if let ShellRequest::ActivationToken(token) = request {
+            self.token = Some(token);
+            return (Vec::new(), None);
+        }
+        let outcome = self.handle(request);
+        // A token belongs to the request right after it; one that was not used is stale.
+        self.token = None;
+        outcome
+    }
+
+    fn handle(&mut self, request: ShellRequest) -> (Vec<Effect>, Option<ConvId>) {
         match request {
             // A notification's Accept: the app answers the call in the model; the window comes up.
             ShellRequest::Show | ShellRequest::AnswerCall { .. } | ShellRequest::Launch(_) => {
@@ -201,7 +226,8 @@ impl Lifecycle {
             }
             ShellRequest::OpenConversation(conv) => (self.show(), Some(conv)),
             ShellRequest::Quit => (self.quit(), None),
-            ShellRequest::DeclineCall { .. }
+            ShellRequest::ActivationToken(_)
+            | ShellRequest::DeclineCall { .. }
             | ShellRequest::MarkRead(_)
             | ShellRequest::Reply { .. } => (Vec::new(), None),
         }
@@ -393,6 +419,32 @@ mod tests {
         let mut l = Lifecycle::new(Surface::Root { can_hide: false });
         assert_eq!(l.request(ShellRequest::Hide), (vec![], None));
         assert!(l.is_open());
+    }
+
+    #[test]
+    fn a_token_is_used_by_the_next_request_that_shows_the_window_and_then_gone() {
+        let mut l = Lifecycle::new(Surface::Document);
+        let token = || ShellRequest::ActivationToken("tok".into());
+        assert_eq!(l.request(token()), (vec![], None));
+        let (effects, _) = l.request(ShellRequest::Raise);
+        assert!(effects.contains(&Effect::Activate("tok".into())));
+        let (effects, _) = l.request(ShellRequest::Show);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Activate(_))));
+        // A request that does not show the window drops it: it must not leak into the next one.
+        l.request(token());
+        l.request(ShellRequest::MarkRead(ConvId::new("a")));
+        let (effects, _) = l.request(ShellRequest::Show);
+        assert!(!effects.iter().any(|e| matches!(e, Effect::Activate(_))));
+        // Notification clicks carry it too.
+        l.request(token());
+        let (effects, conv) = l.request(ShellRequest::OpenConversation(ConvId::new("g")));
+        assert!(effects.contains(&Effect::Activate("tok".into())));
+        assert_eq!(conv, Some(ConvId::new("g")));
+        // The root surface (X11 / windowed root) takes it the same way.
+        let mut l = Lifecycle::new(Surface::Root { can_hide: true });
+        l.request(token());
+        let (effects, _) = l.request(ShellRequest::Raise);
+        assert!(effects.contains(&Effect::Activate("tok".into())));
     }
 
     #[test]
