@@ -152,7 +152,11 @@ pub(super) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>, hidden: &V
     announce_pin(live, hidden);
     let live = live.clone();
     tokio::spawn(async move {
-        tokio::join!(load_mutes(&live), load_nicknames(&live));
+        tokio::join!(
+            load_mutes(&live),
+            load_nicknames(&live),
+            super::vanish::load(&live)
+        );
     });
 }
 

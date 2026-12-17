@@ -14,6 +14,7 @@ mod group_admin;
 mod privacy;
 mod todo;
 pub mod rt;
+mod vanish;
 
 pub use backend::Backend;
 pub use fake::{FakeBackend, FakeScript};

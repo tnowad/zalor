@@ -112,6 +112,7 @@ async fn send_one<T: Transport + 'static>(
         thumb_url: thumb_url.clone(),
         full_url: String::new(),
     }));
+    let ttl = live.ttl_of_dest(&dest);
     let send = SendVideo {
         dest,
         video_url,
@@ -122,7 +123,7 @@ async fn send_one<T: Transport + 'static>(
         file_size: size,
         title: String::new(),
         client_id: client_id(item.local_id),
-        ttl: 0,
+        ttl,
     };
     let data = live
         .api

@@ -571,6 +571,7 @@ fn stored_hits(
     stored: &[StoredConversation],
     q: &Query,
 ) -> Vec<StoredHit> {
+    let now_ms = u64::try_from(map::now().millis()).unwrap_or(0);
     let run = |index: &mut SearchIndex| {
         for s in stored {
             let sig = (s.synced_at, s.last_ts, s.messages.len());
@@ -581,6 +582,7 @@ fn stored_hits(
             let docs = s
                 .messages
                 .iter()
+                .filter(|m| !m.vanished(&[], now_ms))
                 .filter_map(|m| {
                     let message =
                         map::incoming(&zalo_client::sync2::to_group_msg(&conv, m, uid), uid);
@@ -630,7 +632,13 @@ fn stored_hits(
         else {
             continue;
         };
-        let Some(m) = s.messages.iter().find(|m| m.key() == f.key) else {
+        // The index is only rebuilt when a stored conversation changes, so a message whose
+        // time ran out since is left out here (disappearing messages leave search too).
+        let Some(m) = s
+            .messages
+            .iter()
+            .find(|m| m.key() == f.key && !m.vanished(&[], now_ms))
+        else {
             continue;
         };
         let kind = if s.group {

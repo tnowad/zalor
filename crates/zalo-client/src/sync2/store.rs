@@ -212,6 +212,38 @@ impl HistoryStore {
         Ok((written, added))
     }
 
+    /// Drops the stored messages that disappeared: those whose `meta.ttl` (disappearing messages,
+    /// milliseconds) has run out at `now_ms` (the PC's `filterDBMessage`, which compares
+    /// `ttl + time` with the clock on every read), and those named in `ids` (message keys) when
+    /// given. Returns how many were removed. Only a conversation that changed is rewritten.
+    pub fn prune_vanished(
+        &self,
+        group: bool,
+        thread_id: &str,
+        ids: &[String],
+        now_ms: u64,
+    ) -> Result<usize> {
+        let Some(mut stored) = self.load(group, thread_id)? else {
+            return Ok(0);
+        };
+        let before = stored.messages.len();
+        stored.messages.retain(|m| !m.vanished(ids, now_ms));
+        let removed = before - stored.messages.len();
+        if removed > 0 {
+            write_private(&self.path(group, thread_id), &serde_json::to_vec(&stored)?)?;
+        }
+        Ok(removed)
+    }
+
+    /// [`Self::prune_vanished`] on every stored conversation.
+    pub fn prune_all_vanished(&self, now_ms: u64) -> Result<usize> {
+        let mut removed = 0;
+        for c in self.list()? {
+            removed += self.prune_vanished(c.group, &c.thread_id, &[], now_ms)?;
+        }
+        Ok(removed)
+    }
+
     /// Deletes the account's stored history (logout).
     pub fn clear(&self) -> Result<()> {
         match fs::remove_dir_all(&self.dir) {

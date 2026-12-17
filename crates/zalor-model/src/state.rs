@@ -23,6 +23,9 @@ mod starred_tests;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
+mod vanish;
+#[cfg(test)]
+mod vanish_tests;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
@@ -176,6 +179,8 @@ pub struct State {
     privacy: crate::privacy::Privacy,
     /// The personal To-do board ([`crate::todo`]).
     todo: crate::todo::TodoState,
+    /// Disappearing messages ([`crate::vanish`]).
+    vanish: crate::vanish::Vanish,
     /// The account's own profile fields and online mode ([`crate::my_profile`]).
     my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
@@ -921,6 +926,7 @@ impl State {
             .entry(conv.clone())
             .or_default()
             .insert(message);
+        self.stamp_ttl(conv, uid);
         self.prune_window(conv);
         Some(local_id)
     }
@@ -1387,6 +1393,7 @@ impl State {
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
             ClientEvent::Todo(event) => self.apply_todo(event),
+            ClientEvent::Vanish(event) => self.apply_vanish(event),
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
@@ -1803,6 +1810,7 @@ impl State {
         self.contacts.clear();
         self.privacy.clear();
         self.todo.clear();
+        self.vanish.clear();
         self.my_profile.clear();
         self.active = None;
         self.unread_marks.clear();

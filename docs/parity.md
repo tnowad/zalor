@@ -134,7 +134,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Call lines (missed, declined, outgoing, incoming, group call) — ✅ — merged with the client's own line — — `recommened.calltime/misscall/calling/receivecall/groupcall`
 - [x] Poll card, vote and change-vote lines, close line — ✅ — — — `group.poll`
 - [x] Group notices (member added, left, renamed, pins, notes, admins, join approval) — ✅ — folded after two in a row — — `msginfo.actionlist`; STR_MSGINFO_*
-- [ ] Notices not covered: join-request lines, "block sharing on", disappearing on/off, community upgrade, translation on/off, E2EE on/off — 🟡 — logged and skipped — S — STR_MSGINFO_GROUP_UPGRADE_COMMUNITY, STR_VANISH_*, STR_BSHA_MSGINFO_*, STR_AI_TRANS_MSGINFO_*
+- [ ] Notices not covered: join-request lines, "block sharing on", community upgrade, translation on/off, E2EE on/off — 🟡 — logged and skipped — S — STR_MSGINFO_GROUP_UPGRADE_COMMUNITY, STR_VANISH_*, STR_BSHA_MSGINFO_*, STR_AI_TRANS_MSGINFO_*
 - [x] Recalled message line — ✅ — "Message recalled" — — `chat.undo`
 - [x] To-do message line — ✅ — a card with the task, its status, due time and assignees; a live line updates the board — — `chat.todo` (actions `todo.create/update/delete/remind/ding`); docs/re/todo.md
 - [x] E-card, Official Account templates (list, header, button), zinstant widget cards — ✅ — `template_card`, `widget_card` — — `chat.ecard`, `chat.list.action`, `chat.webcontent(.v2)`
@@ -144,7 +144,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Edited label — ⛔ — Zalo PC has no message edit and no flag — — docs/re/message-actions.md §3
 - [x] Reactions on messages (palette, counts, who reacted, remove mine) — ✅ — — — STR_REACTION_BT; `/api/message/reaction`
 - [x] Seen / received / sending / failed status as in Zalo PC (readers' avatars, +N, 1-1 seen dialog) — ✅ — status on the last item only — — STR_SEEN_NOTE; Modal MSG_INFO @155806
-- [ ] Disappearing message line (`chat.vanish`) and the countdown on messages — ❌ — falls to "unsupported" — M — STR_VANISH_MSG, msgType `chat.vanish`
+- [x] Disappearing message line (`update_ttl` event line, on/off separator) and the countdown on messages — ✅ — done, see docs/re/vanish.md; the `chat.vanish` tombstone type (STR_VANISH_MSG) still falls to "unsupported" — M — STR_VANISH_MSG, msgType `chat.vanish`
 - [ ] Urgent and important message markers (`[Important]`, red edge) — ❌ — — M — STR_MARK_URGENT_MESSAGE @6646427, STR_IMPORTANT_PREFIX; `/api/message/fetchImportant` 12114
 
 ## 4. Composer and sending
@@ -175,7 +175,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ❌ — links go as text, so recipients see no card — M — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
 - [ ] Mark as important or urgent when sending (urgent notifies 5 times in 10 minutes) — ❌ — — M — STR_MARK_IMPORTANT_MESSAGE @6645988, STR_MARK_URGENT_MESSAGE
 - [ ] Send timer / scheduled message — ⛔ — Zalo PC has no scheduled send (no endpoint or string) — — (searched: `schedule` in lang and the endpoint table)
-- [ ] Disappearing messages setting for the conversation (TTL picker) — ❌ — — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
+- [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
 - [ ] Translate while typing (suggestion bar) — ❌ — Zalo AI translation, plan-gated (zCloud) — L — STR_AI_TRANS_SETTINGS_SUGGEST, STR_AI_TRANS_SEND_USE
 - [x] Reply bar with cancel — ✅ — — — STR_QUOTE_*
 - [ ] Reply to a selected part of a message ("quote selected content") — ❌ — only whole-message replies — S — PC@12409180 (QuoteSelectedContent)
@@ -240,7 +240,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — 🟡 — communities show as groups with no special rules — M — STR_COMMUNITY_GROUP_PRIVACY_*
 - [ ] Community analyzer (statistics) — ❌ — — M — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
 - [ ] Group chat "waiting room" / lobby for communities — ❌ — — M — STR_COMMUNITY_GROUP_LOBBY_INFO
-- [ ] Disappearing messages in groups (owner only) — ❌ — see section 4 — M — STR_VANISH_ONLY_FOR_OWNER
+- [x] Disappearing messages in groups (owner only) — ✅ — done (creator only, as `canSetTTL`) — M — STR_VANISH_ONLY_FOR_OWNER
 - [ ] Block sharing (no screenshot, no save, no forward) — ❌ — Zalo gates it as a premium feature; a client can only honour the cover notice — M — STR_BLOCK_SHARING_* @263988
 - [ ] E2EE for groups (upgrade, sender keys) — 🟡 — implemented, unverified; upgrade UI limited — L — Modal E2EE_GROUP_*; docs/re/e2ee.md
 - [x] Group size limit and role-gated UI — ✅ — — — `State::may`

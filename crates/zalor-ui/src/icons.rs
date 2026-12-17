@@ -75,6 +75,7 @@ pub const FLOPPY_DISK: &str = "\u{E248}";
 pub const WAVEFORM: &str = "\u{E802}";
 pub const ARROW_BEND_UP_LEFT: &str = "\u{E024}";
 pub const STAR: &str = "\u{E46A}";
+pub const STOPWATCH: &str = "\u{E46E}";
 // The video player.
 pub const PAUSE: &str = "\u{E39E}";
 pub const SPEAKER_HIGH: &str = "\u{E44A}";
@@ -159,4 +160,5 @@ pub const ALL: &[(&str, &str)] = &[
     ("WAVEFORM", WAVEFORM),
     ("ARROW_BEND_UP_LEFT", ARROW_BEND_UP_LEFT),
     ("STAR", STAR),
+    ("STOPWATCH", STOPWATCH),
 ];

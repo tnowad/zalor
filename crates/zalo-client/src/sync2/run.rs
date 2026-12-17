@@ -64,6 +64,22 @@ pub struct SyncedMessage {
 }
 
 impl SyncedMessage {
+    /// The disappearing-message ttl in milliseconds (`meta.ttl`), 0 for none.
+    pub fn ttl_ms(&self) -> i64 {
+        self.meta
+            .as_ref()
+            .and_then(|m| m.get("ttl"))
+            .and_then(Value::as_i64)
+            .unwrap_or(0)
+    }
+
+    /// Whether the message disappeared: it is one of `ids` (keys), or its ttl ran out at
+    /// `now_ms`.
+    pub fn vanished(&self, ids: &[String], now_ms: u64) -> bool {
+        let ttl = u64::try_from(self.ttl_ms()).unwrap_or(0);
+        (ttl > 0 && now_ms >= self.ts.saturating_add(ttl)) || ids.contains(&self.key())
+    }
+
     /// The dedupe key: the message id, or `c<cliMsgId>` without one.
     pub fn key(&self) -> String {
         if self.msg_id.is_empty() || self.msg_id == "0" {

@@ -273,6 +273,9 @@ pub struct ApiRequest {
     /// in the query string, as the official uploads send them
     /// (`docs/re/attachments.md` §2), and the body is this.
     pub multipart: Option<Multipart>,
+    /// POST with the codec's fields in the query string and no body (the official
+    /// `updateAutoDeleteConvers` builds its URL that way).
+    pub post_query: bool,
 }
 
 impl ApiRequest {
@@ -288,6 +291,7 @@ impl ApiRequest {
             retry_on_status: method == Method::Get,
             timeout: None,
             multipart: None,
+            post_query: false,
         }
     }
 
@@ -368,9 +372,16 @@ impl ApiRequest {
         self
     }
 
+    /// Puts the codec's fields in the query string of a POST that has no body.
+    #[must_use]
+    pub fn post_with_query_params(mut self) -> Self {
+        self.post_query = true;
+        self
+    }
+
     /// Whether the codec's fields go in the query string.
     fn params_in_query(&self) -> bool {
-        self.method == Method::Get || self.multipart.is_some()
+        self.method == Method::Get || self.multipart.is_some() || self.post_query
     }
 }
 

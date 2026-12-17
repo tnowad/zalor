@@ -171,6 +171,12 @@ impl InfoPanel {
                 self.mutes.push(request);
             }
             self.add_members |= add_members;
+            if state.ttl_row_shown(conv) {
+                let (band, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), BAND), Sense::hover());
+                ui.painter().rect_filled(band, 0.0, p.page_bg);
+                crate::vanish_ui::info_row(ui, state, conv);
+            }
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {

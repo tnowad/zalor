@@ -379,6 +379,7 @@ async fn send_one_photo<T: Transport + 'static>(
         thumb_url: urls.thumb.clone(),
         full_url: urls.hd.clone(),
     }));
+    let ttl = live.ttl_of_dest(dest);
     let send = SendPhoto {
         dest: dest.clone(),
         photo_id,
@@ -389,7 +390,7 @@ async fn send_one_photo<T: Transport + 'static>(
         album,
         urls,
         send_source: source_code(&item.source),
-        ttl: 0,
+        ttl,
     };
     let data = live
         .api
@@ -537,6 +538,7 @@ async fn send_one_file<T: Transport + 'static>(
             msg_id: Some(id.as_str().to_owned()),
         });
     }
+    let ttl = live.ttl_of_dest(&dest);
     let send = SendFile {
         dest,
         file_id,
@@ -546,7 +548,7 @@ async fn send_one_file<T: Transport + 'static>(
         client_id: job.client_id,
         file_url: url,
         send_source: send_source::DEFAULT,
-        ttl: 0,
+        ttl,
     };
     let data = live
         .api
@@ -579,13 +581,14 @@ async fn send_contact<T: Transport + 'static>(
             .await
             .map_err(|e| format!("could not get the contact's QR code: {e}"))?;
         let qr_code_url = GetQr::url_of(&data, &contact).unwrap_or_default();
+        let ttl = live.ttl_of_dest(&dest);
         let send = SendContactCard {
             dest,
             contact_uid: contact,
             qr_code_url,
             phone: None,
             client_id: client_id(local_id),
-            ttl: 0,
+            ttl,
         };
         let data = live
             .api

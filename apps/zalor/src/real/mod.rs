@@ -65,6 +65,7 @@ mod platform;
 mod presence;
 mod quick_manage;
 mod privacy;
+mod vanish;
 mod remote_delete;
 mod resp_cache;
 mod row_sync;
@@ -157,6 +158,10 @@ impl<P: Platform> Backend for RealBackend<P> {
 }
 
 fn emit_to(events: &EventSink, event: ClientEvent) {
+    // The ttl of arriving messages goes first, so the model knows it when the message lands.
+    if let Some(ttls) = vanish::announce(&event) {
+        events.send(ttls);
+    }
     if !events.send(event) {
         log::debug!("the model is gone; dropping a client event");
     }
@@ -218,6 +223,8 @@ struct Live<T> {
     tools: group_tools::Tools,
     /// End-to-end encrypted chats ([`e2ee`]).
     e2ee: e2ee::E2ee,
+    /// The disappearing-message time of each conversation ([`vanish`]).
+    vanish: vanish::Ttls,
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -875,6 +882,7 @@ async fn send_group_text<T: Transport + 'static>(
     let call = SendGroupText {
         // The model's local ids are millisecond timestamps, the shape of Zalo's clientId.
         client_id: i64::try_from(local_id.0).unwrap_or(i64::MAX),
+        ttl: live.ttl_of(ThreadKind::Group, &group),
         ..SendGroupText::new(group, text)
     };
     match live.api.call_api(&call, &live.codec).await {
@@ -909,6 +917,7 @@ async fn send_user_text<T: Transport + 'static>(
 ) {
     let call = SendText {
         client_id: i64::try_from(local_id.0).unwrap_or(i64::MAX),
+        ttl: live.ttl_of(ThreadKind::User, &peer),
         ..SendText::new(peer.as_str(), text)
     };
     let event = match live.api.call_api(&call, &live.codec).await {
@@ -1629,6 +1638,7 @@ impl<P: Platform> Runner<P> {
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee,
+            vanish: vanish::Ttls::default(),
         });
         group_tools::spawn_timer(&live);
         live.names()
@@ -1989,6 +1999,12 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::Vanish(c) => match live {
+                Some(live) => vanish::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::Privacy(c) => match live {
                 Some(live) => privacy::command(live, c),
                 None => self.emit(ClientEvent::Error {
@@ -2254,6 +2270,7 @@ impl<P: Platform> Runner<P> {
                 ));
             }
             RealtimeEvent::Control(c) if chat_list::handles(&c) => chat_list::control(&live, &c),
+            RealtimeEvent::Control(c) if c.act_type == "conv_settings" => vanish::control(&live, &c),
             RealtimeEvent::Control(c) if attach::is_upload_control(&c) => {
                 if !live.attachments.control(&c) {
                     log::debug!("an upload control without a file id or url: {}", c.act_type);

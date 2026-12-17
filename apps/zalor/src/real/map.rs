@@ -84,6 +84,7 @@ pub fn incoming(m: &GroupMsg, self_uid: &str) -> IncomingMessage {
 /// [`incoming`], with `names` for the users a system line mentions without naming them.
 pub fn incoming_named(m: &GroupMsg, self_uid: &str, names: content::Names<'_>) -> IncomingMessage {
     let mine = is_self(m.uid_from.as_str(), self_uid);
+    super::vanish::note(m);
     IncomingMessage {
         server_id: MsgId::new(m.msg_id.as_str()),
         local_id: if mine {

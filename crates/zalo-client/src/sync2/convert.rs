@@ -215,6 +215,8 @@ pub fn to_group_msg(conv: &SyncedConversation, m: &SyncedMessage, self_uid: &str
         id_to: id_to.as_str().into(),
         ts: m.ts.to_string().as_str().into(),
         status: i64::from(m.status),
+        // The disappearing-message ttl the phone stored (`meta.ttl`, milliseconds).
+        ttl: m.ttl_ms(),
         extra,
         ..GroupMsg::default()
     }

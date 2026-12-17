@@ -1049,3 +1049,70 @@ fn synced_conversations_join_the_chat_list() {
     assert!(rows[4].responded_by_me);
     assert!(!rows[1].responded_by_me);
 }
+
+// ---- disappearing messages --------------------------------------------------------------------
+
+#[test]
+fn expired_synced_messages_are_pruned_by_ttl_and_by_id() {
+    let dir = TempDir::new("sync2-vanish");
+    let store = HistoryStore::open(dir.path().join("history").join(SELF_UID));
+    let mut timed = with_ids(
+        synced(Some(PEER_UID), PEER_GID, 1, "timed"),
+        "21",
+        "1",
+        1_000,
+    );
+    timed.meta = Some(serde_json::json!({"ttl": 3_600_000}));
+    assert_eq!(timed.ttl_ms(), 3_600_000);
+    let plain = with_ids(
+        synced(Some(PEER_UID), PEER_GID, 1, "plain"),
+        "22",
+        "2",
+        1_100,
+    );
+    let named = with_ids(
+        synced(Some(PEER_UID), PEER_GID, 1, "named"),
+        "23",
+        "3",
+        1_200,
+    );
+    let mut conv = dm();
+    conv.messages = vec![timed.clone(), plain, named];
+    conv.last_ts = 1_200;
+    let result = SyncResult {
+        conversations: vec![conv],
+        ..SyncResult::default()
+    };
+    store.save(&result, 5).unwrap();
+
+    // The converted message carries the ttl (it is what the model's expiry reads).
+    assert_eq!(to_group_msg(&dm(), &timed, SELF_UID).ttl, 3_600_000);
+    // Alive until ttl after its time; the others have no ttl.
+    assert_eq!(store.prune_all_vanished(1_000 + 3_600_000 - 1).unwrap(), 0);
+    assert_eq!(
+        store.load(false, PEER_UID).unwrap().unwrap().messages.len(),
+        3
+    );
+    assert_eq!(store.prune_all_vanished(1_000 + 3_600_000).unwrap(), 1);
+    let left: Vec<_> = store
+        .load(false, PEER_UID)
+        .unwrap()
+        .unwrap()
+        .messages
+        .iter()
+        .map(|m| m.content.clone())
+        .collect();
+    assert_eq!(left, ["plain", "named"]);
+    // The model names what it removed by key.
+    assert_eq!(
+        store
+            .prune_vanished(false, PEER_UID, &["23".to_owned()], 0)
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        store.load(false, PEER_UID).unwrap().unwrap().messages.len(),
+        1
+    );
+    assert_eq!(store.prune_vanished(true, "nobody", &[], 0).unwrap(), 0);
+}

@@ -35,6 +35,7 @@ mod pins;
 pub mod privacy;
 pub mod quick;
 pub mod notices;
+pub mod vanish;
 mod reactions;
 pub mod recall;
 pub mod search;
@@ -94,6 +95,7 @@ pub use todo::{
 };
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
 pub use quick::{QuickError, QuickOp, QuickOutcome};
+pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use reactions::Reactions;
 pub use segments::{CloudSegment, SegmentLog};
 pub use state::contacts::direct_conv_id;

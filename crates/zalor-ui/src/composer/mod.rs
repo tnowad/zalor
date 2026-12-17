@@ -514,14 +514,19 @@ impl Composer {
             let mentions = draft.mentions().to_vec();
             let dark = ui.visuals().dark_mode;
             let conv_name = state.conversation(conv).map_or("", |c| c.name.as_str());
-            let hint = tf(
-                if group {
-                    "composer.hint_mention"
-                } else {
-                    "composer.hint"
-                },
-                &[("name", conv_name)],
-            );
+            // A conversation with disappearing messages says so (`STR_SEND_TTL_TO`).
+            let hint = if state.conv_ttl(conv) > 0 {
+                t("vanish.send_to").to_owned()
+            } else {
+                tf(
+                    if group {
+                        "composer.hint_mention"
+                    } else {
+                        "composer.hint"
+                    },
+                    &[("name", conv_name)],
+                )
+            };
             let output = egui::ScrollArea::vertical()
                 .id_salt("zalor-composer-scroll")
                 .content_margin(egui::Margin::ZERO)

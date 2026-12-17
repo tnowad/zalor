@@ -160,6 +160,11 @@ const NAME_LINE: f32 = 19.5;
 /// Under the sender name.
 const NAME_GAP: f32 = 2.0;
 const TIME_SIZE: f32 = 12.0;
+/// Spaces before the time of a disappearing message, where the countdown circle is drawn.
+const TTL_MARK_PAD: &str = "\u{a0}\u{a0}\u{a0}\u{a0}\u{a0}";
+/// What a ttl line's pill adds around its text (the stopwatch, the link), kept off the text's
+/// wrap width.
+const VANISH_PILL_EXTRA: f32 = 80.0;
 const TIME_LINE: f32 = 18.0;
 /// Above the send time.
 const TIME_GAP: f32 = 4.0;
@@ -244,6 +249,9 @@ enum Separator {
     Day(NaiveDate),
     /// A long pause within a day.
     Time(NaiveDateTime),
+    /// Disappearing messages turned on (`true`) or off before the line that says so
+    /// (`STR_ON_TTL_SEP`, `STR_STOP_TTL_SEP`).
+    Vanish(bool),
 }
 
 /// Per-row decisions that depend on the neighbours.
@@ -290,6 +298,8 @@ impl RowSpec {
                 None => 0,
                 Some(Separator::Day(_)) => 1,
                 Some(Separator::Time(_)) => 2,
+                Some(Separator::Vanish(false)) => 3,
+                Some(Separator::Vanish(true)) => 4,
             },
             new_run: self.new_run,
             sender: self.sender,
@@ -469,6 +479,12 @@ struct RowLayout {
     poll_pill: bool,
     /// The "View" link of a poll notice, with the poll it opens.
     poll_link: Option<(Arc<Galley>, PollId)>,
+    /// A ttl change line: the stopwatch leads it ([`crate::vanish_ui::event_line`]).
+    vanish_line: bool,
+    /// The "Change" link at the end of a ttl change line.
+    ttl_link: Option<Arc<Galley>>,
+    /// The countdown of a disappearing message: the width kept before its time, and its ttl.
+    ttl_mark: Option<(f32, i64)>,
     /// The "View more" pill above the row ([`RowSpec::more`]).
     more: Option<Arc<Galley>>,
     /// The card of a poll under its newest notice: the poll, and the width and height of the
@@ -1174,7 +1190,9 @@ fn row_specs_with(
         } else if pause > BLOCK_BREAK_MS {
             clock.naive(m.ts).map(Separator::Time)
         } else {
-            None
+            // The line that turns disappearing messages on or off brings a pill of its own
+            // when no date or time pill is there (`a.vanishMode` of the original).
+            crate::vanish_ui::separator_of(m.server_id.as_ref()).map(Separator::Vanish)
         };
         let notice = stands_alone(&m.body);
         // System lines stand alone: they end the block before them and start a new one after.
@@ -1588,6 +1606,8 @@ fn layout_group(
             (Separator::Day(date), None) => date.format("%d/%m/%Y").to_string(),
             (Separator::Time(at), Some(today)) => time_fmt::time_separator(at, today),
             (Separator::Time(at), None) => at.format("%H:%M %d/%m/%Y").to_string(),
+            (Separator::Vanish(true), _) => t("vanish.sep_on").to_owned(),
+            (Separator::Vanish(false), _) => t("vanish.sep_off").to_owned(),
         };
         painter.layout_no_wrap(label, theme::regular(PILL_TEXT), p.day_pill_text)
     });
@@ -1620,6 +1640,9 @@ fn layout_group(
         job.wrap.break_anywhere = true;
         painter.layout_job(job)
     });
+    let ttl_line = (visual == Visual::Notice)
+        .then(|| crate::vanish_ui::event_line(state, m))
+        .flatten();
     let (body, links) = match (visual, &m.body) {
         (Visual::Notice, body) if is_poll_event(body) => {
             let asked = match body {
@@ -1641,6 +1664,13 @@ fn layout_group(
             bold.extend(question);
             (
                 parts::notice_galley(painter, p, &text, width - POLL_PILL_EXTRA, &bold),
+                Vec::new(),
+            )
+        }
+        (Visual::Notice, _) if let Some(line) = &ttl_line => {
+            let bold: Vec<_> = line.bold.clone().into_iter().collect();
+            (
+                parts::notice_galley(painter, p, &line.text, width - VANISH_PILL_EXTRA, &bold),
                 Vec::new(),
             )
         }
@@ -1732,6 +1762,13 @@ fn layout_group(
                 id,
             )
         });
+    let change_link = ttl_line.as_ref().filter(|l| l.change).map(|_| {
+        painter.layout_no_wrap(
+            t("vanish.change").to_owned(),
+            theme::regular(13.0),
+            p.primary,
+        )
+    });
     let more = spec.more.then(|| {
         painter.layout_no_wrap(
             t("parts.view_more").to_owned(),
@@ -1756,6 +1793,14 @@ fn layout_group(
                 let link = poll_link
                     .as_ref()
                     .map_or(0.0, |(g, _)| POLL_LINK_GAP + g.size().x);
+                vec2(
+                    POLL_PILL_LEAD + body.size().x + link + POLL_PILL_TRAIL,
+                    body.size().y + 12.0,
+                )
+            } else if ttl_line.is_some() {
+                let link = change_link
+                    .as_ref()
+                    .map_or(0.0, |g| POLL_LINK_GAP + g.size().x);
                 vec2(
                     POLL_PILL_LEAD + body.size().x + link + POLL_PILL_TRAIL,
                     body.size().y + 12.0,
@@ -1796,13 +1841,35 @@ fn layout_group(
             divider: spec.divider,
             poll_pill,
             poll_link,
+            vanish_line: ttl_line.is_some(),
+            ttl_link: change_link,
+            ttl_mark: None,
             more,
             poll_card,
         };
     }
+    // A disappearing message keeps room before its time for the countdown circle.
+    let ttl = state.message_ttl(m);
+    let mark_gap = if ttl > 0 && spec.time {
+        painter
+            .layout_no_wrap(
+                TTL_MARK_PAD.to_owned(),
+                theme::regular(TIME_SIZE),
+                p.time_text,
+            )
+            .size()
+            .x
+    } else {
+        0.0
+    };
+    let ttl_mark = (mark_gap > 0.0).then_some((mark_gap, ttl));
     let meta = spec.time.then(|| {
         painter.layout_job(line_job(
-            &time_fmt::clock(m.ts),
+            &format!(
+                "{}{}",
+                if mark_gap > 0.0 { TTL_MARK_PAD } else { "" },
+                time_fmt::clock(m.ts)
+            ),
             theme::regular(TIME_SIZE),
             p.time_text,
             TIME_LINE,
@@ -1890,6 +1957,9 @@ fn layout_group(
         divider: spec.divider,
         poll_pill: false,
         poll_link: None,
+        vanish_line: false,
+        ttl_link: None,
+        ttl_mark,
         more,
         poll_card: None,
     }
@@ -2035,7 +2105,12 @@ fn poll_event_text(text: &str, question: &str) -> (String, Option<Range<usize>>)
 /// Whether a notice leads with its actor (the sender's name, or "You" for the account): it then
 /// gets the actor's avatar in its pill.
 fn notice_avatar(state: &State, m: &Message) -> bool {
-    if m.sender.as_str().is_empty() || is_poll_event(&m.body) {
+    if m.sender.as_str().is_empty()
+        || is_poll_event(&m.body)
+        || m.server_id
+            .as_ref()
+            .is_some_and(|id| zalor_model::vanish::parse_event_id(id).is_some())
+    {
         return false;
     }
     let Some(text) = parts::notice_text(&m.body) else {
@@ -2357,11 +2432,41 @@ fn paint_row(
                 paint_poll_icon(painter, Pos2::new(pill.min.x + 10.0, pill.center().y));
                 center.x = pill.min.x + POLL_PILL_LEAD + layout.body.size().x / 2.0;
             }
+            if layout.vanish_line {
+                crate::widgets::thin_glyph(
+                    painter,
+                    Pos2::new(pill.min.x + 16.0, pill.center().y),
+                    crate::vanish_ui::STOPWATCH,
+                    16.0,
+                    p.text_secondary,
+                );
+                center.x = pill.min.x + POLL_PILL_LEAD + layout.body.size().x / 2.0;
+            }
             // A centred galley's rect is not anchored at its origin: place its centre, not its
             // top-left, on the pill's centre.
             let notice_at = center - layout.body.rect.center().to_vec2();
             painter.galley(notice_at, layout.body.clone(), Color32::PLACEHOLDER);
             crate::emoji_art::paint(painter, &layout.body, notice_at, p.text_secondary);
+            if let Some(link) = &layout.ttl_link {
+                let at = Rect::from_min_size(
+                    Pos2::new(
+                        pill.min.x + POLL_PILL_LEAD + layout.body.size().x + POLL_LINK_GAP,
+                        pill.center().y - link.size().y / 2.0,
+                    ),
+                    link.size(),
+                );
+                painter.galley(at.min, link.clone(), Color32::PLACEHOLDER);
+                let click = ui
+                    .interact(
+                        at.expand(4.0),
+                        ui.scope_id().with(("ttl-change", m.uid)),
+                        Sense::click(),
+                    )
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if click.clicked() {
+                    crate::vanish_ui::request(ui.ctx(), conv);
+                }
+            }
             if let Some((link, poll)) = &layout.poll_link {
                 let at = Rect::from_min_size(
                     Pos2::new(
@@ -2658,8 +2763,30 @@ fn paint_bubble_text(
     {
         let meta_pos = Pos2::new(meta_x, y + TIME_GAP);
         painter.galley(meta_pos, meta.clone(), Color32::PLACEHOLDER);
+        paint_ttl_mark(ui, layout, m, meta_pos, meta.size().y);
     }
     actions
+}
+
+/// The countdown circle of a disappearing message, in the room its time keeps before it
+/// ([`TTL_MARK_PAD`]); hovering it says how long is left.
+fn paint_ttl_mark(ui: &Ui, layout: &RowLayout, m: &Message, meta_pos: Pos2, meta_height: f32) {
+    let Some((room, ttl)) = layout.ttl_mark else {
+        return;
+    };
+    let size = (room - 3.0).clamp(6.0, TIME_LINE - 6.0);
+    let rect = Rect::from_min_size(
+        Pos2::new(meta_pos.x + 1.0, meta_pos.y + (meta_height - size) / 2.0),
+        Vec2::splat(size),
+    );
+    crate::vanish_ui::countdown_mark(
+        ui,
+        ui.scope_id().with(("ttl-mark", m.uid)),
+        rect,
+        ttl,
+        m.ts,
+        theme::palette(ui).time_text,
+    );
 }
 
 /// The click target of a failed message's "Failed" pill at `rect`: a click sends it again.
@@ -3137,6 +3264,7 @@ fn paint_below(
         if let Some(meta) = media_meta {
             let pos = Pos2::new(bubble.min.x, row.center().y - meta.size().y / 2.0);
             painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
+            paint_ttl_mark(ui, layout, m, pos, meta.size().y);
         }
         return actions;
     }
@@ -3152,6 +3280,7 @@ fn paint_below(
         };
         let pos = Pos2::new(x, top + (MEDIA_TIME - meta.size().y) / 2.0);
         painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
+        paint_ttl_mark(ui, layout, m, pos, meta.size().y);
     }
     actions
 }

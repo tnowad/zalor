@@ -123,6 +123,8 @@ pub struct UiApp {
     /// Poll, reminder and note dialogs.
     tools: GroupToolsUi,
     admin: GroupAdminUi,
+    /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
+    vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
     /// The app lock (Zalo Lock): the lock screen and the passcode dialogs.
     lock: crate::app_lock_ui::AppLock,
@@ -232,6 +234,7 @@ impl UiApp {
             file_jobs: crate::files::FileJobs::default(),
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
+            vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
             info_open: true,
@@ -1263,6 +1266,7 @@ impl UiApp {
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
         self.admin.show(&ctx, core);
+        self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core.state().account().map(|a| a.user_id.as_str().to_owned());
         let time = ctx.input(|i| i.time);

@@ -64,6 +64,9 @@ mod types;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;
 pub mod upload;
+// Disappearing messages: the per-conversation ttl; unverified (shapes from the PC bundle).
+#[cfg(feature = "unverified-api")]
+pub mod vanish;
 pub mod voice;
 
 #[cfg(test)]

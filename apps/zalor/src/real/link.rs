@@ -15,6 +15,7 @@ use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::composer::mention_info_json;
 use zalo_client::api::link::{LinkData, LinkWire, ParseLink, SendGroupLink, SendUserLink};
+use zalo_client::api::vanish::WithTtl;
 use zalo_realtime::ThreadKind;
 use zalor_model::link_preview::url_with_protocol;
 use zalor_model::{ClientEvent, ConvId, LinkCommand, LinkEvent, LocalId, OutLink, RichText};
@@ -114,6 +115,7 @@ async fn send<T: Transport + 'static>(
         let result = super::e2ee::send_styled(&live, &id, client_id, &text.text, None).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
+    let ttl = live.ttl_of(kind, &id);
     let result = match kind {
         ThreadKind::Group => {
             let call = SendGroupLink {
@@ -123,7 +125,7 @@ async fn send<T: Transport + 'static>(
                 link: wire(&link),
                 mention_info: mention_info_json(&wire_mentions(&text.mentions)),
             };
-            live.api.call_api(&call, &live.codec).await
+            live.api.call_api(&WithTtl(call, ttl), &live.codec).await
         }
         ThreadKind::User => {
             let call = SendUserLink {
@@ -132,7 +134,7 @@ async fn send<T: Transport + 'static>(
                 client_id,
                 link: wire(&link),
             };
-            live.api.call_api(&call, &live.codec).await
+            live.api.call_api(&WithTtl(call, ttl), &live.codec).await
         }
     };
     ack(&live, conv, local_id, result);

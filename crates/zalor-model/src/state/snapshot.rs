@@ -9,6 +9,7 @@ use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Prof
 use crate::ids::ConvId;
 use crate::segments::SegmentLog;
 use crate::starred::StarredMessage;
+use crate::vanish::VanishSnapshot;
 
 /// Bumped when the stored shape changes incompatibly; older files are ignored.
 pub const SNAPSHOT_VERSION: u32 = 1;
@@ -47,6 +48,10 @@ pub struct Snapshot {
     /// they existed.
     #[serde(default, skip_serializing_if = "crate::notices::Saved::is_empty")]
     pub notices: crate::notices::Saved,
+    /// Disappearing messages: the conversations' ttl and that of the cached messages
+    /// ([`crate::vanish`]). Absent in caches written before they existed.
+    #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
+    pub vanish: VanishSnapshot,
 }
 
 impl State {
@@ -106,6 +111,7 @@ impl State {
             segments: self.segments.clone(),
             starred: self.stars.items().to_vec(),
             notices: self.notices.saved(),
+            vanish: self.vanish_snapshot(),
         })
     }
 
@@ -124,6 +130,7 @@ impl State {
         }
         self.restore_stars(snapshot.starred);
         self.restore_notices(snapshot.notices);
+        self.restore_vanish(snapshot.vanish);
         for p in snapshot.profiles {
             self.profiles.entry(p.user_id.clone()).or_insert(p);
         }

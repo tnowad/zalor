@@ -29,6 +29,7 @@ use zalo_client::api::composer::{
 use zalo_client::api::unverified::{
     SendGroupSticker, SendSticker, StickerRef, StickerSource as WireSource,
 };
+use zalo_client::api::vanish::WithTtl;
 use zalo_client::api::{GetGroupInfo, GroupMsg, SendResult};
 use zalo_realtime::ThreadKind;
 use zalor_model::{
@@ -303,6 +304,7 @@ async fn send_rich<T: Transport + 'static>(
         let result = send_rich_e2ee(&live, &id, client_id, &message, styles, quote).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
+    let ttl = live.ttl_of(kind, &id);
     let result = match (kind, quote) {
         (ThreadKind::Group, Some(q)) => {
             let call = SendGroupQuote {
@@ -315,7 +317,7 @@ async fn send_rich<T: Transport + 'static>(
                     mentions: wire_mentions(&text.mentions),
                 },
             };
-            api.call_api(&call, codec).await
+            api.call_api(&WithTtl(call, ttl), codec).await
         }
         (ThreadKind::User, Some(q)) => {
             let call = SendUserQuote {
@@ -328,7 +330,7 @@ async fn send_rich<T: Transport + 'static>(
                     mentions: Vec::new(),
                 },
             };
-            api.call_api(&call, codec).await
+            api.call_api(&WithTtl(call, ttl), codec).await
         }
         (ThreadKind::Group, None) if !text.mentions.is_empty() => {
             let call = SendGroupMention {
@@ -340,7 +342,7 @@ async fn send_rich<T: Transport + 'static>(
                     mentions: wire_mentions(&text.mentions),
                 },
             };
-            api.call_api(&call, codec).await
+            api.call_api(&WithTtl(call, ttl), codec).await
         }
         (ThreadKind::Group, None) => {
             let call = SendGroupStyled {
@@ -349,7 +351,7 @@ async fn send_rich<T: Transport + 'static>(
                 client_id,
                 styles,
             };
-            api.call_api(&call, codec).await
+            api.call_api(&WithTtl(call, ttl), codec).await
         }
         (ThreadKind::User, None) => {
             let call = SendUserStyled {
@@ -358,7 +360,7 @@ async fn send_rich<T: Transport + 'static>(
                 client_id,
                 styles,
             };
-            api.call_api(&call, codec).await
+            api.call_api(&WithTtl(call, ttl), codec).await
         }
     };
     ack(&live, conv, local_id, result);
@@ -397,6 +399,7 @@ async fn send_sticker<T: Transport + 'static>(
         .await;
         return e2ee_ack(&live, conv, local_id, result);
     }
+    let ttl = live.ttl_of(kind, &id);
     let result = match kind {
         ThreadKind::Group => {
             let call = SendGroupSticker {
@@ -405,7 +408,7 @@ async fn send_sticker<T: Transport + 'static>(
                 client_id,
                 grid: id,
             };
-            live.api.call_api(&call, &live.codec).await
+            live.api.call_api(&WithTtl(call, ttl), &live.codec).await
         }
         ThreadKind::User => {
             let call = SendSticker {
@@ -414,7 +417,7 @@ async fn send_sticker<T: Transport + 'static>(
                 client_id,
                 toid: id,
             };
-            live.api.call_api(&call, &live.codec).await
+            live.api.call_api(&WithTtl(call, ttl), &live.codec).await
         }
     };
     ack(&live, conv, local_id, result);

@@ -107,6 +107,7 @@ mod video_tests;
 mod video_view;
 #[cfg(not(target_arch = "wasm32"))]
 mod video_viewer;
+mod vanish_ui;
 mod voice;
 mod voice_rec;
 mod welcome;
