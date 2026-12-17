@@ -1052,3 +1052,13 @@ sticker.pack_missing = Sticker set does not exist
 sticker.count = {n} stickers
 sticker.pack_added = In your sticker sets
 sticker.pack_not_added = Not in your sticker sets. Add it from Zalo on your phone.
+
+# Starred messages (STR_STARRED_MESSAGES, STR_STARRED_MESSAGES_TT, STR_STAR_*, STR_TOOLTIP_STAR_MSG)
+rail.starred = Starred
+star.title = Starred messages
+star.empty = Mark messages to find them again quickly. The marked messages will appear here.
+star.chat = Chat
+star.chat_group = Chat Group
+star.jump = Jump to message
+msg.star = Star this message
+msg.unstar = Unstar this message

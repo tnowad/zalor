@@ -862,6 +862,86 @@ mod tests {
 
     /// The whole flow through the runner: import a Zalo backup, then export zalor's data,
     /// lose it, and restore it into a fresh run.
+    /// Starred messages live in the per-account chat cache, so the archive carries them and a
+    /// restore puts them back into the running model.
+    #[test]
+    fn starred_messages_travel_in_the_backup() {
+        use zalor_model::{
+            Conversation, ConversationKind, IncomingMessage, MessageBody, MsgId, Reactions, State,
+            Timestamp,
+        };
+        let root = temp("stars");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: Some(root.join("config")),
+        };
+        let settings = SharedSettings::new(Settings::default(), dirs.config.clone());
+        // The account's cache as the app writes it, with one starred message.
+        let mut source = State::new();
+        source.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Tôi".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let conv = ConvId::new("a");
+        source.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            conv.clone(),
+            ConversationKind::Direct {
+                peer: UserId::new("bob"),
+            },
+            "Bob",
+        )]));
+        source.apply(ClientEvent::HistoryLoaded {
+            conv: conv.clone(),
+            messages: vec![IncomingMessage {
+                server_id: MsgId::new("7"),
+                local_id: None,
+                sender: UserId::new("bob"),
+                ts: Timestamp(500),
+                body: MessageBody::Text("keep this".into()),
+                reactions: Reactions::default(),
+            }],
+            has_older: false,
+        });
+        let uid = source
+            .messages(&conv)
+            .unwrap()
+            .by_server_id(&MsgId::new("7"))
+            .unwrap()
+            .uid;
+        assert!(source.set_starred(&conv, uid, true, Timestamp(900)));
+        let data = dirs.data.as_ref().unwrap();
+        fs::create_dir_all(data.join("chat-cache")).unwrap();
+        crate::cache::save(
+            &crate::cache::path_for(data, "me").unwrap(),
+            &source.snapshot(50).unwrap(),
+        )
+        .unwrap();
+
+        let (runner, _) = new_runner(&dirs, &settings);
+        let archive = root.join("stars.zalorbak");
+        runner.start(BackupRequest::Export {
+            path: archive.clone(),
+        });
+        assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
+
+        // A fresh app without the cache: the restore brings the star back.
+        fs::remove_dir_all(data.join("chat-cache")).unwrap();
+        let (fresh_runner, fresh_model) = new_runner(&dirs, &settings);
+        assert!(fresh_model.lock().state().starred().is_empty());
+        fresh_runner.start(BackupRequest::Restore { path: archive });
+        assert_eq!(wait(&fresh_runner).outcome, Some(BackupOutcome::Restored));
+        let model = fresh_model.lock();
+        let stars = model.state().starred();
+        assert_eq!(stars.len(), 1);
+        assert_eq!(stars[0].server_id, MsgId::new("7"));
+        assert_eq!(stars[0].body, MessageBody::Text("keep this".into()));
+        assert_eq!(stars[0].starred_at, Timestamp(900));
+        drop(model);
+        fs::remove_dir_all(&root).unwrap();
+    }
+
     #[test]
     #[expect(clippy::too_many_lines, reason = "one flow, step by step")]
     fn import_export_and_restore_round_trip() {

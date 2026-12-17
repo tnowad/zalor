@@ -30,6 +30,7 @@ pub mod recall;
 mod reactions;
 pub mod search;
 pub mod segments;
+pub mod starred;
 mod state;
 pub mod sticker;
 pub mod template;

@@ -231,6 +231,7 @@ impl State {
     pub fn delete_conversation(&mut self, conv: &ConvId) -> Option<Command> {
         let last = self.last_ref(conv);
         let c = self.conversations.remove(conv)?;
+        self.drop_stars_of(conv);
         let window = self.windows.remove(conv);
         self.order.retain(|id| id != conv);
         self.list.mentions.remove(conv);

@@ -17,6 +17,8 @@ pub enum Section {
     #[default]
     Messages,
     Contacts,
+    /// The Starred tab (`SidebarTab.STAR_TAB`): the starred messages in the chat list's place.
+    Starred,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -103,6 +105,12 @@ pub fn show(
             Section::Contacts,
             None,
         ),
+        (
+            Icon::Glyph(icons::STAR),
+            t("rail.starred"),
+            Section::Starred,
+            None,
+        ),
     ];
     for (icon, hint, target, badge) in tiles {
         let tile = Rect::from_min_size(Pos2::new(x - TILE.x / 2.0, y), TILE);
@@ -179,12 +187,12 @@ pub fn show(
 }
 
 /// The rail as a bottom bar for narrow windows (the whole bar panel): account, Messages,
-/// Contacts and Settings spread evenly.
+/// Contacts, Starred and Settings spread evenly.
 pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailAction> {
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
-    let cell = rect.width() / 4.0;
+    let cell = rect.width() / 5.0;
     let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
 
     if let Some(account) = state.account() {
@@ -224,10 +232,16 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
             Some(Section::Contacts),
             None,
         ),
+        (
+            Icon::Glyph(icons::STAR),
+            t("rail.starred"),
+            Some(Section::Starred),
+            None,
+        ),
         (Icon::Glyph(icons::GEAR_SIX), t("info.settings"), None, None),
     ];
     for (i, (icon, hint, target, badge)) in tiles.into_iter().enumerate() {
-        #[expect(clippy::cast_precision_loss, reason = "three tiles")]
+        #[expect(clippy::cast_precision_loss, reason = "four tiles")]
         let tile_rect = Rect::from_center_size(center(i as f32 + 1.0), TILE);
         let selected = target == Some(section);
         if tile(ui, tile_rect, icon, hint, selected, badge.as_deref()) {

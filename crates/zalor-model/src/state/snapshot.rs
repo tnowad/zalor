@@ -8,6 +8,7 @@ use super::{Session, State};
 use crate::domain::{Account, Conversation, DeliveryStatus, IncomingMessage, Profile};
 use crate::ids::ConvId;
 use crate::segments::SegmentLog;
+use crate::starred::StarredMessage;
 
 /// Bumped when the stored shape changes incompatibly; older files are ignored.
 pub const SNAPSHOT_VERSION: u32 = 1;
@@ -38,6 +39,10 @@ pub struct Snapshot {
     /// caches written before it was kept: every restored window is then fetched once.
     #[serde(default, skip_serializing_if = "SegmentLog::is_empty")]
     pub segments: SegmentLog,
+    /// Starred messages ([`crate::starred`]), newest star first. Absent in caches written before
+    /// they existed.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub starred: Vec<StarredMessage>,
 }
 
 impl State {
@@ -95,6 +100,7 @@ impl State {
             messages,
             mentions,
             segments: self.segments.clone(),
+            starred: self.stars.items().to_vec(),
         })
     }
 
@@ -111,6 +117,7 @@ impl State {
             Session::SignedIn(_) => {}
             _ => self.session = Session::SignedIn(snapshot.account.clone()),
         }
+        self.restore_stars(snapshot.starred);
         for p in snapshot.profiles {
             self.profiles.entry(p.user_id.clone()).or_insert(p);
         }

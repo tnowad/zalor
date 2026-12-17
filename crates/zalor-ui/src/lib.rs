@@ -82,6 +82,7 @@ pub mod shortcuts;
 #[cfg(test)]
 mod snapshot_tests;
 mod special_chat;
+mod starred_list;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;

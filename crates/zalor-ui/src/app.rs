@@ -35,6 +35,7 @@ use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
 use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus, SystemAppearance};
 use crate::shortcuts::Action;
+use crate::starred_list::{StarAction, StarredList};
 use crate::video_view::VideoView;
 use crate::window_state::WindowState;
 use crate::{image_viewer, media, theme, time_fmt};
@@ -100,6 +101,8 @@ pub struct UiApp {
     /// A search result's message to scroll to once its conversation has loaded, and when it
     /// was asked for.
     pending_jump: Option<((ConvId, MsgId), Timestamp)>,
+    /// The Starred tab ([`Section::Starred`]).
+    starred: StarredList,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -199,6 +202,7 @@ impl UiApp {
             login: LoginScreen::default(),
             chat_list: ChatList::default(),
             pending_jump: None,
+            starred: StarredList::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -1071,7 +1075,8 @@ impl UiApp {
         if ui.input_mut(|i| i.consume_shortcut(&layout::SIDEBAR_SHORTCUT)) {
             self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
         }
-        let in_conversation = self.section == Section::Messages && core.state().active().is_some();
+        let in_conversation = matches!(self.section, Section::Messages | Section::Starred)
+            && core.state().active().is_some();
         let rail_action = if !mode.single_pane() {
             egui::Panel::left("zalor-rail")
                 .exact_size(rail::WIDTH)
@@ -1119,7 +1124,7 @@ impl UiApp {
         self.call_bar(ui, core);
         if !self.video_stage(ui, core) {
             match self.section {
-                Section::Messages => self.messages_section(ui, core, mode),
+                Section::Messages | Section::Starred => self.messages_section(ui, core, mode),
                 Section::Contacts => self.contacts_section(ui, core, mode),
             }
             if let Some(call) = core
@@ -1166,6 +1171,10 @@ impl UiApp {
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).
     fn chat_list_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        if self.section == Section::Starred {
+            self.starred_pane(ui, core);
+            return;
+        }
         let gone = core.client_gone();
         if let Some(action) = banners::show(ui, core.state(), gone) {
             Self::banner_action(core, action);
@@ -1180,6 +1189,23 @@ impl UiApp {
         let mutes = self.chat_list.take_mutes();
         self.apply_mutes(mutes);
         self.header_effects(ui, core);
+    }
+
+    /// The Starred tab's list, in the chat list's place: a click opens the chat and scrolls to
+    /// the message ([`Self::resolve_jump`] waits for it to load).
+    fn starred_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        for action in self.starred.show(ui, core.state()) {
+            match action {
+                StarAction::Jump(conv, msg) => {
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                    self.pending_jump = Some(((conv, msg), time_fmt::now()));
+                }
+                StarAction::Unstar(conv, msg) => {
+                    core.state_mut().unstar(&conv, &msg);
+                }
+            }
+        }
     }
 
     /// What the list header's buttons ask for: the add-friend page, and the new-group dialog.
@@ -1349,6 +1375,12 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::SetPinned { uid, pin }) => {
                             core.state_mut().set_pinned(conv, uid, pin)
+                        }
+                        // Local only: the star is kept in the chat cache, nothing is sent.
+                        ConversationAction::Log(LogAction::SetStarred { uid, star }) => {
+                            core.state_mut()
+                                .set_starred(conv, uid, star, time_fmt::now());
+                            None
                         }
                         // The conversation view handles these itself (the "who reacted"
                         // dialog, the composer's reply chip).

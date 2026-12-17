@@ -341,6 +341,7 @@ impl State {
     /// here). No command is sent: the server already knows.
     fn forget_group(&mut self, conv: &ConvId) {
         self.conversations.remove(conv);
+        self.drop_stars_of(conv);
         self.windows.remove(conv);
         self.order.retain(|id| id != conv);
         self.list.mentions.remove(conv);

@@ -10,6 +10,9 @@ mod recall;
 mod row_extras;
 mod segments;
 mod snapshot;
+mod starred;
+#[cfg(test)]
+mod starred_tests;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
@@ -134,6 +137,8 @@ pub struct State {
     /// A one-off message for the user (a file was saved).
     info: Option<String>,
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
+    /// Starred messages ([`crate::starred`]); local only, kept in the chat cache.
+    stars: crate::starred::StarStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
     composer: ComposerData,
@@ -1222,7 +1227,10 @@ impl State {
                 self.merge_conversations(list);
             }
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
-            ClientEvent::MessageDeleted { conv, msg } => self.message_deleted(&conv, &msg),
+            ClientEvent::MessageDeleted { conv, msg } => {
+                self.drop_star(&conv, &msg);
+                self.message_deleted(&conv, &msg);
+            }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
             ClientEvent::DeleteFailed { reason, .. } => self.set_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, reason),
@@ -1298,7 +1306,10 @@ impl State {
             event @ (ClientEvent::VideoProgress { .. }
             | ClientEvent::VideoReady { .. }
             | ClientEvent::VideoFailed { .. }) => self.apply_video(event),
-            ClientEvent::MessageRecalled { conv, msg } => self.message_recalled(&conv, &msg),
+            ClientEvent::MessageRecalled { conv, msg } => {
+                self.drop_star(&conv, &msg);
+                self.message_recalled(&conv, &msg);
+            }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
             }
@@ -1712,6 +1723,7 @@ impl State {
 
     fn clear_account_data(&mut self) {
         self.pins.clear();
+        self.stars = crate::starred::StarStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();
         self.order.clear();

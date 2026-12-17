@@ -73,6 +73,12 @@ pub enum LogAction {
         uid: u64,
         pin: bool,
     },
+    /// Star (`true`) or unstar the message with this row id. Local only, see
+    /// [`zalor_model::starred`].
+    SetStarred {
+        uid: u64,
+        star: bool,
+    },
     /// Play the video in the app (it downloads to a temporary file first).
     PlayVideo {
         url: String,
@@ -3203,6 +3209,30 @@ fn hover_actions(
     actions
 }
 
+/// The menu's Star / Unstar item (`STR_TOOLTIP_STAR_MSG`, `STR_TOOLTIP_UNSTAR_MSG`), right after
+/// Pin like the original; `couldStarMessage` decides whether Star is offered.
+fn star_item(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message, actions: &mut Vec<LogAction>) {
+    let starred = m
+        .server_id
+        .as_ref()
+        .is_some_and(|id| state.is_starred(conv, id));
+    if !(starred || zalor_model::starred::starrable(m)) {
+        return;
+    }
+    let label = if starred {
+        t("msg.unstar")
+    } else {
+        t("msg.star")
+    };
+    if ui.button(format!("{} {label}", icons::STAR)).clicked() {
+        actions.push(LogAction::SetStarred {
+            uid: m.uid,
+            star: !starred,
+        });
+        ui.close();
+    }
+}
+
 /// The bubble's menu: the reaction palette, Pin/Unpin, Reply, Copy text, and Save / Open / Copy link
 /// for attachments.
 fn menu_items(
@@ -3254,6 +3284,7 @@ fn menu_items(
             });
             ui.close();
         }
+        star_item(ui, state, conv, m, actions);
     }
     if reactable && ui.button(t("common.reply")).clicked() {
         actions.push(LogAction::Reply(m.uid));
