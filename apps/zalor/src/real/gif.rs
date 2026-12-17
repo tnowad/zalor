@@ -14,6 +14,7 @@
 use std::sync::Arc;
 
 use zalo_client::Transport;
+use zalo_client::api::vanish::WithTtl;
 use zalo_client::api::gif::{GifList, GifSearch, GifTrending, GifWire, SendGif, SendGroupGif};
 use zalo_realtime::ThreadKind;
 use zalor_model::gif::SOURCE_CHATBAR;
@@ -135,6 +136,7 @@ async fn send<T: Transport + 'static>(
             reason: "GIFs cannot be sent in an end-to-end encrypted chat yet".into(),
         });
     }
+    let ttl = live.ttl_of(kind, &id);
     let call = SendGif {
         to: id,
         group: kind == ThreadKind::Group,
@@ -147,8 +149,11 @@ async fn send<T: Transport + 'static>(
         source: SOURCE_CHATBAR,
     };
     let result = match kind {
-        ThreadKind::Group => live.api.call_api(&SendGroupGif(call), &live.codec).await,
-        ThreadKind::User => live.api.call_api(&call, &live.codec).await,
+        ThreadKind::Group => {
+            let call = WithTtl(SendGroupGif(call), ttl);
+            live.api.call_api(&call, &live.codec).await
+        }
+        ThreadKind::User => live.api.call_api(&WithTtl(call, ttl), &live.codec).await,
     };
     ack(&live, conv, local_id, result);
 }
