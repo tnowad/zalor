@@ -11,7 +11,8 @@ use std::sync::Arc;
 
 use egui::epaint::text::cursor::CCursor;
 use egui::{Context, FontId, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui, vec2};
-use zalor_model::{Message, State};
+use zalor_model::recall::{MAX_PER_DELETE, MAX_PER_RECALL, MAX_SELECTED};
+use zalor_model::{ConvId, Message, State};
 
 use crate::i18n::{t, tf};
 use crate::{icons, theme, time_fmt};
@@ -43,7 +44,20 @@ pub(crate) struct Multi {
     last: Option<u64>,
     /// A row clicked this frame (uid, shift held), applied by the log, which knows the row order.
     click: Option<(u64, bool)>,
+    /// A line shown in the bar for a moment (a limit was hit), with the time it was set.
+    notice: Option<(String, f64)>,
 }
+
+/// What a button of the selection bar asks for; the log turns it into a [`crate::LogAction`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum BarAction {
+    Forward(Vec<u64>),
+    Recall(Vec<u64>),
+    Delete(Vec<u64>),
+}
+
+/// Seconds a bar notice stays.
+const NOTICE_SECS: f64 = 3.0;
 
 fn sel_id() -> Id {
     Id::NULL.with("zalor-text-selection")
@@ -239,6 +253,7 @@ pub(crate) fn begin(ctx: &Context, conv: &str, uid: u64) {
             selected: vec![uid],
             last: Some(uid),
             click: None,
+            notice: None,
         }),
     );
 }
@@ -297,25 +312,39 @@ pub(crate) fn apply_click(ctx: &Context, order: &[u64]) {
     let Some((uid, shift)) = m.click.take() else {
         return;
     };
-    toggle(&mut m, order, uid, shift);
+    if !toggle(&mut m, order, uid, shift) {
+        // `STR_SELECT_LIMIT_MSG_ERR`
+        m.notice = Some((t("recall.select_limit").to_owned(), ctx.input(|i| i.time)));
+    }
     multi_set(ctx, Some(m));
     ctx.request_repaint();
 }
 
-fn toggle(m: &mut Multi, order: &[u64], uid: u64, shift: bool) {
+/// Ticks or unticks; false when the selection hit [`MAX_SELECTED`] (the original's
+/// `limitSelectedItem`: the pick that would go over is refused, a range stops at the limit).
+fn toggle(m: &mut Multi, order: &[u64], uid: u64, shift: bool) -> bool {
     let pos = |u: u64| order.iter().position(|o| *o == u);
+    let mut within = true;
     if let (true, Some(last), Some(to)) = (shift, m.last.and_then(pos), pos(uid)) {
         for u in &order[last.min(to)..=last.max(to)] {
-            if !m.selected.contains(u) {
-                m.selected.push(*u);
+            if m.selected.contains(u) {
+                continue;
             }
+            if m.selected.len() >= MAX_SELECTED {
+                within = false;
+                break;
+            }
+            m.selected.push(*u);
         }
     } else if let Some(i) = m.selected.iter().position(|u| *u == uid) {
         m.selected.remove(i);
+    } else if m.selected.len() >= MAX_SELECTED {
+        return false;
     } else {
         m.selected.push(uid);
     }
     m.last = Some(uid);
+    within
 }
 
 /// The line `[14:05 17/12/2026] Name: text` of the official client's "copy text" of several
@@ -358,14 +387,16 @@ pub(crate) fn multi_text(state: &State, messages: &[&Message], selected: &[u64])
 }
 
 /// The bar at the bottom of the log while the mode is on, plus Esc and Ctrl+C. `messages` are the
-/// window's rows in order. Returns the rows to delete for this account when asked.
+/// window's rows in order. Buttons as in the official bar (`div_SelectedMsg_*`, 656300): Share
+/// (only when every selected message can be forwarded), Copy text, Recall (only when every
+/// one can be recalled, at most 50), Delete, Cancel. Returns what a button asked for.
 pub(crate) fn action_bar(
     ctx: &Context,
     state: &State,
     messages: &[&Message],
     area: Rect,
-) -> Option<Vec<u64>> {
-    let m = multi_get(ctx)?;
+) -> Option<BarAction> {
+    let mut m = multi_get(ctx)?;
     let mut out = None;
     if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         cancel(ctx);
@@ -374,7 +405,22 @@ pub(crate) fn action_bar(
     if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
         ctx.copy_text(multi_text(state, messages, &m.selected));
     }
-    let width = 380.0_f32.min(area.width() - 16.0);
+    let conv = ConvId::new(&m.conv);
+    let now = time_fmt::now().millis();
+    let any = !m.selected.is_empty();
+    let can_share = state.can_forward_all(&conv, &m.selected);
+    let can_recall =
+        state.can_recall_all(&conv, &m.selected, now) && m.selected.len() <= MAX_PER_RECALL;
+    let time = ctx.input(|i| i.time);
+    let notice = m
+        .notice
+        .clone()
+        .filter(|(_, at)| time - at < NOTICE_SECS)
+        .map(|(text, _)| text);
+    if notice.is_some() {
+        ctx.request_repaint_after(std::time::Duration::from_millis(500));
+    }
+    let width = 560.0_f32.min(area.width() - 16.0);
     let pos = Pos2::new(area.center().x - width / 2.0, area.max.y - 56.0);
     egui::Area::new(multi_id().with("bar"))
         .fixed_pos(pos)
@@ -391,13 +437,29 @@ pub(crate) fn action_bar(
                         if ui.button(t("common.cancel")).clicked() {
                             cancel(ui.ctx());
                         }
-                        let any = !m.selected.is_empty();
                         if ui
-                            .add_enabled(any, egui::Button::new(t("chat.delete_for_me")))
+                            .add_enabled(any, egui::Button::new(t("common.delete")))
                             .clicked()
                         {
-                            out = Some(m.selected.clone());
-                            cancel(ui.ctx());
+                            if m.selected.len() > MAX_PER_DELETE {
+                                // `STR_NOT_DEL_MULTIPLE_MSG`
+                                m.notice = Some((
+                                    tf(
+                                        "recall.delete_too_many",
+                                        &[("n", &MAX_PER_DELETE.to_string())],
+                                    ),
+                                    time,
+                                ));
+                                multi_set(ui.ctx(), Some(m.clone()));
+                            } else {
+                                out = Some(BarAction::Delete(m.selected.clone()));
+                            }
+                        }
+                        if ui
+                            .add_enabled(can_recall, egui::Button::new(t("recall.menu")))
+                            .clicked()
+                        {
+                            out = Some(BarAction::Recall(m.selected.clone()));
                         }
                         if ui
                             .add_enabled(any, egui::Button::new(t("msg.copy_multi")))
@@ -406,8 +468,17 @@ pub(crate) fn action_bar(
                             ui.ctx().copy_text(multi_text(state, messages, &m.selected));
                             cancel(ui.ctx());
                         }
+                        if ui
+                            .add_enabled(can_share, egui::Button::new(t("recall.share")))
+                            .clicked()
+                        {
+                            out = Some(BarAction::Forward(m.selected.clone()));
+                        }
                     });
                 });
+                if let Some(text) = &notice {
+                    ui.colored_label(ui.visuals().error_fg_color, text);
+                }
             });
         });
     out
@@ -492,5 +563,26 @@ mod tests {
         assert_eq!(m.selected, [2, 4]);
         toggle(&mut m, &order, 5, false);
         assert_eq!(m.selected, [2, 4, 5]);
+    }
+
+    #[test]
+    fn selection_stops_at_the_limit() {
+        let order: Vec<u64> = (0..200).collect();
+        let mut m = Multi {
+            selected: (0..MAX_SELECTED as u64 - 1).collect(),
+            last: Some(0),
+            ..Multi::default()
+        };
+        // One more fits, the next is refused and says so; unticking still works.
+        assert!(toggle(&mut m, &order, 150, false));
+        assert_eq!(m.selected.len(), MAX_SELECTED);
+        assert!(!toggle(&mut m, &order, 151, false));
+        assert_eq!(m.selected.len(), MAX_SELECTED);
+        assert!(toggle(&mut m, &order, 150, false));
+        assert_eq!(m.selected.len(), MAX_SELECTED - 1);
+        // A range stops at the limit.
+        m.last = Some(150);
+        assert!(!toggle(&mut m, &order, 190, true));
+        assert_eq!(m.selected.len(), MAX_SELECTED);
     }
 }

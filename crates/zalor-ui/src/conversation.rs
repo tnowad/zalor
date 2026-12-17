@@ -39,6 +39,8 @@ pub enum ConversationAction {
     Forward(ForwardRequest),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// Recall these rows (own messages) for everyone.
+    Recall(Vec<u64>),
     /// Add people to the group (the add-members dialog's Add).
     AddMembers(Vec<UserId>),
     /// Load the open group's members (the "seen by" dialog lists them).
@@ -321,6 +323,8 @@ pub struct ConversationView {
     seen: Option<SeenDialog>,
     /// The sticker pack of a clicked sticker.
     sticker_pack: Option<StickerPackDialog>,
+    /// The selection mode's Recall / Delete confirmation.
+    confirm: Option<crate::multi_actions::Confirm>,
 }
 
 impl ConversationView {
@@ -481,6 +485,18 @@ impl ConversationView {
                         LogAction::ShowStickerPack(pack) => {
                             self.sticker_pack = Some(StickerPackDialog::new(pack));
                         }
+                        LogAction::Recall(uids) => {
+                            actions.push(ConversationAction::Recall(uids));
+                        }
+                        LogAction::RecallSelected(uids) => {
+                            self.confirm = Some(crate::multi_actions::Confirm::Recall(uids));
+                        }
+                        LogAction::DeleteSelected(uids) => {
+                            self.confirm = Some(crate::multi_actions::Confirm::DeleteForMe(uids));
+                        }
+                        LogAction::ForwardSelected(uids) => {
+                            self.forward = ForwardDialog::many(conv.clone(), uids);
+                        }
                         LogAction::ShowSeen(uid) => {
                             self.seen = Some(SeenDialog::new(conv.clone(), uid));
                             actions.push(ConversationAction::LoadMembers);
@@ -548,6 +564,8 @@ impl ConversationView {
             if dialog.is_for(conv) {
                 let (request, closed) = dialog.show(ctx, state);
                 if let Some(request) = request {
+                    // The original leaves the selection mode once the forward is done.
+                    crate::msg_select::cancel(ctx);
                     actions.push(ConversationAction::Forward(request));
                 }
                 if closed {
@@ -590,6 +608,22 @@ impl ConversationView {
             }
             if shown.closed {
                 self.sticker_pack = None;
+            }
+        }
+        if let Some(confirm) = self.confirm.take() {
+            match confirm.show(ctx) {
+                None => self.confirm = Some(confirm),
+                Some(crate::multi_actions::Answer::No) => {}
+                Some(crate::multi_actions::Answer::Yes(yes)) => {
+                    crate::msg_select::cancel(ctx);
+                    match yes {
+                        crate::multi_actions::Confirm::Recall(uids) => {
+                            actions.push(ConversationAction::Recall(uids));
+                        }
+                        crate::multi_actions::Confirm::DeleteForMe(uids) => actions
+                            .extend(uids.into_iter().map(ConversationAction::DeleteForMe)),
+                    }
+                }
             }
         }
         if let Some(who) = &mut self.who

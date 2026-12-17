@@ -14,6 +14,8 @@ pub struct ForwardRequest {
     /// The conversation of the message and its row id.
     pub conv: ConvId,
     pub uid: u64,
+    /// Every row to forward: just `uid`, or the selection (the model puts them oldest first).
+    pub uids: Vec<u64>,
     pub targets: Vec<ConvId>,
     pub note: String,
 }
@@ -22,6 +24,7 @@ pub struct ForwardRequest {
 pub struct ForwardDialog {
     conv: ConvId,
     uid: u64,
+    uids: Vec<u64>,
     search: String,
     picked: Vec<String>,
     note: String,
@@ -56,10 +59,18 @@ impl ForwardDialog {
         Self {
             conv,
             uid,
+            uids: vec![uid],
             search: String::new(),
             picked: Vec::new(),
             note: String::new(),
         }
+    }
+
+    /// The dialog for the selected rows `uids` (selection mode's Share); `None` for none.
+    pub fn many(conv: ConvId, uids: Vec<u64>) -> Option<Self> {
+        let mut d = Self::new(conv, *uids.first()?);
+        d.uids = uids;
+        Some(d)
     }
 
     /// The request the dialog makes now.
@@ -67,6 +78,7 @@ impl ForwardDialog {
         ForwardRequest {
             conv: self.conv.clone(),
             uid: self.uid,
+            uids: self.uids.clone(),
             targets: self.picked.iter().map(ConvId::new).collect(),
             note: self.note.trim().to_owned(),
         }
@@ -99,7 +111,20 @@ impl ForwardDialog {
         let p = theme::palette(ui);
         let mut send = false;
         ui.add_space(12.0);
-        if let Some(m) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) {
+        if self.uids.len() > 1 {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.label(
+                    RichText::new(tf(
+                        "msg.selected_n",
+                        &[("n", &self.uids.len().to_string())],
+                    ))
+                    .color(p.text_secondary)
+                    .italics(),
+                );
+            });
+            ui.add_space(6.0);
+        } else if let Some(m) = state.messages(&self.conv).and_then(|w| w.by_uid(self.uid)) {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 ui.label(
@@ -202,6 +227,7 @@ mod tests {
             ForwardRequest {
                 conv: ConvId::new("u:1"),
                 uid: 7,
+                uids: vec![7],
                 targets: vec![ConvId::new("g:9"), ConvId::new("u:1")],
                 note: "hi".into(),
             }

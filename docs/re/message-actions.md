@@ -268,3 +268,30 @@ All of these send something; run them on a throwaway account and group.
    sound, seek, volume, full screen and that closing leaves no `video-*.mp4` in the temp folder.
 7. Widget: open an Official Account chat with a `chat.webcontent` message; the card should draw
    like the phone's, and fall back to its text when offline.
+
+## 7. Recall and multi-select actions
+
+Bundle offsets are into `compact-app-pc.6ed8ac72dac5ca3df561.js`. **Nothing sent live.**
+
+| Rule | Source |
+|---|---|
+| Menu entry "Recall" (`STR_RECALL_MSG`, danger) sits before "Delete for me" | `RecallMessage` class 12408862, menu order enum 19357185 |
+| Offered while `canRecall`: own message, not a call, not recalled/deleted, not failed/local, younger than `recallMessageMaxTime` | `canRecall` 3320649 |
+| Window: 300000 ms default, server `chat.time_undomsg` seconds (86400 in the captured getServerInfo) | 8503759, 8528669 |
+| Expired: toast `STR_RECALL_MSG_TOAST_EXPIRED_TIME` "You cannot recall message after $0$" with `getStringTime` (86400 -> "24 hours"; vi "trong vòng 24 giờ") | 5341500, 22791106 |
+| 1-1 `POST {chat}/api/message/undo` 11281 `{msgId,toid,clientId,cliMsgIdUndo}`; group `{group}/api/group/undomsg` 11192 `{msgId,grid,clientId,visibility,cliMsgIdUndo,imei}` | `undoMessage` 15594497 |
+| Several: `{chat}/api/message/multi_undo` 12115 `{toid,msgs}`, `{group}/api/group/multi_undomsg` 12116 `{grid,msgs}`, `msgs[]` = `{cliMsgId (fresh), cliMsgIdUndo, globalMsgId}` | `undoMultiMessage` 15595619, `MultiRecall.recall` 3320300 |
+| Errors: code 211 -> `STR_ERR_UNDO_211`; other code -> `STR_ERR_UNDO_UNSUCCESS (code)`; offline -> `STR_CHECK_NET` | `_recallMessage` 5341500 |
+| Own side placeholder `STR_UNDO_MSG` "Message recalled" / "Tin nhắn đã được thu hồi" | lang files |
+| Groups: no admin condition for recalling your own message. Admin removal of others' messages is `canDFE` (creator, or admin vs. non-admin non-creator sender; flag `enable_DFE_admin`) via `deletemsg` `onlyMe` 0. **Not implemented.** | 21949873 |
+| E2EE chats use `/api/e2ee/pc/message/undo` 16007 etc. **Not implemented**; zalor reports a failure | `undoE2eeMessage` |
+
+Selection mode (`SelectMessage`, chat list at 656300 and 579300): bar buttons Share
+(`STR_FORWARD`; enabled only when every selected message can be shared), Recall (enabled when
+`enable_multi_recall` and `canRecallMulti` and count <= `max_msg_per_recall` 50), Delete (`STR_DELETE`;
+> `max_msg_per_del` 50 -> `STR_NOT_DEL_MULTIPLE_MSG`), Cancel. Recall confirms with
+`STR_RECALL_SELECTED_MSG` / ok `STR_RECALL_MSG` / cancel `STR_NO`; Delete confirms with
+`STR_DELTE_SELECTED_MSG` / ok `STR_DELTE_SELECTED_MSG_BUTTON` ("Delete for me only"). At most
+`limit_selected_item` (100) can be selected (`STR_SELECT_LIMIT_MSG_ERR`). Forward-many order is
+inferred: oldest first, one `mforward` per message to all targets, then the note once (the original's
+batching in `forwardMessages` was not fully followed).

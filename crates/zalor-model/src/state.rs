@@ -6,6 +6,7 @@ pub(crate) mod contacts;
 mod group_admin;
 mod list_actions;
 mod msg_actions;
+mod recall;
 mod row_extras;
 mod segments;
 mod snapshot;
@@ -1224,6 +1225,7 @@ impl State {
             ClientEvent::MessageDeleted { conv, msg } => self.message_deleted(&conv, &msg),
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
             ClientEvent::DeleteFailed { reason, .. } => self.set_error(reason),
+            ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, reason),
             ClientEvent::MembersAdded {
                 conv,
                 added,

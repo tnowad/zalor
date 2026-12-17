@@ -452,5 +452,70 @@ impl InviteResult {
     }
 }
 
+/// One entry of `msgs[]` of a multi recall (PC `MultiRecall.recall`): a fresh client id, the
+/// target's `cliMsgId` and its server id. Read in the bundle (`PC@3320300`), not sent live.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct RecallTarget {
+    pub cli_msg_id: i64,
+    pub cli_msg_id_undo: String,
+    pub global_msg_id: String,
+}
+
+impl RecallTarget {
+    fn json(&self) -> Value {
+        json!({
+            "cliMsgId": self.cli_msg_id,
+            "cliMsgIdUndo": self.cli_msg_id_undo,
+            "globalMsgId": self.global_msg_id,
+        })
+    }
+}
+
+/// `POST {chat}/api/message/multi_undo` (12115): recall several 1-1 messages at once. Params
+/// (PC `undoMultiMessage`): `{toid, msgs}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiUndoUser {
+    pub toid: String,
+    pub msgs: Vec<RecallTarget>,
+}
+
+impl ApiCall for MultiUndoUser {
+    const COMMAND_ID: u32 = 12115;
+    const DOMAIN: DomainType = DomainType::Chat;
+    const PATH: &'static str = "/api/message/multi_undo";
+    const METHOD: Method = Method::Post;
+    type Response = ActionResult;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("toid", self.toid.as_str()).with(
+            "msgs",
+            Value::Array(self.msgs.iter().map(RecallTarget::json).collect()),
+        ))
+    }
+}
+
+/// `POST {group}/api/group/multi_undomsg` (12116): recall several group messages at once.
+/// Params (PC `undoMultiMessage`): `{grid, msgs}`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MultiUndoGroup {
+    pub grid: String,
+    pub msgs: Vec<RecallTarget>,
+}
+
+impl ApiCall for MultiUndoGroup {
+    const COMMAND_ID: u32 = 12116;
+    const DOMAIN: DomainType = DomainType::Group;
+    const PATH: &'static str = "/api/group/multi_undomsg";
+    const METHOD: Method = Method::Post;
+    type Response = ActionResult;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("grid", self.grid.as_str()).with(
+            "msgs",
+            Value::Array(self.msgs.iter().map(RecallTarget::json).collect()),
+        ))
+    }
+}
+
 #[cfg(test)]
 mod tests;

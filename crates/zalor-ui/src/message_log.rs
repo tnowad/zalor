@@ -106,6 +106,14 @@ pub enum LogAction {
     Forward(u64),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// Recall these own messages for everyone, without asking (the context menu's Recall).
+    Recall(Vec<u64>),
+    /// Selection mode: ask, then recall these rows for everyone.
+    RecallSelected(Vec<u64>),
+    /// Selection mode: ask, then delete these rows for this account only.
+    DeleteSelected(Vec<u64>),
+    /// Selection mode: forward these rows (the forward dialog with several messages).
+    ForwardSelected(Vec<u64>),
     /// Show who has seen the message with this row id (a group's "Seen by N" pill).
     ShowSeen(u64),
     /// Open the sticker pack with this id (a click on a sticker, "View sticker set").
@@ -907,8 +915,12 @@ impl MessageLog {
 
         msg_select::apply_click(ui.ctx(), &rows.uids);
         msg_select::copy_shortcut(ui.ctx());
-        if let Some(uids) = msg_select::action_bar(ui.ctx(), state, &messages, output.inner_rect) {
-            actions.extend(uids.into_iter().map(LogAction::DeleteForMe));
+        if let Some(bar) = msg_select::action_bar(ui.ctx(), state, &messages, output.inner_rect) {
+            actions.push(match bar {
+                msg_select::BarAction::Forward(u) => LogAction::ForwardSelected(u),
+                msg_select::BarAction::Recall(u) => LogAction::RecallSelected(u),
+                msg_select::BarAction::Delete(u) => LogAction::DeleteSelected(u),
+            });
         }
 
         let folded: Vec<u64> = ui
@@ -1375,7 +1387,7 @@ fn body_text(body: &MessageBody) -> (String, bool) {
             format!("{} {}", icons::PHONE, crate::call_text::describe(c)),
             false,
         ),
-        MessageBody::Recalled => (zalor_model::RECALLED_TEXT.to_owned(), true),
+        MessageBody::Recalled => (t("recall.placeholder").to_owned(), true),
         MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
         other => (other.preview_text(), false),
     }
@@ -3290,6 +3302,14 @@ fn menu_items(
     attachment_items(ui, m, actions);
     if reactable {
         ui.separator();
+        // `RecallMessage` (danger) comes before "Delete for me" in the original's menu order
+        // (`menu.context.message.recallMessage`, 19357185) and shows while `canRecall` holds.
+        if state.can_recall(conv, m.uid, time_fmt::now().millis())
+            && ui.button(t("recall.menu")).clicked()
+        {
+            actions.push(LogAction::Recall(vec![m.uid]));
+            ui.close();
+        }
         if ui
             .button(format!(
                 "{} {}",

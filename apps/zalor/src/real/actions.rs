@@ -15,9 +15,9 @@ use std::sync::Arc;
 use zalo_client::Transport;
 use zalo_client::api::message_actions::{
     DeleteGroupMessage, DeleteTarget, DeleteUserMessage, ForwardGroups, ForwardItem, ForwardTarget,
-    ForwardUsers, InviteMembers, forward_item,
+    ForwardUsers, InviteMembers, MultiUndoGroup, MultiUndoUser, RecallTarget, forward_item,
 };
-use zalo_client::api::unverified::SendText;
+use zalo_client::api::unverified::{GroupUndo, SendText, Undo};
 use zalo_client::api::{GroupMsg, SendGroupText};
 use zalo_realtime::ThreadKind;
 use zalor_model::{ClientEvent, Command, ConvId, MsgId, UserId};
@@ -34,6 +34,17 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
             note,
         } => {
             tokio::spawn(forward(live, conv, msg, targets, note));
+        }
+        Command::ForwardMany {
+            conv,
+            msgs,
+            targets,
+            note,
+        } => {
+            tokio::spawn(forward_many(live, conv, msgs, targets, note));
+        }
+        Command::Recall { conv, msgs } => {
+            tokio::spawn(recall(live, conv, msgs));
         }
         Command::DeleteMessage { conv, msg, only_me } => {
             tokio::spawn(delete(live, conv, msg, only_me));
@@ -52,6 +63,15 @@ pub fn signed_out(command: Command) -> ClientEvent {
         Command::Forward { targets, .. } => ClientEvent::Forwarded {
             sent: Vec::new(),
             failed: targets.into_iter().map(|t| (t, reason.clone())).collect(),
+        },
+        Command::ForwardMany { targets, .. } => ClientEvent::Forwarded {
+            sent: Vec::new(),
+            failed: targets.into_iter().map(|t| (t, reason.clone())).collect(),
+        },
+        Command::Recall { conv, .. } => ClientEvent::RecallFailed {
+            conv,
+            code: None,
+            reason,
         },
         Command::DeleteMessage { conv, msg, .. } => ClientEvent::DeleteFailed { conv, msg, reason },
         _ => ClientEvent::Error { message: reason },
@@ -86,9 +106,59 @@ async fn forward<T: Transport + 'static>(
     targets: Vec<ConvId>,
     note: Option<String>,
 ) {
+    let (sent, failed) = forward_one(&live, &conv, &msg, targets).await;
+    if let Some(note) = note {
+        for c in &sent {
+            send_note(&live, c, &note).await;
+        }
+    }
+    live.emit(ClientEvent::Forwarded { sent, failed });
+}
+
+/// `ForwardMany`: each message in turn (oldest first) to all targets, then the note once to
+/// every conversation that got something. A target counts as sent when at least one message
+/// reached it.
+async fn forward_many<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    msgs: Vec<MsgId>,
+    targets: Vec<ConvId>,
+    note: Option<String>,
+) {
+    let mut sent: Vec<ConvId> = Vec::new();
+    let mut failed: Vec<(ConvId, String)> = Vec::new();
+    for msg in &msgs {
+        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone()).await;
+        for c in ok {
+            if !sent.contains(&c) {
+                sent.push(c);
+            }
+        }
+        for (c, reason) in bad {
+            if !failed.iter().any(|(f, _)| *f == c) {
+                failed.push((c, reason));
+            }
+        }
+    }
+    failed.retain(|(c, _)| !sent.contains(c));
+    if let Some(note) = note {
+        for c in &sent {
+            send_note(&live, c, &note).await;
+        }
+    }
+    live.emit(ClientEvent::Forwarded { sent, failed });
+}
+
+/// One message to `targets`: where it arrived and where it did not.
+async fn forward_one<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    conv: &ConvId,
+    msg: &MsgId,
+    targets: Vec<ConvId>,
+) -> (Vec<ConvId>, Vec<(ConvId, String)>) {
     let source = live
         .known()
-        .get(&conv, msg.as_str())
+        .get(conv, msg.as_str())
         .cloned()
         .ok_or_else(|| {
             "the message's details are not loaded; reload the conversation and try again".to_owned()
@@ -97,11 +167,10 @@ async fn forward<T: Transport + 'static>(
     let item = match item {
         Ok(item) => item,
         Err(reason) => {
-            live.emit(ClientEvent::Forwarded {
-                sent: Vec::new(),
-                failed: targets.into_iter().map(|t| (t, reason.clone())).collect(),
-            });
-            return;
+            return (
+                Vec::new(),
+                targets.into_iter().map(|t| (t, reason.clone())).collect(),
+            );
         }
     };
     let source = source.unwrap_or_default();
@@ -120,13 +189,13 @@ async fn forward<T: Transport + 'static>(
     let mut failed = Vec::new();
     let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = targets
         .into_iter()
-        .partition(|t| super::e2ee::is_e2ee_chat(&live, t));
+        .partition(|t| super::e2ee::is_e2ee_chat(live, t));
     for target in e2ee_targets {
         let Some(text) = &text else {
             failed.push((target, E2EE_ONLY_TEXT.to_owned()));
             continue;
         };
-        match super::e2ee::send_text_to(&live, &target, text).await {
+        match super::e2ee::send_text_to(live, &target, text).await {
             Ok(_) => sent.push((target, String::new())),
             Err(reason) => failed.push((target, reason)),
         }
@@ -169,15 +238,7 @@ async fn forward<T: Transport + 'static>(
             }
         }
     }
-    if let Some(note) = note {
-        for (conv, _) in &sent {
-            send_note(&live, conv, &note).await;
-        }
-    }
-    live.emit(ClientEvent::Forwarded {
-        sent: sent.into_iter().map(|(c, _)| c).collect(),
-        failed,
-    });
+    (sent.into_iter().map(|(c, _)| c).collect(), failed)
 }
 
 /// Why a forward into an E2EE chat was refused.
@@ -216,6 +277,124 @@ async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: 
     };
     if let Err(e) = result {
         log::warn!("the note of a forward to {conv} failed: {e}");
+    }
+}
+
+/// The wire calls of a recall for `msgs`: one message goes through `undo` / `undomsg`
+/// (`undoMessage`), several through `multi_undo` / `multi_undomsg` (`undoMultiMessage`). Each
+/// entry is `(msgId, cliMsgId)` of the original message.
+pub(super) enum RecallCall {
+    UserOne(Undo),
+    GroupOne(GroupUndo),
+    UserMany(MultiUndoUser),
+    GroupMany(MultiUndoGroup),
+}
+
+/// Builds the call for `targets` (`msgId`, `cliMsgId`) in `thread`/`id`; `base` seeds the fresh
+/// client ids (the original's `ClientId.next()`).
+pub(super) fn recall_call(
+    thread: ThreadKind,
+    id: &str,
+    targets: &[(String, String)],
+    base: i64,
+) -> Option<RecallCall> {
+    let [(msg_id, cli)] = targets else {
+        if targets.is_empty() {
+            return None;
+        }
+        let msgs = targets
+            .iter()
+            .zip(0..)
+            .map(|((msg_id, cli), i)| RecallTarget {
+                cli_msg_id: base + i,
+                cli_msg_id_undo: cli.clone(),
+                global_msg_id: msg_id.clone(),
+            })
+            .collect();
+        return Some(match thread {
+            ThreadKind::User => RecallCall::UserMany(MultiUndoUser {
+                toid: id.to_owned(),
+                msgs,
+            }),
+            ThreadKind::Group => RecallCall::GroupMany(MultiUndoGroup {
+                grid: id.to_owned(),
+                msgs,
+            }),
+        });
+    };
+    Some(match thread {
+        ThreadKind::User => RecallCall::UserOne(Undo {
+            msg_id: msg_id.clone(),
+            client_id: base,
+            cli_msg_id_undo: cli.clone(),
+            toid: id.to_owned(),
+        }),
+        ThreadKind::Group => RecallCall::GroupOne(GroupUndo {
+            msg_id: msg_id.clone(),
+            client_id: base,
+            cli_msg_id_undo: cli.clone(),
+            grid: id.to_owned(),
+        }),
+    })
+}
+
+/// A recall (`docs/re/message-actions.md` section 7). Unverified on the wire. E2EE chats use
+/// other endpoints (`undoE2eeMessage`, `/api/e2ee/pc/message/undo`), which are not mapped.
+async fn recall<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msgs: Vec<MsgId>) {
+    let fail = |code: Option<i64>, reason: String| ClientEvent::RecallFailed {
+        conv: conv.clone(),
+        code,
+        reason,
+    };
+    let Some((thread, id)) = map::parse_conv(&conv) else {
+        live.emit(fail(None, "unknown conversation".into()));
+        return;
+    };
+    if super::e2ee::is_e2ee_chat(&live, &conv) {
+        live.emit(fail(
+            None,
+            "recalling in an end-to-end encrypted chat is not supported yet".into(),
+        ));
+        return;
+    }
+    let mut targets = Vec::new();
+    for msg in &msgs {
+        let Some(m) = live.known().get(&conv, msg.as_str()).cloned() else {
+            live.emit(fail(
+                None,
+                "the message's details are not loaded; reload the conversation and try again"
+                    .into(),
+            ));
+            return;
+        };
+        targets.push((m.msg_id.to_string(), m.cli_msg_id.to_string()));
+    }
+    let Some(call) = recall_call(thread, id, &targets, map::now().millis()) else {
+        return;
+    };
+    let result = match &call {
+        RecallCall::UserOne(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
+        RecallCall::GroupOne(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
+        RecallCall::UserMany(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
+        RecallCall::GroupMany(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
+    };
+    match result {
+        // The server also pushes the recall to every device; applying it here is idempotent.
+        Ok(()) => {
+            for msg in msgs {
+                live.emit(ClientEvent::MessageRecalled {
+                    conv: conv.clone(),
+                    msg,
+                });
+            }
+        }
+        Err(e) => {
+            log::warn!("recall failed: {e}");
+            live.emit(fail(
+                e.api_code().map(zalo_client::ApiCode::code),
+                e.to_string(),
+            ));
+        }
     }
 }
 
@@ -300,5 +479,41 @@ async fn add_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, u
         Err(e) => live.emit(ClientEvent::Error {
             message: format!("Could not add the members: {e}"),
         }),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn targets(n: usize) -> Vec<(String, String)> {
+        (0..n)
+            .map(|i| (format!("g{i}"), format!("c{i}")))
+            .collect()
+    }
+
+    #[test]
+    fn one_message_uses_undo_and_several_use_multi_undo() {
+        assert!(matches!(
+            recall_call(ThreadKind::User, "5", &targets(1), 100),
+            Some(RecallCall::UserOne(Undo { client_id: 100, ref cli_msg_id_undo, ref msg_id, .. }))
+                if cli_msg_id_undo == "c0" && msg_id == "g0"
+        ));
+        assert!(matches!(
+            recall_call(ThreadKind::Group, "7", &targets(1), 100),
+            Some(RecallCall::GroupOne(_))
+        ));
+        let Some(RecallCall::UserMany(call)) = recall_call(ThreadKind::User, "5", &targets(3), 100)
+        else {
+            panic!("multi");
+        };
+        let ids: Vec<i64> = call.msgs.iter().map(|m| m.cli_msg_id).collect();
+        assert_eq!(ids, [100, 101, 102]);
+        assert_eq!(call.msgs[2].cli_msg_id_undo, "c2");
+        assert!(matches!(
+            recall_call(ThreadKind::Group, "7", &targets(2), 1),
+            Some(RecallCall::GroupMany(_))
+        ));
+        assert!(recall_call(ThreadKind::User, "5", &[], 1).is_none());
     }
 }

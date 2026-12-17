@@ -365,6 +365,13 @@ pub enum ClientEvent {
         sent: Vec<ConvId>,
         failed: Vec<(ConvId, String)>,
     },
+    /// A [`Command::Recall`] failed; `code` is Zalo's `error_code` when it sent one (211: the
+    /// recipient's Zalo cannot recall).
+    RecallFailed {
+        conv: ConvId,
+        code: Option<i64>,
+        reason: String,
+    },
     /// A [`Command::DeleteMessage`] failed; `reason` is shown to the user.
     DeleteFailed {
         conv: ConvId,
@@ -558,6 +565,22 @@ pub enum Command {
         msg: MsgId,
         targets: Vec<ConvId>,
         note: Option<String>,
+    },
+    /// Forward the messages `msgs` of `conv` (oldest first) to each conversation of
+    /// `targets`, one forward per message, then send `note` once to each. Answered with
+    /// [`ClientEvent::Forwarded`].
+    ForwardMany {
+        conv: ConvId,
+        msgs: Vec<MsgId>,
+        targets: Vec<ConvId>,
+        note: Option<String>,
+    },
+    /// Recall (delete for everyone) the own messages `msgs` of `conv`: one message goes
+    /// through `undo`, several through `multi_undo`. Each one that worked is answered with
+    /// [`ClientEvent::MessageRecalled`], a failure with [`ClientEvent::RecallFailed`].
+    Recall {
+        conv: ConvId,
+        msgs: Vec<MsgId>,
     },
     /// Delete message `msg` of `conv`. `only_me` removes it for this account only ("delete for
     /// me"); otherwise it is the delete-for-everyone action (not offered yet; a recall is a

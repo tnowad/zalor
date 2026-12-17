@@ -56,6 +56,7 @@ mod message_parts;
 mod modal;
 mod model;
 mod msg_select;
+mod multi_actions;
 pub mod mute;
 mod new_group;
 #[cfg(test)]

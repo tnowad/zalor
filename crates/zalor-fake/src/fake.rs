@@ -395,6 +395,18 @@ impl Backend for FakeBackend {
                     sent: targets,
                     failed: Vec::new(),
                 }),
+                Command::ForwardMany { targets, .. } => shared.emit(ClientEvent::Forwarded {
+                    sent: targets,
+                    failed: Vec::new(),
+                }),
+                Command::Recall { conv, msgs } => {
+                    for msg in msgs {
+                        shared.emit(ClientEvent::MessageRecalled {
+                            conv: conv.clone(),
+                            msg,
+                        });
+                    }
+                }
                 Command::DeleteMessage { conv, msg, .. } => {
                     shared.emit(ClientEvent::MessageDeleted { conv, msg });
                 }

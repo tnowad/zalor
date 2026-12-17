@@ -26,6 +26,7 @@ mod ids;
 pub mod list_actions;
 pub mod media_hub;
 mod pins;
+pub mod recall;
 mod reactions;
 pub mod search;
 pub mod segments;
@@ -91,6 +92,8 @@ mod group_admin_tests;
 mod list_tests;
 #[cfg(test)]
 mod msg_actions_tests;
+#[cfg(test)]
+mod recall_tests;
 #[cfg(test)]
 mod row_extras_tests;
 #[cfg(test)]

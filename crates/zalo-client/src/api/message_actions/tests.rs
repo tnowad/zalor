@@ -170,3 +170,35 @@ fn invite_payload_and_refusals() {
         serde_json::from_value(json!({"error_data": {"240": ["1"], "166": ["2", "3"]}})).unwrap();
     assert_eq!(r.refused(), 3);
 }
+
+#[test]
+fn multi_recall_payloads_follow_the_bundle() {
+    let msgs = vec![RecallTarget {
+        cli_msg_id: 5,
+        cli_msg_id_undo: "7".into(),
+        global_msg_id: "900".into(),
+    }];
+    let user = MultiUndoUser {
+        toid: "10".into(),
+        msgs: msgs.clone(),
+    };
+    assert_eq!(
+        user.params(&info()).unwrap().to_json(),
+        r#"{"toid":"10","msgs":[{"cliMsgId":5,"cliMsgIdUndo":"7","globalMsgId":"900"}]}"#
+    );
+    assert_eq!(
+        user.request(&info()).target,
+        Target::Domain(DomainType::Chat, "/api/message/multi_undo".into())
+    );
+    let group = MultiUndoGroup {
+        grid: "77".into(),
+        msgs,
+    };
+    let p: Value = serde_json::from_str(&group.params(&info()).unwrap().to_json()).unwrap();
+    assert_eq!(p["grid"], "77");
+    assert!(p.get("imei").is_none());
+    assert_eq!(
+        group.request(&info()).target,
+        Target::Domain(DomainType::Group, "/api/group/multi_undomsg".into())
+    );
+}

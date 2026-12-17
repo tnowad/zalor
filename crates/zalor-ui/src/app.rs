@@ -1357,15 +1357,35 @@ impl UiApp {
                             | LogAction::Reply(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
+                            | LogAction::Recall(_)
+                            | LogAction::RecallSelected(_)
+                            | LogAction::DeleteSelected(_)
+                            | LogAction::ForwardSelected(_)
                             | LogAction::ShowSeen(_)
                             | LogAction::ShowStickerPack(_),
                         ) => None,
+                        ConversationAction::Forward(request) if request.uids.len() > 1 => core
+                            .state_mut()
+                            .forward_many(conv, &request.uids, &request.targets, &request.note),
                         ConversationAction::Forward(request) => core.state_mut().forward(
                             conv,
                             request.uid,
                             &request.targets,
                             &request.note,
                         ),
+                        ConversationAction::Recall(uids) => {
+                            let now = crate::time_fmt::now().millis();
+                            match core.state_mut().recall(conv, &uids, now) {
+                                Ok(command) => Some(command),
+                                Err(refusal) => {
+                                    if let Some(text) = crate::multi_actions::refusal_text(refusal)
+                                    {
+                                        core.state_mut().show_error(text);
+                                    }
+                                    None
+                                }
+                            }
+                        }
                         ConversationAction::DeleteForMe(uid) => {
                             core.state_mut().delete_for_me(conv, uid)
                         }

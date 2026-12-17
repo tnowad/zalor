@@ -1961,6 +1961,8 @@ impl<P: Platform> Runner<P> {
             },
             Command::Shutdown => {}
             c @ (Command::Forward { .. }
+            | Command::ForwardMany { .. }
+            | Command::Recall { .. }
             | Command::DeleteMessage { .. }
             | Command::AddMembers { .. }) => match live {
                 Some(live) => actions::command(live, c),
