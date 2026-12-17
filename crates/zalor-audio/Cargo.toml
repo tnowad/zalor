@@ -24,6 +24,8 @@ ogg = "0.9"
 opus-pure = "0.2.6"
 symphonia-core = "0.6.1"
 symphonia-codec-aac = "0.6.1"
+# Pure-Rust MPEG-1 Layer III encoder (MIT OR Apache-2.0, no dependencies): voice recording.
+audio2mp3-core = "0.2"
 
 [lints]
 workspace = true

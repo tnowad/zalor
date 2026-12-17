@@ -98,6 +98,8 @@ pub enum ComposerOutput {
     },
     /// The link card's X.
     CloseLink,
+    /// Send a recorded voice message (MP3).
+    Voice(zalor_audio::Recorded),
 }
 
 /// Runs `out` for conversation `conv` on the model; toolbar actions go to `features`. Returns a
@@ -137,6 +139,10 @@ pub fn apply(
             core.state_mut().delete_quick_message(id)
         }
         ComposerOutput::Draft { conv, draft } => core.state_mut().save_draft(&conv, draft, now),
+        ComposerOutput::Voice(r) => {
+            let ms = u32::try_from(r.duration_ms).unwrap_or(u32::MAX);
+            core.state_mut().send_voice(conv, r.mp3, ms, now)
+        }
         ComposerOutput::Request(r) => {
             let s = core.state_mut();
             match r {
@@ -226,6 +232,8 @@ pub struct Composer {
     /// Escape closed the suggestions for the trigger starting here.
     dismissed: Option<usize>,
     notice: Option<String>,
+    /// The voice message being recorded, if any.
+    voice: crate::voice_rec::VoiceRecorder,
     /// The selection after the last frame, to notice caret moves.
     last_sel: Option<Range<usize>>,
     next_image: u64,
@@ -264,6 +272,21 @@ impl Composer {
                 send_locked(ui);
                 return out;
             }
+        }
+        // A recording belongs to the conversation it started in.
+        if self.voice.is_recording() && !self.voice.is_active(conv) {
+            self.voice.cancel();
+        }
+        if self.voice.is_active(conv) {
+            match self.voice.show(ui) {
+                crate::voice_rec::Outcome::Recording => {}
+                crate::voice_rec::Outcome::Send(r) => out.push(ComposerOutput::Voice(r)),
+                crate::voice_rec::Outcome::Dropped(why) => self.notice = why,
+            }
+            if let Some(text) = self.notice.clone() {
+                ui.label(egui::RichText::new(text).small());
+            }
+            return out;
         }
         let id = input_id();
         let ctx = ui.ctx().clone();
@@ -417,6 +440,7 @@ impl Composer {
         let mut quick_pick = None;
         let mut manage_quick = false;
         let mut emoji: Option<String> = None;
+        let mut record = false;
         toolbar(
             ui,
             state,
@@ -431,10 +455,19 @@ impl Composer {
             &mut out,
             &mut quick_pick,
             &mut manage_quick,
+            &mut record,
         );
         if manage_quick {
             self.quick_manager.open(state);
             quick_manager::request(&mut out);
+        }
+        if record {
+            // The toolbar's microphone button: open the microphone (the official client has no
+            // recorder; docs/re/message-actions.md §8).
+            self.notice = match self.voice.start(conv) {
+                Ok(()) => None,
+                Err(e) => Some(crate::voice_rec::error_text(&e)),
+            };
         }
         if let Some(text) = quick_pick {
             let at = sel.clone();
@@ -856,6 +889,7 @@ fn toolbar(
     out: &mut Vec<ComposerOutput>,
     quick_pick: &mut Option<String>,
     manage_quick: &mut bool,
+    record: &mut bool,
 ) {
     const B: f32 = 32.0;
     // The official toolbar draws thin 20 px icons.
@@ -925,6 +959,9 @@ fn toolbar(
                     ui.close();
                 }
             });
+            if thin(ui, crate::icons::MICROPHONE, t("voice_rec.tip"), false).clicked() {
+                *record = true;
+            }
             if thin(
                 ui,
                 crate::icons::TEXT_AA,

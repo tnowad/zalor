@@ -16,6 +16,9 @@ pub(super) fn command(shared: &Arc<Shared>, command: AttachCommand) {
         | AttachCommand::SendFiles { conv, items } => {
             spawn(uploads(shared.clone(), conv, items));
         }
+        AttachCommand::SendVoice { conv, item, .. } => {
+            spawn(uploads(shared.clone(), conv, vec![item]));
+        }
         AttachCommand::SendContactCard { conv, local_id, .. }
         | AttachCommand::SendBankCard { conv, local_id, .. } => {
             let shared = shared.clone();

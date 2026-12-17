@@ -85,6 +85,12 @@ pub enum AttachCommand {
         conv: ConvId,
         items: Vec<OutgoingItem>,
     },
+    /// Send a recorded voice message (`item.source` is the MP3 in memory) to `conv`.
+    SendVoice {
+        conv: ConvId,
+        item: OutgoingItem,
+        duration_ms: u32,
+    },
     /// Send `contact`'s name card to `conv`.
     SendContactCard {
         conv: ConvId,

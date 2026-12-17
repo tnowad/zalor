@@ -90,6 +90,9 @@ pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, command: Atta
         AttachCommand::SendVideos { conv, items } => {
             tokio::spawn(video::send_videos(live.clone(), conv, items));
         }
+        AttachCommand::SendVoice { conv, item, .. } => {
+            tokio::spawn(send_voice(live.clone(), conv, item));
+        }
         AttachCommand::SendContactCard {
             conv,
             local_id,
@@ -135,6 +138,7 @@ pub(super) fn refuse(events: &zalor_ui::EventSink, command: AttachCommand, reaso
                 fail(conv.clone(), i.local_id);
             }
         }
+        AttachCommand::SendVoice { conv, item, .. } => fail(conv, item.local_id),
         AttachCommand::SendContactCard { conv, local_id, .. }
         | AttachCommand::SendBankCard { conv, local_id, .. } => fail(conv, local_id),
         AttachCommand::Cancel { .. } | AttachCommand::LoadBanks => {}
@@ -412,6 +416,39 @@ async fn send_files<T: Transport + 'static>(
         live.attachments.finish(item.local_id);
         report(&live, &conv, item.local_id, result);
     }
+}
+
+/// A recorded voice message: one multipart POST (`voicemp3` / `sendmp3`, unverified, see
+/// [`zalo_client::api::voice`]). The answer's message id acks the row; without one it stays
+/// pending until the realtime echo (matched by `clientId`) settles it.
+async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, item: OutgoingItem) {
+    let result = async {
+        let dest = dest(&conv).ok_or("unknown conversation")?;
+        if super::e2ee::attach::peer(&live, &dest).is_some() {
+            return Err(
+                "voice messages in end-to-end encrypted chats are not supported yet".into(),
+            );
+        }
+        let data = read_source(&item.source).await?;
+        let send = zalo_client::api::voice::SendVoice {
+            dest,
+            client_id: client_id(item.local_id),
+            data,
+        };
+        let token = live.attachments.start(item.local_id);
+        let request = send.request();
+        let answer = tokio::select! {
+            r = live.api.call(&request, &live.codec) => r.map_err(|e| error_text(&e)),
+            () = token.cancelled() => Err("cancelled".to_owned()),
+        };
+        live.attachments.finish(item.local_id);
+        let data = answer?;
+        Ok::<_, String>(Outcome {
+            msg_id: msg_id_of(&data),
+        })
+    }
+    .await;
+    report(&live, &conv, item.local_id, result);
 }
 
 /// Why a file cannot be sent before uploading it, per the PC defaults.

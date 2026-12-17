@@ -295,3 +295,42 @@ Selection mode (`SelectMessage`, chat list at 656300 and 579300): bar buttons Sh
 `limit_selected_item` (100) can be selected (`STR_SELECT_LIMIT_MSG_ERR`). Forward-many order is
 inferred: oldest first, one `mforward` per message to all targets, then the note once (the original's
 batching in `forwardMessages` was not fully followed).
+## 8. Recording and sending voice messages
+
+**Zalo PC has no voice recorder.** In the renderer bundle (`compact-app-pc.6ed8ac72dac5ca3df561.js`,
+26.11.20): the config sets `isOffVoiceRecord:!0` (offset 8501086, defined and never read);
+there is no `MediaRecorder`, `getUserMedia` or `AudioContext`, and no recording string in the en
+or vi lang files (only `STR_VOICE_MESSAGE` "Voice message" / "Tin nhắn thoại" and
+`STR_CALL_NO_MIC` "Zalo cannot detect microphone on your computer. Please check and retry." /
+"Zalo không thể tìm ra micro trên máy của bạn. Vui lòng kiểm tra và thử lại."). So the UI, the
+duration limit and the encoder are zalor's choices, modelled on the mobile apps, and only the
+wire shape comes from the bundle. [I]
+
+The wire (all **unverified live**):
+
+- `sendVoice(toid, blob, isGroup, clientId)` at offset 15545747 is dead code in the bundle but
+  complete: POST `{file}/api/message/voicemp3` (11148) for a user, `{file}/api/group/sendmp3`
+  (11169) for a group; the `params` query field is the AES-encrypted JSON
+  `{"toid":..,"clientId":..}` / `{"grid":..,"clientId":..}`, `type` is 2 / 11, the body is
+  multipart with the audio as `fileContent`, timeout 60 s. No duration field: the server derives
+  it. `crates/zalo-client/src/api/voice.rs` builds it.
+- The other route, `{file}/api/{message,group}/voice/upload` (12060 / 12063, `getInfoUploadVoiceFromData`
+  at 4916148, `uploadMainType` Voice, chunk fields `fileId, checksum, totalSize, clientId, fType`),
+  is the chunked asyncfile path for voice. Nothing in the bundle starts it, and its completion
+  control is unknown, so zalor does not use it.
+- The format: the endpoint is named for MP3, so zalor sends **MP3** (MPEG-1 Layer III, 44.1 kHz,
+  mono, 64 kbps CBR, about 480 KB a minute), encoded in pure Rust by `audio2mp3-core` (MIT OR
+  Apache-2.0, no dependencies). Received voice is AAC/M4A, which has no permissive pure-Rust
+  encoder; Opus in Ogg would work with `opus-pure` (already a dependency) but the server may
+  not accept it as voice. If the live check shows the server wants AAC, the encoder is the only
+  piece to swap (`zalor_audio::record::encode`).
+
+zalor's behaviour: the toolbar's microphone button starts recording (a click, not a hold); the
+bar replaces the composer with cancel, a blinking dot, `m:ss`, a level meter and send. Esc
+cancels. Recordings stop at 5 minutes (zalor's limit) and wait for send or cancel; under 1 second
+is dropped with a notice. No preview. The pending bubble plays from the recording itself
+(`State::send_voice` keeps the MP3 in the media store under `zalor-local:voice/<id>`), so the
+card works before the server's copy exists. The microphone is the default input device through
+cpal (ALSA, served by PipeWire), with no picker (`zalor_audio::input_devices` is there for one).
+No device, a refused or busy device and a stream that dies are reported in the bar or under the
+composer.

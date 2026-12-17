@@ -12,14 +12,19 @@
 //! - `player`: [`Player`] keeps the position, play/pause and seeking, and hands samples to an
 //!   [`Output`] resampled to the device's rate.
 //! - `cpal_out` (feature `cpal`): the real [`Output`].
+//! - `record`: voice recording (capture buffer, level meter, MP3 encoder); `cpal_in` is the
+//!   microphone.
 
 mod aac;
 mod decode;
 mod format;
 mod ogg_opus;
 mod player;
+mod record;
 mod stream;
 
+#[cfg(feature = "cpal")]
+mod cpal_in;
 #[cfg(feature = "cpal")]
 mod cpal_out;
 
@@ -27,6 +32,11 @@ pub use aac::{AacFrameDecoder, audio_specific_config};
 pub use decode::{DecodeError, Pcm, decode, peaks};
 pub use format::{Format, detect};
 pub use player::{FakeOutput, Feed, Output, OutputError, Player};
+
+pub use record::{
+    Capture, MAX_DURATION_MS, METER_BARS, MIN_DURATION_MS, Meter, RecordError, Recorded, Recorder,
+    input_devices, start_recording,
+};
 
 #[cfg(feature = "cpal")]
 pub use cpal_out::CpalOutput;

@@ -113,7 +113,7 @@ impl Dest {
     }
 
     /// `type` in the upload query: 2 for users, 11 for groups.
-    fn upload_type(&self) -> &'static str {
+    pub(crate) fn upload_type(&self) -> &'static str {
         if self.group { "11" } else { "2" }
     }
 }

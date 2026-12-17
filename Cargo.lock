@@ -592,6 +592,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "audio2mp3-core"
+version = "0.2.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "90a29bb6aae828cd82b705981f5340fba5d13f2175ded67d60b81420d4afb31a"
+
+[[package]]
 name = "autocfg"
 version = "1.5.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -7667,6 +7673,7 @@ dependencies = [
 name = "zalor-audio"
 version = "0.1.1-nightly.20261207"
 dependencies = [
+ "audio2mp3-core",
  "cpal",
  "log",
  "mp4",

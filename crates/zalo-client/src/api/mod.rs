@@ -58,6 +58,7 @@ mod types;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;
 pub mod upload;
+pub mod voice;
 
 #[cfg(test)]
 mod tests;

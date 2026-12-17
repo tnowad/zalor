@@ -1,5 +1,7 @@
 //! The attachment intents and events of [`State`] (`crate::attach`).
 
+use std::sync::Arc;
+
 use super::State;
 use crate::attach::{AttachCommand, AttachEvent, BankCard, MediaSource, OutgoingItem, Upload};
 use crate::content::ContactCard;
@@ -24,6 +26,11 @@ pub struct PickedVideo {
     pub width: u32,
     pub height: u32,
     pub duration_ms: u32,
+}
+
+/// The media key of a pending voice message's own audio (never fetched from the network).
+pub fn local_voice_url(local_id: LocalId) -> String {
+    format!("zalor-local:voice/{local_id}")
 }
 
 impl State {
@@ -128,6 +135,45 @@ impl State {
         Some(Command::Attach(AttachCommand::SendVideos {
             conv: conv.clone(),
             items,
+        }))
+    }
+
+    /// Sends a recorded voice message (`mp3` bytes, `duration_ms` long) to `conv`. The pending
+    /// row plays from the recording itself, kept in the media store under [`local_voice_url`].
+    pub fn send_voice(
+        &mut self,
+        conv: &ConvId,
+        mp3: Arc<[u8]>,
+        duration_ms: u32,
+        now: Timestamp,
+    ) -> Option<Command> {
+        if mp3.is_empty() || !self.conversations.contains_key(conv) {
+            return None;
+        }
+        self.account()?;
+        let size = mp3.len() as u64;
+        let source = MediaSource::Bytes {
+            name: "voice.mp3".to_owned(),
+            data: mp3.clone(),
+        };
+        let item = self.start_upload(conv, source, size, AttachmentKind::Voice, now);
+        let url = local_voice_url(item.local_id);
+        self.media.insert(url.clone(), super::Media::Loaded(mp3));
+        if let Some(window) = self.windows.get_mut(conv)
+            && let Some(uid) = window.uid_for_local(item.local_id)
+        {
+            window.update(uid, |m| {
+                if let MessageBody::Attachment(a) = &mut m.body {
+                    a.url = Some(url);
+                    a.duration_ms = duration_ms;
+                    a.name = String::new();
+                }
+            });
+        }
+        Some(Command::Attach(AttachCommand::SendVoice {
+            conv: conv.clone(),
+            item,
+            duration_ms,
         }))
     }
 
@@ -404,5 +450,49 @@ mod tests {
         assert_eq!(a.viewer_url(), Some("https://cdn/org"));
         assert_eq!(a.full_url, None, "same as `url`: no second picture");
         assert_eq!(s.uploads(&conv).count(), 0);
+    }
+
+    #[test]
+    fn a_sent_voice_row_plays_from_the_recording_and_keeps_its_length() {
+        let (mut s, conv) = signed_in();
+        let mp3: Arc<[u8]> = Arc::from(vec![9u8; 100]);
+        let Some(Command::Attach(AttachCommand::SendVoice {
+            item, duration_ms, ..
+        })) = s.send_voice(&conv, mp3.clone(), 4200, Timestamp(10))
+        else {
+            panic!("no command");
+        };
+        assert_eq!((duration_ms, item.size), (4200, 100));
+        let a = attachment(&s, &conv);
+        assert_eq!(a.kind, AttachmentKind::Voice);
+        assert_eq!(a.duration_ms, 4200);
+        let url = local_voice_url(item.local_id);
+        assert_eq!(a.url.as_deref(), Some(url.as_str()));
+        // The audio is in the media store, so the voice card plays it without a fetch.
+        assert!(matches!(s.media(&url), Some(super::super::Media::Loaded(b)) if *b == mp3));
+        assert!(s.request_media(&url).is_none());
+        assert_eq!(s.uploads(&conv).count(), 1);
+        s.apply(ClientEvent::SendAcked {
+            conv: conv.clone(),
+            local_id: item.local_id,
+            server_id: MsgId::new("m2"),
+            ts: Timestamp(11),
+        });
+        assert_eq!(s.uploads(&conv).count(), 0);
+        assert_eq!(attachment(&s, &conv).duration_ms, 4200);
+    }
+
+    #[test]
+    fn nothing_is_sent_for_an_empty_recording_or_an_unknown_chat() {
+        let (mut s, conv) = signed_in();
+        assert!(
+            s.send_voice(&conv, Arc::from(Vec::new()), 1000, Timestamp(1))
+                .is_none()
+        );
+        let other = ConvId::new("zz");
+        assert!(
+            s.send_voice(&other, Arc::from(vec![1u8]), 1000, Timestamp(1))
+                .is_none()
+        );
     }
 }
