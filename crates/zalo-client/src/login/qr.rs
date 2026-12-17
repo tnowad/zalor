@@ -317,22 +317,9 @@ impl<'a, T: Transport> QrLogin<'a, T> {
     }
 
     async fn server_info(&mut self) -> Result<Step> {
-        let info = self.client.info();
-        let hints = self.opts.server_hints;
-        // Official order: imei, type, client_version, computer_name, sp_mtn, bkt.
-        let params = Params::new()
-            .with("imei", info.imei.as_str())
-            .with("type", info.zpw_type)
-            .with("client_version", info.zpw_ver)
-            .with("computer_name", info.computer_name.as_str())
-            .with("sp_mtn", hints.sp_mtn)
-            .with("bkt", hints.bkt);
-        let req = ApiRequest::get(DomainType::Auth, "/api/login/getServerInfo")
-            .api("getserverinfo")
-            .params(params)
-            .without_common_query()
-            .plain_response();
-        let data = self.client.call(&req, self.codecs.signed_plain).await?;
+        let data =
+            fetch_server_info(self.client, self.codecs.signed_plain, self.opts.server_hints)
+                .await?;
         self.client.hosts().apply_login(&data);
         self.server_info = data;
         self.state = QrState::RequestQr;
@@ -592,6 +579,44 @@ impl<'a, T: Transport> QrLogin<'a, T> {
         };
         Ok(self.finish(QrOutcome::LoggedIn(Box::new(result))))
     }
+}
+
+/// `getServerInfo`: the PC client asks it at every start, and it carries `setttings.features`
+/// (`task_setting` among them). Sent as the login flow sends it.
+pub async fn fetch_server_info<T: Transport>(
+    client: &ApiClient<T>,
+    signed_plain: &dyn RequestCodec,
+    hints: ServerHints,
+) -> Result<Value> {
+    let info = client.info();
+    // Official order: imei, type, client_version, computer_name, sp_mtn, bkt.
+    let params = Params::new()
+        .with("imei", info.imei.as_str())
+        .with("type", info.zpw_type)
+        .with("client_version", info.zpw_ver)
+        .with("computer_name", info.computer_name.as_str())
+        .with("sp_mtn", hints.sp_mtn)
+        .with("bkt", hints.bkt);
+    let req = ApiRequest::get(DomainType::Auth, "/api/login/getServerInfo")
+        .api("getserverinfo")
+        .params(params)
+        .without_common_query()
+        .plain_response();
+    client.call(&req, signed_plain).await
+}
+
+/// The To-do switch of a `getServerInfo` answer: `setttings.features.task_setting` (as the PC
+/// merges it over its default, `enable_feature: 0`). A features object without it means off;
+/// no features object at all means the answer says nothing.
+pub fn task_setting_of_server_info(server_info: &Value) -> Option<Value> {
+    let features = ["setttings", "settings"]
+        .into_iter()
+        .find_map(|k| server_info.get(k)?.get("features"))
+        .filter(|f| f.is_object())?;
+    Some(match features.get("task_setting").filter(|v| v.is_object()) {
+        Some(t) => t.clone(),
+        None => serde_json::json!({"enable_feature": 0}),
+    })
 }
 
 /// `settings.features.socket` of the `getLoginInfo` answer, else of the

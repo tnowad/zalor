@@ -12,7 +12,7 @@
 //! else arrives as a `chat.todo` message line and reaches the board through the model
 //! (`State::todo_line`); nothing here opens the realtime channel.
 
-use std::sync::{Arc, PoisonError};
+use std::sync::Arc;
 
 use zalo_client::api::SendGroupText;
 use zalo_client::api::todo::{
@@ -20,13 +20,15 @@ use zalo_client::api::todo::{
     STATUS_IN_PROCESS, STATUS_WAITING, SetTodoStatus, TodoItem, VerifyTodos,
 };
 use zalo_client::api::unverified::SendText;
-use zalo_client::{Error, Transport};
+use zalo_client::{Error, SignedPlainCodec, Transport};
+use rand_core::RngCore as _;
 use zalo_realtime::ThreadKind;
 use zalor_model::{
     Assignee, ClientEvent, MsgId, NewTask, Task, TodoCommand, TodoEvent, TodoNotice, TodoStatus,
     UserId,
 };
 
+use super::todo_store::{self, Block, Plan, Setting, Stored, plan};
 use super::{Live, composer, map};
 
 /// A safety stop for the paged read (`__verifyTodoInternal` has none: it asks until empty).
@@ -159,14 +161,13 @@ fn describe(e: &Error) -> String {
     }
 }
 
-/// Reads the whole board: `todo/verify` from `("", 0)`, again with each answer's `scrollId`, until
-/// nothing new comes (`__verifyTodoInternal`).
+/// Reads the board as `getAllTodos` does: nothing unless the feature is on; the stored tasks
+/// while the last read is younger than `verify_time`; else `todo/verify` from the stored cursor,
+/// again with each answer's `scrollId`, until nothing new comes (`__verifyTodoInternal`).
 async fn load<T: Transport + 'static>(live: &Live<T>) {
-    // The PC client asks nothing of the board unless the server turned the feature on
-    // (`getAllTodos`: `task_setting.enable_feature` must be 1; the client default is 0).
-    if let Some(setting) = &live.task_setting
-        && setting.get("enable_feature").and_then(serde_json::Value::as_i64) != Some(1)
-    {
+    let setting = Setting::of(live.task_setting().as_ref());
+    emit(live, TodoEvent::Enabled(setting.enabled));
+    if !setting.enabled {
         log::info!("the to-do feature is off for this account (task_setting.enable_feature)");
         return emit(
             live,
@@ -176,24 +177,36 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
             },
         );
     }
-    // Error -69 ("Too many request") locks the command for a while on the PC client
-    // (`Request-Locker`: 2, 4, 8 minutes ...); asking again only extends it.
-    let blocked = live
-        .todo_blocked_until
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .is_some_and(|t| std::time::Instant::now() < t);
-    if blocked {
-        log::warn!("the to-do board is rate limited (-69); not asking yet");
-        return emit(live, TodoEvent::SyncFailed);
+    let mut stored = read_stored(live).await;
+    let now = map::now().millis();
+    let (mut scroll_id, last_updated, reset) = match plan(&stored, &setting, now) {
+        Plan::Cached => return emit_stored(live, &stored, Vec::new()),
+        Plan::Verify {
+            scroll_id,
+            last_updated,
+            reset,
+        } => (scroll_id, last_updated, reset),
+    };
+    // Error -69 locks the call for a while on the PC client (`Request-Locker`); until then it
+    // answers from what it has.
+    if stored.block.is_some_and(|b| b.is_active(now)) {
+        log::warn!("the to-do board is rate limited (-69); showing the stored tasks");
+        if stored.last_updated36 > 0 {
+            emit_stored(live, &stored, Vec::new());
+        } else {
+            emit(live, TodoEvent::SyncFailed);
+        }
+        return;
     }
-    let mut scroll_id = String::new();
-    let mut tasks: Vec<Task> = Vec::new();
-    let mut deleted: Vec<String> = Vec::new();
+    let mut dropped: Vec<String> = Vec::new();
+    if reset {
+        dropped = std::mem::take(&mut stored.tasks).into_keys().collect();
+    }
+    let mut failed = false;
     for page in 0..MAX_PAGES {
         let call = VerifyTodos {
             scroll_id: scroll_id.clone(),
-            last_updated: 0,
+            last_updated,
         };
         let mut tries = 0;
         let result = loop {
@@ -218,11 +231,19 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
         };
         match result {
             Ok(r) => {
+                stored.block = None;
+                let ts = if r.timestamp > 0 { r.timestamp } else { now };
+                stored.record(last_updated, &r.scroll_id, ts, &live.uid);
                 if r.updated.is_empty() && r.deleted.is_empty() {
                     break;
                 }
-                tasks.extend(r.updated.iter().map(|t| task_of(t, Some(&live.uid))));
-                deleted.extend(r.deleted);
+                for t in r.updated.iter().map(|t| task_of(t, Some(&live.uid))) {
+                    stored.tasks.insert(t.id.clone(), t);
+                }
+                for id in &r.deleted {
+                    stored.tasks.remove(id);
+                }
+                dropped.extend(r.deleted);
                 scroll_id = r.scroll_id;
             }
             Err(e) => {
@@ -232,31 +253,100 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
                     describe(&e)
                 );
                 if e.api_code().map(zalo_client::ApiCode::code) == Some(-69) {
-                    *live
-                        .todo_blocked_until
-                        .lock()
-                        .unwrap_or_else(PoisonError::into_inner) =
-                        Some(std::time::Instant::now() + std::time::Duration::from_secs(120));
+                    let random = f64::from(rand_core::OsRng.next_u32()) / f64::from(u32::MAX);
+                    stored.block = Some(Block::hit(stored.block, map::now().millis(), random));
                 }
-                if page == 0 {
-                    return emit(live, TodoEvent::SyncFailed);
-                }
+                failed = page == 0;
                 break;
             }
         }
     }
-    // A task changed twice in one read: the later copy wins, and one deleted later is gone.
-    let mut latest: Vec<Task> = Vec::new();
-    for t in tasks {
-        match latest.iter_mut().find(|x| x.id == t.id) {
-            Some(x) => *x = t,
-            None => latest.push(t),
-        }
+    write_stored(live, &stored).await;
+    if failed && stored.tasks.is_empty() {
+        return emit(live, TodoEvent::SyncFailed);
     }
+    emit_stored(live, &stored, dropped);
+}
+
+impl<T: Transport + 'static> Live<T> {
+    /// `task_setting` as the sign-in knows it.
+    pub(super) fn task_setting(&self) -> Option<serde_json::Value> {
+        self.task_setting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone()
+    }
+}
+
+/// Tells the model whether the feature is on and, when the session never stored the setting
+/// (a session from before it was), asks for it as the PC client does at start: `getServerInfo`
+/// carries `setttings.features.task_setting`. The answer is kept in the session.
+pub(super) fn start<T: Transport + 'static, P: super::Platform>(
+    live: &Arc<Live<T>>,
+    platform: Arc<P>,
+    session: &zalo_client::Session,
+    hints: zalo_client::login::qr::ServerHints,
+) {
+    let known = live.task_setting();
+    emit(
+        live,
+        TodoEvent::Enabled(Setting::of(known.as_ref()).enabled),
+    );
+    if known.is_some() {
+        return;
+    }
+    let (live, mut session) = (live.clone(), session.clone());
+    tokio::spawn(async move {
+        let answer =
+            zalo_client::login::qr::fetch_server_info(&live.api, &SignedPlainCodec, hints).await;
+        let setting = match answer {
+            Ok(info) => zalo_client::login::qr::task_setting_of_server_info(&info),
+            Err(e) => {
+                log::warn!("getServerInfo for the to-do setting failed: {e}");
+                None
+            }
+        };
+        let Some(setting) = setting else {
+            return;
+        };
+        emit(&live, TodoEvent::Enabled(Setting::of(Some(&setting)).enabled));
+        *live
+            .task_setting
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(setting.clone());
+        session.task_setting = Some(setting);
+        let saved = tokio::task::spawn_blocking(move || platform.save_session(&session)).await;
+        if !matches!(saved, Ok(Ok(()))) {
+            log::warn!("cannot store the to-do setting in the session");
+        }
+    });
+}
+
+/// The account's stored board state (empty without a data directory).
+async fn read_stored<T: Transport + 'static>(live: &Live<T>) -> Stored {
+    let Some(root) = live.sync_root.clone() else {
+        return Stored::default();
+    };
+    let uid = live.uid.clone();
+    tokio::task::spawn_blocking(move || todo_store::load(&root, &uid))
+        .await
+        .unwrap_or_default()
+}
+
+async fn write_stored<T: Transport + 'static>(live: &Live<T>, stored: &Stored) {
+    let Some(root) = live.sync_root.clone() else {
+        return;
+    };
+    let (uid, stored) = (live.uid.clone(), stored.clone());
+    let _ = tokio::task::spawn_blocking(move || todo_store::save(&root, &uid, &stored)).await;
+}
+
+/// Hands the model the stored tasks (and the ids that went).
+fn emit_stored<T: Transport + 'static>(live: &Live<T>, stored: &Stored, deleted: Vec<String>) {
     emit(
         live,
         TodoEvent::Synced {
-            tasks: latest,
+            tasks: stored.tasks.values().cloned().collect(),
             deleted,
         },
     );

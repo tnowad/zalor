@@ -74,6 +74,7 @@ mod sticker_store;
 #[cfg(test)]
 mod tests;
 mod todo;
+mod todo_store;
 mod vanish;
 mod versions_live;
 mod versions_store;
@@ -190,9 +191,7 @@ struct Live<T> {
     /// The session's "My Documents" account, if the session knows it.
     send2me_id: Option<String>,
     /// `settings.features.task_setting` of this sign-in ([`Session::task_setting`]).
-    task_setting: Option<serde_json::Value>,
-    /// When the To-do board may be asked again after error -69 ([`todo`]).
-    todo_blocked_until: Mutex<Option<std::time::Instant>>,
+    task_setting: Mutex<Option<serde_json::Value>>,
     api: ApiClient<T>,
     codec: SessionCodec,
     events: EventSink,
@@ -1622,8 +1621,7 @@ impl<P: Platform> Runner<P> {
             },
             sync_root,
             send2me_id: session.send2me_id.clone(),
-            task_setting: session.task_setting.clone(),
-            todo_blocked_until: Mutex::new(None),
+            task_setting: Mutex::new(session.task_setting.clone()),
             api,
             codec,
             events: self.events.clone(),
@@ -1660,6 +1658,9 @@ impl<P: Platform> Runner<P> {
             self.emit(ClientEvent::MyProfile(zalor_model::MyProfileEvent::Loaded(
                 my_profile::loaded(me),
             )));
+        }
+        if let Some(live) = &self.live {
+            todo::start(live, self.platform.clone(), &session, device.server_hints);
         }
         self.connect_realtime(&session, &device);
     }
@@ -1826,6 +1827,7 @@ impl<P: Platform> Runner<P> {
                 download_index::remove(&root, &uid);
                 versions_store::remove(&root, &uid);
                 draft_store::remove(&root, &uid);
+                todo_store::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
                 }

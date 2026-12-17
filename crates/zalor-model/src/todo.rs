@@ -184,6 +184,9 @@ pub struct TodoState {
     reverting: BTreeMap<String, Task>,
     /// A task being made from a message: how it is going.
     creating: bool,
+    /// The server turned the feature off (`task_setting.enable_feature` is not 1): the PC client
+    /// shows no To-do entry. Unknown counts as on.
+    disabled: bool,
 }
 
 /// Why a board action failed, and its message in the PC client's words.
@@ -222,6 +225,8 @@ pub enum TodoEvent {
         deleted: Vec<String>,
     },
     SyncFailed,
+    /// Whether the account has the feature (`task_setting.enable_feature == 1`).
+    Enabled(bool),
     /// A task was made by this account.
     Created(Task),
     /// A task changed: an answer of the service or a `chat.todo` line from the realtime channel.
@@ -325,6 +330,11 @@ pub fn clamp_title(text: &str, max: usize) -> String {
 }
 
 impl TodoState {
+    /// False when the server turned the To-do feature off for the account.
+    pub fn is_enabled(&self) -> bool {
+        !self.disabled
+    }
+
     pub fn is_loaded(&self) -> bool {
         self.loaded
     }
@@ -485,6 +495,7 @@ impl TodoState {
                     self.tasks.insert(t.id.clone(), t);
                 }
             }
+            TodoEvent::Enabled(on) => self.disabled = !on,
             TodoEvent::SyncFailed => {
                 self.loading = false;
                 self.failed = true;

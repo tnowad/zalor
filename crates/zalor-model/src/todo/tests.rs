@@ -197,3 +197,13 @@ fn created_task_sets_the_notice_and_ends_the_wait() {
     assert!(!s.is_creating());
     assert_eq!(s.take_notice(), Some(TodoNotice::Created));
 }
+
+#[test]
+fn the_server_can_turn_the_feature_off() {
+    let mut s = TodoState::default();
+    assert!(s.is_enabled(), "unknown counts as on");
+    s.apply(TodoEvent::Enabled(false));
+    assert!(!s.is_enabled());
+    s.apply(TodoEvent::Enabled(true));
+    assert!(s.is_enabled());
+}

@@ -130,7 +130,11 @@ pub fn show(
             None,
         ),
     ];
+    let todo_on = state.todo().is_enabled();
     for (icon, hint, target, badge) in tiles {
+        if target == Section::Todo && !todo_on {
+            continue;
+        }
         let tile = Rect::from_min_size(Pos2::new(x - TILE.x / 2.0, y), TILE);
         // The cloud tile takes the highlight while My Cloud is the open conversation.
         let selected = section == target && !(cloud && target == Section::Messages);
@@ -212,7 +216,7 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
     let mut action = None;
     let p = theme::palette(ui);
     let rect = ui.max_rect();
-    let cell = rect.width() / 7.0;
+    let cell = rect.width() / if state.todo().is_enabled() { 7.0 } else { 6.0 };
     let center = |i: f32| Pos2::new(rect.min.x + cell * (i + 0.5), rect.center().y);
 
     if let Some(account) = state.account() {
@@ -272,7 +276,11 @@ pub fn show_bar(ui: &mut Ui, state: &State, section: Section) -> Option<RailActi
         ),
         (Icon::Glyph(icons::GEAR_SIX), t("info.settings"), None, None),
     ];
-    for (i, (icon, hint, target, badge)) in tiles.into_iter().enumerate() {
+    let todo_on = state.todo().is_enabled();
+    let shown = tiles
+        .into_iter()
+        .filter(|t| t.2 != Some(Section::Todo) || todo_on);
+    for (i, (icon, hint, target, badge)) in shown.enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "six tiles")]
         let tile_rect = Rect::from_center_size(center(i as f32 + 1.0), TILE);
         let selected = target == Some(section);
