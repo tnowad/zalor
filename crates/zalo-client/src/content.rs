@@ -544,25 +544,22 @@ fn host(url: &str) -> String {
 
 fn link(c: &Value, p: &Value) -> Link {
     let url = or(first(c, &["href"]), first(p, &["href", "redirect_url"]));
-    let mut site = first(p, &["mediaTitle", "brand_name"]);
-    if site.is_empty() {
-        site = first(p, &["src"]);
-    }
+    // The card's third line is `params.src` (PC's link card shows `params.mediaTitle` as the
+    // title, `params.src` as the site and the content's `desc`; PC@5073053).
+    let mut site = first(p, &["src", "brand_name"]);
     if site.is_empty() {
         site = host(&url);
     }
-    // Music and media links (`recommened.link` with `params.mediaTitle` / `artist`) carry the
-    // title in `params`, not in the content.
+    // `params.mediaTitle` is the site's own title (what the sender's `parselink` returned). The
+    // content's `title` is the text the sender typed, the link itself when nothing else; it only
+    // titles a card without a media title. Music links add an `artist`.
+    let media = first(p, &["mediaTitle"]);
     let title = first(c, &["title"]);
     let description = first(c, &["description"]);
-    let (title, description) = if title.is_empty() {
-        let media = first(p, &["mediaTitle"]);
-        let artist = first(p, &["artist"]);
-        if media.is_empty() {
-            (or(site.clone(), url.clone()), description)
-        } else {
-            (media, or(description, artist))
-        }
+    let (title, description) = if !media.is_empty() {
+        (media, or(description, first(p, &["artist"])))
+    } else if title.is_empty() {
+        (or(site.clone(), url.clone()), description)
     } else {
         (title, description)
     };

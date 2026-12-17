@@ -341,6 +341,8 @@ pub enum ClientEvent {
     GroupAdmin(AdminEvent),
     /// Friend requests, blocking, birthdays and lookups ([`crate::contacts`]).
     Contacts(ContactsEvent),
+    /// The card of a link typed in a composer ([`crate::link_preview`]).
+    Link(crate::link_preview::LinkEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
     E2eeStatus {
         conv: ConvId,
@@ -575,6 +577,8 @@ pub enum Command {
     GroupAdmin(AdminCommand),
     /// Friend requests, blocking, lookups and profiles ([`crate::contacts`]).
     Contacts(ContactsCommand),
+    /// Fetch a link's card or send a link message ([`crate::link_preview`]).
+    Link(crate::link_preview::LinkCommand),
     /// Create a group (the chat list's "New group"). Answered with
     /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
     CreateGroup(NewGroup),

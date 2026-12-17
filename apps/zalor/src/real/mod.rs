@@ -21,6 +21,7 @@
 //! | `MarkRead` (group) | `group/deliveredv2` with `seen` 1 for the message (when known) + `subtab/seen` |
 //! | `MarkRead` (1-1) | `message/seenv2` (`SeenV2`, unverified); arriving 1-1 messages are acked with `message/deliveredv2` (`UserDelivered`, `seen` 0) |
 //! | `React` / `LoadPins` / `Pin` / `Unpin` | the unverified reaction and pin-board calls ([`social`]) |
+//! | `Link` (`Load` / `Send`) | `message/parselink`, `message/link` / `group/sendlink` (unverified), see [`link`] |
 //! | `SendRich` / `SendSticker` / `LoadGroupMembers` / sticker and quick-message loads | see [`composer`] (unverified calls) |
 //! | `Logout` | local only: session, queue cursors, sync identity key and synced history removed |
 //! | `Attach` | photos, files, contact and bank cards: see [`attach`] |
@@ -52,6 +53,7 @@ mod group_cache;
 mod group_create;
 mod group_tools;
 mod known;
+mod link;
 mod list_store;
 mod map;
 mod media_cache;
@@ -1958,6 +1960,7 @@ impl<P: Platform> Runner<P> {
                     message: t("sync.not_signed_in").into(),
                 }),
             },
+            Command::Link(c) => link::command(live, |e| emit_to(&self.events, e), c),
             Command::Contacts(c) => match live {
                 Some(live) => contacts::command(live, c),
                 None => self.emit(ClientEvent::Error {

@@ -722,6 +722,25 @@ fn untitled_links_use_the_media_title_or_the_site() {
     assert_eq!(l.title, "site.test");
 }
 
+/// A link sent by PC has the sender's text in `title` (the link itself when nothing else) and the
+/// page's own title in `params.mediaTitle`: the card shows the page title and `params.src`.
+#[test]
+fn a_sent_link_card_shows_the_media_title_and_the_site() {
+    let sent = web(
+        "chat.recommended",
+        json!({"action": "recommened.link", "href": "https://login.test/invite/1",
+               "title": "https://login.test/invite/1", "description": "https://login.test/invite/1",
+               "thumb": "",
+               "params": json!({"mediaTitle": "Test Login", "src": "login.test", "type": 0}).to_string()}),
+    );
+    let Content::Link(l) = content(&sent) else {
+        panic!("a link")
+    };
+    assert_eq!(l.title, "Test Login");
+    assert_eq!(l.site, "login.test");
+    assert_eq!(l.url, "https://login.test/invite/1");
+}
+
 /// A photo or video caption comes from `title`, or from the phone's "[Photo] caption" line.
 #[test]
 fn photo_and_video_captions() {

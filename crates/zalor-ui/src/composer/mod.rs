@@ -19,6 +19,7 @@ pub mod action;
 mod draft;
 mod format;
 pub mod icons;
+mod link_preview;
 mod panel;
 mod persist;
 mod quick_manager;
@@ -88,6 +89,15 @@ pub enum ComposerOutput {
     },
     /// A quick-message manager action.
     Quick(quick_manager::QuickAction),
+    /// The draft changed to `text` (`pasted`: by a paste; `has_quote`: a reply is pending):
+    /// look for a link to preview.
+    LinkText {
+        text: String,
+        pasted: bool,
+        has_quote: bool,
+    },
+    /// The link card's X.
+    CloseLink,
 }
 
 /// Runs `out` for conversation `conv` on the model; toolbar actions go to `features`. Returns a
@@ -100,7 +110,23 @@ pub fn apply(
     features: &mut Features<'_>,
 ) -> Option<String> {
     let command = match out {
-        ComposerOutput::Send { text, quote } => core.state_mut().send_rich(conv, text, quote, now),
+        ComposerOutput::Send { text, quote } => {
+            // A ready link card turns the send into a link message.
+            let commands = core.state_mut().send_with_link(conv, text, quote, now);
+            core.dispatch_all(commands);
+            return None;
+        }
+        ComposerOutput::LinkText {
+            text,
+            pasted,
+            has_quote,
+        } => core
+            .state_mut()
+            .link_text_changed(conv, &text, pasted, has_quote),
+        ComposerOutput::CloseLink => {
+            core.state_mut().close_link_preview(conv);
+            None
+        }
         ComposerOutput::Sticker(s, source) => core.state_mut().send_sticker(conv, s, source, now),
         ComposerOutput::Action(a) => return action::handle(core, conv, a, features),
         ComposerOutput::Dispatch(command) => Some(command),
@@ -207,6 +233,8 @@ pub struct Composer {
     persist: persist::Persist,
     /// The quick-message manager ([`quick_manager`]).
     quick_manager: quick_manager::Manager,
+    /// The text each conversation's link preview last saw.
+    link_seen: HashMap<ConvId, String>,
 }
 
 impl Composer {
@@ -376,6 +404,9 @@ impl Composer {
 
         let p = crate::theme::palette(ui);
         quote_chip(ui, state, draft);
+        if link_preview::show(ui, state, conv) {
+            out.push(ComposerOutput::CloseLink);
+        }
         attachment_chips(ui, draft);
         // Uploads in flight (photos, files, screenshots), with their cancel buttons.
         if let Some(cancel) = crate::attach::chips(ui, state, conv) {
@@ -636,6 +667,16 @@ impl Composer {
         }
 
         self.quick_manager.show(ui, state, &mut out);
+        // Tell the link preview when the text changed (a paste is a change with a paste event).
+        if self.link_seen.get(conv).map_or("", String::as_str) != draft.text {
+            let pasted = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Paste(_))));
+            self.link_seen.insert(conv.clone(), draft.text.clone());
+            out.push(ComposerOutput::LinkText {
+                text: draft.text.clone(),
+                pasted,
+                has_quote: draft.quote.is_some(),
+            });
+        }
         out.extend(actions.into_iter().map(ComposerOutput::Action));
         if let Some(s) = sticker {
             out.push(ComposerOutput::Sticker(s, self.stickers.take_source()));

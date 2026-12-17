@@ -24,6 +24,7 @@ pub mod group_admin;
 pub mod group_create;
 pub mod group_tools;
 mod ids;
+pub mod link_preview;
 pub mod list_actions;
 pub mod media_hub;
 mod pins;
@@ -69,6 +70,7 @@ pub use group_admin::{AdminCommand, AdminEvent};
 pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
 pub use ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+pub use link_preview::{LinkCommand, LinkEvent, LinkPreviews, OutLink};
 pub use list_actions::{
     HiddenPin, Label, LastRef, ListCommand, ListEvent, MUTE_FOREVER, MuteEntry, MuteUpdate,
     ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,
@@ -93,6 +95,8 @@ pub use window::MessageWindow;
 
 #[cfg(test)]
 mod group_admin_tests;
+#[cfg(test)]
+mod link_preview_tests;
 #[cfg(test)]
 mod list_tests;
 #[cfg(test)]

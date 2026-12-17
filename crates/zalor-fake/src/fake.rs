@@ -367,6 +367,30 @@ impl Backend for FakeBackend {
                 Command::Reconnect => {
                     shared.emit(ClientEvent::Connection(ConnectionState::Online));
                 }
+                Command::Link(zalor_model::LinkCommand::Load { conv, url }) => {
+                    // A demo card for any link; the real backend asks `parselink`.
+                    let link = zalor_model::OutLink {
+                        href: url.clone(),
+                        title: "Demo page".into(),
+                        desc: "A link preview from the demo backend.".into(),
+                        src: "example.test".into(),
+                        media: "{}".into(),
+                        ..zalor_model::OutLink::default()
+                    };
+                    shared.emit(ClientEvent::Link(zalor_model::LinkEvent::Loaded {
+                        conv,
+                        url,
+                        link: Some(link),
+                    }));
+                }
+                Command::Link(zalor_model::LinkCommand::Send {
+                    conv,
+                    local_id,
+                    text,
+                    ..
+                }) => {
+                    rt::spawn(send_flow(shared.clone(), conv, local_id, text.text));
+                }
                 Command::Attach(c) => crate::attach::command(&shared, c),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),

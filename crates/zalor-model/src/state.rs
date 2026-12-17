@@ -4,6 +4,7 @@ mod attach;
 mod call_group;
 pub(crate) mod contacts;
 mod group_admin;
+mod link;
 mod list_actions;
 mod msg_actions;
 mod recall;
@@ -149,6 +150,8 @@ pub struct State {
     /// What a retry of an own send needs that the message does not keep.
     pending_quotes: HashMap<LocalId, Quote>,
     pending_stickers: HashMap<LocalId, (StickerInfo, crate::sticker::StickerSource)>,
+    /// The composers' link previews and what a retry of a link message needs.
+    link_previews: crate::link_preview::LinkPreviews,
     next_uid: u64,
     last_local_id: u64,
     /// Photo and file uploads in flight (`crate::attach`).
@@ -1035,6 +1038,15 @@ impl State {
                 },
                 quote,
             },
+            MessageBody::Link(_) => {
+                let (text, link) = self.link_previews.sent(local_id)?.clone();
+                Command::Link(crate::link_preview::LinkCommand::Send {
+                    conv: conv.clone(),
+                    local_id,
+                    text: Box::new(text),
+                    link: Box::new(link),
+                })
+            }
             MessageBody::Sticker(_) => Command::SendSticker {
                 conv: conv.clone(),
                 local_id,
@@ -1340,6 +1352,7 @@ impl State {
             | ClientEvent::DraftsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
+            ClientEvent::Link(event) => self.apply_link(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
@@ -1746,6 +1759,7 @@ impl State {
         self.composer = ComposerData::default();
         self.pending_quotes.clear();
         self.pending_stickers.clear();
+        self.link_previews.clear();
         self.uploads.clear();
         self.group_tools.clear();
         self.group_admin = crate::group_admin::GroupAdmin::default();
@@ -1776,6 +1790,7 @@ impl State {
                 | ClientEvent::SeenBy { .. }
                 | ClientEvent::LastOnline { .. }
                 | ClientEvent::Contacts(_)
+                | ClientEvent::Link(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::DraftsLoaded(_)

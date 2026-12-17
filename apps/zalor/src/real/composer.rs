@@ -185,7 +185,7 @@ fn quote_wire<T: Transport + 'static>(live: &Live<T>, group: Option<&str>, q: &Q
     }
 }
 
-fn ack<T: Transport + 'static>(
+pub(super) fn ack<T: Transport + 'static>(
     live: &Live<T>,
     conv: ConvId,
     local_id: LocalId,
@@ -211,7 +211,7 @@ fn ack<T: Transport + 'static>(
     });
 }
 
-fn e2ee_ack<T: Transport + 'static>(
+pub(super) fn e2ee_ack<T: Transport + 'static>(
     live: &Live<T>,
     conv: ConvId,
     local_id: LocalId,
@@ -232,7 +232,7 @@ fn e2ee_ack<T: Transport + 'static>(
     });
 }
 
-fn client_id(local_id: LocalId) -> i64 {
+pub(super) fn client_id(local_id: LocalId) -> i64 {
     // The model's local ids are millisecond timestamps, the shape of Zalo's clientId.
     i64::try_from(local_id.0).unwrap_or(i64::MAX)
 }

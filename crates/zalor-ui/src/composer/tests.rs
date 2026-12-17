@@ -70,8 +70,15 @@ impl Rig {
         rig
     }
 
-    /// Runs one frame of the composer for `conv` with `events`; returns its non-request output.
+    /// Runs one frame of the composer for `conv` with `events`; returns its non-request output
+    /// (without the link preview's notices, see [`Rig::frame_with_links`]).
     fn frame(&mut self, conv: &str, events: Vec<Event>) -> Vec<ComposerOutput> {
+        let mut out = self.frame_with_links(conv, events);
+        out.retain(|o| !matches!(o, ComposerOutput::LinkText { .. }));
+        out
+    }
+
+    fn frame_with_links(&mut self, conv: &str, events: Vec<Event>) -> Vec<ComposerOutput> {
         let conv = ConvId::new(conv);
         let input = RawInput {
             events,
@@ -438,6 +445,15 @@ fn draft_outputs(out: &[ComposerOutput]) -> Vec<(&ConvId, Option<&str>)> {
         .collect()
 }
 
+fn link_texts(out: &[ComposerOutput]) -> Vec<(&str, bool)> {
+    out.iter()
+        .filter_map(|o| match o {
+            ComposerOutput::LinkText { text, pasted, .. } => Some((text.as_str(), *pasted)),
+            _ => None,
+        })
+        .collect()
+}
+
 #[test]
 fn leaving_a_conversation_hands_its_draft_to_the_model_and_sending_clears_it() {
     let mut rig = Rig::new();
@@ -492,4 +508,41 @@ fn a_saved_draft_fills_the_input_once_the_drafts_have_loaded() {
     assert_eq!(rig.text("u:2"), "Chào @Bình");
     assert!(draft_outputs(&out).is_empty(), "restoring is not a change");
     assert_eq!(rig.composer.drafts[&ConvId::new("u:2")].mentions().len(), 1);
+}
+
+#[test]
+fn typing_reports_each_change_to_the_link_preview() {
+    let mut rig = Rig::new();
+    rig.frame("u:2", vec![]);
+    let out = rig.frame_with_links("u:2", vec![Event::Text("a".into())]);
+    assert_eq!(link_texts(&out), [("a", false)]);
+    // A frame without a change says nothing.
+    assert!(link_texts(&rig.frame_with_links("u:2", vec![])).is_empty());
+    // A paste is flagged: a link at its end then previews without a trailing space.
+    let out = rig.frame_with_links("u:2", vec![Event::Paste(" https://a.vn/x".into())]);
+    assert_eq!(link_texts(&out), [("a https://a.vn/x", true)]);
+}
+
+#[test]
+fn a_reply_is_reported_with_the_text() {
+    let mut rig = Rig::new();
+    rig.frame("u:2", vec![]);
+    let quote = Quote {
+        msg: zalor_model::MsgId::new("1"),
+        cli_msg_id: 0,
+        owner: UserId::new("2"),
+        ts: zalor_model::Timestamp(1),
+        msg_type: 1,
+        text: "x".into(),
+        preview: "x".into(),
+    };
+    rig.composer.set_quote(&rig.ctx, &ConvId::new("u:2"), quote);
+    let out = rig.frame_with_links("u:2", vec![Event::Text("a".into())]);
+    assert!(out.iter().any(|o| matches!(
+        o,
+        ComposerOutput::LinkText {
+            has_quote: true,
+            ..
+        }
+    )));
 }
