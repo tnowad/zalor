@@ -257,10 +257,15 @@ impl AttachUi {
     /// Photos go as albums of at most nine, other files one message each.
     pub(crate) fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
         let (photos, files) = pick::split_paths(paths);
+        let (videos, files) = pick::split_videos(files);
         let now = time_fmt::now();
         for batch in photos.chunks(MAX_PER_SEND) {
             let picked = batch.iter().cloned().map(pick::photo_from_path).collect();
             let cmd = core.state_mut().send_photos(conv, picked, false, now);
+            core.dispatch_all(cmd);
+        }
+        if !videos.is_empty() {
+            let cmd = core.state_mut().send_videos(conv, videos, now);
             core.dispatch_all(cmd);
         }
         if !files.is_empty() {
@@ -289,6 +294,11 @@ impl AttachUi {
                 PickKind::Photos => Self::send_paths(core, &conv, paths),
                 PickKind::Files => {
                     let now = time_fmt::now();
+                    let (videos, paths) = pick::split_videos(paths);
+                    if !videos.is_empty() {
+                        let cmd = core.state_mut().send_videos(&conv, videos, now);
+                        core.dispatch_all(cmd);
+                    }
                     for batch in paths.chunks(MAX_PER_SEND) {
                         let items = batch.iter().cloned().map(pick::file_from_path).collect();
                         let cmd = core.state_mut().send_files(&conv, items, now);

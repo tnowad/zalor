@@ -356,7 +356,10 @@ mod tests {
         book.put_at(7, "tok7".into(), t0);
         book.put_at(8, "tok8".into(), t0);
         assert_eq!(book.take_at(9, t0), None, "another notification's click");
-        assert_eq!(book.take_at(7, t0 + Duration::from_secs(1)), Some("tok7".into()));
+        assert_eq!(
+            book.take_at(7, t0 + Duration::from_secs(1)),
+            Some("tok7".into())
+        );
         assert_eq!(book.take_at(7, t0), None, "single use");
         assert_eq!(book.take_at(8, t0 + TOKEN_TTL), None, "expired");
         // A newer token for the same notification wins; old ones are pruned on insert.
@@ -377,7 +380,10 @@ mod tests {
             std::thread::sleep(Duration::from_millis(30));
             late.put(3, "tok3".into());
         });
-        assert_eq!(book.take_wait(3, Duration::from_secs(5)), Some("tok3".into()));
+        assert_eq!(
+            book.take_wait(3, Duration::from_secs(5)),
+            Some("tok3".into())
+        );
         t.join().unwrap();
     }
 

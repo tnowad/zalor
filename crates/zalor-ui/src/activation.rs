@@ -58,9 +58,12 @@ mod native {
 
     impl eframe::ViewportHooks for Hooks {
         fn window_created(&self, viewport: ViewportId, window: &winit::window::Window) {
-            use raw_window_handle::{HasDisplayHandle as _, HasWindowHandle as _, RawDisplayHandle};
             use raw_window_handle::RawWindowHandle;
-            let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle()) else {
+            use raw_window_handle::{
+                HasDisplayHandle as _, HasWindowHandle as _, RawDisplayHandle,
+            };
+            let (Ok(display), Ok(handle)) = (window.display_handle(), window.window_handle())
+            else {
                 return;
             };
             if let (RawDisplayHandle::Wayland(display), RawWindowHandle::Wayland(surface)) =
@@ -117,7 +120,10 @@ mod native {
     }
 
     #[cfg(target_os = "linux")]
-    #[allow(unsafe_code, reason = "wraps the display and surface pointers eframe's window exposes")]
+    #[allow(
+        unsafe_code,
+        reason = "wraps the display and surface pointers eframe's window exposes"
+    )]
     mod wayland {
         use wayland_client::backend::{Backend, ObjectId};
         use wayland_client::globals::{GlobalListContents, registry_queue_init};
@@ -181,7 +187,6 @@ mod native {
             Ok(())
         }
     }
-
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -233,6 +238,10 @@ pub(crate) mod tests {
             },
         );
         eframe::ViewportHooks::window_destroyed(&Hooks, id);
-        assert!(super::native::windows().as_ref().is_none_or(|m| !m.contains_key(&id)));
+        assert!(
+            super::native::windows()
+                .as_ref()
+                .is_none_or(|m| !m.contains_key(&id))
+        );
     }
 }

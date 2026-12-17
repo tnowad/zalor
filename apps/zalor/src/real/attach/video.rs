@@ -1,0 +1,231 @@
+//! `SendVideos`: a video sent as a video message (`chat.video.msg`, `msgType` 5).
+//!
+//! PC `sendVideoMessage` (compact-app-pc `@3655800`): upload the video through
+//! `{message|group}/video/file/upload`, upload its poster through `.../video/thumb/upload`, then
+//! `forward` with `msgType` 5 and `msgInfo {videoUrl, thumbUrl, duration, width, height, fileSize,
+//! title}`. The calls are unverified on the wire.
+//!
+//! A video that cannot go out as one falls back to a file message (the previous behaviour): an
+//! encrypted chat, a file that is not an H.264 MP4 or MOV the player could open, one whose first
+//! picture cannot be decoded, or a memory source.
+
+use std::path::Path;
+use std::sync::Arc;
+
+use image::DynamicImage;
+use zalo_client::Transport;
+use zalo_client::api::upload::{
+    CHUNK_SIZE, CancelToken, Dest, SendVideo, UploadJob, UploadKind, Uploaded, VIDEO_MAX_BYTES,
+};
+use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
+use zalor_video::Clip;
+
+use super::{
+    Live, Outcome, client_id, dest, error_text, file_len, msg_id_of, progress, read_source, report,
+    send_one_file,
+};
+
+/// The poster's longest side in pixels.
+const POSTER_MAX_SIDE: u32 = 640;
+/// The poster's size cap in bytes.
+const POSTER_MAX_BYTES: u64 = 512 * 1024;
+
+/// What is read from a video before it is sent.
+pub(super) struct Prepared {
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u64,
+    pub poster_jpeg: Vec<u8>,
+}
+
+/// Opens `path`, reads its size and length and encodes its first picture as the poster.
+pub(super) fn prepare(path: &Path) -> Result<Prepared, String> {
+    let mut clip = Clip::open(path).map_err(|e| e.to_string())?;
+    let (w, h, rgba) = zalor_video::poster::first_frame(&mut clip).map_err(|e| e.to_string())?;
+    let img = image::RgbaImage::from_raw(w, h, rgba).ok_or("the poster has a bad size")?;
+    let mut img = DynamicImage::ImageRgba8(img);
+    if w.max(h) > POSTER_MAX_SIDE {
+        img = img.thumbnail(POSTER_MAX_SIDE, POSTER_MAX_SIDE);
+    }
+    let poster_jpeg = super::super::photo::encode_jpeg_under(&img, POSTER_MAX_BYTES)?;
+    Ok(Prepared {
+        width: clip.info.width,
+        height: clip.info.height,
+        duration_ms: clip.info.duration_ms,
+        poster_jpeg,
+    })
+}
+
+pub(super) async fn send_videos<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    items: Vec<OutgoingItem>,
+) {
+    for item in items {
+        let token = live.attachments.start(item.local_id);
+        let result = send_one(&live, &conv, &item, &token).await;
+        live.attachments.finish(item.local_id);
+        report(&live, &conv, item.local_id, result);
+    }
+}
+
+async fn send_one<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    item: &OutgoingItem,
+    cancel: &CancelToken,
+) -> Result<Outcome, String> {
+    let dest = dest(conv).ok_or("unknown conversation")?;
+    let MediaSource::Path(path) = &item.source else {
+        return send_one_file(live, conv, item, cancel).await;
+    };
+    let size = file_len(path);
+    if size > VIDEO_MAX_BYTES {
+        // `send_one_file` words the refusal.
+        return send_one_file(live, conv, item, cancel).await;
+    }
+    let encrypted = super::super::e2ee::attach::peer(live, &dest).is_some();
+    let prepared = if encrypted {
+        Err("an encrypted chat".to_owned())
+    } else {
+        let p = path.clone();
+        tokio::task::spawn_blocking(move || prepare(&p))
+            .await
+            .unwrap_or_else(|e| Err(e.to_string()))
+    };
+    let prepared = match prepared {
+        Ok(p) => p,
+        Err(why) => {
+            log::info!("{} is sent as a file: {why}", item.source.name());
+            return send_one_file(live, conv, item, cancel).await;
+        }
+    };
+    let data = read_source(&item.source).await?;
+    let name = item.source.name();
+    let video_url = upload_video(live, conv, item, &dest, &name, data, cancel).await?;
+    let thumb_url = upload_poster(live, item, &dest, prepared.poster_jpeg, cancel).await?;
+    // The optimistic row plays and shows its poster from now on.
+    live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
+        conv: conv.clone(),
+        local_id: item.local_id,
+        url: video_url.clone(),
+        thumb_url: thumb_url.clone(),
+        full_url: String::new(),
+    }));
+    let send = SendVideo {
+        dest,
+        video_url,
+        thumb_url,
+        duration_ms: prepared.duration_ms,
+        width: prepared.width,
+        height: prepared.height,
+        file_size: size,
+        title: String::new(),
+        client_id: client_id(item.local_id),
+        ttl: 0,
+    };
+    let data = live
+        .api
+        .call(&send.request(live.api.info()), &live.codec)
+        .await
+        .map_err(|e| e.to_string())?;
+    Ok(Outcome {
+        msg_id: Some(msg_id_of(&data).ok_or("the server returned no message id")?),
+    })
+}
+
+async fn upload_video<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    item: &OutgoingItem,
+    dest: &Dest,
+    name: &str,
+    data: Arc<[u8]>,
+    cancel: &CancelToken,
+) -> Result<String, String> {
+    let job = UploadJob {
+        e2ee: false,
+        kind: UploadKind::Video,
+        dest: dest.clone(),
+        file_name: name.to_owned(),
+        client_id: client_id(item.local_id),
+        data,
+        chunk_size: CHUNK_SIZE,
+    };
+    let uploaded = zalo_client::api::upload::upload(
+        &live.api,
+        &live.codec,
+        &live.attachments.hub,
+        &job,
+        cancel,
+        progress(live, conv, item.local_id),
+    )
+    .await
+    .map_err(|e| error_text(&e))?;
+    match uploaded {
+        Uploaded::File { url, .. } if !url.is_empty() => Ok(url),
+        _ => Err("the video upload answered without a link".into()),
+    }
+}
+
+async fn upload_poster<T: Transport + 'static>(
+    live: &Live<T>,
+    item: &OutgoingItem,
+    dest: &Dest,
+    jpeg: Vec<u8>,
+    cancel: &CancelToken,
+) -> Result<String, String> {
+    let job = UploadJob {
+        e2ee: false,
+        kind: UploadKind::VideoThumb,
+        dest: dest.clone(),
+        file_name: "thumb.jpg".to_owned(),
+        // A fresh id: the video's own client id waits for its `file_done`.
+        client_id: client_id(item.local_id).saturating_add(1),
+        data: jpeg.into(),
+        chunk_size: CHUNK_SIZE,
+    };
+    let uploaded = zalo_client::api::upload::upload(
+        &live.api,
+        &live.codec,
+        &live.attachments.hub,
+        &job,
+        cancel,
+        |_, _| {},
+    )
+    .await
+    .map_err(|e| error_text(&e))?;
+    let Uploaded::Photo { urls, .. } = uploaded else {
+        return Err("the poster upload answered with a file".into());
+    };
+    // PC takes `oriUrl`, else `hdUrl`.
+    [urls.normal, urls.hd, urls.thumb]
+        .into_iter()
+        .find(|u| !u.is_empty())
+        .ok_or_else(|| "the poster upload answered without a link".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use zalor_video::testing::{HEIGHT, TempClip, WIDTH, sample_clip};
+
+    #[test]
+    fn a_clip_is_prepared_with_its_size_length_and_a_jpeg_poster() {
+        let file = TempClip::new(&sample_clip(10, 10, 5, false));
+        let p = prepare(file.path()).unwrap();
+        assert_eq!((p.width, p.height), (WIDTH, HEIGHT));
+        assert!(
+            p.duration_ms >= 900 && p.duration_ms <= 1100,
+            "{}",
+            p.duration_ms
+        );
+        assert_eq!(&p.poster_jpeg[..3], [0xff, 0xd8, 0xff]);
+    }
+
+    #[test]
+    fn a_file_that_is_not_a_video_is_not_prepared() {
+        let file = TempClip::new(b"plain text");
+        assert!(prepare(file.path()).is_err());
+    }
+}

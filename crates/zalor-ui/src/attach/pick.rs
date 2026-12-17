@@ -8,7 +8,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver};
 
-use zalor_model::{MediaSource, PickedPhoto};
+use zalor_model::{MediaSource, PickedPhoto, PickedVideo};
 
 /// `supportPhoto` of Zalo PC minus `jxl`, which zalor cannot decode (sent as a file instead).
 pub const PHOTO_EXTENSIONS: &[&str] = &["jpg", "jpeg", "png", "gif", "webp"];
@@ -121,6 +121,57 @@ pub fn color_image_png(img: &egui::ColorImage) -> Result<(Vec<u8>, (u32, u32)), 
     Ok((out, (w, h)))
 }
 
+/// Extensions sent as a video message (`media_files.supported_exts` `["mp4","mov"]` in PC, plus
+/// `m4v`, the same container); anything else is a file.
+pub const VIDEO_EXTENSIONS: &[&str] = &["mp4", "mov", "m4v"];
+/// A video bigger than this goes as a file (`maxFileSize`, 300 MB, the file cap).
+pub const VIDEO_MAX_BYTES: u64 = 300 * 1024 * 1024;
+
+/// Whether `path` has a video extension.
+pub fn is_video_name(path: &Path) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| VIDEO_EXTENSIONS.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// A video on disk, when it can be sent as a video message: a video extension, at most
+/// [`VIDEO_MAX_BYTES`], and an H.264 MP4 whose header the player reads. `None` means "send it as a
+/// file".
+#[cfg(not(target_arch = "wasm32"))]
+pub fn video_from_path(path: &Path) -> Option<PickedVideo> {
+    let size = std::fs::metadata(path).ok()?.len();
+    if !is_video_name(path) || size == 0 || size > VIDEO_MAX_BYTES {
+        return None;
+    }
+    let info = zalor_video::Clip::open(path).ok()?.info;
+    Some(PickedVideo {
+        source: MediaSource::Path(path.to_path_buf()),
+        size,
+        width: info.width,
+        height: info.height,
+        duration_ms: u32::try_from(info.duration_ms).unwrap_or(u32::MAX),
+    })
+}
+
+/// There is no player on the web, so no video is sent as a video message there.
+#[cfg(target_arch = "wasm32")]
+pub fn video_from_path(_path: &Path) -> Option<PickedVideo> {
+    None
+}
+
+/// `paths` split into videos that go out as video messages and the rest, in order.
+pub fn split_videos(paths: Vec<PathBuf>) -> (Vec<PickedVideo>, Vec<PathBuf>) {
+    let mut videos = Vec::new();
+    let mut rest = Vec::new();
+    for p in paths {
+        match video_from_path(&p) {
+            Some(v) => videos.push(v),
+            None => rest.push(p),
+        }
+    }
+    (videos, rest)
+}
+
 /// Dropped or picked paths split into photos and other files, in order.
 pub fn split_paths(paths: Vec<PathBuf>) -> (Vec<PathBuf>, Vec<PathBuf>) {
     paths.into_iter().partition(|p| is_photo(p))
@@ -141,6 +192,29 @@ mod tests {
         ]);
         assert_eq!(photos, [PathBuf::from("/a/x.JPG"), "/a/z.webp".into()]);
         assert_eq!(files.len(), 3);
+    }
+
+    #[test]
+    fn only_readable_h264_mp4s_are_videos() {
+        use zalor_video::testing::{TempClip, sample_clip};
+        assert!(is_video_name(Path::new("/a/clip.MOV")));
+        assert!(!is_video_name(Path::new("/a/clip.mkv")));
+        let good = TempClip::new(&sample_clip(10, 10, 5, false));
+        // The temp clip is named `.mp4`.
+        let v = video_from_path(good.path()).expect("a video");
+        assert_eq!((v.width, v.height), (64, 48));
+        assert!((900..=1100).contains(&v.duration_ms), "{}", v.duration_ms);
+        assert_eq!(v.size, std::fs::metadata(good.path()).unwrap().len());
+        // An .mp4 that is not one, and a missing file, stay files.
+        let bad = TempClip::new(b"not an mp4");
+        let (videos, rest) = split_videos(vec![
+            good.path().to_path_buf(),
+            bad.path().to_path_buf(),
+            "/nope/x.mp4".into(),
+            "/a/doc.pdf".into(),
+        ]);
+        assert_eq!(videos.len(), 1);
+        assert_eq!(rest.len(), 3);
     }
 
     #[test]

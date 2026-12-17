@@ -7659,6 +7659,7 @@ dependencies = [
  "zalor-fake",
  "zalor-model",
  "zalor-ui",
+ "zalor-video",
  "zbus 5.19.0",
 ]
 

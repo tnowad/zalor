@@ -82,6 +82,13 @@ pub mod send_source {
 /// `msgType` of a forwarded contact card (PC `MSGTYPE_FORWARD_CONTACT`).
 pub const MSG_TYPE_CONTACT: i64 = 6;
 
+/// `msgType` of a forwarded or freshly uploaded video (PC `MSGTYPE_FORWARD_VIDEO`, 5).
+pub const MSG_TYPE_VIDEO: i64 = 5;
+
+/// A video message needs the video, so a video sent as one is capped like a file (PC has no
+/// separate cap for it; `maxFileSize`).
+pub const VIDEO_MAX_BYTES: u64 = FILE_MAX_BYTES;
+
 /// Where a message goes: a user (`toid`) or a group (`grid`, without the
 /// `g` prefix PC strips).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -116,6 +123,12 @@ impl Dest {
 pub enum UploadKind {
     Photo,
     File,
+    /// The video of a video message (PC `uploadMainType` Video, `getInfoUploadVideoFromData`).
+    /// Chunks and the `file_done` control work as for a file.
+    Video,
+    /// The poster of a video message (PC `VideoThumb`, `getInfoUploadVideoThumbFromData`). Works as a
+    /// photo: `photoId`, `photo_success`.
+    VideoThumb,
 }
 
 impl UploadKind {
@@ -125,7 +138,16 @@ impl UploadKind {
             (Self::Photo, true) => "/api/group/photo_original/upload",
             (Self::File, false) => "/api/message/asyncfile/upload",
             (Self::File, true) => "/api/group/asyncfile/upload",
+            (Self::Video, false) => "/api/message/video/file/upload",
+            (Self::Video, true) => "/api/group/video/file/upload",
+            (Self::VideoThumb, false) => "/api/message/video/thumb/upload",
+            (Self::VideoThumb, true) => "/api/group/video/thumb/upload",
         }
+    }
+
+    /// Whether the upload is answered with a `photoId` (and `photo_success`) rather than a `fileId`.
+    fn is_photo_like(self) -> bool {
+        matches!(self, Self::Photo | Self::VideoThumb)
     }
 }
 
@@ -504,9 +526,10 @@ pub async fn upload<T: Transport>(
         );
         progress(chunk_range(size, job.chunk_size, chunk_id).1 as u64, total);
     }
-    let id = match job.kind {
-        UploadKind::Photo => last.photo_id.clone(),
-        UploadKind::File => last.file_id.clone(),
+    let id = if job.kind.is_photo_like() {
+        last.photo_id.clone()
+    } else {
+        last.file_id.clone()
     };
     let Some(id) = id.filter(|_| last.finished) else {
         return Err(Error::Envelope(
@@ -522,8 +545,8 @@ pub async fn upload<T: Transport>(
         }
     };
     let chunk_urls = (!last.urls.is_empty()).then(|| last.urls.clone().filled());
-    let first_wait = match (job.kind, &chunk_urls) {
-        (UploadKind::Photo, Some(_)) => WAIT_PHOTO_WITH_URLS,
+    let first_wait = match (job.kind.is_photo_like(), &chunk_urls) {
+        (true, Some(_)) => WAIT_PHOTO_WITH_URLS,
         _ => REPLAY_AFTER,
     };
     let mut done = wait(first_wait).await?;
@@ -543,14 +566,12 @@ pub async fn upload<T: Transport>(
         }
         done = wait(WAIT_CONTROL.saturating_sub(REPLAY_AFTER)).await?;
     }
-    match (done, job.kind, chunk_urls) {
-        (Some(UploadDone::Photo { photo_id, urls }), UploadKind::Photo, _) => {
+    match (done, job.kind.is_photo_like(), chunk_urls) {
+        (Some(UploadDone::Photo { photo_id, urls }), true, _) => {
             Ok(Uploaded::Photo { photo_id, urls })
         }
-        (Some(UploadDone::File { file_id, url }), UploadKind::File, _) => {
-            Ok(Uploaded::File { file_id, url })
-        }
-        (None, UploadKind::Photo, Some(urls)) => Ok(Uploaded::Photo {
+        (Some(UploadDone::File { file_id, url }), false, _) => Ok(Uploaded::File { file_id, url }),
+        (None, true, Some(urls)) => Ok(Uploaded::Photo {
             photo_id: id.clone(),
             urls,
         }),
@@ -798,6 +819,68 @@ impl SendContactCard {
         };
         p.with("ttl", self.ttl)
             .with("msgType", MSG_TYPE_CONTACT)
+            .with("clientId", self.client_id)
+            .with("msgInfo", self.msg_info())
+    }
+
+    pub fn request(&self, info: &ClientInfo) -> ApiRequest {
+        let path = if self.dest.group {
+            "/api/group/forward"
+        } else {
+            "/api/message/forward"
+        };
+        ApiRequest::post(DomainType::File, path).params(self.params(info))
+    }
+}
+
+/// A video message: `POST {file}/api/{message|group}/forward` (11199 / 11818), `msgType` 5.
+///
+/// PC `sendVideoMessage` uploads the video (`video/file/upload`) and its poster
+/// (`video/thumb/upload`), then calls `_forwardMessages(..., MSGTYPE_FORWARD_VIDEO)` ->
+/// `forwardMessage`. Params as [`SendContactCard`]; `msgInfo` is the JSON string of
+/// `{videoUrl, thumbUrl, duration (ms), width, height, fileSize, title}`. PC defaults the duration
+/// to 1 when unknown. `properties` and `videoRotation` are left out (`videoRotation` is behind
+/// `enable_forward_video_rotation`). **Unverified on the wire.**
+#[derive(Debug, Clone)]
+pub struct SendVideo {
+    pub dest: Dest,
+    pub video_url: String,
+    pub thumb_url: String,
+    pub duration_ms: u64,
+    pub width: u32,
+    pub height: u32,
+    pub file_size: u64,
+    /// The caption; empty for none.
+    pub title: String,
+    pub client_id: i64,
+    pub ttl: i64,
+}
+
+impl SendVideo {
+    pub fn msg_info(&self) -> String {
+        Params::new()
+            .with("videoUrl", self.video_url.as_str())
+            .with("thumbUrl", self.thumb_url.as_str())
+            .with("duration", self.duration_ms.max(1))
+            .with("width", self.width)
+            .with("height", self.height)
+            .with("fileSize", self.file_size)
+            .with("title", self.title.as_str())
+            .to_json()
+    }
+
+    pub fn params(&self, info: &ClientInfo) -> Params {
+        let p = if self.dest.group {
+            Params::new()
+                .with("grid", self.dest.id.as_str())
+                .with("visibility", 0)
+        } else {
+            Params::new()
+                .with("toId", self.dest.id.as_str())
+                .with("imei", info.imei.as_str())
+        };
+        p.with("ttl", self.ttl)
+            .with("msgType", MSG_TYPE_VIDEO)
             .with("clientId", self.client_id)
             .with("msgInfo", self.msg_info())
     }

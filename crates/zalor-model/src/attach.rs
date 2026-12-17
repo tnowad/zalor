@@ -79,6 +79,12 @@ pub enum AttachCommand {
         conv: ConvId,
         items: Vec<OutgoingItem>,
     },
+    /// Send videos to `conv` as video messages (poster and duration made on this side), one
+    /// message each. The client falls back to a file message for one it cannot read.
+    SendVideos {
+        conv: ConvId,
+        items: Vec<OutgoingItem>,
+    },
     /// Send `contact`'s name card to `conv`.
     SendContactCard {
         conv: ConvId,

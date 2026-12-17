@@ -12,6 +12,7 @@ use crate::rt::{sleep, spawn};
 pub(super) fn command(shared: &Arc<Shared>, command: AttachCommand) {
     match command {
         AttachCommand::SendPhotos { conv, items, .. }
+        | AttachCommand::SendVideos { conv, items }
         | AttachCommand::SendFiles { conv, items } => {
             spawn(uploads(shared.clone(), conv, items));
         }

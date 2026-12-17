@@ -15,6 +15,17 @@ pub struct PickedPhoto {
     pub dimensions: Option<(u32, u32)>,
 }
 
+/// A video picked for sending as a video message: where it is, its size in bytes and what the
+/// file's header says (picture size, length).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PickedVideo {
+    pub source: MediaSource,
+    pub size: u64,
+    pub width: u32,
+    pub height: u32,
+    pub duration_ms: u32,
+}
+
 impl State {
     /// Uploads in flight for `conv`, oldest first (the composer's progress chips).
     pub fn uploads(&self, conv: &ConvId) -> impl Iterator<Item = &Upload> {
@@ -56,6 +67,7 @@ impl State {
                 p.source,
                 p.size,
                 AttachmentKind::Image { width, height },
+                0,
                 now,
             );
             items.push(item);
@@ -80,9 +92,40 @@ impl State {
         self.account()?;
         let items = files
             .into_iter()
-            .map(|(source, size)| self.start_upload(conv, source, size, AttachmentKind::File, now))
+            .map(|(source, size)| {
+                self.start_upload(conv, source, size, AttachmentKind::File, 0, now)
+            })
             .collect();
         Some(Command::Attach(AttachCommand::SendFiles {
+            conv: conv.clone(),
+            items,
+        }))
+    }
+
+    /// Sends each of `videos` to `conv` as a video message (PC `sendVideoMessage`): one pending
+    /// video row and one upload chip each. `None` when signed out, `conv` is unknown or nothing
+    /// was picked.
+    pub fn send_videos(
+        &mut self,
+        conv: &ConvId,
+        videos: Vec<PickedVideo>,
+        now: Timestamp,
+    ) -> Option<Command> {
+        if videos.is_empty() || !self.conversations.contains_key(conv) {
+            return None;
+        }
+        self.account()?;
+        let items = videos
+            .into_iter()
+            .map(|v| {
+                let kind = AttachmentKind::Video {
+                    width: v.width,
+                    height: v.height,
+                };
+                self.start_upload(conv, v.source, v.size, kind, v.duration_ms, now)
+            })
+            .collect();
+        Some(Command::Attach(AttachCommand::SendVideos {
             conv: conv.clone(),
             items,
         }))
@@ -201,11 +244,15 @@ impl State {
         source: MediaSource,
         size: u64,
         kind: AttachmentKind,
+        duration_ms: u32,
         now: Timestamp,
     ) -> OutgoingItem {
         let name = source.name();
-        // A photo's name is the caption; a picked or pasted file name is not one.
-        let caption = if matches!(kind, AttachmentKind::Image { .. }) {
+        // A photo's or video's name is the caption; a picked or pasted file name is not one.
+        let caption = if matches!(
+            kind,
+            AttachmentKind::Image { .. } | AttachmentKind::Video { .. }
+        ) {
             String::new()
         } else {
             name.clone()
@@ -214,6 +261,7 @@ impl State {
             kind,
             name: caption,
             size,
+            duration_ms,
             ..Attachment::default()
         });
         // Callers checked the account and the conversation.
@@ -282,6 +330,38 @@ mod tests {
             MessageBody::Attachment(a) => a.clone(),
             other => panic!("{other:?}"),
         }
+    }
+
+    #[test]
+    fn a_video_send_adds_a_pending_video_row_with_its_length_and_no_caption() {
+        let (mut s, conv) = signed_in();
+        let video = PickedVideo {
+            source: MediaSource::Path("/tmp/holiday.mp4".into()),
+            size: 5_000,
+            width: 640,
+            height: 360,
+            duration_ms: 12_000,
+        };
+        let Some(Command::Attach(AttachCommand::SendVideos { items, .. })) =
+            s.send_videos(&conv, vec![video], Timestamp(10))
+        else {
+            panic!("no command");
+        };
+        assert_eq!(items.len(), 1);
+        let a = attachment(&s, &conv);
+        assert_eq!(
+            a.kind,
+            AttachmentKind::Video {
+                width: 640,
+                height: 360
+            }
+        );
+        assert_eq!((a.size, a.duration_ms), (5_000, 12_000));
+        assert_eq!(a.caption(), None);
+        // The chip carries the file name and goes away with the ack.
+        let chip = s.uploads(&conv).next().unwrap();
+        assert_eq!(chip.name, "holiday.mp4");
+        assert!(s.send_videos(&conv, Vec::new(), Timestamp(11)).is_none());
     }
 
     #[test]

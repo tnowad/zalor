@@ -287,3 +287,13 @@ send; check the result on the phone. Run with `RUST_LOG=zalor=debug,zalo_client=
 10. **Paste** an image copied from a browser, then **drag in** a photo and a .zip.
 
 For each step, note any `error_code` and update the marks above.
+
+## Video messages (parity #3, unverified on the wire)
+
+Source: compact-app-pc `ZUploadService.uploadVideoMessage` / `sendVideoMessage` (`@3655687`), `getInfoUploadVideoFromData` / `getInfoUploadVideoThumbFromData` (`@4913811`, `@4915689`), `getFileAsyncItem` (`@4916751`), `forwardMessage` / `transformForwardMessage` (`@15540384`), `MSGTYPE_FORWARD_VIDEO` = 5 (`@1721289`), `media_files.supported_exts` `["mp4","mov"]` (`@11096921`).
+
+- PC's own picker sends a picked mp4/mov as a **file** with a video preview (`video_file_v2`); its video-message path (`sendVideoMessage`) exists for forwarding. zalor sends a local video as a video message because the item asks for it, and falls back to a file when it cannot.
+- Upload: video `POST {file}/api/{message|group}/video/file/upload` (12058 / 12061), chunk params as a file (`fType` 1), done by `file_done`; poster `.../video/thumb/upload` (12059 / 12062), done by `photo_success` (photo-like: `photoId`).
+- Send: `POST {file}/api/{message|group}/forward` (11199 / 11818), `msgType` 5, `msgInfo` = `{videoUrl, thumbUrl, duration (ms, default 1), width, height, fileSize, title}`. `properties` and `videoRotation` are not sent.
+- Limits: PC has no separate video-message size or duration cap in the bundle; zalor uses the file cap (300 MB) and falls back to a file message above it (where the file cap refuses it). Not a video message: an encrypted chat, a non-H.264 or unreadable MP4/MOV (`.mkv`, `.avi`, ...), a memory source.
+- Live check: send a short mp4 to yourself; the poster, duration and play button must match what the phone shows; note the `forward` answer's `data` (message id).

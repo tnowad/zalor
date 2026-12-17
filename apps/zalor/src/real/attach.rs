@@ -5,6 +5,7 @@
 //! |---|---|
 //! | `SendPhotos` | per photo: resize ([`super::photo`]) → `photo_original/upload` chunks → `photo_success` control → `photo_original/send` (album fields when 2+) |
 //! | `SendFiles` | per file: `asyncfile/upload` chunks → `file_done` control → `asyncfile/msg` |
+//! | `SendVideos` | per video ([`video`]): `video/file/upload` chunks → `file_done`, `video/thumb/upload` poster → `photo_success`, then `forward` msgType 5; a file message when it cannot |
 //! | `SendContactCard` | `friend/mget-qr` → `message/forward` / `group/forward` msgType 6 |
 //! | `SendBankCard` | `transfer/card` |
 //! | `LoadBanks` | `transfer/conf` |
@@ -30,6 +31,8 @@ use zalor_model::{
 };
 
 use super::{Live, map, photo};
+
+mod video;
 
 /// The uploads of the signed-in account: the control router and the cancel switches.
 #[derive(Default)]
@@ -84,6 +87,9 @@ pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, command: Atta
         AttachCommand::SendFiles { conv, items } => {
             tokio::spawn(send_files(live.clone(), conv, items));
         }
+        AttachCommand::SendVideos { conv, items } => {
+            tokio::spawn(video::send_videos(live.clone(), conv, items));
+        }
         AttachCommand::SendContactCard {
             conv,
             local_id,
@@ -123,6 +129,7 @@ pub(super) fn refuse(events: &zalor_ui::EventSink, command: AttachCommand, reaso
     };
     match command {
         AttachCommand::SendPhotos { conv, items, .. }
+        | AttachCommand::SendVideos { conv, items }
         | AttachCommand::SendFiles { conv, items } => {
             for i in items {
                 fail(conv.clone(), i.local_id);

@@ -35,7 +35,7 @@ use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
 use crate::window::MessageWindow;
 
-pub use attach::PickedPhoto;
+pub use attach::{PickedPhoto, PickedVideo};
 pub use list_actions::SendState;
 #[path = "presence.rs"]
 pub(crate) mod presence;

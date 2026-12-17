@@ -28,6 +28,8 @@ screen-share = ["dep:xcap"]
 [dependencies]
 zalor-model.workspace = true
 zalor-ui.workspace = true
+# Video messages: the clip header and the poster picture of a video that is sent (`real/attach/video.rs`).
+zalor-video.workspace = true
 # The scripted fake backend (`--fake`), shared with the web build. The desktop keeps the
 # simulated-call state machine (the web build is chat-only).
 zalor-fake = { workspace = true, features = ["calls"] }
@@ -99,6 +101,7 @@ zalo-realtime = { workspace = true, features = ["testing"] }
 # The phone side of Sync V2 for the end-to-end sync test.
 zalo-sync.workspace = true
 rand_core = { version = "0.6.4", features = ["getrandom"] }
+zalor-video = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

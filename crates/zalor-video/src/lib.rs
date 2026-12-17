@@ -21,6 +21,7 @@
 pub mod clip;
 pub mod pipeline;
 pub mod player;
+pub mod poster;
 pub mod sync;
 #[cfg(feature = "testing")]
 pub mod testing;

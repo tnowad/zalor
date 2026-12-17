@@ -689,3 +689,88 @@ fn bank_card_payload() {
     );
     assert_eq!(bank_list_request().method, Method::Get);
 }
+
+#[test]
+fn video_message_payload() {
+    let v = SendVideo {
+        dest: Dest::user("5"),
+        video_url: "https://v/1".into(),
+        thumb_url: "https://t/1".into(),
+        duration_ms: 12_345,
+        width: 640,
+        height: 360,
+        file_size: 9_000,
+        title: String::new(),
+        client_id: 9,
+        ttl: 0,
+    };
+    assert_eq!(
+        v.params(&info()).to_json(),
+        r#"{"toId":"5","imei":"imei-1","ttl":0,"msgType":5,"clientId":9,"msgInfo":"{\"videoUrl\":\"https://v/1\",\"thumbUrl\":\"https://t/1\",\"duration\":12345,\"width\":640,\"height\":360,\"fileSize\":9000,\"title\":\"\"}"}"#
+    );
+    assert_eq!(
+        v.request(&info()).target,
+        crate::http::Target::Domain(DomainType::File, "/api/message/forward".into())
+    );
+    // PC defaults an unknown duration to 1.
+    let g = SendVideo {
+        dest: Dest::group("7"),
+        duration_ms: 0,
+        ..v
+    };
+    assert_eq!(
+        keys(&g.params(&info())),
+        [
+            "grid",
+            "visibility",
+            "ttl",
+            "msgType",
+            "clientId",
+            "msgInfo"
+        ]
+    );
+    assert!(g.msg_info().contains(r#""duration":1,"#));
+    assert_eq!(
+        g.request(&info()).target,
+        crate::http::Target::Domain(DomainType::File, "/api/group/forward".into())
+    );
+}
+
+#[test]
+fn video_uploads_use_the_video_endpoints() {
+    let chunk = |kind, group| UploadChunk {
+        kind,
+        dest: if group {
+            Dest::group("9")
+        } else {
+            Dest::user("5")
+        },
+        e2ee: false,
+        file_name: "a.mp4".into(),
+        client_id: 1,
+        total_size: 4,
+        total_chunk: 1,
+        chunk_id: 1,
+        data: b"abcd"[..].into(),
+    };
+    let path = |kind, group| match chunk(kind, group).request(&info()).target {
+        crate::http::Target::Domain(DomainType::File, p) => p,
+        t => panic!("{t:?}"),
+    };
+    assert_eq!(
+        path(UploadKind::Video, false),
+        "/api/message/video/file/upload"
+    );
+    assert_eq!(
+        path(UploadKind::Video, true),
+        "/api/group/video/file/upload"
+    );
+    assert_eq!(
+        path(UploadKind::VideoThumb, false),
+        "/api/message/video/thumb/upload"
+    );
+    assert_eq!(
+        path(UploadKind::VideoThumb, true),
+        "/api/group/video/thumb/upload"
+    );
+}
