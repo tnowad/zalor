@@ -154,6 +154,51 @@ pub struct ProfilesV2Resp {
     pub extra: Map<String, Value>,
 }
 
+/// `POST {profile}/api/social/friend/verify` (11138): the PC client's 24-hour friend-list
+/// verification (`VerifyFriendsManager._callApi`, `time_interval_verify_fr_list`). Sends the
+/// stored `phonebook_version` and one `"<userId>_<lastUpdateTime>"` per friend; the server
+/// answers with the friends that changed and the ones that are no longer friends.
+///
+/// UNVERIFIED against a live server: the request is the bundle's (`verifyFriendList`), the
+/// answer keys are those `_handleSucess` reads (`friends`, `nonefriends`, `phonebook_version`).
+/// Callers must treat any failure as "keep the cached list".
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VerifyFriends {
+    pub phonebook_version: i64,
+    pub friend_pversion_map: Vec<String>,
+}
+
+impl ApiCall for VerifyFriends {
+    const COMMAND_ID: u32 = 11138;
+    const DOMAIN: DomainType = DomainType::Profile;
+    const PATH: &'static str = "/api/social/friend/verify";
+    const METHOD: Method = Method::Post;
+    type Response = VerifyFriendsResp;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("phonebook_version", self.phonebook_version)
+                .with("friend_pversion_map", self.friend_pversion_map.clone())
+                .with("avatar_size", AVATAR_SIZE)
+                .with("language", info.language.as_str())
+                .with("imei", info.imei.as_str()),
+        )
+    }
+}
+
+/// `friend/verify` data: `friends` (changed, by uid), `nonefriends` (no longer friends, by
+/// uid) and the new `phonebook_version`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct VerifyFriendsResp {
+    pub friends: BTreeMap<String, Profile>,
+    pub nonefriends: BTreeMap<String, Profile>,
+    pub phonebook_version: i64,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
 /// `POST {profile}/api/social/friend/getminiprofiles` (12134). No `imei`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GetMiniProfiles {

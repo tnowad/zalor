@@ -313,6 +313,7 @@ mod tests {
             created_at: 0,
             socket_settings: None,
             send2me_id: None,
+            extra_ver: None,
         };
         let same = DeviceId::for_session(Some(device.clone()), &session);
         assert_eq!(same, device);

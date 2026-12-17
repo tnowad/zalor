@@ -590,21 +590,34 @@ async fn search<T: Transport + 'static>(live: Arc<Live<T>>, keyword: String) {
 }
 
 async fn load_quick<T: Transport + 'static>(live: Arc<Live<T>>) {
-    match live.api.call_api(&GetQuickMessages, &live.codec).await {
-        Ok(list) => live.emit(ClientEvent::QuickMessagesLoaded(
-            list.items
-                .into_iter()
-                .filter_map(|i| {
-                    Some(QuickMessage {
-                        id: i.id.as_u64()?,
-                        keyword: i.keyword,
-                        text: i.message.title,
-                    })
+    // Hook: `quickmessage/list` takes the stored `version` and the PC client sends it
+    // (`<uid>__QM__lastUpdate`), but what the server answers for "unchanged" is not verified,
+    // so the list is read in full and the stored copy only serves a failed read.
+    let list = match live.api.call_api(&GetQuickMessages, &live.codec).await {
+        Ok(list) => {
+            live.keep_quick(&list);
+            list
+        }
+        Err(e) => match live.stored_quick() {
+            Some(list) => {
+                log::warn!("quick messages: using the stored copy: {e}");
+                list
+            }
+            None => return failed(&live, ComposerLoad::QuickMessages, e),
+        },
+    };
+    live.emit(ClientEvent::QuickMessagesLoaded(
+        list.items
+            .into_iter()
+            .filter_map(|i| {
+                Some(QuickMessage {
+                    id: i.id.as_u64()?,
+                    keyword: i.keyword,
+                    text: i.message.title,
                 })
-                .collect(),
-        )),
-        Err(e) => failed(&live, ComposerLoad::QuickMessages, e),
-    }
+            })
+            .collect(),
+    ));
 }
 
 /// Runs a composer command (the composer arm of `Runner::command`).

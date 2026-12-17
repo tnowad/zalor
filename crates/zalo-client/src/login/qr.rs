@@ -580,6 +580,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             created_at: unix_millis(),
             socket_settings: socket_settings(&data, &self.server_info),
             send2me_id: send2me_id(&data),
+            extra_ver: data.get("extra_ver").filter(|v| v.is_object()).cloned(),
         };
         let result = LoginResult {
             session,

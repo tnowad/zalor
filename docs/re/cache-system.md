@@ -321,10 +321,10 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Realtime queue cursors | `FileQueueStore` (`zalo_client::realtime`), cleared on sign-out | **matches** (kept per account? one file; see work items) |
 | Groups: list + versions | before: `getlg/v4` + `getmg-v2` (all, version 0) on every load. (this change) `zalo_client::list_cache::ListCache`: group list at most every 7 days, `getmg-v2` only for new/changed versions, a group in `get-last-msgs` unknown to the cache forces a list read, realtime `group` controls invalidate (`apps/zalor/src/real/list_store.rs` persists it per account). | **matches** for the start-up flow; **missing**: 1-day background version check, silent refresh of a group opened with `lastUpdate` older than 1 day |
 | Group members / `social/group/members` per-member versions | fetched on demand, not cached | **missing** |
-| Friends | before: `getfriends` every load. (this change) cached 36 h, invalidated by realtime `fr` controls. `getprofiles/v2` delta (`phonebook_version`, `friend_pversion_map`) not used. | **partial** |
+| Friends | before: `getfriends` every load. (this change) cached 36 h, invalidated by realtime `fr` controls; a list older than 24 h is verified with `friend/verify` (`VerifyFriends`, 11138: stored `phonebook_version` + one `<uid>_<lastUpdateTime>` per friend; merge `friends`, drop `nonefriends`; failure keeps the stored list). The contact-details read is the `getprofiles/v2` delta (`<uid>_<lastUpdateTime>` of the stored friend, `unchanged_profiles` reuses the stored profile) and is throttled 60 s (`fresh_profile_refresh_throttle_ms`). Hooks, not wired: the 3-min `TIMEOUT_NEED_REQUEST_PROFILE_FR` (`VersionCache::profile_due`, no search-result profile read exists in zalor), and a timer for the 24 h verify. | **partial** |
 | Non-friend mini profiles | before: `getminiprofiles` every start. (this change) persisted, reused for 1 day (deviation: the original has no single constant). | **partial** |
 | Names learned from messages | in memory (`Names`), plus the snapshot's `profiles` | **partial** |
-| Settings and labels (`convlabel`, mutes, nicknames, quick messages) | fetched in the background on every login, no versions sent | **missing** |
+| Settings and labels (`convlabel`, mutes, nicknames, quick messages, pins, Other tab, unread marks) | (this change) `VersionCache` (`settings-cache/<uid>.json`, `zalo_client::versions`) stores labels (+ `version`, `lastUpdateTime`), quick messages, mutes, nicknames; `ListCache` stores the last pins / Other tab / unread-mark answers (hidden chats are not kept: PIN hash). `convlabel/get` is skipped when login `extra_ver.conv_label` is not ahead of the stored label version (`needs_fetch`, the label manager's `getAll`); every stored copy is shown when its call fails. `extra_ver` is read from the QR login and believed for 10 min only. No version is sent to `quickmessage/list`, `archivedchat/list`, `alias/list/v2`, `getmute`, `pinconvers/list` (answer shape for "unchanged" unverified). | **partial** |
 | Stickers / sticker packs | `Command::LoadStickerPacks` once per session, nothing on disk; emoji sheet is cached on disk (`zalo_client::emoji_sheet::Cache`) | **missing** (stickers), **partial** (emoji) |
 | Images, thumbnails, avatars (bytes) | `media_cache.rs`: MD5-of-URL files, LRU-trimmed to 1 GiB | **matches** |
 | Avatar URL expiry renewal | none: an expired signed URL fails and is not renewed | **missing** |
@@ -348,6 +348,12 @@ Implemented (this change; tests in `apps/zalor/src/real/tests/list_cache.rs`,
    `fr` controls force the next friend list read.
 4. A restored conversation whose cached newest message is the chat list's last message is not
    fetched on open.
+5. Friend list verified with `friend/verify` after 24 h (`time_interval_verify_fr_list`), details of a
+   contact read as a `getprofiles/v2` delta and throttled to one request per 60 s.
+6. Labels not fetched while the server's `extra_ver.conv_label` is not ahead of the stored version;
+   every versioned list falls back to its stored copy when the call fails.
+   Tests: `crates/zalo-client/src/versions.rs`, `apps/zalor/src/real/tests/versions.rs`,
+   `apps/zalor/src/real/versions_live.rs`.
 
 Deviations:
 
@@ -371,11 +377,34 @@ Deviations:
 3. **Group member cache and silent refresh**: persist `social/group/members` results per member
    version (`friend_pversion_map`), the 1-day `_checkSilentFetchInfo`, and a timer for the 1-day group
    version check.
-4. **Friend delta**: `getprofiles/v2` with `phonebook_version` + `friend_pversion_map`; store the
-   version; use `extra_ver.friend/alias/block_friend` from `getLoginInfo` to skip list calls.
-5. **Settings/labels/quick messages/mutes/nicknames versions**: send stored versions
-   (`convlabel/get`, `quickmessage/list`, `archivedchat/list`, `pinconvers/list`), persist the lists,
-   skip when `extra_ver.conv_label` is unchanged.
+4. **Friend delta (rest)**: done: `friend/verify` after 24 h, the `getprofiles/v2` delta for details,
+   stored `phonebook_version`. Left: (a) schedule the 24 h verify as a timer in a long session
+   (`time_interval_verify_fr_list` + `random_time_call_verify_friend`; zalor verifies at load only);
+   (b) `friend/verify` answer shape is from the bundle (`_handleSucess`), not live-verified: confirm
+   `friends`/`nonefriends`/`phonebook_version` and whether `friends` holds only changed ones;
+   (c) use `getprofiles/v2` for the search-result profile reads with `TIMEOUT_NEED_REQUEST_PROFILE_FR`
+   (`VersionCache::profile_due` is ready); (d) `extra_ver.friend` has no reader in the bundle, so it is
+   not used; `extra_ver.phonebook` gates the phone-book contacts flow, which zalor does not have.
+5. **Versions of the small lists (rest)**: done: stored copies and the `conv_label` gate (see 3.5/6).
+   Left, all needing live verification of the request/answer: (a) refresh the login `extra_ver` for a
+   restored session (a non-QR `getLoginInfo`; without it the gate only works right after a QR login);
+   (b) send the stored `version` to `quickmessage/list` (`{version, lang}`), `archivedchat/list`, and
+   `convlabel/get`, and learn what "unchanged" looks like; (c) alias: the original gates only the legacy
+   `alias` flow on `extra_ver.alias`, `alias/list/v2` syncs by `updateTime` (needs the delta form);
+   (d) `ver_bl_friend` / `extra_ver.block_friend`: zalor does not read the blocked list.
+6. **Sticker store**: persist sticker packs and recent/frequent usage; refresh on
+   `ver_sticker_cate_list` change or after 1 day.
+7. **Avatar URL renewal**: parse the `time` expiry of avatar URLs, renew those within 3 days of
+   expiry in batches of 100 (`avatarLinkRenew` defaults).
+8. **`resp_cache` negative cache**: remember media URLs that answered 404 (bloom filter or a set
+   with a cap) and skip them unless the user asks.
+9. **Download index**: remember downloaded files (`localPath`) per message and reopen without
+   downloading again; honour the 7-day shelf life.
+10. **Persistent search index**: an on-disk FTS of message text per account.
+11. **Per-account `chat-cache.json`** and message store: key by uid, keep both accounts' caches,
+    raise the per-conversation snapshot depth to the original's 68.
+12. **Queue cursor per account** (`FileQueueStore`): confirm it is keyed by uid.
+
 6. **Sticker store**: persist sticker packs and recent/frequent usage; refresh on
    `ver_sticker_cate_list` change or after 1 day.
 7. **Avatar URL renewal**: parse the `time` expiry of avatar URLs, renew those within 3 days of

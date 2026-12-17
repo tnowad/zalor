@@ -51,6 +51,11 @@ pub struct Session {
     /// (a new `zalor login` fills it).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub send2me_id: Option<String>,
+    /// `extra_ver` of `getLoginInfo`: the server's list versions at login
+    /// ([`crate::versions::ServerVersions`]). Not secret. Only believed for a short time after
+    /// the login ([`crate::versions::EXTRA_VER_TRUST_MS`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub extra_ver: Option<Value>,
 }
 
 impl fmt::Debug for Session {
@@ -68,6 +73,7 @@ impl fmt::Debug for Session {
             .field("created_at", &self.created_at)
             .field("socket_settings", &self.socket_settings)
             .field("send2me_id", &self.send2me_id.as_ref().map(|_| "<set>"))
+            .field("extra_ver", &self.extra_ver)
             .finish()
     }
 }
@@ -404,6 +410,7 @@ mod tests {
             created_at: 1_765_000_000_000,
             socket_settings: Some(json!({"ping_interval": 180_000})),
             send2me_id: None,
+            extra_ver: None,
         }
     }
 
