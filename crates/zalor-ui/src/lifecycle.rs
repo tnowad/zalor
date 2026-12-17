@@ -183,7 +183,9 @@ impl Lifecycle {
             }
             ShellRequest::OpenConversation(conv) => (self.show(), Some(conv)),
             ShellRequest::Quit => (self.quit(), None),
-            ShellRequest::DeclineCall { .. } => (Vec::new(), None),
+            ShellRequest::DeclineCall { .. }
+            | ShellRequest::MarkRead(_)
+            | ShellRequest::Reply { .. } => (Vec::new(), None),
         }
     }
 

@@ -20,6 +20,7 @@ mod autostart;
 mod backend;
 mod backup;
 mod cache;
+mod dbus_extras;
 mod desktop;
 mod fake_video;
 mod notify;
@@ -249,6 +250,9 @@ fn main() -> ExitCode {
     let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
         .with_backups(backups)
         .start_hidden(start_minimized());
+    if !fake {
+        integration = integration.with_launcher_badge();
+    }
     if let Some(guard) = start_guard {
         integration = integration.with_start_guard(guard);
     }

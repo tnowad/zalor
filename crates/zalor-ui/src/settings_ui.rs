@@ -253,6 +253,7 @@ pub(crate) fn notifications(
             sound,
             preview,
             calls,
+            muted_mentions,
             dnd,
         } = &mut prefs.notify;
         switch(
@@ -269,6 +270,13 @@ pub(crate) fn notifications(
             preview,
             t("settings.notify_preview"),
             Some(t("settings.notify_preview_hint")),
+            on,
+        );
+        switch(
+            ui,
+            muted_mentions,
+            t("settings.notify_muted_mentions"),
+            Some(t("settings.notify_muted_mentions_hint")),
             on,
         );
         switch(

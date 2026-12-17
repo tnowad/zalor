@@ -12,3 +12,5 @@ Categories=Network;InstantMessaging;Chat;
 Keywords=Zalo;chat;message;IM;
 StartupNotify=true
 SingleMainWindow=true
+StartupWMClass=io.github.tnowad.Zalor
+X-GNOME-UsesNotifications=true

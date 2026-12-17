@@ -28,14 +28,29 @@ dialog edits).
 | Notify new messages | `notifications` | Master switch; also in the tray menu. |
 | Play a sound | `notify_sound` | A short chime zalor generates itself (`apps/zalor/src/sound.rs`), played with `pw-play`, `paplay`, `aplay` or `play` (Linux), `afplay` (macOS) or PowerShell (Windows). No player, no sound. |
 | Show message previews | `show_preview` | Off: the notification names who wrote, not what. |
+| Notify for mentions in muted groups | `notify_muted_mentions` | On (default): a muted group still notifies when a message mentions you or @All, as the official client does (`isGroupMentionMeMuted` / `isGroupMentionAllMuted` in the muted branch of `_notifyNewMessage`). Do-not-disturb still wins. |
 | Incoming call notifications | `notify_calls` | Calls ring even in do-not-disturb hours. |
 | Do not disturb | `dnd` (`enabled`, `start_minute`, `end_minute`) | Minutes after local midnight; a range may cross midnight (22:00 to 07:00). |
 | Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced` | See Muting. |
 
-The decision for one message is `notify::should_notify` (switch on and window not looked at) and
-`notify::notice_allowed` (conversation not muted, not in do-not-disturb hours); the notifier
+The decision for one message is `notify::should_notify` (switch on and the user is not looking at
+that conversation: window shown, focused and the conversation open) and `notify::notice_allowed`
+(conversation not muted or the message mentions you, not in do-not-disturb hours); the notifier
 thread reads the settings for every message, so a change applies at once. Muted conversations are
 also left out of the unread count on the tray badge.
+
+### Linux desktop integration
+
+On a freedesktop notification server a notification shows "Sender (Group)" and the text (or "New
+message" with previews off), the group's or sender's avatar from the picture cache, the app icon
+and the `im.received` category. A new message replaces the conversation's notification (its id,
+and the `x-canonical-private-synchronous` key). Buttons and fields appear only where the server
+advertises them (`GetCapabilities`): "Open" (click), "Mark as read" (`actions`), an inline reply
+field (`inline-reply`, KDE Plasma) whose text is sent through the normal send path, and the
+server's own sound (`sound`; otherwise zalor plays its chime). The body is escaped when the server
+renders markup. A conversation read in zalor or on another device closes its notification, and the
+launcher icon shows the unread count through `com.canonical.Unity.LauncherEntry` (KDE Plasma, Dash
+to Dock). Code: `apps/zalor/src/notify.rs`, `apps/zalor/src/dbus_extras.rs`.
 
 ### Muting a conversation
 

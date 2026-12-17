@@ -29,6 +29,12 @@ pub enum ShellRequest {
     AnswerCall { call_id: u32 },
     /// Decline incoming call `call_id` (notification "Decline").
     DeclineCall { call_id: u32 },
+    /// Mark the conversation read without opening it or showing the window (notification
+    /// "Mark as read").
+    MarkRead(ConvId),
+    /// Send `text` to the conversation without showing the window (notification inline reply).
+    /// The conversation counts as read afterwards.
+    Reply { conv: ConvId, text: String },
 }
 
 /// The desktop side's handle for sending [`ShellRequest`]s. Wakes the UI after each send.
@@ -71,12 +77,21 @@ pub struct ShellStatus {
     pub focused: bool,
     /// The open conversation.
     pub active: Option<ConvId>,
+    /// The conversations with unread messages, sorted. The notifier closes the notifications of
+    /// the ones that left this list (read here or on another device).
+    pub unread_convs: std::sync::Arc<[ConvId]>,
 }
 
 impl ShellStatus {
     /// The user is looking at the window.
     pub fn attended(&self) -> bool {
         self.visible && self.focused
+    }
+
+    /// The user is looking at `conv` right now: the window is shown and focused and `conv` is
+    /// the open conversation.
+    pub fn attending(&self, conv: &ConvId) -> bool {
+        self.attended() && self.active.as_ref() == Some(conv)
     }
 }
 
@@ -92,6 +107,11 @@ pub struct MessageNotice {
     pub ts: Timestamp,
     /// A friend request, not a message: `preview` is its greeting.
     pub request: bool,
+    /// The message mentions the account (`@me`) or everyone (`@All`) in a group.
+    pub mention: bool,
+    /// The picture for the notification: the group's avatar, or the sender's in a 1-1 chat
+    /// (a URL; the notifier looks it up in the local picture cache).
+    pub avatar_url: Option<String>,
 }
 
 /// A call event for a desktop notification.
@@ -173,6 +193,7 @@ pub(crate) struct PendingNotice {
     sender: UserId,
     preview: String,
     ts: Timestamp,
+    mention: bool,
 }
 
 impl PendingNotice {
@@ -196,6 +217,7 @@ impl PendingNotice {
             sender: message.sender.clone(),
             preview: crate::call_text::localize(&message.body.preview_text()),
             ts: message.ts,
+            mention: me.is_some_and(|me| mentions_me(me, &message.body)),
         })
     }
 
@@ -204,16 +226,39 @@ impl PendingNotice {
     pub(crate) fn finish(self, state: &State) -> MessageNotice {
         let conversation = state.conversation(&self.conv);
         let sender_name = state.display_name(&self.sender).to_owned();
+        let group = conversation.is_some_and(zalor_model::Conversation::is_group);
+        let avatar_url = if group {
+            conversation.and_then(|c| c.avatar_url.clone())
+        } else {
+            conversation.and_then(|c| c.avatar_url.clone()).or_else(|| {
+                state
+                    .profile(&self.sender)
+                    .and_then(|p| p.avatar_url.clone())
+            })
+        }
+        .filter(|u| !u.is_empty());
         MessageNotice {
             conv_name: conversation.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
-            group: conversation.is_some_and(zalor_model::Conversation::is_group),
+            group,
             sender_name,
             preview: self.preview,
             ts: self.ts,
             conv: self.conv,
             request: false,
+            mention: self.mention && group,
+            avatar_url,
         }
     }
+}
+
+/// Whether `body` mentions `me` or everyone.
+fn mentions_me(me: &UserId, body: &zalor_model::MessageBody) -> bool {
+    let zalor_model::MessageBody::RichText(rich) = body else {
+        return false;
+    };
+    rich.mentions
+        .iter()
+        .any(|m| m.kind == zalor_model::MentionKind::All || m.uid == me.as_str())
 }
 
 #[cfg(test)]
@@ -276,6 +321,86 @@ mod tests {
         assert!(PendingNotice::check(&state, &conv, &message).is_none());
         // Our own messages (sent from another device) are not notified.
         assert!(PendingNotice::check(&state, &conv, &incoming("m2", "me")).is_none());
+    }
+
+    #[test]
+    fn a_mention_of_me_or_everyone_marks_the_notice() {
+        use zalor_model::{Mention, MentionKind, RichText};
+        let mentioned = |id: &str, uid: &str, kind| {
+            let mut rich = RichText::plain("@x hi");
+            rich.mentions.push(Mention {
+                uid: uid.into(),
+                pos: 0,
+                len: 2,
+                kind,
+            });
+            let mut message = incoming(id, "lan");
+            message.body = MessageBody::RichText(rich);
+            message
+        };
+        let mut state = state();
+        let conv = ConvId::new("g");
+        for (message, expected) in [
+            (mentioned("m1", "me", MentionKind::User), true),
+            (mentioned("m2", Mention::ALL_UID, MentionKind::All), true),
+            (mentioned("m3", "someone", MentionKind::User), false),
+            (incoming("m4", "lan"), false),
+        ] {
+            let pending = PendingNotice::check(&state, &conv, &message).unwrap();
+            state.apply(ClientEvent::MessageReceived {
+                conv: conv.clone(),
+                message,
+            });
+            assert_eq!(pending.finish(&state).mention, expected);
+        }
+    }
+
+    #[test]
+    fn the_notice_carries_the_group_or_sender_avatar() {
+        let mut state = state();
+        state.apply(ClientEvent::ProfilesLoaded(vec![Profile {
+            user_id: UserId::new("lan"),
+            display_name: "Lan".into(),
+            avatar_url: Some("https://x/lan.jpg".into()),
+        }]));
+        let mut group = Conversation::new(
+            ConvId::new("g2"),
+            ConversationKind::Group { member_count: 3 },
+            "Nhóm 2",
+        );
+        group.avatar_url = Some("https://x/group.jpg".into());
+        state.apply(ClientEvent::ConversationsLoaded(vec![
+            group,
+            Conversation::new(
+                ConvId::new("g"),
+                ConversationKind::Group { member_count: 3 },
+                "Nhóm Gia Đình",
+            ),
+            Conversation::new(
+                ConvId::new("d"),
+                ConversationKind::Direct {
+                    peer: UserId::new("lan"),
+                },
+                "Lan",
+            ),
+        ]));
+        let notice = |conv: &str, id: &str, state: &mut State| {
+            let conv = ConvId::new(conv);
+            let message = incoming(id, "lan");
+            let pending = PendingNotice::check(state, &conv, &message).unwrap();
+            state.apply(ClientEvent::MessageReceived { conv, message });
+            pending.finish(state)
+        };
+        assert_eq!(
+            notice("g2", "m1", &mut state).avatar_url.as_deref(),
+            Some("https://x/group.jpg")
+        );
+        assert_eq!(
+            notice("d", "m2", &mut state).avatar_url.as_deref(),
+            Some("https://x/lan.jpg")
+        );
+        // A group without a picture shows none (the app icon stays).
+        assert_eq!(notice("g", "m3", &mut state).avatar_url, None);
     }
 
     #[test]

@@ -945,6 +945,12 @@ async fn mark_group_read<T: Transport + 'static>(live: Arc<Live<T>>, group: Stri
 /// The largest picture [`fetch_media`] passes on; avatars and thumbnails are far smaller.
 const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
 
+/// The on-disk file of the already downloaded picture at `url`, if it is in the picture cache
+/// (avatars for desktop notifications). Never downloads.
+pub fn cached_picture_path(url: &str) -> Option<std::path::PathBuf> {
+    media_cache::MediaCache::global()?.existing_path(url)
+}
+
 /// The cached body for `key`, read off the async threads.
 async fn read_cached(cache: &'static media_cache::MediaCache, key: &str) -> Option<Vec<u8>> {
     let key = key.to_owned();

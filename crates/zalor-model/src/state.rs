@@ -342,6 +342,42 @@ impl State {
         self.conversations.values().map(|c| c.unread).sum()
     }
 
+    /// The conversations with unread messages (or marked unread), sorted by id.
+    pub fn unread_conversations(&self) -> std::sync::Arc<[ConvId]> {
+        let mut convs: Vec<ConvId> = self
+            .conversations
+            .values()
+            .filter(|c| c.has_unread())
+            .map(|c| c.id.clone())
+            .collect();
+        convs.sort();
+        convs.into()
+    }
+
+    /// Marks `conv` read without opening it (a notification's "Mark as read"): clears its unread
+    /// count and mention marker and returns the read receipt for the newest loaded message.
+    pub fn mark_conversation_read(&mut self, conv: &ConvId) -> Vec<Command> {
+        let Some(c) = self.conversations.get_mut(conv) else {
+            return Vec::new();
+        };
+        if !c.has_unread() {
+            return Vec::new();
+        }
+        c.unread = 0;
+        c.marked_unread = false;
+        c.rev += 1;
+        self.list.mentions.remove(conv);
+        self.windows
+            .get(conv)
+            .and_then(MessageWindow::newest_server_id)
+            .map(|up_to| Command::MarkRead {
+                conv: conv.clone(),
+                up_to: up_to.clone(),
+            })
+            .into_iter()
+            .collect()
+    }
+
     // ---- intents (UI -> model -> commands) ---------------------------------------------------
 
     /// Every known user except the account, in no particular order.

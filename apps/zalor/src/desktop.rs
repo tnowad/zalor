@@ -38,6 +38,12 @@ pub struct DesktopIntegration {
     window_saved_at: Instant,
     /// The start marker to remove once the window is up (or the app exits cleanly).
     start_guard: Option<StartGuard>,
+    /// The launcher icon's unread badge (Linux), if switched on.
+    badge: Option<crate::dbus_extras::Badge>,
+    /// The badge count last sent.
+    badge_count: Option<u32>,
+    /// The conversations with unread messages last sent to the notifier.
+    unread_convs: std::sync::Arc<[zalor_model::ConvId]>,
 }
 
 impl DesktopIntegration {
@@ -56,7 +62,17 @@ impl DesktopIntegration {
             pending_window: None,
             window_saved_at: Instant::now(),
             start_guard: None,
+            badge: None,
+            badge_count: None,
+            unread_convs: std::sync::Arc::from([]),
         }
+    }
+
+    /// Shows the unread count on the launcher icon (`com.canonical.Unity.LauncherEntry`).
+    #[must_use]
+    pub fn with_launcher_badge(mut self) -> Self {
+        self.badge = crate::dbus_extras::Badge::spawn(crate::notify::DESKTOP_ENTRY);
+        self
     }
 
     /// Wires the in-app backup jobs.
@@ -120,6 +136,19 @@ impl DesktopHooks for DesktopIntegration {
             notifier.attended();
         }
         self.attended = attended;
+        if status.unread_convs != self.unread_convs {
+            self.unread_convs = status.unread_convs.clone();
+            if let Some(notifier) = &self.notifier {
+                notifier.unread(status.unread_convs.clone());
+            }
+        }
+        let badge = if status.signed_in { status.unread } else { 0 };
+        if self.badge_count != Some(badge) {
+            self.badge_count = Some(badge);
+            if let Some(b) = &self.badge {
+                b.set(badge);
+            }
+        }
     }
 
     fn prefs_changed(&mut self, prefs: &UiPrefs) {
@@ -295,7 +324,7 @@ mod tests {
             let t0 = Instant::now();
             let mut toasts = Vec::new();
             for (notice, status) in seen.iter().take(3) {
-                assert!(should_notify(&settings, status));
+                assert!(should_notify(&settings, status, &notice.conv));
                 toasts.extend(coalescer.push(notice.clone(), t0));
             }
             toasts.extend(coalescer.poll(t0 + Duration::from_secs(5)));

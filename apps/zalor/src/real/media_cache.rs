@@ -113,6 +113,16 @@ impl MediaCache {
         self.dir.join(file_name(key))
     }
 
+    /// The file holding the cached body for `key`, if there is one (for a desktop notification's
+    /// picture: it is read by another process, so only the path is handed out).
+    pub fn existing_path(&self, key: &str) -> Option<PathBuf> {
+        let path = self.path(key);
+        fs::metadata(&path)
+            .ok()
+            .filter(|m| m.is_file() && m.len() > 0)
+            .map(|_| path)
+    }
+
     /// The cached body for `key`, marking it as just used.
     pub fn get(&self, key: &str) -> Option<Vec<u8>> {
         let path = self.path(key);

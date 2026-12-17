@@ -42,6 +42,8 @@ pub struct Settings {
     pub notify_sound: bool,
     /// Announce incoming calls.
     pub notify_calls: bool,
+    /// A message that mentions the account (or @All) in a muted group still notifies.
+    pub notify_muted_mentions: bool,
     /// No notifications during these hours.
     pub dnd: zalor_ui::DoNotDisturb,
     /// Start zalor at login (the autostart entry is written by [`crate::autostart`]).
@@ -78,6 +80,7 @@ impl Settings {
                 sound: self.notify_sound,
                 preview: self.show_preview,
                 calls: self.notify_calls,
+                muted_mentions: self.notify_muted_mentions,
                 dnd: self.dnd,
             },
             close_to_tray: self.close_to_tray,
@@ -99,6 +102,7 @@ impl Settings {
         self.notify_sound = prefs.notify.sound;
         self.show_preview = prefs.notify.preview;
         self.notify_calls = prefs.notify.calls;
+        self.notify_muted_mentions = prefs.notify.muted_mentions;
         self.dnd = prefs.notify.dnd;
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
@@ -145,6 +149,7 @@ impl Default for Settings {
             language: String::new(),
             notify_sound: true,
             notify_calls: true,
+            notify_muted_mentions: true,
             dnd: zalor_ui::DoNotDisturb::default(),
             autostart: false,
             start_minimized: false,
@@ -297,6 +302,7 @@ mod tests {
             language: "vi".into(),
             notify_sound: false,
             notify_calls: false,
+            notify_muted_mentions: false,
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

@@ -573,6 +573,7 @@ mod tests {
             visible: true,
             focused: true,
             active: None,
+            unread_convs: std::sync::Arc::from([]),
         });
         assert_eq!(model.toggle_label(), "Hide zalor");
         assert_eq!(model.unread_label(), "No unread messages");

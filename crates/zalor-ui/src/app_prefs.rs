@@ -103,6 +103,9 @@ pub struct NotifyPrefs {
     pub preview: bool,
     /// Notify about incoming calls (`STR_VIDEO_CALL_NOTIFY_CONTENT`).
     pub calls: bool,
+    /// A message that mentions the account (or everyone) in a muted group still notifies, as in
+    /// the official client.
+    pub muted_mentions: bool,
     pub dnd: DoNotDisturb,
 }
 
@@ -113,6 +116,7 @@ impl Default for NotifyPrefs {
             sound: true,
             preview: true,
             calls: true,
+            muted_mentions: true,
             dnd: DoNotDisturb::default(),
         }
     }

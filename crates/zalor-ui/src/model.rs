@@ -121,6 +121,7 @@ impl ModelCore {
             visible: self.visible,
             focused: self.focused,
             active: self.state.active().cloned(),
+            unread_convs: self.state.unread_conversations(),
         }
     }
 
@@ -212,6 +213,8 @@ impl ModelCore {
             preview: format!("{emoji} {title}"),
             ts: at,
             request: false,
+            mention: false,
+            avatar_url: c.and_then(|c| c.avatar_url.clone()),
         }
     }
 
@@ -230,6 +233,8 @@ impl ModelCore {
             preview: request.message.clone(),
             ts: request.at.unwrap_or_else(crate::time_fmt::now),
             request: true,
+            mention: false,
+            avatar_url: None,
         }
     }
 

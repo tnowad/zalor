@@ -542,6 +542,7 @@ impl UiApp {
         for request in requests {
             log::debug!("shell request: {request:?}");
             self.call_request(&request);
+            self.conversation_request(&request);
             let (more, conv) = self.lifecycle.request(request);
             effects.extend(more);
             open = conv.or(open);
@@ -557,6 +558,24 @@ impl UiApp {
         }
         self.sync();
         self.sync_app_prefs(ctx);
+    }
+
+    /// A notification button for a conversation: "Mark as read" and the inline reply. Neither
+    /// shows the window.
+    fn conversation_request(&self, request: &ShellRequest) {
+        let mut core = self.model.lock();
+        let commands = match request {
+            ShellRequest::MarkRead(conv) => core.state_mut().mark_conversation_read(conv),
+            ShellRequest::Reply { conv, text } => {
+                let now = crate::time_fmt::now();
+                let state = core.state_mut();
+                let mut commands: Vec<_> = state.send_text(conv, text, now).into_iter().collect();
+                commands.extend(state.mark_conversation_read(conv));
+                commands
+            }
+            _ => return,
+        };
+        core.dispatch_all(commands);
     }
 
     /// A notification button for a call: answer or decline it, if it still rings.
@@ -1869,6 +1888,53 @@ mod tests {
         eframe::App::on_exit(&mut rig.app);
         assert_eq!(seen.borrow().exiting, 1);
         assert_eq!(rig.commands.try_iter().last(), Some(Command::Shutdown));
+    }
+
+    /// A notification's "Mark as read" and inline reply act on the model without showing the
+    /// window or opening the conversation.
+    #[test]
+    fn notification_buttons_act_without_opening_the_window() {
+        let h = Headless::new();
+        let (mut rig, shell, seen) = with_desktop(Rig::new());
+        rig.signed_in();
+        rig.events.send(ClientEvent::ConversationsLoaded(vec![
+            conv("a", 2),
+            conv("b", 3),
+        ]));
+        rig.pump();
+        rig.app.shell_logic(&h.ctx);
+        assert_eq!(last_status(&seen).unread, 5);
+        assert_eq!(
+            &*last_status(&seen).unread_convs,
+            &[ConvId::new("a"), ConvId::new("b")]
+        );
+        let effects = rig.app.lifecycle.close_requested(|| true);
+        rig.app.apply_effects(&h.ctx, effects);
+        rig.app.sync();
+        assert!(!rig.app.window_open());
+
+        assert!(shell.send(ShellRequest::MarkRead(ConvId::new("a"))));
+        rig.app.shell_logic(&h.ctx);
+        assert!(
+            !rig.app.window_open(),
+            "marking read does not show the window"
+        );
+        assert_eq!(last_status(&seen).unread, 3);
+        assert_eq!(&*last_status(&seen).unread_convs, &[ConvId::new("b")]);
+
+        assert!(shell.send(ShellRequest::Reply {
+            conv: ConvId::new("b"),
+            text: "ok nhé".into(),
+        }));
+        rig.app.shell_logic(&h.ctx);
+        assert!(!rig.app.window_open());
+        assert!(rig.app.model().lock().state().active().is_none());
+        assert_eq!(last_status(&seen).unread, 0, "a reply counts as reading");
+        let sent = rig.commands.try_iter().any(|c| {
+            matches!(c, Command::SendText { conv, text, .. }
+                if conv == ConvId::new("b") && text == "ok nhé")
+        });
+        assert!(sent, "the reply goes out through the send path");
     }
 
     /// A second launch while the window is closed reopens it.
