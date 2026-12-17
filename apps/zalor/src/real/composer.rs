@@ -823,7 +823,7 @@ async fn suggest_stickers<T: Transport + 'static>(live: Arc<Live<T>>, keyword: S
     }
 }
 
-async fn load_quick<T: Transport + 'static>(live: Arc<Live<T>>) {
+pub(super) async fn load_quick<T: Transport + 'static>(live: Arc<Live<T>>) {
     // Hook: `quickmessage/list` takes the stored `version` and the PC client sends it
     // (`<uid>__QM__lastUpdate`), but what the server answers for "unchanged" is not verified,
     // so the list is read in full and the stored copy only serves a failed read.
@@ -848,6 +848,7 @@ async fn load_quick<T: Transport + 'static>(live: Arc<Live<T>>) {
                     id: i.id.as_u64()?,
                     keyword: i.keyword,
                     text: i.message.title,
+                    media: i.media.as_ref().is_some_and(|m| !m.is_null()),
                 })
             })
             .collect(),
@@ -879,6 +880,18 @@ pub fn command<T: Transport + 'static>(
             | Command::LoadSuggestKeywords
             | Command::SuggestStickers { .. }
             | Command::LoadQuickMessages => {}
+            Command::SaveQuickMessage { id, .. } => emit(ClientEvent::QuickMessageChanged {
+                op: if id.is_some() {
+                    zalor_model::QuickOp::Update
+                } else {
+                    zalor_model::QuickOp::Create
+                },
+                error: Some(zalor_model::QuickError::Failed(String::new())),
+            }),
+            Command::DeleteQuickMessage { .. } => emit(ClientEvent::QuickMessageChanged {
+                op: zalor_model::QuickOp::Delete,
+                error: Some(zalor_model::QuickError::Failed(String::new())),
+            }),
             other => log::warn!("not a composer command: {other:?}"),
         }
         return;
@@ -929,6 +942,12 @@ pub fn command<T: Transport + 'static>(
         }
         Command::LoadQuickMessages => {
             tokio::spawn(load_quick(live));
+        }
+        Command::SaveQuickMessage { id, keyword, text } => {
+            tokio::spawn(super::quick_manage::save(live, id, keyword, text));
+        }
+        Command::DeleteQuickMessage { id } => {
+            tokio::spawn(super::quick_manage::delete(live, id));
         }
         other => log::warn!("not a composer command: {other:?}"),
     }

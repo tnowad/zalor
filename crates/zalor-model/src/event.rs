@@ -320,6 +320,14 @@ pub enum ClientEvent {
     RecentStickersLoaded(Vec<StickerInfo>),
     /// The user's quick messages ([`Command::LoadQuickMessages`]).
     QuickMessagesLoaded(Vec<QuickMessage>),
+    /// A quick message was saved or deleted (or the attempt failed); the refreshed list comes as
+    /// [`Self::QuickMessagesLoaded`] just before a success.
+    QuickMessageChanged {
+        op: crate::quick::QuickOp,
+        error: Option<crate::quick::QuickError>,
+    },
+    /// The drafts stored for this account, when it signs in.
+    DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
     /// A composer load failed; it is asked for again on the next request.
     ComposerLoadFailed {
         what: ComposerLoad,
@@ -455,6 +463,21 @@ pub enum Command {
     },
     /// Load the user's quick messages (answer: [`ClientEvent::QuickMessagesLoaded`]).
     LoadQuickMessages,
+    /// Create (`id` is `None`) or edit a quick message (answer: [`ClientEvent::QuickMessageChanged`]).
+    SaveQuickMessage {
+        id: Option<u64>,
+        keyword: String,
+        text: String,
+    },
+    /// Delete a quick message (answer: [`ClientEvent::QuickMessageChanged`]).
+    DeleteQuickMessage {
+        id: u64,
+    },
+    /// Persist (or with `None` delete) the unsent text of `conv`; no answer.
+    SaveDraft {
+        conv: ConvId,
+        draft: Option<crate::drafts::StoredDraft>,
+    },
     MarkRead {
         conv: ConvId,
         up_to: MsgId,

@@ -896,7 +896,18 @@ fn row(
     let unread = conv.has_unread();
 
     // Line 1, right: [pin] time.
-    let x = paint_time_and_pin(painter, p, conv, unread, muted, now, right, line1);
+    let draft = state.draft_preview(&conv.id);
+    let x = paint_time_and_pin(
+        painter,
+        p,
+        conv,
+        unread,
+        muted,
+        now,
+        right,
+        line1,
+        draft.is_some(),
+    );
 
     // Line 1, left: [group icon] name.
     let mut job = LayoutJob::default();
@@ -975,6 +986,17 @@ fn row(
         );
         let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
         crate::presence::paint_text(painter, at, &galley);
+    } else if let Some(text) = draft {
+        // The draft's text, without a sender (the original's `senderName` is dropped for a draft).
+        let flat = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        let mut job = LayoutJob::default();
+        job.append(&flat, 0.0, format(theme::regular(14.0), p.text_secondary));
+        let galley = elided(ui, job, (preview_right - text_left).max(20.0));
+        painter.galley(
+            Pos2::new(text_left, line2 - galley.size().y / 2.0),
+            galley,
+            Color32::PLACEHOLDER,
+        );
     } else if let Some(preview) = &conv.last_message {
         let prefix = if state.account().is_some_and(|a| a.user_id == preview.sender) {
             format!("{}: ", t("chats.you"))
@@ -1037,7 +1059,9 @@ fn strangers_row(
     let has_unread = unread > 0;
     let mut view = newest.clone();
     view.pin_ts = None;
-    let x = paint_time_and_pin(painter, p, &view, has_unread, false, now, right, line1);
+    let x = paint_time_and_pin(
+        painter, p, &view, has_unread, false, now, right, line1, false,
+    );
     let name_font = if has_unread {
         theme::semibold(16.0)
     } else {
@@ -1095,12 +1119,16 @@ fn paint_time_and_pin(
     now: Timestamp,
     right: f32,
     line1: f32,
+    draft: bool,
 ) -> f32 {
     let ts = conv
         .last_message
         .as_ref()
         .map_or(conv.last_activity, |m| m.ts);
-    let time = if ts.millis() > 0 {
+    // An unsent draft takes the place of the time, in the warning colour (`STR_DRAFT`).
+    let time = if draft {
+        t("chats.draft").to_owned()
+    } else if ts.millis() > 0 {
         time_fmt::list_time_relative(ts, now)
     } else {
         String::new()
@@ -1110,7 +1138,13 @@ fn paint_time_and_pin(
     } else {
         theme::regular(12.0)
     };
-    let time_color = if unread { p.text } else { p.text_secondary };
+    let time_color = if draft {
+        p.error
+    } else if unread {
+        p.text
+    } else {
+        p.text_secondary
+    };
     let time_galley = painter.layout_no_wrap(time, time_font, time_color);
     let mut x = right - time_galley.size().x;
     painter.galley(

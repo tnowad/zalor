@@ -867,6 +867,8 @@ mod chat_action_shapes;
 #[cfg(feature = "unverified-api")]
 mod pin_shapes;
 #[cfg(feature = "unverified-api")]
+mod quick_message_shapes;
+#[cfg(feature = "unverified-api")]
 mod row_shapes;
 
 #[cfg(feature = "unverified-api")]

@@ -189,7 +189,7 @@ impl RichText {
 }
 
 /// The message a reply quotes (the send API's `qmsg*` fields).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Quote {
     /// `qmsgId`: the quoted message's server id.
     pub msg: MsgId,
@@ -248,6 +248,8 @@ pub struct QuickMessage {
     pub id: u64,
     pub keyword: String,
     pub text: String,
+    /// A picture is attached (kept as is when the text is edited; this client cannot add one).
+    pub media: bool,
 }
 
 /// Members of a group, for `@` suggestions.

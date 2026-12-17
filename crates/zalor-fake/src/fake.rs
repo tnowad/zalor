@@ -269,7 +269,10 @@ impl Backend for FakeBackend {
                 | Command::LoadStickerPackInfo { .. }
                 | Command::LoadSuggestKeywords
                 | Command::SuggestStickers { .. }
-                | Command::LoadQuickMessages) => fake_composer_command(&shared, c),
+                | Command::LoadQuickMessages
+                | Command::SaveQuickMessage { .. }
+                | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
+                Command::SaveDraft { .. } => {}
                 Command::MarkRead { conv, up_to } => {
                     log::info!("fake: read {conv} up to {up_to}");
                 }
@@ -519,8 +522,25 @@ fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
                     id: 1,
                     keyword: "chao".into(),
                     text: "Xin chào! Mình sẽ trả lời sớm nhé.".into(),
+                    media: false,
                 },
             ]));
+        }
+        Command::SaveQuickMessage { id, .. } => {
+            shared.emit(ClientEvent::QuickMessageChanged {
+                op: if id.is_some() {
+                    zalor_model::QuickOp::Update
+                } else {
+                    zalor_model::QuickOp::Create
+                },
+                error: None,
+            });
+        }
+        Command::DeleteQuickMessage { .. } => {
+            shared.emit(ClientEvent::QuickMessageChanged {
+                op: zalor_model::QuickOp::Delete,
+                error: None,
+            });
         }
         _ => {}
     }

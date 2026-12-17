@@ -9,7 +9,7 @@
 //!    ([`restore_history`]), so the history stays after the import. Only text is imported.
 //! 2. **Export and restore zalor's own data**: the per-account chat caches
 //!    (`chat-cache/<uid>.json`, plus the single `chat-cache.json` of earlier versions), the
-//!    imported history and `settings.json`, in one gzip-compressed JSON file ([`write_archive`],
+//!    imported history, the composer drafts (`drafts/<uid>.json`) and `settings.json`, in one gzip-compressed JSON file ([`write_archive`],
 //!    [`read_archive`]). The login session and everything else in the data directory are never put
 //!    in it. The other per-account caches (`list-cache`, `settings-cache`, `sticker-store`,
 //!    `search-index`, `download-index`, `queues`, the media cache) are derived from the server or
@@ -45,6 +45,9 @@ pub const HISTORY_FILE: &str = "imported-history.json";
 const CACHE_FILE: &str = "chat-cache.json";
 /// The per-account chat caches' directory in the data directory ([`crate::cache::path_for`]).
 const CACHE_DIR: &str = "chat-cache";
+/// The per-account composer drafts ([`crate::real`]'s `draft_store`): unlike the derived caches
+/// they cannot be rebuilt, so the archive holds them.
+const DRAFTS_DIR: &str = "drafts";
 const ARCHIVE_FORMAT: &str = "zalor-backup";
 const ARCHIVE_VERSION: u32 = 1;
 /// Messages per `HistoryLoaded` event when the history is put into the model.
@@ -247,7 +250,8 @@ pub fn place_of(name: &str) -> Option<Place> {
         return Some(*place);
     }
     let uid = name
-        .strip_prefix(CACHE_DIR)?
+        .strip_prefix(CACHE_DIR)
+        .or_else(|| name.strip_prefix(DRAFTS_DIR))?
         .strip_prefix('/')?
         .strip_suffix(".json")?;
     crate::cache::path_for(Path::new(""), uid)?;
@@ -349,20 +353,22 @@ pub fn collect_files(dirs: &Dirs) -> Vec<(String, Vec<u8>)> {
             Some(((*name).to_owned(), bytes))
         })
         .collect();
-    if let Some(data) = &dirs.data
-        && let Ok(entries) = fs::read_dir(data.join(CACHE_DIR))
-    {
-        let mut caches: Vec<(String, Vec<u8>)> = entries
-            .filter_map(Result::ok)
-            .filter_map(|e| {
-                let file = e.file_name().into_string().ok()?;
-                let name = format!("{CACHE_DIR}/{file}");
-                place_of(&name)?;
-                Some((name, fs::read(e.path()).ok()?))
-            })
-            .collect();
-        caches.sort();
-        files.extend(caches);
+    for dir in [CACHE_DIR, DRAFTS_DIR] {
+        if let Some(data) = &dirs.data
+            && let Ok(entries) = fs::read_dir(data.join(dir))
+        {
+            let mut caches: Vec<(String, Vec<u8>)> = entries
+                .filter_map(Result::ok)
+                .filter_map(|e| {
+                    let file = e.file_name().into_string().ok()?;
+                    let name = format!("{dir}/{file}");
+                    place_of(&name)?;
+                    Some((name, fs::read(e.path()).ok()?))
+                })
+                .collect();
+            caches.sort();
+            files.extend(caches);
+        }
     }
     files
 }
@@ -745,6 +751,7 @@ mod tests {
             "chat-cache/123.json",
             "chat-cache/a_b.json",
             "chat-cache.json",
+            "drafts/123.json",
         ] {
             assert_eq!(place_of(ok), Some(Place::Data), "{ok}");
         }
@@ -753,6 +760,9 @@ mod tests {
             "chat-cache/a/b.json",
             "chat-cache/.json",
             "chat-cache/x.txt",
+            "drafts/../session.json",
+            "drafts/x.txt",
+            "drafts.json",
             "list-cache/123.json",
             "download-index/123.json",
             "/chat-cache/123.json",
@@ -771,9 +781,15 @@ mod tests {
         fs::write(data.join("chat-cache/notes.txt"), b"skip").unwrap();
         fs::create_dir_all(data.join("list-cache")).unwrap();
         fs::write(data.join("list-cache/1.json"), b"derived").unwrap();
+        // Drafts cannot be rebuilt, so they are archived.
+        fs::create_dir_all(data.join("drafts")).unwrap();
+        fs::write(data.join("drafts/1.json"), b"draft").unwrap();
         let files = collect_files(&dirs);
         let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(names, ["chat-cache/1.json", "chat-cache/2.json"]);
+        assert_eq!(
+            names,
+            ["chat-cache/1.json", "chat-cache/2.json", "drafts/1.json"]
+        );
         let back = read_archive(&write_archive(&files, 1).unwrap()).unwrap();
         assert_eq!(back, files);
         // Restoring into an empty data directory recreates the per-account files.
@@ -786,6 +802,10 @@ mod tests {
         assert_eq!(
             fs::read(fresh_data.join("chat-cache/2.json")).unwrap(),
             b"two"
+        );
+        assert_eq!(
+            fs::read(fresh_data.join("drafts/1.json")).unwrap(),
+            b"draft"
         );
         assert!(!fresh_data.join("list-cache").exists());
         fs::remove_dir_all(&root).unwrap();

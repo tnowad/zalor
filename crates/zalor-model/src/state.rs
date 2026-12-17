@@ -142,6 +142,10 @@ pub struct State {
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
     composer: ComposerData,
+    /// Unsent composer text per conversation ([`crate::drafts`]).
+    pub(crate) drafts: crate::drafts::Drafts,
+    /// Quick-message manager bookkeeping ([`crate::quick`]).
+    pub(crate) quick: crate::quick::QuickManage,
     /// What a retry of an own send needs that the message does not keep.
     pending_quotes: HashMap<LocalId, Quote>,
     pending_stickers: HashMap<LocalId, (StickerInfo, crate::sticker::StickerSource)>,
@@ -991,6 +995,8 @@ impl State {
             }
             ClientEvent::RecentStickersLoaded(list) => self.composer.recent_loaded(list),
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
+            ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
+            ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
             ClientEvent::ComposerLoadFailed { what, reason: _ } => {
                 self.composer.load_failed(&what);
             }
@@ -1330,6 +1336,8 @@ impl State {
             | ClientEvent::StickerSuggestionsLoaded { .. }
             | ClientEvent::RecentStickersLoaded(_)
             | ClientEvent::QuickMessagesLoaded(_)
+            | ClientEvent::QuickMessageChanged { .. }
+            | ClientEvent::DraftsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
@@ -1769,6 +1777,8 @@ impl State {
                 | ClientEvent::LastOnline { .. }
                 | ClientEvent::Contacts(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
+                | ClientEvent::QuickMessageChanged { .. }
+                | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
@@ -1777,8 +1787,9 @@ impl State {
         )
     }
 
-    fn resort(&mut self) {
+    pub(crate) fn resort(&mut self) {
         let convs = &self.conversations;
+        let drafts_at = &self.drafts;
         let drafts = &self.contacts.drafts;
         self.order = convs
             .iter()
@@ -1787,9 +1798,12 @@ impl State {
             .collect();
         self.order.sort_by(|a, b| {
             let (a, b) = (&convs[a], &convs[b]);
+            // A draft counts like a message from when it was started (the original sorts by
+            // `max(messageTime, draftTime)`).
+            let key = |c: &Conversation| c.last_activity.max(drafts_at.sort_time(&c.id));
             b.pin_ts
                 .cmp(&a.pin_ts)
-                .then(b.last_activity.cmp(&a.last_activity))
+                .then(key(b).cmp(&key(a)))
                 .then_with(|| a.id.cmp(&b.id))
         });
     }

@@ -293,6 +293,7 @@ fn quick_message_slash_inserts_its_text() {
             id: 1,
             keyword: "chao".into(),
             text: "Xin chào, mình sẽ trả lời sớm!".into(),
+            media: false,
         },
     ]));
     rig.type_text("u:2", "/ch");
@@ -424,4 +425,71 @@ fn typing_asks_for_suggestions_and_the_preference_turns_them_off() {
     set_sticker_suggest(&rig.ctx, false);
     run(&mut rig, "e");
     assert!(!asks(&run(&mut rig, "")));
+}
+
+fn draft_outputs(out: &[ComposerOutput]) -> Vec<(&ConvId, Option<&str>)> {
+    out.iter()
+        .filter_map(|o| match o {
+            ComposerOutput::Draft { conv, draft } => {
+                Some((conv, draft.as_ref().map(|(t, _)| t.text.as_str())))
+            }
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn leaving_a_conversation_hands_its_draft_to_the_model_and_sending_clears_it() {
+    let mut rig = Rig::new();
+    rig.type_text("u:2", "xin");
+    // Still typing: nothing yet (the text must rest first).
+    let out = rig.frame("u:2", vec![]);
+    assert!(draft_outputs(&out).is_empty());
+    // Switching to another conversation saves the one left.
+    let out = rig.frame("g:1", vec![]);
+    assert_eq!(
+        draft_outputs(&out),
+        vec![(&ConvId::new("u:2"), Some("xin"))]
+    );
+    // The model keeps it and lists it.
+    for o in out {
+        if let ComposerOutput::Draft { conv, draft } = o {
+            let cmd = rig
+                .state
+                .save_draft(&conv, draft, zalor_model::Timestamp(10));
+            assert!(matches!(cmd, Some(Command::SaveDraft { .. })));
+        }
+    }
+    assert_eq!(rig.state.draft_preview(&ConvId::new("u:2")), Some("xin"));
+    // Back, then Enter: the saved draft is cleared.
+    rig.frame("u:2", vec![]);
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_some());
+    assert_eq!(draft_outputs(&out), vec![(&ConvId::new("u:2"), None)]);
+}
+
+#[test]
+fn a_saved_draft_fills_the_input_once_the_drafts_have_loaded() {
+    let mut rig = Rig::new();
+    let mut rich = RichText::plain("Chào @Bình");
+    rich.mentions.push(zalor_model::Mention {
+        uid: "2".into(),
+        pos: 5,
+        len: 5,
+        kind: MentionKind::User,
+    });
+    rig.state.apply(ClientEvent::DraftsLoaded(vec![(
+        ConvId::new("u:2"),
+        zalor_model::StoredDraft {
+            text: rich,
+            quote: None,
+            time: zalor_model::Timestamp(3),
+        },
+    )]));
+    rig.frame("g:1", vec![]);
+    assert_eq!(rig.text("g:1"), "");
+    let out = rig.frame("u:2", vec![]);
+    assert_eq!(rig.text("u:2"), "Chào @Bình");
+    assert!(draft_outputs(&out).is_empty(), "restoring is not a change");
+    assert_eq!(rig.composer.drafts[&ConvId::new("u:2")].mentions().len(), 1);
 }

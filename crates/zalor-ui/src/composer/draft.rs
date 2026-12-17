@@ -609,6 +609,76 @@ impl Draft {
         }
     }
 
+    /// A draft filled from a stored [`RichText`] (a saved draft): styles, list lines and
+    /// mentions are put back from the UTF-16 offsets of the wire form.
+    pub fn from_rich(rich: &RichText, quote: Option<Quote>) -> Self {
+        let mut d = Self {
+            text: rich.text.clone(),
+            quote,
+            ..Self::default()
+        };
+        let n = char_len(&d.text);
+        // The character index at each UTF-16 offset (a surrogate pair's second half maps to the
+        // character itself).
+        let mut at: Vec<usize> = Vec::with_capacity(n + 1);
+        for (i, c) in d.text.chars().enumerate() {
+            at.extend(std::iter::repeat_n(i, c.len_utf16()));
+        }
+        at.push(n);
+        let char_at = |u: u32| at.get(u as usize).copied().unwrap_or(n);
+        d.styles = vec![CharStyle::default(); n];
+        d.lines = vec![LineStyle::default(); d.text.split('\n').count()];
+        let mut line = 0;
+        let line_of: Vec<usize> = d
+            .text
+            .chars()
+            .map(|c| {
+                let l = line;
+                if c == '\n' {
+                    line += 1;
+                }
+                l
+            })
+            .collect();
+        for st in &rich.styles {
+            let from = char_at(st.start).min(n);
+            let to = char_at(st.start.saturating_add(st.len)).min(n);
+            if st.kind.is_line_style() {
+                for &l in &line_of[from..to] {
+                    let Some(l) = d.lines.get_mut(l) else {
+                        continue;
+                    };
+                    match st.kind {
+                        StyleKind::BulletList => l.list = Some(ListKind::Bullet),
+                        StyleKind::NumberedList => l.list = Some(ListKind::Numbered),
+                        StyleKind::Indent(v) => {
+                            l.indent = u8::try_from(v / 10).unwrap_or(MAX_INDENT).min(MAX_INDENT);
+                        }
+                        _ => {}
+                    }
+                }
+            } else {
+                for style in &mut d.styles[from..to] {
+                    style.apply(st.kind);
+                }
+            }
+        }
+        d.mentions = rich
+            .mentions
+            .iter()
+            .filter_map(|m| {
+                let range = char_at(m.pos)..char_at(m.pos.saturating_add(m.len));
+                (range.start < range.end).then(|| MentionSpan {
+                    range,
+                    uid: m.uid.clone(),
+                    kind: m.kind,
+                })
+            })
+            .collect();
+        d.normalize();
+        d
+    }
+
     /// Takes what is to be sent and leaves an empty draft (the undo history goes too).
     pub fn take(&mut self) -> (RichText, Option<Quote>, Vec<PastedImage>) {
         let rich = self.to_rich();
@@ -630,6 +700,37 @@ mod tests {
             d.text.push(c);
             assert_eq!(d.sync(&old), SyncOutcome::Kept);
         }
+    }
+
+    #[test]
+    fn a_stored_draft_comes_back_with_styles_lists_and_mentions() {
+        let mut d = Draft::default();
+        type_text(&mut d, "Chào 😀 An\nhai");
+        d.toggle(0..4, Toggle::Bold);
+        d.set_color(5..6, Some(0x00db_342e));
+        d.insert_mention(7..9, "An", "42", MentionKind::User);
+        let last = d.text.chars().count();
+        d.toggle_list(&(last..last), ListKind::Bullet);
+        d.indent(&(last..last), 1);
+        let rich = d.to_rich();
+        assert!(
+            !rich.mentions.is_empty() && rich.styles.len() >= 3,
+            "{rich:?}"
+        );
+        let back = Draft::from_rich(&rich, None);
+        assert_eq!(back.text, d.text);
+        assert_eq!(back.to_rich(), rich);
+        assert_eq!(back.styles(), d.styles());
+        assert_eq!(back.line_styles(), d.line_styles());
+        assert_eq!(back.mentions(), d.mentions());
+        // Offsets past the text are dropped, not panicked on.
+        let mut odd = rich.clone();
+        odd.styles.push(TextStyle {
+            start: 400,
+            len: 9,
+            kind: StyleKind::Bold,
+        });
+        assert_eq!(Draft::from_rich(&odd, None).to_rich(), rich);
     }
 
     #[test]

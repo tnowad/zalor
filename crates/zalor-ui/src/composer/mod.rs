@@ -20,6 +20,8 @@ mod draft;
 mod format;
 pub mod icons;
 mod panel;
+mod persist;
+mod quick_manager;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
 mod stickers;
@@ -78,6 +80,14 @@ pub enum ComposerOutput {
     Request(Request),
     /// A command to dispatch as is (an upload chip's cancel).
     Dispatch(Command),
+    /// `conv`'s unsent text changed (`None`: it is empty now, e.g. after a send): the model
+    /// saves it ([`zalor_model::drafts`]).
+    Draft {
+        conv: ConvId,
+        draft: Option<(RichText, Option<Quote>)>,
+    },
+    /// A quick-message manager action.
+    Quick(quick_manager::QuickAction),
 }
 
 /// Runs `out` for conversation `conv` on the model; toolbar actions go to `features`. Returns a
@@ -94,6 +104,13 @@ pub fn apply(
         ComposerOutput::Sticker(s, source) => core.state_mut().send_sticker(conv, s, source, now),
         ComposerOutput::Action(a) => return action::handle(core, conv, a, features),
         ComposerOutput::Dispatch(command) => Some(command),
+        ComposerOutput::Quick(quick_manager::QuickAction::Save { id, keyword, text }) => {
+            core.state_mut().save_quick_message(id, &keyword, &text)
+        }
+        ComposerOutput::Quick(quick_manager::QuickAction::Delete(id)) => {
+            core.state_mut().delete_quick_message(id)
+        }
+        ComposerOutput::Draft { conv, draft } => core.state_mut().save_draft(&conv, draft, now),
         ComposerOutput::Request(r) => {
             let s = core.state_mut();
             match r {
@@ -186,6 +203,10 @@ pub struct Composer {
     /// The selection after the last frame, to notice caret moves.
     last_sel: Option<Range<usize>>,
     next_image: u64,
+    /// Keeps the drafts and the model's saved ones in step ([`persist`]).
+    persist: persist::Persist,
+    /// The quick-message manager ([`quick_manager`]).
+    quick_manager: quick_manager::Manager,
 }
 
 impl Composer {
@@ -218,6 +239,7 @@ impl Composer {
         }
         let id = input_id();
         let ctx = ui.ctx().clone();
+        self.persist.fill(&mut self.drafts, state, conv);
         let draft = self.drafts.entry(conv.clone()).or_default();
         let focused = ui.memory(|m| m.has_focus(id));
         let te = TextEditState::load(&ctx, id);
@@ -362,6 +384,7 @@ impl Composer {
         let mut actions = Vec::new();
         let mut sticker = None;
         let mut quick_pick = None;
+        let mut manage_quick = false;
         let mut emoji: Option<String> = None;
         toolbar(
             ui,
@@ -376,7 +399,12 @@ impl Composer {
             &mut sticker,
             &mut out,
             &mut quick_pick,
+            &mut manage_quick,
         );
+        if manage_quick {
+            self.quick_manager.open(state);
+            quick_manager::request(&mut out);
+        }
         if let Some(text) = quick_pick {
             let at = sel.clone();
             new_caret = Some(draft.replace(at, &text));
@@ -607,6 +635,7 @@ impl Composer {
             });
         }
 
+        self.quick_manager.show(ui, state, &mut out);
         out.extend(actions.into_iter().map(ComposerOutput::Action));
         if let Some(s) = sticker {
             out.push(ComposerOutput::Sticker(s, self.stickers.take_source()));
@@ -627,6 +656,8 @@ impl Composer {
                 out.push(ComposerOutput::Action(ComposerAction::SendImages(images)));
             }
         }
+        let now = ui.input(|i| i.time);
+        self.persist.track(&ctx, &self.drafts, conv, now, &mut out);
         out
     }
 }
@@ -783,6 +814,7 @@ fn toolbar(
     sticker: &mut Option<StickerInfo>,
     out: &mut Vec<ComposerOutput>,
     quick_pick: &mut Option<String>,
+    manage_quick: &mut bool,
 ) {
     const B: f32 = 32.0;
     // The official toolbar draws thin 20 px icons.
@@ -882,6 +914,10 @@ fn toolbar(
                             .small()
                             .color(p.text_secondary),
                     );
+                    if ui.button(t("composer.quick_manage")).clicked() {
+                        *manage_quick = true;
+                        ui.close();
+                    }
                     ui.separator();
                     match state.composer().quick_messages() {
                         None => {

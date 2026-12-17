@@ -42,6 +42,7 @@ mod composer;
 mod connection;
 mod contacts;
 mod download_index;
+mod draft_store;
 mod e2ee;
 mod emoji;
 mod files;
@@ -58,6 +59,7 @@ mod photo;
 mod phrases;
 mod platform;
 mod presence;
+mod quick_manage;
 mod remote_delete;
 mod resp_cache;
 mod row_sync;
@@ -186,6 +188,8 @@ struct Live<T> {
     versions: Mutex<zalo_client::versions::VersionCache>,
     /// Orders the settings cache's background writes and stops them at sign-out.
     versions_writer: list_store::Writer,
+    /// The composer drafts ([`draft_store`]).
+    drafts: draft_store::Store,
     /// The server list versions of this sign-in (`extra_ver`), unknown when stale.
     server_versions: zalo_client::versions::ServerVersions,
     /// Orders the cache's background writes and stops them at sign-out.
@@ -1580,6 +1584,15 @@ impl<P: Platform> Runner<P> {
             None => zalo_client::list_cache::ListCache::new(),
         };
         let (versions, server_versions) = versions_live::open(sync_root.clone(), &session).await;
+        let drafts = match sync_root.clone() {
+            Some(root) => {
+                let uid = session.uid.clone();
+                tokio::task::spawn_blocking(move || draft_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_default()
+            }
+            None => std::collections::BTreeMap::default(),
+        };
         let live = Arc::new(Live {
             uid: session.uid.clone(),
             imei: device.imei.clone(),
@@ -1597,6 +1610,7 @@ impl<P: Platform> Runner<P> {
             list_cache: Mutex::new(list_cache),
             versions: Mutex::new(versions),
             versions_writer: list_store::Writer::default(),
+            drafts: draft_store::Store::with(drafts),
             server_versions,
             list_writer: list_store::Writer::default(),
             group_timer: group_cache::Timer::default(),
@@ -1617,6 +1631,9 @@ impl<P: Platform> Runner<P> {
         self.start_calls(&live);
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
+        if let Some(live) = &self.live {
+            self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+        }
         self.connect_realtime(&session, &device);
     }
 
@@ -1754,10 +1771,13 @@ impl<P: Platform> Runner<P> {
 
     async fn logout(&mut self) {
         let uid = self.live.as_ref().map(|l| l.uid.clone());
-        let writers = self
-            .live
-            .as_ref()
-            .map(|l| [l.list_writer.clone(), l.versions_writer.clone()]);
+        let writers = self.live.as_ref().map(|l| {
+            [
+                l.list_writer.clone(),
+                l.versions_writer.clone(),
+                l.drafts.writer(),
+            ]
+        });
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
@@ -1778,6 +1798,7 @@ impl<P: Platform> Runner<P> {
                 sticker_store::remove(&root, &uid);
                 download_index::remove(&root, &uid);
                 versions_store::remove(&root, &uid);
+                draft_store::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
                 }
@@ -1959,6 +1980,12 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::SaveDraft { conv, draft } => {
+                if let Some(live) = live {
+                    live.drafts
+                        .set(live.sync_root.clone(), &live.uid, &conv, draft);
+                }
+            }
             Command::Shutdown => {}
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
@@ -1978,7 +2005,9 @@ impl<P: Platform> Runner<P> {
             | Command::LoadStickerPackInfo { .. }
             | Command::LoadSuggestKeywords
             | Command::SuggestStickers { .. }
-            | Command::LoadQuickMessages) => {
+            | Command::LoadQuickMessages
+            | Command::SaveQuickMessage { .. }
+            | Command::DeleteQuickMessage { .. }) => {
                 composer::command(live, |e| emit_to(&self.events, e), c);
             }
         }

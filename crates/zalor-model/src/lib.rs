@@ -15,6 +15,7 @@ pub mod compose;
 pub mod contacts;
 mod content;
 mod domain;
+pub mod drafts;
 pub mod e2ee;
 pub mod emoji;
 pub mod emoji_set;
@@ -27,6 +28,7 @@ pub mod list_actions;
 pub mod media_hub;
 mod pins;
 pub mod recall;
+pub mod quick;
 mod reactions;
 pub mod search;
 pub mod segments;
@@ -58,6 +60,7 @@ pub use domain::{
     TopMember,
 };
 pub use domain::{CALL_MARKER, RECALLED_TEXT, format_duration, unsupported_text};
+pub use drafts::StoredDraft;
 pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
@@ -71,6 +74,7 @@ pub use list_actions::{
     ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,
 };
 pub use pins::{PinBoard, PinnedMessage};
+pub use quick::{QuickError, QuickOp, QuickOutcome};
 pub use reactions::Reactions;
 pub use segments::{CloudSegment, SegmentLog};
 pub use state::contacts::direct_conv_id;

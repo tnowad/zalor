@@ -41,6 +41,8 @@ pub mod pins;
 mod presence;
 mod profile;
 #[cfg(feature = "unverified-api")]
+pub mod quick_messages;
+#[cfg(feature = "unverified-api")]
 pub mod reaction_icons;
 #[cfg(feature = "unverified-api")]
 pub mod row_actions;
