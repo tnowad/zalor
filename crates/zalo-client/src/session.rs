@@ -58,6 +58,12 @@ pub struct Session {
     /// the login ([`crate::versions::EXTRA_VER_TRUST_MS`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub extra_ver: Option<Value>,
+    /// `settings.features.task_setting` of `getLoginInfo` (else `getServerInfo`): the To-do
+    /// feature's switch (`enable_feature`, 1 = on) and timings. The PC client's default is off
+    /// (`enable_feature: 0`) until the server turns it on, and it asks nothing of the board
+    /// while off (`getAllTodos`). Not secret. Absent in sessions saved before it was stored.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_setting: Option<Value>,
 }
 
 impl fmt::Debug for Session {
@@ -76,6 +82,7 @@ impl fmt::Debug for Session {
             .field("socket_settings", &self.socket_settings)
             .field("send2me_id", &self.send2me_id.as_ref().map(|_| "<set>"))
             .field("extra_ver", &self.extra_ver)
+            .field("task_setting", &self.task_setting)
             .finish()
     }
 }
@@ -622,6 +629,7 @@ mod tests {
             socket_settings: Some(json!({"ping_interval": 180_000})),
             send2me_id: None,
             extra_ver: None,
+            task_setting: None,
         }
     }
 

@@ -12,7 +12,7 @@
 //! else arrives as a `chat.todo` message line and reaches the board through the model
 //! (`State::todo_line`); nothing here opens the realtime channel.
 
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use zalo_client::api::SendGroupText;
 use zalo_client::api::todo::{
@@ -162,6 +162,31 @@ fn describe(e: &Error) -> String {
 /// Reads the whole board: `todo/verify` from `("", 0)`, again with each answer's `scrollId`, until
 /// nothing new comes (`__verifyTodoInternal`).
 async fn load<T: Transport + 'static>(live: &Live<T>) {
+    // The PC client asks nothing of the board unless the server turned the feature on
+    // (`getAllTodos`: `task_setting.enable_feature` must be 1; the client default is 0).
+    if let Some(setting) = &live.task_setting
+        && setting.get("enable_feature").and_then(serde_json::Value::as_i64) != Some(1)
+    {
+        log::info!("the to-do feature is off for this account (task_setting.enable_feature)");
+        return emit(
+            live,
+            TodoEvent::Synced {
+                tasks: Vec::new(),
+                deleted: Vec::new(),
+            },
+        );
+    }
+    // Error -69 ("Too many request") locks the command for a while on the PC client
+    // (`Request-Locker`: 2, 4, 8 minutes ...); asking again only extends it.
+    let blocked = live
+        .todo_blocked_until
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_some_and(|t| std::time::Instant::now() < t);
+    if blocked {
+        log::warn!("the to-do board is rate limited (-69); not asking yet");
+        return emit(live, TodoEvent::SyncFailed);
+    }
     let mut scroll_id = String::new();
     let mut tasks: Vec<Task> = Vec::new();
     let mut deleted: Vec<String> = Vec::new();
@@ -206,6 +231,13 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
                     scroll_id,
                     describe(&e)
                 );
+                if e.api_code().map(zalo_client::ApiCode::code) == Some(-69) {
+                    *live
+                        .todo_blocked_until
+                        .lock()
+                        .unwrap_or_else(PoisonError::into_inner) =
+                        Some(std::time::Instant::now() + std::time::Duration::from_secs(120));
+                }
                 if page == 0 {
                     return emit(live, TodoEvent::SyncFailed);
                 }

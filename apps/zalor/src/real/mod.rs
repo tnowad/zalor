@@ -189,6 +189,10 @@ struct Live<T> {
     sync_root: Option<PathBuf>,
     /// The session's "My Documents" account, if the session knows it.
     send2me_id: Option<String>,
+    /// `settings.features.task_setting` of this sign-in ([`Session::task_setting`]).
+    task_setting: Option<serde_json::Value>,
+    /// When the To-do board may be asked again after error -69 ([`todo`]).
+    todo_blocked_until: Mutex<Option<std::time::Instant>>,
     api: ApiClient<T>,
     codec: SessionCodec,
     events: EventSink,
@@ -1618,6 +1622,8 @@ impl<P: Platform> Runner<P> {
             },
             sync_root,
             send2me_id: session.send2me_id.clone(),
+            task_setting: session.task_setting.clone(),
+            todo_blocked_until: Mutex::new(None),
             api,
             codec,
             events: self.events.clone(),

@@ -294,6 +294,7 @@ mod tests {
             socket_settings: Some(json!({"ping_interval": 60_000})),
             send2me_id: None,
             extra_ver: None,
+            task_setting: None,
         }
     }
 

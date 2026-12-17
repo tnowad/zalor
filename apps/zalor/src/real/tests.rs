@@ -113,6 +113,7 @@ fn stored_session(device: &DeviceId) -> Session {
         socket_settings: None,
         send2me_id: None,
         extra_ver: None,
+        task_setting: None,
     }
 }
 

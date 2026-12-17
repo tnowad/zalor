@@ -581,6 +581,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             socket_settings: socket_settings(&data, &self.server_info),
             send2me_id: send2me_id(&data),
             extra_ver: data.get("extra_ver").filter(|v| v.is_object()).cloned(),
+            task_setting: feature_settings("task_setting", &data, &self.server_info),
         };
         let result = LoginResult {
             session,
@@ -596,13 +597,18 @@ impl<'a, T: Transport> QrLogin<'a, T> {
 /// `settings.features.socket` of the `getLoginInfo` answer, else of the
 /// `getServerInfo` answer (`setttings` there, `settings` accepted too).
 fn socket_settings(login_info: &Value, server_info: &Value) -> Option<Value> {
+    feature_settings("socket", login_info, server_info)
+}
+
+/// `settings.features.<name>` of the `getLoginInfo` answer, else of the `getServerInfo` answer.
+fn feature_settings(name: &str, login_info: &Value, server_info: &Value) -> Option<Value> {
     [
         (login_info, "settings"),
         (server_info, "setttings"),
         (server_info, "settings"),
     ]
     .into_iter()
-    .find_map(|(v, k)| v.get(k)?.get("features")?.get("socket"))
+    .find_map(|(v, k)| v.get(k)?.get("features")?.get(name))
     .filter(|v| v.is_object())
     .cloned()
 }
