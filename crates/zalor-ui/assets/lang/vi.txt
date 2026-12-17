@@ -1260,3 +1260,9 @@ applock.on = Đang bật
 applock.off = Đã tắt
 notify.locked = Bạn có tin nhắn mới
 shortcuts.lock = Khóa màn hình Zalo
+
+# GIF tab (STR_SEARCH_GIF, STR_GIF_TREND, STR_NOT_FOUND)
+gif.search = Tìm kiếm GIF
+gif.trending = Xu hướng
+gif.not_found = Không tìm thấy kết quả
+gif.failed = Không tải được GIF

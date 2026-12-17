@@ -53,6 +53,7 @@ mod group_cache;
 mod group_create;
 mod group_tools;
 mod known;
+mod gif;
 mod link;
 mod list_store;
 mod map;
@@ -1968,6 +1969,7 @@ impl<P: Platform> Runner<P> {
                 }),
             },
             Command::Link(c) => link::command(live, |e| emit_to(&self.events, e), c),
+            Command::Gif(c) => gif::command(live, |e| emit_to(&self.events, e), c),
             Command::MyProfile(c) => match live {
                 Some(live) => my_profile::command(live, c),
                 None => self.emit(ClientEvent::Error {

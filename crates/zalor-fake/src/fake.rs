@@ -391,6 +391,19 @@ impl Backend for FakeBackend {
                 }) => {
                     rt::spawn(send_flow(shared.clone(), conv, local_id, text.text));
                 }
+                Command::Gif(zalor_model::GifCommand::Feed {
+                    keyword, offset, ..
+                }) => {
+                    // The demo has no GIF service: every list is empty.
+                    shared.emit(ClientEvent::Gif(zalor_model::GifEvent::Feed {
+                        keyword,
+                        offset,
+                        items: Some(Vec::new()),
+                    }));
+                }
+                Command::Gif(zalor_model::GifCommand::Send { conv, local_id, .. }) => {
+                    rt::spawn(send_flow(shared.clone(), conv, local_id, "[GIF]".into()));
+                }
                 Command::Attach(c) => crate::attach::command(&shared, c),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),

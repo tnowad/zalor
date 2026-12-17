@@ -25,6 +25,7 @@ mod persist;
 mod quick_manager;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
+mod gifs;
 mod stickers;
 pub mod styled;
 mod suggest;
@@ -66,6 +67,14 @@ pub enum Request {
     /// The name and size of a sticker pack (the pack dialog).
     StickerPackInfo(u64),
     QuickMessages,
+    /// The GIF tab opened: failed lists may be asked for again.
+    GifTabOpened,
+    /// The first page of trending GIFs (once).
+    GifTrending,
+    GifMoreTrending,
+    /// The search box holds this text.
+    GifSearch(String),
+    GifMoreResults,
 }
 
 /// What the composer asks the app for.
@@ -77,6 +86,8 @@ pub enum ComposerOutput {
         quote: Option<Quote>,
     },
     Sticker(StickerInfo, zalor_model::StickerSource),
+    /// A GIF picked in the panel's GIF tab.
+    Gif(zalor_model::GifItem),
     Action(ComposerAction),
     Request(Request),
     /// A command to dispatch as is (an upload chip's cancel).
@@ -130,6 +141,7 @@ pub fn apply(
             None
         }
         ComposerOutput::Sticker(s, source) => core.state_mut().send_sticker(conv, s, source, now),
+        ComposerOutput::Gif(g) => core.state_mut().send_gif(conv, g, now),
         ComposerOutput::Action(a) => return action::handle(core, conv, a, features),
         ComposerOutput::Dispatch(command) => Some(command),
         ComposerOutput::Quick(quick_manager::QuickAction::Save { id, keyword, text }) => {
@@ -157,6 +169,14 @@ pub fn apply(
                     return None;
                 }
                 Request::QuickMessages => s.request_quick_messages(),
+                Request::GifTabOpened => {
+                    s.gif_tab_opened();
+                    None
+                }
+                Request::GifTrending => s.request_gif_trending(),
+                Request::GifMoreTrending => s.more_gif_trending(),
+                Request::GifSearch(text) => s.search_gifs(&text),
+                Request::GifMoreResults => s.more_gif_results(),
             }
         }
     };
@@ -614,6 +634,10 @@ impl Composer {
                         sticker = chosen.sticker;
                         ui.close();
                     }
+                    if let Some(g) = chosen.gif {
+                        out.push(ComposerOutput::Gif(g));
+                        ui.close();
+                    }
                     if chosen.emoji.is_some() {
                         emoji = chosen.emoji;
                     }
@@ -920,6 +944,10 @@ fn toolbar(
                     out.extend(chosen.requests.into_iter().map(ComposerOutput::Request));
                     if chosen.sticker.is_some() {
                         *sticker = chosen.sticker;
+                        ui.close();
+                    }
+                    if let Some(g) = chosen.gif {
+                        out.push(ComposerOutput::Gif(g));
                         ui.close();
                     }
                     if chosen.emoji.is_some() {

@@ -361,12 +361,14 @@ impl Visual {
                 size: parts::album_size(usize::from(spec.album), max_bubble),
             },
             MessageBody::Attachment(a) => match a.kind {
-                AttachmentKind::Image { width, height } | AttachmentKind::Gif { width, height } => {
-                    Self::Picture {
-                        size: fit_picture(width, height, media_max),
-                        sticker: false,
-                    }
-                }
+                AttachmentKind::Image { width, height } => Self::Picture {
+                    size: fit_picture(width, height, media_max),
+                    sticker: false,
+                },
+                AttachmentKind::Gif { width, height } => Self::Picture {
+                    size: crate::gif_anim::bubble_size(width, height, max_bubble),
+                    sticker: false,
+                },
                 AttachmentKind::Video { width, height } => Self::Video {
                     size: if width == 0 || height == 0 {
                         vec2(media_max, (media_max * 9.0 / 16.0).round())
@@ -2719,6 +2721,21 @@ fn paint_picture(
     }
     let p = theme::palette(ui);
     let url = media_url(&m.body);
+    // A GIF plays at once and for good, with no click action (`gif_anim`); the still (the
+    // thumbnail) shows until the file is loaded and decoded.
+    let animated = match &m.body {
+        MessageBody::Attachment(a) if matches!(a.kind, AttachmentKind::Gif { .. }) => {
+            a.url.as_deref().filter(|u| {
+                // Asks for the file; the animation appears once decoded.
+                let _ = media::texture(ui, state, u);
+                crate::gif_anim::paint(ui, u, rect, radius, false)
+            })
+        }
+        _ => None,
+    };
+    if animated.is_some() {
+        return None;
+    }
     if let Some(texture) = url.and_then(|u| media::texture(ui, state, u)) {
         egui::Image::new(&texture)
             .corner_radius(radius)
@@ -2748,6 +2765,7 @@ fn paint_picture(
         );
     }
     if let MessageBody::Attachment(a) = &m.body
+        && !matches!(a.kind, AttachmentKind::Gif { .. })
         && a.viewer_url().is_some()
         && response.hovered()
     {

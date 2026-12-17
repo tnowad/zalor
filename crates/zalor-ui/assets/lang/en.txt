@@ -1260,3 +1260,9 @@ applock.on = Lock on
 applock.off = Lock off
 notify.locked = You have a new message
 shortcuts.lock = Lock the screen (Zalo Lock)
+
+# GIF tab (STR_SEARCH_GIF, STR_GIF_TREND, STR_NOT_FOUND)
+gif.search = Search GIF
+gif.trending = Trending
+gif.not_found = No result found
+gif.failed = Could not load GIFs

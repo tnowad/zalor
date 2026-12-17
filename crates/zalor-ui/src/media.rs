@@ -171,6 +171,10 @@ fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
             return;
         };
         let result = decode_max(&bytes, key.1.max_side());
+        if key.1 == Size::Inline && crate::gif_anim::is_gif(&bytes) {
+            // An animated GIF also keeps all its frames for the chat log.
+            crate::gif_anim::decode_into(ctx, &key.0, &bytes);
+        }
         done.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((key, result));
@@ -327,6 +331,7 @@ pub fn after_frame(ctx: &Context, state: &mut State) -> Vec<Command> {
     }
     cache.frame += 1;
     evict(&mut cache);
+    crate::gif_anim::after_frame(ctx);
     commands
 }
 

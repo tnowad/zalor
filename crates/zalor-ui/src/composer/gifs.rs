@@ -1,0 +1,276 @@
+//! The GIF tab of the emoji panel, after the official `gifSelector` (`De` component, compact-app-pc.js
+//! @13149000 .. @13157200; docs/re/gif.md):
+//!
+//! - a rounded search box on top (hint "Search GIF", a spinner while searching, an X to clear),
+//!   searching 200 ms after typing (`throttle(.., 200)`) once the text has two characters;
+//! - below it one scrolling list: a "Trending" title and the trending GIFs, or, while searching,
+//!   the results (a spinner, or the empty-list picture and "No result found");
+//! - tiles of 147x65 with a 2 px margin, two to a row, showing the still `preview` picture; the
+//!   animated `normal` one plays while the pointer is over a tile (the official one swaps every
+//!   tile to it once loaded; zalor plays one at a time to keep the decoded frames small);
+//! - the list asks for more when scrolled to the bottom; a click sends the GIF.
+//!
+//! There is no "Recent" row: the official one is dead code (`getRecentGifs()` returns `[]`).
+
+#![allow(clippy::cast_precision_loss, reason = "tile counts are small")]
+
+use std::time::Duration;
+
+use egui::{Align2, Color32, CornerRadius, Rect, Sense, Ui, pos2, vec2};
+use zalor_model::{GifItem, State};
+
+use super::Request;
+use crate::i18n::t;
+
+const SEARCH_ROW: f32 = 45.0;
+const LIST_HEIGHT: f32 = 322.0;
+/// `.gif__thumb`: 147x65 with a 2 px margin.
+const TILE: egui::Vec2 = vec2(147.0, 65.0);
+const MARGIN: f32 = 2.0;
+/// `.gif__content` padding: 4 px left.
+const LEFT: f32 = 4.0;
+/// `.gif__label`: 13 px text with 10 px padding.
+const LABEL: f32 = 33.0;
+/// `throttle(_searchGifs, 200)`.
+const SEARCH_DELAY: f64 = 0.2;
+/// Scrolled this close to the end asks for the next page.
+const NEAR_END: f32 = 60.0;
+/// Tiles to a row at the panel's width.
+const COLUMNS: usize = 2;
+
+/// The GIF tab's own state; kept in egui's memory so the panel's callers need not carry it.
+#[derive(Clone, Debug, Default)]
+pub struct GifPanel {
+    search: String,
+    edited_at: f64,
+    /// The text last sent to the model.
+    sent_text: String,
+    /// The tab has been showing since the last frame it was not (for [`State::gif_tab_opened`]).
+    showing: bool,
+}
+
+fn panel(ui: &Ui) -> GifPanel {
+    ui.data(|d| d.get_temp::<GifPanel>(egui::Id::unique("zalor-gif-panel")))
+        .unwrap_or_default()
+}
+
+fn store(ui: &Ui, p: GifPanel) {
+    ui.data_mut(|d| d.insert_temp(egui::Id::unique("zalor-gif-panel"), p));
+}
+
+/// Another tab is showing: the next time this one shows counts as opening it.
+pub fn hidden(ui: &Ui) {
+    let mut p = panel(ui);
+    if p.showing {
+        p.showing = false;
+        store(ui, p);
+    }
+}
+
+/// Draws the tab. Returns the GIF the user clicked and what to load.
+pub fn show(ui: &mut Ui, state: &State) -> (Option<GifItem>, Vec<Request>) {
+    let mut me = panel(ui);
+    let mut requests = Vec::new();
+    if !me.showing {
+        me.showing = true;
+        requests.push(Request::GifTabOpened);
+    }
+    requests.push(Request::GifTrending);
+    ui.set_width(crate::emoji_picker::PANEL_WIDTH);
+    let picked = body(ui, state, &mut me, &mut requests);
+    store(ui, me);
+    (picked, requests)
+}
+
+fn body(
+    ui: &mut Ui,
+    state: &State,
+    me: &mut GifPanel,
+    requests: &mut Vec<Request>,
+) -> Option<GifItem> {
+    search_row(ui, state, me, requests);
+    let gifs = state.gifs();
+    let (title, feed) = match gifs.search() {
+        Some((_, feed)) => (None, feed),
+        None => (Some(t("gif.trending")), gifs.trending()),
+    };
+    let searching = title.is_none();
+    let mut picked = None;
+    let out = egui::ScrollArea::vertical()
+        .id_salt(("zalor-gif-list", searching))
+        .max_height(LIST_HEIGHT)
+        .auto_shrink([false, false])
+        .show(ui, |ui| {
+            let p = crate::theme::palette(ui);
+            if let Some(title) = title {
+                let (rect, _) = ui.allocate_exact_size(
+                    vec2(ui.available_width(), LABEL),
+                    Sense::hover(),
+                );
+                ui.painter().text(
+                    pos2(rect.left() + 10.0, rect.center().y),
+                    Align2::LEFT_CENTER,
+                    title,
+                    crate::theme::semibold(13.0),
+                    p.text,
+                );
+            }
+            let items = feed.items();
+            if items.is_empty() {
+                let height = LIST_HEIGHT - if searching { 0.0 } else { LABEL };
+                ui.allocate_ui(vec2(ui.available_width(), height), |ui| {
+                    if feed.empty() || feed.failed() {
+                        empty(ui, feed.failed());
+                    } else {
+                        ui.centered_and_justified(egui::Ui::spinner);
+                    }
+                });
+                return;
+            }
+            let width = ui.available_width();
+            let origin = ui.cursor().min;
+            let rows = items.len().div_ceil(COLUMNS);
+            let row_h = TILE.y + 2.0 * MARGIN;
+            let footer = if feed.loading() { 36.0 } else { 0.0 };
+            ui.allocate_space(vec2(width, rows as f32 * row_h + footer));
+            for (i, gif) in items.iter().enumerate() {
+                let (row, col) = (i / COLUMNS, i % COLUMNS);
+                let min = pos2(
+                    origin.x + LEFT + col as f32 * (TILE.x + 2.0 * MARGIN) + MARGIN,
+                    origin.y + row as f32 * row_h + MARGIN,
+                );
+                let rect = Rect::from_min_size(min, TILE);
+                if !ui.is_rect_visible(rect) {
+                    continue;
+                }
+                if tile(ui, state, gif, rect).clicked() {
+                    picked = Some(gif.clone());
+                }
+            }
+            if feed.loading() {
+                let at = pos2(origin.x + width / 2.0, origin.y + rows as f32 * row_h + 18.0);
+                egui::Spinner::new().paint_at(ui, Rect::from_center_size(at, vec2(22.0, 22.0)));
+            }
+        });
+    let end = out.content_size.y - out.state.clamped_offset().y - out.inner_rect.height();
+    if end < NEAR_END && !feed.items().is_empty() {
+        requests.push(if searching {
+            Request::GifMoreResults
+        } else {
+            Request::GifMoreTrending
+        });
+    }
+    picked
+}
+
+/// The search box.
+fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<Request>) {
+    let now = ui.input(|i| i.time);
+    let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_ROW), Sense::hover());
+    let inner = rect.shrink2(vec2(8.0, 8.0));
+    let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    let clear_width = if me.search.is_empty() { 0.0 } else { 26.0 };
+    let busy = state.gifs().search().is_some_and(|(_, f)| f.loading());
+    let edit = edit_ui.add(
+        egui::TextEdit::singleline(&mut me.search)
+            .hint_text(format!(
+                "{} {}",
+                crate::icons::MAGNIFYING_GLASS,
+                t("gif.search")
+            ))
+            .desired_width(inner.width() - clear_width - 8.0)
+            .margin(egui::Margin::symmetric(10, 4)),
+    );
+    if busy {
+        egui::Spinner::new().paint_at(
+            ui,
+            Rect::from_center_size(pos2(inner.right() - 14.0, inner.center().y), vec2(14.0, 14.0)),
+        );
+    } else if !me.search.is_empty() {
+        let x = Rect::from_center_size(
+            pos2(inner.right() - 12.0, inner.center().y),
+            vec2(22.0, 22.0),
+        );
+        let clear = ui.interact(x, ui.scope_id().with("gif-clear"), Sense::click());
+        let color = crate::theme::palette(ui).text_secondary;
+        ui.painter().text(
+            x.center(),
+            Align2::CENTER_CENTER,
+            crate::icons::X,
+            egui::FontId::proportional(14.0),
+            color,
+        );
+        if clear
+            .on_hover_cursor(egui::CursorIcon::PointingHand)
+            .clicked()
+        {
+            me.search.clear();
+        }
+    }
+    if edit.changed() || (me.search.is_empty() && !me.sent_text.is_empty()) {
+        me.edited_at = now;
+    }
+    if me.search == me.sent_text {
+        return;
+    }
+    let wait = SEARCH_DELAY - (now - me.edited_at);
+    // A cleared box shows trending again at once.
+    if wait <= 0.0 || edit.lost_focus() || me.search.is_empty() {
+        me.sent_text.clone_from(&me.search);
+        requests.push(Request::GifSearch(me.search.clone()));
+    } else {
+        ui.ctx()
+            .request_repaint_after(Duration::from_secs_f64(wait));
+    }
+}
+
+fn empty(ui: &mut Ui, failed: bool) {
+    let p = crate::theme::palette(ui);
+    ui.vertical_centered(|ui| {
+        ui.add_space(40.0);
+        ui.label(
+            egui::RichText::new(crate::icons::IMAGE)
+                .size(72.0)
+                .color(p.text_secondary),
+        );
+        ui.label(
+            egui::RichText::new(t(if failed { "gif.failed" } else { "gif.not_found" }))
+                .size(14.0)
+                .color(p.text_secondary),
+        );
+    });
+}
+
+/// One tile: the still picture, covering the tile; the animated one while the pointer is on it.
+fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egui::Response {
+    let response = ui.interact(
+        rect,
+        ui.scope_id().with(("gif-tile", &gif.id)),
+        Sense::click(),
+    );
+    let p = crate::theme::palette(ui);
+    let radius = CornerRadius::same(2);
+    ui.painter().rect_filled(rect, radius, p.divider);
+    let animated = response.hovered()
+        && {
+            // Asks for the file; the animation appears once it is decoded.
+            let _ = crate::media::texture(ui, state, &gif.normal_url);
+            crate::gif_anim::paint(ui, &gif.normal_url, rect, radius, true)
+        };
+    if !animated {
+        let url = if gif.preview_url.is_empty() {
+            &gif.normal_url
+        } else {
+            &gif.preview_url
+        };
+        if let Some(texture) = crate::media::texture(ui, state, url) {
+            let uv = crate::gif_anim::cover_uv(texture.size_vec2(), rect.size());
+            egui::Image::new(&texture)
+                .uv(uv)
+                .corner_radius(radius)
+                .tint(Color32::WHITE)
+                .paint_at(ui, rect);
+        }
+    }
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

@@ -4,6 +4,7 @@ mod attach;
 mod call_group;
 pub(crate) mod contacts;
 mod group_admin;
+mod gif;
 mod link;
 mod list_actions;
 mod notices;
@@ -159,6 +160,8 @@ pub struct State {
     pending_stickers: HashMap<LocalId, (StickerInfo, crate::sticker::StickerSource)>,
     /// The composers' link previews and what a retry of a link message needs.
     link_previews: crate::link_preview::LinkPreviews,
+    /// The GIF tab's lists and what a retry of a GIF message needs.
+    gifs: crate::gif::Gifs,
     next_uid: u64,
     last_local_id: u64,
     /// Photo and file uploads in flight (`crate::attach`).
@@ -1066,6 +1069,13 @@ impl State {
                 sticker: self.pending_stickers.get(&local_id)?.0.clone(),
                 source: self.pending_stickers.get(&local_id)?.1.clone(),
             },
+            MessageBody::Attachment(a) if matches!(a.kind, crate::domain::AttachmentKind::Gif { .. }) => {
+                Command::Gif(crate::gif::GifCommand::Send {
+                    conv: conv.clone(),
+                    local_id,
+                    gif: self.gifs.sent(local_id)?.clone(),
+                })
+            }
             _ => return None,
         };
         window.update(uid, |m| m.status = DeliveryStatus::Pending);
@@ -1366,6 +1376,7 @@ impl State {
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::Link(event) => self.apply_link(event),
+            ClientEvent::Gif(event) => self.gifs.apply(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
@@ -1776,6 +1787,7 @@ impl State {
         self.pending_quotes.clear();
         self.pending_stickers.clear();
         self.link_previews.clear();
+        self.gifs.clear();
         self.uploads.clear();
         self.group_tools.clear();
         self.group_admin = crate::group_admin::GroupAdmin::default();

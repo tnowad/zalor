@@ -344,6 +344,8 @@ pub enum ClientEvent {
     Contacts(ContactsEvent),
     /// The card of a link typed in a composer ([`crate::link_preview`]).
     Link(crate::link_preview::LinkEvent),
+    /// The GIF tab's lists ([`crate::gif`]).
+    Gif(crate::gif::GifEvent),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
     /// The account's own profile and online mode ([`crate::my_profile`]).
@@ -584,6 +586,8 @@ pub enum Command {
     Contacts(ContactsCommand),
     /// Fetch a link's card or send a link message ([`crate::link_preview`]).
     Link(crate::link_preview::LinkCommand),
+    /// Load a page of GIFs or send one ([`crate::gif`]).
+    Gif(crate::gif::GifCommand),
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),

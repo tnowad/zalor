@@ -1,5 +1,5 @@
 //! The popup behind the input's smiley and the toolbar's sticker button: one panel with the tabs
-//! STICKER, EMOJI and GIF, as the official client has. The tab is remembered in the emoji
+//! STICKER, EMOJI and GIF, as the official client has (the GIF tab is [`super::gifs`]). The tab is remembered in the emoji
 //! [`Picker`]; the two buttons open the panel on their own tab.
 
 use egui::Ui;
@@ -15,6 +15,8 @@ pub(super) struct Picked {
     /// Text to insert: a Unicode emoji or one of Zalo's text codes (`:d`).
     pub emoji: Option<String>,
     pub sticker: Option<StickerInfo>,
+    /// A GIF picked in the GIF tab.
+    pub gif: Option<zalor_model::GifItem>,
     /// Stickers to load for the panel.
     pub requests: Vec<Request>,
 }
@@ -34,6 +36,9 @@ pub(super) fn show(
         &mut picker.tab,
         on_emoji.then_some(&mut picker.search_open),
     );
+    if picker.tab != Tab::Gif {
+        super::gifs::hidden(ui);
+    }
     match picker.tab {
         Tab::Emoji => result.emoji = emoji_picker::picker(ui, picker),
         Tab::Sticker => {
@@ -41,8 +46,11 @@ pub(super) fn show(
             result.sticker = sticker;
             result.requests = requests;
         }
-        // The GIF tab is not selectable yet.
-        Tab::Gif => picker.tab = Tab::Emoji,
+        Tab::Gif => {
+            let (gif, requests) = super::gifs::show(ui, state);
+            result.gif = gif;
+            result.requests = requests;
+        }
     }
     result
 }

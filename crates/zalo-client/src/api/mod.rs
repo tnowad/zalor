@@ -23,6 +23,9 @@ mod conversation;
 // End-to-end encrypted sends (`docs/re/e2ee.md`): shapes from the PC bundle, not captured.
 #[cfg(feature = "unverified-api")]
 pub mod e2ee;
+// The GIF picker and GIF messages; unverified (docs/re/gif.md).
+#[cfg(feature = "unverified-api")]
+pub mod gif;
 mod group;
 // Deputies, owner, settings, join link and requests, leaving, disbanding
 // (`docs/re/group-admin.md`); unverified, the read-only calls aside.

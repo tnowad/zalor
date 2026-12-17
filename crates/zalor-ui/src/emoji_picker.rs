@@ -141,7 +141,7 @@ pub fn tabs(ui: &mut Ui, tab: &mut Tab, search: Option<&mut bool>) {
     let all = [
         (Tab::Sticker, t("emoji.tab_sticker"), true),
         (Tab::Emoji, t("emoji.tab_emoji"), true),
-        (Tab::Gif, t("emoji.tab_gif"), false),
+        (Tab::Gif, t("emoji.tab_gif"), true),
     ];
     for (i, (which, label, enabled)) in all.into_iter().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "three tabs")]
