@@ -47,7 +47,9 @@ mod group_avatars;
 mod group_create;
 mod group_tools;
 mod known;
+mod list_store;
 mod map;
+mod media_cache;
 mod photo;
 mod phrases;
 mod platform;
@@ -72,7 +74,7 @@ use zalo_client::api::pins::pin_event;
 use zalo_client::api::unverified::SendText;
 use zalo_client::api::{GetMe, GroupDelivered, GroupMsg, SendGroupText, SubtabSeen};
 use zalo_client::compose::{
-    ListContext, Names, fetch_chat_list, fetch_group_history, fetch_names, is_self,
+    ListContext, Names, fetch_chat_list_cached, fetch_group_history, fetch_names, is_self,
 };
 use zalo_client::imei::DeviceId;
 use zalo_client::login::qr::{QrEvent, QrLogin, QrOutcome};
@@ -169,6 +171,8 @@ struct Live<T> {
     codec: SessionCodec,
     events: EventSink,
     names: Mutex<Names>,
+    /// What the chat-list load may skip ([`zalo_client::list_cache`]), kept in [`list_store`].
+    list_cache: Mutex<zalo_client::list_cache::ListCache>,
     recent: Mutex<VecDeque<GroupMsg>>,
     receipts: UnboundedSender<(ThreadKind, GroupMsg)>,
     /// Per 1-1 peer: the newest message id a read receipt already covered.
@@ -190,6 +194,23 @@ struct Live<T> {
 impl<T: Transport + 'static> Live<T> {
     fn emit(&self, event: ClientEvent) {
         emit_to(&self.events, event);
+    }
+
+    fn list_cache(&self) -> MutexGuard<'_, zalo_client::list_cache::ListCache> {
+        self.list_cache
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Writes the list cache in the background.
+    fn save_list_cache(&self) {
+        let Some(root) = self.sync_root.clone() else {
+            return;
+        };
+        let (uid, cache) = (self.uid.clone(), self.list_cache().clone());
+        drop(tokio::task::spawn_blocking(move || {
+            list_store::save(&root, &uid, &cache);
+        }));
     }
 
     fn history_store(&self) -> Option<HistoryStore> {
@@ -538,6 +559,23 @@ async fn look_up_users<T: Transport + 'static>(live: &Arc<Live<T>>, users: &[Str
     match fetch_names(&live.api, &live.codec, users, &[]).await {
         Ok(found) => {
             live.names().insert_fetched(&found);
+            {
+                let now = u64::try_from(map::now().millis()).unwrap_or(0);
+                let mut cache = live.list_cache();
+                cache.prune(now);
+                for (uid, name) in &found.users {
+                    cache.store_mini(
+                        uid,
+                        zalo_client::list_cache::MiniEntry {
+                            name: name.clone(),
+                            official: found.official.contains(uid),
+                            verified: found.verified.contains(uid),
+                            fetched_ms: now,
+                        },
+                    );
+                }
+            }
+            live.save_list_cache();
             let profiles: Vec<Profile> = found
                 .users
                 .into_iter()
@@ -599,8 +637,14 @@ async fn receipts_loop<T: Transport + 'static>(
 /// activity (`get-last-msgs` and the synced store), "My Documents", pins, hidden chats, the
 /// "Other" tab and strangers.
 async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
-    let list = match fetch_chat_list(&live.api, &live.codec).await {
-        Ok(list) => list,
+    let now = u64::try_from(map::now().millis()).unwrap_or(0);
+    let prior = live.list_cache().clone();
+    let list = match fetch_chat_list_cached(&live.api, &live.codec, &prior, now).await {
+        Ok((list, cache)) => {
+            *live.list_cache() = cache;
+            live.save_list_cache();
+            list
+        }
         Err(e) => {
             live.emit(ClientEvent::Error {
                 message: format!("Could not load the chat list: {e}"),
@@ -633,6 +677,15 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     let peers = list.non_friend_peers(&rows, send2me);
     let users = {
         let mut names = live.names();
+        // Mini profiles read within the last day are not asked for again.
+        {
+            let cache = live.list_cache();
+            for uid in &peers {
+                if let Some(m) = cache.mini(uid, now) {
+                    names.seed_profiled(uid, &m.name, m.official, m.verified);
+                }
+            }
+        }
         let mut users = names.take_unprofiled(peers.iter().map(String::as_str));
         let senders = rows
             .iter()
@@ -860,14 +913,52 @@ async fn mark_group_read<T: Transport + 'static>(live: Arc<Live<T>>, group: Stri
 /// The largest picture [`fetch_media`] passes on; avatars and thumbnails are far smaller.
 const MAX_MEDIA_BYTES: usize = 16 * 1024 * 1024;
 
-/// Downloads a picture for the UI (avatars, thumbnails, stickers) with the session's cookies.
-async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
-    // An E2EE file URL is fetched without its key and decrypted with it.
-    let (target, key) = match e2ee::media_target(&url) {
-        Ok(t) => t,
-        Err(reason) => return live.emit(ClientEvent::MediaFailed { url, reason }),
+/// The cached body for `key`, read off the async threads.
+async fn read_cached(cache: &'static media_cache::MediaCache, key: &str) -> Option<Vec<u8>> {
+    let key = key.to_owned();
+    tokio::task::spawn_blocking(move || cache.get(&key))
+        .await
+        .ok()
+        .flatten()
+}
+
+/// The body of `target`: from the disk cache, else downloaded (once for concurrent requests of
+/// the same picture) and cached.
+async fn fetch_body<T: Transport + 'static>(
+    live: &Live<T>,
+    cache: Option<&'static media_cache::MediaCache>,
+    url: &str,
+    target: &str,
+) -> Result<Vec<u8>, String> {
+    let Some(cache) = cache else {
+        return download_media(live, target).await;
     };
-    let result = match url::Url::parse(&target) {
+    let key = url.to_owned();
+    if let Some(body) = read_cached(cache, &key).await {
+        return Ok(body);
+    }
+    // Requests for the same picture wait for the first download and then read it from disk.
+    let lock = cache.download_lock(&key);
+    let _guard = lock.lock().await;
+    if let Some(body) = read_cached(cache, &key).await {
+        return Ok(body);
+    }
+    let mut body = download_media(live, target).await?;
+    if body.is_empty() {
+        // The original retries once on an empty buffer.
+        body = download_media(live, target).await?;
+    }
+    let (stored, k) = (body.clone(), key);
+    let _ = tokio::task::spawn_blocking(move || cache.put(&k, &stored)).await;
+    Ok(body)
+}
+
+/// GETs `target` with the session's cookies.
+async fn download_media<T: Transport + 'static>(
+    live: &Live<T>,
+    target: &str,
+) -> Result<Vec<u8>, String> {
+    match url::Url::parse(target) {
         Ok(parsed) if matches!(parsed.scheme(), "https" | "http") => live
             .api
             .transport()
@@ -882,7 +973,20 @@ async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
         Ok(parsed) => Err(format!("unsupported scheme {}", parsed.scheme())),
         Err(e) => Err(format!("bad URL: {e}")),
     }
-    .and_then(|body| e2ee::media_plain(key.as_ref(), body));
+}
+
+/// Downloads a picture for the UI (avatars, thumbnails, stickers) with the session's cookies.
+async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
+    // An E2EE file URL is fetched without its key and decrypted with it.
+    let (target, key) = match e2ee::media_target(&url) {
+        Ok(t) => t,
+        Err(reason) => return live.emit(ClientEvent::MediaFailed { url, reason }),
+    };
+    // The disk cache holds the body as served (still encrypted for an E2EE file).
+    let cache = media_cache::MediaCache::global();
+    let result = fetch_body(&live, cache, &url, &target)
+        .await
+        .and_then(|body| e2ee::media_plain(key.as_ref(), body));
     live.emit(match result {
         Ok(bytes) => ClientEvent::MediaLoaded { url, bytes },
         Err(reason) => {
@@ -1396,6 +1500,15 @@ impl<P: Platform> Runner<P> {
         })
         .await
         .unwrap_or_else(|_| e2ee::E2ee::open(None, &session.uid, None));
+        let list_cache = match sync_root.clone() {
+            Some(root) => {
+                let uid = session.uid.clone();
+                tokio::task::spawn_blocking(move || list_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_else(|_| zalo_client::list_cache::ListCache::new())
+            }
+            None => zalo_client::list_cache::ListCache::new(),
+        };
         let live = Arc::new(Live {
             uid: session.uid.clone(),
             imei: device.imei.clone(),
@@ -1410,6 +1523,7 @@ impl<P: Platform> Runner<P> {
             codec,
             events: self.events.clone(),
             names: Mutex::new(Names::new()),
+            list_cache: Mutex::new(list_cache),
             recent: Mutex::new(VecDeque::new()),
             receipts,
             seen_sent: Mutex::default(),
@@ -1575,6 +1689,7 @@ impl<P: Platform> Runner<P> {
                 if let Err(e) = HistoryStore::open(HistoryStore::dir_in(&root, &uid)).clear() {
                     log::warn!("cannot remove the synced history: {e}");
                 }
+                list_store::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
                 }
@@ -1993,6 +2108,10 @@ impl<P: Platform> Runner<P> {
                 }
             }
             RealtimeEvent::Control(c) if contacts::handles(&c) => {
+                if c.act_type == "fr" {
+                    live.list_cache().invalidate_friends();
+                    live.save_list_cache();
+                }
                 contacts::control(&live, &c);
             }
             RealtimeEvent::Control(c) if group_tools::handles(&c) => {
@@ -2008,10 +2127,20 @@ impl<P: Platform> Runner<P> {
     }
 }
 
+/// A group changed (members, name, settings): its cached info is stale
+/// ([`zalo_client::list_cache::ListCache::invalidate_group`]).
+fn stale_group<T: Transport + 'static>(live: &Arc<Live<T>>, c: &zalo_realtime::ControlEvent) {
+    if let Some(group) = zalo_client::content::group_event_group(&c.data) {
+        live.list_cache().invalidate_group(&group);
+        live.save_list_cache();
+    }
+}
+
 /// A `group` control (cmd 601): a new group is listed before its lines (added to it, or created
 /// elsewhere); group administration follows it (which also re-keys an E2EE group's sender key
 /// when members leave or are removed); then the log's system line.
 fn group_control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &zalo_realtime::ControlEvent) {
+    stale_group(live, c);
     if c.act == "join" {
         group_create::joined(live, &c.data);
     }

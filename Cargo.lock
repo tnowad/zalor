@@ -7618,6 +7618,7 @@ dependencies = [
  "interprocess",
  "ksni",
  "log",
+ "md-5",
  "notify-rust",
  "pollster",
  "qrcode",

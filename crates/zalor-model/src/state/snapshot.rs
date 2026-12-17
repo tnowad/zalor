@@ -125,10 +125,32 @@ impl State {
                 self.ingest(&cached.conv, message, false);
             }
             self.prune_window(&cached.conv);
-            // More history may exist; the first open fetches the fresh page and its cursor.
-            self.windows.entry(cached.conv).or_default().has_older = true;
+            // More history may exist. The first open fetches the fresh page and its cursor,
+            // unless the server's chat list turns out to end at the cached newest message
+            // (`restored_tip`, see `State::verify_restored_windows`).
+            let window = self.windows.entry(cached.conv).or_default();
+            window.has_older = true;
+            window.restored_tip = window.newest_server_ts();
         }
         self.changes += 1;
+    }
+
+    /// The first chat list from the server after a restore: a restored window whose newest
+    /// message is the list's last message for the conversation is up to date, so opening it
+    /// asks for nothing. The tip is dropped either way: anything that arrives later (live
+    /// messages) cannot prove the cached page has no gap.
+    pub(crate) fn verify_restored_windows(&mut self, list: &[Conversation]) {
+        for incoming in list {
+            let Some(window) = self.windows.get_mut(&incoming.id) else {
+                continue;
+            };
+            let Some(tip) = window.restored_tip.take() else {
+                continue;
+            };
+            if !window.requested && incoming.last_message.as_ref().is_some_and(|p| p.ts == tip) {
+                window.requested = true;
+            }
+        }
     }
 
     /// Counts changes worth saving (see [`Snapshot`]); equal values mean nothing to save.

@@ -47,6 +47,7 @@ zalo-call.workspace = true
 zalo-call-media = { path = "../../crates/zalo-call-media" }
 zalor-audio.workspace = true
 base64.workspace = true
+md-5.workspace = true
 # In-app backup: reading Zalo PC backups (src/backup.rs), and zalor's own archive.
 zalo-backup.workspace = true
 flate2.workspace = true

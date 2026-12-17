@@ -1104,7 +1104,10 @@ impl State {
                     self.put_profile(p, true);
                 }
             }
-            ClientEvent::ConversationsLoaded(list) => self.merge_conversations(list),
+            ClientEvent::ConversationsLoaded(list) => {
+                self.verify_restored_windows(&list);
+                self.merge_conversations(list);
+            }
             ClientEvent::GroupTopMembers(groups) => self.set_top_members(groups),
             ClientEvent::MessageDeleted { conv, msg } => self.message_deleted(&conv, &msg),
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),

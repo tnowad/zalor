@@ -1997,6 +1997,90 @@ fn snapshot_restores_the_chat_list_and_messages_without_a_network_round() {
     assert_eq!(after, sorted, "no reordering");
 }
 
+/// A restored conversation whose newest cached message is the one the server's chat list ends
+/// with needs no history request on open (the PC client's cache-verify rule); one the list is
+/// ahead of, or that a live message touched first, still does.
+#[test]
+fn a_verified_cached_page_is_not_fetched_on_open() {
+    let mut s = signed_in();
+    for name in ["a", "b"] {
+        s.apply(ClientEvent::HistoryLoaded {
+            conv: conv(name),
+            messages: (0..5)
+                .map(|i| incoming(&format!("{name}{i}"), "alice", 1000 + i, "t"))
+                .collect(),
+            has_older: true,
+        });
+    }
+    let snapshot = s.snapshot(50).expect("signed in");
+    let list_with = |name: &str, ts: i64| {
+        let mut c = direct(name, "alice", ts);
+        c.last_message = Some(Preview {
+            sender: UserId::new("alice"),
+            text: "t".into(),
+            ts: Timestamp(ts),
+        });
+        c
+    };
+    let asks = |commands: &[Command]| {
+        commands
+            .iter()
+            .any(|c| matches!(c, Command::LoadHistory { before: None, .. }))
+    };
+
+    // Before the server's list is in, nothing is known: open fetches.
+    let mut fresh = State::new();
+    fresh.apply(ClientEvent::Restored(Box::new(snapshot.clone())));
+    assert!(asks(&fresh.open_conversation(&conv("a"))));
+
+    let mut fresh = State::new();
+    fresh.apply(ClientEvent::Restored(Box::new(snapshot)));
+    // `a` ends at the cached message; `b` has a newer one.
+    fresh.apply(ClientEvent::ConversationsLoaded(vec![
+        list_with("a", 1004),
+        list_with("b", 1010),
+    ]));
+    let commands = fresh.open_conversation(&conv("a"));
+    assert!(!asks(&commands), "{commands:?}");
+    assert_eq!(texts(&fresh, "a").len(), 5, "the cached page is shown");
+    assert!(
+        fresh.messages(&conv("a")).unwrap().has_older(),
+        "paging back works"
+    );
+    assert!(asks(&fresh.open_conversation(&conv("b"))));
+}
+
+/// A live message that arrives before the list cannot prove the cached page has no gap.
+#[test]
+fn a_live_message_before_the_list_keeps_the_fetch() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: conv("a"),
+        messages: vec![incoming("a1", "alice", 1000, "t")],
+        has_older: true,
+    });
+    let snapshot = s.snapshot(50).expect("signed in");
+    let mut fresh = State::new();
+    fresh.apply(ClientEvent::Restored(Box::new(snapshot)));
+    fresh.apply(ClientEvent::MessageReceived {
+        conv: conv("a"),
+        message: incoming("a9", "alice", 1900, "live"),
+    });
+    let mut c = direct("a", "alice", 1900);
+    c.last_message = Some(Preview {
+        sender: UserId::new("alice"),
+        text: "live".into(),
+        ts: Timestamp(1900),
+    });
+    fresh.apply(ClientEvent::ConversationsLoaded(vec![c]));
+    assert!(
+        fresh
+            .open_conversation(&conv("a"))
+            .iter()
+            .any(|c| matches!(c, Command::LoadHistory { before: None, .. }))
+    );
+}
+
 #[test]
 fn snapshot_of_another_account_is_ignored() {
     let s = signed_in();

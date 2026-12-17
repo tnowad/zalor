@@ -16,6 +16,7 @@ use crate::api::{
 use crate::codec::SessionCodec;
 use crate::error::Result;
 use crate::http::{ApiClient, Transport};
+use crate::list_cache::ListCache;
 
 fn parse<T: DeserializeOwned>(v: Value) -> Result<T> {
     Ok(from_value_lenient(v)?)
@@ -307,12 +308,42 @@ pub async fn fetch_chat_list<T: Transport>(
     client: &ApiClient<T>,
     codec: &SessionCodec,
 ) -> Result<ChatList> {
-    let (group_list, group_info, groups) = fetch_groups(client, codec).await?;
-    let group_ids = parse::<GroupList>(group_list.clone())
-        .map(|l| l.grid_ver_map.into_keys().collect())
-        .unwrap_or_default();
+    fetch_chat_list_cached(client, codec, &ListCache::new(), 0)
+        .await
+        .map(|(list, _)| list)
+}
+
+/// [`fetch_chat_list`] that skips what `prior` already has ([`crate::list_cache`]): the group
+/// list inside its 7 days, the info of groups whose version did not change, the friend list
+/// inside 36 hours. Returns the list and the cache to keep for the next load. `now_ms` is the
+/// time (ms since the epoch); with an empty `prior` every call is made, as before.
+pub async fn fetch_chat_list_cached<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    prior: &ListCache,
+    now_ms: u64,
+) -> Result<(ChatList, ListCache)> {
+    let mut cache = prior.clone().compatible();
+    let mut group_list = Value::Null;
+    let mut group_info = Value::Null;
+    if !cache.groups_fresh(now_ms) {
+        group_list = refresh_group_list(client, codec, &mut cache, now_ms).await?;
+    }
+    fetch_group_infos(client, codec, &mut cache, &mut group_info).await;
     let last_msgs = client.call_api_raw(&GetLastMsgs::default(), codec).await?;
-    let friend_list = client.call_api_raw(&GetFriends::default(), codec).await?;
+    let last: LastMsgs = parse(last_msgs.clone())?;
+    // A group the cached list does not have (joined since): read the list again. A group the
+    // account left is listed here too, and costs this one call each time.
+    if group_list.is_null()
+        && last
+            .group_msgs
+            .iter()
+            .any(|m| !cache.group_ids.contains_key(m.id_to.as_str()))
+    {
+        group_list = refresh_group_list(client, codec, &mut cache, now_ms).await?;
+        fetch_group_infos(client, codec, &mut cache, &mut group_info).await;
+    }
+    let (friend_list, friends) = friends_cached(client, codec, &mut cache, now_ms).await?;
     let pinned = optional(
         "pinconvers/list",
         client.call_api_raw(&ListPinned, codec).await,
@@ -329,9 +360,9 @@ pub async fn fetch_chat_list<T: Transport>(
         "conv/getUnreadMark",
         client.call_api_raw(&GetUnreadMarks, codec).await,
     );
-    Ok(ChatList {
-        last: parse(last_msgs.clone())?,
-        friends: parse(friend_list.clone())?,
+    let chat_list = ChatList {
+        last,
+        friends,
         state: ConvState::parse(&pinned, &hidden, &archived, &unread_marks),
         group_list,
         group_info,
@@ -341,9 +372,70 @@ pub async fn fetch_chat_list<T: Transport>(
         hidden,
         archived,
         unread_marks,
-        group_ids,
-        groups,
-    })
+        group_ids: cache.group_ids.keys().cloned().collect(),
+        groups: cache.groups.clone(),
+    };
+    Ok((chat_list, cache))
+}
+
+/// `getlg/v4`: records the answer in `cache` and returns it raw.
+async fn refresh_group_list<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    cache: &mut ListCache,
+    now_ms: u64,
+) -> Result<Value> {
+    let raw = client.call_api_raw(&GetGroupList, codec).await?;
+    let list: GroupList = parse(raw.clone())?;
+    cache.apply_group_list(&list, now_ms);
+    Ok(raw)
+}
+
+/// `getmg-v2` for the groups that need it. A failure leaves them out, as a failed call does
+/// elsewhere in the list; they are asked for again at the next load.
+async fn fetch_group_infos<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    cache: &mut ListCache,
+    raw: &mut Value,
+) {
+    let need = cache.groups_to_fetch();
+    if need.is_empty() {
+        return;
+    }
+    match client
+        .call_api_raw(&GetGroupInfo::all(need.iter()), codec)
+        .await
+    {
+        Ok(answer) => {
+            match parse::<GroupInfoResp>(answer.clone()) {
+                Ok(info) => cache.store_groups(info.grid_info_map),
+                Err(e) => log::warn!("chat list: unexpected getmg-v2 shape: {e}"),
+            }
+            *raw = answer;
+        }
+        Err(e) => log::warn!("chat list: getmg-v2 failed, continuing without it: {e}"),
+    }
+}
+
+/// The friend list: the cached one while fresh and readable, else `getfriends`.
+async fn friends_cached<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    cache: &mut ListCache,
+    now_ms: u64,
+) -> Result<(Value, Vec<Profile>)> {
+    if cache.friends_fresh(now_ms)
+        && let Some(raw) = cache.friends.clone()
+        && let Ok(friends) = parse::<Vec<Profile>>(raw.clone())
+    {
+        return Ok((raw, friends));
+    }
+    let raw = client.call_api_raw(&GetFriends::default(), codec).await?;
+    let friends = parse(raw.clone())?;
+    cache.friends = Some(raw.clone());
+    cache.friends_fetched_ms = now_ms;
+    Ok((raw, friends))
 }
 
 /// One conversation of the chat list.
@@ -634,6 +726,20 @@ impl Names {
             }
         }
         out
+    }
+
+    /// Records a mini profile read earlier (the persisted list cache): the name, the account
+    /// type, and that the user was already asked for, so the chat list does not ask again.
+    pub fn seed_profiled(&mut self, uid: &str, name: &str, official: bool, verified: bool) {
+        self.insert_user(uid, name);
+        self.asked_users.insert(uid.to_owned());
+        self.profiled.insert(uid.to_owned());
+        if official {
+            self.official.insert(uid.to_owned());
+        }
+        if verified {
+            self.verified.insert(uid.to_owned());
+        }
     }
 
     /// Records a name. Empty names are ignored. Returns whether it was new

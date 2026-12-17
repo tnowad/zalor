@@ -23,6 +23,11 @@ pub struct MessageWindow {
     pub(crate) has_older: bool,
     pub(crate) loading_older: bool,
     pub(crate) requested: bool,
+    /// Set when the window was restored from the cache: the time of its newest server
+    /// message. If the chat list the server then sends ends at the same message, the cached
+    /// page is current and opening the conversation needs no history request (the PC client
+    /// reads the same page from its local store, `MessageCache.getLastMessagesAndLoadVerify`).
+    pub(crate) restored_tip: Option<Timestamp>,
     pub(crate) rev: u64,
     pub(crate) notice: Option<String>,
 }
@@ -81,6 +86,15 @@ impl MessageWindow {
     /// are skipped: those made from group events carry a local id the server does not know.
     pub fn oldest_server_id(&self) -> Option<&MsgId> {
         self.items.values().find_map(cursor_id)
+    }
+
+    /// The time of [`Self::newest_server_id`]'s message.
+    pub(crate) fn newest_server_ts(&self) -> Option<Timestamp> {
+        self.items
+            .values()
+            .rev()
+            .find(|m| cursor_id(m).is_some())
+            .map(|m| m.ts)
     }
 
     /// The newest message the server knows, used for read receipts (notices skipped).
