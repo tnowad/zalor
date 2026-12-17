@@ -349,6 +349,7 @@ impl EditDialog {
                     ui.label(RichText::new(t("myprofile.save_ask")).size(15.0).color(p.text));
                     ui.add_space(8.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+    #[allow(clippy::too_many_lines)]
                         if ui
                             .add_enabled(
                                 !saving,

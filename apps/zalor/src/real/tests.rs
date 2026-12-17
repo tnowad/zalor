@@ -113,7 +113,7 @@ fn stored_session(device: &DeviceId) -> Session {
         socket_settings: None,
         send2me_id: None,
         extra_ver: None,
-        task_setting: None,
+        task_setting: Some(serde_json::json!({"enable_feature": 1})),
     }
 }
 
@@ -606,7 +606,7 @@ fn qr_login_reaches_the_chat_list() {
             200,
             &ok(
                 &json!({"uid": UID, "zpw_enk": ENK, "zpw_service_map_v3": service_map(),
-                "zpw_ws": [WS], "settings": {"features": {"socket": {"ping_interval": 60000}}}}),
+                "zpw_ws": [WS], "settings": {"features": {"socket": {"ping_interval": 60000}, "task_setting": {"enable_feature": 1}}}}),
             ),
         );
         me_reply(http);
