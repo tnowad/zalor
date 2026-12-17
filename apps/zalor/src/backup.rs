@@ -7,9 +7,15 @@
 //!    ([`zalo_backup::messages`]), merged into `imported-history.json` in the data directory and
 //!    shown in their conversations at once. The file is read again at every start
 //!    ([`restore_history`]), so the history stays after the import. Only text is imported.
-//! 2. **Export and restore zalor's own data**: the chat cache, the imported history and
-//!    `settings.json`, in one gzip-compressed JSON file ([`write_archive`], [`read_archive`]).
-//!    The login session and everything else in the data directory are never put in it.
+//! 2. **Export and restore zalor's own data**: the per-account chat caches
+//!    (`chat-cache/<uid>.json`, plus the single `chat-cache.json` of earlier versions), the
+//!    imported history and `settings.json`, in one gzip-compressed JSON file ([`write_archive`],
+//!    [`read_archive`]). The login session and everything else in the data directory are never put
+//!    in it. The other per-account caches (`list-cache`, `settings-cache`, `sticker-store`,
+//!    `search-index`, `download-index`, `queues`, the media cache) are derived from the server or
+//!    from this machine's files and are rebuilt by the next sign-in, so they stay out: restoring a
+//!    stale copy would only delay their version checks, and the download index points at paths
+//!    that do not exist on another computer.
 //!
 //! The pieces that touch no window or model ([`History`], the archive) are plain functions and
 //! have their own tests.
@@ -37,6 +43,8 @@ use crate::settings::{Settings, SharedSettings};
 pub const HISTORY_FILE: &str = "imported-history.json";
 /// The chat cache's file name ([`crate::cache`]).
 const CACHE_FILE: &str = "chat-cache.json";
+/// The per-account chat caches' directory in the data directory ([`crate::cache::path_for`]).
+const CACHE_DIR: &str = "chat-cache";
 const ARCHIVE_FORMAT: &str = "zalor-backup";
 const ARCHIVE_VERSION: u32 = 1;
 /// Messages per `HistoryLoaded` event when the history is put into the model.
@@ -224,13 +232,27 @@ pub enum Place {
     Config,
 }
 
-/// The files an archive may hold. Nothing else is ever written or read, so the session and
-/// other secrets in the data directory stay out, and a hostile archive cannot name a path.
-pub const ARCHIVE_FILES: &[(&str, Place)] = &[
+/// The fixed files an archive may hold, besides the per-account chat caches ([`place_of`]).
+const ARCHIVE_FILES: &[(&str, Place)] = &[
     (CACHE_FILE, Place::Data),
     (HISTORY_FILE, Place::Data),
     ("settings.json", Place::Config),
 ];
+
+/// Where an archive entry goes, or `None` for a name that is not allowed. Nothing else is ever
+/// written or read, so the session and other secrets in the data directory stay out, and a
+/// hostile archive cannot name a path (a cache name is `chat-cache/<plain id>.json` only).
+pub fn place_of(name: &str) -> Option<Place> {
+    if let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| *n == name) {
+        return Some(*place);
+    }
+    let uid = name
+        .strip_prefix(CACHE_DIR)?
+        .strip_prefix('/')?
+        .strip_suffix(".json")?;
+    crate::cache::path_for(Path::new(""), uid)?;
+    Some(Place::Data)
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum ArchiveError {
@@ -260,7 +282,7 @@ pub fn write_archive(files: &[(String, Vec<u8>)], created_ms: i64) -> io::Result
         created_ms,
         files: files
             .iter()
-            .filter(|(name, _)| ARCHIVE_FILES.iter().any(|(n, _)| n == name))
+            .filter(|(name, _)| place_of(name).is_some())
             .map(|(name, data)| (name.clone(), STANDARD.encode(data)))
             .collect(),
     };
@@ -270,7 +292,7 @@ pub fn write_archive(files: &[(String, Vec<u8>)], created_ms: i64) -> io::Result
     gz.finish()
 }
 
-/// Unpacks an archive into `(name, bytes)` of the files in [`ARCHIVE_FILES`].
+/// Unpacks an archive into `(name, bytes)` of the files [`place_of`] allows.
 pub fn read_archive(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError> {
     let mut json = Vec::new();
     flate2::read::GzDecoder::new(bytes)
@@ -291,7 +313,7 @@ pub fn read_archive(bytes: &[u8]) -> Result<Vec<(String, Vec<u8>)>, ArchiveError
     let mut files = Vec::new();
     for (name, data) in archive.files {
         // Unknown names are ignored, not trusted.
-        if !ARCHIVE_FILES.iter().any(|(n, _)| *n == name) {
+        if place_of(&name).is_none() {
             continue;
         }
         let data = STANDARD
@@ -320,27 +342,43 @@ impl Dirs {
 
 /// Reads the files an archive would hold from `dirs`. Missing files are left out.
 pub fn collect_files(dirs: &Dirs) -> Vec<(String, Vec<u8>)> {
-    ARCHIVE_FILES
+    let mut files: Vec<(String, Vec<u8>)> = ARCHIVE_FILES
         .iter()
         .filter_map(|(name, place)| {
             let bytes = fs::read(dirs.of(*place)?.join(name)).ok()?;
             Some(((*name).to_owned(), bytes))
         })
-        .collect()
+        .collect();
+    if let Some(data) = &dirs.data
+        && let Ok(entries) = fs::read_dir(data.join(CACHE_DIR))
+    {
+        let mut caches: Vec<(String, Vec<u8>)> = entries
+            .filter_map(Result::ok)
+            .filter_map(|e| {
+                let file = e.file_name().into_string().ok()?;
+                let name = format!("{CACHE_DIR}/{file}");
+                place_of(&name)?;
+                Some((name, fs::read(e.path()).ok()?))
+            })
+            .collect();
+        caches.sort();
+        files.extend(caches);
+    }
+    files
 }
 
 /// Writes unpacked archive files into `dirs`.
 pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
     for (name, data) in files {
-        let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| n == name) else {
+        let Some(place) = place_of(name) else {
             continue;
         };
-        let Some(dir) = dirs.of(*place) else {
+        let Some(dir) = dirs.of(place) else {
             continue;
         };
-        fs::create_dir_all(dir)?;
-        zalo_client::session::write_private_with(&dir.join(name), data, false)
-            .map_err(io::Error::other)?;
+        let path = dir.join(name);
+        fs::create_dir_all(path.parent().unwrap_or(dir))?;
+        zalo_client::session::write_private_with(&path, data, false).map_err(io::Error::other)?;
     }
     Ok(())
 }
@@ -510,7 +548,9 @@ impl BackupRunner {
         // Into the running app: no restart needed.
         for (name, data) in &files {
             match name.as_str() {
-                CACHE_FILE => {
+                // The signed-in account's own cache is applied; another account's is ignored by
+                // the model (it stays on disk for that account's next sign-in).
+                n if n == CACHE_FILE || n.starts_with("chat-cache/") => {
                     if let Ok(snapshot) = serde_json::from_slice(data) {
                         let mut core = self.model.lock();
                         let follow_ups = core
@@ -698,6 +738,58 @@ mod tests {
     }
 
     #[test]
+    fn per_account_caches_are_archived_and_nothing_else_is_named() {
+        for ok in [
+            "chat-cache/123.json",
+            "chat-cache/a_b.json",
+            "chat-cache.json",
+        ] {
+            assert_eq!(place_of(ok), Some(Place::Data), "{ok}");
+        }
+        for bad in [
+            "chat-cache/../session.json",
+            "chat-cache/a/b.json",
+            "chat-cache/.json",
+            "chat-cache/x.txt",
+            "list-cache/123.json",
+            "download-index/123.json",
+            "/chat-cache/123.json",
+        ] {
+            assert_eq!(place_of(bad), None, "{bad}");
+        }
+        let root = temp("percache");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: None,
+        };
+        let data = dirs.data.as_ref().unwrap();
+        fs::create_dir_all(data.join("chat-cache")).unwrap();
+        fs::write(data.join("chat-cache/1.json"), b"one").unwrap();
+        fs::write(data.join("chat-cache/2.json"), b"two").unwrap();
+        fs::write(data.join("chat-cache/notes.txt"), b"skip").unwrap();
+        fs::create_dir_all(data.join("list-cache")).unwrap();
+        fs::write(data.join("list-cache/1.json"), b"derived").unwrap();
+        let files = collect_files(&dirs);
+        let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
+        assert_eq!(names, ["chat-cache/1.json", "chat-cache/2.json"]);
+        let back = read_archive(&write_archive(&files, 1).unwrap()).unwrap();
+        assert_eq!(back, files);
+        // Restoring into an empty data directory recreates the per-account files.
+        let fresh = Dirs {
+            data: Some(root.join("fresh")),
+            config: None,
+        };
+        write_files(&fresh, &back).unwrap();
+        let fresh_data = fresh.data.as_ref().unwrap();
+        assert_eq!(
+            fs::read(fresh_data.join("chat-cache/2.json")).unwrap(),
+            b"two"
+        );
+        assert!(!fresh_data.join("list-cache").exists());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
     fn foreign_and_newer_archives_are_refused() {
         assert!(matches!(
             read_archive(b"hello"),
@@ -785,13 +877,22 @@ mod tests {
             },
             dirs.config.clone(),
         );
-        // A cache file the app wrote earlier, and a session file that must stay out.
-        fs::create_dir_all(dirs.data.as_ref().unwrap()).unwrap();
-        fs::write(
-            dirs.data.as_ref().unwrap().join("chat-cache.json"),
-            b"not a snapshot",
-        )
-        .unwrap();
+        // Cache files the app wrote earlier (two accounts), derived caches and a session file
+        // that must stay out.
+        let data = dirs.data.as_ref().unwrap();
+        fs::create_dir_all(data.join("chat-cache")).unwrap();
+        fs::write(data.join("chat-cache/me.json"), b"not a snapshot").unwrap();
+        fs::write(data.join("chat-cache/other.json"), b"other").unwrap();
+        for derived in [
+            "list-cache",
+            "settings-cache",
+            "sticker-store",
+            "search-index",
+            "download-index",
+        ] {
+            fs::create_dir_all(data.join(derived)).unwrap();
+            fs::write(data.join(derived).join("me.json"), b"derived").unwrap();
+        }
         fs::write(
             dirs.data.as_ref().unwrap().join("session.json"),
             b"SECRET COOKIES",
@@ -852,12 +953,17 @@ mod tests {
             .collect();
         assert_eq!(
             names,
-            ["chat-cache.json", "imported-history.json", "settings.json"]
+            [
+                "chat-cache/me.json",
+                "chat-cache/other.json",
+                "imported-history.json",
+                "settings.json"
+            ]
         );
 
         // Lose the data, then restore into a fresh app.
         fs::remove_file(history_path(dirs.data.as_ref().unwrap())).unwrap();
-        fs::remove_file(dirs.data.as_ref().unwrap().join("chat-cache.json")).unwrap();
+        fs::remove_dir_all(dirs.data.as_ref().unwrap().join("chat-cache")).unwrap();
         let fresh = SharedSettings::new(Settings::default(), dirs.config.clone());
         let (fresh_runner, fresh_model) = new_runner(&dirs, &fresh);
         fresh_runner.start(BackupRequest::Restore { path: archive });
