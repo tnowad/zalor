@@ -13,8 +13,8 @@ use std::time::{Duration, Instant};
 use zalo_client::Transport;
 use zalor_model::ClientEvent;
 
-use super::Live;
 use super::platform::Platform;
+use super::{Live, download_index};
 
 /// The largest file downloaded (videos and documents; Zalo's own limit is 1 GB).
 const MAX_FILE_BYTES: usize = 1024 * 1024 * 1024;
@@ -88,7 +88,8 @@ async fn fetch_plain<T: Transport + 'static>(live: &Live<T>, url: &str) -> Resul
 }
 
 /// Downloads `url` and saves it as `name` in the downloads folder (`open` false), or into the
-/// open folder and hands it to the system's app (`open` true).
+/// open folder and hands it to the system's app (`open` true). A URL downloaded before, whose
+/// file is still there ([`download_index`]), is not downloaded again.
 pub(super) async fn download<T: Transport + 'static, P: Platform>(
     live: Arc<Live<T>>,
     platform: Arc<P>,
@@ -97,22 +98,50 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
     open: bool,
 ) {
     let result = async {
-        let bytes = fetch(&live, &url).await?;
         let dir = if open {
-            platform.open_dir()
+            // `media/<uid>/ZaloDownloads` like the original, else the platform's folder.
+            live.sync_root
+                .as_deref()
+                .and_then(|root| download_index::downloads_dir(root, &live.uid))
+                .unwrap_or_else(|| platform.open_dir())
         } else {
             platform
                 .downloads_dir()
                 .ok_or("there is no downloads folder")?
         };
         let name = safe_name(&name);
-        let platform = platform.clone();
+        let known = known_file(&live, &url).await;
+        // Opening reuses any indexed copy; saving reuses one already in the downloads folder
+        // and copies one kept elsewhere.
+        let reuse = known
+            .clone()
+            .filter(|p| open || p.parent() == Some(dir.as_path()));
+        let bytes = match (&reuse, known) {
+            (Some(_), _) => None,
+            (None, Some(from)) => {
+                let read = tokio::task::spawn_blocking(move || std::fs::read(from))
+                    .await
+                    .map_err(|e| format!("file task failed: {e}"))?;
+                Some(read.map_err(|e| format!("cannot read the downloaded file: {e}"))?)
+            }
+            (None, None) => Some(fetch(&live, &url).await?),
+        };
+        let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
         tokio::task::spawn_blocking(move || {
-            std::fs::create_dir_all(&dir)
-                .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
-            let path = unique_path(&dir, &name);
-            std::fs::write(&path, &bytes)
-                .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+            let path = match (reuse, bytes) {
+                (Some(path), _) => path,
+                (None, Some(bytes)) => {
+                    std::fs::create_dir_all(&dir)
+                        .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
+                    let path = unique_path(&dir, &name);
+                    std::fs::write(&path, &bytes)
+                        .map_err(|e| format!("cannot write {}: {e}", path.display()))?;
+                    // A file in the user's own folder is theirs: it does not expire.
+                    remember(&live, &url, &path, bytes.len() as u64, !open);
+                    path
+                }
+                (None, None) => return Err("nothing to save".to_owned()),
+            };
             if open {
                 platform.open_path(&path)?;
             }
@@ -133,6 +162,41 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
             ClientEvent::FileFailed { url, reason }
         }
     });
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(super::map::now().millis()).unwrap_or(0)
+}
+
+/// The file `url` was downloaded to before, if the index still has it. Expired kept files are
+/// deleted on the way ([`download_index::SHELF_LIFE_MS`]).
+async fn known_file<T: Transport + 'static>(live: &Live<T>, url: &str) -> Option<PathBuf> {
+    let root = live.sync_root.clone()?;
+    let (uid, url) = (live.uid.clone(), url.to_owned());
+    tokio::task::spawn_blocking(move || {
+        let mut index = download_index::load(&root, &uid);
+        let before = index.clone();
+        for path in index.prune(now_ms()) {
+            let _ = std::fs::remove_file(path);
+        }
+        if index != before {
+            download_index::save(&root, &uid, &index);
+        }
+        index.lookup(&url, now_ms())
+    })
+    .await
+    .ok()
+    .flatten()
+}
+
+/// Records a downloaded file in the index (`saved`: it is in the user's own folder).
+fn remember<T>(live: &Live<T>, url: &str, path: &Path, size: u64, saved: bool) {
+    let Some(root) = live.sync_root.as_deref() else {
+        return;
+    };
+    let mut index = download_index::load(root, &live.uid);
+    index.record(url, path, size, saved, now_ms());
+    download_index::save(root, &live.uid, &index);
 }
 
 /// Where the video at `url` goes: a file of its own in the temp folder, so two videos never

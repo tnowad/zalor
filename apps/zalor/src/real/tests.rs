@@ -1023,7 +1023,13 @@ fn files_are_opened_and_saved() {
     assert!(h.state.is_downloading(video));
     h.send(open);
     h.run_until("opened", |s, _| !s.is_downloading(video));
-    let opened = h.dir.path().join("open").join("video.mp4");
+    let opened = h
+        .dir
+        .path()
+        .join("media")
+        .join(UID)
+        .join("ZaloDownloads")
+        .join("video.mp4");
     assert_eq!(std::fs::read(&opened).unwrap(), b"mp4 bytes");
     assert_eq!(h.state.info(), None, "opening says nothing");
 
@@ -2227,6 +2233,7 @@ mod chat_list;
 mod e2ee;
 mod group_create;
 mod list_cache;
+mod media_rules;
 mod message_actions;
 mod row_sync;
 

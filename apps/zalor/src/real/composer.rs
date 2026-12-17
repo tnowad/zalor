@@ -34,7 +34,7 @@ use zalor_model::{
     StyleKind, TextStyle, UserId,
 };
 
-use super::{Live, map};
+use super::{Live, map, sticker_store};
 
 /// Sticker packs whose names and icons are fetched (the panel shows the first ones).
 const MAX_PACKS: usize = 40;
@@ -504,11 +504,44 @@ fn sticker_info(d: &StickerDetail) -> Option<StickerInfo> {
     })
 }
 
+/// The stored sticker store of this session's account (empty without a data directory).
+fn sticker_store<T>(live: &Live<T>) -> sticker_store::StickerStore {
+    live.sync_root
+        .as_deref()
+        .map(|root| sticker_store::load(root, &live.uid))
+        .unwrap_or_default()
+}
+
+fn save_sticker_store<T>(live: &Live<T>, store: &sticker_store::StickerStore) {
+    if let Some(root) = live.sync_root.as_deref() {
+        sticker_store::save(root, &live.uid, store);
+    }
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(map::now().millis()).unwrap_or(0)
+}
+
 async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
     let mine = match live.api.call_api(&GetMyStickerPacks, &live.codec).await {
         Ok(r) => r,
         Err(e) => return failed(&live, ComposerLoad::StickerPacks, e),
     };
+    // The list version stands in for `ver_sticker_cate_list`: an unchanged list under a day
+    // old is shown from the store, without the per-pack calls.
+    let list_version = mine.version.to_string();
+    let mut store = sticker_store(&live);
+    if let Some(stored) = store.packs_fresh(&list_version, now_ms()) {
+        let packs = stored
+            .iter()
+            .map(|p| StickerPack {
+                id: p.id,
+                name: p.name.clone(),
+                icon_url: p.icon_url.clone(),
+            })
+            .collect();
+        return live.emit(ClientEvent::StickerPacksLoaded(packs));
+    }
     let ids: Vec<u64> = mine
         .sticker_cates
         .iter()
@@ -545,20 +578,71 @@ async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
             icon_url,
         });
     }
+    store.set_packs(
+        &list_version,
+        packs
+            .iter()
+            .map(|p| sticker_store::StoredPack {
+                id: p.id,
+                name: p.name.clone(),
+                icon_url: p.icon_url.clone(),
+            })
+            .collect(),
+        now_ms(),
+    );
+    save_sticker_store(&live, &store);
     live.emit(ClientEvent::StickerPacksLoaded(packs));
 }
 
 async fn load_pack<T: Transport + 'static>(live: Arc<Live<T>>, pack: u64) {
+    let mut store = sticker_store(&live);
+    if let Some(stored) = store.pack_fresh(pack, now_ms()) {
+        let stickers = stored.iter().map(stored_info).collect();
+        return live.emit(ClientEvent::StickersLoaded { pack, stickers });
+    }
     match live
         .api
         .call_api(&GetPackStickers { cid: pack }, &live.codec)
         .await
     {
-        Ok(list) => live.emit(ClientEvent::StickersLoaded {
-            pack,
-            stickers: list.iter().filter_map(sticker_info).collect(),
-        }),
+        Ok(list) => {
+            let items: Vec<sticker_store::StoredSticker> = list
+                .iter()
+                .filter_map(|d| {
+                    let i = sticker_info(d)?;
+                    Some(sticker_store::StoredSticker {
+                        id: i.id,
+                        cate_id: i.cate_id,
+                        kind: i.kind,
+                        url: i.url,
+                        sprite_url: i.sprite_url,
+                        text: i.text,
+                        checksum: d.checksum.clone(),
+                    })
+                })
+                .collect();
+            let stickers = items.iter().map(stored_info).collect();
+            store.set_pack(pack, items, now_ms());
+            save_sticker_store(&live, &store);
+            live.emit(ClientEvent::StickersLoaded { pack, stickers });
+        }
         Err(e) => failed(&live, ComposerLoad::Stickers(pack), e),
+    }
+}
+
+/// A stored sticker as the model's; its sprite sheet's checksum is registered for
+/// [`sticker_store::download_verified`] on the way.
+fn stored_info(s: &sticker_store::StoredSticker) -> StickerInfo {
+    if let Some(url) = &s.sprite_url {
+        sticker_store::checks().register(url, &s.checksum);
+    }
+    StickerInfo {
+        id: s.id,
+        cate_id: s.cate_id,
+        kind: s.kind,
+        url: s.url.clone(),
+        sprite_url: s.sprite_url.clone(),
+        text: s.text.clone(),
     }
 }
 

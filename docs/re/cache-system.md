@@ -334,14 +334,14 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Non-friend mini profiles | before: `getminiprofiles` every start. (this change) persisted, reused for 1 day (deviation: the original has no single constant). | **partial** |
 | Names learned from messages | in memory (`Names`), plus the snapshot's `profiles` | **partial** |
 | Settings and labels (`convlabel`, mutes, nicknames, quick messages) | fetched in the background on every login, no versions sent | **missing** |
-| Stickers / sticker packs | `Command::LoadStickerPacks` once per session, nothing on disk; emoji sheet is cached on disk (`zalo_client::emoji_sheet::Cache`) | **missing** (stickers), **partial** (emoji) |
-| Images, thumbnails, avatars (bytes) | `media_cache.rs`: MD5-of-URL files, LRU-trimmed to 1 GiB | **matches** |
-| Avatar URL expiry renewal | none: an expired signed URL fails and is not renewed | **missing** |
-| File downloads | `Command::OpenFile/SaveFile` download each time into `open_dir`/Downloads | **partial** (no `localPath` index, no re-download skip) |
+| Stickers / sticker packs | (this change) `apps/zalor/src/real/sticker_store.rs`: packs and each pack's stickers persisted per account (`sticker-store/<uid>.json`), reused for 1 day (`sticker_cate_cache_expired_time`) while the `personalized/list` `version` is unchanged; sprite checksums (MD5) verified on cached and downloaded files, one retry, then the URL is rejected for 1 h (`pushToRejectList`/`shouldReject`). Emoji sheet is cached on disk (`zalo_client::emoji_sheet::Cache`). Missing: recent/frequent usage (`sticker-usage`), `ver_sticker_cate_list` from the login `extra_ver` (the list version stands in), suggest/giphy versions. | **partial** (stickers), **partial** (emoji) |
+| Images, thumbnails, avatars (bytes) | `media_cache.rs`: MD5-of-URL files, LRU-trimmed to 1 GiB | **matches** (the `.zdn.vn/default` placeholder is still cached) |
+| Avatar URL expiry renewal | (this change) `apps/zalor/src/real/avatar_renew.rs`: the `time` query parameter is the expiry; after the chat list loads, cached friends whose avatar expires within 3 days are renewed with `getminiprofiles` in batches of 100, patched into the cached friend list and shown. Missing: group avatars, non-friend avatars (not stored), the retry/debounce bookkeeping (`max_retries`, `debounce_time_ms`, `zAva-*` stores), renewal on a failed load (`LOAD_FAILED`). | **partial** |
+| File downloads | (this change) `apps/zalor/src/real/download_index.rs`: per account `download-index/<uid>.json` (URL to path and size, like `Media.db file.localPath`); an existing file of the same size is opened/saved again without a request; opened files live in `<data>/media/<uid>/ZaloDownloads/` and expire after 7 days (`min_shelf_life`, counted from the download, not from the server's expiry); files saved to the user's Downloads never expire. Missing: `SyncDownload` queue/`download_retry`, `intervalRerunDownload`, auto-download settings, videos (`FetchVideo` keeps its temp file scheme). | **partial** |
 | Link previews | `LinkPreview` is parsed from the message; no fetch, no cache | **n/a** |
 | Search index | in-memory (`zalor_model::search`) over the loaded windows, plus `search-index/<uid>.json` (`real/search_index.rs`): persisted inverted index of the synced history, folded terms, refreshed per conversation when its stored copy changes | **partial** (JSON not FTS5; synced history only, live messages reach it once synced) |
 | Drafts | in memory in the composer (`composer/mod.rs`), like the original | **matches** |
-| Negative cache (`resp_cache`) | none; a 404 media URL is asked again | **missing** |
+| Negative cache (`resp_cache`) | (this change) `apps/zalor/src/real/resp_cache.rs`: a media URL that answered 404 is not asked again for 120 s, kept in `<cache dir>/resp_cache/404.json` (capped at 20 000), user-started downloads bypass it (`srcAction.Manual`). The `.zdn.vn/default` placeholder check needs the final URL, which `Transport::get_bytes` does not return: only `resp_cache::is_placeholder` exists. | **partial** |
 | Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache. The original keeps its databases. | **deliberate deviation** (privacy) |
 | Per-account separation | `list-cache/<uid>.json`, `history/<uid>/`; `chat-cache.json` is one file (a snapshot of another account is ignored) | **partial** |
 
@@ -385,14 +385,20 @@ Deviations:
 5. **Settings/labels/quick messages/mutes/nicknames versions**: send stored versions
    (`convlabel/get`, `quickmessage/list`, `archivedchat/list`, `pinconvers/list`), persist the lists,
    skip when `extra_ver.conv_label` is unchanged.
-6. **Sticker store**: persist sticker packs and recent/frequent usage; refresh on
-   `ver_sticker_cate_list` change or after 1 day.
-7. **Avatar URL renewal**: parse the `time` expiry of avatar URLs, renew those within 3 days of
-   expiry in batches of 100 (`avatarLinkRenew` defaults).
-8. **`resp_cache` negative cache**: remember media URLs that answered 404 (bloom filter or a set
-   with a cap) and skip them unless the user asks.
-9. **Download index**: remember downloaded files (`localPath`) per message and reopen without
-   downloading again; honour the 7-day shelf life.
+6. **Sticker store** - done in `sticker_store.rs` (packs, stickers, checksum verification, reject
+   list). Left: persist recent/frequent usage (`sticker-usage`), read `extra_ver.ver_sticker_cate_list`
+   from the login instead of the `personalized/list` version, suggest/giphy versions.
+7. **Avatar URL renewal** - done for the cached friend list in `avatar_renew.rs`. Left: renew group
+   and non-friend avatars (store their URLs), renew on a failed picture load, `max_retries: 5`,
+   the 1 s debounce and the "num_expire_soon_need_to_renew: 20" proactive trigger.
+8. **`resp_cache` negative cache** - done in `resp_cache.rs` (120 s retry, persisted). Left: skip the
+   `.zdn.vn/default` placeholder once `Transport::get_bytes` can expose the final URL (needs a
+   transport API change in `crates/zalo-client/src/http`, outside the media paths); the original's
+   `maxRetryTime` validator (it adds a URL to the filter only for a recent message) needs the
+   message time at the call site.
+9. **Download index** - done in `download_index.rs`. Left: `SyncDownload`/`download_retry`, the
+   shelf life counted from the server's expiry (zalor counts from the download), videos and the
+   in-app picture viewer using the index too.
 10. **Persistent search index**: DONE for the synced history: per-account `search-index/<uid>.json`,
     removed on logout. Not SQLite (not in the workspace). Left: index live/incoming messages as they
     arrive (the original's `indexSearch` on store), and the cached group windows.
