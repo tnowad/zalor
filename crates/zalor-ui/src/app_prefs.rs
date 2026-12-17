@@ -188,6 +188,7 @@ impl Default for AppPrefs {
             autostart: false,
             start_minimized: false,
             pause_media_in_calls: true,
+            desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,
             keyring: false,
