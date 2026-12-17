@@ -39,6 +39,9 @@ pub mod link;
 #[cfg(feature = "unverified-api")]
 pub mod message_actions;
 mod models;
+// The account's own profile, avatar and online mode (`docs/re/my-profile.md`); unverified.
+#[cfg(feature = "unverified-api")]
+pub mod my_profile;
 #[cfg(feature = "unverified-api")]
 pub mod pins;
 mod presence;

@@ -89,6 +89,13 @@ pub fn show(
         }
         ui.painter()
             .circle_stroke(center, 20.5, (1.0, p.rail_icon.gamma_multiply(0.8)));
+        if state.user_mode().is_busy() {
+            // The busy badge the official client puts on an avatar (`fa-busy`).
+            let dot = center + vec2(14.0, 14.0);
+            ui.painter().circle_filled(dot, 7.0, p.rail_bg);
+            ui.painter().circle_filled(dot, 5.0, p.error);
+            ui.painter().hline(dot.x - 3.0..=dot.x + 3.0, dot.y, (1.5, p.on_primary));
+        }
     }
 
     let mut y = avatar_rect.max.y + 22.0;

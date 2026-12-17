@@ -305,6 +305,10 @@ pub(crate) fn notifications(
     page: &mut SettingsState,
 ) {
     card(ui, t("settings.notifications"), |ui| {
+        if state.user_mode().is_busy() {
+            // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
+            ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
+        }
         let NotifyPrefs {
             enabled,
             sound,

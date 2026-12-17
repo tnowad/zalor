@@ -9,6 +9,7 @@ mod list_actions;
 mod msg_actions;
 mod recall;
 mod privacy;
+mod my_profile;
 mod row_extras;
 mod segments;
 mod snapshot;
@@ -162,6 +163,8 @@ pub struct State {
     group_admin: crate::group_admin::GroupAdmin,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
+    /// The account's own profile fields and online mode ([`crate::my_profile`]).
+    my_profile: crate::my_profile::MyProfileState,
     /// The "new messages" divider of the open conversation.
     unread_marks: HashMap<ConvId, msg_actions::UnreadMark>,
     /// Zalo's emoji sheet until the UI takes it ([`Self::take_emoji_sheet`]).
@@ -1359,6 +1362,7 @@ impl State {
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
+            ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
                     self.e2ee.insert(conv, status);
@@ -1768,6 +1772,7 @@ impl State {
         self.group_admin = crate::group_admin::GroupAdmin::default();
         self.contacts.clear();
         self.privacy.clear();
+        self.my_profile.clear();
         self.active = None;
         self.unread_marks.clear();
         self.presence = Presence::default();
@@ -1796,6 +1801,7 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::MyProfile(_)
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::DraftsLoaded(_)

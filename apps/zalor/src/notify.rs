@@ -23,11 +23,12 @@ use zalor_ui::{CallNotice, MessageNotice, NoticeSink, ShellSender, ShellStatus};
 use crate::dbus_extras::Caps;
 use crate::settings::{Settings, SharedSettings};
 
-/// Whether a notice should become a notification at all: notifications are on and nobody is
-/// looking at its conversation. A focused window with another conversation open still
+/// Whether a notice should become a notification at all: notifications are on, the account is
+/// not in busy mode (the official client skips both the notification and its sound then) and
+/// nobody is looking at its conversation. A focused window with another conversation open still
 /// notifies, as the official client does (it only skips the conversation that is open).
 pub fn should_notify(settings: &Settings, status: &ShellStatus, conv: &ConvId) -> bool {
-    settings.notifications && !status.attending(conv)
+    settings.notifications && !status.busy && !status.attending(conv)
 }
 
 /// The time of day the per-message decisions need.
@@ -1210,6 +1211,21 @@ mod tests {
             group: false,
         };
         assert!(call_allowed(&settings, &ring, clock), "calls keep ringing");
+    }
+
+    #[test]
+    fn busy_mode_silences_message_notifications() {
+        // `getCurrentMode() !== USER_MODE.BUSY` guards both the notification and its sound in
+        // the official client.
+        let conv = ConvId::new("u:1");
+        let settings = Settings::default();
+        let status = ShellStatus::default();
+        assert!(should_notify(&settings, &status, &conv));
+        let busy = ShellStatus {
+            busy: true,
+            ..ShellStatus::default()
+        };
+        assert!(!should_notify(&settings, &busy, &conv));
     }
 
     #[test]

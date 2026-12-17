@@ -51,6 +51,12 @@ pub enum DialogAction {
     PrivacySet(zalor_model::PrivacyKey, i64),
     /// Take someone off the block list.
     PrivacyUnblock(zalor_model::UserId),
+    /// Online or busy (the account dialog's status row).
+    SetUserMode(zalor_model::UserMode),
+    /// Closes the account dialog for the profile editor, which was asked for already.
+    EditProfile,
+    /// ... for the avatar picker.
+    ChangeAvatar,
 }
 
 /// What the dialogs edit and show besides the model: the app preferences, the backup job's
@@ -184,7 +190,10 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
         (&account.display_name, account.user_id.as_str()),
         account.avatar_url.as_deref(),
     );
-    camera_badge(ui, center + vec2(24.0, 23.0));
+    if camera_badge(ui, center + vec2(24.0, 23.0)) {
+        crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::ChangeAvatar);
+        actions.push(DialogAction::ChangeAvatar);
+    }
     ui.painter().text(
         Pos2::new(center.x + AVATAR / 2.0 + 16.0, cover.max.y + 30.0),
         Align2::LEFT_CENTER,
@@ -209,11 +218,7 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
                 account.phone.as_deref().unwrap_or(t("account.not_shared")),
             );
             field(ui, t("account.user_id"), account.user_id.as_str());
-            ui.label(
-                RichText::new(t("account.change_profile"))
-                    .size(12.0)
-                    .color(p.text_secondary),
-            );
+            profile_fields(ui, state, actions);
         });
     ui.painter()
         .hline(ui.max_rect().x_range(), ui.cursor().min.y, (1.0, p.divider));
@@ -255,14 +260,15 @@ const AVATAR: f32 = 80.0;
 /// Phosphor "camera".
 const CAMERA: &str = "\u{E10E}";
 
-/// The small camera at the avatar's corner. Changing the avatar is not supported (the profile is
-/// edited in the phone app), so it only explains itself on hover.
-fn camera_badge(ui: &mut Ui, center: Pos2) {
+/// The small camera at the avatar's corner: opens the avatar picker. Returns whether it was
+/// clicked.
+fn camera_badge(ui: &mut Ui, center: Pos2) -> bool {
     let p = theme::palette(ui);
     let rect = Rect::from_center_size(center, Vec2::splat(30.0));
     let response = ui
-        .interact(rect, ui.scope_id().with("account-camera"), Sense::hover())
-        .on_hover_text(t("account.change_profile"));
+        .interact(rect, ui.scope_id().with("account-camera"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("myprofile.avatar_title"));
     let fill = if response.hovered() {
         p.row_hover
     } else {
@@ -277,6 +283,30 @@ fn camera_badge(ui: &mut Ui, center: Pos2) {
         FontId::proportional(20.0),
         p.text_secondary,
     );
+    response.clicked()
+}
+
+/// The account's own fields below the phone and id: gender, birthday, the online / busy switch
+/// and the way into the profile editor.
+fn profile_fields(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
+    let mine = state.my_profile().profile();
+    let gender = match mine.gender {
+        Some(zalor_model::Gender::Male) => t("myprofile.male"),
+        Some(zalor_model::Gender::Female) => t("myprofile.female"),
+        None => t("myprofile.not_set"),
+    };
+    field(ui, t("myprofile.gender"), gender);
+    let birthday = mine
+        .birthday
+        .map_or_else(|| t("myprofile.not_set").to_owned(), |b| b.text());
+    field(ui, t("myprofile.birthday"), &birthday);
+    if let Some(mode) = crate::my_profile_ui::mode_picker(ui, state) {
+        actions.push(DialogAction::SetUserMode(mode));
+    }
+    if ui.link(t("myprofile.edit")).clicked() {
+        crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::EditProfile);
+        actions.push(DialogAction::EditProfile);
+    }
 }
 
 fn field(ui: &mut Ui, label: &str, value: &str) {

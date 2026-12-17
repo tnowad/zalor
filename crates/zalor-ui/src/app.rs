@@ -114,6 +114,7 @@ pub struct UiApp {
     /// Poll, reminder and note dialogs.
     tools: GroupToolsUi,
     admin: GroupAdminUi,
+    my_profile: crate::my_profile_ui::MyProfileUi,
     /// The docked info panel's toggle (wide layout).
     info_open: bool,
     /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
@@ -216,6 +217,7 @@ impl UiApp {
             file_jobs: crate::files::FileJobs::default(),
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
+            my_profile: crate::my_profile_ui::MyProfileUi::default(),
             info_open: true,
             info_drawer: false,
             mode: LayoutMode::Wide,
@@ -926,13 +928,17 @@ impl UiApp {
                 None
             }
             // Handled by the caller, which owns the desktop hooks.
-            DialogAction::Backup(_) => None,
             DialogAction::PrivacyLoad => core.state_mut().request_privacy(),
             DialogAction::PrivacyLoadBlocked => {
                 Some(Command::Contacts(zalor_model::ContactsCommand::LoadBlocked))
             }
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
+            DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
+            // The profile dialogs were asked for already (`my_profile_ui::request`).
+            DialogAction::Backup(_) | DialogAction::EditProfile | DialogAction::ChangeAvatar => {
+                None
+            }
         };
         core.dispatch_all(command);
     }
@@ -1166,6 +1172,7 @@ impl UiApp {
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
         self.admin.show(&ctx, core);
+        self.my_profile.show(&ctx, core);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.

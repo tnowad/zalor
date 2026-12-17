@@ -5,6 +5,7 @@ use crate::compose::{
     ComposerLoad, GroupMembers, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
 };
 use crate::contacts::{ContactsCommand, ContactsEvent};
+use crate::my_profile::{MyProfileCommand, MyProfileEvent};
 use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus, TopMember,
@@ -345,6 +346,8 @@ pub enum ClientEvent {
     Link(crate::link_preview::LinkEvent),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
+    /// The account's own profile and online mode ([`crate::my_profile`]).
+    MyProfile(MyProfileEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
     E2eeStatus {
         conv: ConvId,
@@ -584,6 +587,9 @@ pub enum Command {
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),
+    /// Edit the account's own profile, picture or online mode ([`crate::my_profile`]); send it
+    /// through [`crate::State::update_my_profile`] and friends.
+    MyProfile(MyProfileCommand),
     /// Create a group (the chat list's "New group"). Answered with
     /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
     CreateGroup(NewGroup),

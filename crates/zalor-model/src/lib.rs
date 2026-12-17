@@ -27,6 +27,7 @@ mod ids;
 pub mod link_preview;
 pub mod list_actions;
 pub mod media_hub;
+pub mod my_profile;
 mod pins;
 pub mod recall;
 pub mod quick;
@@ -75,6 +76,10 @@ pub use link_preview::{LinkCommand, LinkEvent, LinkPreviews, OutLink};
 pub use list_actions::{
     HiddenPin, Label, LastRef, ListCommand, ListEvent, MUTE_FOREVER, MuteEntry, MuteUpdate,
     ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,
+};
+pub use my_profile::{
+    AvatarProblem, Crop, EditFailure, EditProblem, MyProfile, MyProfileCommand, MyProfileEvent,
+    MyProfileState, ProfileEdit, UserMode,
 };
 pub use pins::{PinBoard, PinnedMessage};
 pub use quick::{QuickError, QuickOp, QuickOutcome};

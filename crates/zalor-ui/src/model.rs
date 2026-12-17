@@ -123,6 +123,7 @@ impl ModelCore {
             active: self.state.active().cloned(),
             unread_convs: self.state.unread_conversations(),
             top_unread: std::sync::Arc::from([]),
+            busy: self.state.user_mode().is_busy(),
         }
     }
 

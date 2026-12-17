@@ -396,6 +396,14 @@ impl Backend for FakeBackend {
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
+                Command::MyProfile(c) => {
+                    use zalor_model::{MyProfileCommand, MyProfileEvent};
+                    shared.emit(ClientEvent::MyProfile(match c {
+                        MyProfileCommand::Update(_) => MyProfileEvent::Saved { avatar: false },
+                        MyProfileCommand::SetAvatar { .. } => MyProfileEvent::Saved { avatar: true },
+                        MyProfileCommand::SetMode(mode) => MyProfileEvent::ModeSet(mode),
+                    }));
+                }
                 Command::CreateGroup(group) => {
                     // A local group: the scripted backend has no server to ask.
                     let name = if group.name.trim().is_empty() {

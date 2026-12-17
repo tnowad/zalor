@@ -196,6 +196,7 @@ pub fn shell_channel(waker: &Waker) -> (ShellSender, Receiver<ShellRequest>) {
 
 /// What the window looks like to the desktop side. Reported whenever it changes.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[expect(clippy::struct_excessive_bools, reason = "independent window and account flags")]
 pub struct ShellStatus {
     pub signed_in: bool,
     /// [`State::total_unread`].
@@ -212,6 +213,8 @@ pub struct ShellStatus {
     /// The conversations that count towards `unread` (muted ones only with a mention), most
     /// recent first, for the tray's menu. The window fills it in; empty from the model alone.
     pub top_unread: std::sync::Arc<[UnreadConv]>,
+    /// The account is in busy mode: message notifications and their sound are off.
+    pub busy: bool,
 }
 
 /// One unread conversation in the tray's list.

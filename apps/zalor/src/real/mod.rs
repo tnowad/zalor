@@ -57,6 +57,7 @@ mod link;
 mod list_store;
 mod map;
 mod media_cache;
+mod my_profile;
 mod photo;
 mod phrases;
 mod platform;
@@ -1637,6 +1638,11 @@ impl<P: Platform> Runner<P> {
         if let Some(live) = &self.live {
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
         }
+        if let Some(me) = &me {
+            self.emit(ClientEvent::MyProfile(
+                zalor_model::MyProfileEvent::Loaded(my_profile::loaded(me)),
+            ));
+        }
         self.connect_realtime(&session, &device);
     }
 
@@ -1962,6 +1968,12 @@ impl<P: Platform> Runner<P> {
                 }),
             },
             Command::Link(c) => link::command(live, |e| emit_to(&self.events, e), c),
+            Command::MyProfile(c) => match live {
+                Some(live) => my_profile::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: t("sync.not_signed_in").into(),
+                }),
+            },
             Command::Contacts(c) => match live {
                 Some(live) => contacts::command(live, c),
                 None => self.emit(ClientEvent::Error {
