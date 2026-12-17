@@ -371,6 +371,27 @@ fn recalls() {
 }
 
 #[test]
+fn a_quoted_sticker_shows_its_picture_and_tag() {
+    let m = web_with(
+        "webchat",
+        json!("trả lời"),
+        json!({
+            "quote": {"ownerId": "42", "globalMsgId": 9, "cliMsgId": 1, "msg": "", "cliMsgType": 36,
+                      "attach": "{\"id\":21,\"catId\":7}", "ts": 1},
+        }),
+    );
+    assert_eq!(
+        parse(&m).quote,
+        Some(Quote {
+            owner: "42".into(),
+            msg_id: "9".into(),
+            text: "[Sticker]".into(),
+            thumb: sticker_url(21),
+        })
+    );
+}
+
+#[test]
 fn text_with_styles_mentions_and_quote() {
     // "😀 @Lan xin chào": the emoji is two UTF-16 units, so the mention at UTF-16 3 is char 2.
     let text = "😀 @Lan xin chào";

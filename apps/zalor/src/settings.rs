@@ -59,6 +59,8 @@ pub struct Settings {
     pub desktop_search: bool,
     /// Pause other media players while a call is connected, and resume them after it.
     pub pause_media_in_calls: bool,
+    /// Stickers are suggested for the typed text.
+    pub sticker_suggest: bool,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -104,6 +106,7 @@ impl Settings {
             start_minimized: self.start_minimized,
             desktop_search: self.desktop_search,
             pause_media_in_calls: self.pause_media_in_calls,
+            sticker_suggest: self.sticker_suggest,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
@@ -130,6 +133,7 @@ impl Settings {
         self.start_minimized = prefs.start_minimized;
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
+        self.sticker_suggest = prefs.sticker_suggest;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.store_in_keyring = prefs.keyring;
@@ -197,6 +201,7 @@ impl Default for Settings {
             start_minimized: false,
             desktop_search: true,
             pause_media_in_calls: true,
+            sticker_suggest: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             muted_until_ms: 0,
@@ -363,6 +368,7 @@ mod tests {
             notify_calls: false,
             notify_muted_mentions: false,
             pause_media_in_calls: false,
+            sticker_suggest: false,
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

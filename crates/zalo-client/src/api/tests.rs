@@ -908,6 +908,7 @@ mod unverified_shapes {
         let (_, sent) = roundtrip(
             &SendSticker {
                 sticker: s,
+                source: StickerSource::default(),
                 client_id: 5,
                 toid: "u1".into(),
             },
@@ -919,6 +920,7 @@ mod unverified_shapes {
         let (_, sent) = roundtrip(
             &SendGroupSticker {
                 sticker: s,
+                source: StickerSource::default(),
                 client_id: 5,
                 grid: "g1".into(),
             },
@@ -927,6 +929,31 @@ mod unverified_shapes {
         .await;
         expect::<SendGroupSticker>(&sent, &nretry, &[&sticker_keys[..], &["grid"]].concat());
         assert_eq!(sent.plain.as_ref().unwrap().get("ttl"), Some(&json!(0)));
+        assert_eq!(
+            sent.plain.as_ref().unwrap().get("zsource"),
+            Some(&json!(101))
+        );
+        // A suggested sticker carries the typed keyword between `zsource` and `ttl`, a panel
+        // pick its panel's source (STICKER_EMOJI_PANEL, 105).
+        let (_, sent) = roundtrip(
+            &SendSticker {
+                sticker: s,
+                source: StickerSource {
+                    zsource: 105,
+                    suggest_keyword: Some("hello".into()),
+                },
+                client_id: 5,
+                toid: "u1".into(),
+            },
+            json!({"msgId": "1"}),
+        )
+        .await;
+        let mut keys = sticker_keys.to_vec();
+        keys.insert(6, "suggestKeyword");
+        expect::<SendSticker>(&sent, &nretry, &[&keys[..], &["toid"]].concat());
+        let plain = sent.plain.as_ref().unwrap();
+        assert_eq!(plain.get("zsource"), Some(&json!(105)));
+        assert_eq!(plain.get("suggestKeyword"), Some(&json!("hello")));
     }
 
     #[tokio::test]
@@ -1318,6 +1345,16 @@ mod composer_shapes {
         )
         .await;
         expect::<SearchStickers>(&sent, get, &["keyword", "limit", "srcType", "imei"]);
+        let (_, sent) = roundtrip(&GetStickerSuggestKeywords, json!({"keywords": []})).await;
+        expect::<GetStickerSuggestKeywords>(&sent, get, &["imei"]);
+        let (_, sent) = roundtrip(
+            &SuggestStickers {
+                keyword: "hi".into(),
+            },
+            json!({}),
+        )
+        .await;
+        expect::<SuggestStickers>(&sent, get, &["keyword", "gif", "guggy", "imei"]);
         let (_, sent) = roundtrip(&GetQuickMessages, json!({"items": []})).await;
         expect::<GetQuickMessages>(&sent, get, &["version", "lang", "imei"]);
     }

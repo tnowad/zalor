@@ -395,7 +395,10 @@ pub struct StickerDetail {
     pub sticker_sprite_url: String,
     pub sticker_webp_url: Option<String>,
     pub total_frames: i64,
+    /// Milliseconds one sprite frame stays (PC's `setInterval(.., duration || 250)`).
     pub duration: i64,
+    /// The frame shown at rest.
+    pub fkey: Option<i64>,
     pub checksum: String,
     pub version: Value,
     #[serde(flatten)]
@@ -556,6 +559,75 @@ impl ApiCall for SearchStickers {
     }
 }
 
+#[doc = "UNVERIFIED: from the PC bundle"]
+///
+/// `GET {sticker}/api/message/sticker/suggest/keywords` (11740): the words PC suggests stickers
+/// for while the user types (`getStickerListKeyWords`, PC@15508389). Params `{imei}` →
+/// `{keywords:[string], word_search:int}`; `word_search` is the most words a typed text may have
+/// (`initSuggestStickerData`, PC@20722219).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GetStickerSuggestKeywords;
+
+/// `suggest/keywords` data.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StickerSuggestKeywords {
+    pub keywords: Vec<String>,
+    pub word_search: u32,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl ApiCall for GetStickerSuggestKeywords {
+    const COMMAND_ID: u32 = 11740;
+    const DOMAIN: DomainType = DomainType::Sticker;
+    const PATH: &'static str = "/api/message/sticker/suggest/keywords";
+    const METHOD: Method = Method::Get;
+    type Response = StickerSuggestKeywords;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("imei", info.imei.as_str()))
+    }
+}
+
+#[doc = "UNVERIFIED: from the PC bundle"]
+///
+/// `GET {sticker}/api/message/sticker/suggest/stickers` (11741): stickers for a typed keyword
+/// (`getStickerSuggestion`, PC@15508610). Params `{keyword, gif:1, guggy:0, imei}` →
+/// `{sugg_sticker:[{sticker_id, cate_id, ..}], sugg_gif, sugg_guggy, expired_time}`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SuggestStickers {
+    pub keyword: String,
+}
+
+/// `suggest/stickers` data: only the stickers are used.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct StickerSuggestions {
+    pub sugg_sticker: Vec<StickerHit>,
+    pub expired_time: Value,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+impl ApiCall for SuggestStickers {
+    const COMMAND_ID: u32 = 11741;
+    const DOMAIN: DomainType = DomainType::Sticker;
+    const PATH: &'static str = "/api/message/sticker/suggest/stickers";
+    const METHOD: Method = Method::Get;
+    type Response = StickerSuggestions;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("keyword", self.keyword.as_str())
+                .with("gif", 1)
+                .with("guggy", 0)
+                .with("imei", info.imei.as_str()),
+        )
+    }
+}
+
 // ---- quick messages ----------------------------------------------------------------------------
 
 /// A quick message: `{id, keyword, type, message:{title, params}, media, ...}`.
@@ -698,6 +770,16 @@ mod tests {
         )
         .unwrap();
         assert_eq!(mine.sticker_cates.len(), 2);
+        let kw: StickerSuggestKeywords = crate::api::from_value_lenient(
+            json!({"keywords": ["chào", "hello"], "word_search": 3}),
+        )
+        .unwrap();
+        assert_eq!((kw.keywords.len(), kw.word_search), (2, 3));
+        let sug: StickerSuggestions = crate::api::from_value_lenient(json!({
+            "sugg_sticker": [{"sticker_id": 5, "cate_id": 9, "type": 7}], "sugg_gif": [], "expired_time": 600
+        }))
+        .unwrap();
+        assert_eq!(sug.sugg_sticker[0].sticker_id, "5");
         let q: QuickMessageList = crate::api::from_value_lenient(json!({
             "cursor": 0, "version": 1,
             "items": [{"id": 9, "keyword": "chao", "type": 0, "createdTime": 1, "lastModified": 1,

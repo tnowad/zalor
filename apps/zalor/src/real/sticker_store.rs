@@ -25,7 +25,9 @@ use serde::{Deserialize, Serialize};
 pub const DAY_MS: u64 = 86_400_000;
 /// How long a URL whose file keeps failing its checksum is refused (`shouldReject`, `36e5`).
 pub const REJECT_MS: u64 = 3_600_000;
-const VERSION: u32 = 1;
+const VERSION: u32 = 2;
+/// Stickers kept that no pack of the user holds.
+const MAX_SINGLES: usize = 500;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -33,6 +35,7 @@ pub struct StoredPack {
     pub id: u64,
     pub name: String,
     pub icon_url: Option<String>,
+    pub total: usize,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -44,6 +47,9 @@ pub struct StoredSticker {
     pub url: Option<String>,
     pub sprite_url: Option<String>,
     pub text: String,
+    pub total_frames: u32,
+    pub interval_ms: u32,
+    pub fkey: u32,
     /// The MD5 the server gives the sprite sheet; empty when none.
     pub checksum: String,
 }
@@ -65,6 +71,10 @@ pub struct StickerStore {
     packs_ms: u64,
     packs: Vec<StoredPack>,
     stickers: BTreeMap<u64, PackStickers>,
+    /// Stickers asked for one by one (received ones, search and suggestion results).
+    singles: BTreeMap<u64, StoredSticker>,
+    /// The recently used stickers, most recent first (PC keeps them per user in local storage).
+    recent: Vec<StoredSticker>,
 }
 
 fn within(now_ms: u64, then_ms: u64) -> bool {
@@ -100,6 +110,33 @@ impl StickerStore {
         let p = self.stickers.get(&pack)?;
         (self.version == VERSION && within(now_ms, p.fetched_ms) && !p.items.is_empty())
             .then_some(p.items.as_slice())
+    }
+
+    /// A sticker already known, from its pack or from a single lookup.
+    pub fn find(&self, id: u64) -> Option<&StoredSticker> {
+        self.stickers
+            .values()
+            .flat_map(|p| p.items.iter())
+            .find(|s| s.id == id)
+            .or_else(|| self.singles.get(&id))
+    }
+
+    /// Remembers a sticker looked up on its own (at most [`MAX_SINGLES`], the oldest ids go).
+    pub fn set_single(&mut self, s: StoredSticker) {
+        self.version = VERSION;
+        self.singles.insert(s.id, s);
+        while self.singles.len() > MAX_SINGLES {
+            self.singles.pop_first();
+        }
+    }
+
+    pub fn recent(&self) -> &[StoredSticker] {
+        &self.recent
+    }
+
+    pub fn set_recent(&mut self, recent: Vec<StoredSticker>) {
+        self.version = VERSION;
+        self.recent = recent;
     }
 
     pub fn set_pack(&mut self, pack: u64, items: Vec<StoredSticker>, now_ms: u64) {
@@ -247,6 +284,22 @@ mod tests {
     }
 
     #[test]
+    fn singles_and_recent_are_found_and_the_singles_are_bounded() {
+        let mut s = StickerStore::default();
+        s.set_pack(7, vec![stk(1, "")], 10);
+        s.set_single(stk(2, ""));
+        assert_eq!(s.find(1).map(|x| x.id), Some(1));
+        assert_eq!(s.find(2).map(|x| x.id), Some(2));
+        assert!(s.find(3).is_none());
+        for id in 100..100 + MAX_SINGLES as u64 + 5 {
+            s.set_single(stk(id, ""));
+        }
+        assert!(s.find(2).is_none(), "the lowest ids go first");
+        s.set_recent(vec![stk(9, "")]);
+        assert_eq!(s.recent().len(), 1);
+    }
+
+    #[test]
     fn packs_are_fresh_for_a_day_at_the_same_list_version() {
         let mut s = StickerStore::default();
         assert!(s.packs_fresh("1", 5).is_none());
@@ -254,6 +307,7 @@ mod tests {
             id: 7,
             name: "P".into(),
             icon_url: None,
+            total: 3,
         };
         s.set_packs("1", vec![pack.clone()], 1000);
         assert_eq!(s.packs_fresh("1", 1000 + DAY_MS - 1), Some(&[pack][..]));

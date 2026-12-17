@@ -421,13 +421,16 @@ fn stickers_and_replies_to_an_e2ee_peer_are_encrypted() {
         id: 46_990,
         cate_id: 10_420,
         kind: 7,
-        url: None,
-        sprite_url: None,
-        text: String::new(),
+        ..zalor_model::StickerInfo::default()
     };
     let command = h
         .state
-        .send_sticker(&u3(), sticker, Timestamp(1_800_000_000_000))
+        .send_sticker(
+            &u3(),
+            sticker,
+            zalor_model::StickerSource::Panel,
+            Timestamp(1_800_000_000_000),
+        )
         .unwrap();
     h.send(command);
     let sent = h.requests_to(&sticker_url, 1);

@@ -138,15 +138,44 @@ pub struct StickerRef {
     pub kind: i64,
 }
 
-fn sticker_params(s: StickerRef, client_id: i64, info: &ClientInfo) -> Params {
-    Params::new()
+/// Where a sent sticker came from: PC's tracking transform (`transform`, PC@4063153) adds the
+/// source as `zsource` and, for a suggested sticker, the typed keyword as `suggestKeyword`
+/// (between `zsource` and `ttl`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StickerSource {
+    /// `zsource`: the sticker-source enum of PC (`Anfm`, 100 + n).
+    pub zsource: i64,
+    pub suggest_keyword: Option<String>,
+}
+
+impl Default for StickerSource {
+    /// A suggestion without detail (`SUGGESTION_DEFAULT`, 101), what zca-js sends.
+    fn default() -> Self {
+        Self {
+            zsource: STICKER_ZSOURCE,
+            suggest_keyword: None,
+        }
+    }
+}
+
+fn sticker_params(
+    s: StickerRef,
+    source: &StickerSource,
+    client_id: i64,
+    info: &ClientInfo,
+) -> Params {
+    let params = Params::new()
         .with("stickerId", s.id)
         .with("cateId", s.cate_id)
         .with("type", s.kind)
         .with("clientId", client_id)
         .with("imei", info.imei.as_str())
-        .with("zsource", STICKER_ZSOURCE)
-        .with("ttl", 0)
+        .with("zsource", source.zsource);
+    match &source.suggest_keyword {
+        Some(k) => params.with("suggestKeyword", k.as_str()),
+        None => params,
+    }
+    .with("ttl", 0)
 }
 
 #[doc = "UNVERIFIED: from endpoints table / prior art"]
@@ -157,6 +186,7 @@ fn sticker_params(s: StickerRef, client_id: i64, info: &ClientInfo) -> Params {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendSticker {
     pub sticker: StickerRef,
+    pub source: StickerSource,
     pub client_id: i64,
     pub toid: String,
 }
@@ -170,7 +200,7 @@ impl ApiCall for SendSticker {
     type Response = SendResult;
 
     fn params(&self, info: &ClientInfo) -> Option<Params> {
-        Some(sticker_params(self.sticker, self.client_id, info).with("toid", self.toid.as_str()))
+        Some(sticker_params(self.sticker, &self.source, self.client_id, info).with("toid", self.toid.as_str()))
     }
 }
 
@@ -182,6 +212,7 @@ impl ApiCall for SendSticker {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SendGroupSticker {
     pub sticker: StickerRef,
+    pub source: StickerSource,
     pub client_id: i64,
     pub grid: String,
 }
@@ -195,7 +226,7 @@ impl ApiCall for SendGroupSticker {
     type Response = SendResult;
 
     fn params(&self, info: &ClientInfo) -> Option<Params> {
-        Some(sticker_params(self.sticker, self.client_id, info).with("grid", self.grid.as_str()))
+        Some(sticker_params(self.sticker, &self.source, self.client_id, info).with("grid", self.grid.as_str()))
     }
 }
 

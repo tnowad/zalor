@@ -108,6 +108,8 @@ pub enum LogAction {
     DeleteForMe(u64),
     /// Show who has seen the message with this row id (a group's "Seen by N" pill).
     ShowSeen(u64),
+    /// Open the sticker pack with this id (a click on a sticker, "View sticker set").
+    ShowStickerPack(u64),
 }
 
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
@@ -179,7 +181,7 @@ const CAPTION_PAD_X: f32 = 12.0;
 const CAPTION_TOP: f32 = 7.0;
 const CAPTION_BOTTOM: f32 = 10.0;
 const CAPTION_MIN_WIDTH: f32 = 160.0;
-const STICKER: f32 = 130.0;
+const STICKER: f32 = crate::sticker_view::MESSAGE_SIDE;
 const FILE_CARD_WIDTH: f32 = 374.0;
 const FILE_CARD_HEIGHT: f32 = 48.0;
 /// The narrowest text bubble: a 40 px text box in its padding.
@@ -2582,7 +2584,7 @@ fn paint_bubble_text(
                 CornerRadius::same(PICTURE_RADIUS)
             };
             let rect = Rect::from_min_size(body_pos, size);
-            paint_picture(ui, state, m, rect, radius, response);
+            actions.extend(paint_picture(ui, state, m, rect, radius, response));
             y += size.y;
         }
         Visual::Album { size } => {
@@ -2693,7 +2695,10 @@ fn paint_picture(
     rect: Rect,
     radius: CornerRadius,
     response: &egui::Response,
-) {
+) -> Option<LogAction> {
+    if let MessageBody::Sticker(s) = &m.body {
+        return paint_sticker(ui, state, m, s, rect, response);
+    }
     let p = theme::palette(ui);
     let url = media_url(&m.body);
     if let Some(texture) = url.and_then(|u| media::texture(ui, state, u)) {
@@ -2733,6 +2738,51 @@ fn paint_picture(
             parts::open_viewer(ui, state, a);
         }
     }
+    None
+}
+
+/// A sticker: 130 px, no bubble. It plays its sprite five rounds when it shows and again when the
+/// pointer enters it (`StickerMessage`, compact-app-pc.js @3112000); a click opens its pack.
+fn paint_sticker(
+    ui: &Ui,
+    state: &State,
+    m: &Message,
+    s: &zalor_model::Sticker,
+    rect: Rect,
+    response: &egui::Response,
+) -> Option<LogAction> {
+    // The detail (sprite sheet, frame count) is asked for once; until it is known the picture
+    // of the message itself shows.
+    let mut info = zalor_model::StickerInfo {
+        id: s.id,
+        cate_id: s.category,
+        url: s.url.clone(),
+        ..zalor_model::StickerInfo::default()
+    };
+    if let Some(detail) = crate::sticker_view::want_detail(ui.ctx(), state, s.category, s.id) {
+        info = zalor_model::StickerInfo {
+            url: info.url.or(detail.url.clone()),
+            ..detail
+        };
+    }
+    let over = response.hover_pos().is_some_and(|p| rect.contains(p));
+    let key = egui::Id::unique("zalor-message-sticker").with(m.uid);
+    crate::sticker_view::paint(
+        ui,
+        state,
+        rect,
+        &info,
+        key,
+        crate::sticker_view::Play::Auto,
+        over,
+    );
+    if over && s.category != 0 {
+        ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+        if response.clicked() {
+            return Some(LogAction::ShowStickerPack(s.category));
+        }
+    }
+    None
 }
 
 /// The gradient `(top, bottom)` of a file-type tile, by extension: audio light blue, video
@@ -3232,6 +3282,7 @@ fn menu_items(
         ui.ctx().copy_text(text.to_owned());
         ui.close();
     }
+    sticker_items(ui, m, actions);
     if !matches!(m.body, MessageBody::Notice(_)) && ui.button(t("msg.select")).clicked() {
         msg_select::begin(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
@@ -3250,6 +3301,17 @@ fn menu_items(
             actions.push(LogAction::DeleteForMe(m.uid));
             ui.close();
         }
+    }
+}
+
+/// A sticker's menu item: "View sticker set".
+fn sticker_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
+    if let MessageBody::Sticker(s) = &m.body
+        && s.category != 0
+        && ui.button(t("sticker.view_pack")).clicked()
+    {
+        actions.push(LogAction::ShowStickerPack(s.category));
+        ui.close();
     }
 }
 

@@ -755,6 +755,9 @@ impl UiApp {
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
+        let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
+        core.dispatch_all(fetches);
+        crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
         let keys = self.media.frame(
             ui.ctx(),
             core.state_mut(),
@@ -1354,7 +1357,8 @@ impl UiApp {
                             | LogAction::Reply(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
-                            | LogAction::ShowSeen(_),
+                            | LogAction::ShowSeen(_)
+                            | LogAction::ShowStickerPack(_),
                         ) => None,
                         ConversationAction::Forward(request) => core.state_mut().forward(
                             conv,

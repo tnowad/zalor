@@ -21,17 +21,20 @@ use std::sync::Arc;
 use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::composer::{
-    GetMyStickerPacks, GetPackStickers, GetQuickMessages, GetStickerPackInfo, MentionWire,
+    GetMyStickerPacks, GetPackStickers, GetQuickMessages, GetStickerDetail, GetStickerPackInfo,
+    GetStickerSuggestKeywords, MentionWire, SuggestStickers,
     QuoteWire, RichExtras, SearchStickers, SendGroupMention, SendGroupQuote, SendGroupStyled,
     SendUserQuote, SendUserStyled, StickerDetail, StyleWire, parse_mentions, parse_rtf_content,
 };
-use zalo_client::api::unverified::{SendGroupSticker, SendSticker, StickerRef};
+use zalo_client::api::unverified::{
+    SendGroupSticker, SendSticker, StickerRef, StickerSource as WireSource,
+};
 use zalo_client::api::{GetGroupInfo, GroupMsg, SendResult};
 use zalo_realtime::ThreadKind;
 use zalor_model::{
     AdminEvent, ClientEvent, Command, ComposerLoad, ConvId, GroupMembers, LocalId, Mention,
     MentionKind, MsgId, Profile, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
-    StyleKind, TextStyle, UserId,
+    StickerSource, StyleKind, TextStyle, UserId,
 };
 
 use super::{Live, map, sticker_store};
@@ -356,9 +359,15 @@ async fn send_sticker<T: Transport + 'static>(
     conv: ConvId,
     local_id: LocalId,
     sticker: StickerInfo,
+    source: StickerSource,
 ) {
     let Some((kind, id)) = map::parse_conv(&conv).map(|(k, i)| (k, i.to_owned())) else {
         return;
+    };
+    remember_recent(&live, &sticker);
+    let wire_source = WireSource {
+        zsource: source.zsource(),
+        suggest_keyword: source.keyword().map(str::to_owned),
     };
     let sticker_ref = StickerRef {
         id: i64::try_from(sticker.id).unwrap_or_default(),
@@ -382,6 +391,7 @@ async fn send_sticker<T: Transport + 'static>(
         ThreadKind::Group => {
             let call = SendGroupSticker {
                 sticker: sticker_ref,
+                source: wire_source,
                 client_id,
                 grid: id,
             };
@@ -390,6 +400,7 @@ async fn send_sticker<T: Transport + 'static>(
         ThreadKind::User => {
             let call = SendSticker {
                 sticker: sticker_ref,
+                source: wire_source,
                 client_id,
                 toid: id,
             };
@@ -488,7 +499,43 @@ fn sticker_info(d: &StickerDetail) -> Option<StickerInfo> {
         ),
         sprite_url: Some(d.sticker_sprite_url.clone()).filter(|s| !s.is_empty()),
         text: d.text.clone(),
+        total_frames: u32::try_from(d.total_frames).unwrap_or(0),
+        interval_ms: u32::try_from(d.duration).unwrap_or(0),
+        fkey: d.fkey.and_then(|k| u32::try_from(k).ok()).unwrap_or(0),
     })
+}
+
+/// The stored form of `info`; `checksum` is the sprite sheet's MD5 (empty when none).
+fn to_stored(i: &StickerInfo, checksum: &str) -> sticker_store::StoredSticker {
+    sticker_store::StoredSticker {
+        id: i.id,
+        cate_id: i.cate_id,
+        kind: i.kind,
+        url: i.url.clone(),
+        sprite_url: i.sprite_url.clone(),
+        text: i.text.clone(),
+        total_frames: i.total_frames,
+        interval_ms: i.interval_ms,
+        fkey: i.fkey,
+        checksum: checksum.to_owned(),
+    }
+}
+
+/// Puts `sticker` first among the account's recently used stickers on disk.
+fn remember_recent<T>(live: &Live<T>, sticker: &StickerInfo) {
+    let mut store = sticker_store(live);
+    let mut recent: Vec<StickerInfo> = store.recent().iter().map(stored_info).collect();
+    zalor_model::sticker::push_recent(&mut recent, sticker);
+    let sum = |id: u64| {
+        store
+            .find(id)
+            .or_else(|| store.recent().iter().find(|s| s.id == id))
+            .map(|s| s.checksum.clone())
+            .unwrap_or_default()
+    };
+    let items = recent.iter().map(|i| to_stored(i, &sum(i.id))).collect();
+    store.set_recent(items);
+    save_sticker_store(live, &store);
 }
 
 /// The stored sticker store of this session's account (empty without a data directory).
@@ -510,6 +557,13 @@ fn now_ms() -> u64 {
 }
 
 async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
+    // The recently used stickers are local: the Recent tab does not wait for the network.
+    let recent: Vec<StickerInfo> = sticker_store(&live)
+        .recent()
+        .iter()
+        .map(stored_info)
+        .collect();
+    live.emit(ClientEvent::RecentStickersLoaded(recent));
     let mine = match live.api.call_api(&GetMyStickerPacks, &live.codec).await {
         Ok(r) => r,
         Err(e) => return failed(&live, ComposerLoad::StickerPacks, e),
@@ -525,6 +579,7 @@ async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
                 id: p.id,
                 name: p.name.clone(),
                 icon_url: p.icon_url.clone(),
+                total: p.total,
             })
             .collect();
         return live.emit(ClientEvent::StickerPacksLoaded(packs));
@@ -554,6 +609,9 @@ async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
             .map(|i| i.name.clone())
             .filter(|n| !n.is_empty())
             .unwrap_or_else(|| format!("Pack {cid}"));
+        let total = info
+            .as_ref()
+            .map_or(0, |i| usize::try_from(i.total_image).unwrap_or(0));
         let icon_url = info.and_then(|i| {
             [i.icon_url, i.thumb_url, i.icon_preview]
                 .into_iter()
@@ -563,6 +621,7 @@ async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
             id: cid,
             name,
             icon_url,
+            total,
         });
     }
     store.set_packs(
@@ -573,6 +632,7 @@ async fn load_packs<T: Transport + 'static>(live: Arc<Live<T>>) {
                 id: p.id,
                 name: p.name.clone(),
                 icon_url: p.icon_url.clone(),
+                total: p.total,
             })
             .collect(),
         now_ms(),
@@ -595,18 +655,7 @@ async fn load_pack<T: Transport + 'static>(live: Arc<Live<T>>, pack: u64) {
         Ok(list) => {
             let items: Vec<sticker_store::StoredSticker> = list
                 .iter()
-                .filter_map(|d| {
-                    let i = sticker_info(d)?;
-                    Some(sticker_store::StoredSticker {
-                        id: i.id,
-                        cate_id: i.cate_id,
-                        kind: i.kind,
-                        url: i.url,
-                        sprite_url: i.sprite_url,
-                        text: i.text,
-                        checksum: d.checksum.clone(),
-                    })
-                })
+                .filter_map(|d| Some(to_stored(&sticker_info(d)?, &d.checksum)))
                 .collect();
             let stickers = items.iter().map(stored_info).collect();
             store.set_pack(pack, items, now_ms());
@@ -630,7 +679,71 @@ fn stored_info(s: &sticker_store::StoredSticker) -> StickerInfo {
         url: s.url.clone(),
         sprite_url: s.sprite_url.clone(),
         text: s.text.clone(),
+        total_frames: s.total_frames,
+        interval_ms: s.interval_ms,
+        fkey: s.fkey,
     }
+}
+
+/// The stickers `(cate_id, id, type)` as catalogue stickers: those the store knows, the rest
+/// asked for in parallel (`getStickerIfNotExist`); one that cannot be asked for is shown as the
+/// still picture by id.
+async fn resolve_stickers<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    wanted: Vec<(u64, u64, i64)>,
+) -> Vec<StickerInfo> {
+    let mut store = sticker_store(live);
+    let mut tasks = Vec::new();
+    for &(cate_id, id, kind) in &wanted {
+        if let Some(stored) = store.find(id) {
+            tasks.push((cate_id, id, kind, None, Some(stored_info(stored))));
+            continue;
+        }
+        let live = Arc::clone(live);
+        let task = tokio::spawn(async move {
+            live.api
+                .call_api(&GetStickerDetail { sid: id }, &live.codec)
+                .await
+        });
+        tasks.push((cate_id, id, kind, Some(task), None));
+    }
+    let mut found = Vec::new();
+    let mut changed = false;
+    for (cate_id, id, kind, task, known) in tasks {
+        let mut info = known;
+        if let Some(task) = task
+            && let Some(detail) = task.await.ok().and_then(Result::ok)
+            && let Some(i) = sticker_info(&detail)
+        {
+            let stored = to_stored(&i, &detail.checksum);
+            info = Some(stored_info(&stored));
+            store.set_single(stored);
+            changed = true;
+        }
+        found.push(info.unwrap_or_else(|| StickerInfo {
+            id,
+            cate_id,
+            kind,
+            url: Some(sticker_url_by_id(id)),
+            ..StickerInfo::default()
+        }));
+    }
+    if changed {
+        save_sticker_store(live, &store);
+    }
+    found
+}
+
+fn hit_ids(hits: &[zalo_client::api::composer::StickerHit]) -> Vec<(u64, u64, i64)> {
+    hits.iter()
+        .filter_map(|h| {
+            Some((
+                h.cate_id.as_u64().unwrap_or_default(),
+                h.sticker_id.as_u64()?,
+                h.kind,
+            ))
+        })
+        .collect()
 }
 
 async fn search<T: Transport + 'static>(live: Arc<Live<T>>, keyword: String) {
@@ -639,24 +752,74 @@ async fn search<T: Transport + 'static>(live: Arc<Live<T>>, keyword: String) {
         limit: SEARCH_LIMIT,
     };
     match live.api.call_api(&call, &live.codec).await {
-        Ok(hits) => live.emit(ClientEvent::StickerSearchLoaded {
-            keyword,
-            stickers: hits
-                .iter()
-                .filter_map(|h| {
-                    let id = h.sticker_id.as_u64()?;
-                    Some(StickerInfo {
-                        id,
-                        cate_id: h.cate_id.as_u64().unwrap_or_default(),
-                        kind: h.kind,
-                        url: Some(sticker_url_by_id(id)),
-                        sprite_url: None,
-                        text: String::new(),
-                    })
-                })
-                .collect(),
-        }),
+        Ok(hits) => {
+            let stickers = resolve_stickers(&live, hit_ids(&hits)).await;
+            live.emit(ClientEvent::StickerSearchLoaded { keyword, stickers });
+        }
         Err(e) => failed(&live, ComposerLoad::Search(keyword), e),
+    }
+}
+
+/// One sticker's detail for a message that shows it. A failure shows the still picture by id
+/// (and is not asked again).
+async fn load_sticker<T: Transport + 'static>(live: Arc<Live<T>>, cate_id: u64, id: u64) {
+    let stickers = resolve_stickers(&live, vec![(cate_id, id, 0)]).await;
+    for s in stickers {
+        live.emit(ClientEvent::StickerLoaded(s));
+    }
+}
+
+/// A pack's name and size, for the dialog a sticker message opens. An empty answer means the
+/// pack does not exist.
+async fn load_pack_info<T: Transport + 'static>(live: Arc<Live<T>>, id: u64) {
+    match live
+        .api
+        .call_api(&GetStickerPackInfo { cid: id }, &live.codec)
+        .await
+    {
+        Ok(info) if !info.name.is_empty() => {
+            live.emit(ClientEvent::StickerPackLoaded(StickerPack {
+                id,
+                name: info.name.clone(),
+                total: usize::try_from(info.total_image).unwrap_or(0),
+                icon_url: [info.icon_url, info.thumb_url, info.icon_preview]
+                    .into_iter()
+                    .find(|u| !u.is_empty()),
+            }));
+        }
+        Ok(_) => failed(&live, ComposerLoad::PackInfo(id), "no such sticker pack"),
+        Err(e) => failed(&live, ComposerLoad::PackInfo(id), e),
+    }
+}
+
+/// The words stickers are suggested for while typing (`suggest/keywords`).
+async fn load_suggest_keywords<T: Transport + 'static>(live: Arc<Live<T>>) {
+    match live
+        .api
+        .call_api(&GetStickerSuggestKeywords, &live.codec)
+        .await
+    {
+        Ok(k) => live.emit(ClientEvent::SuggestKeywordsLoaded {
+            keywords: k.keywords,
+            max_words: k.word_search,
+        }),
+        Err(e) => failed(&live, ComposerLoad::SuggestKeywords, e),
+    }
+}
+
+/// The stickers suggested for a typed keyword (`suggest/stickers`, the first few).
+async fn suggest_stickers<T: Transport + 'static>(live: Arc<Live<T>>, keyword: String) {
+    let call = SuggestStickers {
+        keyword: keyword.clone(),
+    };
+    match live.api.call_api(&call, &live.codec).await {
+        Ok(r) => {
+            let mut wanted = hit_ids(&r.sugg_sticker);
+            wanted.truncate(zalor_model::sticker::MAX_SUGGESTED);
+            let stickers = resolve_stickers(&live, wanted).await;
+            live.emit(ClientEvent::StickerSuggestionsLoaded { keyword, stickers });
+        }
+        Err(e) => failed(&live, ComposerLoad::Suggest(keyword), e),
     }
 }
 
@@ -711,6 +874,10 @@ pub fn command<T: Transport + 'static>(
             | Command::LoadStickerPacks
             | Command::LoadStickers { .. }
             | Command::SearchStickers { .. }
+            | Command::LoadSticker { .. }
+            | Command::LoadStickerPackInfo { .. }
+            | Command::LoadSuggestKeywords
+            | Command::SuggestStickers { .. }
             | Command::LoadQuickMessages => {}
             other => log::warn!("not a composer command: {other:?}"),
         }
@@ -729,8 +896,21 @@ pub fn command<T: Transport + 'static>(
             conv,
             local_id,
             sticker,
+            source,
         } => {
-            tokio::spawn(send_sticker(live, conv, local_id, sticker));
+            tokio::spawn(send_sticker(live, conv, local_id, sticker, source));
+        }
+        Command::LoadSticker { cate_id, id } => {
+            tokio::spawn(load_sticker(live, cate_id, id));
+        }
+        Command::LoadStickerPackInfo { id } => {
+            tokio::spawn(load_pack_info(live, id));
+        }
+        Command::LoadSuggestKeywords => {
+            tokio::spawn(load_suggest_keywords(live));
+        }
+        Command::SuggestStickers { keyword } => {
+            tokio::spawn(suggest_stickers(live, keyword));
         }
         Command::LoadGroupMembers { conv } => {
             if let Some((ThreadKind::Group, group)) = map::parse_conv(&conv) {

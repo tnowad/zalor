@@ -265,6 +265,10 @@ impl Backend for FakeBackend {
                 | Command::LoadStickerPacks
                 | Command::LoadStickers { .. }
                 | Command::SearchStickers { .. }
+                | Command::LoadSticker { .. }
+                | Command::LoadStickerPackInfo { .. }
+                | Command::LoadSuggestKeywords
+                | Command::SuggestStickers { .. }
                 | Command::LoadQuickMessages) => fake_composer_command(&shared, c),
                 Command::MarkRead { conv, up_to } => {
                     log::info!("fake: read {conv} up to {up_to}");
@@ -412,6 +416,25 @@ impl Backend for FakeBackend {
 
 /// The composer's commands: sends go through [`send_flow`]; the demo has no stickers or
 /// members, and one quick message.
+/// Stickers in each demo pack.
+const DEMO_PACK_STICKERS: usize = 12;
+
+/// A demo sticker: no pictures (the demo has none), so the panel shows its placeholders, but an
+/// animated one (8 frames) so the sprite code runs.
+fn demo_sticker(cate_id: u64, id: u64) -> zalor_model::StickerInfo {
+    zalor_model::StickerInfo {
+        id,
+        cate_id,
+        kind: 7,
+        url: Some(format!("https://demo.invalid/sticker/{id}.png")),
+        sprite_url: Some(format!("https://demo.invalid/sprite/{id}.png")),
+        text: format!("sticker {id}"),
+        total_frames: 8,
+        interval_ms: 100,
+        fkey: 0,
+    }
+}
+
 fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
     match command {
         Command::SendRich {
@@ -437,10 +460,40 @@ fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
                 profiles: Vec::new(),
             });
         }
-        Command::LoadStickerPacks => shared.emit(ClientEvent::StickerPacksLoaded(vec![])),
+        Command::LoadStickerPacks => shared.emit(ClientEvent::StickerPacksLoaded(
+            (1..=2)
+                .map(|id| zalor_model::StickerPack {
+                    id,
+                    name: format!("Demo pack {id}"),
+                    icon_url: None,
+                    total: DEMO_PACK_STICKERS,
+                })
+                .collect(),
+        )),
         Command::LoadStickers { pack } => shared.emit(ClientEvent::StickersLoaded {
             pack,
-            stickers: vec![],
+            stickers: (0..DEMO_PACK_STICKERS)
+                .map(|i| demo_sticker(pack, pack * 100 + i as u64))
+                .collect(),
+        }),
+        Command::LoadStickerPackInfo { id } => {
+            shared.emit(ClientEvent::StickerPackLoaded(zalor_model::StickerPack {
+                id,
+                name: format!("Demo pack {id}"),
+                icon_url: None,
+                total: DEMO_PACK_STICKERS,
+            }));
+        }
+        Command::LoadSticker { cate_id, id } => {
+            shared.emit(ClientEvent::StickerLoaded(demo_sticker(cate_id, id)));
+        }
+        Command::LoadSuggestKeywords => shared.emit(ClientEvent::SuggestKeywordsLoaded {
+            keywords: vec!["hello".into(), "xin chào".into()],
+            max_words: 2,
+        }),
+        Command::SuggestStickers { keyword } => shared.emit(ClientEvent::StickerSuggestionsLoaded {
+            keyword,
+            stickers: (0..4).map(|i| demo_sticker(1, 100 + i)).collect(),
         }),
         Command::SearchStickers { keyword } => {
             shared.emit(ClientEvent::StickerSearchLoaded {

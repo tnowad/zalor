@@ -21,6 +21,7 @@ mod format;
 pub mod icons;
 mod panel;
 pub(crate) mod shortcuts;
+mod sticker_suggest;
 mod stickers;
 pub mod styled;
 mod suggest;
@@ -45,6 +46,11 @@ use suggest::{Candidate, TriggerKind};
 
 use crate::model::ModelCore;
 
+/// Turns the sticker suggestions above the input on or off (a preference in Settings).
+pub fn set_sticker_suggest(ctx: &egui::Context, on: bool) {
+    sticker_suggest::set_enabled(ctx, on);
+}
+
 /// Something the composer needs loaded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -52,6 +58,10 @@ pub enum Request {
     StickerPacks,
     StickerPack(u64),
     SearchStickers(String),
+    /// Stickers for the text typed in the input (`sticker_suggest`).
+    SuggestStickers(String),
+    /// The name and size of a sticker pack (the pack dialog).
+    StickerPackInfo(u64),
     QuickMessages,
 }
 
@@ -63,7 +73,7 @@ pub enum ComposerOutput {
         text: RichText,
         quote: Option<Quote>,
     },
-    Sticker(StickerInfo),
+    Sticker(StickerInfo, zalor_model::StickerSource),
     Action(ComposerAction),
     Request(Request),
     /// A command to dispatch as is (an upload chip's cancel).
@@ -81,7 +91,7 @@ pub fn apply(
 ) -> Option<String> {
     let command = match out {
         ComposerOutput::Send { text, quote } => core.state_mut().send_rich(conv, text, quote, now),
-        ComposerOutput::Sticker(s) => core.state_mut().send_sticker(conv, s, now),
+        ComposerOutput::Sticker(s, source) => core.state_mut().send_sticker(conv, s, source, now),
         ComposerOutput::Action(a) => return action::handle(core, conv, a, features),
         ComposerOutput::Dispatch(command) => Some(command),
         ComposerOutput::Request(r) => {
@@ -91,6 +101,12 @@ pub fn apply(
                 Request::StickerPacks => s.request_sticker_packs(),
                 Request::StickerPack(p) => s.request_sticker_pack(p),
                 Request::SearchStickers(k) => s.search_stickers(&k),
+                Request::StickerPackInfo(id) => s.request_sticker_pack_info(id),
+                Request::SuggestStickers(text) => {
+                    let commands = s.suggest_stickers_for(&text);
+                    core.dispatch_all(commands);
+                    return None;
+                }
                 Request::QuickMessages => s.request_quick_messages(),
             }
         }
@@ -159,6 +175,7 @@ pub struct Composer {
     drafts: HashMap<ConvId, Draft>,
     emoji: crate::emoji_picker::Picker,
     stickers: stickers::StickerPanel,
+    sticker_suggest: sticker_suggest::StickerSuggest,
     /// The format bar is open.
     format: bool,
     /// The highlighted suggestion.
@@ -236,6 +253,20 @@ impl Composer {
             None => Vec::new(),
         };
         self.suggestion = self.suggestion.min(candidates.len().saturating_sub(1));
+
+        // Stickers for the typed text (sticker_suggest.rs): Tab, Enter and Escape are its too.
+        let shown = if trig.is_none() {
+            self.sticker_suggest
+                .update(&ctx, state, &draft.text, &mut out)
+        } else {
+            None
+        };
+        let suggest_pick = match &shown {
+            Some(shown) if focused && !composing => {
+                self.sticker_suggest.keys(ui, &draft.text, shown)
+            }
+            _ => None,
+        };
 
         // Keys the text edit must not see.
         let mut send = false;
@@ -416,7 +447,7 @@ impl Composer {
                             horizontal_arrows: true,
                             vertical_arrows: true,
                             // Escape closes the suggestions instead of leaving the input.
-                            escape: suggesting,
+                            escape: suggesting || shown.is_some(),
                         })
                         .desired_width(ui.available_width() - buttons)
                         .layouter(&mut layouter)
@@ -556,6 +587,17 @@ impl Composer {
             }
         }
 
+        if let Some(shown) = &shown {
+            let clicked = self.sticker_suggest.show(ui, state, input_rect, shown);
+            if let Some(s) = clicked.or(suggest_pick) {
+                // Sending a suggestion clears the input (`_clearBoxChatAndClosePopup`).
+                self.stickers.suggested(&shown.keyword);
+                sticker = Some(s);
+                let n = draft.text.chars().count();
+                draft.replace(0..n, "");
+            }
+        }
+
         if let Some(text) = self.notice.clone() {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new(text).small().color(p.text_secondary));
@@ -567,7 +609,7 @@ impl Composer {
 
         out.extend(actions.into_iter().map(ComposerOutput::Action));
         if let Some(s) = sticker {
-            out.push(ComposerOutput::Sticker(s));
+            out.push(ComposerOutput::Sticker(s, self.stickers.take_source()));
         }
         if like {
             out.push(ComposerOutput::Send {

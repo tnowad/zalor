@@ -339,3 +339,89 @@ fn quote_of_message_bodies() {
     };
     assert!(quote_of(&pending).is_none());
 }
+
+fn suggested_rig() -> Rig {
+    let mut rig = Rig::new();
+    rig.state.apply(ClientEvent::SuggestKeywordsLoaded {
+        keywords: vec!["hello".into()],
+        max_words: 2,
+    });
+    rig.state.apply(ClientEvent::StickerSuggestionsLoaded {
+        keyword: "hello".into(),
+        stickers: vec![zalor_model::StickerInfo {
+            id: 5,
+            cate_id: 7,
+            kind: 7,
+            ..zalor_model::StickerInfo::default()
+        }],
+    });
+    rig
+}
+
+#[test]
+fn a_suggested_sticker_is_picked_with_tab_sent_with_enter_and_clears_the_input() {
+    let mut rig = suggested_rig();
+    rig.type_text("u:2", "hello");
+    assert!(rig.frame("u:2", vec![]).is_empty(), "showing sends nothing");
+    assert!(rig.frame("u:2", vec![key(Key::Tab, Modifiers::NONE)]).is_empty());
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert_eq!(out.len(), 1, "{out:?}");
+    let ComposerOutput::Sticker(s, source) = &out[0] else {
+        panic!("not a sticker: {out:?}");
+    };
+    assert_eq!(s.id, 5);
+    assert_eq!(
+        *source,
+        zalor_model::StickerSource::Suggestion {
+            keyword: "hello".into()
+        }
+    );
+    assert_eq!(rig.text("u:2"), "", "PC clears the input");
+}
+
+#[test]
+fn enter_without_a_pick_sends_the_text_and_escape_hides_the_suggestions() {
+    let mut rig = suggested_rig();
+    rig.type_text("u:2", "hello");
+    rig.frame("u:2", vec![]);
+    // Escape hides the strip; Tab then does not pick a sticker.
+    rig.frame("u:2", vec![key(Key::Escape, Modifiers::NONE)]);
+    rig.frame("u:2", vec![key(Key::Tab, Modifiers::NONE)]);
+    let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(sent(&out).is_some(), "the text is sent: {out:?}");
+    assert!(!out.iter().any(|o| matches!(o, ComposerOutput::Sticker(..))));
+}
+
+#[test]
+fn typing_asks_for_suggestions_and_the_preference_turns_them_off() {
+    let mut rig = suggested_rig();
+    let conv = ConvId::new("u:2");
+    let run = |rig: &mut Rig, text: &str| {
+        let input = RawInput {
+            events: vec![Event::Text(text.to_owned())],
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(800.0, 600.0),
+            )),
+            ..RawInput::default()
+        };
+        let mut out = Vec::new();
+        let mut full = rig.ctx.run_ui(input, |ui| {
+            out = rig.composer.show(ui, &rig.state, &conv);
+        });
+        full.textures_delta.clear();
+        out
+    };
+    let asks = |out: &[ComposerOutput]| {
+        out.iter()
+            .any(|o| matches!(o, ComposerOutput::Request(Request::SuggestStickers(_))))
+    };
+    run(&mut rig, "");
+    run(&mut rig, "h");
+    // The text edit runs after the strip looked at the text: the next frame asks.
+    assert!(asks(&run(&mut rig, "")));
+    // Off: no more asking.
+    set_sticker_suggest(&rig.ctx, false);
+    run(&mut rig, "e");
+    assert!(!asks(&run(&mut rig, "")));
+}

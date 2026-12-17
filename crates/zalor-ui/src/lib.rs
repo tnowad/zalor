@@ -72,6 +72,8 @@ mod row_dialogs;
 mod search_bar;
 mod search_panel;
 mod seen_dialog;
+mod sticker_pack_dialog;
+pub(crate) mod sticker_view;
 mod send_to;
 mod settings_ui;
 mod shell;

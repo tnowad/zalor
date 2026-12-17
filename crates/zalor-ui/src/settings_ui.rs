@@ -184,6 +184,19 @@ const DROPDOWN_HEIGHT: f32 = 41.0;
 
 // ---- general ---------------------------------------------------------------------------------
 
+/// The sticker suggestions switch.
+fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.stickers"), |ui| {
+        switch(
+            ui,
+            &mut prefs.sticker_suggest,
+            t("settings.sticker_suggest"),
+            Some(t("settings.sticker_suggest_hint")),
+            true,
+        );
+    });
+}
+
 pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("settings.language"), |ui| {
         ui.horizontal(|ui| {
@@ -224,6 +237,7 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
             true,
         );
     });
+    sticker_card(ui, prefs);
     card(ui, t("settings.startup"), |ui| {
         switch(
             ui,

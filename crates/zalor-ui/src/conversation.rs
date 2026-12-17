@@ -12,6 +12,7 @@ use crate::pin_banner::{PinAction, PinBanner};
 use crate::reactions::WhoReacted;
 use crate::search_bar::{Move, SearchBar};
 use crate::seen_dialog::SeenDialog;
+use crate::sticker_pack_dialog::StickerPackDialog;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConversationAction {
@@ -318,6 +319,8 @@ pub struct ConversationView {
     forward: Option<ForwardDialog>,
     add_members: Option<AddMemberDialog>,
     seen: Option<SeenDialog>,
+    /// The sticker pack of a clicked sticker.
+    sticker_pack: Option<StickerPackDialog>,
 }
 
 impl ConversationView {
@@ -475,6 +478,9 @@ impl ConversationView {
                         LogAction::DeleteForMe(uid) => {
                             actions.push(ConversationAction::DeleteForMe(uid));
                         }
+                        LogAction::ShowStickerPack(pack) => {
+                            self.sticker_pack = Some(StickerPackDialog::new(pack));
+                        }
                         LogAction::ShowSeen(uid) => {
                             self.seen = Some(SeenDialog::new(conv.clone(), uid));
                             actions.push(ConversationAction::LoadMembers);
@@ -568,6 +574,23 @@ impl ConversationView {
             && (!dialog.is_for(conv) || dialog.show(ctx, state))
         {
             self.seen = None;
+        }
+        if let Some(dialog) = &self.sticker_pack {
+            let shown = dialog.show(ctx, state);
+            actions.extend(shown.requests.into_iter().map(|r| {
+                ConversationAction::Composer(Box::new(crate::composer::ComposerOutput::Request(r)))
+            }));
+            if let Some(sticker) = shown.send {
+                actions.push(ConversationAction::Composer(Box::new(
+                    crate::composer::ComposerOutput::Sticker(
+                        sticker,
+                        zalor_model::StickerSource::Panel,
+                    ),
+                )));
+            }
+            if shown.closed {
+                self.sticker_pack = None;
+            }
         }
         if let Some(who) = &mut self.who
             && (&who.conv != conv || who.show(ctx, state))

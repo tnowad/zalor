@@ -216,10 +216,13 @@ pub struct StickerPack {
     pub name: String,
     /// The pack's tab icon.
     pub icon_url: Option<String>,
+    /// How many stickers the pack has (`totalImage`), so the panel can size its section before
+    /// the stickers arrive.
+    pub total: usize,
 }
 
 /// A catalogue sticker: what sending it needs and where its picture is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct StickerInfo {
     pub id: u64,
     pub cate_id: u64,
@@ -231,6 +234,12 @@ pub struct StickerInfo {
     pub sprite_url: Option<String>,
     /// The sticker's keyword/description.
     pub text: String,
+    /// Pictures side by side in the sprite sheet (`totalFrames`); below 2 the sticker is still.
+    pub total_frames: u32,
+    /// Milliseconds one frame stays (`duration`); 0 means the default.
+    pub interval_ms: u32,
+    /// The frame shown at rest (`fkey`).
+    pub fkey: u32,
 }
 
 /// A saved quick message ("tin nhắn nhanh"), inserted by typing `/keyword`.
@@ -260,6 +269,18 @@ pub struct ComposerData {
     pack_stickers: HashMap<u64, Vec<u64>>,
     pack_requested: HashSet<u64>,
     search: Option<(String, Option<Vec<u64>>)>,
+    /// Stickers whose detail was asked for (received stickers are shown from it).
+    detail_requested: HashSet<u64>,
+    /// Packs seen in messages that the user may not have: name and size, once loaded.
+    pack_info: HashMap<u64, StickerPack>,
+    pack_info_requested: HashSet<u64>,
+    /// Packs the server did not know.
+    pack_missing: HashSet<u64>,
+    suggest_keywords: Option<crate::sticker::SuggestKeywords>,
+    suggest_keywords_requested: bool,
+    /// Suggested stickers by keyword (`None` while loading).
+    suggestions: HashMap<String, Option<Vec<u64>>>,
+    recent: Vec<StickerInfo>,
     quick: Option<Vec<QuickMessage>>,
     quick_requested: bool,
 }
@@ -308,6 +329,39 @@ impl ComposerData {
         })
     }
 
+    /// A pack of the user or one asked for with [`Self::request_pack_info`].
+    pub fn sticker_pack(&self, id: u64) -> Option<&StickerPack> {
+        self.packs
+            .as_deref()
+            .and_then(|p| p.iter().find(|p| p.id == id))
+            .or_else(|| self.pack_info.get(&id))
+    }
+
+    /// The server has no such pack.
+    pub fn sticker_pack_missing(&self, id: u64) -> bool {
+        self.pack_missing.contains(&id)
+    }
+
+    /// The stickers used last, most recent first.
+    pub fn recent_stickers(&self) -> &[StickerInfo] {
+        &self.recent
+    }
+
+    /// The keyword `text` gets sticker suggestions for, once the keyword list is loaded.
+    pub fn suggestion_keyword(&self, text: &str) -> Option<String> {
+        self.suggest_keywords.as_ref()?.matching(text)
+    }
+
+    /// The suggested stickers for `keyword`, once answered (at most
+    /// [`crate::sticker::MAX_SUGGESTED`]).
+    pub fn suggested_stickers(&self, keyword: &str) -> Vec<&StickerInfo> {
+        self.suggestions
+            .get(keyword)
+            .and_then(Option::as_ref)
+            .map(|ids| ids.iter().filter_map(|i| self.stickers.get(i)).collect())
+            .unwrap_or_default()
+    }
+
     /// The quick messages, once loaded.
     pub fn quick_messages(&self) -> Option<&[QuickMessage]> {
         self.quick.as_deref()
@@ -346,6 +400,35 @@ impl ComposerData {
         })
     }
 
+    /// Asks for the detail of a sticker not known yet (once).
+    pub(crate) fn request_sticker(&mut self, cate_id: u64, id: u64) -> Option<Command> {
+        (!self.stickers.contains_key(&id) && self.detail_requested.insert(id))
+            .then_some(Command::LoadSticker { cate_id, id })
+    }
+
+    pub(crate) fn request_pack_info(&mut self, id: u64) -> Option<Command> {
+        (self.sticker_pack(id).is_none()
+            && !self.pack_missing.contains(&id)
+            && self.pack_info_requested.insert(id))
+        .then_some(Command::LoadStickerPackInfo { id })
+    }
+
+    /// The commands the text typed in the input needs for sticker suggestions: the keyword list
+    /// once, then the suggestions for the matching keyword once.
+    pub(crate) fn suggest_for(&mut self, text: &str) -> Vec<Command> {
+        let mut out = Vec::new();
+        if !std::mem::replace(&mut self.suggest_keywords_requested, true) {
+            out.push(Command::LoadSuggestKeywords);
+        }
+        if let Some(keyword) = self.suggestion_keyword(text)
+            && !self.suggestions.contains_key(&keyword)
+        {
+            self.suggestions.insert(keyword.clone(), None);
+            out.push(Command::SuggestStickers { keyword });
+        }
+        out
+    }
+
     pub(crate) fn request_quick_messages(&mut self) -> Option<Command> {
         (!std::mem::replace(&mut self.quick_requested, true)).then_some(Command::LoadQuickMessages)
     }
@@ -376,6 +459,37 @@ impl ComposerData {
         }
     }
 
+    pub(crate) fn pack_info_loaded(&mut self, pack: StickerPack) {
+        self.pack_info.insert(pack.id, pack);
+    }
+
+    pub(crate) fn sticker_loaded(&mut self, sticker: StickerInfo) {
+        self.stickers.insert(sticker.id, sticker);
+    }
+
+    pub(crate) fn suggest_keywords_loaded(&mut self, keywords: Vec<String>, max_words: u32) {
+        self.suggest_keywords = Some(crate::sticker::SuggestKeywords::new(keywords, max_words));
+    }
+
+    pub(crate) fn suggestions_loaded(&mut self, keyword: String, stickers: Vec<StickerInfo>) {
+        let ids = stickers
+            .iter()
+            .take(crate::sticker::MAX_SUGGESTED)
+            .map(|s| s.id)
+            .collect();
+        self.remember(stickers);
+        self.suggestions.insert(keyword, Some(ids));
+    }
+
+    pub(crate) fn recent_loaded(&mut self, recent: Vec<StickerInfo>) {
+        self.recent = recent;
+        self.recent.truncate(crate::sticker::MAX_RECENT);
+    }
+
+    pub(crate) fn used(&mut self, sticker: &StickerInfo) {
+        crate::sticker::push_recent(&mut self.recent, sticker);
+    }
+
     pub(crate) fn quick_loaded(&mut self, list: Vec<QuickMessage>) {
         self.quick = Some(list);
     }
@@ -402,6 +516,16 @@ impl ComposerData {
                 }
             }
             ComposerLoad::QuickMessages => self.quick_requested = false,
+            ComposerLoad::Sticker(id) => {
+                self.detail_requested.remove(id);
+            }
+            ComposerLoad::PackInfo(id) => {
+                self.pack_missing.insert(*id);
+            }
+            ComposerLoad::SuggestKeywords => self.suggest_keywords_requested = false,
+            ComposerLoad::Suggest(keyword) => {
+                self.suggestions.remove(keyword);
+            }
         }
     }
 }
@@ -414,6 +538,12 @@ pub enum ComposerLoad {
     Stickers(u64),
     Search(String),
     QuickMessages,
+    /// One sticker's detail.
+    Sticker(u64),
+    /// A pack's name and size (a failure means the pack does not exist).
+    PackInfo(u64),
+    SuggestKeywords,
+    Suggest(String),
 }
 
 #[cfg(test)]
@@ -535,11 +665,10 @@ mod tests {
             cate_id: 6,
             kind: 7,
             url: Some("https://s/5".into()),
-            sprite_url: None,
-            text: String::new(),
+            ..StickerInfo::default()
         };
         let Some(Command::SendSticker { local_id, .. }) =
-            s.send_sticker(&g, sticker.clone(), Timestamp(10))
+            s.send_sticker(&g, sticker.clone(), crate::sticker::StickerSource::Panel, Timestamp(10))
         else {
             panic!("expected SendSticker");
         };
@@ -557,7 +686,8 @@ mod tests {
             Some(Command::SendSticker {
                 conv: g.clone(),
                 local_id,
-                sticker
+                sticker,
+                source: crate::sticker::StickerSource::Panel,
             })
         );
         assert_eq!(s.retry_send(&g, LocalId(1)), None);
@@ -598,8 +728,7 @@ mod tests {
                 cate_id: 2,
                 kind: 7,
                 url: None,
-                sprite_url: None,
-                text: String::new(),
+                ..StickerInfo::default()
             }],
         });
         assert_eq!(s.composer().sticker_search().unwrap().1.unwrap().len(), 1);
@@ -644,6 +773,81 @@ mod tests {
         assert_eq!(StyleKind::Color(0x0015_a85f).code(), "c_15a85f");
         assert_eq!(StyleKind::parse("c_zz0000"), None);
         assert_eq!(StyleKind::parse("x"), None);
+    }
+
+    #[test]
+    fn received_sticker_detail_is_asked_once_and_kept() {
+        let (mut s, _) = state();
+        assert_eq!(
+            s.request_sticker(6, 5),
+            Some(Command::LoadSticker { cate_id: 6, id: 5 })
+        );
+        assert_eq!(s.request_sticker(6, 5), None);
+        s.apply(ClientEvent::ComposerLoadFailed {
+            what: ComposerLoad::Sticker(5),
+            reason: "x".into(),
+        });
+        assert!(s.request_sticker(6, 5).is_some(), "retried after a failure");
+        s.apply(ClientEvent::StickerLoaded(StickerInfo {
+            id: 5,
+            cate_id: 6,
+            total_frames: 8,
+            ..StickerInfo::default()
+        }));
+        assert_eq!(s.composer().sticker(5).unwrap().total_frames, 8);
+        assert_eq!(s.request_sticker(6, 5), None, "known now");
+    }
+
+    #[test]
+    fn typing_a_keyword_asks_for_suggestions_once() {
+        let (mut s, _) = state();
+        assert_eq!(s.suggest_stickers_for("hello"), [Command::LoadSuggestKeywords]);
+        assert!(s.suggest_stickers_for("hello").is_empty(), "keywords asked once");
+        s.apply(ClientEvent::SuggestKeywordsLoaded {
+            keywords: vec!["hello".into()],
+            max_words: 2,
+        });
+        assert!(s.suggest_stickers_for("hi").is_empty());
+        assert_eq!(
+            s.suggest_stickers_for("Hello"),
+            [Command::SuggestStickers {
+                keyword: "hello".into()
+            }]
+        );
+        assert!(s.suggest_stickers_for("hello").is_empty(), "asked once");
+        assert!(s.composer().suggested_stickers("hello").is_empty());
+        let stickers: Vec<StickerInfo> = (1..=6)
+            .map(|id| StickerInfo {
+                id,
+                ..StickerInfo::default()
+            })
+            .collect();
+        s.apply(ClientEvent::StickerSuggestionsLoaded {
+            keyword: "hello".into(),
+            stickers,
+        });
+        let ids: Vec<u64> = s
+            .composer()
+            .suggested_stickers("hello")
+            .iter()
+            .map(|i| i.id)
+            .collect();
+        assert_eq!(ids, [1, 2, 3, 4], "the first four are shown");
+        assert_eq!(s.composer().suggestion_keyword("hello there"), None);
+    }
+
+    #[test]
+    fn sending_moves_the_sticker_to_the_front_of_the_recent_list() {
+        let (mut s, g) = state();
+        for id in [1, 2, 1] {
+            let sticker = StickerInfo {
+                id,
+                ..StickerInfo::default()
+            };
+            s.send_sticker(&g, sticker, crate::sticker::StickerSource::Panel, Timestamp(10));
+        }
+        let ids: Vec<u64> = s.composer().recent_stickers().iter().map(|i| i.id).collect();
+        assert_eq!(ids, [1, 2]);
     }
 
     #[test]

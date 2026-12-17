@@ -154,6 +154,8 @@ pub struct AppPrefs {
     /// Pause other players (and our own voice messages and videos) while a call is connected,
     /// and resume what was paused afterwards.
     pub pause_media_in_calls: bool,
+    /// Offer stickers matching the typed text (PC's "Sticker suggestions").
+    pub sticker_suggest: bool,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
@@ -188,6 +190,7 @@ impl Default for AppPrefs {
             autostart: false,
             start_minimized: false,
             pause_media_in_calls: true,
+            sticker_suggest: true,
             desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,

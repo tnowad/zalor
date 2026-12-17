@@ -1972,6 +1972,10 @@ impl<P: Platform> Runner<P> {
             | Command::LoadStickerPacks
             | Command::LoadStickers { .. }
             | Command::SearchStickers { .. }
+            | Command::LoadSticker { .. }
+            | Command::LoadStickerPackInfo { .. }
+            | Command::LoadSuggestKeywords
+            | Command::SuggestStickers { .. }
             | Command::LoadQuickMessages) => {
                 composer::command(live, |e| emit_to(&self.events, e), c);
             }

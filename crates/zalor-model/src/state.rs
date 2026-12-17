@@ -138,7 +138,7 @@ pub struct State {
     composer: ComposerData,
     /// What a retry of an own send needs that the message does not keep.
     pending_quotes: HashMap<LocalId, Quote>,
-    pending_stickers: HashMap<LocalId, StickerInfo>,
+    pending_stickers: HashMap<LocalId, (StickerInfo, crate::sticker::StickerSource)>,
     next_uid: u64,
     last_local_id: u64,
     /// Photo and file uploads in flight (`crate::attach`).
@@ -836,6 +836,7 @@ impl State {
         &mut self,
         conv: &ConvId,
         sticker: StickerInfo,
+        source: crate::sticker::StickerSource,
         now: Timestamp,
     ) -> Option<Command> {
         let body = MessageBody::Sticker(Sticker {
@@ -844,11 +845,14 @@ impl State {
             url: sticker.url.clone(),
         });
         let local_id = self.insert_pending(conv, body, now)?;
-        self.pending_stickers.insert(local_id, sticker.clone());
+        self.composer.used(&sticker);
+        self.pending_stickers
+            .insert(local_id, (sticker.clone(), source.clone()));
         Some(Command::SendSticker {
             conv: conv.clone(),
             local_id,
             sticker,
+            source,
         })
     }
 
@@ -923,6 +927,27 @@ impl State {
         self.composer.search_stickers(keyword)
     }
 
+    /// Asks for the detail of a sticker that a message shows (once per sticker).
+    pub fn request_sticker(&mut self, cate_id: u64, id: u64) -> Option<Command> {
+        self.account()?;
+        self.composer.request_sticker(cate_id, id)
+    }
+
+    /// Asks for the name and size of a pack that a message's sticker belongs to.
+    pub fn request_sticker_pack_info(&mut self, id: u64) -> Option<Command> {
+        self.account()?;
+        self.composer.request_pack_info(id)
+    }
+
+    /// What the text typed in the input needs for sticker suggestions (see
+    /// [`ComposerData::suggestion_keyword`] for the result).
+    pub fn suggest_stickers_for(&mut self, text: &str) -> Vec<Command> {
+        if self.account().is_none() {
+            return Vec::new();
+        }
+        self.composer.suggest_for(text)
+    }
+
     /// Asks for the quick messages once.
     pub fn request_quick_messages(&mut self) -> Option<Command> {
         self.account()?;
@@ -949,6 +974,16 @@ impl State {
             ClientEvent::StickerSearchLoaded { keyword, stickers } => {
                 self.composer.search_loaded(&keyword, stickers);
             }
+            ClientEvent::StickerLoaded(sticker) => self.composer.sticker_loaded(sticker),
+            ClientEvent::StickerPackLoaded(pack) => self.composer.pack_info_loaded(pack),
+            ClientEvent::SuggestKeywordsLoaded {
+                keywords,
+                max_words,
+            } => self.composer.suggest_keywords_loaded(keywords, max_words),
+            ClientEvent::StickerSuggestionsLoaded { keyword, stickers } => {
+                self.composer.suggestions_loaded(keyword, stickers);
+            }
+            ClientEvent::RecentStickersLoaded(list) => self.composer.recent_loaded(list),
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
             ClientEvent::ComposerLoadFailed { what, reason: _ } => {
                 self.composer.load_failed(&what);
@@ -991,7 +1026,8 @@ impl State {
             MessageBody::Sticker(_) => Command::SendSticker {
                 conv: conv.clone(),
                 local_id,
-                sticker: self.pending_stickers.get(&local_id)?.clone(),
+                sticker: self.pending_stickers.get(&local_id)?.0.clone(),
+                source: self.pending_stickers.get(&local_id)?.1.clone(),
             },
             _ => return None,
         };
@@ -1275,6 +1311,11 @@ impl State {
             | ClientEvent::StickerPacksLoaded(_)
             | ClientEvent::StickersLoaded { .. }
             | ClientEvent::StickerSearchLoaded { .. }
+            | ClientEvent::StickerLoaded(_)
+            | ClientEvent::StickerPackLoaded(_)
+            | ClientEvent::SuggestKeywordsLoaded { .. }
+            | ClientEvent::StickerSuggestionsLoaded { .. }
+            | ClientEvent::RecentStickersLoaded(_)
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),

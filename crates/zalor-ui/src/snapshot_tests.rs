@@ -1434,6 +1434,58 @@ mod shell {
         shell
     }
 
+    /// The sticker panel with packs, a recent list, pictures and a sprite sheet (every sticker
+    /// shares one picture and one sheet).
+    pub(super) fn stickers_filled() -> Shell {
+        use zalor_model::{StickerInfo, StickerPack};
+        let mut shell = Shell::new(|core| {
+            main_shell(core);
+            open(core, "g:0");
+            rich_history(core);
+            group_members(core);
+            let still = "https://cdn.test/st.png";
+            let sprite = "https://cdn.test/sprite.png";
+            media(core, sprite, 1280, 160, [60, 120, 255], [255, 60, 120]);
+            let sticker = |id: u64, cate: u64| StickerInfo {
+                id,
+                cate_id: cate,
+                kind: 7,
+                url: Some(still.into()),
+                sprite_url: Some(sprite.into()),
+                text: String::new(),
+                total_frames: 8,
+                interval_ms: 100,
+                fkey: 0,
+            };
+            let state = core.state_mut();
+            state.apply(ClientEvent::StickerPacksLoaded(
+                (1..=3)
+                    .map(|id| StickerPack {
+                        id,
+                        name: format!("Gau {id}"),
+                        icon_url: Some(still.into()),
+                        total: 10,
+                    })
+                    .collect(),
+            ));
+            state.apply(ClientEvent::RecentStickersLoaded(
+                (90..93).map(|i| sticker(i, 1)).collect(),
+            ));
+            for pack in 1..=2 {
+                state.apply(ClientEvent::StickersLoaded {
+                    pack,
+                    stickers: (0..10).map(|i| sticker(pack * 10 + i, pack)).collect(),
+                });
+            }
+            // The sticker of the log has its sprite too.
+            state.apply(ClientEvent::StickerLoaded(sticker(7, 1)));
+        });
+        shell.settle();
+        shell.press_at(Pos2::new(433.0, 862.0));
+        shell.settle();
+        shell
+    }
+
     /// The name card picker, from the toolbar's fourth button.
     pub(super) fn name_card() -> Shell {
         let mut shell = rich();
@@ -2212,6 +2264,7 @@ fn snapshot_new_screens() {
         ("emoji-recent", shell::emoji_recent),
         ("emoji-inline", shell::emoji_inline),
         ("stickers", shell::stickers),
+        ("stickers-filled", shell::stickers_filled),
         ("namecard", shell::name_card),
         ("addmembers", shell::add_members),
         ("members", shell::members),

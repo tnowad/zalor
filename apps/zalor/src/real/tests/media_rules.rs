@@ -186,3 +186,111 @@ fn sticker_packs_come_from_the_store_while_the_list_version_is_unchanged() {
     h.run_until("the packs", loaded(3));
     assert_eq!(h.http.requests_to(&url::<GetStickerPackInfo>()).len(), 2);
 }
+
+fn sprite_detail(id: u64) -> Value {
+    json!({
+        "id": id, "cateId": 7, "type": 7, "text": "",
+        "stickerUrl": format!("https://s.test/{id}.png"),
+        "stickerSpriteUrl": format!("https://s.test/sprite/{id}.png"),
+        "stickerWebpUrl": null, "totalFrames": 8, "duration": 90, "fkey": 2, "checksum": null,
+    })
+}
+
+#[test]
+fn a_received_stickers_detail_has_its_sprite_and_is_asked_for_once() {
+    use zalo_client::api::composer::GetStickerDetail;
+    let (mut h, _conn) = restored();
+    h.http.route(&url::<GetStickerDetail>(), |req| {
+        let id = params(req)["sid"].as_u64().unwrap();
+        Ok(reply(encrypted(&sprite_detail(id))))
+    });
+    let loaded = |n: usize| {
+        move |_: &State, seen: &[ClientEvent]| {
+            done(seen, n, |e| matches!(e, ClientEvent::StickerLoaded(_)))
+        }
+    };
+    h.send(Command::LoadSticker { cate_id: 7, id: 21 });
+    h.run_until("the detail", loaded(1));
+    let sticker = h.state.composer().sticker(21).expect("kept").clone();
+    assert_eq!(
+        (sticker.total_frames, sticker.interval_ms, sticker.fkey),
+        (8, 90, 2)
+    );
+    assert_eq!(
+        sticker.sprite_url.as_deref(),
+        Some("https://s.test/sprite/21.png")
+    );
+    // The second ask is answered from the store.
+    h.send(Command::LoadSticker { cate_id: 7, id: 21 });
+    h.run_until("the detail again", loaded(2));
+    assert_eq!(h.http.requests_to(&url::<GetStickerDetail>()).len(), 1);
+}
+
+#[test]
+fn typed_keywords_load_suggestions_and_a_suggested_send_names_its_keyword() {
+    use zalo_client::api::composer::{GetStickerDetail, GetStickerSuggestKeywords, SuggestStickers};
+    use zalo_client::api::unverified::SendSticker;
+    let (mut h, _conn) = restored();
+    h.http.route(&url::<GetStickerSuggestKeywords>(), |_| {
+        Ok(reply(encrypted(
+            &json!({"keywords": ["xin chào", "hello"], "word_search": 2}),
+        )))
+    });
+    h.http.route(&url::<SuggestStickers>(), |req| {
+        assert_eq!(params(req)["keyword"], "hello");
+        Ok(reply(encrypted(&json!({"sugg_sticker": [
+            {"sticker_id": 31, "cate_id": 7, "type": 7},
+            {"sticker_id": 32, "cate_id": 7, "type": 7},
+        ], "sugg_gif": []}))))
+    });
+    h.http.route(&url::<GetStickerDetail>(), |req| {
+        let id = params(req)["sid"].as_u64().unwrap();
+        Ok(reply(encrypted(&sprite_detail(id))))
+    });
+    h.send(Command::LoadSuggestKeywords);
+    h.run_until("the keywords", |s, _| {
+        s.composer().suggestion_keyword("Hello").is_some()
+    });
+    h.send(Command::SuggestStickers {
+        keyword: "hello".into(),
+    });
+    h.run_until("the suggestions", |s, _| {
+        s.composer().suggested_stickers("hello").len() == 2
+    });
+    let first = h.state.composer().suggested_stickers("hello")[0].clone();
+    assert_eq!(first.id, 31);
+    assert_eq!(first.total_frames, 8);
+
+    h.http
+        .push_ok(&url::<SendSticker>(), 200, &ok(&json!({"msgId": "910"})));
+    let sent = h
+        .state
+        .send_sticker(
+            &u3(),
+            first,
+            zalor_model::StickerSource::Suggestion {
+                keyword: "hello".into(),
+            },
+            Timestamp(1_800_000_000_000),
+        )
+        .unwrap();
+    h.send(sent);
+    h.run_until("the send", |_, seen| {
+        done(seen, 1, |e| matches!(e, ClientEvent::SendAcked { .. }))
+    });
+    let asked = h.http.requests_to(&url::<SendSticker>());
+    let p = params(&asked[0]);
+    assert_eq!(p["stickerId"], 31);
+    assert_eq!(p["cateId"], 7);
+    assert_eq!(p["zsource"], 101);
+    assert_eq!(p["suggestKeyword"], "hello");
+
+    // The sent sticker is the first of the recent list the next time the panel opens.
+    h.send(Command::LoadStickerPacks);
+    h.run_until("the recent list", |_, seen| {
+        seen.iter().any(|e| {
+            matches!(e, ClientEvent::RecentStickersLoaded(r)
+                if r.first().is_some_and(|s| s.id == 31 && s.total_frames == 8))
+        })
+    });
+}

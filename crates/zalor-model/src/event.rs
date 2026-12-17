@@ -301,6 +301,23 @@ pub enum ClientEvent {
         keyword: String,
         stickers: Vec<StickerInfo>,
     },
+    /// A pack's name and size ([`Command::LoadStickerPackInfo`]).
+    StickerPackLoaded(StickerPack),
+    /// One sticker's detail ([`Command::LoadSticker`]): what a received sticker is drawn from.
+    StickerLoaded(StickerInfo),
+    /// The words stickers are suggested for while typing ([`Command::LoadSuggestKeywords`]);
+    /// `max_words` is the most words a text may have.
+    SuggestKeywordsLoaded {
+        keywords: Vec<String>,
+        max_words: u32,
+    },
+    /// The stickers suggested for `keyword` ([`Command::SuggestStickers`]).
+    StickerSuggestionsLoaded {
+        keyword: String,
+        stickers: Vec<StickerInfo>,
+    },
+    /// The recently used stickers saved for this account, most recent first.
+    RecentStickersLoaded(Vec<StickerInfo>),
     /// The user's quick messages ([`Command::LoadQuickMessages`]).
     QuickMessagesLoaded(Vec<QuickMessage>),
     /// A composer load failed; it is asked for again on the next request.
@@ -398,6 +415,7 @@ pub enum Command {
         conv: ConvId,
         local_id: LocalId,
         sticker: StickerInfo,
+        source: crate::sticker::StickerSource,
     },
     /// Load the members of group `conv` (answer: [`ClientEvent::GroupMembersLoaded`]).
     LoadGroupMembers {
@@ -411,6 +429,21 @@ pub enum Command {
     },
     /// Search stickers by keyword (answer: [`ClientEvent::StickerSearchLoaded`]).
     SearchStickers {
+        keyword: String,
+    },
+    /// Load a pack's name and size (answer: [`ClientEvent::StickerPackLoaded`]).
+    LoadStickerPackInfo {
+        id: u64,
+    },
+    /// Load one sticker's detail (answer: [`ClientEvent::StickerLoaded`]).
+    LoadSticker {
+        cate_id: u64,
+        id: u64,
+    },
+    /// Load the words stickers are suggested for (answer: [`ClientEvent::SuggestKeywordsLoaded`]).
+    LoadSuggestKeywords,
+    /// Stickers suggested for a typed keyword (answer: [`ClientEvent::StickerSuggestionsLoaded`]).
+    SuggestStickers {
         keyword: String,
     },
     /// Load the user's quick messages (answer: [`ClientEvent::QuickMessagesLoaded`]).

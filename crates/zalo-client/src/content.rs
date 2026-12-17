@@ -384,10 +384,23 @@ fn quote(m: &GroupMsg) -> Option<Quote> {
         return None;
     }
     let attach = object(q.get("attach"));
-    let thumb = pic(first(&attach, &["thumbUrl", "thumb", "hdUrl", "normalUrl"]));
+    let mut thumb = pic(first(&attach, &["thumbUrl", "thumb", "hdUrl", "normalUrl"]));
     let mut text = s(&q, "msg");
     if text.is_empty() {
         text = s(&attach, "title");
+    }
+    // A quoted sticker (`cliMsgType` 36, attach `{id, catId}`): PC shows its picture and the tag
+    // "[Sticker]" (`msgTypeTag = STR_STICKER`, `_setStickerThumbUrlState`).
+    let sticker_id = n(&attach, "id").or_else(|| n(&attach, "stickerId"));
+    if thumb.is_empty()
+        && let Some(id) = sticker_id.filter(|&id| {
+            id != 0 && (n(&q, "cliMsgType") == Some(36) || n(&attach, "catId").is_some())
+        })
+    {
+        thumb = sticker_url(id);
+        if text.is_empty() {
+            "[Sticker]".clone_into(&mut text);
+        }
     }
     if text.is_empty() {
         let placeholder = if thumb.is_empty() {
