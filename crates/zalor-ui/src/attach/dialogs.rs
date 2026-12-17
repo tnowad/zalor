@@ -98,11 +98,17 @@ impl ContactPicker {
 
 fn footer<T>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> T) -> T {
     ui.add_space(8.0);
+    // `with_layout` hands the child the whole remaining height, which stretched every dialog that
+    // has a footer to the bottom of the window; a zero-height child is sized by its content.
     let out = ui
-        .with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.add_space(16.0);
-            body(ui)
-        })
+        .allocate_ui_with_layout(
+            vec2(ui.available_width(), 0.0),
+            egui::Layout::right_to_left(egui::Align::Center),
+            |ui| {
+                ui.add_space(16.0);
+                body(ui)
+            },
+        )
         .inner;
     ui.add_space(12.0);
     out
@@ -317,7 +323,8 @@ impl CropDialog {
     )]
     pub fn show(&mut self, ctx: &Context, hide_window: &mut bool) -> CropOutcome {
         let screen = ctx.content_rect().size();
-        let width = (screen.x * 0.9).clamp(320.0, 1600.0);
+        // Fit here too, so the preview is sized from the card the window can actually hold.
+        let width = modal::fit_width((screen.x * 0.9).clamp(320.0, 1600.0), screen.x);
         if self.texture.is_none() {
             let preview = if self.image.width().max(self.image.height()) > PREVIEW_MAX {
                 image::imageops::thumbnail(&self.image, PREVIEW_MAX, PREVIEW_MAX)
@@ -345,14 +352,22 @@ impl CropDialog {
             true,
             |ui| {
                 ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    ui.label(t("attach.drag_region"));
-                });
+                // Inset and wrapped like a Frame so the hint stays inside a narrow card.
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::symmetric(16, 0))
+                    .show(ui, |ui| {
+                        ui.set_width((width - 32.0).max(64.0));
+                        ui.label(t("attach.drag_region"));
+                    });
                 // Pixel sizes are far below f32's exact-integer range.
                 #[expect(clippy::cast_precision_loss)]
                 let aspect = h as f32 / w.max(1) as f32;
-                let max = vec2(width - 32.0, (screen.y * 0.7).max(200.0));
+                // The preview takes the card's width and the height left after the header, hint
+                // and footer, so the buttons never end up below the fold.
+                let max = vec2(
+                    (width - 32.0).max(64.0),
+                    (screen.y * 0.7).min(screen.y - 170.0).max(120.0),
+                );
                 let mut size = vec2(max.x, max.x * aspect);
                 if size.y > max.y {
                     size = vec2(max.y / aspect.max(f32::EPSILON), max.y);
@@ -412,6 +427,11 @@ impl CropDialog {
                         egui::StrokeKind::Outside,
                     );
                 }
+                // On its own row: beside the buttons it made the card wider than a narrow window.
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.checkbox(hide_window, t("attach.hide_while_capturing"));
+                });
                 footer(ui, |ui| {
                     let sel = self.selection();
                     if ui
@@ -426,7 +446,6 @@ impl CropDialog {
                     if ui.button(t("attach.retake")).clicked() {
                         outcome = CropOutcome::Retake;
                     }
-                    ui.checkbox(hide_window, t("attach.hide_while_capturing"));
                 });
             },
         );
@@ -491,6 +510,158 @@ mod tests {
         // An empty screenshot is an error, not an empty PNG.
         let empty = image::RgbaImage::new(0, 0);
         assert!(matches!(encode(&empty, None), CropOutcome::Failed(_)));
+    }
+
+    // ---- the screenshot dialog's layout ----
+
+    fn painted(out: &egui::FullOutput) -> (Vec<Rect>, Vec<(String, Rect)>) {
+        fn walk(s: &egui::Shape, rects: &mut Vec<Rect>, texts: &mut Vec<(String, Rect)>) {
+            match s {
+                egui::Shape::Rect(r) => rects.push(r.rect),
+                egui::Shape::Text(t) => texts.push((
+                    t.galley.text().to_owned(),
+                    t.galley.rect.translate(t.pos.to_vec2()),
+                )),
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, rects, texts)),
+                _ => {}
+            }
+        }
+        let (mut rects, mut texts) = (Vec::new(), Vec::new());
+        for c in &out.shapes {
+            walk(&c.shape, &mut rects, &mut texts);
+        }
+        (rects, texts)
+    }
+
+    /// Runs the dialog for a few frames and returns the last output.
+    fn settle(ctx: &Context, dialog: &mut CropDialog, size: egui::Vec2) -> egui::FullOutput {
+        let mut hide = false;
+        let mut out = None;
+        for _ in 0..3 {
+            let input = egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+                ..Default::default()
+            };
+            let mut o = ctx.run_ui(input, |ui| {
+                let _ = dialog.show(ui.ctx(), &mut hide);
+            });
+            o.textures_delta.clear();
+            out = Some(o);
+        }
+        out.unwrap()
+    }
+
+    fn dialog_ctx() -> Context {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        ctx
+    }
+
+    /// The card is sized by its content and never leaves the window: it used to fill the whole
+    /// window height (footer at the bottom edge) and, below ~520 pt, to be wider than the window
+    /// (the footer's single row of buttons plus the checkbox did not wrap).
+    #[test]
+    fn the_crop_dialog_fits_the_window() {
+        let ctx = dialog_ctx();
+        let img = image::RgbaImage::from_pixel(1920, 1080, image::Rgba([20, 20, 20, 255]));
+        for size in [vec2(1920.0, 1050.0), vec2(800.0, 600.0), vec2(400.0, 500.0)] {
+            let out = settle(&ctx, &mut CropDialog::new(img.clone()), size);
+            let screen = Rect::from_min_size(Pos2::ZERO, size);
+            let (rects, texts) = painted(&out);
+            let mut card = Rect::NOTHING;
+            for r in rects {
+                if r.width() > 150.0 && r != screen {
+                    card = card.union(r);
+                }
+            }
+            assert!(
+                screen.contains_rect(card),
+                "card {card:?} leaves a {size:?} window"
+            );
+            assert!(
+                card.height() < size.y - 24.0,
+                "card {card:?} fills a {size:?} window instead of its content"
+            );
+            for (label, r) in &texts {
+                assert!(
+                    screen.contains_rect(*r),
+                    "{label:?} at {r:?} leaves {size:?}"
+                );
+            }
+            for label in ["Send selection", "Send whole screen", "Retake"] {
+                let at = texts
+                    .iter()
+                    .find(|(t, _)| t == label)
+                    .unwrap_or_else(|| panic!("{label:?} not painted at {size:?}"));
+                assert!(
+                    card.contains_rect(at.1),
+                    "{label:?} outside the card at {size:?}"
+                );
+            }
+        }
+    }
+
+    /// A drag over the preview still selects a region after the layout change, and the dialog
+    /// sends the crop's size.
+    #[test]
+    fn a_drag_selects_and_send_selection_scales_the_crop() {
+        let ctx = dialog_ctx();
+        let size = vec2(1920.0, 1050.0);
+        let img = image::RgbaImage::from_pixel(400, 200, image::Rgba([0, 0, 0, 255]));
+        let mut dialog = CropDialog::new(img);
+        let out = settle(&ctx, &mut dialog, size);
+        let (rects, texts) = painted(&out);
+        // The preview is the card-wide rect under the hint.
+        let preview = rects
+            .iter()
+            .copied()
+            .find(|r| r.width() > 300.0 && r.height() > 150.0 && r.min.y > 100.0)
+            .expect("the preview is painted");
+        let at = |f: f32| preview.min + preview.size() * f;
+        let button = |pos: Pos2, pressed: bool| egui::Event::PointerButton {
+            pos,
+            button: egui::PointerButton::Primary,
+            pressed,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut hide = false;
+        let mut outcome = None;
+        let input = |events| egui::RawInput {
+            events,
+            screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)),
+            ..Default::default()
+        };
+        let mut run = |events| {
+            let mut o = ctx.run_ui(input(events), |ui| {
+                outcome = Some(dialog.show(ui.ctx(), &mut hide));
+            });
+            o.textures_delta.clear();
+            o
+        };
+        run(vec![
+            egui::Event::PointerMoved(at(0.25)),
+            button(at(0.25), true),
+        ]);
+        run(vec![egui::Event::PointerMoved(at(0.75))]);
+        run(vec![button(at(0.75), false)]);
+        let send = texts
+            .iter()
+            .find(|(t, _)| t == "Send selection")
+            .expect("the button is painted")
+            .1
+            .center();
+        run(vec![egui::Event::PointerMoved(send), button(send, true)]);
+        run(vec![button(send, false)]);
+        match outcome {
+            // About half the image: egui anchors the drag where it passed its threshold.
+            Some(CropOutcome::Send(_, (w, h))) => {
+                assert!((150..=250).contains(&w), "cropped width {w}");
+                assert!((75..=125).contains(&h), "cropped height {h}");
+            }
+            Some(_) => panic!("the selection was not sent"),
+            None => panic!("the dialog did not draw"),
+        }
     }
 
     /// The crop dialog on an empty image reports a failure instead of uploading a texture.
