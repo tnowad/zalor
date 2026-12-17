@@ -282,13 +282,17 @@ pub fn highlight_rects(galley: &Galley, query: &str) -> Vec<Rect> {
             at.push(None);
         }
     }
+    // Search the text the galley was made from: an emoticon is `:)` there, not its marker and
+    // fallback emoji ([`crate::emoji_art::decode`]).
+    let decoded = crate::emoji_art::decode(&text);
+    let text = decoded.text;
     let starts: Vec<usize> = text.char_indices().map(|(b, _)| b).collect();
     let char_at = |byte: usize| starts.partition_point(|b| *b < byte);
     let mut rects = Vec::new();
     for range in zalor_model::search::find_matches(&text, query) {
         let (first, last) = (char_at(range.start), char_at(range.end));
         let mut open: Option<(usize, f32, f32)> = None;
-        for slot in &at[first..last] {
+        for slot in decoded.at[first..last].iter().map(|i| &at[*i]) {
             let Some((r, g)) = *slot else { continue };
             let row = &galley.rows[r];
             let glyph = &row.glyphs[g];

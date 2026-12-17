@@ -265,7 +265,7 @@ fn paint_pin_text(
     };
     let mut job = egui::text::LayoutJob::default();
     if !sender.is_empty() {
-        job.append(&format!("{sender}: "), 0.0, text.clone());
+        crate::emoji_art::append_text(&mut job, &format!("{sender}: "), 0.0, &text);
     }
     // A link shows its icon and "Link · address", other types the icon the chat list uses.
     let (icon, body) = crate::chat_list::preview_parts(&pin.preview);
@@ -285,13 +285,13 @@ fn paint_pin_text(
     } else {
         body
     };
-    job.append(&body, 0.0, text);
+    crate::emoji_art::append_text(&mut job, &body, 0.0, &text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let line = painter.layout_job(job);
     let top = rect.center().y - (heading.size().y + line.size().y + 2.0) / 2.0;
     let below = top + heading.size().y + 2.0;
     painter.galley(egui::pos2(text_left, top), heading, Color32::PLACEHOLDER);
-    painter.galley(egui::pos2(text_left, below), line, Color32::PLACEHOLDER);
+    crate::emoji_art::paint_galley(painter, egui::pos2(text_left, below), &line, p.text);
 }
 
 /// The pin's sender as the model knows them, else as the pin names them.
@@ -324,17 +324,9 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
                     ui.spacing_mut().item_spacing.y = 6.0;
                     let sender = sender_name(state, pin);
                     if !sender.is_empty() {
-                        ui.label(
-                            egui::RichText::new(sender)
-                                .font(theme::semibold(14.0))
-                                .color(p.text),
-                        );
+                        crate::emoji_art::label(ui, sender, theme::semibold(14.0), p.text);
                     }
-                    ui.label(
-                        egui::RichText::new(&pin.preview)
-                            .font(theme::regular(15.0))
-                            .color(p.text),
-                    );
+                    crate::emoji_art::label(ui, &pin.preview, theme::regular(15.0), p.text);
                     let mut when = Vec::new();
                     if pin.ts.millis() > 0 {
                         when.push(tf("pin.sent", &[("time", &crate::time_fmt::clock(pin.ts))]));

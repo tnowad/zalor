@@ -461,17 +461,17 @@ fn top_block(
     // The name, with the pencil beside it.
     let pencil = group;
     let room = width - 32.0 - if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
-    let mut job =
-        egui::text::LayoutJob::simple_singleline(c.name.clone(), theme::semibold(17.0), p.text);
+    let mut job = crate::emoji_art::single_line(&c.name, theme::semibold(17.0), p.text);
     job.wrap = egui::text::TextWrapping::truncate_at_width(room.min(250.0));
     let name = painter.layout_job(job);
     let total = name.size().x + if pencil { RENAME_BUTTON + 12.0 } else { 0.0 };
     let left = mid - total / 2.0;
     let cy = rect.min.y + if cloud { CLOUD_NAME_Y } else { NAME_Y };
-    painter.galley(
+    crate::emoji_art::paint_galley(
+        painter,
         Pos2::new(left, cy - name.size().y / 2.0),
-        name.clone(),
-        Color32::PLACEHOLDER,
+        &name,
+        p.text,
     );
     if pencil {
         let button = Rect::from_center_size(

@@ -28,6 +28,9 @@ use std::sync::Arc;
 
 mod faces;
 mod raster;
+mod tokens;
+
+pub use tokens::{append_marked, append_text, decode, only_emoji, source_slice};
 
 use egui::text::{LayoutJob, TextFormat};
 use egui::{
@@ -342,10 +345,20 @@ pub fn emoticon_chars(fallback: &str) -> usize {
     1 + fallback.chars().count()
 }
 
+/// The row of [`crate::composer::shortcuts::EMOTICONS`] that marker `c` names.
+fn emoticon_index(c: char) -> Option<usize> {
+    let n = u32::from(c).checked_sub(MARKER_BASE)? as usize;
+    (n < crate::composer::shortcuts::EMOTICONS.len()).then_some(n)
+}
+
+/// Whether `c` is in the private-use range of the emoticon markers.
+fn is_marker(c: char) -> bool {
+    u32::from(c) >= MARKER_BASE
+}
+
 fn emoticon_key(marker: char) -> Option<&'static str> {
-    let n = u32::from(marker).checked_sub(MARKER_BASE)? as usize;
     crate::composer::shortcuts::EMOTICONS
-        .get(n)
+        .get(emoticon_index(marker)?)
         .map(|(k, _)| *k)
 }
 
@@ -443,6 +456,90 @@ pub fn paint(painter: &Painter, galley: &egui::Galley, pos: Pos2, fallback_color
         };
         draw(painter, sheet.as_deref(), &what, rect, fallback_color);
     }
+}
+
+/// Paints `galley` (made from a job built with [`append_text`] / [`append`]) at `pos`, then its
+/// emoji, with the fallback font drawing in `fallback_color` where the art has none.
+pub fn paint_galley(
+    painter: &Painter,
+    pos: Pos2,
+    galley: &Arc<egui::Galley>,
+    fallback_color: Color32,
+) {
+    painter.galley(pos, galley.clone(), Color32::PLACEHOLDER);
+    paint(painter, galley, pos, fallback_color);
+}
+
+/// A one-line job of `text` (cut where it does not fit once the caller sets the wrap width), the
+/// replacement of `LayoutJob::simple_singleline` for user text: its emoji and emoticons are drawn
+/// by [`paint_galley`].
+pub fn single_line(text: &str, font: FontId, color: Color32) -> LayoutJob {
+    let mut job = LayoutJob::default();
+    append_text(
+        &mut job,
+        text,
+        0.0,
+        &TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap.max_rows = 1;
+    job.wrap.break_anywhere = true;
+    job
+}
+
+/// `painter.text` for user text: one line of `text` anchored at `pos`, its emoji and emoticons
+/// drawn like the log's. Returns the rect it covers.
+pub fn text(
+    painter: &Painter,
+    pos: Pos2,
+    anchor: Align2,
+    text: &str,
+    font: FontId,
+    color: Color32,
+) -> Rect {
+    let galley = painter.layout_job(single_line(text, font, color));
+    let rect = anchor.anchor_size(pos, galley.size());
+    paint_galley(painter, rect.min, &galley, color);
+    rect
+}
+
+/// A wrapping label of `text` in `font` and `color`, with its emoji and emoticons drawn like the
+/// log's (the replacement of `ui.label(RichText::new(text)...)` for user text).
+pub fn label(ui: &mut Ui, text: &str, font: FontId, color: Color32) -> Response {
+    label_wrapped(ui, text, font, color, usize::MAX)
+}
+
+/// [`label`] cut to `rows` rows with an ellipsis.
+pub fn label_wrapped(
+    ui: &mut Ui,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    rows: usize,
+) -> Response {
+    let mut job = LayoutJob::default();
+    append_text(
+        &mut job,
+        text,
+        0.0,
+        &TextFormat {
+            font_id: font,
+            color,
+            ..Default::default()
+        },
+    );
+    job.wrap.max_width = ui.available_width();
+    job.wrap.max_rows = rows;
+    job.wrap.overflow_character = Some('\u{2026}');
+    let galley = ui.painter().layout_job(job);
+    let (rect, response) = ui.allocate_exact_size(galley.size(), Sense::hover());
+    if ui.is_rect_visible(rect) {
+        paint_galley(ui.painter(), rect.min, &galley, color);
+    }
+    response
 }
 
 /// What [`draw`] shows.

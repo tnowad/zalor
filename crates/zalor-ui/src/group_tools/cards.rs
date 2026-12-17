@@ -133,7 +133,7 @@ fn one_line(
     color: egui::Color32,
     width: f32,
 ) -> Arc<Galley> {
-    let mut job = egui::text::LayoutJob::simple_singleline(text.to_owned(), font, color);
+    let mut job = crate::emoji_art::single_line(text, font, color);
     job.wrap = egui::text::TextWrapping::truncate_at_width(width.max(1.0));
     painter.layout_job(job)
 }
@@ -166,8 +166,14 @@ fn layout(
     width: f32,
     card: bool,
 ) -> PollLayout {
-    let mut title =
-        egui::text::LayoutJob::simple(poll.question.clone(), theme::semibold(16.0), p.text, width);
+    let mut title = egui::text::LayoutJob::default();
+    crate::emoji_art::append_text(
+        &mut title,
+        &poll.question,
+        0.0,
+        &egui::TextFormat::simple(theme::semibold(16.0), p.text),
+    );
+    title.wrap.max_width = width;
     title.wrap.max_rows = 2;
     title.first_row_min_height = TITLE_LINE;
     for section in &mut title.sections {
@@ -322,9 +328,9 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
     {
         action = Some(PollAction::Details);
     }
-    painter.galley(at(0.0), l.title.clone(), egui::Color32::PLACEHOLDER);
+    crate::emoji_art::paint_galley(&painter, at(0.0), &l.title, p.text);
     if let Some(sub) = &l.subtitle {
-        painter.galley(at(l.subtitle_y), sub.clone(), egui::Color32::PLACEHOLDER);
+        crate::emoji_art::paint_galley(&painter, at(l.subtitle_y), sub, p.text_secondary);
     }
     // "N members voted ›" opens the voters.
     let voters = Rect::from_min_size(
@@ -369,10 +375,11 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
             );
         }
         let text = &l.options[i];
-        painter.galley(
+        crate::emoji_art::paint_galley(
+            &painter,
             Pos2::new(bar.min.x + 12.0, bar.center().y - text.size().y / 2.0),
-            text.clone(),
-            egui::Color32::PLACEHOLDER,
+            text,
+            p.text,
         );
         if row.voted {
             let badge = Pos2::new(bar.max.x - 20.0, bar.center().y);

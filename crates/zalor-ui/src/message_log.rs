@@ -1469,9 +1469,10 @@ fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<u
     let mut links = Vec::new();
     let mut at = 0;
     for range in find_links(text) {
-        crate::emoji_art::append(&mut job, &text[at..range.start], 0.0, &normal);
+        crate::emoji_art::append_text(&mut job, &text[at..range.start], 0.0, &normal);
+        // Counted in the laid-out text: an emoticon takes more characters than its spelling.
+        let chars_before = job.text.chars().count();
         job.append(&text[range.clone()], 0.0, link.clone());
-        let chars_before = text[..range.start].chars().count();
         let chars = text[range.clone()].chars().count();
         links.push((
             chars_before..chars_before + chars,
@@ -1479,9 +1480,31 @@ fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<u
         ));
         at = range.end;
     }
-    crate::emoji_art::append(&mut job, &text[at..], 0.0, &normal);
+    crate::emoji_art::append_text(&mut job, &text[at..], 0.0, &normal);
     job.wrap.max_width = max_width;
     (job, links)
+}
+
+/// Font size at which a sprite is 40 points (sprites are 1.25 times the font: 40 px, `.emoji-sizer.larger`).
+const BIG_EMOJI_FONT: f32 = 32.0;
+
+/// The layout of a message that is only emoji (Unicode or emoticons) and whitespace, drawn large;
+/// `None` for any other body.
+fn big_emoji_job(body: &MessageBody, p: &Palette, max_width: f32) -> Option<LayoutJob> {
+    let text = match body {
+        MessageBody::Text(t) => t.as_str(),
+        MessageBody::RichText(r) => r.text.as_str(),
+        _ => return None,
+    };
+    crate::emoji_art::only_emoji(text)?;
+    let format = TextFormat {
+        line_height: Some(BIG_EMOJI_FONT * BODY_LINE / BODY_SIZE),
+        ..text_format(theme::regular(BIG_EMOJI_FONT), p.text)
+    };
+    let mut job = LayoutJob::default();
+    crate::emoji_art::append_text(&mut job, text.trim(), 0.0, &format);
+    job.wrap.max_width = max_width;
+    Some(job)
 }
 
 /// Gives every section of `job` the reference's line height for its size (CSS `line-height`:
@@ -1498,8 +1521,8 @@ fn css_lines(job: &mut LayoutJob, p: &Palette) {
 }
 
 /// A one-line label with a CSS line height.
-fn line_job(text: String, font: FontId, color: Color32, line: f32) -> LayoutJob {
-    let mut job = LayoutJob::simple_singleline(text, font, color);
+fn line_job(text: &str, font: FontId, color: Color32, line: f32) -> LayoutJob {
+    let mut job = crate::emoji_art::single_line(text, font, color);
     for section in &mut job.sections {
         section.format.line_height = Some(line);
     }
@@ -1560,7 +1583,7 @@ fn layout_group(
     let sender_above = visual.is_media();
     let sender = spec.sender.then(|| {
         let mut job = line_job(
-            state.display_name(&m.sender).to_owned(),
+            state.display_name(&m.sender),
             theme::regular(NAME_SIZE),
             p.text_secondary,
             NAME_LINE,
@@ -1605,6 +1628,12 @@ fn layout_group(
                 parts::notice_galley(painter, p, text, width, &bold),
                 Vec::new(),
             )
+        }
+        // A message of only emoji (`card--emoji`): the pictures at 40 px, with no limit on how
+        // many (`MessageTextContent._countEmoji`, docs/re/emoji.md).
+        (Visual::Text, body) if let Some(mut job) = big_emoji_job(body, p, inner_max) => {
+            css_lines(&mut job, p);
+            (painter.layout_job(job), Vec::new())
         }
         // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
         // composer's renderer (composer::styled) so sent and received text look the same.
@@ -1750,7 +1779,7 @@ fn layout_group(
     }
     let meta = spec.time.then(|| {
         painter.layout_job(line_job(
-            time_fmt::clock(m.ts),
+            &time_fmt::clock(m.ts),
             theme::regular(TIME_SIZE),
             p.time_text,
             TIME_LINE,
@@ -1768,7 +1797,7 @@ fn layout_group(
         } else {
             p.day_pill_text
         };
-        painter.layout_job(line_job(text, theme::regular(TIME_SIZE), color, TIME_LINE))
+        painter.layout_job(line_job(&text, theme::regular(TIME_SIZE), color, TIME_LINE))
     });
 
     let framed = !media;
@@ -2307,11 +2336,9 @@ fn paint_row(
             }
             // A centred galley's rect is not anchored at its origin: place its centre, not its
             // top-left, on the pill's centre.
-            painter.galley(
-                center - layout.body.rect.center().to_vec2(),
-                layout.body.clone(),
-                Color32::PLACEHOLDER,
-            );
+            let notice_at = center - layout.body.rect.center().to_vec2();
+            painter.galley(notice_at, layout.body.clone(), Color32::PLACEHOLDER);
+            crate::emoji_art::paint(painter, &layout.body, notice_at, p.text_secondary);
             if let Some((link, poll)) = &layout.poll_link {
                 let at = Rect::from_min_size(
                     Pos2::new(
@@ -2383,10 +2410,11 @@ fn paint_row(
     {
         let pill = Rect::from_min_size(Pos2::new(x, y), vec2(sender.size().x + 16.0, NAME_LINE));
         painter.rect_filled(pill, CornerRadius::from(NAME_LINE / 2.0), p.notice_bg);
-        painter.galley(
+        crate::emoji_art::paint_galley(
+            painter,
             Pos2::new(x + 8.0, pill.center().y - sender.size().y / 2.0),
-            sender.clone(),
-            Color32::PLACEHOLDER,
+            sender,
+            p.text_secondary,
         );
         y += NAME_LINE + NAME_GAP;
     }
@@ -2514,10 +2542,11 @@ fn paint_bubble_text(
     if !layout.sender_above
         && let Some(sender) = &layout.sender
     {
-        painter.galley(
+        crate::emoji_art::paint_galley(
+            painter,
             Pos2::new(bubble.min.x + pad.x, y),
-            sender.clone(),
-            Color32::PLACEHOLDER,
+            sender,
+            theme::palette(ui).text_secondary,
         );
         y += sender.size().y + NAME_GAP;
     }
@@ -2827,13 +2856,14 @@ fn paint_file_card(
             a,
         ));
     } else {
-        let mut name = LayoutJob::simple_singleline(a.name.clone(), theme::semibold(14.0), p.text);
+        let mut name = crate::emoji_art::single_line(&a.name, theme::semibold(14.0), p.text);
         name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
         let name = painter.layout_job(name);
-        painter.galley(
+        crate::emoji_art::paint_galley(
+            painter,
             Pos2::new(text_left, rect.min.y + 2.0),
-            name,
-            Color32::PLACEHOLDER,
+            &name,
+            p.text,
         );
         let detail = painter.text(
             Pos2::new(text_left, rect.max.y - 4.0),

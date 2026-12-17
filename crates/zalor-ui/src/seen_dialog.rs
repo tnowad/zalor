@@ -124,7 +124,8 @@ impl SeenDialog {
                         Pos2::new(rect.min.x + 32.0, rect.center().y),
                         36.0,
                     );
-                    ui.painter().text(
+                    crate::emoji_art::text(
+                        ui.painter(),
                         Pos2::new(rect.min.x + 60.0, rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         state.display_name(user),

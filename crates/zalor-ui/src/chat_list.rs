@@ -914,13 +914,10 @@ fn row(
     } else {
         theme::regular(16.0)
     };
-    job.append(&conv.name, 0.0, format(name_font, p.text));
+    crate::emoji_art::append_text(&mut job, &conv.name, 0.0, &format(name_font, p.text));
     let name = elided(ui, job, (x - 8.0 - text_left).max(20.0));
-    painter.galley(
-        Pos2::new(text_left, line1 - name.size().y / 2.0),
-        name,
-        Color32::PLACEHOLDER,
-    );
+    let name_at = Pos2::new(text_left, line1 - name.size().y / 2.0);
+    crate::emoji_art::paint_galley(painter, name_at, &name, p.text);
 
     // Line 2, right: unread badge (grey when muted; a dot for a conversation marked unread by
     // hand), or the bell-slash of a muted one, with the "@" marker to its left.
@@ -989,18 +986,15 @@ fn row(
         let color = if unread { p.text } else { p.text_secondary };
         let (icon, text) = preview_parts(&preview.text);
         let mut job = LayoutJob::default();
-        job.append(&prefix, 0.0, format(theme::regular(14.0), color));
+        crate::emoji_art::append_text(&mut job, &prefix, 0.0, &format(theme::regular(14.0), color));
         if let Some(icon) = icon {
             job.append(icon, 0.0, format(FontId::proportional(14.0), color));
             job.append(" ", 0.0, format(theme::regular(14.0), color));
         }
-        job.append(&text, 0.0, format(theme::regular(14.0), color));
+        crate::emoji_art::append_text(&mut job, &text, 0.0, &format(theme::regular(14.0), color));
         let galley = elided(ui, job, (preview_right - text_left).max(20.0));
-        painter.galley(
-            Pos2::new(text_left, line2 - galley.size().y / 2.0),
-            galley,
-            Color32::PLACEHOLDER,
-        );
+        let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
+        crate::emoji_art::paint_galley(painter, at, &galley, color);
     }
     response.clicked()
 }
@@ -1077,13 +1071,10 @@ fn strangers_row(
         format!("{}: {text}", newest.name)
     };
     let mut job = LayoutJob::default();
-    job.append(&line, 0.0, format(theme::regular(14.0), color));
+    crate::emoji_art::append_text(&mut job, &line, 0.0, &format(theme::regular(14.0), color));
     let galley = elided(ui, job, (preview_right - text_left).max(20.0));
-    painter.galley(
-        Pos2::new(text_left, line2 - galley.size().y / 2.0),
-        galley,
-        Color32::PLACEHOLDER,
-    );
+    let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
+    crate::emoji_art::paint_galley(painter, at, &galley, color);
     response
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()

@@ -741,7 +741,7 @@ impl Row<'_> {
         let text_left = rect.min.x + 68.0;
         let width = (right - text_left).max(40.0);
         let line = |text: String, font: FontId, color: Color32| {
-            let mut job = egui::text::LayoutJob::simple_singleline(text, font, color);
+            let mut job = crate::emoji_art::single_line(&text, font, color);
             job.wrap = egui::text::TextWrapping::truncate_at_width(width);
             ui.painter().layout_job(job)
         };
@@ -753,12 +753,15 @@ impl Row<'_> {
         let total = name.size().y + sub.as_ref().map_or(0.0, |s| s.size().y + 2.0);
         let mut y = rect.center().y - total / 2.0;
         let name_h = name.size().y;
-        ui.painter()
-            .galley(Pos2::new(text_left, y), name, Color32::PLACEHOLDER);
+        crate::emoji_art::paint_galley(ui.painter(), Pos2::new(text_left, y), &name, p.text);
         y += name_h + 2.0;
         if let Some(sub) = sub {
-            ui.painter()
-                .galley(Pos2::new(text_left, y), sub, Color32::PLACEHOLDER);
+            crate::emoji_art::paint_galley(
+                ui.painter(),
+                Pos2::new(text_left, y),
+                &sub,
+                p.text_secondary,
+            );
         }
     }
 }

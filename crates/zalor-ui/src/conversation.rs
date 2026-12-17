@@ -122,11 +122,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         0.0
     };
     let text_width = (rect.max.x - buttons - text_left - 8.0 - lock_room).max(40.0);
-    let mut name = egui::text::LayoutJob::simple_singleline(
-        c.name.clone(),
-        crate::theme::semibold(17.0),
-        p.text,
-    );
+    let mut name = crate::emoji_art::single_line(&c.name, crate::theme::semibold(17.0), p.text);
     name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let name = ui.painter().layout_job(name);
     let live = crate::presence::header_line(state, c, crate::time_fmt::now());
@@ -173,11 +169,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     };
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
     let mut y = rect.center().y - total / 2.0 + 2.25;
-    ui.painter().galley(
-        egui::pos2(text_left, y),
-        name.clone(),
-        egui::Color32::PLACEHOLDER,
-    );
+    crate::emoji_art::paint_galley(ui.painter(), egui::pos2(text_left, y), &name, p.text);
     crate::e2ee::header_lock(
         ui,
         state,

@@ -5,6 +5,7 @@
     clippy::cast_sign_loss
 )] // exact layout sizes; short helpers; pixel maths
 
+use super::tokens::{Piece, tokenize};
 use super::*;
 use std::collections::HashMap;
 
@@ -332,4 +333,170 @@ fn emoji_atlas_png() {
         }
     }
     out.save(dir.join("atlas.png")).expect("write the atlas");
+}
+
+// ---- the shared tokenizer, big emoji, copy and search ----------------------------------------
+
+fn pieces(text: &str) -> Vec<(char, &str)> {
+    tokenize(text)
+        .into_iter()
+        .map(|p| {
+            let kind = match &p {
+                Piece::Text(_) => 't',
+                Piece::Emoji(_) => 'e',
+                Piece::Emoticon { .. } => 'c',
+            };
+            (kind, &text[p.range().clone()])
+        })
+        .collect()
+}
+
+#[test]
+fn tokenizer_splits_unicode_emoji_and_emoticons() {
+    assert_eq!(
+        pieces("hi :) 👨‍👩‍👧 /-heart 👍🏽 🇻🇳 ❤️ 1️⃣ x"),
+        [
+            ('t', "hi "),
+            ('c', ":)"),
+            ('t', " "),
+            ('e', "👨‍👩‍👧"),
+            ('t', " "),
+            ('c', "/-heart"),
+            ('t', " "),
+            ('e', "👍🏽"),
+            ('t', " "),
+            ('e', "🇻🇳"),
+            ('t', " "),
+            ('e', "❤️"),
+            ('t', " "),
+            ('e', "1️⃣"),
+            ('t', " x"),
+        ]
+    );
+    // Emoticons only count as whole words, as in the official client.
+    assert_eq!(pieces("a:)b"), [('t', "a:)b")]);
+    assert_eq!(pieces(""), []);
+    // The pieces always cover the text.
+    let text = "x 😀:) :d.\n_()_ 🏳️‍🌈 y";
+    let joined: String = pieces(text).iter().map(|(_, s)| *s).collect();
+    assert_eq!(joined, text);
+}
+
+#[test]
+fn only_emoji_messages_are_big() {
+    assert_eq!(only_emoji("😀"), Some(1));
+    assert_eq!(only_emoji("😀 😀\n👍🏽"), Some(3));
+    assert_eq!(only_emoji(":) /-strong"), Some(2));
+    assert_eq!(only_emoji("👨‍👩‍👧"), Some(1));
+    // No upper limit, like the official client.
+    assert_eq!(only_emoji(&"😀".repeat(12)), Some(12));
+    assert_eq!(only_emoji("😀 ok"), None);
+    assert_eq!(only_emoji("a:)"), None);
+    assert_eq!(only_emoji(""), None);
+    assert_eq!(only_emoji("   "), None);
+}
+
+fn galley_text(text: &str) -> String {
+    let mut job = LayoutJob::default();
+    append_text(&mut job, text, 0.0, &base());
+    job.text
+}
+
+#[test]
+fn copy_round_trips_emoji_and_emoticons() {
+    let text = "a :) b /-heart 👨‍👩‍👧 c 👍🏽 :d";
+    let galley = galley_text(text);
+    // The laid-out text has markers and fallback emoji, so it differs from the source.
+    assert_ne!(galley.chars().count(), text.chars().count());
+    assert_eq!(decode(&galley).text, text);
+    let n = galley.chars().count();
+    assert_eq!(source_slice(&galley, 0, n), text);
+    // Selections through the middle keep the pieces whole and in order.
+    let src = decode(&galley);
+    let at = |needle: &str| {
+        let byte = src.text.find(needle).unwrap();
+        src.at[src.text[..byte].chars().count()]
+    };
+    let (lo, hi) = (at("b /-heart"), at("c 👍🏽"));
+    assert_eq!(source_slice(&galley, lo, hi), "b /-heart 👨‍👩‍👧 ");
+    // Text without emoji is untouched and one to one.
+    let plain = galley_text("no emoji");
+    assert_eq!(plain, "no emoji");
+    assert_eq!(source_slice(&plain, 3, 8), "emoji");
+}
+
+#[test]
+fn decode_maps_every_source_char_to_a_galley_char() {
+    let text = "x :) y";
+    let galley = galley_text(text);
+    let d = decode(&galley);
+    assert_eq!(d.text, text);
+    assert_eq!(d.at.len(), text.chars().count());
+    // Characters after the emoticon sit after its marker and fallback emoji.
+    assert_eq!(d.at[0], 0);
+    assert!(d.at[5] >= d.at[3] + 2);
+    assert!(d.at.windows(2).all(|w| w[0] <= w[1]));
+}
+
+#[test]
+fn marked_text_cuts_around_emoji_and_keeps_them_whole() {
+    let text = "ab 😀 cd :) ef";
+    let hot = TextFormat {
+        color: Color32::RED,
+        ..base()
+    };
+    // Mark "b 😀 c" and ":) e".
+    let b = text.find('b').unwrap();
+    let c_end = text.find("cd").unwrap() + 1;
+    let colon = text.find(":)").unwrap();
+    let e = text.find("ef").unwrap() + 1;
+    let mut job = LayoutJob::default();
+    append_marked(&mut job, text, &[b..c_end, colon..e], 0.0, &base(), &hot);
+    assert_eq!(decode(&job.text).text, text);
+    let red: String = job
+        .sections
+        .iter()
+        .filter(|s| s.format.color == Color32::RED)
+        .map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0])
+        .collect();
+    assert!(
+        red.contains('b') && red.contains('c') && red.contains('e'),
+        "{red:?}"
+    );
+    assert!(!red.contains('a') && !red.contains('f'));
+}
+
+#[test]
+fn search_highlights_emoticons_by_their_source_text() {
+    let ctx = Context::default();
+    crate::fonts::install(&ctx);
+    let mut hits = (Vec::new(), Vec::new(), Vec::new());
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut job = LayoutJob::default();
+        append_text(&mut job, "xin chào :) và 😀 nhé", 0.0, &base());
+        job.wrap.max_width = 400.0;
+        let galley = ui.painter().layout_job(job);
+        hits.0 = crate::log_extras::highlight_rects(&galley, ":)");
+        hits.1 = crate::log_extras::highlight_rects(&galley, "😀 nhé");
+        hits.2 = crate::log_extras::highlight_rects(&galley, "chào :) và");
+    });
+    out.textures_delta.clear();
+    // The emoticon is found by its spelling, and its rect is the picture's, not zero wide.
+    assert_eq!(hits.0.len(), 1);
+    assert!(hits.0[0].width() > 8.0, "{:?}", hits.0);
+    assert_eq!(hits.1.len(), 1);
+    // A match across the emoticon is one rect, wider than the emoticon alone.
+    assert_eq!(hits.2.len(), 1);
+    assert!(hits.2[0].width() > hits.0[0].width());
+    assert!(hits.2[0].min.x < hits.0[0].min.x && hits.2[0].max.x > hits.0[0].max.x);
+}
+
+#[test]
+fn labels_use_the_shared_layer() {
+    let mut job = single_line("hi :) 😀", FontId::proportional(14.0), Color32::BLACK);
+    assert_eq!(job.wrap.max_rows, 1);
+    job.wrap.max_width = 300.0;
+    let spots = layout(job);
+    let keys: Vec<&str> = spots.iter().map(|s| s.key.as_str()).collect();
+    assert_eq!(keys, [":)", "😀"]);
 }

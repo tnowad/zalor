@@ -55,17 +55,11 @@ fn multi_id() -> Id {
     Id::NULL.with("zalor-multi-select")
 }
 
-/// Characters of `galley` between `a` and `b` (either order), without the emoticon markers.
+/// The source text of the characters of `galley` between `a` and `b` (either order): an emoji
+/// comes back as its code points and an emoticon as its spelling (`:)`), not as the marker and
+/// the fallback emoji it was laid out with ([`crate::emoji_art::decode`]).
 fn slice(galley: &Galley, a: usize, b: usize) -> String {
-    let (lo, hi) = (a.min(b), a.max(b));
-    galley
-        .job
-        .text
-        .chars()
-        .skip(lo)
-        .take(hi - lo)
-        .filter(|c| (*c as u32) < 0xF_0000)
-        .collect()
+    crate::emoji_art::source_slice(&galley.job.text, a.min(b), a.max(b))
 }
 
 /// The word around character `at` of `text`: a run of alphanumerics, or of the same kind of
@@ -443,6 +437,38 @@ pub(crate) fn selected_text(ctx: &Context) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn copying_a_selection_gives_the_source_text_of_emoji_and_emoticons() {
+        use zalor_model::MessageBody;
+        let text = "hi :) /-heart 👨\u{200d}👩\u{200d}👧 ok";
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut copied = (String::new(), String::new(), 0);
+        let mut frame = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let (job, _) = crate::composer::styled::message_job(
+                &MessageBody::Text(text.to_owned()),
+                &theme::LIGHT,
+                false,
+                400.0,
+            )
+            .unwrap();
+            let galley = ui.painter().layout_job(job);
+            let n = galley.job.text.chars().count();
+            copied.0 = slice(&galley, 0, n);
+            // Either order, and the selection of the whole second half.
+            copied.1 = slice(&galley, n, 3);
+            copied.2 = n;
+        });
+        frame.textures_delta.clear();
+        assert_eq!(copied.0, text);
+        assert!(
+            copied.1.ends_with("ok") && copied.1.contains("/-heart"),
+            "{:?}",
+            copied.1
+        );
+        assert_ne!(copied.2, text.chars().count());
+    }
 
     #[test]
     fn words_are_runs_of_the_same_kind() {

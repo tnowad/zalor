@@ -132,3 +132,40 @@ curl -sI 'https://chat.zalo.me/assets/emoji.1e7786c93c8a0c1773f165e2de2fd129.png
 Run the app once, then expect `~/.cache/zalor/emoji/index.json` (about 2.7k cells) and
 `emoji.1e7786c93c8a0c1773f165e2de2fd129.png`. If Zalo changes the hash, the next empty-cache
 start finds the new one. To force a refresh, delete the directory.
+
+## 7. Where and how big (PC bundle 6ed8ac72, read 2026-12-17)
+
+Offsets are byte offsets into `compact-app-pc.6ed8ac72dac5ca3df561.js` (module key in brackets).
+
+- **Sprite or tiles.** `me()` [/ymA] @1308176 draws a `<span class="emoji-sizer emoji-outer">`:
+  with `emoji_sizing` off (the default) it is the 51-column sheet (`background-size: 5100%`,
+  `emojiMapPos`), with it on a per-cell tile `emoji/emoji-<16|24|26|32|40|64>/row-R-column-C.png`.
+  `MessageTextContent.renderUnicodeEmoji` [79BI] @3225507 is the same with `EMOJI_SIZE.LG = 40`,
+  `MD = 26` (`EMOJI_SIZE` @1746370). Unknown keys fall back to the text (`emojiData`).
+- **Sizes (CSS).** `.emoji-sizer` 22 px; `.emoji-sizer.larger` 40 px (`.emoji-outer.larger` 50 px box);
+  `.emoji-sizer--text-relative` 1.25 em (the rich-text bubble preset `bubble-sprite`, module
+  Bto6 @4601098, and every `renderZaloEmoji` caller); reaction tab icon 20 px, "who reacted"
+  row icon 16 px, group topic title 20 px, picker 26 px, caption/viewer 16 px.
+- **Tokenizing.** `getListEmoji` @21904249 splits on a regex of the ~95 emoticon spellings
+  followed by the generated Unicode emoji regex (ZWJ, skin tones, flags, keycaps). The
+  emoticon tokenizer (`parse_v1` @20437043) splits on spaces/newlines and only accepts a word
+  made of emoticons (case-insensitive, looked up in `emojiMapPos`); words of length 1 are
+  never emoticons. `parseTextEmoticonv2` @8958125 turns that into TEXT / EMOJI_TOKEN_V2 tokens.
+- **Big emoji.** `_countEmoji` @3251613: all tokens are emoji tokens (or whitespace-only
+  strings) and at least one: `setEmojiOnly(true)`, the tokens get class `larger` (40 px) and
+  the bubble gets `card--emoji` (@1108665). There is no cap on the count (not "1 to 3").
+- **Everywhere else: `renderZaloEmoji(text, key)`** (module Q1rJ @9209381, gated by
+  `render_content_with_zalo_emoji`, 1.25 em): group event / message-info lines [+ISi],
+  reminders, pinned topics [2pdp, medu], pinned message text [VLvn], poll options [GcNr, PlK+],
+  reply banner [MmWw] and quote fragments [U8lA], card titles [Ohg/], card message titles
+  [bB2L], share caption [Dtbk], auto-reply rules [lX0o], reminder message [mgVH].
+  Chat-list previews use `renderUnicodeEmoji` at 16 px (@13420690, margin-bottom -3 px);
+  the reaction picker uses `renderUnicodeEmoji` (@18240992).
+- Not drawn by the page: native notifications (OS text) and the title bar.
+
+zalor (this branch): `emoji_art::tokenize` is the one tokenizer (Unicode clusters plus
+`composer::shortcuts::find`); `append_text`, `append_marked`, `single_line`, `text`, `label`
+and `paint_galley` are the one drawing API; `only_emoji` is the big-emoji rule (font 32, sprite
+40 px); `decode` and `source_slice` map a galley back to its source text for copy and in-chat
+search highlights. The sheet is still fetched at runtime and never bundled: it is Zalo's
+art (an Apple-style set), and the `pc-dist/emoji/*` tiles carry the same licence.

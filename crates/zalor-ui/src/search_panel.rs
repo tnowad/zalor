@@ -161,19 +161,15 @@ pub(crate) fn highlighted(
         ..plain.clone()
     };
     let mut job = LayoutJob::default();
-    let mut at = 0;
-    for r in ranges {
-        if r.start < at || r.end > text.len() || !text.is_char_boundary(r.start) {
-            continue;
-        }
-        if !text.is_char_boundary(r.end) {
-            continue;
-        }
-        job.append(&text[at..r.start], 0.0, plain.clone());
-        job.append(&text[r.start..r.end], 0.0, hot.clone());
-        at = r.end;
-    }
-    job.append(&text[at..], 0.0, plain);
+    // Ranges that are not on char boundaries of `text` are dropped; the rest are cut around the
+    // emoji and emoticons of the whole text, so a mark never changes what is a picture.
+    let marks: Vec<Range<usize>> = ranges
+        .iter()
+        .filter(|r| r.start <= r.end && r.end <= text.len())
+        .filter(|r| text.is_char_boundary(r.start) && text.is_char_boundary(r.end))
+        .cloned()
+        .collect();
+    crate::emoji_art::append_marked(&mut job, text, &marks, 0.0, &plain, &hot);
     job
 }
 
@@ -222,11 +218,8 @@ fn name_row(ui: &mut Ui, state: &State, hit: &NameHit) -> Option<SearchPick> {
         highlighted(&hit.name, &hit.ranges, p, p.text, 15.0),
         rect.max.x - left - 12.0,
     );
-    ui.painter().galley(
-        Pos2::new(left, rect.center().y - galley.size().y / 2.0),
-        galley,
-        Color32::PLACEHOLDER,
-    );
+    let at = Pos2::new(left, rect.center().y - galley.size().y / 2.0);
+    crate::emoji_art::paint_galley(ui.painter(), at, &galley, p.text);
     if !response.clicked() {
         return None;
     }
@@ -271,10 +264,11 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
         highlighted(&hit.conv_name, &[], p, p.text, 15.0),
         right - when.size().x - 8.0 - left,
     );
-    ui.painter().galley(
+    crate::emoji_art::paint_galley(
+        ui.painter(),
         Pos2::new(left, rect.min.y + 11.0),
-        title,
-        Color32::PLACEHOLDER,
+        &title,
+        p.text,
     );
     let who = if hit.outgoing {
         "You".to_owned()
@@ -294,10 +288,11 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
         highlighted(&line, &ranges, p, p.text_secondary, 14.0),
         right - left,
     );
-    ui.painter().galley(
+    crate::emoji_art::paint_galley(
+        ui.painter(),
         Pos2::new(left, rect.min.y + 31.0),
-        snippet,
-        Color32::PLACEHOLDER,
+        &snippet,
+        p.text_secondary,
     );
     response.clicked()
 }
@@ -310,6 +305,28 @@ mod tests {
         Account, ClientEvent, Conversation, ConversationKind, IncomingMessage, MessageBody,
         Reactions, Timestamp, UserId,
     };
+
+    #[test]
+    #[allow(clippy::single_range_in_vec_init)]
+    fn highlight_ranges_are_byte_offsets_around_emoji() {
+        let p = &theme::LIGHT;
+        // Byte ranges of the source text; the emoji and the emoticon stay whole pictures.
+        let text = "xin 😀 chào :) bạn";
+        let at = text.find("chào").unwrap();
+        let job = highlighted(text, &[at..at + "chào :)".len()], p, Color32::BLACK, 14.0);
+        assert_eq!(crate::emoji_art::decode(&job.text).text, text);
+        let hot: String = job
+            .sections
+            .iter()
+            .filter(|s| s.format.color == p.primary)
+            .map(|s| &job.text[s.byte_range.start.0..s.byte_range.end.0])
+            .collect();
+        assert!(hot.starts_with("chào"), "{hot:?}");
+        // A range that cuts a character in two is ignored, not a panic.
+        let bad = text.find('😀').unwrap() + 1;
+        let job = highlighted(text, &[bad..bad + 2], p, Color32::BLACK, 14.0);
+        assert_eq!(crate::emoji_art::decode(&job.text).text, text);
+    }
 
     #[test]
     #[allow(clippy::single_range_in_vec_init)]

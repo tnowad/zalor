@@ -110,30 +110,30 @@ pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect
         .sender
         .as_ref()
         .map_or(t("common.reply"), |s| state.display_name(s));
-    let line = |text: String, font: FontId, color: Color32| {
-        let mut job = LayoutJob::simple_singleline(text, font, color);
-        for section in &mut job.sections {
-            section.format.line_height = Some(19.5);
-        }
+    let line = |text: &str, font: FontId, color: Color32| {
+        let mut job = LayoutJob::default();
+        let format = TextFormat {
+            font_id: font,
+            color,
+            line_height: Some(19.5),
+            ..Default::default()
+        };
+        crate::emoji_art::append_text(&mut job, text, 0.0, &format);
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         painter.layout_job(job)
     };
-    let header = line(name.to_owned(), theme::semibold(13.0), p.text);
+    let header = line(name, theme::semibold(13.0), p.text);
     let body = line(
-        quote.text.lines().next().unwrap_or_default().to_owned(),
+        quote.text.lines().next().unwrap_or_default(),
         theme::regular(13.0),
         p.text_secondary,
     );
-    painter.galley(
-        Pos2::new(text_left, rect.min.y + 8.0),
-        header,
-        Color32::PLACEHOLDER,
-    );
-    painter.galley(
-        Pos2::new(text_left, rect.max.y - 8.0 - body.size().y),
-        body,
-        Color32::PLACEHOLDER,
-    );
+    let header_at = Pos2::new(text_left, rect.min.y + 8.0);
+    let body_at = Pos2::new(text_left, rect.max.y - 8.0 - body.size().y);
+    painter.galley(header_at, header.clone(), Color32::PLACEHOLDER);
+    crate::emoji_art::paint(painter, &header, header_at, p.text);
+    painter.galley(body_at, body.clone(), Color32::PLACEHOLDER);
+    crate::emoji_art::paint(painter, &body, body_at, p.text_secondary);
 }
 
 // ---- albums ------------------------------------------------------------------------------------
@@ -423,7 +423,14 @@ fn wrapped(
     if text.trim().is_empty() {
         return None;
     }
-    let mut job = LayoutJob::simple(text.trim().to_owned(), font, color, width);
+    let mut job = LayoutJob::default();
+    let format = TextFormat {
+        font_id: font,
+        color,
+        ..Default::default()
+    };
+    crate::emoji_art::append_text(&mut job, text.trim(), 0.0, &format);
+    job.wrap.max_width = width;
     job.wrap.max_rows = rows;
     Some(painter.layout_job(job))
 }
@@ -627,6 +634,7 @@ pub(crate) fn paint_card(
         .flatten()
     {
         painter.galley(Pos2::new(x, y), g.clone(), Color32::PLACEHOLDER);
+        crate::emoji_art::paint(painter, g, Pos2::new(x, y), p.text);
         y += g.size().y + 2.0;
     }
     if let Some(url) = &card.target
@@ -637,7 +645,6 @@ pub(crate) fn paint_card(
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         }
     }
-    let _ = p;
 }
 
 // ---- notices -----------------------------------------------------------------------------------
@@ -662,10 +669,11 @@ pub(crate) fn notice_galley(
         if range.is_empty() {
             return;
         }
-        job.append(
+        crate::emoji_art::append_text(
+            job,
             &text[range],
             0.0,
-            egui::TextFormat {
+            &egui::TextFormat {
                 font_id: font,
                 color: p.text_secondary,
                 line_height: Some(19.5),

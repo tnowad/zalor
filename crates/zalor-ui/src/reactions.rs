@@ -275,12 +275,12 @@ impl WhoReacted {
                 self.tab = None;
             }
             for (emoji, n) in &summary {
-                let label = RichText::new(format!("{emoji} {}", count_text(*n)))
-                    .font(FontId::proportional(15.0));
-                if ui
-                    .selectable_label(self.tab.as_deref() == Some(*emoji), label)
-                    .clicked()
-                {
+                if tab_button(
+                    ui,
+                    self.tab.as_deref() == Some(*emoji),
+                    emoji,
+                    &count_text(*n),
+                ) {
                     self.tab = Some((*emoji).to_owned());
                 }
             }
@@ -369,22 +369,61 @@ fn person_row(ui: &mut Ui, state: &State, row: &PersonRow) {
     } else {
         name.to_owned()
     };
-    child.add(
-        egui::Label::new(
-            RichText::new(label)
-                .font(theme::regular(15.0))
-                .color(p.text),
-        )
-        .truncate(),
-    );
+    let name_width = (child.available_width() - 110.0).max(40.0);
+    child.scope(|ui| {
+        ui.set_max_width(name_width);
+        crate::emoji_art::label_wrapped(ui, &label, theme::regular(15.0), p.text, 1);
+    });
     child.with_layout(Layout::right_to_left(Align::Center), |ui| {
         ui.label(
             RichText::new(count_text(row.count))
                 .font(theme::regular(13.0))
                 .color(p.text_secondary),
         );
-        ui.label(RichText::new(row.icons.concat()).font(FontId::proportional(16.0)));
+        // The person's icons as pictures, 16 px (`.detail-react-icon .emoji-sizer`).
+        let count = f32::from(u8::try_from(row.icons.len().max(1)).unwrap_or(u8::MAX));
+        let (rect, _) = ui.allocate_exact_size(vec2(18.0 * count, 18.0), Sense::hover());
+        let mut x = rect.min.x;
+        for icon in &row.icons {
+            let cell = Rect::from_min_size(Pos2::new(x, rect.min.y), vec2(18.0, 18.0));
+            x += 18.0;
+            crate::emoji_art::sprite(ui, icon, icon, cell, 16.0);
+        }
     });
+}
+
+/// A tab of the reactions dialog: the icon as a 20 px picture (`.popup-icon-react .emoji-sizer`)
+/// and its count.
+fn tab_button(ui: &mut Ui, selected: bool, emoji: &str, count: &str) -> bool {
+    let p = theme::palette(ui);
+    let text = ui.painter().layout_no_wrap(
+        count.to_owned(),
+        FontId::proportional(14.0),
+        if selected { p.primary } else { p.text },
+    );
+    let size = vec2(20.0 + 6.0 + text.size().x + 12.0, 28.0);
+    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
+    if selected || response.hovered() {
+        let fill = if selected {
+            p.row_selected
+        } else {
+            p.row_hover
+        };
+        ui.painter().rect_filled(rect, 6.0, fill);
+    }
+    let icon = Rect::from_center_size(
+        Pos2::new(rect.min.x + 6.0 + 10.0, rect.center().y),
+        vec2(20.0, 20.0),
+    );
+    crate::emoji_art::sprite(ui, emoji, emoji, icon, 20.0);
+    ui.painter().galley(
+        Pos2::new(icon.max.x + 6.0, rect.center().y - text.size().y / 2.0),
+        text,
+        Color32::PLACEHOLDER,
+    );
+    response
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .clicked()
 }
 
 /// Paints the summary chip for `r` with its right edge at `right` and its centre on `y`: a pill

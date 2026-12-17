@@ -206,10 +206,11 @@ impl MembersDialog {
         } else {
             rect.center().y
         };
-        ui.painter().text(
+        crate::emoji_art::text(
+            ui.painter(),
             Pos2::new(text_x, name_y),
             Align2::LEFT_CENTER,
-            name,
+            &name,
             theme::regular(14.0),
             p.text,
         );

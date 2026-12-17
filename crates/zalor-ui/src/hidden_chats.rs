@@ -60,7 +60,8 @@ pub fn show(ui: &mut Ui, state: &State) -> Vec<HiddenAction> {
                 rect.left_center() + vec2(32.0, 0.0),
                 40.0,
             );
-            ui.painter().text(
+            crate::emoji_art::text(
+                ui.painter(),
                 rect.left_center() + vec2(64.0, 0.0),
                 egui::Align2::LEFT_CENTER,
                 &c.name,
