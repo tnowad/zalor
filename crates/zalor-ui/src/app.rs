@@ -1161,6 +1161,7 @@ impl UiApp {
         }
     }
 
+    #[expect(clippy::too_many_lines, reason = "the screen's sections in one place")]
     fn main_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         self.resolve_jump(ui.ctx(), core.state());
         let p = theme::palette(ui);

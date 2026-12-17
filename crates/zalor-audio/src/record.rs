@@ -243,6 +243,7 @@ pub fn encode(samples: &[i16], rate: u32) -> Result<Recorded, RecordError> {
 
 /// Names the microphone errors the way the UI words them: the sound server's text decides
 /// whether it was a refusal.
+#[cfg(any(feature = "cpal", test))]
 pub fn classify_device_error(text: &str) -> RecordError {
     let lower = text.to_lowercase();
     if ["permission", "denied", "not permitted", "busy", "in use"]
