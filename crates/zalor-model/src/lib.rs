@@ -73,7 +73,6 @@ pub use e2ee::E2eeStatus;
 pub use emoji::EmojiSheet;
 pub use event::{ClientEvent, Command};
 pub use gif::{GifCommand, GifEvent, GifItem, Gifs};
-pub use sticker::StickerSource;
 pub use group_admin::{AdminCommand, AdminEvent};
 pub use group_create::NewGroup;
 pub use group_tools::{GroupTools, ToolCommand, ToolEvent};
