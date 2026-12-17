@@ -319,8 +319,8 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Cloud segments / `hasMore` / `lastGetMaxRecentTs` / 5-min polling rule | none | **missing** |
 | `get-last-msgs` cursor (`threadIdLocalMsgId`) | sends `{}` (the unverified server behaviour is not safe to guess) | **missing** |
 | Realtime queue cursors | `FileQueueStore` (`zalo_client::realtime`), cleared on sign-out | **matches** (kept per account? one file; see work items) |
-| Groups: list + versions | before: `getlg/v4` + `getmg-v2` (all, version 0) on every load. (this change) `zalo_client::list_cache::ListCache`: group list at most every 7 days, `getmg-v2` only for new/changed versions, a group in `get-last-msgs` unknown to the cache forces a list read, realtime `group` controls invalidate (`apps/zalor/src/real/list_store.rs` persists it per account). | **matches** for the start-up flow; **missing**: 1-day background version check, silent refresh of a group opened with `lastUpdate` older than 1 day |
-| Group members / `social/group/members` per-member versions | fetched on demand, not cached | **missing** |
+| Groups: list + versions | before: `getlg/v4` + `getmg-v2` (all, version 0) on every load. (this change) `zalo_client::list_cache::ListCache`: group list at most every 7 days, `getmg-v2` only for new/changed versions, a group in `get-last-msgs` unknown to the cache forces a list read, realtime `group` controls invalidate (`apps/zalor/src/real/list_store.rs` persists it per account). | **matches** (start-up flow, 1-day background version check `zalo_client::group_sync::check_versions` driven by `real/group_cache.rs::start_timer`, silent refresh of a group opened with info older than 1 day, realtime group events refetch that group at once). Cache files written before this change have no read times, so their groups are refreshed by the daily check instead of on open |
+| Group members / `social/group/members` per-member versions | `ListCache::members`: profile per uid with the `memVerList` version it was read at; `group_sync::fetch_members` asks only for entries whose version is not stored (composite avatars and the member list both use it). Deviation: the request sends the group's current version, not the stored one (the original's exact request is not in the bundle's callers we read), so the saving is whole entries, not server-side `unchangeds_profile` | **partial** |
 | Friends | before: `getfriends` every load. (this change) cached 36 h, invalidated by realtime `fr` controls. `getprofiles/v2` delta (`phonebook_version`, `friend_pversion_map`) not used. | **partial** |
 | Non-friend mini profiles | before: `getminiprofiles` every start. (this change) persisted, reused for 1 day (deviation: the original has no single constant). | **partial** |
 | Names learned from messages | in memory (`Names`), plus the snapshot's `profiles` | **partial** |
@@ -333,7 +333,7 @@ Status: **matches** = same rule; **partial** = something exists, the rule differ
 | Search index | in-memory (`zalor_model::search`) over the loaded windows | **missing** (persistent FTS) |
 | Drafts | in memory in the composer (`composer/mod.rs`), like the original | **matches** |
 | Negative cache (`resp_cache`) | none; a 404 media URL is asked again | **missing** |
-| Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache. The original keeps its databases. | **deliberate deviation** (privacy) |
+| Logout | removes session, chat cache, queue cursors, synced history, (this change) the list cache; a background save of the cache in flight at that moment can no longer recreate the file (`list_store::Writer`: ticketed writes, closed at sign-out). The original keeps its databases. | **deliberate deviation** (privacy) |
 | Per-account separation | `list-cache/<uid>.json`, `history/<uid>/`; `chat-cache.json` is one file (a snapshot of another account is ignored) | **partial** |
 
 ## 6. Rules zalor now follows, and deliberate deviations
@@ -344,18 +344,30 @@ Implemented (this change; tests in `apps/zalor/src/real/tests/list_cache.rs`,
 1. Group list from the cache for 7 days; `getmg-v2` only for groups whose `gridVerMap` version
    differs from the one stored with their info (`ListCache::groups_to_fetch`).
 2. Friend list from the cache for 36 h; mini profiles for 1 day.
-3. Realtime invalidation: `group` controls drop the group's entry and force the next list read;
-   `fr` controls force the next friend list read.
+3. Realtime invalidation: a `group` control marks the group's entry stale
+   (`ListCache::invalidate_group`) and refetches that group at once with `getmg-v2` version 0
+   (`group_cache::refetch`, as `_handleEventAGroup`'s fallback does); if the call fails the entry stays
+   stale and the next list load fetches it. `fr` controls force the next friend list read.
+3a. Opening a group conversation (`LoadHistory` without `before`) whose stored info was read more than
+   `864e5` ago refetches it once, silently (`ListCache::take_silent_refresh`, `_checkSilentFetchInfo`).
+3b. A timer started after the first list load checks the group versions every `864e5`
+   (`interval_fetch_group_version`): `getlg/v4`, then `getmg-v2` for the changed groups only
+   (`group_sync::check_versions`). It runs at once if the last read is already over a day old; after a
+   check it never wakes within a minute.
+3c. Member profiles are persisted per uid and `memVerList` version (`ListCache::members`, capped at
+   20000 profiles).
 4. A restored conversation whose cached newest message is the chat list's last message is not
    fetched on open.
 
 Deviations:
 
 - JSON files instead of SQLite; one small file per account instead of many tables.
-- The original refetches an invalidated group at once; zalor does at the next list load (login or
-  unknown conversation) - the group controls still show the system line immediately.
-- The 1-day background group version check is not scheduled (zalor reads the list at start-up
-  only; a long-running session relies on realtime events).
+- After a refetch zalor updates the cache, the name table and the composite avatars, but the chat
+  list row of a renamed group is only redrawn at the next list load (no model event for it yet).
+- `removedsGroup` / `GROUP_NO_EXIST` drop the group from the cache, but the conversation is not
+  deleted (`_deleteGroupConversation`).
+- A failed silent refresh is not retried until the info is a day old again (zalor stamps the time
+  when it takes the refresh, to avoid a double call).
 - The mini profile TTL (1 day) is borrowed from `time_interval_verify_fr_list`.
 - A cached page is only proven current against the chat list, not against a segment log.
 - Logout deletes the cache (the original keeps its DB).
@@ -368,9 +380,10 @@ Deviations:
    `maxCloudMsgId`, `lastGetMaxRecentTs`; implement `isVerifiedSegment` and the 5-minute
    polling rule; reset on the `reset_cloud_old` control. Replaces the `restored_tip` heuristic and
    also covers scrolling up.
-3. **Group member cache and silent refresh**: persist `social/group/members` results per member
-   version (`friend_pversion_map`), the 1-day `_checkSilentFetchInfo`, and a timer for the 1-day group
-   version check.
+3. **Group member cache and silent refresh**: DONE (see 3, 3a-3c of section 6). Left: send the
+   stored member version in `friend_pversion_map` and use `unchangeds_profile` (needs a live check of
+   the server's behaviour); delete the conversation of a removed group; redraw a renamed group row
+   after a refetch.
 4. **Friend delta**: `getprofiles/v2` with `phonebook_version` + `friend_pversion_map`; store the
    version; use `extra_ver.friend/alias/block_friend` from `getLoginInfo` to skip list calls.
 5. **Settings/labels/quick messages/mutes/nicknames versions**: send stored versions

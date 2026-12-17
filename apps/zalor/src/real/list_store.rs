@@ -9,6 +9,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use zalo_client::list_cache::ListCache;
 
@@ -54,6 +56,62 @@ pub(super) fn save(root: &Path, uid: &str, cache: &ListCache) {
     }
 }
 
+/// Orders the background writes of one account's cache and stops them at sign-out.
+///
+/// Saves run on blocking threads, so two of them can finish out of order (an older snapshot
+/// overwriting a newer one), and one still in flight when the user signs out would recreate the
+/// file the sign-out just removed. Every snapshot gets a ticket when it is taken; a write is
+/// skipped when a newer ticket was written already or the writer is [closed](Self::close).
+#[derive(Clone, Default)]
+pub(super) struct Writer(Arc<WriterState>);
+
+#[derive(Default)]
+struct WriterState {
+    next: AtomicU64,
+    inner: Mutex<WriterInner>,
+}
+
+#[derive(Default)]
+struct WriterInner {
+    closed: bool,
+    written: u64,
+}
+
+impl Writer {
+    /// A ticket for a snapshot taken now; take it while holding the cache lock.
+    pub(super) fn ticket(&self) -> u64 {
+        self.0.next.fetch_add(1, Ordering::SeqCst) + 1
+    }
+
+    /// Writes `cache` unless a newer snapshot is on disk or the writer is closed.
+    pub(super) fn save(&self, root: &Path, uid: &str, cache: &ListCache, ticket: u64) {
+        let mut inner = self.0.inner.lock().unwrap_or_else(PoisonError::into_inner);
+        if inner.closed || ticket <= inner.written {
+            return;
+        }
+        inner.written = ticket;
+        save(root, uid, cache);
+    }
+
+    /// No write starts after this returns (one in flight has finished): call before removing
+    /// the file at sign-out.
+    pub(super) fn close(&self) {
+        self.0
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .closed = true;
+    }
+
+    pub(super) fn is_closed(&self) -> bool {
+        self.0
+            .inner
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .closed
+    }
+}
+
 pub(super) fn remove(root: &Path, uid: &str) {
     if let Some(path) = path(root, uid)
         && let Err(e) = fs::remove_file(&path)
@@ -93,5 +151,26 @@ mod tests {
         assert_eq!(load(&dir, "1"), ListCache::new());
         assert!(path(&dir, "../x").is_none());
         fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn a_closed_or_older_write_does_not_touch_the_file() {
+        let dir = std::env::temp_dir().join(format!("zalor-list-writer-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        let w = Writer::default();
+        let (old, new) = (w.ticket(), w.ticket());
+        let mut cache = ListCache::new();
+        cache.groups_listed_ms = 2;
+        w.save(&dir, "1", &cache, new);
+        cache.groups_listed_ms = 1;
+        w.save(&dir, "1", &cache, old);
+        assert_eq!(load(&dir, "1").groups_listed_ms, 2, "older snapshot lost");
+        // Sign-out: close, remove; the write still in flight must not bring the file back.
+        w.close();
+        assert!(w.is_closed());
+        remove(&dir, "1");
+        w.save(&dir, "1", &cache, w.ticket());
+        assert!(!path(&dir, "1").unwrap().exists());
+        let _ = fs::remove_dir_all(dir);
     }
 }

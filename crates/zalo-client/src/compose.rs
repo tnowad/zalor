@@ -329,7 +329,7 @@ pub async fn fetch_chat_list_cached<T: Transport>(
     if !cache.groups_fresh(now_ms) {
         group_list = refresh_group_list(client, codec, &mut cache, now_ms).await?;
     }
-    fetch_group_infos(client, codec, &mut cache, &mut group_info).await;
+    fetch_group_infos(client, codec, &mut cache, &mut group_info, now_ms).await;
     let last_msgs = client.call_api_raw(&GetLastMsgs::default(), codec).await?;
     let last: LastMsgs = parse(last_msgs.clone())?;
     // A group the cached list does not have (joined since): read the list again. A group the
@@ -341,7 +341,7 @@ pub async fn fetch_chat_list_cached<T: Transport>(
             .any(|m| !cache.group_ids.contains_key(m.id_to.as_str()))
     {
         group_list = refresh_group_list(client, codec, &mut cache, now_ms).await?;
-        fetch_group_infos(client, codec, &mut cache, &mut group_info).await;
+        fetch_group_infos(client, codec, &mut cache, &mut group_info, now_ms).await;
     }
     let (friend_list, friends) = friends_cached(client, codec, &mut cache, now_ms).await?;
     let pinned = optional(
@@ -398,6 +398,7 @@ async fn fetch_group_infos<T: Transport>(
     codec: &SessionCodec,
     cache: &mut ListCache,
     raw: &mut Value,
+    now_ms: u64,
 ) {
     let need = cache.groups_to_fetch();
     if need.is_empty() {
@@ -409,7 +410,7 @@ async fn fetch_group_infos<T: Transport>(
     {
         Ok(answer) => {
             match parse::<GroupInfoResp>(answer.clone()) {
-                Ok(info) => cache.store_groups(info.grid_info_map),
+                Ok(info) => cache.store_groups(info.grid_info_map, now_ms),
                 Err(e) => log::warn!("chat list: unexpected getmg-v2 shape: {e}"),
             }
             *raw = answer;

@@ -4,7 +4,7 @@
 use std::fs;
 use std::path::Path;
 
-use zalo_client::api::{GetFriends, GetGroupInfo, GetGroupList, GetLastMsgs};
+use zalo_client::api::{GetFriends, GetGroupInfo, GetGroupList, GetGroupMembers, GetLastMsgs};
 
 use super::*;
 
@@ -170,27 +170,216 @@ fn a_group_in_the_last_messages_that_the_cache_lacks_makes_the_list_be_read() {
     );
 }
 
-#[test]
-fn a_group_event_makes_the_next_start_read_the_group_list() {
-    let (h, conn) = restored();
-    wait_for_cache(h.dir.path());
+fn read_cache(dir: &Path) -> Value {
+    serde_json::from_slice(&fs::read(cache_file(dir)).unwrap()).unwrap()
+}
+
+fn now_ms() -> u64 {
+    u64::try_from(
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_millis(),
+    )
+    .unwrap()
+}
+
+fn group_event(conn: &ServerConn, act: &str) {
     assert!(conn.push(
         601,
         0,
         &json!({"lastActionId": "1", "controls": [{"actionId": "1", "controlId": "1",
-            "content": {"act_type": "group", "act": "update",
+            "content": {"act_type": "group", "act": act,
                 "data": json!({"groupId": "g1"}).to_string()}}]}),
     ));
+}
+
+#[test]
+fn a_group_event_refetches_that_group_at_once() {
+    let (h, conn) = restored();
+    wait_for_cache(h.dir.path());
+    h.http.push_ok(
+        &url::<GetGroupInfo>(),
+        200,
+        &ok(
+            &json!({"gridInfoMap": {"g1": {"groupId": "g1", "name": "Đổi tên",
+            "version": "4", "totalMember": 3}}}),
+        ),
+    );
+    group_event(&conn, "update");
+    let sent = h.requests_to(&url::<GetGroupInfo>(), 2);
+    assert_eq!(
+        serde_json::from_str::<Value>(params(&sent[1])["gridVerMap"].as_str().unwrap()).unwrap(),
+        json!({"g1": 0}),
+        "only that group, at version 0"
+    );
     let deadline = Instant::now() + WAIT;
     loop {
-        let v: Value =
-            serde_json::from_slice(&fs::read(cache_file(h.dir.path())).unwrap()).unwrap();
-        if v["groups_listed_ms"] == 0 && v["groups"].get("g1").is_none() {
+        let v = read_cache(h.dir.path());
+        if v["groups"]["g1"]["name"] == "Đổi tên" {
+            assert!(v["groups_listed_ms"].as_u64().unwrap() != 0, "list kept");
+            assert_eq!(v["groups_at"]["g1"], "3", "read at the list's version");
             break;
         }
-        assert!(Instant::now() < deadline, "the group's cache entry stayed");
+        assert!(Instant::now() < deadline, "the group was not refetched");
         std::thread::sleep(Duration::from_millis(5));
     }
+}
+
+#[test]
+fn a_group_event_whose_refetch_fails_leaves_the_group_to_the_next_load() {
+    let (h, conn) = restored();
+    wait_for_cache(h.dir.path());
+    // Nothing scripted: the refetch fails.
+    group_event(&conn, "update");
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let v = read_cache(h.dir.path());
+        if v["groups_at"].get("g1").is_none() {
+            assert_eq!(v["groups"]["g1"]["name"], "Nhóm", "stale but kept");
+            break;
+        }
+        assert!(Instant::now() < deadline, "the entry stayed current");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn opening_a_group_with_info_over_a_day_old_refreshes_it_once() {
+    let mut cache = first_cache();
+    cache["groups_updated_ms"] = json!({"g1": now_ms() - 2 * 86_400_000});
+    let mut h = warm(&cache, |http| {
+        last_msgs_reply(http);
+        http.route(&url::<GetGroupInfo>(), |_| {
+            Ok(reply(ok(
+                &json!({"gridInfoMap": {"g1": {"groupId": "g1", "name": "Mới mở",
+                "version": "3", "totalMember": 3}}}),
+            )))
+        });
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    assert!(h.http.requests_to(&url::<GetGroupInfo>()).is_empty());
+    for _ in 0..2 {
+        h.send(Command::LoadHistory {
+            conv: g1(),
+            before: None,
+            limit: 20,
+        });
+    }
+    let sent = h.requests_to(&url::<GetGroupInfo>(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(params(&sent[0])["gridVerMap"].as_str().unwrap()).unwrap(),
+        json!({"g1": 0})
+    );
+    let deadline = Instant::now() + WAIT;
+    while read_cache(h.dir.path())["groups"]["g1"]["name"] != "Mới mở" {
+        assert!(Instant::now() < deadline, "the refresh was not stored");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(h.http.requests_to(&url::<GetGroupInfo>()).len(), 1, "once");
+}
+
+#[test]
+fn a_group_opened_with_recent_info_is_not_refreshed() {
+    let cache = first_cache();
+    let mut h = warm(&cache, last_msgs_reply);
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    h.send(Command::LoadHistory {
+        conv: g1(),
+        before: None,
+        limit: 20,
+    });
+    std::thread::sleep(Duration::from_millis(200));
+    assert!(h.http.requests_to(&url::<GetGroupInfo>()).is_empty());
+}
+
+#[test]
+fn the_daily_check_reads_the_list_and_fetches_only_changed_groups() {
+    let mut cache = first_cache();
+    // Listed two days ago: inside the 7 days (start-up reads nothing), past the 1-day check.
+    cache["groups_listed_ms"] = json!(now_ms() - 2 * 86_400_000);
+    let mut h = warm(&cache, |http| {
+        last_msgs_reply(http);
+        http.route(&url::<GetGroupList>(), |_| {
+            Ok(reply(ok(
+                &json!({"version": "2", "gridVerMap": {"g1": "4"}}),
+            )))
+        });
+        http.route(&url::<GetGroupInfo>(), |_| {
+            Ok(reply(ok(
+                &json!({"gridInfoMap": {"g1": {"groupId": "g1", "name": "Sau một ngày",
+                "version": "4", "totalMember": 3}}}),
+            )))
+        });
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+
+    let sent = h.requests_to(&url::<GetGroupInfo>(), 1);
+    assert_eq!(
+        serde_json::from_str::<Value>(params(&sent[0])["gridVerMap"].as_str().unwrap()).unwrap(),
+        json!({"g1": 0})
+    );
+    assert_eq!(h.http.requests_to(&url::<GetGroupList>()).len(), 1);
+    let deadline = Instant::now() + WAIT;
+    loop {
+        let v = read_cache(h.dir.path());
+        if v["groups"]["g1"]["name"] == "Sau một ngày" && v["group_ids"]["g1"] == "4" {
+            break;
+        }
+        assert!(Instant::now() < deadline, "the check was not stored");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+}
+
+#[test]
+fn member_profiles_are_cached_per_version() {
+    let mut cache = first_cache();
+    cache["groups"]["g1"]["memVerList"] = json!(["u2_5", "u4_7"]);
+    let mut h = warm(&cache, |http| {
+        last_msgs_reply(http);
+        // Avatars of the group without a picture, then the member list opened by the user.
+        http.route(&url::<GetGroupMembers>(), |_| {
+            Ok(reply(ok(
+                &json!({"profiles": {"u2": {"displayName": "Bình", "avatar": "https://x/2.jpg"},
+                "u4": {"displayName": "Dũng", "avatar": ""}}}),
+            )))
+        });
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    h.requests_to(&url::<GetGroupMembers>(), 1);
+    let deadline = Instant::now() + WAIT;
+    let stored = loop {
+        let v = read_cache(h.dir.path());
+        if v["members"]["u2"]["name"] == "Bình" {
+            assert_eq!(v["members"]["u2"]["version"], "5");
+            assert_eq!(v["members"]["u4"]["version"], "7");
+            break v;
+        }
+        assert!(Instant::now() < deadline, "the members were not stored");
+        std::thread::sleep(Duration::from_millis(5));
+    };
+    drop(h);
+    // A new start with the stored members at the same versions asks for none.
+    let mut h = warm(&stored, last_msgs_reply);
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(h.http.requests_to(&url::<GetGroupMembers>()).is_empty());
+    drop(h);
+    // One member's version moved: only that one is asked for.
+    let mut changed = stored.clone();
+    changed["groups"]["g1"]["memVerList"] = json!(["u2_5", "u4_8"]);
+    let mut h = warm(&changed, |http| {
+        last_msgs_reply(http);
+        http.route(&url::<GetGroupMembers>(), |_| {
+            Ok(reply(ok(
+                &json!({"profiles": {"u4": {"displayName": "Dũng mới"}}}),
+            )))
+        });
+    });
+    h.run_until("the chat list", |s, _| s.conversations().len() == 2);
+    let sent = h.requests_to(&url::<GetGroupMembers>(), 1);
+    assert_eq!(params(&sent[0])["friend_pversion_map"], json!(["u4_8"]));
 }
 
 #[test]
