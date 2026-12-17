@@ -487,9 +487,7 @@ mod tests {
     use super::*;
 
     fn targets(n: usize) -> Vec<(String, String)> {
-        (0..n)
-            .map(|i| (format!("g{i}"), format!("c{i}")))
-            .collect()
+        (0..n).map(|i| (format!("g{i}"), format!("c{i}"))).collect()
     }
 
     #[test]

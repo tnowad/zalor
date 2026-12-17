@@ -32,11 +32,7 @@ pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Priva
 
 async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: PrivacyCommand) {
     let event = match command {
-        PrivacyCommand::Load => match live
-            .api
-            .call_api(&GetPrivacySettings, &live.codec)
-            .await
-        {
+        PrivacyCommand::Load => match live.api.call_api(&GetPrivacySettings, &live.codec).await {
             Ok(data) => loaded(&data),
             Err(e) => {
                 log::warn!("cannot load the privacy settings: {e}");

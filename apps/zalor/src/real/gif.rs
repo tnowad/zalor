@@ -14,8 +14,8 @@
 use std::sync::Arc;
 
 use zalo_client::Transport;
-use zalo_client::api::vanish::WithTtl;
 use zalo_client::api::gif::{GifList, GifSearch, GifTrending, GifWire, SendGif, SendGroupGif};
+use zalo_client::api::vanish::WithTtl;
 use zalo_realtime::ThreadKind;
 use zalor_model::gif::SOURCE_CHATBAR;
 use zalor_model::{ClientEvent, ConvId, GifCommand, GifEvent, GifItem, LocalId};

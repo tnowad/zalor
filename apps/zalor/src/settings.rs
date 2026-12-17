@@ -420,11 +420,21 @@ mod tests {
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;
-            let mode = fs::metadata(dir.join("settings.json")).unwrap().permissions().mode();
+            let mode = fs::metadata(dir.join("settings.json"))
+                .unwrap()
+                .permissions()
+                .mode();
             assert_eq!(mode & 0o777, 0o600);
         }
-        assert!(!fs::read_to_string(dir.join("settings.json")).unwrap().contains("1234"));
-        assert_eq!(settings.app_prefs().app_lock.get("42"), settings.app_lock.get("42"));
+        assert!(
+            !fs::read_to_string(dir.join("settings.json"))
+                .unwrap()
+                .contains("1234")
+        );
+        assert_eq!(
+            settings.app_prefs().app_lock.get("42"),
+            settings.app_lock.get("42")
+        );
         assert_eq!(load(&dir), settings);
         assert!(!dir.join("settings.json.tmp").exists());
         fs::remove_dir_all(&dir).unwrap();

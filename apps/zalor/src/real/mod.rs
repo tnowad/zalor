@@ -47,13 +47,13 @@ mod draft_store;
 mod e2ee;
 mod emoji;
 mod files;
+mod gif;
 mod group_admin;
 mod group_avatars;
 mod group_cache;
 mod group_create;
 mod group_tools;
 mod known;
-mod gif;
 mod link;
 mod list_store;
 mod map;
@@ -63,18 +63,18 @@ mod photo;
 mod phrases;
 mod platform;
 mod presence;
-mod quick_manage;
 mod privacy;
-mod vanish;
+mod quick_manage;
 mod remote_delete;
 mod resp_cache;
 mod row_sync;
 mod search_index;
 mod social;
-mod todo;
 mod sticker_store;
 #[cfg(test)]
 mod tests;
+mod todo;
+mod vanish;
 mod versions_live;
 mod versions_store;
 
@@ -1651,9 +1651,9 @@ impl<P: Platform> Runner<P> {
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
         }
         if let Some(me) = &me {
-            self.emit(ClientEvent::MyProfile(
-                zalor_model::MyProfileEvent::Loaded(my_profile::loaded(me)),
-            ));
+            self.emit(ClientEvent::MyProfile(zalor_model::MyProfileEvent::Loaded(
+                my_profile::loaded(me),
+            )));
         }
         self.connect_realtime(&session, &device);
     }
@@ -2270,7 +2270,9 @@ impl<P: Platform> Runner<P> {
                 ));
             }
             RealtimeEvent::Control(c) if chat_list::handles(&c) => chat_list::control(&live, &c),
-            RealtimeEvent::Control(c) if c.act_type == "conv_settings" => vanish::control(&live, &c),
+            RealtimeEvent::Control(c) if c.act_type == "conv_settings" => {
+                vanish::control(&live, &c)
+            }
             RealtimeEvent::Control(c) if attach::is_upload_control(&c) => {
                 if !live.attachments.control(&c) {
                     log::debug!("an upload control without a file id or url: {}", c.act_type);

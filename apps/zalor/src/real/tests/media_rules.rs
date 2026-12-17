@@ -228,7 +228,9 @@ fn a_received_stickers_detail_has_its_sprite_and_is_asked_for_once() {
 
 #[test]
 fn typed_keywords_load_suggestions_and_a_suggested_send_names_its_keyword() {
-    use zalo_client::api::composer::{GetStickerDetail, GetStickerSuggestKeywords, SuggestStickers};
+    use zalo_client::api::composer::{
+        GetStickerDetail, GetStickerSuggestKeywords, SuggestStickers,
+    };
     use zalo_client::api::unverified::SendSticker;
     let (mut h, _conn) = restored();
     h.http.route(&url::<GetStickerSuggestKeywords>(), |_| {

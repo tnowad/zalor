@@ -132,6 +132,33 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: TodoCommand) {
     }
 }
 
+/// The precise cause of a failed call for the log: HTTP status with a body snippet, or the Zalo
+/// error code, message and data. Long opaque tokens (keys, cookies, ciphertext) are redacted.
+fn describe(e: &Error) -> String {
+    fn snippet(s: &str) -> String {
+        let cut: String = s.chars().take(300).collect();
+        cut.split(|c: char| c.is_whitespace() || matches!(c, '"' | ',' | '{' | '}' | ':'))
+            .filter(|w| !w.is_empty())
+            .map(|w| if w.len() >= 32 { "<redacted>" } else { w })
+            .collect::<Vec<_>>()
+            .join(" ")
+    }
+    match e {
+        Error::Http { status, body } => format!("HTTP status {status}, body: {}", snippet(body)),
+        Error::Api {
+            code,
+            message,
+            data,
+        } => format!(
+            "Zalo error_code {}, message {message:?}, data: {}",
+            code.code(),
+            snippet(&data.as_ref().map(ToString::to_string).unwrap_or_default())
+        ),
+        Error::Envelope(m) => format!("malformed response: {}", snippet(m)),
+        other => format!("{other} ({other:?})"),
+    }
+}
+
 /// Reads the whole board: `todo/verify` from `("", 0)`, again with each answer's `scrollId`, until
 /// nothing new comes (`__verifyTodoInternal`).
 async fn load<T: Transport + 'static>(live: &Live<T>) {
@@ -143,7 +170,28 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
             scroll_id: scroll_id.clone(),
             last_updated: 0,
         };
-        match live.api.call_api(&call, &live.codec).await {
+        let mut tries = 0;
+        let result = loop {
+            let r = live.api.call_api(&call, &live.codec).await;
+            // `__verifyTodoInternal` asks again after error 112 (3 s) or a timeout (10 s), twice.
+            let wait = match &r {
+                Err(e)
+                    if tries < 2 && e.api_code().map(zalo_client::ApiCode::code) == Some(112) =>
+                {
+                    Some(3)
+                }
+                Err(Error::Transport(_)) if tries < 2 => Some(10),
+                _ => None,
+            };
+            match wait {
+                Some(secs) => {
+                    tries += 1;
+                    tokio::time::sleep(std::time::Duration::from_secs(secs)).await;
+                }
+                None => break r,
+            }
+        };
+        match result {
             Ok(r) => {
                 if r.updated.is_empty() && r.deleted.is_empty() {
                     break;
@@ -153,7 +201,11 @@ async fn load<T: Transport + 'static>(live: &Live<T>) {
                 scroll_id = r.scroll_id;
             }
             Err(e) => {
-                log::warn!("reading the to-do board failed (page {page}): {e}");
+                log::warn!(
+                    "reading the to-do board failed (page {page}, scrollId {:?}): {}",
+                    scroll_id,
+                    describe(&e)
+                );
                 if page == 0 {
                     return emit(live, TodoEvent::SyncFailed);
                 }

@@ -162,14 +162,10 @@ impl AudioIo for CpalIo {
                     input: picked.input,
                     output: picked.output,
                 };
-                let opened = zalo_call_media::cpal_io::CpalAudio::start(
-                    mic,
-                    speaker,
-                    &choice,
-                    move |e| {
+                let opened =
+                    zalo_call_media::cpal_io::CpalAudio::start(mic, speaker, &choice, move |e| {
                         let _ = err.send(e.to_string());
-                    },
-                );
+                    });
                 match opened {
                     Ok(audio) => {
                         log::info!("call audio: default input and output opened");
