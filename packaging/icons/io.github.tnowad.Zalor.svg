@@ -1,9 +1,9 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- zalor app icon. Original artwork for this project (BSD-3-Clause, like the code): an
-     indigo-to-teal rounded square with a white "Z" stroke and an amber dot. It deliberately does
-     not resemble Zalo's logo (no speech bubble, no wordmark, different colours).
-     Source of truth for every raster icon; run packaging/icons/render.sh after editing. -->
 <svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 512 512">
+  <!-- zalor app icon. Original artwork for this project (BSD-3-Clause, like the code): an
+       indigo-to-teal rounded square with a white "Z" stroke and an amber dot. It deliberately does
+       not resemble Zalo's logo (no speech bubble, no wordmark, different colours).
+       Source of truth for every raster icon; run packaging/icons/render.sh after editing. -->
   <defs>
     <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
       <stop offset="0" stop-color="#4f46e5"/>
