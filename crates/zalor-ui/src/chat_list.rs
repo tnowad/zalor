@@ -71,6 +71,7 @@ const TAB_HEIGHT: f32 = 32.0;
 type SenderCache = ((String, u64), Vec<(zalor_model::UserId, String)>);
 
 #[derive(Default)]
+#[allow(clippy::struct_excessive_bools, reason = "independent one-frame flags")]
 pub struct ChatList {
     search: String,
     tab: ChatTab,
@@ -104,6 +105,12 @@ pub struct ChatList {
     mute_requests: Vec<crate::mute::MuteRequest>,
     /// The add-friend button was clicked; the window takes it and opens the Contacts search.
     add_friend: bool,
+    /// The search box had the focus this frame, and the "Message filtering" chips under it are
+    /// kept until the click that moved the focus is over ([`crate::noti_center`]).
+    search_focused: bool,
+    chips_held: bool,
+    /// The chip clicked; the window takes it and opens the notification center.
+    noti_open: Option<crate::noti_center::NotiTab>,
     /// The dialogs of the row menu's extras and the hidden-chat PIN.
     dialogs: crate::row_dialogs::RowDialogs,
     /// What the user did this frame; [`ChatList::drive`] hands it to the model.
@@ -159,6 +166,7 @@ impl ChatList {
             let width = (ui.available_width() - inset - 6.0 - 2.0 * SEARCH_HEIGHT - 2.0).max(80.0);
             ui.allocate_ui(vec2(width, SEARCH_HEIGHT), |ui| {
                 let field = search_field(ui, "zalor-chat-search", &mut self.search);
+                self.search_focused = field.has_focus();
                 if std::mem::take(&mut self.focus_search) {
                     field.request_focus();
                 }
@@ -221,6 +229,7 @@ impl ChatList {
         if !self.search.trim().is_empty() {
             return self.show_search(ui, state);
         }
+        self.notification_chips(ui);
         ui.add_space(16.0);
         let (picked, tab_rect) = tabs(ui, state, self.tab);
         if let Some(tab) = picked {
@@ -326,6 +335,33 @@ impl ChatList {
             },
         );
         clicked
+    }
+
+    /// The "Message filtering" chips under the focused, empty search box (the original shows
+    /// them in its recent-search panel). A click that moves the focus away keeps them until it
+    /// is over, so the chip it lands on (or the row below) does not move under the pointer.
+    fn notification_chips(&mut self, ui: &mut Ui) {
+        let active = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
+        if self.search_focused {
+            self.chips_held = true;
+        }
+        let shown = crate::noti_center::entry_shown(
+            self.search.is_empty(),
+            self.search_focused,
+            active,
+            self.chips_held,
+        );
+        if shown && let Some(tab) = crate::noti_center::entry_chips(ui) {
+            self.noti_open = Some(tab);
+        }
+        if !shown || (!self.search_focused && !active) {
+            self.chips_held = false;
+        }
+    }
+
+    /// The chip the user clicked, once.
+    pub fn take_noti_open(&mut self) -> Option<crate::noti_center::NotiTab> {
+        self.noti_open.take()
     }
 
     /// Ctrl+F: puts the keyboard in the search field.

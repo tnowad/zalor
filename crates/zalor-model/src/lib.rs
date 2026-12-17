@@ -32,6 +32,7 @@ pub mod my_docs;
 mod pins;
 pub mod privacy;
 pub mod quick;
+pub mod notices;
 mod reactions;
 pub mod recall;
 pub mod search;

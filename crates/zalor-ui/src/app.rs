@@ -36,6 +36,7 @@ use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
 use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus, SystemAppearance};
 use crate::shortcuts::Action;
+use crate::noti_center::{NotiAction, NotiCenter};
 use crate::starred_list::{StarAction, StarredList};
 use crate::video_view::VideoView;
 use crate::window_state::WindowState;
@@ -106,6 +107,9 @@ pub struct UiApp {
     starred: StarredList,
     /// The Cloud storage page (My Documents).
     my_docs: MyDocs,
+    /// The notification center ([`crate::noti_center`]) and whether it replaces the chat list.
+    noti: NotiCenter,
+    noti_open: bool,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -208,6 +212,8 @@ impl UiApp {
             pending_jump: None,
             starred: StarredList::default(),
             my_docs: MyDocs::default(),
+            noti: NotiCenter::default(),
+            noti_open: false,
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -1122,6 +1128,7 @@ impl UiApp {
                     self.enter_cloud(core);
                 }
                 self.section = section;
+                self.noti_open = false;
             }
             Some(RailAction::Account) => self.dialog = Some(Dialog::Account),
             Some(RailAction::Settings) => self.dialog = Some(Dialog::Settings(Page::default())),
@@ -1198,6 +1205,10 @@ impl UiApp {
             self.starred_pane(ui, core);
             return;
         }
+        if self.noti_open {
+            self.noti_pane(ui, core);
+            return;
+        }
         let gone = core.client_gone();
         if let Some(action) = banners::show(ui, core.state(), gone) {
             Self::banner_action(core, action);
@@ -1212,6 +1223,46 @@ impl UiApp {
         let mutes = self.chat_list.take_mutes();
         self.apply_mutes(mutes);
         self.header_effects(ui, core);
+        if let Some(tab) = self.chat_list.take_noti_open() {
+            self.noti.open(tab);
+            self.noti_open = true;
+        }
+    }
+
+    /// The notification center, in the chat list's place: a click opens the chat and scrolls to
+    /// the message ([`Self::resolve_jump`] waits for it to load).
+    fn noti_pane(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        for action in self.noti.show(ui, core.state(), time_fmt::now()) {
+            match action {
+                NotiAction::Back => self.noti_open = false,
+                NotiAction::Jump(conv, msg) => {
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                    self.pending_jump = Some(((conv, msg), time_fmt::now()));
+                }
+                NotiAction::MarkMentionRead(conv, msg) => {
+                    core.state_mut().dismiss_mention(&conv, &msg);
+                }
+                NotiAction::MarkReactionRead(conv, msg) => {
+                    core.state_mut().dismiss_reaction(&conv, &msg);
+                }
+                NotiAction::Delete(conv, msg) => {
+                    // "Delete" removes the message for this account (`deleteMessageAndReconnectChatThread`
+                    // with `onlyMe`); the row goes at once, the message when the server confirms.
+                    let uid = core
+                        .state()
+                        .messages(&conv)
+                        .and_then(|w| w.by_server_id(&msg))
+                        .map(|m| m.uid);
+                    core.state_mut().drop_notices_of(&conv, &msg);
+                    if let Some(command) =
+                        uid.and_then(|uid| core.state_mut().delete_for_me(&conv, uid))
+                    {
+                        core.dispatch(command);
+                    }
+                }
+            }
+        }
     }
 
     /// The Starred tab's list, in the chat list's place: a click opens the chat and scrolls to

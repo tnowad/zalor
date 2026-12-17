@@ -1221,3 +1221,13 @@ docs.empty = Store and access your most important content on Zalo
 docs.photo_name = Photo
 docs.video_name = Video
 docs.voice_name = Voice
+
+# Notification center (STR_MESSAGE_FILTERING, STR_TOOLTIP_MENTION_GROUP, STR_EMOTE_NOTIFICATION_TAB, STR_*_TAB_EMPTY_NOTICE)
+noti.filtering = Message filtering
+noti.mention = Mention
+noti.emotion = Emotion
+noti.empty_mention = No mention messages found.
+noti.empty_emotion = No emotion messages found.
+noti.check_later = Please check back later.
+noti.mark_read = Mark as read
+noti.delete = Delete

@@ -1221,3 +1221,13 @@ docs.empty = Lưu trữ và truy cập nhanh những nội dung quan trọng c�
 docs.photo_name = Ảnh
 docs.video_name = Video
 docs.voice_name = Tin nhắn thoại
+
+# Notification center (STR_MESSAGE_FILTERING, STR_TOOLTIP_MENTION_GROUP, STR_EMOTE_NOTIFICATION_TAB, STR_*_TAB_EMPTY_NOTICE)
+noti.filtering = Lọc tin nhắn
+noti.mention = Nhắc bạn
+noti.emotion = Biểu cảm
+noti.empty_mention = Chưa có tin nhắn nhắc đến bạn.
+noti.empty_emotion = Chưa có tin nhắn biểu cảm nào.
+noti.check_later = Vui lòng kiểm tra lại sau.
+noti.mark_read = Đánh dấu đã đọc
+noti.delete = Xóa

@@ -218,6 +218,7 @@ impl State {
         user: &UserId,
         icon: Option<String>,
     ) {
+        let icon_seen = icon.clone();
         if self.my_id() == Some(user)
             && let Some(i) = self
                 .pending_reactions
@@ -237,6 +238,7 @@ impl State {
                 }
             });
         }
+        self.note_notice_reaction(conv, msg, user, icon_seen.as_deref());
     }
 
     /// A [`Command::React`] failed: the optimistic change is undone and `reason` shown.

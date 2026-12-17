@@ -6,6 +6,9 @@ pub(crate) mod contacts;
 mod group_admin;
 mod link;
 mod list_actions;
+mod notices;
+#[cfg(test)]
+mod notices_tests;
 mod msg_actions;
 mod recall;
 mod privacy;
@@ -142,6 +145,8 @@ pub struct State {
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
     /// Starred messages ([`crate::starred`]); local only, kept in the chat cache.
     stars: crate::starred::StarStore,
+    /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
+    notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,
     qr_generation: u64,
     composer: ComposerData,
@@ -685,6 +690,9 @@ impl State {
             return commands;
         };
         self.active = Some(conv.clone());
+        if self.notices.read_conv(conv) {
+            self.changes += 1;
+        }
         self.list.mentions.remove(conv);
         let unread_now = c.unread;
         let had_unread = unread_now > 0;
@@ -1752,6 +1760,7 @@ impl State {
     fn clear_account_data(&mut self) {
         self.pins.clear();
         self.stars = crate::starred::StarStore::default();
+        self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();
         self.order.clear();
@@ -1970,6 +1979,7 @@ impl State {
             rev: 0,
         };
         self.touch_preview(conv, &message);
+        self.note_notice_message(conv, &message, live);
         let unread = live && !outgoing && !self.reading(conv);
         if unread {
             self.note_mention(conv, &message.body);

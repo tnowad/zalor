@@ -43,6 +43,10 @@ pub struct Snapshot {
     /// they existed.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub starred: Vec<StarredMessage>,
+    /// The notification center's lists ([`crate::notices`]). Absent in caches written before
+    /// they existed.
+    #[serde(default, skip_serializing_if = "crate::notices::Saved::is_empty")]
+    pub notices: crate::notices::Saved,
 }
 
 impl State {
@@ -101,6 +105,7 @@ impl State {
             mentions,
             segments: self.segments.clone(),
             starred: self.stars.items().to_vec(),
+            notices: self.notices.saved(),
         })
     }
 
@@ -118,6 +123,7 @@ impl State {
             _ => self.session = Session::SignedIn(snapshot.account.clone()),
         }
         self.restore_stars(snapshot.starred);
+        self.restore_notices(snapshot.notices);
         for p in snapshot.profiles {
             self.profiles.entry(p.user_id.clone()).or_insert(p);
         }

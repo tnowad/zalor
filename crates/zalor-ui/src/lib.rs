@@ -56,6 +56,7 @@ mod message_parts;
 mod modal;
 mod model;
 mod msg_select;
+mod noti_center;
 mod multi_actions;
 mod my_docs_ui;
 pub mod mute;

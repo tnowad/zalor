@@ -57,10 +57,12 @@ impl State {
     /// A message was recalled or deleted: its star goes (`_delStarEventHandler`).
     pub(super) fn drop_star(&mut self, conv: &ConvId, msg: &MsgId) {
         self.unstar(conv, msg);
+        self.drop_notices(conv, Some(msg));
     }
 
     /// A conversation was deleted or left (`_delConversationHandler`).
     pub(super) fn drop_stars_of(&mut self, conv: &ConvId) {
+        self.drop_notices(conv, None);
         if self.stars.remove_conv(conv) {
             self.changes += 1;
         }
