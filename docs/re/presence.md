@@ -67,21 +67,45 @@ steady typer's next event; this is the one deliberate difference.
 
 ## 3. Showing it
 
-### 3.1 Read receipts
+### 3.1 Read receipts and delivery status [V-bundle]
 
-- 1-1: under the newest own message, "Seen" (`STR_SEEN`, vi "Đã xem"), (zalor reuses the double-check icon).
-- Group: small avatars of the members whose read mark covers that message (3 shown, "+N" for the
-  rest; the official client can be configured to show 4), hover title "Seen by" (`STR_SEEN_BY`)
-  plus "All" when everyone read it, and a list of "Seen" / "Received" tabs in a dialog.
-- "Received" (`STR_RECEIVED`, vi "Đã nhận") is the delivered state; "Sent" / "Sending" before.
-- Only the newest own message carries the label (`isLast`).
+Offsets are characters in `compact-app-pc.6ed8ac72dac5ca3df561.js`.
 
-zalor: the label is "Seen" (1-1) or "Seen by N" (group) with up to three avatars and a hover list
-of names; "Received" replaces "Delivered". The dialog's tabs are not built. A read mark is
-per-member and per-message: a receipt for message M marks the member as having read everything
-up to M (never moved back), and a message is read by a member when their mark is at or after it.
-Ordering uses the loaded window (time, then arrival), falling back to numeric `msgId` for
-messages that are not loaded [I].
+- Which message: `shouldShowMessageStatus` (module `rJdt`, `J`, @19214814). Own message, not
+  recalled. Failed: always. Otherwise, with an item after it in the list (any item: an incoming
+  message, a system line): only a still-sending message, and only if the next item is not an own
+  message in the same state. With nothing after it: yes. So "Sent", "Received" and the seen
+  avatars show on the last item of the list only, and vanish when anything follows.
+  zalor: `message_log::shows_status`.
+- Text and icon (`U`, @19210675): sending = clock "Đang gửi" (`STR_SENDING`), sent = check "Đã
+  gửi", delivered = double check "Đã nhận", failed = warning circle "Gửi lỗi" on a red pill
+  (`STR_MESSAGE_ERROR`, `.--error`). Pill: 22 px high, radius 12, padding 0 8 0 6, 12 px text,
+  16 px icon, right-aligned under the bubble (CSS @1204885).
+- Read (`L`/`w`, @19208680): no pill and no text. The readers' avatars (`xxs`, 16 px) replace
+  the pill, right-aligned, first reader rightmost, each overlapping the previous by 2 px. At
+  most 3 items: with 4 or more readers, 2 avatars and a "+N" chip with N = readers - 2 (the
+  chip is 16 px high, min 20 px wide, radius 8, 2 px left of the avatars). It applies to 1-1
+  chats too (the peer's avatar). The text "Đã xem" with an eye icon exists only for a group whose
+  member list is hidden (`group_privacy.hide_member`); zalor has no such group state.
+- Who: each member whose seen mark (a message-id watermark from `getStatusMsg` /
+  `getStatusMsgGroup` and the receipts of section 1.1; `getMetaInfo`, @9623266) is at or after
+  the last own message. All readers sit on the last message; nobody sits on "their" last read
+  message. A member who read an older message only appears nowhere.
+- Hover (groups): title "Đã xem:" (`STR_SEEN_BY`; "Read By:") plus "Tất cả" (`STR_ALL`) when
+  every other member read it, then the names. Click: the message-info dialog with "Đã xem" and
+  "Đã nhận" lists (`MSG_INFO`), for 1-1 chats too.
+- Limits (`canShowSeenForGroup`, @21895479): a group shows seen status only with at most
+  `max_member_group_show_seen` members (feature flag, default 20) and no Community. Larger groups
+  still show Sent/Received but nothing once read (`STR_SEEN_NOTE`).
+- Setting: "Hiện trạng thái đã xem" (`STR_PRIVACY_SHOW_SEEN`) is the server-side privacy setting
+  `display_seen_status` (`/api/setting/update`, 12033). The client has no gate of its own for
+  sending or showing receipts: the server stops sending your read mark and theirs. zalor has no
+  toggle for it (see Not done).
+- Sending a read mark: `readMessageOfCurrentConv` when the chat view is active (window
+  focused) and the messages changed, and on switching conversation (@16595400). zalor:
+  `State::open_conversation`, `set_attended` and the arrival of a message in the open chat.
+- Failed messages keep their pill; a click sends them again (the official client has a round
+  retry button beside the bubble; zalor uses the pill).
 
 ### 3.2 Typing
 

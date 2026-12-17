@@ -71,8 +71,8 @@ pub use reactions::Reactions;
 pub use segments::{CloudSegment, SegmentLog};
 pub use state::contacts::direct_conv_id;
 pub use state::presence::{
-    ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, OnlineStatus, ReceiptLabel,
-    TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
+    ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, MAX_GROUP_SEEN_MEMBERS, OnlineStatus,
+    ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
     CachedMessages, HISTORY_PAGE, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media,

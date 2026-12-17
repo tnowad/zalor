@@ -14,10 +14,15 @@ use zalor_model::{
 use crate::model::ModelCore;
 use crate::{avatar, icons, theme, time_fmt};
 
-/// The seen avatars shown under a group message before "+N" (the official client shows 3, or 4
-/// when its admin config says so).
-const SEEN_AVATARS: usize = 3;
+/// The most items in the seen row under a message, the "+N" chip included (`n=adminConfig.
+/// fourAvatarSeen?4:3` in the official client; the config is never set, so 3).
+pub const SEEN_ITEMS: usize = 3;
+/// The width of a seen avatar (`xxs`) and the chip's height.
 const SEEN_AVATAR: f32 = 16.0;
+/// Each item overlaps the one before it by this much (`margin-right:-2px`).
+const SEEN_OVERLAP: f32 = 2.0;
+/// The gap between the last avatar and the "+N" chip (`.totalMem{margin-right:2px}`).
+const SEEN_CHIP_GAP: f32 = 2.0;
 
 // ---- texts -----------------------------------------------------------------------------------
 
@@ -111,30 +116,33 @@ pub fn list_typing(state: &State, conv: &Conversation, now: Timestamp) -> Option
     typing_text(state, &conv.id, now, conv.is_group())
 }
 
-/// The label under the newest own message, with its icon. `None` for a failed send.
-pub fn status_label(state: &State, m: &Message) -> Option<String> {
-    let label = match state.conversation_of_message(m.uid) {
-        Some(conv) => state.receipt_label(conv, m)?,
+/// What the status under `m` says, if anything: see [`State::receipt_label`].
+pub fn status_kind(state: &State, m: &Message) -> Option<ReceiptLabel> {
+    match state.conversation_of_message(m.uid) {
+        Some(conv) => state.receipt_label(conv, m),
         // Not in the model (a detached row): the plain status.
-        None => match &m.status {
+        None => Some(match &m.status {
             DeliveryStatus::Pending => ReceiptLabel::Sending,
             DeliveryStatus::Sent => ReceiptLabel::Sent,
             DeliveryStatus::Delivered => ReceiptLabel::Received,
             DeliveryStatus::Seen => ReceiptLabel::Seen,
-            DeliveryStatus::Failed { .. } => return None,
-        },
+            DeliveryStatus::Failed { .. } => ReceiptLabel::Failed,
+        }),
+    }
+}
+
+/// The text of the status pill, with its icon (`STATUS_ICONS` of the official client: clock
+/// "Sending", check "Sent", double check "Received", warning circle "Failed"). `None` for a
+/// read message, which shows avatars instead.
+pub fn status_text(label: ReceiptLabel) -> Option<String> {
+    let (icon, key) = match label {
+        ReceiptLabel::Sending => (icons::CLOCK, "receipt.sending"),
+        ReceiptLabel::Sent => (icons::CHECK, "receipt.sent"),
+        ReceiptLabel::Received => (icons::CHECKS, "receipt.received"),
+        ReceiptLabel::Failed => (icons::WARNING_CIRCLE, "receipt.failed"),
+        ReceiptLabel::Seen => return None,
     };
-    Some(match label {
-        ReceiptLabel::Sending => format!("{} {}", icons::CLOCK, t("receipt.sending")),
-        ReceiptLabel::Sent => format!("{} {}", icons::CHECK, t("receipt.sent")),
-        ReceiptLabel::Received => format!("{} {}", icons::CHECKS, t("receipt.received")),
-        ReceiptLabel::Seen => format!("{} {}", icons::CHECKS, t("receipt.seen")),
-        ReceiptLabel::SeenBy(n) => format!(
-            "{} {}",
-            icons::CHECKS,
-            tf("receipt.seen_by_n", &[("n", &n.to_string())])
-        ),
-    })
+    Some(format!("{icon} {}", t(key)))
 }
 
 // ---- frame hooks -----------------------------------------------------------------------------
@@ -240,57 +248,129 @@ pub fn typing_bar(ui: &mut Ui, state: &State, conv: &ConvId) {
     });
 }
 
-/// Small avatars of the members who have read `m`, left of its status pill (`pill`), with "Seen
-/// by" and their names on hover. Groups only; a 1-1 chat says "Seen" in the pill.
-pub fn paint_seen_avatars(ui: &Ui, state: &State, message: &Message, pill: Rect) {
+/// What the seen row shows for `readers` readers: `avatars` avatars, then a "+`extra`" chip when
+/// there are more readers than [`SEEN_ITEMS`] (`_getPreviewAvatarRender`: the first `max - 1`
+/// avatars and a chip with the other `readers - max + 1`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SeenSlots {
+    pub avatars: usize,
+    pub extra: usize,
+}
+
+pub fn seen_slots(readers: usize, max: usize) -> SeenSlots {
+    if readers <= max {
+        SeenSlots {
+            avatars: readers,
+            extra: 0,
+        }
+    } else {
+        SeenSlots {
+            avatars: max - 1,
+            extra: readers - max + 1,
+        }
+    }
+}
+
+/// The centres of the seen row's items from the right edge `right`: the first reader's avatar
+/// is the rightmost (the row is `flex-flow: row-reverse`), each next avatar overlaps it, and the
+/// chip, if any, is the leftmost. Returns the avatar centres and the chip's centre and width.
+pub fn seen_positions(
+    slots: SeenSlots,
+    right: f32,
+    chip_width: f32,
+) -> (Vec<f32>, Option<(f32, f32)>) {
+    let step = SEEN_AVATAR - SEEN_OVERLAP;
+    let mut x = right;
+    let mut avatars = Vec::with_capacity(slots.avatars);
+    for _ in 0..slots.avatars {
+        avatars.push(x - SEEN_AVATAR / 2.0);
+        x -= step;
+    }
+    let chip = (slots.extra > 0).then(|| {
+        // The last avatar's left edge is `overlap` left of where the steps ended.
+        let edge = if slots.avatars > 0 {
+            x - SEEN_OVERLAP - SEEN_CHIP_GAP
+        } else {
+            right
+        };
+        (edge - chip_width / 2.0, chip_width)
+    });
+    (avatars, chip)
+}
+
+/// The tooltip of the seen row: "Seen by:" (and "All" when everybody read it) and the names.
+pub fn seen_tooltip(names: &[&str], everyone: bool) -> String {
+    let mut title = t("receipt.seen_by").to_owned();
+    if everyone {
+        title = format!("{title} {}", t("receipt.all"));
+    }
+    format!("{title}\n{}", names.join("\n"))
+}
+
+/// The readers' small avatars at the right end of `row` (the status row under the newest own
+/// message), with the readers' names on hover in a group. Nothing for a message nobody read.
+/// Returns the area they take (zero wide when none).
+pub fn paint_seen_avatars(ui: &Ui, state: &State, message: &Message, row: Rect) -> Rect {
+    let empty = Rect::from_min_size(row.right_center(), vec2(0.0, 0.0));
     let Some(conv) = state.conversation_of_message(message.uid) else {
-        return;
+        return empty;
     };
-    if !state.conversation(conv).is_some_and(Conversation::is_group) {
-        return;
-    }
-    let readers = state.seen_by(conv, message);
+    let readers = state.seen_readers(conv, message);
     if readers.is_empty() {
-        return;
+        return empty;
     }
-    let shown = readers.len().min(SEEN_AVATARS);
-    let extra = readers.len() - shown;
-    let step = SEEN_AVATAR - 3.0;
-    let mut x = pill.min.x - 6.0 - SEEN_AVATAR / 2.0;
-    let y = pill.center().y;
-    let p = theme::palette(ui);
-    if extra > 0 {
-        let at = Pos2::new(x, y);
+    let slots = seen_slots(readers.len(), SEEN_ITEMS);
+    let chip_text = format!("+{}", slots.extra);
+    let chip_galley = (slots.extra > 0).then(|| {
         ui.painter()
-            .circle_filled(at, SEEN_AVATAR / 2.0, p.day_pill);
-        ui.painter().text(
-            at,
-            egui::Align2::CENTER_CENTER,
-            format!("+{extra}"),
-            theme::regular(9.0),
-            p.day_pill_text,
+            .layout_no_wrap(chip_text, theme::regular(12.0), Color32::WHITE)
+    });
+    // `min-width:20px; padding:0 4px`.
+    let chip_width = chip_galley
+        .as_ref()
+        .map_or(0.0, |g| (g.size().x + 8.0).max(20.0));
+    let (centres, chip) = seen_positions(slots, row.max.x, chip_width);
+    let y = row.center().y;
+    for (user, x) in readers.iter().zip(&centres) {
+        avatar::Avatar::user(state, user).paint(ui, state, Pos2::new(*x, y), SEEN_AVATAR);
+    }
+    let mut left = centres.last().map_or(row.max.x, |x| x - SEEN_AVATAR / 2.0);
+    if let (Some((x, width)), Some(galley)) = (chip, chip_galley) {
+        let rect = Rect::from_center_size(Pos2::new(x, y), vec2(width, SEEN_AVATAR));
+        ui.painter().rect_filled(
+            rect,
+            egui::CornerRadius::same(8),
+            Color32::from_black_alpha(51),
         );
-        x -= step;
+        ui.painter().galley(
+            Pos2::new(
+                rect.center().x - galley.size().x / 2.0,
+                rect.center().y - galley.size().y / 2.0,
+            ),
+            galley,
+            Color32::PLACEHOLDER,
+        );
+        left = rect.min.x;
     }
-    for user in readers[..shown].iter().rev() {
-        let at = Pos2::new(x, y);
-        ui.painter()
-            .circle_filled(at, SEEN_AVATAR / 2.0 + 1.0, p.chat_bg);
-        avatar::Avatar::user(state, user).paint(ui, state, at, SEEN_AVATAR);
-        x -= step;
-    }
-    let width = pill.min.x - 6.0 - x;
-    let area = Rect::from_min_size(
-        Pos2::new(x + step / 2.0, y - SEEN_AVATAR / 2.0),
-        vec2(width.max(SEEN_AVATAR), SEEN_AVATAR),
+    let area = Rect::from_min_max(
+        Pos2::new(left, y - SEEN_AVATAR / 2.0),
+        Pos2::new(row.max.x, y + SEEN_AVATAR / 2.0),
     );
-    let names: Vec<&str> = readers.iter().map(|u| state.display_name(u)).collect();
-    ui.interact(
-        area,
-        ui.scope_id().with(("seen-by", message.uid)),
-        Sense::hover(),
-    )
-    .on_hover_text(tf("receipt.seen_by", &[("names", &names.join(", "))]));
+    // The official client lists the readers on hover in groups only.
+    if state.conversation(conv).is_some_and(Conversation::is_group) {
+        let names: Vec<&str> = readers.iter().map(|u| state.display_name(u)).collect();
+        // Everyone but the account has read it.
+        let everyone = state
+            .conversation(conv)
+            .is_some_and(|c| matches!(c.kind, zalor_model::ConversationKind::Group { member_count } if usize::try_from(member_count).is_ok_and(|n| readers.len() + 1 == n)));
+        ui.interact(
+            area,
+            ui.scope_id().with(("seen-by", message.uid)),
+            Sense::hover(),
+        )
+        .on_hover_text(seen_tooltip(&names, everyone));
+    }
+    area
 }
 
 #[cfg(test)]
@@ -489,15 +569,65 @@ mod tests {
         });
         let label = |s: &State| {
             let m = s.messages(&g).unwrap().last().unwrap().clone();
-            status_label(s, &m)
+            status_kind(s, &m)
         };
-        assert!(label(&s).unwrap().ends_with("Sent"));
+        assert_eq!(label(&s), Some(ReceiptLabel::Sent));
+        assert!(status_text(ReceiptLabel::Sent).unwrap().ends_with("Sent"));
         s.apply(ClientEvent::SeenBy {
             conv: g.clone(),
             msg: MsgId::new("5"),
             users: vec![UserId::new("bo"), UserId::new("cy")],
         });
-        assert!(label(&s).unwrap().ends_with("Seen by 2"));
+        // Read: avatars, no pill text.
+        assert_eq!(label(&s), Some(ReceiptLabel::Seen));
+        assert_eq!(status_text(ReceiptLabel::Seen), None);
+        let texts: Vec<_> = [
+            ReceiptLabel::Sending,
+            ReceiptLabel::Received,
+            ReceiptLabel::Failed,
+        ]
+        .map(|l| status_text(l).unwrap())
+        .into();
+        assert!(texts[0].ends_with("Sending") && texts[1].ends_with("Received"));
+        assert!(texts[2].ends_with("Failed") && texts[2].starts_with(icons::WARNING_CIRCLE));
+    }
+
+    #[test]
+    fn seen_row_keeps_three_items_with_a_chip_for_the_rest() {
+        // `_getPreviewAvatarRender`: up to 3 readers are all shown; 4 or more show 2 avatars
+        // and a "+N" chip with N = readers - 3 + 1.
+        let slots = |n| {
+            let s = seen_slots(n, SEEN_ITEMS);
+            (s.avatars, s.extra)
+        };
+        assert_eq!(slots(1), (1, 0));
+        assert_eq!(slots(3), (3, 0));
+        assert_eq!(slots(4), (2, 2));
+        assert_eq!(slots(7), (2, 5));
+        // With the (unset) four-avatar config: 4 shown, 5 give 3 and "+2".
+        assert_eq!((seen_slots(4, 4).avatars, seen_slots(4, 4).extra), (4, 0));
+        assert_eq!((seen_slots(5, 4).avatars, seen_slots(5, 4).extra), (3, 2));
+    }
+
+    #[test]
+    fn seen_row_runs_right_to_left_from_the_first_reader() {
+        let (avatars, chip) = seen_positions(seen_slots(2, 3), 300.0, 0.0);
+        // The first reader is rightmost, the next overlaps it by 2 px; no chip.
+        assert_eq!(avatars, [292.0, 278.0]);
+        assert_eq!(chip, None);
+        // With a chip: the two avatars, then the chip 2 px left of the last avatar.
+        let (avatars, chip) = seen_positions(seen_slots(5, 3), 300.0, 20.0);
+        assert_eq!(avatars, [292.0, 278.0]);
+        // The last avatar spans 270..286; the chip ends 2 px before it at 268.
+        assert_eq!(chip, Some((258.0, 20.0)));
+        // A single item is just the avatar at the edge.
+        assert_eq!(seen_positions(seen_slots(1, 3), 100.0, 0.0).0, [92.0]);
+    }
+
+    #[test]
+    fn seen_tooltip_says_all_when_everyone_read() {
+        assert_eq!(seen_tooltip(&["Bo", "Cy"], false), "Read By:\nBo\nCy");
+        assert_eq!(seen_tooltip(&["Bo"], true), "Read By: All\nBo");
     }
 
     /// What one headless frame of `f` painted: circles and texts.
@@ -558,10 +688,12 @@ mod tests {
     }
 
     #[test]
-    fn seen_avatars_cap_at_three_with_a_count() {
+    fn seen_avatars_cap_at_three_items_with_a_count() {
         let (mut s, g, m) = with_group_message();
-        let pill = Rect::from_min_size(Pos2::new(200.0, 50.0), vec2(60.0, 18.0));
-        let (none, _) = painted(|ui| paint_seen_avatars(ui, &s, &m, pill));
+        let row = Rect::from_min_size(Pos2::new(100.0, 50.0), vec2(300.0, 22.0));
+        let (none, _) = painted(|ui| {
+            assert!(paint_seen_avatars(ui, &s, &m, row).width() < 0.01);
+        });
         assert_eq!(none, 0, "nobody has read it");
         s.apply(ClientEvent::SeenBy {
             conv: g.clone(),
@@ -569,10 +701,14 @@ mod tests {
             users: ["al", "bo", "cy", "di"].map(UserId::new).to_vec(),
         });
         let m = s.messages(&g).unwrap().last().unwrap().clone();
-        let (circles, texts) = painted(|ui| paint_seen_avatars(ui, &s, &m, pill));
-        // Three avatars with their rings, and the "+1" chip.
-        assert!(circles >= 7, "{circles}");
-        assert!(texts.iter().any(|t| t == "+1"), "{texts:?}");
+        let (_, texts) = painted(|ui| {
+            let area = paint_seen_avatars(ui, &s, &m, row);
+            assert!((area.max.x - row.max.x).abs() < 0.01, "right-aligned");
+            assert!(area.width() > 2.0 * SEEN_AVATAR);
+        });
+        // Two avatars and the "+2" chip.
+        assert!(texts.iter().any(|t| t == "+2"), "{texts:?}");
+        assert!(!texts.iter().any(|t| t == "+1"), "{texts:?}");
     }
 
     #[test]

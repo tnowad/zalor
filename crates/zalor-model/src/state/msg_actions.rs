@@ -85,7 +85,23 @@ impl ReceiptRoster {
 impl State {
     /// The members of `conv` split by whether they have read `message` (never the account).
     pub fn receipt_roster(&self, conv: &ConvId, message: &crate::domain::Message) -> ReceiptRoster {
-        let seen: Vec<UserId> = self.seen_by(conv, message).into_iter().cloned().collect();
+        let seen: Vec<UserId> = self
+            .seen_readers(conv, message)
+            .into_iter()
+            .cloned()
+            .collect();
+        // A 1-1 chat has one other member: the peer.
+        if let Some(peer) = self.peer_of(conv) {
+            return ReceiptRoster {
+                received: if seen.is_empty() {
+                    vec![peer.clone()]
+                } else {
+                    Vec::new()
+                },
+                seen,
+                members_known: true,
+            };
+        }
         let Some(members) = self.composer().members(conv) else {
             return ReceiptRoster {
                 seen,

@@ -43,7 +43,7 @@ use egui::{
 use zalor_model::group_tools::PollId;
 use zalor_model::{
     AttachmentKind, ConvId, DeliveryStatus, LocalId, Message, MessageBody, MessageWindow,
-    SpecialChat, State,
+    ReceiptLabel, SpecialChat, State,
 };
 
 use crate::group_tools::cards::{self, PollAction};
@@ -423,7 +423,10 @@ struct RowLayout {
     meta: Option<Arc<Galley>>,
     /// The reaction chip's width.
     reactions: Option<f32>,
+    /// The text of the status pill (no pill for a read message).
     status: Option<Arc<Galley>>,
+    /// What the status says, if any (spec.status and something to show).
+    receipt: Option<ReceiptLabel>,
     /// The card of a [`Visual::Card`] body.
     card: Option<CardLayout>,
     /// A reply quote block above the body.
@@ -1036,17 +1039,12 @@ fn below_height(m: &Message, spec: RowSpec, media: bool) -> f32 {
     if spec.status {
         return STATUS_GAP + STATUS_HEIGHT;
     }
-    let failed = matches!(m.status, DeliveryStatus::Failed { .. });
     let react = if m.outgoing || spec.time || !m.reactions.is_empty() {
         REACT_SPACE
     } else {
         0.0
     };
-    let time = if media && (spec.time || failed) {
-        MEDIA_TIME
-    } else {
-        0.0
-    };
+    let time = if media && spec.time { MEDIA_TIME } else { 0.0 };
     react + time
 }
 
@@ -1101,10 +1099,7 @@ fn estimate_height(m: &Message, spec: RowSpec, width: f32) -> f32 {
     if spec.sender {
         bubble += NAME_LINE + NAME_GAP;
     }
-    if !media
-        && visual != Visual::Notice
-        && (spec.time || matches!(m.status, DeliveryStatus::Failed { .. }))
-    {
+    if !media && visual != Visual::Notice && spec.time {
         bubble += TIME_GAP + TIME_LINE;
     }
     let mut h = bubble + f32::from(spec.gap);
@@ -1205,17 +1200,50 @@ fn row_specs_with(
     }
     fold_poll_events(messages, &mut specs, expanded);
     group_albums(messages, &mut specs);
-    if let Some(mut i) = messages.iter().rposition(|m| m.outgoing)
-        && !matches!(messages[i].status, DeliveryStatus::Failed { .. })
-        && !matches!(messages[i].body, MessageBody::Call(_))
-    {
-        // A later album photo shows its status on the album.
-        while i > 0 && specs[i].hidden {
-            i -= 1;
-        }
-        specs[i].status = true;
-    }
+    mark_status_rows(messages, &mut specs);
     specs
+}
+
+/// Whether the own message `m`, followed by the row `next` (any kind), carries a status under
+/// it: the official client's `shouldShowMessageStatus` (module `rJdt`, `J`, char 19214814).
+/// A failed message always does. Otherwise, with a row after it, only a message still sending
+/// does, and only when that row is not an own message in the same state (the last of a run of
+/// sending messages); with nothing after it, the message does. So "Sent", "Received" and the
+/// readers' avatars disappear as soon as anything follows, an incoming message included.
+fn shows_status(m: &Message, next: Option<&Message>) -> bool {
+    if !m.outgoing
+        || matches!(m.body, MessageBody::Recalled | MessageBody::Call(_))
+        || stands_alone(&m.body)
+    {
+        return false;
+    }
+    if matches!(m.status, DeliveryStatus::Failed { .. }) {
+        return true;
+    }
+    match next {
+        None => true,
+        Some(n) if n.outgoing => m.status == DeliveryStatus::Pending && n.status != m.status,
+        Some(_) => m.status == DeliveryStatus::Pending,
+    }
+}
+
+/// Sets [`RowSpec::status`] by [`shows_status`]. An album is one item: it takes the status of
+/// its last photo, and the item after it is the next one.
+fn mark_status_rows(messages: &[&Message], specs: &mut [RowSpec]) {
+    let mut i = 0;
+    while i < messages.len() {
+        if specs[i].hidden {
+            i += 1;
+            continue;
+        }
+        let end = (i + usize::from(specs[i].album.max(1))).min(messages.len());
+        let mut next = end;
+        while next < messages.len() && specs[next].hidden {
+            next += 1;
+        }
+        specs[i].status = shows_status(messages[end - 1], messages.get(next).copied());
+        i = end;
+    }
 }
 
 /// Rows with no sender, avatar or time, centred in the log: system lines, and the card of a
@@ -1703,6 +1731,7 @@ fn layout_group(
             meta: None,
             reactions: None,
             status: None,
+            receipt: None,
             card: None,
             quote: false,
             caption: false,
@@ -1719,38 +1748,28 @@ fn layout_group(
             poll_card,
         };
     }
-    let meta = if let DeliveryStatus::Failed { .. } = m.status {
-        let mut job = line_job(
-            format!("{} {}", icons::WARNING_CIRCLE, t("msg.not_sent_retry")),
+    let meta = spec.time.then(|| {
+        painter.layout_job(line_job(
+            time_fmt::clock(m.ts),
             theme::regular(TIME_SIZE),
-            p.error,
+            p.time_text,
             TIME_LINE,
-        );
-        job.wrap.max_width = inner_max;
-        Some(painter.layout_job(job))
-    } else {
-        spec.time.then(|| {
-            painter.layout_job(line_job(
-                time_fmt::clock(m.ts),
-                theme::regular(TIME_SIZE),
-                p.time_text,
-                TIME_LINE,
-            ))
-        })
-    };
+        ))
+    });
     let reactions = reactions::chip_width(ui, &m.reactions);
-    let status = if spec.status {
-        crate::presence::status_label(state, m).map(|text| {
-            painter.layout_job(line_job(
-                text,
-                theme::regular(TIME_SIZE),
-                p.day_pill_text,
-                TIME_LINE,
-            ))
-        })
+    let receipt = if spec.status {
+        crate::presence::status_kind(state, m)
     } else {
         None
     };
+    let status = receipt.and_then(crate::presence::status_text).map(|text| {
+        let color = if receipt == Some(ReceiptLabel::Failed) {
+            Color32::WHITE
+        } else {
+            p.day_pill_text
+        };
+        painter.layout_job(line_job(text, theme::regular(TIME_SIZE), color, TIME_LINE))
+    });
 
     let framed = !media;
     let pad = match visual {
@@ -1806,6 +1825,7 @@ fn layout_group(
         meta,
         reactions,
         status,
+        receipt,
         card,
         quote,
         caption,
@@ -2586,16 +2606,11 @@ fn paint_bubble_text(
     {
         let meta_pos = Pos2::new(meta_x, y + TIME_GAP);
         painter.galley(meta_pos, meta.clone(), Color32::PLACEHOLDER);
-        actions.extend(retry_target(
-            ui,
-            m,
-            Rect::from_min_size(meta_pos, meta.size()),
-        ));
     }
     actions
 }
 
-/// The click target of a failed message's "Not sent · Retry" line at `rect`.
+/// The click target of a failed message's "Failed" pill at `rect`: a click sends it again.
 fn retry_target(ui: &Ui, m: &Message, rect: Rect) -> Option<LogAction> {
     let (DeliveryStatus::Failed { reason }, Some(local_id)) = (&m.status, m.local_id) else {
         return None;
@@ -2963,24 +2978,37 @@ fn paint_below(
         actions.push(LogAction::ShowReactions(m.uid));
     }
     let media_meta = layout.meta.as_ref().filter(|_| !layout.framed);
-    if let Some(status) = &layout.status {
-        // 6 px left and 8 px right of the label.
-        let size = vec2(status.size().x + 14.0, STATUS_HEIGHT);
-        let pill = Rect::from_min_size(
-            Pos2::new(bubble.max.x - size.x, bubble.max.y + STATUS_GAP),
-            size,
+    if let Some(label) = layout.receipt {
+        // The right edge of the bubble: the pill (6 px left and 8 px right of the label), or
+        // for a read message the readers' avatars alone.
+        let row = Rect::from_min_size(
+            Pos2::new(bubble.min.x, bubble.max.y + STATUS_GAP),
+            vec2(bubble.width(), STATUS_HEIGHT),
         );
-        painter.rect_filled(pill, CornerRadius::from(STATUS_HEIGHT / 2.0), p.day_pill);
-        painter.galley(
-            Pos2::new(pill.min.x + 6.0, pill.center().y - status.size().y / 2.0),
-            status.clone(),
-            Color32::PLACEHOLDER,
-        );
-        crate::presence::paint_seen_avatars(ui, state, m, pill);
-        if seen_dialog_applies(state, m) {
+        let hit = if let Some(status) = &layout.status {
+            let size = vec2(status.size().x + 14.0, STATUS_HEIGHT);
+            let pill = Rect::from_min_size(Pos2::new(row.max.x - size.x, row.min.y), size);
+            let fill = if label == ReceiptLabel::Failed {
+                p.error
+            } else {
+                p.day_pill
+            };
+            painter.rect_filled(pill, CornerRadius::from(STATUS_HEIGHT / 2.0), fill);
+            painter.galley(
+                Pos2::new(pill.min.x + 6.0, pill.center().y - status.size().y / 2.0),
+                status.clone(),
+                Color32::PLACEHOLDER,
+            );
+            pill
+        } else {
+            crate::presence::paint_seen_avatars(ui, state, m, row)
+        };
+        if label == ReceiptLabel::Failed {
+            actions.extend(retry_target(ui, m, hit));
+        } else if hit.width() > 0.0 {
             let click = ui
                 .interact(
-                    pill,
+                    hit,
                     ui.scope_id().with(("seen-pill", m.uid)),
                     Sense::click(),
                 )
@@ -2990,7 +3018,7 @@ fn paint_below(
             }
         }
         if let Some(meta) = media_meta {
-            let pos = Pos2::new(bubble.min.x, pill.center().y - meta.size().y / 2.0);
+            let pos = Pos2::new(bubble.min.x, row.center().y - meta.size().y / 2.0);
             painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
         }
         return actions;
@@ -3007,7 +3035,6 @@ fn paint_below(
         };
         let pos = Pos2::new(x, top + (MEDIA_TIME - meta.size().y) / 2.0);
         painter.galley(pos, meta.clone(), Color32::PLACEHOLDER);
-        actions.extend(retry_target(ui, m, Rect::from_min_size(pos, meta.size())));
     }
     actions
 }
@@ -3344,14 +3371,6 @@ fn paint_highlight(ui: &Ui, galley: &Galley, pos: Pos2, uid: u64) {
     }
 }
 
-/// Whether the delivery pill of `m` opens the "Seen by" dialog: it does in groups.
-fn seen_dialog_applies(state: &State, m: &Message) -> bool {
-    state
-        .conversation_of_message(m.uid)
-        .and_then(|c| state.conversation(c))
-        .is_some_and(zalor_model::Conversation::is_group)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -3471,21 +3490,27 @@ mod tests {
         assert!(s[1].time && !s[0].time);
     }
 
+    fn status_rows(messages: &[Message]) -> Vec<bool> {
+        specs(messages, false).iter().map(|s| s.status).collect()
+    }
+
     #[test]
-    fn status_pill_only_on_the_newest_outgoing_message() {
+    fn status_only_when_nothing_follows_the_own_message() {
+        // `shouldShowMessageStatus`: sent, received and seen show on the last item of the list
+        // only, so an incoming message after the own one hides it.
         let mut messages = vec![
             msg(1, "me", 0, true),
             msg(2, "me", 1, true),
             msg(3, "lan", 2, false),
         ];
-        let s = specs(&messages, false);
-        let status: Vec<bool> = s.iter().map(|s| s.status).collect();
-        assert_eq!(status, [false, true, false]);
-        // A failed newest message keeps its own retry line instead.
-        messages[1].status = DeliveryStatus::Failed {
-            reason: "offline".into(),
-        };
-        assert!(specs(&messages, false).iter().all(|s| !s.status));
+        assert_eq!(status_rows(&messages), [false, false, false]);
+        messages.pop();
+        assert_eq!(status_rows(&messages), [false, true]);
+        // A system line after it hides it too.
+        let mut notice = msg(3, "lan", 2, false);
+        notice.body = MessageBody::Notice("Lan joined".into());
+        messages.push(notice);
+        assert_eq!(status_rows(&messages), [false, false, false]);
         // The status is in the height key, so the pill moving re-measures both rows.
         let a = specs(&messages[..1], false)[0].key(&messages[0], 500.0, 0);
         let b = RowSpec {
@@ -3494,6 +3519,47 @@ mod tests {
         }
         .key(&messages[0], 500.0, 0);
         assert_ne!(a, b);
+    }
+
+    #[test]
+    fn sending_status_ends_each_run_and_failed_shows_everywhere() {
+        let sending = |uid, outgoing| {
+            let mut m = msg(uid, "me", i64::try_from(uid).unwrap(), outgoing);
+            m.status = DeliveryStatus::Pending;
+            m
+        };
+        // Two sending messages then an incoming one: "Sending" on the second only (the first's
+        // next is an own message in the same state), and on any sending one before a reply.
+        let mut messages = vec![sending(1, true), sending(2, true), msg(3, "lan", 2, false)];
+        assert_eq!(status_rows(&messages), [false, true, false]);
+        // A sent message before a sending one shows nothing (the next is mine, and it is sent).
+        messages = vec![msg(1, "me", 0, true), sending(2, true)];
+        assert_eq!(status_rows(&messages), [false, true]);
+        // Sending, then the same-status own message, then a different one.
+        messages = vec![sending(1, true), msg(2, "me", 1, true)];
+        assert_eq!(status_rows(&messages), [true, true]);
+        // Failed messages show their status wherever they are.
+        let mut failed = msg(1, "me", 0, true);
+        failed.status = DeliveryStatus::Failed {
+            reason: "offline".into(),
+        };
+        messages = vec![failed, msg(2, "lan", 1, false), msg(3, "me", 2, true)];
+        assert_eq!(status_rows(&messages), [true, false, true]);
+    }
+
+    #[test]
+    fn no_status_for_incoming_recalled_or_call_messages() {
+        let last = |m: Message| shows_status(&m, None);
+        assert!(last(msg(1, "me", 0, true)));
+        assert!(!last(msg(1, "lan", 0, false)));
+        let mut recalled = msg(1, "me", 0, true);
+        recalled.body = MessageBody::Recalled;
+        assert!(!last(recalled));
+        // Even a failed one that was recalled.
+        let mut recalled = msg(1, "me", 0, true);
+        recalled.body = MessageBody::Recalled;
+        recalled.status = DeliveryStatus::Failed { reason: "x".into() };
+        assert!(!last(recalled));
     }
 
     #[test]

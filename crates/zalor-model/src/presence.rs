@@ -10,7 +10,7 @@
 use std::collections::HashMap;
 
 use super::State;
-use crate::domain::{Conversation, ConversationKind, DeliveryStatus, Message, SpecialChat};
+use crate::domain::{ConversationKind, DeliveryStatus, Message, SpecialChat};
 use crate::event::Command;
 use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::window::MessageWindow;
@@ -283,22 +283,49 @@ impl State {
             .map(|(conv, _)| conv)
     }
 
-    /// The label under the newest own message: "Seen", "Seen by 3", "Received", "Sent" or
-    /// "Sending" (`None` for a failed message, which has its own retry line). `group` is whether
-    /// the conversation is a group.
+    /// The members who have read `message` as the status line shows them: [`Self::seen_by`],
+    /// and for a 1-1 chat whose message the server marked read (a receipt without a member
+    /// list) the peer, who is the only one who can have read it.
+    pub fn seen_readers(&self, conv: &ConvId, message: &Message) -> Vec<&UserId> {
+        let readers = self.seen_by(conv, message);
+        if readers.is_empty()
+            && message.outgoing
+            && message.status == DeliveryStatus::Seen
+            && let Some(peer) = self.peer_of(conv)
+        {
+            return vec![peer];
+        }
+        readers
+    }
+
+    /// Whether `conv` may show seen status: always in a 1-1 chat, and in a group of at most
+    /// [`MAX_GROUP_SEEN_MEMBERS`] members (`canShowSeenForGroup`, `max_member_group_show_seen`
+    /// in the official client; its Community groups, which have no seen status, are the larger
+    /// ones).
+    pub fn seen_status_allowed(&self, conv: &ConvId) -> bool {
+        match self.conversations.get(conv).map(|c| &c.kind) {
+            Some(ConversationKind::Group { member_count }) => {
+                *member_count <= MAX_GROUP_SEEN_MEMBERS
+            }
+            _ => true,
+        }
+    }
+
+    /// The status of an own message: "Sending", "Sent", "Received", "Failed" or, once somebody
+    /// read it, `Seen` (shown as the readers' avatars). `None` when nothing is shown: a read
+    /// message of a group too large for seen status.
     pub fn receipt_label(&self, conv: &ConvId, message: &Message) -> Option<ReceiptLabel> {
-        let group = self.conversation(conv).is_some_and(Conversation::is_group);
-        let seen = self.seen_by(conv, message).len();
         Some(match &message.status {
             DeliveryStatus::Pending => ReceiptLabel::Sending,
-            DeliveryStatus::Sent if seen == 0 => ReceiptLabel::Sent,
-            DeliveryStatus::Delivered if seen == 0 => ReceiptLabel::Received,
-            DeliveryStatus::Failed { .. } => return None,
-            DeliveryStatus::Sent | DeliveryStatus::Delivered | DeliveryStatus::Seen => {
-                if group {
-                    ReceiptLabel::SeenBy(seen)
-                } else {
-                    ReceiptLabel::Seen
+            DeliveryStatus::Failed { .. } => ReceiptLabel::Failed,
+            status => {
+                let read =
+                    *status == DeliveryStatus::Seen || !self.seen_readers(conv, message).is_empty();
+                match (read, status) {
+                    (true, _) if !self.seen_status_allowed(conv) => return None,
+                    (true, _) => ReceiptLabel::Seen,
+                    (false, DeliveryStatus::Delivered) => ReceiptLabel::Received,
+                    (false, _) => ReceiptLabel::Sent,
                 }
             }
         })
@@ -375,17 +402,21 @@ impl State {
     }
 }
 
-/// What the receipt line under the newest own message says.
+/// The groups with more members than this show no seen status (`max_member_group_show_seen`).
+pub const MAX_GROUP_SEEN_MEMBERS: u32 = 20;
+
+/// What the status under an own message says (`bubble-message-status`: clock "Sending", check
+/// "Sent", double check "Received", warning "Failed"; a read message shows avatars instead).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ReceiptLabel {
     Sending,
     Sent,
     /// Delivered ("Received" in the official client).
     Received,
-    /// 1-1: the peer has read it.
+    /// Somebody has read it.
     Seen,
-    /// Group: this many members have read it (at least one).
-    SeenBy(usize),
+    /// The send failed.
+    Failed,
 }
 
 #[cfg(test)]
@@ -651,7 +682,91 @@ mod tests {
         });
         assert_eq!(label(&s, "u:alice", "1"), Some(ReceiptLabel::Seen));
         seen(&mut s, "g:team", "2", &["bob", "cat"]);
-        assert_eq!(label(&s, "g:team", "2"), Some(ReceiptLabel::SeenBy(2)));
+        assert_eq!(label(&s, "g:team", "2"), Some(ReceiptLabel::Seen));
+    }
+
+    #[test]
+    fn one_to_one_status_for_a_receipt_without_readers() {
+        let mut s = state();
+        receive(&mut s, "u:alice", "1", "me", 100);
+        s.apply(ClientEvent::Receipt {
+            conv: conv("u:alice"),
+            msg: MsgId::new("1"),
+            seen: true,
+        });
+        let m = s
+            .messages(&conv("u:alice"))
+            .unwrap()
+            .by_server_id(&MsgId::new("1"))
+            .unwrap();
+        // No member list came with the receipt: the reader is the peer.
+        assert_eq!(s.seen_readers(&conv("u:alice"), m), [&uid("alice")]);
+        let roster = s.receipt_roster(&conv("u:alice"), m);
+        assert_eq!((roster.seen, roster.received), (vec![uid("alice")], vec![]));
+    }
+
+    #[test]
+    fn groups_over_the_limit_show_no_seen_status() {
+        let mut s = state();
+        receive(&mut s, "g:team", "2", "me", 100);
+        let big = Conversation::new(
+            conv("g:big"),
+            ConversationKind::Group {
+                member_count: MAX_GROUP_SEEN_MEMBERS + 1,
+            },
+            "Big",
+        );
+        let edge = Conversation::new(
+            conv("g:edge"),
+            ConversationKind::Group {
+                member_count: MAX_GROUP_SEEN_MEMBERS,
+            },
+            "Edge",
+        );
+        s.apply(ClientEvent::ConversationsLoaded(vec![big, edge]));
+        for c in ["g:big", "g:edge"] {
+            receive(&mut s, c, "5", "me", 100);
+            seen(&mut s, c, "5", &["bob"]);
+        }
+        let label = |s: &State, c: &str| {
+            let m = s
+                .messages(&conv(c))
+                .unwrap()
+                .by_server_id(&MsgId::new("5"))
+                .unwrap();
+            s.receipt_label(&conv(c), m)
+        };
+        assert_eq!(label(&s, "g:edge"), Some(ReceiptLabel::Seen));
+        // Over the limit a read message shows nothing (the sent and received ones still do).
+        assert_eq!(label(&s, "g:big"), None);
+        s.apply(ClientEvent::Receipt {
+            conv: conv("g:big"),
+            msg: MsgId::new("5"),
+            seen: false,
+        });
+        assert_eq!(label(&s, "g:big"), None);
+    }
+
+    #[test]
+    fn pending_and_failed_labels() {
+        let mut s = state();
+        receive(&mut s, "u:alice", "1", "me", 100);
+        let mut m = s
+            .messages(&conv("u:alice"))
+            .unwrap()
+            .by_server_id(&MsgId::new("1"))
+            .unwrap()
+            .clone();
+        m.status = DeliveryStatus::Pending;
+        assert_eq!(
+            s.receipt_label(&conv("u:alice"), &m),
+            Some(ReceiptLabel::Sending)
+        );
+        m.status = DeliveryStatus::Failed { reason: "x".into() };
+        assert_eq!(
+            s.receipt_label(&conv("u:alice"), &m),
+            Some(ReceiptLabel::Failed)
+        );
     }
 
     #[test]
