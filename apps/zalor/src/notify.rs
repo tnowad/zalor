@@ -52,7 +52,7 @@ impl Clock {
 }
 
 /// Whether this particular message may notify: its conversation is not muted and it is not in
-/// the do-not-disturb hours. Combine with [`should_notify`].
+/// the do-not-disturb hours or a timed do-not-disturb. Combine with [`should_notify`].
 ///
 /// A muted group still notifies for a message that mentions the account or everyone (the
 /// official client checks `isGroupMentionMeMuted` / `isGroupMentionAllMuted` for muted groups),
@@ -60,9 +60,17 @@ impl Clock {
 pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
     let muted = settings.mutes.is_muted(notice.conv.as_str(), clock.now_ms);
     let mention_breaks_mute = notice.mention && settings.notify_muted_mentions;
+    // The tray's timed do-not-disturb (one hour, until tomorrow, mute all).
+    let timed_dnd = settings.dnd_until_ms > clock.now_ms;
     (!muted || mention_breaks_mute)
         && !settings.dnd.active_at(clock.minute_of_day)
         && !settings.paused_at(clock.now_ms)
+        && !timed_dnd
+}
+
+/// The desktop's own Do Not Disturb is on and the user follows it. Messages only: calls ring.
+pub fn silenced_by_system(settings: &Settings) -> bool {
+    settings.follow_system_dnd && crate::system::dnd_active()
 }
 
 /// Whether a call notice may become a notification: notifications and call notifications are
@@ -480,7 +488,8 @@ fn run(
         let toasts = match msg {
             Some(Msg::Notice(notice, status))
                 if should_notify(&settings, &status, &notice.conv)
-                    && notice_allowed(&settings, &notice, Clock::now()) =>
+                    && notice_allowed(&settings, &notice, Clock::now())
+                    && !silenced_by_system(&settings) =>
             {
                 coalescer.push(notice, now)
             }
@@ -1147,6 +1156,43 @@ mod tests {
         assert!(notice_allowed(&settings, &n, later), "mute-until passed");
         n.conv = ConvId::new("g2");
         assert!(notice_allowed(&settings, &n, NOON), "another chat");
+    }
+
+    #[test]
+    fn a_timed_do_not_disturb_silences_messages_but_not_calls() {
+        let clock = Clock {
+            now_ms: 1_000,
+            minute_of_day: 12 * 60,
+        };
+        let mut settings = Settings::default();
+        assert!(notice_allowed(&settings, &notice("c", "hi"), clock));
+        settings.dnd_until_ms = 2_000;
+        assert!(!notice_allowed(&settings, &notice("c", "hi"), clock));
+        let later = Clock {
+            now_ms: 2_000,
+            ..clock
+        };
+        assert!(notice_allowed(&settings, &notice("c", "hi"), later), "it ended");
+        settings.dnd_until_ms = zalor_ui::mute::FOREVER;
+        assert!(!notice_allowed(&settings, &notice("c", "hi"), later));
+        let ring = CallNotice::Incoming {
+            call_id: 1,
+            conv: ConvId::new("u:1"),
+            peer_name: "x".into(),
+            video: false,
+            group: false,
+        };
+        assert!(call_allowed(&settings, &ring, clock), "calls keep ringing");
+    }
+
+    #[test]
+    fn the_system_dnd_only_counts_when_followed() {
+        let mut settings = Settings::default();
+        assert!(settings.follow_system_dnd, "on by default");
+        // The desktop's state is process-wide and false in tests.
+        assert!(!silenced_by_system(&settings));
+        settings.follow_system_dnd = false;
+        assert!(!silenced_by_system(&settings));
     }
 
     #[test]

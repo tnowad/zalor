@@ -107,7 +107,7 @@ pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedMo
 pub use mute::{MuteChoice, MuteList};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, ShellRequest, ShellSender,
-    ShellStatus, shell_channel,
+    ShellStatus, SystemAppearance, UnreadConv, shell_channel,
 };
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
@@ -272,7 +272,13 @@ fn build_app(
     // The saved theme and language are in effect from the first frame.
     let app_prefs = desktop.as_mut().and_then(|d| d.hooks.app_prefs());
     if let Some(app_prefs) = &app_prefs {
-        cc.egui_ctx.set_theme(app_prefs.theme.preference());
+        let system = desktop
+            .as_mut()
+            .and_then(|d| d.hooks.system_appearance())
+            .unwrap_or_default();
+        cc.egui_ctx
+            .set_theme(app_prefs.theme.preference_with(system.dark));
+        theme::apply_accent(&cc.egui_ctx, system.accent);
         i18n::set_language(app_prefs.effective_language());
     }
     let mut app = UiApp::with_surface(model, surface, window)

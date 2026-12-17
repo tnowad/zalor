@@ -44,6 +44,8 @@ pub struct DesktopIntegration {
     badge_count: Option<u32>,
     /// The conversations with unread messages last sent to the notifier.
     unread_convs: std::sync::Arc<[zalor_model::ConvId]>,
+    /// The portal's colour scheme and accent, if watched.
+    system: Option<crate::system::SystemWatch>,
 }
 
 impl DesktopIntegration {
@@ -65,7 +67,15 @@ impl DesktopIntegration {
             badge: None,
             badge_count: None,
             unread_convs: std::sync::Arc::from([]),
+            system: None,
         }
+    }
+
+    /// Follows the desktop's colour scheme and accent ([`crate::system`]).
+    #[must_use]
+    pub fn with_system(mut self, system: crate::system::SystemWatch) -> Self {
+        self.system = Some(system);
+        self
     }
 
     /// Shows the unread count on the launcher icon (`com.canonical.Unity.LauncherEntry`).
@@ -172,6 +182,10 @@ impl DesktopHooks for DesktopIntegration {
 
     fn app_prefs(&mut self) -> Option<AppPrefs> {
         Some(self.settings.get().app_prefs())
+    }
+
+    fn system_appearance(&mut self) -> Option<zalor_ui::SystemAppearance> {
+        self.system.as_ref().map(crate::system::SystemWatch::appearance)
     }
 
     fn app_prefs_changed(&mut self, prefs: &AppPrefs) {

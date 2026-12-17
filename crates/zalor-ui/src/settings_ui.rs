@@ -287,6 +287,7 @@ pub(crate) fn notifications(
             calls,
             muted_mentions,
             dnd,
+            follow_system_dnd,
         } = &mut prefs.notify;
         switch(
             ui,
@@ -334,6 +335,13 @@ pub(crate) fn notifications(
                 time_field(ui, &mut page.dnd_end, &mut dnd.end_minute);
             });
         });
+        switch(
+            ui,
+            follow_system_dnd,
+            t("settings.follow_system_dnd"),
+            Some(t("settings.follow_system_dnd_hint")),
+            on,
+        );
     });
     card(ui, t("settings.muted"), |ui| {
         let now = crate::time_fmt::now().millis();

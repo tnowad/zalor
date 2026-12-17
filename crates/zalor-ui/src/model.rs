@@ -122,6 +122,7 @@ impl ModelCore {
             focused: self.focused,
             active: self.state.active().cloned(),
             unread_convs: self.state.unread_conversations(),
+            top_unread: std::sync::Arc::from([]),
         }
     }
 

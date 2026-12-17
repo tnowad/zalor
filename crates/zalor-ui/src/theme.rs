@@ -278,9 +278,41 @@ pub fn apply(ctx: &egui::Context) {
     ctx.set_visuals_of(Theme::Dark, visuals(Theme::Dark));
 }
 
+/// Re-applies the themes with the desktop's accent colour (xdg-desktop-portal `accent-color`)
+/// on links and text selection, or the stock look for `None`. The rest of the palette keeps the
+/// official client's colours.
+pub fn apply_accent(ctx: &egui::Context, accent: Option<[u8; 3]>) {
+    for theme in [Theme::Light, Theme::Dark] {
+        ctx.set_visuals_of(theme, accent_visuals(theme, accent));
+    }
+}
+
+fn accent_visuals(theme: Theme, accent: Option<[u8; 3]>) -> Visuals {
+    let mut v = visuals(theme);
+    if let Some([r, g, b]) = accent {
+        let c = Color32::from_rgb(r, g, b);
+        v.hyperlink_color = c;
+        v.selection.bg_fill = c.gamma_multiply(0.35);
+        v.selection.stroke = Stroke::new(1.0, c);
+    }
+    v
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_accent_recolours_links_and_selection_only() {
+        let ctx = egui::Context::default();
+        apply(&ctx);
+        apply_accent(&ctx, Some([0x35, 0x84, 0xe4]));
+        let v = ctx.style_of(Theme::Dark).visuals.clone();
+        assert_eq!(v.hyperlink_color, Color32::from_rgb(0x35, 0x84, 0xe4));
+        assert_eq!(v.panel_fill, DARK.surface);
+        apply_accent(&ctx, None);
+        assert_eq!(ctx.style_of(Theme::Dark).visuals.hyperlink_color, DARK.primary);
+    }
 
     #[test]
     fn apply_sets_both_themes() {

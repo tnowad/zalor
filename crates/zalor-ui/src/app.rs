@@ -33,7 +33,7 @@ use crate::model::{ModelCore, SharedModel};
 use crate::rail::{self, RailAction, Section};
 use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
-use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus};
+use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus, SystemAppearance};
 use crate::shortcuts::Action;
 use crate::video_view::VideoView;
 use crate::window_state::WindowState;
@@ -129,7 +129,9 @@ pub struct UiApp {
     /// the user changed since ([`UiApp::sync_mutes`]).
     mutes_known: crate::mute::MuteList,
     /// What of the preferences the egui context shows now, so a change is applied once.
-    applied_theme: Option<ThemeChoice>,
+    applied_theme: Option<(ThemeChoice, Option<bool>)>,
+    /// The accent colour the visuals carry now (`None` accent: the default one).
+    applied_accent: Option<SystemAppearance>,
     /// The app supplied preferences (or the user changed them): apply them to the process.
     prefs_live: bool,
     applied_language: Option<Lang>,
@@ -215,6 +217,7 @@ impl UiApp {
             reported_app_prefs: AppPrefs::default(),
             mutes_known: crate::mute::MuteList::default(),
             applied_theme: None,
+            applied_accent: None,
             prefs_live: false,
             applied_language: None,
             settings_page: SettingsState::default(),
@@ -270,7 +273,7 @@ impl UiApp {
     #[must_use]
     pub fn with_app_prefs(mut self, prefs: AppPrefs) -> Self {
         self.prefs_live = true;
-        self.applied_theme = Some(prefs.theme);
+        self.applied_theme = None;
         self.applied_language = Some(prefs.effective_language());
         self.reported_app_prefs = prefs.clone();
         self.mutes_known = (*prefs.mutes).clone();
@@ -353,9 +356,19 @@ impl UiApp {
 
     /// Puts the app preferences into effect: the theme and the language of the whole process.
     fn apply_app_prefs(&mut self, ctx: &egui::Context) {
-        if self.applied_theme != Some(self.app_prefs.theme) {
-            self.applied_theme = Some(self.app_prefs.theme);
-            ctx.set_theme(self.app_prefs.theme.preference());
+        let system = self
+            .desktop
+            .as_mut()
+            .and_then(|d| d.hooks.system_appearance())
+            .unwrap_or_default();
+        let theme = (self.app_prefs.theme, system.dark);
+        if self.applied_theme != Some(theme) {
+            self.applied_theme = Some(theme);
+            ctx.set_theme(theme.0.preference_with(theme.1));
+        }
+        if self.applied_accent.map(|a| a.accent) != Some(system.accent) {
+            self.applied_accent = Some(system);
+            crate::theme::apply_accent(ctx, system.accent);
         }
         let lang = self.app_prefs.effective_language();
         if self.applied_language != Some(lang) {
@@ -398,14 +411,9 @@ impl UiApp {
             let now = time_fmt::now().millis();
             self.sync_mutes(&mut core, now);
             let mut status = core.status();
-            // Muted conversations stay out of the count the tray shows.
-            let muted_unread: u32 = core
-                .state()
-                .conversations()
-                .filter(|c| self.app_prefs.mutes.is_muted(c.id.as_str(), now))
-                .map(|c| c.unread)
-                .sum();
-            status.unread = status.unread.saturating_sub(muted_unread);
+            let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
+            status.unread = unread;
+            status.top_unread = top;
             status
         };
         if let Some(desktop) = &mut self.desktop
@@ -1519,6 +1527,53 @@ impl UiApp {
     }
 }
 
+/// The unread count the tray and the launcher badge show, and the most recent conversations
+/// behind it. Muted conversations are left out (docs/settings.md) unless they hold a mention.
+fn counted_unread(
+    state: &State,
+    mutes: &crate::mute::MuteList,
+    now_ms: i64,
+) -> (u32, std::sync::Arc<[crate::UnreadConv]>) {
+    counted_unread_with(state, mutes, now_ms, |conv| state.has_mention(conv))
+}
+
+fn counted_unread_with(
+    state: &State,
+    mutes: &crate::mute::MuteList,
+    now_ms: i64,
+    has_mention: impl Fn(&ConvId) -> bool,
+) -> (u32, std::sync::Arc<[crate::UnreadConv]>) {
+    let mut total = 0u32;
+    let mut convs = Vec::new();
+    for c in state.conversations() {
+        if c.unread == 0 && !c.marked_unread {
+            continue;
+        }
+        if mutes.is_muted(c.id.as_str(), now_ms) && !has_mention(&c.id) {
+            continue;
+        }
+        total = total.saturating_add(c.unread);
+        if c.unread > 0 {
+            convs.push((
+                c.last_activity,
+                crate::UnreadConv {
+                    conv: c.id.clone(),
+                    name: c.name.clone(),
+                    count: c.unread,
+                },
+            ));
+        }
+    }
+    convs.sort_by_key(|c| std::cmp::Reverse(c.0));
+    (
+        total,
+        convs.into_iter().map(|(_, c)| c).take(TRAY_UNREAD_LIST).collect(),
+    )
+}
+
+/// How many unread conversations the tray menu lists.
+const TRAY_UNREAD_LIST: usize = 5;
+
 #[cfg(test)]
 mod tests {
     use std::cell::RefCell;
@@ -1900,6 +1955,43 @@ mod tests {
         );
         c.unread = unread;
         c
+    }
+
+    /// The tray count and list leave muted conversations out unless they hold a mention, list at
+    /// most five, and put the most recently active first.
+    #[test]
+    fn the_unread_count_skips_muted_conversations_without_a_mention() {
+        let h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        let convs = ["a", "b", "c", "d", "e", "f", "g"]
+            .into_iter()
+            .zip(1u32..)
+            .map(|(id, n)| {
+                let mut c = conv(id, n);
+                c.last_activity = Timestamp::from_millis(i64::from(n) * 1000);
+                c
+            })
+            .collect();
+        rig.events.send(ClientEvent::ConversationsLoaded(convs));
+        rig.pump();
+        rig.app.shell_logic(&h.ctx);
+        let model = rig.app.model.clone();
+        let core = model.lock();
+        let mut mutes = crate::mute::MuteList::default();
+        mutes.mute("b", crate::mute::FOREVER);
+        mutes.mute("g", crate::mute::FOREVER);
+        mutes.mute("a", 5); // ended long ago
+        // 1+..+7 = 28; "b" (2) and "g" (7) are muted.
+        let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |_| false);
+        assert_eq!(count, 28 - 2 - 7);
+        let names: Vec<_> = top.iter().map(|u| (u.conv.as_str(), u.count)).collect();
+        assert_eq!(names, [("f", 6), ("e", 5), ("d", 4), ("c", 3), ("a", 1)]);
+        // A mention in the muted group "g" counts it again.
+        let (count, top) =
+            counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
+        assert_eq!(count, 28 - 2);
+        assert_eq!(top[0].conv.as_str(), "g");
     }
 
     fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {

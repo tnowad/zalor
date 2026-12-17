@@ -101,6 +101,27 @@ pub struct ShellStatus {
     /// The conversations with unread messages, sorted. The notifier closes the notifications of
     /// the ones that left this list (read here or on another device).
     pub unread_convs: std::sync::Arc<[ConvId]>,
+    /// The conversations that count towards `unread` (muted ones only with a mention), most
+    /// recent first, for the tray's menu. The window fills it in; empty from the model alone.
+    pub top_unread: std::sync::Arc<[UnreadConv]>,
+}
+
+/// One unread conversation in the tray's list.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct UnreadConv {
+    pub conv: ConvId,
+    pub name: String,
+    pub count: u32,
+}
+
+/// The look the desktop asks for (xdg-desktop-portal on Linux). Fields the desktop does not
+/// provide stay `None`.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct SystemAppearance {
+    /// The colour scheme: `Some(true)` dark, `Some(false)` light, `None` no preference.
+    pub dark: Option<bool>,
+    /// The accent colour, sRGB.
+    pub accent: Option<[u8; 3]>,
 }
 
 impl ShellStatus {
@@ -181,6 +202,12 @@ pub trait DesktopHooks {
 
     /// The Settings dialog changed the app preferences; store and apply them.
     fn app_prefs_changed(&mut self, _prefs: &crate::AppPrefs) {}
+
+    /// The desktop's colour scheme and accent. Read on every root pass (cheap: the
+    /// app keeps the latest value and wakes the UI when it changes).
+    fn system_appearance(&mut self) -> Option<SystemAppearance> {
+        None
+    }
 
     /// The user asked for a backup job (Settings, Sync & backup). Must not block: run it on a
     /// thread and report through [`Self::backup_status`].

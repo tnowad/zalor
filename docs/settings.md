@@ -15,7 +15,7 @@ dialog edits).
 | Setting | Key in `settings.json` | Notes |
 |---|---|---|
 | Language | `language` (`""`, `"en"`, `"vi"`) | Empty follows the system locale. Applies live. |
-| Theme | `theme` (`system`, `light`, `dark`) | Applied before the first frame. `system` follows the OS and its changes. |
+| Theme | `theme` (`system`, `light`, `dark`) | Applied before the first frame. `system` (the default for new installs) follows the OS and its changes: on Linux the colour scheme and accent colour come from the xdg-desktop-portal Settings interface (`org.freedesktop.appearance` `color-scheme`, `accent-color`) and follow the `SettingChanged` signal live (`apps/zalor/src/system.rs`); the accent recolours links and text selection. Without a portal the windowing system's own report is used. |
 | Zoom | `ui_zoom_percent` | Also `Ctrl +`, `Ctrl -`, `Ctrl 0`. |
 | Start zalor when I log in | `autostart` | See Start at login. |
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
@@ -62,13 +62,20 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
 | Notify for mentions in muted groups | `notify_muted_mentions` | On (default): a muted group still notifies when a message mentions you or @All, as the official client does (`isGroupMentionMeMuted` / `isGroupMentionAllMuted` in the muted branch of `_notifyNewMessage`). Do-not-disturb still wins. |
 | Incoming call notifications | `notify_calls` | Calls ring even in do-not-disturb hours. |
 | Do not disturb | `dnd` (`enabled`, `start_minute`, `end_minute`) | Minutes after local midnight; a range may cross midnight (22:00 to 07:00). |
+| Follow system Do Not Disturb | `follow_system_dnd` | On (default): no message notifications while the desktop's own Do Not Disturb is on, checked every 5 s (`apps/zalor/src/system.rs`): GNOME `show-banners` off (through the portal), KDE `org.freedesktop.Notifications` `Inhibited`, and for mako `makoctl mode` listing `do-not-disturb`. Calls still ring. |
+| Timed do not disturb | `dnd_until_ms` (0 is off) | Set from the tray's "Do not disturb" submenu (1 hour, until 08:00 tomorrow morning, off) and "Mute all notifications" (until switched off). Messages only; calls ring. |
 | Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced` | See Muting. |
 
 The decision for one message is `notify::should_notify` (switch on and the user is not looking at
 that conversation: window shown, focused and the conversation open) and `notify::notice_allowed`
 (conversation not muted or the message mentions you, not in do-not-disturb hours); the notifier
 thread reads the settings for every message, so a change applies at once. Muted conversations are
-also left out of the unread count on the tray badge.
+also left out of the unread count on the tray badge and the launcher badge, unless the conversation
+holds an unread mention.
+
+The tray menu lists the five most recently active unread conversations with their counts (same
+rule); clicking one opens it. The tray also has the do-not-disturb submenu and "Mute all" switch.
+Windows and macOS trays keep the older menu without these.
 
 ### Linux desktop integration
 

@@ -35,8 +35,18 @@ impl ThemeChoice {
     }
 
     pub fn preference(self) -> egui::ThemePreference {
+        self.preference_with(None)
+    }
+
+    /// Like [`Self::preference`], but `System` follows `system_dark` (the desktop portal's
+    /// colour scheme) when it is known; the windowing system's own report is the fallback.
+    pub fn preference_with(self, system_dark: Option<bool>) -> egui::ThemePreference {
         match self {
-            Self::System => egui::ThemePreference::System,
+            Self::System => match system_dark {
+                Some(true) => egui::ThemePreference::Dark,
+                Some(false) => egui::ThemePreference::Light,
+                None => egui::ThemePreference::System,
+            },
             Self::Light => egui::ThemePreference::Light,
             Self::Dark => egui::ThemePreference::Dark,
         }
@@ -107,6 +117,8 @@ pub struct NotifyPrefs {
     /// the official client.
     pub muted_mentions: bool,
     pub dnd: DoNotDisturb,
+    /// No message notifications while the desktop's own do-not-disturb is on (calls still ring).
+    pub follow_system_dnd: bool,
 }
 
 impl Default for NotifyPrefs {
@@ -118,6 +130,7 @@ impl Default for NotifyPrefs {
             calls: true,
             muted_mentions: true,
             dnd: DoNotDisturb::default(),
+            follow_system_dnd: true,
         }
     }
 }
@@ -205,6 +218,17 @@ mod tests {
         assert_eq!(parse_minute("24:00"), None);
         assert_eq!(parse_minute("12:60"), None);
         assert_eq!(parse_minute("noon"), None);
+    }
+
+    #[test]
+    fn system_theme_follows_the_portal_when_known() {
+        use egui::ThemePreference as P;
+        assert_eq!(ThemeChoice::System.preference_with(Some(true)), P::Dark);
+        assert_eq!(ThemeChoice::System.preference_with(Some(false)), P::Light);
+        assert_eq!(ThemeChoice::System.preference_with(None), P::System);
+        assert_eq!(ThemeChoice::Light.preference_with(Some(true)), P::Light);
+        assert_eq!(ThemeChoice::Dark.preference_with(Some(false)), P::Dark);
+        assert_eq!(ThemeChoice::default(), ThemeChoice::System);
     }
 
     #[test]

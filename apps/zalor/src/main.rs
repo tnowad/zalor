@@ -31,6 +31,7 @@ mod settings;
 mod single_instance;
 mod sound;
 mod start_guard;
+mod system;
 mod tray;
 mod video;
 
@@ -268,11 +269,16 @@ fn main() -> ExitCode {
             settings: settings.clone(),
             shell: shell.clone(),
         }));
+    // Real runs only: the portal and the desktop's Do Not Disturb are read from the live session.
+    let system = (!fake).then(|| system::spawn(&waker, &settings));
     let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
         .with_backups(backups)
         .start_hidden(start_minimized());
     if !fake {
         integration = integration.with_launcher_badge();
+    }
+    if let Some(system) = system {
+        integration = integration.with_system(system);
     }
     if let Some(guard) = start_guard {
         integration = integration.with_start_guard(guard);

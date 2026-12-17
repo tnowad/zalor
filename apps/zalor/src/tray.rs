@@ -13,7 +13,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use zalor_ui::i18n::{t, tf};
-use zalor_ui::{ShellRequest, ShellSender, ShellStatus};
+use zalor_model::ConvId;
+use zalor_ui::{ShellRequest, ShellSender, ShellStatus, UnreadConv};
 
 use crate::settings::SharedSettings;
 
@@ -23,6 +24,8 @@ pub struct TrayModel {
     pub signed_in: bool,
     pub unread: u32,
     pub visible: bool,
+    /// The most recent unread conversations (at most five), listed in the menu.
+    pub top_unread: Vec<UnreadConv>,
 }
 
 impl TrayModel {
@@ -31,6 +34,7 @@ impl TrayModel {
             signed_in: status.signed_in,
             unread: status.unread,
             visible: status.visible,
+            top_unread: status.top_unread.to_vec(),
         }
     }
 
@@ -51,6 +55,11 @@ impl TrayModel {
         }
     }
 
+    /// The menu line of an unread conversation: its name and unread count.
+    pub fn unread_item_label(item: &UnreadConv) -> String {
+        format!("{} ({})", item.name, item.count)
+    }
+
     pub fn tooltip(&self) -> String {
         if self.signed_in && self.unread > 0 {
             format!("zalor: {}", self.unread_label())
@@ -60,10 +69,49 @@ impl TrayModel {
     }
 }
 
-/// Something the user picked in the tray.
+/// A "do not disturb" choice from the tray's submenu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DndChoice {
+    OneHour,
+    /// Until 08:00 the next time it is 08:00.
+    Tomorrow,
+    Off,
+    /// No notifications at all until switched off.
+    MuteAll,
+}
+
+/// The hour "until tomorrow" ends at.
+const MORNING_MINUTE: u16 = 8 * 60;
+
+impl DndChoice {
+    /// The new `dnd_until_ms` (0 is off). `current` is the setting now, for the "Mute all"
+    /// switch, which turns itself off when it is already on.
+    pub fn until_ms(self, current: i64, clock: crate::notify::Clock) -> i64 {
+        const MINUTE: i64 = 60_000;
+        match self {
+            Self::OneHour => clock.now_ms + 60 * MINUTE,
+            Self::Tomorrow => {
+                let now = i64::from(clock.minute_of_day);
+                let mut ahead = (i64::from(MORNING_MINUTE) - now).rem_euclid(24 * 60);
+                if ahead == 0 {
+                    ahead = 24 * 60;
+                }
+                clock.now_ms + ahead * MINUTE
+            }
+            Self::Off => 0,
+            Self::MuteAll if current == zalor_ui::mute::FOREVER => 0,
+            Self::MuteAll => zalor_ui::mute::FOREVER,
+        }
+    }
+}
+
+/// Something the user picked in the tray.
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TrayAction {
     ToggleVisible,
+    /// Open this unread conversation.
+    OpenConversation(ConvId),
+    Dnd(DndChoice),
     ToggleCloseToTray,
     ToggleNotifications,
     TogglePreview,
@@ -81,6 +129,14 @@ pub struct TrayActions {
 impl TrayActions {
     pub fn run(&self, action: TrayAction) {
         match action {
+            TrayAction::OpenConversation(conv) => {
+                self.shell.send(ShellRequest::OpenConversation(conv));
+            }
+            TrayAction::Dnd(choice) => {
+                let clock = crate::notify::Clock::now();
+                self.settings
+                    .update(|s| s.dnd_until_ms = choice.until_ms(s.dnd_until_ms, clock));
+            }
             TrayAction::ToggleVisible => {
                 self.shell.send(ShellRequest::ToggleVisible);
             }
@@ -191,10 +247,12 @@ mod platform {
     use std::thread;
 
     use ksni::blocking::TrayMethods;
-    use ksni::menu::{CheckmarkItem, StandardItem};
+    use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
     use ksni::{MenuItem, OfflineReason, ToolTip};
 
-    use super::{Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t};
+    use super::{
+        DndChoice, Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba, t,
+    };
 
     struct Sni {
         model: TrayModel,
@@ -217,7 +275,7 @@ mod platform {
     fn item(label: impl Into<String>, action: TrayAction) -> MenuItem<Sni> {
         StandardItem {
             label: label.into(),
-            activate: Box::new(move |t: &mut Sni| t.actions.run(action)),
+            activate: Box::new(move |t: &mut Sni| t.actions.run(action.clone())),
             ..Default::default()
         }
         .into()
@@ -227,10 +285,39 @@ mod platform {
         CheckmarkItem {
             label: label.into(),
             checked,
-            activate: Box::new(move |t: &mut Sni| t.actions.run(action)),
+            activate: Box::new(move |t: &mut Sni| t.actions.run(action.clone())),
             ..Default::default()
         }
         .into()
+    }
+
+    /// The "Do not disturb" submenu and the "Mute all" switch.
+    fn dnd_items(until_ms: i64) -> Vec<MenuItem<Sni>> {
+        let now = crate::notify::Clock::now().now_ms;
+        let muted_all = until_ms == zalor_ui::mute::FOREVER;
+        let timed = !muted_all && until_ms > now;
+        let label = if timed {
+            format!("{} \u{2022}", t("tray.dnd"))
+        } else {
+            t("tray.dnd").to_owned()
+        };
+        vec![
+            SubMenu {
+                label,
+                submenu: vec![
+                    item(t("tray.dnd_1h"), TrayAction::Dnd(DndChoice::OneHour)),
+                    item(t("tray.dnd_tomorrow"), TrayAction::Dnd(DndChoice::Tomorrow)),
+                    item(t("tray.dnd_off"), TrayAction::Dnd(DndChoice::Off)),
+                ],
+                ..Default::default()
+            }
+            .into(),
+            check(
+                t("tray.mute_all"),
+                muted_all,
+                TrayAction::Dnd(DndChoice::MuteAll),
+            ),
+        ]
     }
 
     impl ksni::Tray for Sni {
@@ -263,7 +350,7 @@ mod platform {
 
         fn menu(&self) -> Vec<MenuItem<Self>> {
             let settings = self.actions.settings.get();
-            vec![
+            let mut menu = vec![
                 item(self.model.toggle_label(), TrayAction::ToggleVisible),
                 StandardItem {
                     label: self.model.unread_label(),
@@ -271,7 +358,18 @@ mod platform {
                     ..Default::default()
                 }
                 .into(),
-                MenuItem::Separator,
+            ];
+            if self.model.signed_in {
+                for unread in &self.model.top_unread {
+                    menu.push(item(
+                        TrayModel::unread_item_label(unread),
+                        TrayAction::OpenConversation(unread.conv.clone()),
+                    ));
+                }
+            }
+            menu.push(MenuItem::Separator);
+            menu.extend(dnd_items(settings.dnd_until_ms));
+            menu.extend([
                 check(
                     t("tray.close_to_tray"),
                     settings.close_to_tray,
@@ -294,7 +392,8 @@ mod platform {
                 ),
                 MenuItem::Separator,
                 item(t("tray.quit"), TrayAction::Quit),
-            ]
+            ]);
+            menu
         }
 
         fn watcher_online(&self) {
@@ -481,7 +580,7 @@ mod platform {
         let shared_settings = actions.settings.clone();
         MenuEvent::set_event_handler(Some(Arc::new(move |event: MenuEvent| {
             if let Some((_, action)) = ids.iter().find(|(id, _)| *id == event.id) {
-                menu_actions.run(*action);
+                menu_actions.run(action.clone());
             }
         })));
         TrayIconEvent::set_event_handler(Some(move |event: TrayIconEvent| {
@@ -538,6 +637,7 @@ mod tests {
             signed_in: true,
             unread: 3,
             visible: true,
+            top_unread: Vec::new(),
         };
         zalor_ui::i18n::with_lang(Lang::Vi, || {
             assert_eq!(model.toggle_label(), "Ẩn zalor");
@@ -548,6 +648,71 @@ mod tests {
         zalor_ui::i18n::with_lang(Lang::En, || {
             assert_eq!(model.unread_label(), "3 unread messages");
         });
+    }
+
+    fn clock(now_ms: i64, minute: u16) -> crate::notify::Clock {
+        crate::notify::Clock {
+            now_ms,
+            minute_of_day: minute,
+        }
+    }
+
+    #[test]
+    fn do_not_disturb_durations() {
+        let hour = 3_600_000;
+        assert_eq!(DndChoice::OneHour.until_ms(0, clock(1_000, 600)), 1_000 + hour);
+        // 22:30: tomorrow 08:00 is 9.5 hours away.
+        assert_eq!(
+            DndChoice::Tomorrow.until_ms(0, clock(0, 22 * 60 + 30)),
+            19 * hour / 2
+        );
+        // 03:00 the same day is "tomorrow morning" 5 hours later; at exactly 08:00 it is a day.
+        assert_eq!(DndChoice::Tomorrow.until_ms(0, clock(0, 3 * 60)), 5 * hour);
+        assert_eq!(DndChoice::Tomorrow.until_ms(0, clock(0, 8 * 60)), 24 * hour);
+        assert_eq!(DndChoice::Off.until_ms(99, clock(0, 0)), 0);
+        let forever = zalor_ui::mute::FOREVER;
+        assert_eq!(DndChoice::MuteAll.until_ms(0, clock(0, 0)), forever);
+        assert_eq!(DndChoice::MuteAll.until_ms(forever, clock(0, 0)), 0);
+    }
+
+    #[test]
+    fn the_tray_menu_actions_reach_settings_and_the_window() {
+        let settings = SharedSettings::new(crate::settings::Settings::default(), None);
+        let (shell, rx) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+        let actions = TrayActions {
+            shell,
+            settings: settings.clone(),
+        };
+        actions.run(TrayAction::Dnd(DndChoice::MuteAll));
+        assert_eq!(settings.get().dnd_until_ms, zalor_ui::mute::FOREVER);
+        actions.run(TrayAction::Dnd(DndChoice::MuteAll));
+        assert_eq!(settings.get().dnd_until_ms, 0);
+        actions.run(TrayAction::Dnd(DndChoice::OneHour));
+        assert!(settings.get().dnd_until_ms > crate::notify::Clock::now().now_ms);
+        actions.run(TrayAction::Dnd(DndChoice::Off));
+        assert_eq!(settings.get().dnd_until_ms, 0);
+        actions.run(TrayAction::OpenConversation(ConvId::new("g1")));
+        assert_eq!(
+            rx.try_recv().unwrap(),
+            ShellRequest::OpenConversation(ConvId::new("g1"))
+        );
+    }
+
+    #[test]
+    fn unread_items_show_name_and_count() {
+        let item = UnreadConv {
+            conv: ConvId::new("g1"),
+            name: "Team".into(),
+            count: 4,
+        };
+        assert_eq!(TrayModel::unread_item_label(&item), "Team (4)");
+        let status = ShellStatus {
+            signed_in: true,
+            unread: 4,
+            top_unread: std::sync::Arc::from([item.clone()]),
+            ..ShellStatus::default()
+        };
+        assert_eq!(TrayModel::from_status(&status).top_unread, [item]);
     }
 
     #[test]
@@ -574,6 +739,7 @@ mod tests {
             focused: true,
             active: None,
             unread_convs: std::sync::Arc::from([]),
+            top_unread: std::sync::Arc::from([]),
         });
         assert_eq!(model.toggle_label(), "Hide zalor");
         assert_eq!(model.unread_label(), "No unread messages");

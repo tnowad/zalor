@@ -46,6 +46,11 @@ pub struct Settings {
     pub notify_muted_mentions: bool,
     /// No notifications during these hours.
     pub dnd: zalor_ui::DoNotDisturb,
+    /// No message notifications while the desktop's own Do Not Disturb is on.
+    pub follow_system_dnd: bool,
+    /// Do not disturb until this time (ms since the epoch), set from the tray: one hour, until
+    /// tomorrow morning, or `mute::FOREVER` ("Mute all"). 0 is off.
+    pub dnd_until_ms: i64,
     /// Start zalor at login (the autostart entry is written by [`crate::autostart`]).
     pub autostart: bool,
     /// ... with the window closed to the tray.
@@ -90,6 +95,7 @@ impl Settings {
                 calls: self.notify_calls,
                 muted_mentions: self.notify_muted_mentions,
                 dnd: self.dnd,
+                follow_system_dnd: self.follow_system_dnd,
             },
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
@@ -115,6 +121,7 @@ impl Settings {
         self.notify_calls = prefs.notify.calls;
         self.notify_muted_mentions = prefs.notify.muted_mentions;
         self.dnd = prefs.notify.dnd;
+        self.follow_system_dnd = prefs.notify.follow_system_dnd;
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
@@ -180,6 +187,8 @@ impl Default for Settings {
             notify_calls: true,
             notify_muted_mentions: true,
             dnd: zalor_ui::DoNotDisturb::default(),
+            follow_system_dnd: true,
+            dnd_until_ms: 0,
             autostart: false,
             start_minimized: false,
             desktop_search: true,
@@ -353,6 +362,8 @@ mod tests {
                 start_minute: 23 * 60,
                 end_minute: 6 * 60 + 30,
             },
+            follow_system_dnd: false,
+            dnd_until_ms: 1_900_000_000_000,
             autostart: true,
             start_minimized: true,
             desktop_search: false,
