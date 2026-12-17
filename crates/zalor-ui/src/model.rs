@@ -124,6 +124,7 @@ impl ModelCore {
             unread_convs: self.state.unread_conversations(),
             top_unread: std::sync::Arc::from([]),
             busy: self.state.user_mode().is_busy(),
+            locked: crate::app_lock_ui::is_locked(),
         }
     }
 

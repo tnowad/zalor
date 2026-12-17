@@ -9,6 +9,7 @@
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
 //! (`apps/zalor/src/real`).
 
+pub mod app_lock;
 pub mod attach;
 pub mod call;
 pub mod compose;

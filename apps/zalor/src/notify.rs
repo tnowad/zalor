@@ -153,6 +153,10 @@ impl Toast {
 
     /// `(summary, body)` of the notification.
     pub fn content(&self, show_preview: bool) -> (String, String) {
+        // Locked: the original replaces title and text (`STR_PASS_CODE_NOTIFY_MESSAGE`).
+        if zalor_ui::app_lock_ui::is_locked() {
+            return ("Zalo".to_owned(), t("notify.locked").to_owned());
+        }
         match self {
             Self::Conversation { latest, count } if latest.request => {
                 // A friend request: who asked, and the greeting when previews are on.
@@ -732,9 +736,12 @@ impl Toaster for SystemToaster {
                 // zalor plays (or withholds) the sound itself.
                 n.hint(notify_rust::Hint::SuppressSound(true));
             }
-            if let Some(path) = toast
-                .avatar_url()
-                .and_then(crate::real::cached_picture_path)
+            // Locked: no picture, no mark-as-read or inline reply.
+            let locked = zalor_ui::app_lock_ui::is_locked();
+            if !locked
+                && let Some(path) = toast
+                    .avatar_url()
+                    .and_then(crate::real::cached_picture_path)
             {
                 n.hint(notify_rust::Hint::ImagePath(
                     path.to_string_lossy().into_owned(),
@@ -747,7 +754,7 @@ impl Toaster for SystemToaster {
                     "x-canonical-private-synchronous".into(),
                     conv.as_str().to_owned(),
                 ));
-                if !toast.is_request() {
+                if !toast.is_request() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }

@@ -34,6 +34,8 @@ serde_json.workspace = true
 # eframe and the native-only integrations live in the target sections below so the web build can
 # swap the renderer and drop everything that needs a native window, filesystem or font scan.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Random salt for the app-lock passcode.
+getrandom = "0.2"
 zalor-video.workspace = true
 eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard", "links"] }
 # Attachments (src/attach): the native file dialog (xdg-desktop-portal on Linux, no GTK), the

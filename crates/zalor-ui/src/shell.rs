@@ -215,6 +215,8 @@ pub struct ShellStatus {
     pub top_unread: std::sync::Arc<[UnreadConv]>,
     /// The account is in busy mode: message notifications and their sound are off.
     pub busy: bool,
+    /// The app lock is on: the tray lists no conversations.
+    pub locked: bool,
 }
 
 /// One unread conversation in the tray's list.

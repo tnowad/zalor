@@ -122,6 +122,8 @@ pub struct UiApp {
     tools: GroupToolsUi,
     admin: GroupAdminUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
+    /// The app lock (Zalo Lock): the lock screen and the passcode dialogs.
+    lock: crate::app_lock_ui::AppLock,
     /// The docked info panel's toggle (wide layout).
     info_open: bool,
     /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
@@ -228,6 +230,7 @@ impl UiApp {
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
+            lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
             info_open: true,
             info_drawer: false,
             mode: LayoutMode::Wide,
@@ -299,6 +302,8 @@ impl UiApp {
         self.applied_language = Some(prefs.effective_language());
         self.reported_app_prefs = prefs.clone();
         self.mutes_known = (*prefs.mutes).clone();
+        // A stored passcode locks the window from the first frame.
+        self.lock = crate::app_lock_ui::AppLock::new(&prefs.app_lock);
         self.app_prefs = prefs;
         self
     }
@@ -443,6 +448,10 @@ impl UiApp {
             let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
             status.unread = unread;
             status.top_unread = top;
+            status.locked = self.lock.is_locked();
+            if status.locked {
+                status.top_unread = std::sync::Arc::from([]);
+            }
             status
         };
         if let Some(desktop) = &mut self.desktop
@@ -707,6 +716,11 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
+        if self.lock_gate(ui, &mut core) {
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.main_screen(ui, &mut core);
         } else {
@@ -791,6 +805,49 @@ impl UiApp {
             crate::emoji_art::install(ui.ctx(), sheet);
         }
         drop(core);
+        self.end_frame(ui, started, lock_wait);
+    }
+
+    /// Follows the session for the app lock; while locked draws the lock screen and returns true:
+    /// nothing of the account is drawn then (`_closeActivityWhenLock`).
+    fn lock_gate(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        let time = ui.input(|i| i.time);
+        let who = match core.state().session() {
+            Session::SignedIn(account) => {
+                crate::app_lock_ui::Who::SignedIn(account.user_id.as_str())
+            }
+            Session::QrLogin(_) => crate::app_lock_ui::Who::LoginScreen,
+            Session::SignedOut => crate::app_lock_ui::Who::Unknown,
+        };
+        self.lock.sync(who, &self.app_prefs.app_lock, time);
+        if !self.lock.is_locked() {
+            return false;
+        }
+        self.dialog = None;
+        self.lock_screen(ui, core);
+        true
+    }
+
+    /// The lock screen in place of the window; "Log out" there is the way out of a forgotten
+    /// passcode (the original has no other), and drops the passcode with the session.
+    fn lock_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        let user = core.state().account().map(|a| a.user_id.as_str().to_owned());
+        let entry = user
+            .as_deref()
+            .and_then(|u| self.app_prefs.app_lock.get(u))
+            .cloned();
+        if let Some(crate::app_lock_ui::LockAction::Logout) =
+            self.lock.screen(ui, core.state(), entry.as_ref())
+        {
+            if let Some(user) = &user {
+                std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
+            }
+            core.dispatch(Command::Logout);
+        }
+    }
+
+    /// What every frame ends with: hands changed preferences on and records the frame's timing.
+    fn end_frame(&mut self, ui: &mut Ui, started: Instant, lock_wait: std::time::Duration) {
         if self.app_prefs != self.reported_app_prefs && self.desktop.is_some() {
             // An edit in Settings: show it now, and have the root pass hand it to the app.
             self.prefs_live = true;
@@ -1040,7 +1097,11 @@ impl UiApp {
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
     fn run_shortcut(&mut self, ctx: &egui::Context, core: &mut ModelCore, action: Action) {
         // Behind a modal dialog only the help and the settings keys are live.
-        if self.dialog.is_some() && !matches!(action, Action::ShowShortcuts | Action::OpenSettings)
+        if self.dialog.is_some()
+            && !matches!(
+                action,
+                Action::ShowShortcuts | Action::OpenSettings | Action::LockApp
+            )
         {
             return;
         }
@@ -1053,6 +1114,14 @@ impl UiApp {
                 };
             }
             Action::OpenSettings => self.dialog = Some(Dialog::Settings(Page::default())),
+            // Locks at once; without a passcode it opens the dialog to set one.
+            Action::LockApp => {
+                if let Some(user) = core.state().account().map(|a| a.user_id.as_str().to_owned())
+                    && !self.lock.lock_now(&user, &self.app_prefs.app_lock)
+                {
+                    self.lock.open_dialog(&user, &self.app_prefs.app_lock);
+                }
+            }
             Action::FocusSearch => {
                 if self.mode.single_pane() {
                     // The list is the pane that has the search field.
@@ -1190,6 +1259,10 @@ impl UiApp {
         self.tools.show(&ctx, core);
         self.admin.show(&ctx, core);
         self.my_profile.show(&ctx, core);
+        let user = core.state().account().map(|a| a.user_id.as_str().to_owned());
+        let time = ctx.input(|i| i.time);
+        self.lock
+            .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.

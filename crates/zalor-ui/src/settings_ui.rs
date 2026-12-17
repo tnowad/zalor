@@ -201,7 +201,7 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
-pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
+pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
     card(ui, t("settings.language"), |ui| {
         ui.horizontal(|ui| {
             ui.set_min_height(DROPDOWN_HEIGHT);
@@ -283,6 +283,7 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
                 LoginStorage::FileKeyringUnavailable => "settings.keyring_status_unavailable",
             }),
         );
+        zalo_lock_row(ui, prefs, state);
     });
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
@@ -296,6 +297,40 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs) {
             );
         });
     }
+}
+
+/// "Zalo Lock" (`SET_SETTINGS_LOCK_ZALO`, `SET_SETTINGS_LOCK_CONTENT`): a row showing whether the
+/// passcode is on; a click opens the dialog to set it, or to remove it while it is on.
+fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
+    let Some(account) = state.account() else {
+        return;
+    };
+    let p = theme::palette(ui);
+    let on = prefs.app_lock.get(account.user_id.as_str()).is_some();
+    ui.add_space(6.0);
+    let response = ui
+        .horizontal(|ui| {
+            ui.label(RichText::new(t("applock.row")).color(p.text));
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.label(
+                    RichText::new(t(if on { "applock.on" } else { "applock.off" }))
+                        .color(if on { p.primary } else { p.text_secondary }),
+                );
+            });
+        })
+        .response
+        .interact(egui::Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand);
+    if response.clicked() {
+        crate::app_lock_ui::request(ui.ctx(), crate::app_lock_ui::Request::Manage);
+    }
+    note(
+        ui,
+        &tf(
+            "applock.row_hint",
+            &[("key", crate::app_lock_ui::cmd_name())],
+        ),
+    );
 }
 
 // ---- notifications ---------------------------------------------------------------------------

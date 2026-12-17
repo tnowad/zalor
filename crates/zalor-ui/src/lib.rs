@@ -12,6 +12,7 @@
 
 mod activation;
 mod app;
+pub mod app_lock_ui;
 pub mod app_prefs;
 pub mod attach;
 mod avatar;

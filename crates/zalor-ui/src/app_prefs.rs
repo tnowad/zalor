@@ -164,6 +164,8 @@ pub struct AppPrefs {
     pub keyring: bool,
     /// Where the login is stored right now (a status line; the app fills it in).
     pub login_storage: LoginStorage,
+    /// The app-lock passcodes (salted hashes), by account id. Edited by the Zalo Lock dialog.
+    pub app_lock: Arc<zalor_model::app_lock::LockStore>,
 }
 
 /// Where the login secrets are, for the Settings status line.
@@ -196,6 +198,7 @@ impl Default for AppPrefs {
             mutes_synced: false,
             keyring: false,
             login_storage: LoginStorage::default(),
+            app_lock: Arc::default(),
         }
     }
 }

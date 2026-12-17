@@ -214,7 +214,8 @@ pub struct ModelBackend {
 
 impl ModelBackend {
     fn enabled(&self) -> bool {
-        self.settings.get().desktop_search
+        // Locked: the desktop's search finds nothing and opens nothing.
+        self.settings.get().desktop_search && !zalor_ui::app_lock_ui::is_locked()
     }
 }
 

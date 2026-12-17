@@ -73,6 +73,9 @@ pub struct Settings {
     /// Keep the login secrets in the system keyring (Secret Service) instead of the session
     /// file; the file is the fallback when no keyring is available.
     pub store_in_keyring: bool,
+    /// The app-lock ("Zalo Lock") passcodes by account id: a salted PBKDF2 hash each, never the
+    /// passcode (see `zalor_model::app_lock`). The lockout counter is not stored.
+    pub app_lock: zalor_model::app_lock::LockStore,
 }
 
 impl Settings {
@@ -111,6 +114,7 @@ impl Settings {
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
             login_storage: login_storage(),
+            app_lock: std::sync::Arc::new(self.app_lock.clone()),
         }
     }
 
@@ -133,6 +137,7 @@ impl Settings {
         self.start_minimized = prefs.start_minimized;
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
+        self.app_lock = (*prefs.app_lock).clone();
         self.sticker_suggest = prefs.sticker_suggest;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
@@ -207,6 +212,7 @@ impl Default for Settings {
             muted_until_ms: 0,
             window: zalor_ui::WindowState::default(),
             store_in_keyring: true,
+            app_lock: zalor_model::app_lock::LockStore::default(),
         }
     }
 }
@@ -291,6 +297,12 @@ pub fn save(dir: &Path, settings: &Settings) -> io::Result<()> {
     let mut json = serde_json::to_vec_pretty(settings).map_err(io::Error::other)?;
     json.push(b'\n');
     fs::write(&tmp, json)?;
+    // The file can hold the app-lock hash: private to the user, like the session file.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
+    }
     fs::rename(&tmp, &path)
 }
 
@@ -394,8 +406,25 @@ mod tests {
                 scale_milli: 1250,
                 maximized: false,
             },
+            app_lock: {
+                let mut store = zalor_model::app_lock::LockStore::default();
+                store.set(
+                    "42",
+                    zalor_model::app_lock::LockEntry::with_iterations("1234", [9; 16], 10),
+                );
+                store
+            },
         };
         save(&dir, &settings).unwrap();
+        // Private to the user, and no passcode in it.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = fs::metadata(dir.join("settings.json")).unwrap().permissions().mode();
+            assert_eq!(mode & 0o777, 0o600);
+        }
+        assert!(!fs::read_to_string(dir.join("settings.json")).unwrap().contains("1234"));
+        assert_eq!(settings.app_prefs().app_lock.get("42"), settings.app_lock.get("42"));
         assert_eq!(load(&dir), settings);
         assert!(!dir.join("settings.json.tmp").exists());
         fs::remove_dir_all(&dir).unwrap();

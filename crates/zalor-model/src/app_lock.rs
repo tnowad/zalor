@@ -1,0 +1,371 @@
+//! App lock (the official client's "Zalo Lock" passcode): the stored credential and the
+//! wrong-attempt lockout.
+//!
+//! The original keeps a four-character passcode in its "pin vault" (module `pin-vault` in
+//! `app/main-dist/main.js`): a random 16-byte salt and `PBKDF2-HMAC-SHA256` with 210000
+//! iterations (`Gr=21e4` @1379913, `$r` @1379790), compared in constant time (`qr`), never the
+//! passcode itself. The lockout (`Tr`, `vr`, the `verify` body @1396900): the sixth wrong
+//! attempt locks for `multiplier * lockout_base_ms` (the default base is 180000 ms, `S/Yx`
+//! @9666860 in `compact-app-pc`); once a lock expires the attempt count restarts and the
+//! multiplier grows by one; a correct passcode resets both. The lockout lives in memory only
+//! (`lockout_persist` defaults to 0): a restart forgets it.
+//!
+//! Everything here is pure: the caller passes the salt and the clock.
+
+use std::collections::BTreeMap;
+
+use hmac::{Hmac, Mac};
+use serde::{Deserialize, Serialize};
+use sha2::Sha256;
+
+/// The passcode is exactly this many characters (`minLength`/`maxLength` 4 in both the dialog and
+/// the lock screen; `4===this.passCode.length` enables the button).
+pub const PASSCODE_LEN: usize = 4;
+/// Wrong attempts before a lockout (`r>=6` in `verify`).
+pub const MAX_ATTEMPTS: u32 = 6;
+/// The first lockout lasts this long (`lockout_base_ms` default, 3 minutes); the n-th lasts n
+/// times as long.
+pub const LOCKOUT_BASE_MS: i64 = 180_000;
+/// PBKDF2 iterations of a new credential.
+pub const ITERATIONS: u32 = 210_000;
+/// Salt length in bytes.
+pub const SALT_LEN: usize = 16;
+
+/// A stored passcode: salt, iteration count and the derived key, hex. Never the passcode.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct LockEntry {
+    pub salt: String,
+    pub iterations: u32,
+    pub hash: String,
+}
+
+/// The credentials, by account id (the vault's entries are scoped by user id).
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(transparent)]
+pub struct LockStore(pub BTreeMap<String, LockEntry>);
+
+impl LockStore {
+    pub fn get(&self, user: &str) -> Option<&LockEntry> {
+        self.0.get(user)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
+    pub fn set(&mut self, user: &str, entry: LockEntry) {
+        self.0.insert(user.to_owned(), entry);
+    }
+
+    pub fn remove(&mut self, user: &str) -> bool {
+        self.0.remove(user).is_some()
+    }
+}
+
+/// Whether `text` is a well-formed passcode (four characters).
+pub fn is_well_formed(text: &str) -> bool {
+    text.chars().count() == PASSCODE_LEN
+}
+
+fn hex(bytes: &[u8]) -> String {
+    use std::fmt::Write;
+    bytes.iter().fold(String::new(), |mut out, b| {
+        let _ = write!(out, "{b:02x}");
+        out
+    })
+}
+
+fn unhex(text: &str) -> Option<Vec<u8>> {
+    if !text.len().is_multiple_of(2) || !text.is_ascii() {
+        return None;
+    }
+    (0..text.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&text[i..i + 2], 16).ok())
+        .collect()
+}
+
+/// `PBKDF2-HMAC-SHA256(password, salt, iterations)`, one 32-byte block.
+fn pbkdf2(password: &[u8], salt: &[u8], iterations: u32) -> [u8; 32] {
+    let Ok(base) = Hmac::<Sha256>::new_from_slice(password) else {
+        // HMAC takes keys of any length.
+        return [0; 32];
+    };
+    let mut mac = base.clone();
+    mac.update(salt);
+    mac.update(&1u32.to_be_bytes());
+    let mut u: [u8; 32] = mac.finalize().into_bytes().into();
+    let mut out = u;
+    for _ in 1..iterations.max(1) {
+        let mut mac = base.clone();
+        mac.update(&u);
+        u = mac.finalize().into_bytes().into();
+        for (o, x) in out.iter_mut().zip(u) {
+            *o ^= x;
+        }
+    }
+    out
+}
+
+fn same(a: &[u8], b: &[u8]) -> bool {
+    a.len() == b.len() && a.iter().zip(b).fold(0u8, |acc, (x, y)| acc | (x ^ y)) == 0
+}
+
+impl LockEntry {
+    /// Stores `passcode` under `salt` (random bytes from the caller).
+    pub fn new(passcode: &str, salt: [u8; SALT_LEN]) -> Self {
+        Self::with_iterations(passcode, salt, ITERATIONS)
+    }
+
+    /// Like [`Self::new`] with another iteration count (tests use few).
+    pub fn with_iterations(passcode: &str, salt: [u8; SALT_LEN], iterations: u32) -> Self {
+        Self {
+            salt: hex(&salt),
+            iterations,
+            hash: hex(&pbkdf2(passcode.as_bytes(), &salt, iterations)),
+        }
+    }
+
+    /// Whether `passcode` matches. A damaged entry never matches.
+    pub fn matches(&self, passcode: &str) -> bool {
+        let (Some(salt), Some(want)) = (unhex(&self.salt), unhex(&self.hash)) else {
+            return false;
+        };
+        same(&pbkdf2(passcode.as_bytes(), &salt, self.iterations), &want)
+    }
+}
+
+/// The wrong-attempt counter, in memory.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Lockout {
+    attempts: u32,
+    locked_until_ms: Option<i64>,
+    multiplier: u32,
+}
+
+impl Default for Lockout {
+    fn default() -> Self {
+        Self {
+            attempts: 0,
+            locked_until_ms: None,
+            multiplier: 1,
+        }
+    }
+}
+
+/// What a check of the passcode came to.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Verdict {
+    Ok,
+    /// Wrong; further attempts are allowed.
+    Wrong,
+    /// Too many tries (or still locked): nothing is accepted until `until_ms`.
+    Locked { until_ms: i64, multiplier: u32 },
+}
+
+impl Lockout {
+    /// A lock that ran out starts over: no attempts, a longer next lock (`Tr`).
+    fn expire(&mut self, now_ms: i64) {
+        if let Some(until) = self.locked_until_ms
+            && now_ms >= until
+        {
+            *self = Self {
+                attempts: 0,
+                locked_until_ms: None,
+                multiplier: self.multiplier + 1,
+            };
+        }
+    }
+
+    /// When the lock ends, if it is locked at `now_ms` (`getLockoutState`).
+    pub fn locked_until(&mut self, now_ms: i64) -> Option<i64> {
+        self.expire(now_ms);
+        self.locked_until_ms.filter(|&until| now_ms < until)
+    }
+
+    /// The multiplier of the current or next lock (1, 2, 3, ...).
+    pub fn multiplier(&self) -> u32 {
+        self.multiplier
+    }
+
+    /// Checks `passcode` against `entry` at `now_ms`, counting the attempt as `verify` does: the
+    /// attempt is counted (and a lock set at the sixth) before the comparison, and a match clears
+    /// everything, so a correct sixth try still opens. While locked nothing is tried.
+    pub fn verify(&mut self, entry: &LockEntry, passcode: &str, now_ms: i64) -> Verdict {
+        if let Some(until_ms) = self.locked_until(now_ms) {
+            return Verdict::Locked {
+                until_ms,
+                multiplier: self.multiplier,
+            };
+        }
+        self.attempts += 1;
+        if self.attempts >= MAX_ATTEMPTS {
+            self.locked_until_ms = Some(now_ms + i64::from(self.multiplier) * LOCKOUT_BASE_MS);
+        }
+        if is_well_formed(passcode) && entry.matches(passcode) {
+            *self = Self::default();
+            return Verdict::Ok;
+        }
+        match self.locked_until_ms {
+            Some(until_ms) => Verdict::Locked {
+                until_ms,
+                multiplier: self.multiplier,
+            },
+            None => Verdict::Wrong,
+        }
+    }
+}
+
+/// Seconds left until `until_ms`, rounded up, as the lock screen's countdown shows (`Math.ceil`).
+pub fn remaining_secs(until_ms: i64, now_ms: i64) -> u64 {
+    let left = (until_ms - now_ms).max(0);
+    u64::try_from(left / 1000 + i64::from(left % 1000 > 0)).unwrap_or(0)
+}
+
+/// The lock screen's countdown, `HH : MM : SS` (`app-lock__main__timer`).
+pub fn countdown_hms(secs: u64) -> String {
+    format!(
+        "{:02} : {:02} : {:02}",
+        secs / 3600,
+        secs % 3600 / 60,
+        secs % 60
+    )
+}
+
+/// The dialog's countdown, `MM:SS` (`JL7D` @7212826): minutes are not wrapped at the hour.
+pub fn countdown_ms(secs: u64) -> String {
+    format!("{:02}:{:02}", secs / 60, secs % 60)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SALT: [u8; SALT_LEN] = [7; SALT_LEN];
+
+    fn entry(pin: &str) -> LockEntry {
+        // Few iterations keep the test quick; the algorithm is the same.
+        LockEntry::with_iterations(pin, SALT, 50)
+    }
+
+    #[test]
+    fn pbkdf2_matches_known_vectors() {
+        // RFC 7914 §11: PBKDF2-HMAC-SHA256("passwd", "salt", 1, 64) begins 55ac046e56e3089f...
+        let key = pbkdf2(b"passwd", b"salt", 1);
+        assert_eq!(
+            hex(&key),
+            "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc"
+        );
+        // ... and ("Password", "NaCl", 80000) begins 4ddcd8f60b98be21830cee5ef22701f9.
+        let key = pbkdf2(b"Password", b"NaCl", 80_000);
+        assert!(hex(&key).starts_with("4ddcd8f60b98be21830cee5ef22701f9"));
+    }
+
+    #[test]
+    fn the_passcode_is_not_stored() {
+        let e = entry("1234");
+        assert!(!e.hash.contains("1234") && !e.salt.contains("1234"));
+        let json = serde_json::to_string(&e).expect("serializes");
+        assert!(!json.contains("1234"));
+        assert!(e.matches("1234"));
+        assert!(!e.matches("1235"));
+        assert!(!e.matches(""));
+        // Another salt gives another hash.
+        let other = LockEntry::with_iterations("1234", [8; SALT_LEN], 50);
+        assert_ne!(e.hash, other.hash);
+    }
+
+    #[test]
+    fn a_damaged_entry_never_matches() {
+        let mut e = entry("1234");
+        e.hash = "zz".into();
+        assert!(!e.matches("1234"));
+        e.hash.clear();
+        assert!(!e.matches("1234"));
+    }
+
+    #[test]
+    fn well_formed_means_four_characters() {
+        assert!(is_well_formed("1234") && is_well_formed("ab\u{e9}!"));
+        assert!(!is_well_formed("123") && !is_well_formed("12345") && !is_well_formed(""));
+    }
+
+    #[test]
+    fn the_sixth_wrong_try_locks_for_three_minutes() {
+        let e = entry("1234");
+        let mut l = Lockout::default();
+        for _ in 0..5 {
+            assert_eq!(l.verify(&e, "0000", 1_000), Verdict::Wrong);
+        }
+        assert_eq!(
+            l.verify(&e, "0000", 1_000),
+            Verdict::Locked {
+                until_ms: 1_000 + 180_000,
+                multiplier: 1
+            }
+        );
+        // While locked even the right passcode is refused, and nothing is counted.
+        assert_eq!(
+            l.verify(&e, "1234", 100_000),
+            Verdict::Locked {
+                until_ms: 181_000,
+                multiplier: 1
+            }
+        );
+        // After it ends the count restarts and the next lock will be twice as long.
+        assert_eq!(l.verify(&e, "0000", 181_000), Verdict::Wrong);
+        assert_eq!(l.multiplier(), 2);
+        for _ in 0..4 {
+            assert_eq!(l.verify(&e, "0000", 182_000), Verdict::Wrong);
+        }
+        assert_eq!(
+            l.verify(&e, "0000", 182_000),
+            Verdict::Locked {
+                until_ms: 182_000 + 360_000,
+                multiplier: 2
+            }
+        );
+    }
+
+    #[test]
+    fn a_correct_sixth_try_opens_and_resets_everything() {
+        let e = entry("1234");
+        let mut l = Lockout::default();
+        for _ in 0..5 {
+            l.verify(&e, "9999", 0);
+        }
+        assert_eq!(l.verify(&e, "1234", 0), Verdict::Ok);
+        assert_eq!(l, Lockout::default());
+        assert_eq!(l.verify(&e, "9999", 0), Verdict::Wrong);
+    }
+
+    #[test]
+    fn a_malformed_try_counts_as_wrong() {
+        let e = entry("1234");
+        let mut l = Lockout::default();
+        assert_eq!(l.verify(&e, "12", 0), Verdict::Wrong);
+        assert_eq!(l.verify(&e, "123456", 0), Verdict::Wrong);
+    }
+
+    #[test]
+    fn the_store_round_trips_as_json() {
+        let mut store = LockStore::default();
+        store.set("42", entry("1234"));
+        let json = serde_json::to_string(&store).expect("serializes");
+        let back: LockStore = serde_json::from_str(&json).expect("parses");
+        assert_eq!(back, store);
+        assert!(back.get("42").is_some_and(|e| e.matches("1234")));
+        assert!(back.get("43").is_none());
+    }
+
+    #[test]
+    fn countdowns() {
+        assert_eq!(remaining_secs(10_500, 10_000), 1);
+        assert_eq!(remaining_secs(11_000, 10_000), 1);
+        assert_eq!(remaining_secs(10_000, 11_000), 0);
+        assert_eq!(countdown_hms(180), "00 : 03 : 00");
+        assert_eq!(countdown_hms(3_725), "01 : 02 : 05");
+        assert_eq!(countdown_ms(180), "03:00");
+        assert_eq!(countdown_ms(3_725), "62:05");
+    }
+}

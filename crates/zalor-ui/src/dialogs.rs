@@ -490,7 +490,7 @@ fn settings(
         .id_salt("zalor-settings-page")
         .auto_shrink([false, false])
         .show(&mut body, |body| match page {
-            Page::General => crate::settings_ui::general(body, extra.prefs),
+            Page::General => crate::settings_ui::general(body, extra.prefs, state),
             Page::Notifications => {
                 crate::settings_ui::notifications(body, extra.prefs, state, extra.page);
             }

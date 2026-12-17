@@ -34,7 +34,12 @@ impl TrayModel {
             signed_in: status.signed_in,
             unread: status.unread,
             visible: status.visible,
-            top_unread: status.top_unread.to_vec(),
+            // Locked: no conversation names in the menu (the count stays).
+            top_unread: if status.locked {
+                Vec::new()
+            } else {
+                status.top_unread.to_vec()
+            },
         }
     }
 
@@ -717,6 +722,26 @@ mod tests {
     }
 
     #[test]
+    fn a_locked_app_lists_no_conversations() {
+        let item = UnreadConv {
+            conv: ConvId::new("g1"),
+            name: "Team".to_owned(),
+            count: 4,
+        };
+        let mut status = ShellStatus {
+            signed_in: true,
+            unread: 4,
+            top_unread: std::sync::Arc::from([item.clone()]),
+            ..ShellStatus::default()
+        };
+        assert_eq!(TrayModel::from_status(&status).top_unread, [item]);
+        status.locked = true;
+        let model = TrayModel::from_status(&status);
+        assert!(model.top_unread.is_empty());
+        assert_eq!(model.unread, 4);
+    }
+
+    #[test]
     fn the_sound_switch_toggles_the_setting() {
         let settings = SharedSettings::new(crate::settings::Settings::default(), None);
         let (shell, _rx) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
@@ -742,6 +767,7 @@ mod tests {
             unread_convs: std::sync::Arc::from([]),
             top_unread: std::sync::Arc::from([]),
             busy: false,
+            locked: false,
         });
         assert_eq!(model.toggle_label(), "Hide zalor");
         assert_eq!(model.unread_label(), "No unread messages");
