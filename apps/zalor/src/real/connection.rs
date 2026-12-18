@@ -130,8 +130,29 @@ impl<P: Platform> Runner<P> {
             return;
         };
         log::info!("system resume detected ({}s asleep)", gap.as_secs());
-        // A stopped client stays stopped: after a takeover, reconnecting would take the
-        // connection back from the other session without being asked.
+        self.reconnect_running();
+    }
+
+    /// [`zalor_model::Command::NetworkChanged`]: the desktop says the machine woke up or the
+    /// network came back (logind, the network portal or `NetworkManager`; see
+    /// `crate::session` and `crate::network`). Sooner than the clock check above, and also
+    /// covers a network that returns without a suspend.
+    pub(super) fn network_changed(&mut self) {
+        if self.link.is_none() {
+            return;
+        }
+        log::info!("the network changed; reconnecting a running connection");
+        // The clock check would otherwise fire a second reconnect for the same wake-up.
+        if let Some(link) = self.link.as_mut() {
+            let _ = link.resume.check(SystemTime::now(), Instant::now());
+        }
+        self.reconnect_running();
+    }
+
+    /// Reconnects the realtime client at once, unless it stopped. A stopped client stays
+    /// stopped: after a takeover, reconnecting would take the connection back from the other
+    /// session without being asked.
+    fn reconnect_running(&self) {
         if let Some(handle) = self.realtime.as_ref().filter(|h| !h.is_closed()) {
             handle.reconnect_now();
         }

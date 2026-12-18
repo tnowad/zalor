@@ -59,6 +59,8 @@ pub struct Settings {
     pub desktop_search: bool,
     /// Pause other media players while a call is connected, and resume them after it.
     pub pause_media_in_calls: bool,
+    /// Engage the app lock when the desktop's screen locks (`crate::session`).
+    pub lock_with_screen: bool,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
     /// Muted conversations and when each mute ends.
@@ -109,6 +111,7 @@ impl Settings {
             start_minimized: self.start_minimized,
             desktop_search: self.desktop_search,
             pause_media_in_calls: self.pause_media_in_calls,
+            lock_with_screen: self.lock_with_screen,
             sticker_suggest: self.sticker_suggest,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
@@ -137,6 +140,7 @@ impl Settings {
         self.start_minimized = prefs.start_minimized;
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
+        self.lock_with_screen = prefs.lock_with_screen;
         self.app_lock = (*prefs.app_lock).clone();
         self.sticker_suggest = prefs.sticker_suggest;
         self.mutes = (*prefs.mutes).clone();
@@ -206,6 +210,7 @@ impl Default for Settings {
             start_minimized: false,
             desktop_search: true,
             pause_media_in_calls: true,
+            lock_with_screen: true,
             sticker_suggest: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
@@ -380,6 +385,7 @@ mod tests {
             notify_calls: false,
             notify_muted_mentions: false,
             pause_media_in_calls: false,
+            lock_with_screen: false,
             sticker_suggest: false,
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,

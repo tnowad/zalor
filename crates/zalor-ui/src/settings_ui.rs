@@ -284,6 +284,7 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
             }),
         );
         zalo_lock_row(ui, prefs, state);
+        lock_with_screen_row(ui, prefs);
     });
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
@@ -296,6 +297,20 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
                 true,
             );
         });
+    }
+}
+
+/// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver
+/// service).
+fn lock_with_screen_row(ui: &mut Ui, prefs: &mut AppPrefs) {
+    if cfg!(target_os = "linux") {
+        switch(
+            ui,
+            &mut prefs.lock_with_screen,
+            t("applock.with_screen"),
+            Some(t("applock.with_screen_hint")),
+            true,
+        );
     }
 }
 

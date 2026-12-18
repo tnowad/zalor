@@ -18,6 +18,7 @@ dialog edits).
 | Theme | `theme` (`system`, `light`, `dark`) | Applied before the first frame. `system` (the default for new installs) follows the OS and its changes: on Linux the colour scheme and accent colour come from the xdg-desktop-portal Settings interface (`org.freedesktop.appearance` `color-scheme`, `accent-color`) and follow the `SettingChanged` signal live (`apps/zalor/src/system.rs`); the accent recolours links and text selection. Without a portal the windowing system's own report is used. |
 | Zoom | `ui_zoom_percent` | Also `Ctrl +`, `Ctrl -`, `Ctrl 0`. |
 | Start zalor when I log in | `autostart` | See Start at login. |
+| Lock zalor with the screen | `lock_with_screen` (default on) | Linux only. When the desktop locks the screen (logind or elogind, or the screen saver service), the app lock engages, if a passcode is set. See [linux.md](linux.md). |
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
 | (desktop action only) | `muted_until_ms` | "Mute notifications for 1 hour" from the launcher's right-click menu (`zalor-desktop --toggle-mute`); see `launch.md`. |
 | Close to the tray | `close_to_tray` | |
@@ -177,7 +178,14 @@ markers.
 
 ## Start at login
 
-`apps/zalor/src/autostart.rs`. Linux writes `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop`;
+`apps/zalor/src/autostart.rs`. On Linux, when a systemd user manager runs and
+`graphical-session.target` is active (GNOME, KDE Plasma and other sessions started through
+systemd), it writes and enables the user unit `$XDG_CONFIG_HOME/systemd/user/zalor.service`
+(`Type=notify`, restarted on a crash or a hang, stopped with the session; see
+[linux.md](linux.md)). Otherwise (`OpenRC`, runit, s6, dinit, window-manager sessions without that
+target, or `systemctl` failing) it writes `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop`.
+Only one of the two exists at a time, and a `zalor.service` the user wrote is never touched.
+From an AppImage the entry names the `.AppImage` file (`$APPIMAGE`), not its temporary mount;
 macOS writes the LaunchAgent `~/Library/LaunchAgents/io.github.tnowad.Zalor.plist`; Windows sets
 `HKCU\Software\Microsoft\Windows\CurrentVersion\Run\zalor` with `reg.exe`. Start minimised adds
 `--minimized`, which closes the window to the tray as soon as the tray is up (never without a tray).
