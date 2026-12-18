@@ -27,11 +27,16 @@ mod fake_video;
 mod inhibit;
 mod launch;
 mod launcher_search;
+mod logging;
 #[cfg(target_os = "linux")]
 mod mpris;
+mod network;
 mod notify;
 mod real;
+mod service;
+mod session;
 mod settings;
+mod signals;
 mod single_instance;
 mod sound;
 mod start_guard;
@@ -130,9 +135,37 @@ fn start_cache(model: &SharedModel) -> Option<cache::CacheSaver> {
         .ok()
 }
 
+/// Follows the login session (logind or elogind, the screen saver) and the network
+/// ([`session`], [`network`]).
+fn start_session_watchers(
+    model: &SharedModel,
+    shell: &zalor_ui::ShellSender,
+    settings: &SharedSettings,
+) {
+    let nudge = |model: &SharedModel| {
+        let model = model.clone();
+        Box::new(move || model.lock().dispatch(Command::NetworkChanged))
+            as Box<dyn Fn() + Send + Sync>
+    };
+    let (quit, lock) = (shell.clone(), shell.clone());
+    let settings = settings.clone();
+    session::spawn(session::Actions {
+        nudge: nudge(model),
+        quit: Box::new(move || {
+            quit.send(zalor_ui::ShellRequest::Quit);
+        }),
+        lock: Box::new(move || {
+            if settings.get().lock_with_screen {
+                lock.send(zalor_ui::ShellRequest::LockApp);
+            }
+        }),
+    });
+    network::spawn(nudge(model));
+}
+
 #[expect(clippy::too_many_lines, reason = "the bootstrap, step by step")]
 fn main() -> ExitCode {
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info")).init();
+    logging::init();
     zalo_client::install_crypto_provider();
     let fake = use_fake_backend();
 
@@ -141,6 +174,9 @@ fn main() -> ExitCode {
     let (shell, shell_requests) = shell_channel(&waker);
     // Quit from the tray must not wait for a window that is not being drawn (see `ShellSender`).
     let shell = shell.with_quit_watchdog(Duration::from_secs(3));
+    // SIGTERM (logout, `systemctl stop`, any service manager), SIGINT and SIGHUP quit like the
+    // tray's Quit, so the chats and settings are saved.
+    signals::spawn(shell.clone());
     let dirs = AppDirs::locate();
 
     // What this launch was asked to do besides starting: links, files, desktop actions. A second
@@ -163,6 +199,10 @@ fn main() -> ExitCode {
             Ok(Instance::Primary(guard)) => Some(guard),
             Ok(Instance::Secondary) => {
                 log::info!("zalor is already running; handed this launch to it");
+                // A `Type=notify` unit that started while zalor already ran: ready, then done,
+                // rather than a failed start.
+                service::ready();
+                service::status("Already running; handed over to that instance");
                 return ExitCode::SUCCESS;
             }
             Err(e @ single_instance::InstanceError::NoAnswer(_)) => {
@@ -211,14 +251,19 @@ fn main() -> ExitCode {
     #[cfg(feature = "call-camera")]
     zalor_audio::devices::set_camera_lister(video::camera_names);
     zalor_ui::call_devices_ui::load();
-    if loaded.autostart
-        && autostart::sandbox().is_none()
-        && let Err(e) = autostart::set(true, loaded.start_minimized)
-    {
+    if loaded.autostart && autostart::sandbox().is_none() {
         // Keeps the entry's program path current; a failure only means it may point elsewhere.
         // Inside a sandbox the entry is host-invisible and a Flatpak portal request would prompt
-        // the user again on every launch, so it is skipped there.
-        log::warn!("cannot refresh the start-at-login entry: {e}");
+        // the user again on every launch, so it is skipped there. On a thread: it may run
+        // `systemctl --user`, which the window should not wait for.
+        let minimized = loaded.start_minimized;
+        let _ = std::thread::Builder::new()
+            .name("zalor-autostart".into())
+            .spawn(move || {
+                if let Err(e) = autostart::set(true, minimized) {
+                    log::warn!("cannot refresh the start-at-login entry: {e}");
+                }
+            });
     }
     let settings = SharedSettings::new(loaded, config_dir.clone());
     if let Err(e) = launch::spawn_worker(launch_rx, shell.clone(), settings.clone()) {
@@ -288,6 +333,7 @@ fn main() -> ExitCode {
         }));
     // Real runs only: the portal and the desktop's Do Not Disturb are read from the live session.
     let system = (!fake).then(|| system::spawn(&waker, &settings));
+    let (shell_for_session, settings_for_session) = (shell.clone(), settings.clone());
     let mut integration = DesktopIntegration::new(settings, shell, notifier.clone())
         .with_backups(backups)
         .start_hidden(start_minimized());
@@ -319,6 +365,14 @@ fn main() -> ExitCode {
         }
     };
 
+    // Real runs only: sleep, shutdown and the screen lock from logind, the network coming back.
+    if !fake {
+        start_session_watchers(&model, &shell_for_session, &settings_for_session);
+    }
+    // Everything is up; the window comes next. Tells systemd (`Type=notify`), s6 or dinit.
+    service::ready();
+    service::Watchdog::spawn(!fake);
+
     let options = LaunchOptions {
         // Wayland app_id / X11 WM_CLASS: the desktop file's name (packaging/linux), so the
         // compositor matches the window, its icon and its notifications to it.
@@ -330,6 +384,7 @@ fn main() -> ExitCode {
     };
     let result = zalor_ui::launch(&options, &waker, model.clone(), Some(desktop));
 
+    service::stopping();
     // Quit (from the tray or the window): `UiApp::on_exit` sent `Command::Shutdown`. Send it again
     // in case the UI never started. The client thread ends and drops its event sender, which ends
     // the model thread.

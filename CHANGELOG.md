@@ -1,5 +1,22 @@
 # Changelog
 
+## Unreleased
+
+### Linux and service managers
+- Works with any init system: systemd, `OpenRC`, runit, s6 and dinit (see `docs/linux.md`).
+- SIGTERM, SIGINT and SIGHUP (logout, `systemctl stop`, `sv down`, Ctrl+C) quit like the tray's
+  Quit, so the chats and settings are saved; a second signal exits at once.
+- Start at login uses a systemd user unit (`zalor.service`, `Type=notify`, watchdog, restart on
+  crash) where the graphical session is a systemd target, and the XDG autostart entry elsewhere.
+  An AppImage's entry now names the `.AppImage` file rather than its temporary mount.
+- Readiness for service managers: `sd_notify` (`READY`, `STATUS` with the connection state,
+  `STOPPING`, `WATCHDOG`), and `--ready-fd N` / `ZALOR_READY_FD` for s6 and dinit.
+- Logs carry syslog priorities when stderr is the journal, so `journalctl -p warning` works.
+- After a suspend (logind or elogind `PrepareForSleep`) or when the network comes back (the
+  network portal, or `NetworkManager`), the connection reconnects at once.
+- A shutdown waits (logind delay inhibitor) for zalor to save and quit.
+- New setting "Lock zalor with the screen": the app lock engages when the desktop locks.
+
 ## 0.1.1-nightly.20261207
 
 - Colour emoji: Noto Color Emoji COLRv1 is bundled and UI-text emoji render in colour.

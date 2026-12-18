@@ -1444,6 +1444,17 @@ impl<P: Platform> Runner<P> {
     }
 
     fn emit(&self, event: ClientEvent) {
+        // `systemctl status` shows the connection (`crate::service`).
+        match &event {
+            ClientEvent::Connection(state) => {
+                crate::service::status(crate::service::connection_text(*state));
+            }
+            ClientEvent::SessionExpired => {
+                crate::service::status("Signed out: the session expired");
+            }
+            ClientEvent::LoggedOut { .. } => crate::service::status("Signed out"),
+            _ => {}
+        }
         emit_to(&self.events, event);
     }
 
@@ -1469,7 +1480,11 @@ impl<P: Platform> Runner<P> {
                     Some(event) => self.realtime_event(event),
                     None => self.realtime_events = None,
                 },
-                _ = resume.tick() => self.check_resume(),
+                _ = resume.tick() => {
+                    // Also the systemd watchdog's proof that this loop runs (`crate::service`).
+                    crate::service::beat();
+                    self.check_resume();
+                }
             }
         }
         self.end_session();
@@ -1965,6 +1980,7 @@ impl<P: Platform> Runner<P> {
             },
             Command::SyncFromPhone => self.start_sync(),
             Command::Reconnect => self.reconnect_now(),
+            Command::NetworkChanged => self.network_changed(),
             Command::CancelSync => {
                 if let Some(cancel) = &self.sync_cancel {
                     let _ = cancel.send(true);

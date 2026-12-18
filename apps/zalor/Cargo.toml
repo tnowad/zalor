@@ -54,7 +54,8 @@ md-5.workspace = true
 zalo-backup.workspace = true
 flate2.workspace = true
 thiserror.workspace = true
-tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
+# `signal`: SIGTERM/SIGINT/SIGHUP quit cleanly (src/signals.rs).
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net", "signal"] }
 log.workspace = true
 qrcode.workspace = true
 # Photos are resized and re-encoded as JPEG before upload (src/real/photo.rs).

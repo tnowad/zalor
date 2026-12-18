@@ -613,6 +613,9 @@ impl UiApp {
             }
             self.call_request(&request);
             self.conversation_request(&request);
+            if request == ShellRequest::LockApp {
+                self.lock_with_screen();
+            }
             let (more, conv) = self.lifecycle.request(request);
             effects.extend(more);
             open = conv.or(open);
@@ -628,6 +631,20 @@ impl UiApp {
         }
         self.sync();
         self.sync_app_prefs(ctx);
+    }
+
+    /// The screen locked ([`ShellRequest::LockApp`]): lock if the setting is on and the signed-in
+    /// account has a passcode. Never opens the set-passcode dialog.
+    fn lock_with_screen(&mut self) {
+        if !self.app_prefs.lock_with_screen {
+            return;
+        }
+        let user = self.model.lock().state().account().map(|a| a.user_id.as_str().to_owned());
+        if let Some(user) = user
+            && self.lock.lock_now(&user, &self.app_prefs.app_lock)
+        {
+            log::info!("app lock engaged with the screen lock");
+        }
     }
 
     /// A notification button for a conversation: "Mark as read" and the inline reply. Neither

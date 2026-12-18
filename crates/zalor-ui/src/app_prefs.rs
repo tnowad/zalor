@@ -154,6 +154,8 @@ pub struct AppPrefs {
     /// Pause other players (and our own voice messages and videos) while a call is connected,
     /// and resume what was paused afterwards.
     pub pause_media_in_calls: bool,
+    /// Engage the app lock when the desktop's screen locks (only with a passcode set).
+    pub lock_with_screen: bool,
     /// Offer stickers matching the typed text (PC's "Sticker suggestions").
     pub sticker_suggest: bool,
     pub mutes: Arc<MuteList>,
@@ -192,6 +194,7 @@ impl Default for AppPrefs {
             autostart: false,
             start_minimized: false,
             pause_media_in_calls: true,
+            lock_with_screen: true,
             sticker_suggest: true,
             desktop_search: true,
             mutes: Arc::default(),

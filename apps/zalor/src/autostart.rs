@@ -1,7 +1,17 @@
 //! "Start zalor when I log in".
 //!
-//! - Linux: an XDG autostart entry, `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop`
-//!   (freedesktop.org Desktop Application Autostart Specification).
+//! - Linux under a systemd user manager with an active `graphical-session.target` (GNOME, KDE
+//!   Plasma and others that start their session through systemd): a user unit,
+//!   `$XDG_CONFIG_HOME/systemd/user/zalor.service` ([`service_unit`]), enabled with
+//!   `systemctl --user enable`. It is `Type=notify`, restarts zalor if it crashes or hangs (the
+//!   watchdog, [`crate::service`]), stops it with the graphical session and keeps its log under
+//!   `journalctl --user -u zalor`. Only a unit zalor wrote ([`UNIT_MARKER`]) is ever changed or
+//!   removed; one the user wrote is left alone.
+//! - Linux otherwise (`OpenRC`, runit, s6, dinit, a window manager session that never starts
+//!   `graphical-session.target`, or `systemctl` failing): an XDG autostart entry,
+//!   `$XDG_CONFIG_HOME/autostart/io.github.tnowad.Zalor.desktop` (freedesktop.org Desktop
+//!   Application Autostart Specification), which every desktop and most session starters read.
+//!   Only one of the two exists at a time, so zalor starts once.
 //! - Flatpak: the same directory is private to the sandbox and never read by the host, so the
 //!   freedesktop `org.freedesktop.portal.Background` interface is used instead ([`set_flatpak`]).
 //! - Snap: start at login is not supported; the Snap confinement has no equivalent portal and the
@@ -87,6 +97,81 @@ pub fn exec_quote(arg: &str) -> String {
     }
     out.push('"');
     out
+}
+
+/// The user unit's file name (`systemctl --user status zalor`).
+pub const UNIT_NAME: &str = "zalor.service";
+/// First line of a unit zalor wrote; a unit without it belongs to the user.
+pub const UNIT_MARKER: &str =
+    "# Written by zalor's \"Start at login\" setting; changes here are replaced.";
+
+/// Quotes one word of an `ExecStart=` line (`systemd.service(5)`, "Command lines"): `%` and `$`
+/// are doubled so no specifier or variable is expanded, and a word with spaces or quotes is
+/// put in double quotes with C escapes.
+pub fn systemd_quote(arg: &str) -> String {
+    let escaped = arg.replace('%', "%%").replace('$', "$$");
+    let special = |c: char| c.is_whitespace() || matches!(c, '"' | '\'' | '\\' | ';');
+    if !escaped.chars().any(special) && !escaped.is_empty() {
+        return escaped;
+    }
+    let mut out = String::from("\"");
+    for c in escaped.chars() {
+        match c {
+            '"' | '\\' => {
+                out.push('\\');
+                out.push(c);
+            }
+            '\n' => out.push_str("\\n"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(c),
+        }
+    }
+    out.push('"');
+    out
+}
+
+/// The systemd user unit for `exe`.
+pub fn service_unit(exe: &Path, minimized: bool) -> String {
+    let mut exec = systemd_quote(&exe.to_string_lossy());
+    if minimized {
+        exec.push(' ');
+        exec.push_str(MINIMIZED_FLAG);
+    }
+    format!(
+        "{UNIT_MARKER}\n\
+         [Unit]\n\
+         Description=zalor, an unofficial Zalo client\n\
+         Documentation=https://github.com/tnowad/zalor\n\
+         # Only inside a graphical session: the window and the tray need its display.\n\
+         Requisite=graphical-session.target\n\
+         After=graphical-session.target\n\
+         PartOf=graphical-session.target\n\
+         \n\
+         [Service]\n\
+         Type=notify\n\
+         NotifyAccess=main\n\
+         ExecStart={exec}\n\
+         Restart=on-failure\n\
+         RestartSec=5s\n\
+         # The client loop proves it runs every few seconds; a hung zalor is restarted.\n\
+         WatchdogSec=60s\n\
+         # SIGTERM quits like the tray's Quit (the chats are saved); helpers left after that\n\
+         # are killed.\n\
+         KillMode=mixed\n\
+         TimeoutStopSec=15s\n\
+         Slice=app-graphical.slice\n\
+         NoNewPrivileges=yes\n\
+         LockPersonality=yes\n\
+         RestrictSUIDSGID=yes\n\
+         \n\
+         [Install]\n\
+         WantedBy=graphical-session.target\n"
+    )
+}
+
+/// `<config home>/systemd/user/zalor.service`.
+pub fn service_unit_path(config_home: &Path) -> PathBuf {
+    config_home.join("systemd").join("user").join(UNIT_NAME)
 }
 
 /// The XDG autostart file's contents for `exe`.
@@ -181,13 +266,23 @@ pub const RUN_KEY: &str = r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run";
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub const RUN_VALUE: &str = "zalor";
 
+/// The program to start at login: the `.AppImage` file itself when running from one
+/// (`$APPIMAGE`; `current_exe` is then a mount point that is gone after the next login), else
+/// the running binary.
+fn program() -> io::Result<PathBuf> {
+    if let Some(image) = std::env::var_os("APPIMAGE").map(PathBuf::from)
+        && image.is_absolute()
+        && image.is_file()
+    {
+        return Ok(image);
+    }
+    std::env::current_exe()
+}
+
 /// Turns start-at-login on or off for the running program.
 pub fn set(enabled: bool, minimized: bool) -> io::Result<()> {
     match sandbox() {
-        None => {
-            let exe = std::env::current_exe()?;
-            platform::set(&exe, enabled, minimized)
-        }
+        None => platform::set(&program()?, enabled, minimized),
         Some(Sandbox::Flatpak) => set_flatpak(enabled, minimized).map_err(io::Error::other),
         Some(Sandbox::Snap) => Err(io::Error::other(
             "start at login is not supported in the Snap package",
@@ -259,8 +354,11 @@ fn set_flatpak(_enabled: bool, _minimized: bool) -> Result<(), String> {
 mod platform {
     use std::io;
     use std::path::Path;
+    use std::process::{Command, Stdio};
 
-    use super::{desktop_entry, desktop_entry_path};
+    use super::{
+        UNIT_MARKER, UNIT_NAME, desktop_entry, desktop_entry_path, service_unit, service_unit_path,
+    };
 
     pub(super) fn set(exe: &Path, enabled: bool, minimized: bool) -> io::Result<()> {
         let config_home = std::env::var_os("XDG_CONFIG_HOME")
@@ -268,7 +366,82 @@ mod platform {
             .map(std::path::PathBuf::from)
             .or_else(|| std::env::var_os("HOME").map(|h| std::path::Path::new(&h).join(".config")))
             .ok_or_else(|| io::Error::other("no home directory"))?;
-        write_entry(&desktop_entry_path(&config_home), exe, enabled, minimized)
+        let entry = desktop_entry_path(&config_home);
+        let unit = service_unit_path(&config_home);
+        let ours = unit_is_ours(&unit);
+        if enabled && unit_wanted(ours) {
+            match enable_unit(&unit, exe, minimized) {
+                Ok(()) => {
+                    log::debug!("start at login: systemd user unit {}", unit.display());
+                    // One way to start is enough.
+                    return write_entry(&entry, exe, false, minimized);
+                }
+                Err(e) => log::warn!(
+                    "cannot use a systemd user unit to start at login ({e}); using the XDG \
+                     autostart entry"
+                ),
+            }
+        }
+        if ours == Some(true) {
+            remove_unit(&unit);
+        }
+        write_entry(&entry, exe, enabled, minimized)
+    }
+
+    /// `Some(true)`: a unit zalor wrote; `Some(false)`: the user's own; `None`: no unit.
+    fn unit_is_ours(path: &Path) -> Option<bool> {
+        let text = std::fs::read_to_string(path).ok()?;
+        Some(text.lines().next() == Some(UNIT_MARKER))
+    }
+
+    /// Whether to start through systemd: a user manager runs and the graphical session is a
+    /// systemd target (not true of every window manager session), and the user has no unit of
+    /// their own by that name.
+    fn unit_wanted(ours: Option<bool>) -> bool {
+        ours != Some(false) && systemctl(&["is-active", "--quiet", "graphical-session.target"])
+    }
+
+    fn systemctl(args: &[&str]) -> bool {
+        Command::new("systemctl")
+            .arg("--user")
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .status()
+            .is_ok_and(|s| s.success())
+    }
+
+    fn enable_unit(path: &Path, exe: &Path, minimized: bool) -> io::Result<()> {
+        let text = service_unit(exe, minimized);
+        if std::fs::read_to_string(path).ok().as_deref() != Some(text.as_str()) {
+            if let Some(dir) = path.parent() {
+                std::fs::create_dir_all(dir)?;
+            }
+            std::fs::write(path, &text)?;
+            if !systemctl(&["daemon-reload"]) {
+                return Err(io::Error::other("systemctl --user daemon-reload failed"));
+            }
+        }
+        if !systemctl(&["enable", UNIT_NAME]) {
+            return Err(io::Error::other("systemctl --user enable failed"));
+        }
+        Ok(())
+    }
+
+    /// Disables and deletes a unit zalor wrote. The running instance is not stopped: only the
+    /// next login changes.
+    fn remove_unit(path: &Path) {
+        let _ = systemctl(&["disable", UNIT_NAME]);
+        match std::fs::remove_file(path) {
+            Ok(()) => {
+                let _ = systemctl(&["daemon-reload"]);
+            }
+            Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                log::warn!("cannot remove {}: {e}", path.display());
+            }
+            Err(_) => {}
+        }
     }
 
     pub(super) fn write_entry(
@@ -386,6 +559,45 @@ mod tests {
         assert_eq!(exec_quote("a\"b"), "\"a\\\"b\"");
         let text = desktop_entry(Path::new("/home/a b/zalor"), true);
         assert!(text.contains("\nExec=\"/home/a b/zalor\" --minimized\n"));
+    }
+
+    #[test]
+    fn the_unit_is_a_notify_service_of_the_graphical_session() {
+        let text = service_unit(Path::new("/usr/bin/zalor-desktop"), true);
+        assert!(text.starts_with(&format!("{UNIT_MARKER}\n[Unit]\n")));
+        for line in [
+            "ExecStart=/usr/bin/zalor-desktop --minimized",
+            "Type=notify",
+            "NotifyAccess=main",
+            "Restart=on-failure",
+            "WatchdogSec=60s",
+            "KillMode=mixed",
+            "PartOf=graphical-session.target",
+            "Requisite=graphical-session.target",
+            "WantedBy=graphical-session.target",
+        ] {
+            assert!(text.lines().any(|l| l == line), "{line}");
+        }
+        let plain = service_unit(Path::new("/usr/bin/zalor-desktop"), false);
+        assert!(
+            plain
+                .lines()
+                .any(|l| l == "ExecStart=/usr/bin/zalor-desktop")
+        );
+        assert_eq!(
+            service_unit_path(Path::new("/home/u/.config")),
+            Path::new("/home/u/.config/systemd/user/zalor.service")
+        );
+    }
+
+    #[test]
+    fn exec_start_words_are_quoted_for_systemd() {
+        assert_eq!(systemd_quote("/usr/bin/zalor"), "/usr/bin/zalor");
+        assert_eq!(systemd_quote("/home/a b/zalor"), "\"/home/a b/zalor\"");
+        // No specifier or variable expansion.
+        assert_eq!(systemd_quote("/x/100%/$HOME"), "/x/100%%/$$HOME");
+        assert_eq!(systemd_quote("/a \"b\""), "\"/a \\\"b\\\"\"");
+        assert_eq!(systemd_quote(""), "\"\"");
     }
 
     #[test]

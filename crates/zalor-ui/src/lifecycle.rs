@@ -229,7 +229,8 @@ impl Lifecycle {
             ShellRequest::ActivationToken(_)
             | ShellRequest::DeclineCall { .. }
             | ShellRequest::MarkRead(_)
-            | ShellRequest::Reply { .. } => (Vec::new(), None),
+            | ShellRequest::Reply { .. }
+            | ShellRequest::LockApp => (Vec::new(), None),
         }
     }
 

@@ -65,6 +65,9 @@ pub enum ShellRequest {
     /// Send `text` to the conversation without showing the window (notification inline reply).
     /// The conversation counts as read afterwards.
     Reply { conv: ConvId, text: String },
+    /// The desktop's screen locked: engage the app lock if a passcode is set. Unlike the
+    /// shortcut, it never opens the dialog to set one, and it does not show the window.
+    LockApp,
 }
 
 /// Whether `token` can be presented: not empty and one line, as the single-instance wire format

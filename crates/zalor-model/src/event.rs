@@ -546,6 +546,11 @@ pub enum Command {
     /// Reconnect to Zalo now: skip the wait before the next retry, or take the realtime
     /// connection back after it stopped (another Zalo Web/PC session took it over).
     Reconnect,
+    /// The machine woke from sleep or its network came back: a connection that is running (up,
+    /// or waiting to retry) reconnects at once instead of waiting for a ping to time out or for
+    /// its retry timer. Unlike [`Command::Reconnect`], a connection that stopped (taken over by
+    /// another session) stays stopped.
+    NetworkChanged,
     /// Tell the others that the account is typing in `conv` (already throttled by
     /// [`crate::State::typing_input`]).
     SendTyping {
