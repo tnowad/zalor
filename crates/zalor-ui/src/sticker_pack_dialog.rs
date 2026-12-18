@@ -114,7 +114,8 @@ impl StickerPackDialog {
                 ui.allocate_space(vec2(width, rows as f32 * ROW));
                 for (i, s) in list.iter().enumerate() {
                     let cell = cell_rect(origin, width, i, 0.0);
-                    if ui.is_rect_visible(cell) && draw_cell(ui, state, cell, s, false, "pack").clicked()
+                    if ui.is_rect_visible(cell)
+                        && draw_cell(ui, state, cell, s, false, "pack").clicked()
                     {
                         out.send = Some(s.clone());
                     }

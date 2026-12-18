@@ -20,6 +20,7 @@ mod backup_ui;
 mod banners;
 mod brand;
 mod call_bar;
+pub mod call_devices_ui;
 mod call_text;
 mod chat_list;
 mod chat_list_menu;
@@ -32,12 +33,12 @@ mod e2ee;
 mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
-mod gif_anim;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod files;
 pub mod fonts;
 mod forward_dialog;
 mod frame_stats;
+mod gif_anim;
 mod group_admin;
 mod group_tools;
 mod hidden_chats;
@@ -58,12 +59,12 @@ mod message_parts;
 mod modal;
 mod model;
 mod msg_select;
-mod noti_center;
 mod multi_actions;
-mod my_docs_ui;
 pub mod mute;
+mod my_docs_ui;
 mod my_profile_ui;
 mod new_group;
+mod noti_center;
 #[cfg(test)]
 mod perf_tests;
 mod picker;
@@ -84,7 +85,6 @@ mod search_panel;
 mod seen_dialog;
 mod send_to;
 mod settings_ui;
-pub mod call_devices_ui;
 mod shell;
 pub mod shortcuts;
 #[cfg(test)]
@@ -93,13 +93,14 @@ mod special_chat;
 mod starred_list;
 mod sticker_pack_dialog;
 pub(crate) mod sticker_view;
-mod todo_ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;
 mod texture;
 pub mod theme;
 mod time_fmt;
+mod todo_ui;
+mod vanish_ui;
 #[cfg(test)]
 mod video_player_tests;
 #[cfg(test)]
@@ -107,7 +108,6 @@ mod video_tests;
 mod video_view;
 #[cfg(not(target_arch = "wasm32"))]
 mod video_viewer;
-mod vanish_ui;
 mod voice;
 mod voice_rec;
 mod welcome;

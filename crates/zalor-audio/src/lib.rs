@@ -15,9 +15,9 @@
 //! - `record`: voice recording (capture buffer, level meter, MP3 encoder); `cpal_in` is the
 //!   microphone.
 
-pub mod devices;
 mod aac;
 mod decode;
+pub mod devices;
 mod format;
 mod ogg_opus;
 mod player;

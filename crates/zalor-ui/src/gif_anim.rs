@@ -130,7 +130,11 @@ impl Frames {
 /// A browser's delay for a GIF frame of `cs` hundredths of a second.
 fn delay_ms(numer: u32, denom: u32) -> u32 {
     let ms = numer.checked_div(denom).unwrap_or(0);
-    if ms <= MIN_DELAY_MS { SLOW_DELAY_MS } else { ms }
+    if ms <= MIN_DELAY_MS {
+        SLOW_DELAY_MS
+    } else {
+        ms
+    }
 }
 
 /// Decodes every frame of the GIF in `bytes`, scaled to `max_side`, up to [`MAX_BYTES`]. `None`
@@ -220,7 +224,11 @@ pub fn cover_uv(picture: egui::Vec2, target: egui::Vec2) -> Rect {
         return Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0));
     }
     let (pa, ta) = (picture.x / picture.y, target.x / target.y);
-    let (fx, fy) = if pa > ta { (ta / pa, 1.0) } else { (1.0, pa / ta) };
+    let (fx, fy) = if pa > ta {
+        (ta / pa, 1.0)
+    } else {
+        (1.0, pa / ta)
+    };
     Rect::from_min_max(
         egui::pos2((1.0 - fx) / 2.0, (1.0 - fy) / 2.0),
         egui::pos2(f32::midpoint(1.0, fx), f32::midpoint(1.0, fy)),
@@ -252,7 +260,11 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
     };
     anim.used = store.frame;
     let now = ctx.input(|i| i.time);
-    #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss, reason = "clamped at 0")]
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "clamped at 0"
+    )]
     let elapsed = ((now - anim.started).max(0.0) * 1000.0) as u64;
     let index = anim.frames.index_at(elapsed);
     if anim.texture.is_none() || anim.shown != index {
@@ -260,12 +272,8 @@ pub fn paint(ui: &Ui, url: &str, rect: Rect, radius: egui::CornerRadius, cover: 
         match &mut anim.texture {
             Some(t) => t.set(image, TextureOptions::LINEAR),
             None => {
-                anim.texture = crate::texture::load(
-                    ctx,
-                    format!("gif:{url}"),
-                    image,
-                    TextureOptions::LINEAR,
-                );
+                anim.texture =
+                    crate::texture::load(ctx, format!("gif:{url}"), image, TextureOptions::LINEAR);
             }
         }
         anim.shown = index;
@@ -319,7 +327,8 @@ mod tests {
             for (shade, ms) in frames {
                 let img = RgbaImage::from_pixel(8, 6, image::Rgba([*shade, 0, 0, 255]));
                 let delay = Delay::from_numer_denom_ms(*ms, 1);
-                enc.encode_frame(Frame::from_parts(img, 0, 0, delay)).unwrap();
+                enc.encode_frame(Frame::from_parts(img, 0, 0, delay))
+                    .unwrap();
             }
         }
         out
@@ -366,9 +375,15 @@ mod tests {
     fn cover_crops_the_longer_side() {
         // A 2:1 picture in a square tile shows its middle half.
         let uv = cover_uv(egui::vec2(200.0, 100.0), egui::vec2(50.0, 50.0));
-        assert_eq!((uv.min.x, uv.max.x, uv.min.y, uv.max.y), (0.25, 0.75, 0.0, 1.0));
+        assert_eq!(
+            (uv.min.x, uv.max.x, uv.min.y, uv.max.y),
+            (0.25, 0.75, 0.0, 1.0)
+        );
         let uv = cover_uv(egui::vec2(100.0, 200.0), egui::vec2(50.0, 50.0));
-        assert_eq!((uv.min.x, uv.max.x, uv.min.y, uv.max.y), (0.0, 1.0, 0.25, 0.75));
+        assert_eq!(
+            (uv.min.x, uv.max.x, uv.min.y, uv.max.y),
+            (0.0, 1.0, 0.25, 0.75)
+        );
     }
 
     #[test]

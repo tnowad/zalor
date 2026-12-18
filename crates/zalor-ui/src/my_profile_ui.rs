@@ -17,7 +17,9 @@ use egui::{
     Align, Color32, Context, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, TextureHandle, Ui,
     vec2,
 };
-use zalor_model::my_profile::{AvatarProblem, MIN_BIRTH_YEAR, check_avatar, days_in, max_birth_year};
+use zalor_model::my_profile::{
+    AvatarProblem, MIN_BIRTH_YEAR, check_avatar, days_in, max_birth_year,
+};
 use zalor_model::{Crop, Date, EditFailure, EditProblem, Gender, ProfileEdit, State, UserMode};
 
 use crate::attach::pick::{self, PickKind};
@@ -252,9 +254,9 @@ impl EditDialog {
             .map(|a| a.display_name.clone())
             .unwrap_or_default();
         let mine = state.my_profile().profile();
-        let (day, month, year) = mine.birthday.map_or((0, 0, 0), |b| {
-            (b.day, b.month, b.year.map_or(0, i32::from))
-        });
+        let (day, month, year) = mine
+            .birthday
+            .map_or((0, 0, 0), |b| (b.day, b.month, b.year.map_or(0, i32::from)));
         Self {
             initial: (name.clone(), mine.gender, day, month, year),
             name,
@@ -271,7 +273,13 @@ impl EditDialog {
     }
 
     fn current(&self) -> (String, Option<Gender>, u8, u8, i32) {
-        (self.name.clone(), self.gender, self.day, self.month, self.year)
+        (
+            self.name.clone(),
+            self.gender,
+            self.day,
+            self.month,
+            self.year,
+        )
     }
 
     /// Something was changed and the name is not empty (`enableConfirm`).
@@ -280,7 +288,10 @@ impl EditDialog {
     }
 
     fn can_save(&self) -> bool {
-        self.dirty() && !zalor_model::my_profile::clean_name(&self.name).trim().is_empty()
+        self.dirty()
+            && !zalor_model::my_profile::clean_name(&self.name)
+                .trim()
+                .is_empty()
     }
 
     fn edit(&self) -> ProfileEdit {
@@ -346,10 +357,14 @@ impl EditDialog {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 6.0;
                 if self.confirm {
-                    ui.label(RichText::new(t("myprofile.save_ask")).size(15.0).color(p.text));
+                    ui.label(
+                        RichText::new(t("myprofile.save_ask"))
+                            .size(15.0)
+                            .color(p.text),
+                    );
                     ui.add_space(8.0);
                     ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-    #[allow(clippy::too_many_lines)]
+                        #[allow(clippy::too_many_lines)]
                         if ui
                             .add_enabled(
                                 !saving,
@@ -422,10 +437,9 @@ impl EditDialog {
                 }
                 ui.add_space(8.0);
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    let button = egui::Button::new(
-                        RichText::new(t("myprofile.update")).color(p.on_primary),
-                    )
-                    .fill(p.primary);
+                    let button =
+                        egui::Button::new(RichText::new(t("myprofile.update")).color(p.on_primary))
+                            .fill(p.primary);
                     if ui.add_enabled(self.can_save() && !saving, button).clicked() {
                         out.save = true;
                     }
@@ -451,8 +465,20 @@ impl EditDialog {
             } else {
                 31
             };
-            changed |= pick_number(ui, "zalor-dob-day", t("myprofile.day"), &mut self.day, 1..=days);
-            changed |= pick_number(ui, "zalor-dob-month", t("myprofile.month"), &mut self.month, 1..=12);
+            changed |= pick_number(
+                ui,
+                "zalor-dob-day",
+                t("myprofile.day"),
+                &mut self.day,
+                1..=days,
+            );
+            changed |= pick_number(
+                ui,
+                "zalor-dob-month",
+                t("myprofile.month"),
+                &mut self.month,
+                1..=12,
+            );
             let mut year = self.year;
             egui::ComboBox::from_id_salt("zalor-dob-year")
                 .width(90.0)
@@ -674,8 +700,10 @@ impl AvatarDialog {
                 if let Some((loaded, texture)) = &self.picture {
                     let (w, h) = (loaded.width, loaded.height);
                     ui.vertical_centered(|ui| {
-                        let (rect, response) = ui
-                            .allocate_exact_size(vec2(CROP_SIDE, CROP_SIDE), Sense::click_and_drag());
+                        let (rect, response) = ui.allocate_exact_size(
+                            vec2(CROP_SIDE, CROP_SIDE),
+                            Sense::click_and_drag(),
+                        );
                         let crop = Crop::zoomed(w, h, self.zoom, self.cx, self.cy);
                         if let Some(texture) = texture {
                             paint_crop(ui, rect, texture, crop, (w, h));
@@ -718,7 +746,10 @@ impl AvatarDialog {
                         out.cancel = true;
                     }
                     if ui
-                        .add_enabled(!busy_picking && !saving, egui::Button::new(t("myprofile.choose_photo")))
+                        .add_enabled(
+                            !busy_picking && !saving,
+                            egui::Button::new(t("myprofile.choose_photo")),
+                        )
                         .clicked()
                     {
                         out.choose = true;
@@ -738,11 +769,18 @@ fn paint_crop(ui: &Ui, rect: Rect, texture: &TextureHandle, crop: Crop, size: (u
     let (w, h) = (size.0 as f32, size.1 as f32);
     let uv = Rect::from_min_max(
         Pos2::new(crop.x as f32 / w, crop.y as f32 / h),
-        Pos2::new((crop.x + crop.side) as f32 / w, (crop.y + crop.side) as f32 / h),
+        Pos2::new(
+            (crop.x + crop.side) as f32 / w,
+            (crop.y + crop.side) as f32 / h,
+        ),
     );
     let painter = ui.painter_at(rect);
     painter.image(texture.id(), rect, uv, Color32::WHITE);
-    painter.circle_stroke(rect.center(), CROP_SIDE / 2.0 - 1.0, Stroke::new(2.0, Color32::WHITE));
+    painter.circle_stroke(
+        rect.center(),
+        CROP_SIDE / 2.0 - 1.0,
+        Stroke::new(2.0, Color32::WHITE),
+    );
     painter.rect_stroke(
         rect,
         0.0,
@@ -769,11 +807,19 @@ pub fn mode_picker(ui: &mut Ui, state: &State) -> Option<UserMode> {
             },
         );
         for (mode, key, colour) in [
-            (UserMode::Available, "myprofile.mode_online", Color32::from_rgb(0x2b, 0xb6, 0x73)),
+            (
+                UserMode::Available,
+                "myprofile.mode_online",
+                Color32::from_rgb(0x2b, 0xb6, 0x73),
+            ),
             (UserMode::Busy, "myprofile.mode_busy", p.error),
         ] {
             let text = RichText::new(format!("\u{25CF} {}", t(key)));
-            let text = if current == mode { text.color(colour) } else { text };
+            let text = if current == mode {
+                text.color(colour)
+            } else {
+                text
+            };
             if ui.selectable_label(current == mode, text).clicked() {
                 picked = Some(mode);
             }
@@ -893,10 +939,7 @@ mod tests {
             inspect(png(200, 400)).err(),
             Some(LoadError::Problem(AvatarProblem::TooSmallPicture))
         );
-        assert_eq!(
-            inspect(vec![7; 20_000]).err(),
-            Some(LoadError::Unreadable)
-        );
+        assert_eq!(inspect(vec![7; 20_000]).err(), Some(LoadError::Unreadable));
     }
 
     #[test]

@@ -669,9 +669,12 @@ mod tests {
             url: Some("https://s/5".into()),
             ..StickerInfo::default()
         };
-        let Some(Command::SendSticker { local_id, .. }) =
-            s.send_sticker(&g, sticker.clone(), crate::sticker::StickerSource::Panel, Timestamp(10))
-        else {
+        let Some(Command::SendSticker { local_id, .. }) = s.send_sticker(
+            &g,
+            sticker.clone(),
+            crate::sticker::StickerSource::Panel,
+            Timestamp(10),
+        ) else {
             panic!("expected SendSticker");
         };
         assert!(matches!(
@@ -803,8 +806,14 @@ mod tests {
     #[test]
     fn typing_a_keyword_asks_for_suggestions_once() {
         let (mut s, _) = state();
-        assert_eq!(s.suggest_stickers_for("hello"), [Command::LoadSuggestKeywords]);
-        assert!(s.suggest_stickers_for("hello").is_empty(), "keywords asked once");
+        assert_eq!(
+            s.suggest_stickers_for("hello"),
+            [Command::LoadSuggestKeywords]
+        );
+        assert!(
+            s.suggest_stickers_for("hello").is_empty(),
+            "keywords asked once"
+        );
         s.apply(ClientEvent::SuggestKeywordsLoaded {
             keywords: vec!["hello".into()],
             max_words: 2,
@@ -846,9 +855,19 @@ mod tests {
                 id,
                 ..StickerInfo::default()
             };
-            s.send_sticker(&g, sticker, crate::sticker::StickerSource::Panel, Timestamp(10));
+            s.send_sticker(
+                &g,
+                sticker,
+                crate::sticker::StickerSource::Panel,
+                Timestamp(10),
+            );
         }
-        let ids: Vec<u64> = s.composer().recent_stickers().iter().map(|i| i.id).collect();
+        let ids: Vec<u64> = s
+            .composer()
+            .recent_stickers()
+            .iter()
+            .map(|i| i.id)
+            .collect();
         assert_eq!(ids, [1, 2]);
     }
 

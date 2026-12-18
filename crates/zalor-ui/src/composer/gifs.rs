@@ -103,10 +103,8 @@ fn body(
         .show(ui, |ui| {
             let p = crate::theme::palette(ui);
             if let Some(title) = title {
-                let (rect, _) = ui.allocate_exact_size(
-                    vec2(ui.available_width(), LABEL),
-                    Sense::hover(),
-                );
+                let (rect, _) =
+                    ui.allocate_exact_size(vec2(ui.available_width(), LABEL), Sense::hover());
                 ui.painter().text(
                     pos2(rect.left() + 10.0, rect.center().y),
                     Align2::LEFT_CENTER,
@@ -148,7 +146,10 @@ fn body(
                 }
             }
             if feed.loading() {
-                let at = pos2(origin.x + width / 2.0, origin.y + rows as f32 * row_h + 18.0);
+                let at = pos2(
+                    origin.x + width / 2.0,
+                    origin.y + rows as f32 * row_h + 18.0,
+                );
                 egui::Spinner::new().paint_at(ui, Rect::from_center_size(at, vec2(22.0, 22.0)));
             }
         });
@@ -184,7 +185,10 @@ fn search_row(ui: &mut Ui, state: &State, me: &mut GifPanel, requests: &mut Vec<
     if busy {
         egui::Spinner::new().paint_at(
             ui,
-            Rect::from_center_size(pos2(inner.right() - 14.0, inner.center().y), vec2(14.0, 14.0)),
+            Rect::from_center_size(
+                pos2(inner.right() - 14.0, inner.center().y),
+                vec2(14.0, 14.0),
+            ),
         );
     } else if !me.search.is_empty() {
         let x = Rect::from_center_size(
@@ -234,9 +238,13 @@ fn empty(ui: &mut Ui, failed: bool) {
                 .color(p.text_secondary),
         );
         ui.label(
-            egui::RichText::new(t(if failed { "gif.failed" } else { "gif.not_found" }))
-                .size(14.0)
-                .color(p.text_secondary),
+            egui::RichText::new(t(if failed {
+                "gif.failed"
+            } else {
+                "gif.not_found"
+            }))
+            .size(14.0)
+            .color(p.text_secondary),
         );
     });
 }
@@ -251,12 +259,11 @@ fn tile(ui: &mut Ui, state: &State, gif: &GifItem, rect: Rect) -> egui::Response
     let p = crate::theme::palette(ui);
     let radius = CornerRadius::same(2);
     ui.painter().rect_filled(rect, radius, p.divider);
-    let animated = response.hovered()
-        && {
-            // Asks for the file; the animation appears once it is decoded.
-            let _ = crate::media::texture(ui, state, &gif.normal_url);
-            crate::gif_anim::paint(ui, &gif.normal_url, rect, radius, true)
-        };
+    let animated = response.hovered() && {
+        // Asks for the file; the animation appears once it is decoded.
+        let _ = crate::media::texture(ui, state, &gif.normal_url);
+        crate::gif_anim::paint(ui, &gif.normal_url, rect, radius, true)
+    };
     if !animated {
         let url = if gif.preview_url.is_empty() {
             &gif.normal_url

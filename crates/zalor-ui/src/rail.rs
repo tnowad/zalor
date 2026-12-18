@@ -99,7 +99,8 @@ pub fn show(
             let dot = center + vec2(14.0, 14.0);
             ui.painter().circle_filled(dot, 7.0, p.rail_bg);
             ui.painter().circle_filled(dot, 5.0, p.error);
-            ui.painter().hline(dot.x - 3.0..=dot.x + 3.0, dot.y, (1.5, p.on_primary));
+            ui.painter()
+                .hline(dot.x - 3.0..=dot.x + 3.0, dot.y, (1.5, p.on_primary));
         }
     }
 

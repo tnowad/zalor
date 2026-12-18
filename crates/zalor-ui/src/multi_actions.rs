@@ -86,10 +86,7 @@ pub fn refusal_text(refusal: RecallRefusal) -> Option<String> {
             "recall.expired",
             &[(
                 "t",
-                &recall::window_text(
-                    recall::RECALL_MAX_MS / 1000,
-                    i18n::language() == Lang::Vi,
-                ),
+                &recall::window_text(recall::RECALL_MAX_MS / 1000, i18n::language() == Lang::Vi),
             )],
         )),
         RecallRefusal::TooMany => Some(tf(

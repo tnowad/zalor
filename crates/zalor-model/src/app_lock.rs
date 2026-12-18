@@ -160,7 +160,10 @@ pub enum Verdict {
     /// Wrong; further attempts are allowed.
     Wrong,
     /// Too many tries (or still locked): nothing is accepted until `until_ms`.
-    Locked { until_ms: i64, multiplier: u32 },
+    Locked {
+        until_ms: i64,
+        multiplier: u32,
+    },
 }
 
 impl Lockout {

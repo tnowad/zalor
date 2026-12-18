@@ -3,17 +3,17 @@
 mod attach;
 mod call_group;
 pub(crate) mod contacts;
-mod group_admin;
 mod gif;
+mod group_admin;
 mod link;
 mod list_actions;
+mod msg_actions;
+mod my_profile;
 mod notices;
 #[cfg(test)]
 mod notices_tests;
-mod msg_actions;
-mod recall;
 mod privacy;
-mod my_profile;
+mod recall;
 mod row_extras;
 mod segments;
 mod snapshot;
@@ -1080,7 +1080,9 @@ impl State {
                 sticker: self.pending_stickers.get(&local_id)?.0.clone(),
                 source: self.pending_stickers.get(&local_id)?.1.clone(),
             },
-            MessageBody::Attachment(a) if matches!(a.kind, crate::domain::AttachmentKind::Gif { .. }) => {
+            MessageBody::Attachment(a)
+                if matches!(a.kind, crate::domain::AttachmentKind::Gif { .. }) =>
+            {
                 Command::Gif(crate::gif::GifCommand::Send {
                     conv: conv.clone(),
                     local_id,

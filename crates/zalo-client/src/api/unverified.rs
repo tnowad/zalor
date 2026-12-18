@@ -200,7 +200,10 @@ impl ApiCall for SendSticker {
     type Response = SendResult;
 
     fn params(&self, info: &ClientInfo) -> Option<Params> {
-        Some(sticker_params(self.sticker, &self.source, self.client_id, info).with("toid", self.toid.as_str()))
+        Some(
+            sticker_params(self.sticker, &self.source, self.client_id, info)
+                .with("toid", self.toid.as_str()),
+        )
     }
 }
 
@@ -226,7 +229,10 @@ impl ApiCall for SendGroupSticker {
     type Response = SendResult;
 
     fn params(&self, info: &ClientInfo) -> Option<Params> {
-        Some(sticker_params(self.sticker, &self.source, self.client_id, info).with("grid", self.grid.as_str()))
+        Some(
+            sticker_params(self.sticker, &self.source, self.client_id, info)
+                .with("grid", self.grid.as_str()),
+        )
     }
 }
 

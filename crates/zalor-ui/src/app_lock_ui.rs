@@ -387,15 +387,23 @@ impl AppLock {
                 // "Log out", bottom centre: the way out of a forgotten passcode.
                 let bottom = ui.max_rect().center_bottom() - vec2(0.0, 28.0);
                 let link = egui::Rect::from_center_size(bottom, vec2(120.0, 24.0));
-                let response = ui.interact(link, Id::NULL.with("zalor-lock-logout"), Sense::click());
+                let response =
+                    ui.interact(link, Id::NULL.with("zalor-lock-logout"), Sense::click());
                 ui.painter().text(
                     link.center(),
                     egui::Align2::CENTER_CENTER,
                     t("applock.logout"),
                     theme::semibold(13.0),
-                    if response.hovered() { p.primary } else { p.text_secondary },
+                    if response.hovered() {
+                        p.primary
+                    } else {
+                        p.text_secondary
+                    },
                 );
-                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                if response
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .clicked()
+                {
                     self.logout_confirm = true;
                 }
             });
@@ -440,38 +448,42 @@ impl AppLock {
         let busy = self.check.is_some();
         let enabled = !locked_out && !busy;
         let mut submit = false;
-        ui.allocate_ui_with_layout(vec2(320.0, 36.0), Layout::left_to_right(Align::Center), |ui| {
-            let field = ui.add_enabled(
-                enabled,
-                egui::TextEdit::singleline(&mut self.input)
-                    .password(true)
-                    .char_limit(PASSCODE_LEN)
-                    .hint_text(t("applock.ph_unlock"))
-                    .desired_width(200.0)
-                    .margin(egui::Margin::symmetric(10, 8)),
-            );
-            if field.changed() {
-                // Typing clears the red border, not the message (`_resetAlertMessage`).
-                self.alert = false;
-            }
-            if field.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
-                submit = true;
-            }
-            if enabled && !field.has_focus() && self.check.is_none() && !self.logout_confirm {
-                field.request_focus();
-            }
-            let ready = enabled && is_well_formed(&self.input);
-            if ui
-                .add_enabled(
-                    ready,
-                    crate::login::primary_button(t("applock.unlock"))
-                        .min_size(vec2(96.0, 36.0)),
-                )
-                .clicked()
-            {
-                submit = true;
-            }
-        });
+        ui.allocate_ui_with_layout(
+            vec2(320.0, 36.0),
+            Layout::left_to_right(Align::Center),
+            |ui| {
+                let field = ui.add_enabled(
+                    enabled,
+                    egui::TextEdit::singleline(&mut self.input)
+                        .password(true)
+                        .char_limit(PASSCODE_LEN)
+                        .hint_text(t("applock.ph_unlock"))
+                        .desired_width(200.0)
+                        .margin(egui::Margin::symmetric(10, 8)),
+                );
+                if field.changed() {
+                    // Typing clears the red border, not the message (`_resetAlertMessage`).
+                    self.alert = false;
+                }
+                if field.has_focus() && ui.input(|i| i.key_pressed(Key::Enter)) {
+                    submit = true;
+                }
+                if enabled && !field.has_focus() && self.check.is_none() && !self.logout_confirm {
+                    field.request_focus();
+                }
+                let ready = enabled && is_well_formed(&self.input);
+                if ui
+                    .add_enabled(
+                        ready,
+                        crate::login::primary_button(t("applock.unlock"))
+                            .min_size(vec2(96.0, 36.0)),
+                    )
+                    .clicked()
+                {
+                    submit = true;
+                }
+            },
+        );
         if submit {
             self.submit(entry);
         }
@@ -684,7 +696,13 @@ impl Dialog {
                 } else {
                     self.field(ui, 0, t("applock.label_new"), t("applock.ph_new"), width);
                     ui.add_space(8.0);
-                    self.field(ui, 1, t("applock.label_verify"), t("applock.ph_verify"), width);
+                    self.field(
+                        ui,
+                        1,
+                        t("applock.label_verify"),
+                        t("applock.ph_verify"),
+                        width,
+                    );
                 }
                 ui.add_space(6.0);
                 if let Some(secs) = locked_secs {
@@ -717,8 +735,7 @@ impl Dialog {
                         t("applock.btn_set")
                     };
                     let button = if self.remove {
-                        egui::Button::new(RichText::new(label).color(Color32::WHITE))
-                            .fill(p.error)
+                        egui::Button::new(RichText::new(label).color(Color32::WHITE)).fill(p.error)
                     } else {
                         crate::login::primary_button(label)
                     };
@@ -910,7 +927,11 @@ mod tests {
         let d = lock.dialog.as_mut().expect("open");
         d.again = "1234".into();
         lock.submit_dialog("42", &store);
-        let rx = lock.dialog.as_mut().and_then(|d| d.job.take()).expect("job");
+        let rx = lock
+            .dialog
+            .as_mut()
+            .and_then(|d| d.job.take())
+            .expect("job");
         let Ok(Job::Derived(entry)) = rx.recv_timeout(Duration::from_secs(30)) else {
             panic!("no credential");
         };
@@ -931,7 +952,11 @@ mod tests {
         for n in 0..5 {
             lock.dialog.as_mut().expect("open").first = "9999".into();
             lock.submit_dialog("42", &store);
-            let rx = lock.dialog.as_mut().and_then(|d| d.job.take()).expect("job");
+            let rx = lock
+                .dialog
+                .as_mut()
+                .and_then(|d| d.job.take())
+                .expect("job");
             let Ok(Job::Checked(verdict)) = rx.recv_timeout(Duration::from_secs(30)) else {
                 panic!("no verdict");
             };
@@ -939,7 +964,11 @@ mod tests {
         }
         lock.dialog.as_mut().expect("open").first = "9999".into();
         lock.submit_dialog("42", &store);
-        let rx = lock.dialog.as_mut().and_then(|d| d.job.take()).expect("job");
+        let rx = lock
+            .dialog
+            .as_mut()
+            .and_then(|d| d.job.take())
+            .expect("job");
         let Ok(Job::Checked(Verdict::Locked { multiplier: 1, .. })) =
             rx.recv_timeout(Duration::from_secs(30))
         else {

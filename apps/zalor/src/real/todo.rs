@@ -14,6 +14,7 @@
 
 use std::sync::Arc;
 
+use rand_core::RngCore as _;
 use zalo_client::api::SendGroupText;
 use zalo_client::api::todo::{
     CreateTodo, DATE_CUSTOM, DATE_NONE, DeleteTodo, DingTodo, GetTodo, NewTodo, SRC_EMPTY_SCREEN,
@@ -21,7 +22,6 @@ use zalo_client::api::todo::{
 };
 use zalo_client::api::unverified::SendText;
 use zalo_client::{Error, SignedPlainCodec, Transport};
-use rand_core::RngCore as _;
 use zalo_realtime::ThreadKind;
 use zalor_model::{
     Assignee, ClientEvent, MsgId, NewTask, Task, TodoCommand, TodoEvent, TodoNotice, TodoStatus,
@@ -309,7 +309,10 @@ pub(super) fn start<T: Transport + 'static, P: super::Platform>(
         let Some(setting) = setting else {
             return;
         };
-        emit(&live, TodoEvent::Enabled(Setting::of(Some(&setting)).enabled));
+        emit(
+            &live,
+            TodoEvent::Enabled(Setting::of(Some(&setting)).enabled),
+        );
         *live
             .task_setting
             .lock()

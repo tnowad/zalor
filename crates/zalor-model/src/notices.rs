@@ -154,7 +154,9 @@ impl NoticeStore {
                 };
             }
         } else {
-            let at = self.reactions.partition_point(|r| r.updated >= item.updated);
+            let at = self
+                .reactions
+                .partition_point(|r| r.updated >= item.updated);
             self.reactions.insert(at, item);
         }
         self.reactions.truncate(MAX_REACTIONS);
