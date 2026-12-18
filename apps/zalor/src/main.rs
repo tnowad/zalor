@@ -40,6 +40,7 @@ mod signals;
 mod single_instance;
 mod sound;
 mod start_guard;
+mod storage;
 mod system;
 mod tray;
 mod video;
@@ -265,6 +266,7 @@ fn main() -> ExitCode {
                 }
             });
     }
+    real::file_prefs::set(&loaded.files);
     let settings = SharedSettings::new(loaded, config_dir.clone());
     if let Err(e) = launch::spawn_worker(launch_rx, shell.clone(), settings.clone()) {
         log::warn!("later launches cannot be handled: {e}");
@@ -342,6 +344,9 @@ fn main() -> ExitCode {
     }
     if let Some(system) = system {
         integration = integration.with_system(system);
+    }
+    if let Some(dirs) = storage::Dirs::system() {
+        integration = integration.with_storage(storage::StorageRunner::new(dirs, waker.clone()));
     }
     if let Some(guard) = start_guard {
         integration = integration.with_start_guard(guard);

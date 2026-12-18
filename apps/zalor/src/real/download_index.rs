@@ -64,6 +64,16 @@ impl DownloadIndex {
         );
     }
 
+    /// Every entry: the URL, and where the file went.
+    pub fn entries(&self) -> impl Iterator<Item = (&str, &Entry)> {
+        self.files.iter().map(|(url, e)| (url.as_str(), e))
+    }
+
+    /// Drops the entry of `url` (the caller deletes the file).
+    pub fn forget(&mut self, url: &str) -> Option<Entry> {
+        self.files.remove(url)
+    }
+
     /// Drops the entries past their shelf life and those whose file is gone; returns the files
     /// of expired kept entries, for the caller to delete.
     pub fn prune(&mut self, now_ms: u64) -> Vec<PathBuf> {

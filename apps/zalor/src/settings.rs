@@ -78,6 +78,9 @@ pub struct Settings {
     /// The app-lock ("Zalo Lock") passcodes by account id: a salted PBKDF2 hash each, never the
     /// passcode (see `zalor_model::app_lock`). The lockout counter is not stored.
     pub app_lock: zalor_model::app_lock::LockStore,
+    /// Where files are saved, auto-download and the extensions that open without asking
+    /// (Settings → Data & storage).
+    pub files: zalor_model::storage::FilePrefs,
 }
 
 impl Settings {
@@ -118,6 +121,7 @@ impl Settings {
             keyring: self.store_in_keyring,
             login_storage: login_storage(),
             app_lock: std::sync::Arc::new(self.app_lock.clone()),
+            files: self.files.clone(),
         }
     }
 
@@ -142,6 +146,7 @@ impl Settings {
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
         self.app_lock = (*prefs.app_lock).clone();
+        self.files = prefs.files.clone();
         self.sticker_suggest = prefs.sticker_suggest;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
@@ -218,6 +223,7 @@ impl Default for Settings {
             window: zalor_ui::WindowState::default(),
             store_in_keyring: true,
             app_lock: zalor_model::app_lock::LockStore::default(),
+            files: zalor_model::storage::FilePrefs::default(),
         }
     }
 }
@@ -420,6 +426,11 @@ mod tests {
                 );
                 store
             },
+            files: zalor_model::storage::FilePrefs {
+                auto_download: false,
+                save_dir: Some("/srv/zalo files".into()),
+                trusted_extensions: vec!["appimage".into()],
+            },
         };
         save(&dir, &settings).unwrap();
         // Private to the user, and no passcode in it.
@@ -441,6 +452,10 @@ mod tests {
             settings.app_prefs().app_lock.get("42"),
             settings.app_lock.get("42")
         );
+        assert_eq!(settings.app_prefs().files, settings.files);
+        let mut copy = Settings::default();
+        copy.set_app_prefs(&settings.app_prefs());
+        assert_eq!(copy.files, settings.files);
         assert_eq!(load(&dir), settings);
         assert!(!dir.join("settings.json.tmp").exists());
         fs::remove_dir_all(&dir).unwrap();

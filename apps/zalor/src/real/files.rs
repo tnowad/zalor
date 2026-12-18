@@ -61,7 +61,10 @@ pub(super) fn unique_path(dir: &Path, name: &str) -> PathBuf {
         .unwrap_or(first)
 }
 
-async fn fetch<T: Transport + 'static>(live: &Live<T>, url: &str) -> Result<Vec<u8>, String> {
+pub(super) async fn fetch<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+) -> Result<Vec<u8>, String> {
     // An E2EE file (`?e2esession=<key>`) is fetched without its key and decrypted.
     let (target, key) = super::e2ee::media_target(url)?;
     let body = fetch_plain(live, &target).await?;
@@ -170,7 +173,10 @@ fn now_ms() -> u64 {
 
 /// The file `url` was downloaded to before, if the index still has it. Expired kept files are
 /// deleted on the way ([`download_index::SHELF_LIFE_MS`]).
-async fn known_file<T: Transport + 'static>(live: &Live<T>, url: &str) -> Option<PathBuf> {
+pub(super) async fn known_file<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+) -> Option<PathBuf> {
     let root = live.sync_root.clone()?;
     let (uid, url) = (live.uid.clone(), url.to_owned());
     tokio::task::spawn_blocking(move || {
@@ -190,7 +196,7 @@ async fn known_file<T: Transport + 'static>(live: &Live<T>, url: &str) -> Option
 }
 
 /// Records a downloaded file in the index (`saved`: it is in the user's own folder).
-fn remember<T>(live: &Live<T>, url: &str, path: &Path, size: u64, saved: bool) {
+pub(super) fn remember<T>(live: &Live<T>, url: &str, path: &Path, size: u64, saved: bool) {
     let Some(root) = live.sync_root.as_deref() else {
         return;
     };

@@ -1,0 +1,680 @@
+//! Data and storage management: measuring what zalor keeps on disk and deleting what the user
+//! asks to ("Data & storage" in Settings; `docs/re/storage-management.md`).
+//!
+//! Zalo PC splits its data folder into conversation data (the media of chats), the Zalo Received
+//! Files folder, cache, system data and other accounts' data. zalor's storage maps onto the same
+//! five parts:
+//!
+//! | Part | Zalo PC | zalor |
+//! |---|---|---|
+//! | chat data | `media/<uid>/` photos, videos, files, voice | `<data>/media/<uid>/ZaloDownloads/`: files opened, auto-downloaded or kept (`real::download_index`) |
+//! | saved files | `Zalo Received Files` (ZARF) | files saved to the user's own folder; counted, never deleted |
+//! | cache | Chromium cache, `Zalo Temp`, stickers, the search index | `<cache>/media` (pictures and avatars), `<cache>/resp_cache`, `<tmp>/zalor` (videos), `sticker-store/`, `search-index/` |
+//! | system data | databases, settings | `chat-cache/`, `list-cache/`, `settings-cache/`, drafts, to-dos, sessions, keys, settings |
+//! | other accounts | `<other uid>` folders | every per-account file of an account that is not signed in; its login and keys stay |
+//!
+//! Everything here is plain file work on a [`Dirs`], so the tests run on a temporary directory.
+
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError};
+
+use zalor_model::storage::{ConvKind, ConvUsage, StorageReport};
+use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
+use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
+
+use crate::real::download_index;
+
+/// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
+const CACHE_PER_ACCOUNT: [&str; 2] = ["search-index", "sticker-store"];
+/// Directories of `<data>` that hold one `<uid>.json` per account and are system data.
+const SYSTEM_PER_ACCOUNT: [&str; 6] = [
+    "chat-cache",
+    "list-cache",
+    "settings-cache",
+    "drafts",
+    "todo",
+    "download-index",
+];
+
+/// Where zalor keeps things.
+#[derive(Clone, Debug)]
+pub struct Dirs {
+    /// `session::data_dir()`.
+    pub data: PathBuf,
+    /// The XDG cache directory (`media/`, `resp_cache/`).
+    pub cache: PathBuf,
+    /// Where videos for the in-app player and files being opened go (`<tmp>/zalor`).
+    pub temp: PathBuf,
+}
+
+impl Dirs {
+    /// The real directories; `None` without a home directory.
+    pub fn system() -> Option<Self> {
+        let project = directories::ProjectDirs::from("", "", "zalor")?;
+        Some(Self {
+            data: project.data_dir().to_path_buf(),
+            cache: project.cache_dir().to_path_buf(),
+            temp: std::env::temp_dir().join("zalor"),
+        })
+    }
+}
+
+/// A plain account id, never a path.
+fn plain(uid: &str) -> bool {
+    !uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+// ---- measuring -------------------------------------------------------------------------------
+
+/// The size of a file, or of everything under a directory. Missing paths and symbolic links
+/// count as nothing.
+fn size_of(path: &Path) -> u64 {
+    let Ok(meta) = fs::symlink_metadata(path) else {
+        return 0;
+    };
+    if meta.is_file() {
+        return meta.len();
+    }
+    if !meta.is_dir() {
+        return 0;
+    }
+    fs::read_dir(path).map_or(0, |entries| {
+        entries.flatten().map(|e| size_of(&e.path())).sum()
+    })
+}
+
+/// Deletes a file or a directory tree; returns the bytes it held. A missing path is fine.
+fn remove_counted(path: &Path) -> io::Result<u64> {
+    let bytes = size_of(path);
+    let result = match fs::symlink_metadata(path) {
+        Ok(m) if m.is_dir() => fs::remove_dir_all(path),
+        Ok(_) => fs::remove_file(path),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(0),
+        Err(e) => Err(e),
+    };
+    result.map(|()| bytes)
+}
+
+/// The names (without `.json`) of the per-account files in `<data>/<dir>`.
+fn account_files(data: &Path, dir: &str) -> Vec<(String, PathBuf)> {
+    let Ok(entries) = fs::read_dir(data.join(dir)) else {
+        return Vec::new();
+    };
+    entries
+        .flatten()
+        .filter_map(|e| {
+            let name = e.file_name().to_string_lossy().into_owned();
+            let uid = name.strip_suffix(".json").unwrap_or(&name).to_owned();
+            plain(&uid).then(|| (uid, e.path()))
+        })
+        .collect()
+}
+
+/// Every account that has data here: the ids of the per-account files and of `media/<uid>`.
+fn known_accounts(data: &Path) -> HashSet<String> {
+    let mut found: HashSet<String> = CACHE_PER_ACCOUNT
+        .iter()
+        .chain(&SYSTEM_PER_ACCOUNT)
+        .flat_map(|dir| account_files(data, dir))
+        .map(|(uid, _)| uid)
+        .collect();
+    if let Ok(entries) = fs::read_dir(data.join("media")) {
+        found.extend(
+            entries
+                .flatten()
+                .map(|e| e.file_name().to_string_lossy().into_owned())
+                .filter(|n| plain(n)),
+        );
+    }
+    found
+}
+
+/// Everything `uid` has on disk besides its login and keys.
+fn account_paths(data: &Path, uid: &str) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = CACHE_PER_ACCOUNT
+        .iter()
+        .chain(&SYSTEM_PER_ACCOUNT)
+        .map(|dir| data.join(dir).join(format!("{uid}.json")))
+        .collect();
+    paths.push(data.join("media").join(uid));
+    paths
+}
+
+/// What the cache is: pictures and avatars, the "not found" list, temporary videos, and the
+/// search index and sticker store of `account`. Other accounts' files count as theirs.
+fn cache_paths(dirs: &Dirs, account: &str) -> Vec<PathBuf> {
+    let mut paths = vec![
+        dirs.cache.join("media"),
+        dirs.cache.join("resp_cache"),
+        dirs.temp.clone(),
+    ];
+    paths.extend(
+        CACHE_PER_ACCOUNT
+            .iter()
+            .map(|dir| dirs.data.join(dir).join(format!("{account}.json"))),
+    );
+    paths
+}
+
+/// The conversations of `account` and the downloaded URLs of each, from its chat cache.
+struct Chats {
+    kinds: BTreeMap<ConvId, ConvKind>,
+    /// URL to the conversation and kind of attachment.
+    urls: HashMap<String, (ConvId, AttachmentKind)>,
+}
+
+impl Chats {
+    fn load(data: &Path, account: &str) -> Self {
+        let mut chats = Self {
+            kinds: BTreeMap::new(),
+            urls: HashMap::new(),
+        };
+        let Some(snapshot) =
+            crate::cache::path_for(data, account).and_then(|path| crate::cache::load(&path))
+        else {
+            return chats;
+        };
+        for c in &snapshot.conversations {
+            let kind = if matches!(c.special, SpecialChat::Official { .. }) {
+                ConvKind::Official
+            } else if c.id.as_str().starts_with("g:") {
+                ConvKind::Group
+            } else {
+                ConvKind::Person
+            };
+            chats.kinds.insert(c.id.clone(), kind);
+        }
+        for cached in &snapshot.messages {
+            for m in &cached.messages {
+                if let MessageBody::Attachment(a) = &m.body {
+                    for url in [&a.url, &a.full_url].into_iter().flatten() {
+                        chats
+                            .urls
+                            .insert(url.clone(), (cached.conv.clone(), a.kind));
+                    }
+                }
+            }
+        }
+        chats
+    }
+}
+
+/// Measures everything. `account` is the signed-in account (its data is chat data and system
+/// data; the rest is "other accounts").
+pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
+    let data = &dirs.data;
+    let mut report = StorageReport {
+        at_ms: now_ms,
+        ..StorageReport::default()
+    };
+    let others: Vec<String> = known_accounts(data)
+        .into_iter()
+        .filter(|u| u != account)
+        .collect();
+    report.other_account_count = others.len();
+    report.other_accounts = others
+        .iter()
+        .flat_map(|u| account_paths(data, u))
+        .map(|p| size_of(&p))
+        .sum();
+    report.chat_data = download_index::downloads_dir(data, account).map_or(0, |d| size_of(&d));
+    let cache = cache_paths(dirs, account);
+    report.cache = cache.iter().map(|p| size_of(p)).sum();
+    let cache_in_data: u64 = cache
+        .iter()
+        .filter(|p| p.starts_with(data))
+        .map(|p| size_of(p))
+        .sum();
+    report.system = size_of(data)
+        .saturating_sub(report.chat_data)
+        .saturating_sub(report.other_accounts)
+        .saturating_sub(cache_in_data);
+
+    let index = download_index::load(data, account);
+    let chats = Chats::load(data, account);
+    let mut per_conv: BTreeMap<ConvId, ConvUsage> = BTreeMap::new();
+    for (url, entry) in index.entries() {
+        let present = fs::metadata(&entry.path).is_ok_and(|m| m.is_file());
+        if !present {
+            continue;
+        }
+        if entry.saved {
+            report.saved_files += entry.size;
+            continue;
+        }
+        let Some((conv, kind)) = chats.urls.get(url) else {
+            continue;
+        };
+        let usage = per_conv.entry(conv.clone()).or_insert_with(|| ConvUsage {
+            conv: conv.clone(),
+            kind: chats.kinds.get(conv).copied(),
+            ..ConvUsage::default()
+        });
+        let slot = match kind {
+            AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } => &mut usage.photos,
+            AttachmentKind::Video { .. } => &mut usage.videos,
+            AttachmentKind::Voice => &mut usage.voice,
+            AttachmentKind::File => &mut usage.files,
+        };
+        *slot += entry.size;
+    }
+    let mut conversations: Vec<ConvUsage> = per_conv.into_values().collect();
+    conversations.sort_by(|a, b| b.total().cmp(&a.total()).then_with(|| a.conv.cmp(&b.conv)));
+    report.conversations = conversations;
+    report
+}
+
+// ---- deleting --------------------------------------------------------------------------------
+
+/// Clears the cache ([`cache_paths`]). Chat history is not touched. Returns the bytes freed.
+pub fn clear_cache(dirs: &Dirs, account: &str) -> io::Result<u64> {
+    let mut freed = 0;
+    let mut failure = None;
+    for path in cache_paths(dirs, account) {
+        // The directories stay (the picture cache writes into `media/` without creating it first
+        // in some paths); only what is inside goes.
+        let result = if path.is_dir() {
+            fs::read_dir(&path).and_then(|entries| {
+                entries
+                    .flatten()
+                    .try_fold(0, |sum, e| remove_counted(&e.path()).map(|n| sum + n))
+            })
+        } else {
+            remove_counted(&path)
+        };
+        match result {
+            Ok(n) => freed += n,
+            Err(e) => failure = Some(e),
+        }
+    }
+    failure.map_or(Ok(freed), Err)
+}
+
+/// Deletes the downloaded media of `convs` for `account`. Messages stay. Returns the bytes freed.
+pub fn clear_conversations(dirs: &Dirs, account: &str, convs: &[ConvId]) -> io::Result<u64> {
+    let chats = Chats::load(&dirs.data, account);
+    let mut index = download_index::load(&dirs.data, account);
+    let wanted: HashSet<&ConvId> = convs.iter().collect();
+    let urls: Vec<String> = index
+        .entries()
+        .filter(|(url, e)| {
+            !e.saved
+                && chats
+                    .urls
+                    .get(*url)
+                    .is_some_and(|(conv, _)| wanted.contains(conv))
+        })
+        .map(|(url, _)| url.to_owned())
+        .collect();
+    let mut freed = 0;
+    let mut failure = None;
+    for url in urls {
+        let Some(entry) = index.forget(&url) else {
+            continue;
+        };
+        match remove_counted(Path::new(&entry.path)) {
+            Ok(n) => freed += n,
+            Err(e) => failure = Some(e),
+        }
+    }
+    download_index::save(&dirs.data, account, &index);
+    failure.map_or(Ok(freed), Err)
+}
+
+/// Removes the data of every account but `account`. Their login and keys (`session.json`,
+/// `e2ee/`, trust links) stay, so signing in to one again still works.
+pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
+    let mut freed = 0;
+    let mut failure = None;
+    for uid in known_accounts(&dirs.data) {
+        if uid == account {
+            continue;
+        }
+        for path in account_paths(&dirs.data, &uid) {
+            match remove_counted(&path) {
+                Ok(n) => freed += n,
+                Err(e) => failure = Some(e),
+            }
+        }
+    }
+    failure.map_or(Ok(freed), Err)
+}
+
+// ---- the runner ------------------------------------------------------------------------------
+
+/// Runs storage jobs for the Settings page and reports their status.
+#[derive(Clone)]
+pub struct StorageRunner {
+    status: Arc<Mutex<StorageStatus>>,
+    dirs: Dirs,
+    waker: Waker,
+}
+
+fn now_ms() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(0))
+}
+
+impl StorageRunner {
+    pub fn new(dirs: Dirs, waker: Waker) -> Self {
+        Self {
+            status: Arc::default(),
+            dirs,
+            waker,
+        }
+    }
+
+    pub fn status(&self) -> StorageStatus {
+        self.status
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    fn update(&self, f: impl FnOnce(&mut StorageStatus)) {
+        f(&mut self.status.lock().unwrap_or_else(PoisonError::into_inner));
+        self.waker.wake();
+    }
+
+    /// Starts `request` on its own thread. Ignored while another job runs.
+    pub fn start(&self, request: StorageRequest) {
+        {
+            let mut status = self.status.lock().unwrap_or_else(PoisonError::into_inner);
+            if status.busy {
+                return;
+            }
+            status.busy = true;
+            status.outcome = None;
+        }
+        self.waker.wake();
+        let runner = self.clone();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-storage".into())
+            .spawn(move || runner.run(&request));
+        if let Err(e) = spawned {
+            self.update(|s| {
+                s.busy = false;
+                s.outcome = Some(StorageOutcome::Failed {
+                    job: StorageJobKind::Cache,
+                    detail: e.to_string(),
+                });
+            });
+        }
+    }
+
+    fn run(&self, request: &StorageRequest) {
+        let (dirs, account) = (&self.dirs, request.account.as_str());
+        let cleared = match &request.job {
+            StorageJob::Scan => None,
+            StorageJob::ClearCache => Some((StorageJobKind::Cache, clear_cache(dirs, account))),
+            StorageJob::ClearConversations(convs) => Some((
+                StorageJobKind::Conversations,
+                clear_conversations(dirs, account, convs),
+            )),
+            StorageJob::ClearOtherAccounts => Some((
+                StorageJobKind::OtherAccounts,
+                clear_other_accounts(dirs, account),
+            )),
+        };
+        let outcome = cleared.map(|(job, result)| match result {
+            Ok(bytes) => StorageOutcome::Cleared { job, bytes },
+            Err(e) => {
+                log::warn!("storage clean-up failed: {e}");
+                StorageOutcome::Failed {
+                    job,
+                    detail: e.to_string(),
+                }
+            }
+        });
+        let report = scan(dirs, account, now_ms());
+        self.update(|s| {
+            s.busy = false;
+            s.report = Some(report);
+            s.outcome = outcome;
+        });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::real::download_index::DownloadIndex;
+    use zalo_client::testing::TempDir;
+
+    fn dirs(root: &TempDir) -> Dirs {
+        Dirs {
+            data: root.path().join("data"),
+            cache: root.path().join("cache"),
+            temp: root.path().join("tmp"),
+        }
+    }
+
+    fn put(path: &Path, len: usize) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, vec![7u8; len]).unwrap();
+    }
+
+    /// Account `me` with a chat cache of two conversations (a group, a person), downloaded
+    /// files of both, a saved file; account `old` with some data; some cache.
+    fn setup(d: &Dirs) {
+        use zalor_model::{Attachment, Conversation, ConversationKind, IncomingMessage};
+        let msg = |id: &str, url: &str, kind| IncomingMessage {
+            server_id: zalor_model::MsgId::new(id),
+            local_id: None,
+            sender: zalor_model::UserId::new("x"),
+            ts: zalor_model::Timestamp(1),
+            body: MessageBody::Attachment(Attachment {
+                kind,
+                url: Some(url.to_owned()),
+                ..Attachment::default()
+            }),
+            reactions: zalor_model::Reactions::default(),
+        };
+        let mut snapshot: zalor_model::Snapshot = serde_json::from_value(serde_json::json!({
+            "version": zalor_model::SNAPSHOT_VERSION,
+            "account": {"user_id": "me", "display_name": "Me", "phone": null, "avatar_url": null},
+            "profiles": [], "conversations": [], "messages": []
+        }))
+        .unwrap();
+        snapshot.conversations = vec![
+            Conversation::new(
+                ConvId::new("g:1"),
+                ConversationKind::Group { member_count: 3 },
+                "Team",
+            ),
+            Conversation::new(
+                ConvId::new("u:2"),
+                ConversationKind::Direct {
+                    peer: zalor_model::UserId::new("2"),
+                },
+                "An",
+            ),
+        ];
+        snapshot.messages = vec![
+            zalor_model::CachedMessages {
+                conv: ConvId::new("g:1"),
+                messages: vec![msg("a", "https://x/doc.pdf", AttachmentKind::File)],
+            },
+            zalor_model::CachedMessages {
+                conv: ConvId::new("u:2"),
+                messages: vec![
+                    msg("b", "https://x/v.m4a", AttachmentKind::Voice),
+                    msg("c", "https://x/big.pdf", AttachmentKind::File),
+                ],
+            },
+        ];
+        let path = d.data.join("chat-cache").join("me.json");
+        put(&path, 0);
+        fs::write(&path, serde_json::to_vec(&snapshot).unwrap()).unwrap();
+
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        let mut index = DownloadIndex::default();
+        for (url, name, len) in [
+            ("https://x/doc.pdf", "doc.pdf", 1000),
+            ("https://x/v.m4a", "v.m4a", 300),
+            ("https://x/big.pdf", "big.pdf", 5000),
+        ] {
+            put(&kept.join(name), len);
+            index.record(url, &kept.join(name), len as u64, false, 1);
+        }
+        let saved = d.data.join("..").join("Downloads").join("mine.zip");
+        put(&saved, 700);
+        index.record("https://x/mine.zip", &saved, 700, true, 1);
+        download_index::save(&d.data, "me", &index);
+
+        put(&d.data.join("session.json"), 50);
+        put(&d.data.join("drafts").join("me.json"), 20);
+        put(&d.data.join("search-index").join("me.json"), 40);
+        put(&d.data.join("sticker-store").join("old.json"), 60);
+        put(&d.data.join("chat-cache").join("old.json"), 90);
+        put(
+            &d.data
+                .join("media")
+                .join("old")
+                .join("ZaloDownloads")
+                .join("f"),
+            400,
+        );
+        put(&d.data.join("e2ee").join("old.json"), 10);
+        put(&d.cache.join("media").join("pic"), 200);
+        put(&d.cache.join("resp_cache").join("404.json"), 30);
+        put(&d.temp.join("video").join("v.mp4"), 500);
+    }
+
+    #[test]
+    fn a_scan_sorts_bytes_into_the_five_parts() {
+        let root = TempDir::new("zalor-storage");
+        let d = dirs(&root);
+        setup(&d);
+        let r = scan(&d, "me", 9);
+        assert_eq!(r.at_ms, 9);
+        assert_eq!(r.chat_data, 6300);
+        assert_eq!(r.saved_files, 700);
+        assert_eq!(
+            r.cache,
+            200 + 30 + 500 + 40,
+            "pictures, 404 list, videos, search index"
+        );
+        assert_eq!(r.other_account_count, 1);
+        assert_eq!(
+            r.other_accounts,
+            60 + 90 + 400,
+            "the old account's files; its keys stay"
+        );
+        // System: session, drafts, both chat caches' own (me.json is the snapshot), index, e2ee.
+        assert!(r.system >= 50 + 20 + 10, "{}", r.system);
+        let big = &r.conversations[0];
+        assert_eq!(big.conv, ConvId::new("u:2"));
+        assert_eq!((big.files, big.voice, big.total()), (5000, 300, 5300));
+        assert_eq!(big.kind, Some(ConvKind::Person));
+        assert_eq!(r.conversations[1].conv, ConvId::new("g:1"));
+        assert_eq!(r.conversations[1].kind, Some(ConvKind::Group));
+    }
+
+    #[test]
+    fn clearing_the_cache_keeps_chats_and_downloads() {
+        let root = TempDir::new("zalor-storage-cache");
+        let d = dirs(&root);
+        setup(&d);
+        let freed = clear_cache(&d, "me").unwrap();
+        assert_eq!(freed, 200 + 30 + 500 + 40);
+        assert!(
+            d.data.join("sticker-store").join("old.json").exists(),
+            "another account's"
+        );
+        assert_eq!(size_of(&d.cache.join("media")), 0);
+        assert!(d.cache.join("media").is_dir(), "the directory stays");
+        assert!(!d.temp.join("video").join("v.mp4").exists());
+        assert!(d.data.join("chat-cache").join("me.json").exists());
+        assert!(d.data.join("drafts").join("me.json").exists());
+        assert_eq!(scan(&d, "me", 0).chat_data, 6300);
+        assert_eq!(clear_cache(&d, "me").unwrap(), 0, "nothing left");
+    }
+
+    #[test]
+    fn clearing_conversations_deletes_their_media_only() {
+        let root = TempDir::new("zalor-storage-convs");
+        let d = dirs(&root);
+        setup(&d);
+        let freed = clear_conversations(&d, "me", &[ConvId::new("u:2")]).unwrap();
+        assert_eq!(freed, 5300);
+        let kept = download_index::downloads_dir(&d.data, "me").unwrap();
+        assert!(kept.join("doc.pdf").exists());
+        assert!(!kept.join("big.pdf").exists() && !kept.join("v.m4a").exists());
+        let index = download_index::load(&d.data, "me");
+        assert_eq!(
+            index.entries().count(),
+            2,
+            "the group's file and the saved one"
+        );
+        assert!(
+            d.data.join("chat-cache").join("me.json").exists(),
+            "messages stay"
+        );
+        let r = scan(&d, "me", 0);
+        assert_eq!(r.conversations.len(), 1);
+        assert_eq!(r.saved_files, 700, "a saved file is never deleted");
+        assert!(
+            d.data
+                .join("..")
+                .join("Downloads")
+                .join("mine.zip")
+                .exists()
+        );
+    }
+
+    #[test]
+    fn other_accounts_go_but_their_keys_stay() {
+        let root = TempDir::new("zalor-storage-others");
+        let d = dirs(&root);
+        setup(&d);
+        let freed = clear_other_accounts(&d, "me").unwrap();
+        assert_eq!(freed, 60 + 90 + 400);
+        assert!(!d.data.join("chat-cache").join("old.json").exists());
+        assert!(!d.data.join("media").join("old").exists());
+        assert!(d.data.join("e2ee").join("old.json").exists());
+        assert!(d.data.join("chat-cache").join("me.json").exists());
+        let r = scan(&d, "me", 0);
+        assert_eq!((r.other_account_count, r.other_accounts), (0, 0));
+    }
+
+    #[test]
+    fn nothing_on_disk_scans_as_zero() {
+        let root = TempDir::new("zalor-storage-empty");
+        let r = scan(&dirs(&root), "me", 1);
+        assert_eq!(r.total(), 0);
+        assert!(r.conversations.is_empty());
+    }
+
+    #[test]
+    fn account_ids_are_never_paths() {
+        assert!(plain("123_abc"));
+        assert!(!plain("../x") && !plain("") && !plain("a/b"));
+    }
+
+    #[test]
+    fn the_runner_scans_and_reports() {
+        let root = TempDir::new("zalor-storage-runner");
+        let d = dirs(&root);
+        setup(&d);
+        let runner = StorageRunner::new(d, Waker::new());
+        runner.run(&StorageRequest {
+            account: "me".into(),
+            job: StorageJob::ClearOtherAccounts,
+        });
+        let status = runner.status();
+        assert!(!status.busy);
+        assert_eq!(
+            status.outcome,
+            Some(StorageOutcome::Cleared {
+                job: StorageJobKind::OtherAccounts,
+                bytes: 550
+            })
+        );
+        assert_eq!(status.report.unwrap().other_account_count, 0);
+    }
+}

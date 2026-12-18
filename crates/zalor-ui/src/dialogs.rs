@@ -32,6 +32,8 @@ pub enum Page {
     Shortcuts,
     /// Microphone, speaker and camera for calls and voice messages.
     Calls,
+    /// Where files are saved, auto-download, usage and clean-up.
+    Storage,
     /// Sync from the phone, Zalo PC backup import, zalor's own export and restore.
     Sync,
     About,
@@ -45,6 +47,8 @@ pub enum DialogAction {
     CancelSync,
     DismissSync,
     Backup(BackupRequest),
+    /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
+    Storage(crate::StorageJob),
     /// Ask for the privacy settings (the page is open and they are not loaded).
     PrivacyLoad,
     /// Ask for the block list.
@@ -66,6 +70,7 @@ pub enum DialogAction {
 pub struct DialogContext<'a> {
     pub prefs: &'a mut AppPrefs,
     pub backup: &'a BackupStatus,
+    pub storage: &'a crate::StorageStatus,
     pub(crate) page: &'a mut SettingsState,
 }
 
@@ -429,6 +434,7 @@ fn settings(
             Page::Shortcuts,
         ),
         (icons::PHONE, t("settings.page_calls"), Page::Calls),
+        (icons::FOLDER, t("settings.page_storage"), Page::Storage),
         (icons::ARROW_CLOCKWISE, t("settings.page_sync"), Page::Sync),
         (icons::INFO, t("settings.page_about"), Page::About),
     ];
@@ -499,6 +505,14 @@ fn settings(
             }
             Page::Shortcuts => crate::settings_ui::shortcuts_page(body),
             Page::Calls => crate::call_devices_ui::calls_page(body, &mut extra.page.calls),
+            Page::Storage => crate::storage_ui::storage_page(
+                body,
+                extra.prefs,
+                extra.storage,
+                state,
+                &mut extra.page.storage,
+                actions,
+            ),
             Page::Sync => {
                 sync(body, state, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);

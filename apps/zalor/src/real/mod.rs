@@ -35,6 +35,7 @@
 
 mod actions;
 mod attach;
+mod autodl;
 mod avatar_renew;
 mod call;
 mod chat_list;
@@ -42,10 +43,11 @@ mod cloud_segments;
 mod composer;
 mod connection;
 mod contacts;
-mod download_index;
+pub(crate) mod download_index;
 mod draft_store;
 mod e2ee;
 mod emoji;
+pub(crate) mod file_prefs;
 mod files;
 mod gif;
 mod group_admin;
@@ -559,9 +561,13 @@ impl<T: Transport + 'static> Live<T> {
         if !is_self(&uid, &self.uid) && self.names().user(&uid).is_none() {
             tokio::spawn(resolve_users(self.clone(), vec![uid]));
         }
+        let message = self.to_incoming(&g);
+        if !is_self(g.uid_from.as_str(), &self.uid) {
+            autodl::consider(self, &message.body);
+        }
         self.emit(ClientEvent::MessageReceived {
             conv: conv.clone(),
-            message: self.to_incoming(&g),
+            message,
         });
         self.resolve_notices(&conv, std::slice::from_ref(&g));
         if thread == ThreadKind::Group || !is_self(g.uid_from.as_str(), &self.uid) {

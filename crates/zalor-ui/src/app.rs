@@ -157,6 +157,10 @@ pub struct UiApp {
     /// The Settings pages' own state, and the backup job's status as the app last reported it.
     settings_page: SettingsState,
     backup_status: BackupStatus,
+    /// The Data & storage page's job and last scan, as the app last reported them.
+    storage_status: crate::StorageStatus,
+    /// The "open this file?" question for unusual extensions.
+    open_gate: crate::storage_ui::OpenGate,
     stats: FrameStats,
     section: Section,
     dialog: Option<Dialog>,
@@ -252,6 +256,8 @@ impl UiApp {
             applied_language: None,
             settings_page: SettingsState::default(),
             backup_status: BackupStatus::default(),
+            storage_status: crate::StorageStatus::default(),
+            open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
             section: Section::default(),
             dialog: None,
@@ -1034,9 +1040,10 @@ impl UiApp {
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
-            DialogAction::Backup(_) | DialogAction::EditProfile | DialogAction::ChangeAvatar => {
-                None
-            }
+            DialogAction::Backup(_)
+            | DialogAction::Storage(_)
+            | DialogAction::EditProfile
+            | DialogAction::ChangeAvatar => None,
         };
         core.dispatch_all(command);
     }
@@ -1275,10 +1282,12 @@ impl UiApp {
             && let Some(desktop) = &mut self.desktop
         {
             self.backup_status = desktop.hooks.backup_status();
+            self.storage_status = desktop.hooks.storage_status();
         }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
+            storage: &self.storage_status,
             page: &mut self.settings_page,
         };
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
@@ -1288,9 +1297,25 @@ impl UiApp {
                     self.backup_status.busy = true;
                     self.backup_status.outcome = None;
                 }
+            } else if let DialogAction::Storage(job) = action {
+                let account = core
+                    .state()
+                    .account()
+                    .map(|a| a.user_id.as_str().to_owned());
+                if let (Some(desktop), Some(account)) = (&mut self.desktop, account) {
+                    desktop
+                        .hooks
+                        .storage_request(crate::StorageRequest { account, job });
+                    self.storage_status.busy = true;
+                    self.storage_status.outcome = None;
+                }
             } else {
                 Self::dialog_action(core, &action);
             }
+        }
+        if let Some((url, name)) = self.open_gate.show(ui.ctx(), &mut self.app_prefs.files) {
+            let command = core.state_mut().open_file(&url, &name);
+            core.dispatch_all(command);
         }
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
@@ -1674,7 +1699,12 @@ impl UiApp {
                             }
                         }
                         ConversationAction::Log(LogAction::OpenFile { url, name }) => {
-                            core.state_mut().open_file(&url, &name)
+                            // Unusual extensions ask first (`storage_ui::OpenGate`).
+                            if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
+                                core.state_mut().open_file(&url, &name)
+                            } else {
+                                None
+                            }
                         }
                         #[cfg(not(target_arch = "wasm32"))]
                         ConversationAction::Log(LogAction::FileAction { url, name, action }) => {

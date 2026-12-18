@@ -2,6 +2,15 @@
 
 ## Unreleased
 
+### Data and storage
+- Settings > Data & storage: how much space zalor uses (media messages, saved files, cache, system
+  data, other accounts), Clear cache, Review and clean up (delete the downloaded photos, videos,
+  files and voice messages of chosen conversations; messages stay) and Remove other accounts' data,
+  as in Zalo PC's resource management. See `docs/re/storage-management.md`.
+- "Save file in folder", auto-download of files and voice messages under 30 MB (on by default), and
+  the "open this file?" question for unusual extensions with "Always open files that have
+  extension".
+
 ### Linux and service managers
 - Works with any init system: systemd, `OpenRC`, runit, s6 and dinit (see `docs/linux.md`).
 - SIGTERM, SIGINT and SIGHUP (logout, `systemctl stop`, `sv down`, Ctrl+C) quit like the tray's

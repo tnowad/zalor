@@ -25,6 +25,21 @@ dialog edits).
 | Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
 
+## Data & storage
+
+Settings > Data & storage holds the "Files" preferences and the data management page; details,
+with what Zalo PC does, in [re/storage-management.md](re/storage-management.md).
+
+| Setting | Key in `settings.json` | Notes |
+|---|---|---|
+| Save file in folder | `files.save_dir` | Empty is the system downloads folder. Applies to the next save. |
+| Auto-download | `files.auto_download` (default on) | Files and voice messages of at most 30 MB that arrive live are fetched ahead; `.zip` never. |
+| Allowed extensions | `files.trusted_extensions` | Extensions that open without the "open this file?" question, added by its "Always open" box. |
+
+The page also measures zalor's data (media messages, saved files, cache, system data, other
+accounts), clears the cache, deletes the downloaded media of chosen conversations and removes other
+accounts' data. None of it is stored in `settings.json`.
+
 ## Login storage
 
 The session secrets (`zpw_enk`, the cookies including `zpw_sek`, the refresh token) are one

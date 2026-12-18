@@ -30,6 +30,7 @@ pub struct DesktopIntegration {
     /// The tray's last content, to redraw it when a setting or the language changes.
     last_model: TrayModel,
     backups: Option<BackupRunner>,
+    storage: Option<crate::storage::StorageRunner>,
     /// `--minimized`: close the window to the tray as soon as the tray is up.
     start_hidden: bool,
     /// The latest placement the window reported but has not been stored yet.
@@ -60,6 +61,7 @@ impl DesktopIntegration {
             warned_no_tray: false,
             last_model: TrayModel::default(),
             backups: None,
+            storage: None,
             start_hidden: false,
             pending_window: None,
             window_saved_at: Instant::now(),
@@ -82,6 +84,12 @@ impl DesktopIntegration {
     #[must_use]
     pub fn with_launcher_badge(mut self) -> Self {
         self.badge = crate::dbus_extras::Badge::spawn(crate::notify::DESKTOP_ENTRY);
+        self
+    }
+
+    /// Wires the Data & storage jobs.
+    pub fn with_storage(mut self, storage: crate::storage::StorageRunner) -> Self {
+        self.storage = Some(storage);
         self
     }
 
@@ -204,6 +212,7 @@ impl DesktopHooks for DesktopIntegration {
                 Err(e) => log::warn!("login storage: {e}"),
             });
         }
+        crate::real::file_prefs::set(&now.files);
         // The tray's labels and ticks follow the language and the switches.
         zalor_ui::i18n::set_language(prefs.effective_language());
         if let Some(tray) = &mut self.tray {
@@ -216,6 +225,20 @@ impl DesktopHooks for DesktopIntegration {
             Some(backups) => backups.start(request),
             None => log::warn!("no backup runner: {request:?}"),
         }
+    }
+
+    fn storage_request(&mut self, request: zalor_ui::StorageRequest) {
+        match &self.storage {
+            Some(storage) => storage.start(request),
+            None => log::warn!("no storage runner: {request:?}"),
+        }
+    }
+
+    fn storage_status(&mut self) -> zalor_ui::StorageStatus {
+        self.storage
+            .as_ref()
+            .map(crate::storage::StorageRunner::status)
+            .unwrap_or_default()
     }
 
     fn backup_status(&mut self) -> BackupStatus {

@@ -69,6 +69,13 @@ pub trait Platform: Send + Sync + 'static {
 
     /// Where "Save to Downloads" puts files: the user's downloads folder, else the home folder.
     fn downloads_dir(&self) -> Option<PathBuf> {
+        // "Save file in folder" of Settings, when one is chosen.
+        if let Some(dir) = super::file_prefs::current()
+            .save_dir
+            .filter(|d| !d.is_empty())
+        {
+            return Some(PathBuf::from(dir));
+        }
         let dirs = directories::UserDirs::new()?;
         Some(
             dirs.download_dir()

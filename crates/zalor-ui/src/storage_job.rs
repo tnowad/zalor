@@ -1,0 +1,56 @@
+//! What the "Data & storage" page and the app say to each other: the page sends a
+//! [`StorageRequest`] through [`crate::DesktopHooks::storage_request`] and shows the
+//! [`StorageStatus`] the app reports through [`crate::DesktopHooks::storage_status`]. Scanning and
+//! deleting run on the app's own thread; the page never touches the disk.
+
+use zalor_model::ConvId;
+use zalor_model::storage::StorageReport;
+
+/// A job the user asked for. `account` is the signed-in account's id: its data is the "current"
+/// data, everything else is "other accounts".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct StorageRequest {
+    pub account: String,
+    pub job: StorageJob,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageJob {
+    /// Measure everything ("Refresh").
+    Scan,
+    /// Clear the cache (`STR_RESMGMT_CLEAN_CACHE`).
+    ClearCache,
+    /// Delete the downloaded photos, videos, files and voice messages of these conversations.
+    /// Messages stay (`STR_RESMGMT_DELETE_RES_NOTE`).
+    ClearConversations(Vec<ConvId>),
+    /// Remove the data of the accounts that signed in here before (`STR_RESMGMT_CLEAN_OTHER_*`).
+    ClearOtherAccounts,
+}
+
+/// How a finished clean-up ended.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum StorageOutcome {
+    /// `bytes` were freed (`STR_RESMGMT_CLEAN_CACHE_SUCCESS`, `..._CLEAR_OTHER_ACCOUNTS_SUCCESS`).
+    Cleared { job: StorageJobKind, bytes: u64 },
+    /// Something could not be deleted (`STR_RESMGMT_CLEAN_CACHE_FAIL`).
+    Failed { job: StorageJobKind, detail: String },
+}
+
+/// [`StorageJob`] without its data, for outcomes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StorageJobKind {
+    Cache,
+    Conversations,
+    OtherAccounts,
+}
+
+/// What the app is doing for the page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct StorageStatus {
+    /// A job runs: the buttons are off and "Calculating..." shows.
+    pub busy: bool,
+    /// The last scan. Kept until the next one finishes.
+    pub report: Option<StorageReport>,
+    /// How the last clean-up ended, until the user starts another job.
+    pub outcome: Option<StorageOutcome>,
+}

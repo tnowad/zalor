@@ -41,6 +41,8 @@ pub(crate) struct SettingsState {
     pub(crate) privacy: crate::privacy_ui::PrivacyView,
     /// The Calls page: the device lists.
     pub(crate) calls: crate::call_devices_ui::PageState,
+    /// The Data & storage page: the clean-up list and the question being asked.
+    pub(crate) storage: crate::storage_ui::PageState,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -729,6 +731,7 @@ mod tests {
         dialog: Option<Dialog>,
         prefs: AppPrefs,
         status: BackupStatus,
+        storage: crate::StorageStatus,
         page: SettingsState,
         state: State,
         actions: Vec<DialogAction>,
@@ -744,6 +747,7 @@ mod tests {
                 dialog: Some(Dialog::Settings(page)),
                 prefs: AppPrefs::default(),
                 status: BackupStatus::default(),
+                storage: crate::StorageStatus::default(),
                 page: SettingsState::default(),
                 state: State::new(),
                 actions: Vec::new(),
@@ -763,6 +767,7 @@ mod tests {
                 let mut extra = DialogContext {
                     prefs: &mut self.prefs,
                     backup: &self.status,
+                    storage: &self.storage,
                     page: &mut self.page,
                 };
                 let actions = dialogs::show(ui.ctx(), &mut self.dialog, &self.state, &mut extra);
@@ -844,6 +849,11 @@ mod tests {
             (Page::Shortcuts, "Keyboard shortcuts", "Phím tắt"),
             (Page::Calls, "Speaker/Headphone", "Loa/Tai nghe"),
             (
+                Page::Storage,
+                "Save file in folder",
+                "File được lưu tại thư mục",
+            ),
+            (
                 Page::Sync,
                 "Import a Zalo PC backup",
                 "Nhập bản sao lưu từ Zalo PC",
@@ -865,6 +875,118 @@ mod tests {
         }
     }
 
+    fn report() -> zalor_model::storage::StorageReport {
+        use zalor_model::storage::{ConvKind, ConvUsage, StorageReport};
+        StorageReport {
+            at_ms: 1_700_000_000_000,
+            chat_data: 3 * 1024 * 1024,
+            saved_files: 1024,
+            cache: 2 * 1024 * 1024,
+            system: 4096,
+            other_accounts: 5 * 1024,
+            other_account_count: 1,
+            conversations: vec![ConvUsage {
+                conv: zalor_model::ConvId::new("g:7"),
+                kind: Some(ConvKind::Group),
+                files: 3 * 1024 * 1024,
+                ..ConvUsage::default()
+            }],
+        }
+    }
+
+    fn storage_jobs(h: &Harness) -> Vec<crate::StorageJob> {
+        h.actions
+            .iter()
+            .filter_map(|a| match a {
+                DialogAction::Storage(job) => Some(job.clone()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_storage_page_asks_for_a_scan_once() {
+        let mut h = Harness::new(Page::Storage);
+        with_lang(Lang::En, || {
+            h.settle();
+            h.settle();
+        });
+        assert_eq!(storage_jobs(&h), [crate::StorageJob::Scan]);
+    }
+
+    #[test]
+    fn the_storage_page_shows_the_parts_and_clears_the_cache_after_asking() {
+        let mut h = Harness::new(Page::Storage);
+        h.storage.report = Some(report());
+        with_lang(Lang::En, || {
+            let shapes = h.settle();
+            for text in [
+                "Media messages",
+                "Cache",
+                "System data",
+                "Other account(s)",
+                "5.0 KB",
+            ] {
+                assert!(painted(&shapes, text), "{text}: {:?}", texts(&shapes));
+            }
+            assert!(storage_jobs(&h).is_empty(), "a report is there: no scan");
+            // The button only asks.
+            let shapes = h.click("Clear cache");
+            assert!(
+                painted(&shapes, "Do you want to clear cache?"),
+                "{:?}",
+                texts(&shapes)
+            );
+            assert!(storage_jobs(&h).is_empty());
+            h.click("Cancel");
+            assert!(storage_jobs(&h).is_empty());
+            h.click("Clear cache");
+            h.click("Clear");
+            assert_eq!(storage_jobs(&h), [crate::StorageJob::ClearCache]);
+        });
+    }
+
+    #[test]
+    fn the_storage_page_cleans_up_ticked_conversations() {
+        let mut h = Harness::new(Page::Storage);
+        h.storage.report = Some(report());
+        with_lang(Lang::En, || {
+            let shapes = h.click("Review and clean up");
+            assert!(painted(&shapes, "1 conversations"), "{:?}", texts(&shapes));
+            // Nothing ticked: deleting is off.
+            h.click("Delete data");
+            assert!(storage_jobs(&h).is_empty());
+            h.click("Select all");
+            let shapes = h.click("Delete data (3.0 MB)");
+            assert!(
+                painted(&shapes, "Note: Messages will not be deleted"),
+                "{:?}",
+                texts(&shapes)
+            );
+            h.click("Delete");
+            assert_eq!(
+                storage_jobs(&h),
+                [crate::StorageJob::ClearConversations(vec![
+                    zalor_model::ConvId::new("g:7")
+                ])]
+            );
+        });
+    }
+
+    #[test]
+    fn the_auto_download_switch_and_allowed_extensions_edit_the_preferences() {
+        let mut h = Harness::new(Page::Storage);
+        h.storage.report = Some(report());
+        h.prefs.files.trust("appimage");
+        with_lang(Lang::En, || {
+            assert!(h.prefs.files.auto_download);
+            h.click("Download files and voice messages under 30 MB when they arrive");
+            assert!(!h.prefs.files.auto_download);
+            h.click(".appimage  ×");
+            assert!(h.prefs.files.trusted_extensions.is_empty());
+        });
+    }
+
     #[test]
     fn the_nav_lists_the_sections() {
         let mut h = Harness::new(Page::General);
@@ -876,6 +998,7 @@ mod tests {
             "General",
             "Notifications",
             "Shortcuts",
+            "Data & storage",
             "Sync & backup",
             "About",
         ] {

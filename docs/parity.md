@@ -54,13 +54,13 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 | 7. Contacts and friends | 12 | 2 | 10 | 1 | 0 | 25 |
 | 8. Search | 3 | 0 | 3 | 1 | 0 | 7 |
 | 9. Calls | 7 | 1 | 5 | 2 | 0 | 15 |
-| 10. My Cloud, files and storage | 2 | 2 | 4 | 1 | 0 | 9 |
+| 10. My Cloud, files and storage | 2 | 5 | 0 | 2 | 0 | 9 |
 | 11. To-do, reminders and notes | 2 | 0 | 7 | 1 | 0 | 10 |
 | 12. Notifications and desktop integration | 6 | 3 | 1 | 0 | 0 | 10 |
 | 13. Settings, privacy and security | 7 | 1 | 15 | 1 | 0 | 24 |
 | 14. E2EE, sync and backup | 2 | 4 | 3 | 2 | 0 | 11 |
 | 15. Profile, status, stories and everything else | 2 | 3 | 2 | 3 | 0 | 10 |
-| **Total** | **120** | **38** | **102** | **21** | **6** | **287** |
+| **Total** | **120** | **41** | **98** | **22** | **6** | **287** |
 ## 1. Login, accounts and devices
 
 - [x] QR login (request code, scan, confirm on phone, expiry countdown, new code) — ✅ — `login.rs`, `qr.rs` — — STR_LOGIN_QR_PAGE; `/api/login/reqqr` 11133
@@ -307,8 +307,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Cloud storage screen (My Documents view: filter, sort, view as list, delete) — 🟡 — the rail tile opens it: usage tiles per kind, sort, list/grid, select, download, jump, delete; lists only the loaded history (no local zCloud store); Media message tab is paid-only and absent — M — STR_MY_CLOUD_FILTER @16438594, STR_MY_CLOUD_SORT_*, STR_ZCLOUD_TOOL_VIEW_AS_LIST
 - [ ] Manage files (all files across chats, recent, folders, search) — ⛔ — dead in the PC bundle: STR_MENU_MANAGE_FILE, STR_FILTER_FILE_TIP, STR_FILE_RECENT exist only in the lang files, no code uses them; the per-chat storage view is the PC's file view — — STR_MENU_MANAGE_FILE
 - [ ] zCloud (paid cloud) storage, plan info, offload, grace period — ⛔ — a paid VNG service with its own API — — Modal ZCLOUD_PACKAGE_INFO, ZCLOUD_MEMBERS; STR_ZCLOUD_*
-- [ ] Data & storage management (usage by conversation, clear chat data, cache, other accounts, move storage location) — ❌ — — M — STR_RESMGMT_* @8711738, Modal RES_MNT_CLEAR_CACHE_MODAL
-- [ ] Auto-download rules (file types, size under 30 MB, thumbnails) and "save file in folder" — ❌ — — S — STR_FILES_CONF_SEC_AUTO_DOWNLOAD @8642048, STR_SETTINGS_FILE_SAVE @8640507, Modal WHITE_LIST_MODAL @3280711
+- [x] Data & storage management (usage by conversation, clear chat data, cache, other accounts, move storage location) — 🟡 — Settings > Data & storage: usage in five parts, Refresh, Clear cache (asks first), Review and clean up (filter All / People / Group / Official Account, name search, tick, delete media with messages kept), Remove other accounts' data; a Linux data folder is not moved to another drive (the PC's `STR_MOVE_DRIVE_*` is a Windows drive picker), only the save folder changes; no per-type tabs, hidden (PIN) chats are left out of the list, no disk-full warning — M — `docs/re/storage-management.md`; STR_RESMGMT_* @8711738, Modal RES_MNT_CLEAR_CACHE_MODAL
+- [x] Auto-download rules (file types, size under 30 MB, thumbnails) and "save file in folder" — 🟡 — Settings > Data & storage: on by default; a file or voice message that arrives live and is at most 30 MB is fetched ahead (`.zip` never), "Save file in folder" with Change, the "open this file?" question for extensions outside the PC's safe list with "Always open files that have extension" and the list of trusted ones; the thumbnail switch is absent (file cards draw no preview), videos are not prefetched, there is no ask-where-each-time mode (the PC has none) — S — `docs/re/storage-management.md`; STR_FILES_CONF_SEC_AUTO_DOWNLOAD @8642048, STR_SETTINGS_FILE_SAVE @8640507, Modal WHITE_LIST_MODAL @3280711
 - [ ] Download progress and pause / cancel (media in chat) — 🟡 — progress for video; others show a spinner — S — STR_DOWNLOADING_*
 - [ ] Image viewer extras: rotate, forward from the viewer, strip of all photos, OCR text — 🟡 — zoom, prev/next, save only — S — STR_HIDE_PV_SLIDER, STR_ROTATE_*
 - [x] Photo cache, avatar cache, history cache — ✅ — 64 MiB bounded — — docs/re/cache-system.md

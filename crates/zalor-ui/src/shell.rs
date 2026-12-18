@@ -337,6 +337,15 @@ pub trait DesktopHooks {
         crate::BackupStatus::default()
     }
 
+    /// The user asked for a storage job (Settings, Data & storage). Must not block: run it on a
+    /// thread and report through [`Self::storage_status`].
+    fn storage_request(&mut self, _request: crate::StorageRequest) {}
+
+    /// How the storage job and the last scan are doing.
+    fn storage_status(&mut self) -> crate::StorageStatus {
+        crate::StorageStatus::default()
+    }
+
     /// The user closed the window. Return `true` to close it to the tray (the process, tray,
     /// notifier and client keep running) instead of quitting.
     fn close_to_tray(&mut self) -> bool {

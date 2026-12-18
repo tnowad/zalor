@@ -93,6 +93,8 @@ mod special_chat;
 mod starred_list;
 mod sticker_pack_dialog;
 pub(crate) mod sticker_view;
+mod storage_job;
+mod storage_ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;
@@ -128,6 +130,7 @@ pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, ShellRequest, ShellSender,
     ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
+pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};
 

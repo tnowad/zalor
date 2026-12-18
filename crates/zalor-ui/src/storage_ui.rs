@@ -1,0 +1,705 @@
+//! Settings > Data & storage: where files are saved, auto-download and the extensions that open
+//! without asking, and the data management page (usage, clear cache, review and clean up chat
+//! data, remove other accounts' data), after Zalo PC's "Files" settings and resource management
+//! (`docs/re/storage-management.md`).
+//!
+//! The page never touches the disk: it sends [`DialogAction::Storage`] jobs and draws the
+//! [`StorageStatus`] the app reports.
+
+use std::path::PathBuf;
+use std::sync::mpsc::{Receiver, TryRecvError};
+
+use chrono::{Local, TimeZone};
+use egui::{RichText, Ui};
+use zalor_model::ConvId;
+use zalor_model::State;
+use zalor_model::storage::{
+    CleanupView, ConvFilter, FilePrefs, OpenCheck, StorageReport, format_bytes,
+};
+
+use crate::app_prefs::AppPrefs;
+use crate::dialogs::{DialogAction, card};
+use crate::i18n::{t, tf};
+use crate::storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageStatus};
+use crate::theme;
+
+/// A clean-up the user is asked to confirm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Confirm {
+    Cache,
+    OtherAccounts,
+    Conversations,
+}
+
+/// What the page remembers between frames.
+#[derive(Default)]
+pub(crate) struct PageState {
+    /// Showing the review-and-clean-up list instead of the overview.
+    cleanup: bool,
+    view: CleanupView,
+    confirm: Option<Confirm>,
+    /// The first scan of this run was asked for.
+    asked: bool,
+    /// A folder dialog that is open.
+    folder: Option<Receiver<Option<PathBuf>>>,
+}
+
+impl PageState {
+    /// Opens the folder dialog on its own thread; the answer arrives in [`Self::poll_folder`].
+    #[cfg(not(target_arch = "wasm32"))]
+    fn pick_folder(&mut self, ctx: &egui::Context, start: Option<&str>) {
+        if self.folder.is_some() {
+            return;
+        }
+        let (tx, rx) = std::sync::mpsc::channel();
+        let ctx = ctx.clone();
+        let start = start.map(PathBuf::from);
+        let spawned = std::thread::Builder::new()
+            .name("zalor-folder-dialog".into())
+            .spawn(move || {
+                let mut dialog = rfd::FileDialog::new().set_title(t("storage.pick_folder"));
+                if let Some(dir) = start.filter(|d| d.is_dir()) {
+                    dialog = dialog.set_directory(dir);
+                }
+                let _ = tx.send(dialog.pick_folder());
+                ctx.request_repaint();
+            });
+        if spawned.is_ok() {
+            self.folder = Some(rx);
+        }
+    }
+
+    #[cfg(target_arch = "wasm32")]
+    #[expect(clippy::unused_self, reason = "the web has no folder dialog")]
+    fn pick_folder(&mut self, _ctx: &egui::Context, _start: Option<&str>) {}
+
+    fn poll_folder(&mut self) -> Option<PathBuf> {
+        let rx = self.folder.as_ref()?;
+        match rx.try_recv() {
+            Ok(path) => {
+                self.folder = None;
+                path
+            }
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                self.folder = None;
+                None
+            }
+        }
+    }
+}
+
+fn muted(ui: &mut Ui, text: &str) {
+    let p = theme::palette(ui);
+    ui.label(RichText::new(text).size(12.0).color(p.text_secondary));
+}
+
+/// The Settings page.
+pub(crate) fn storage_page(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    status: &StorageStatus,
+    state: &State,
+    page: &mut PageState,
+    actions: &mut Vec<DialogAction>,
+) {
+    if !page.asked && status.report.is_none() && !status.busy {
+        page.asked = true;
+        actions.push(DialogAction::Storage(StorageJob::Scan));
+    }
+    if page.cleanup {
+        cleanup(ui, status, state, page);
+    } else {
+        files(ui, &mut prefs.files, page);
+        overview(ui, status, page, actions);
+    }
+    confirm_dialog(ui.ctx(), status, page, actions);
+}
+
+// ---- files -----------------------------------------------------------------------------------
+
+fn files(ui: &mut Ui, files: &mut FilePrefs, page: &mut PageState) {
+    if let Some(dir) = page.poll_folder() {
+        files.save_dir = Some(dir.display().to_string());
+    }
+    card(ui, t("storage.save_in"), |ui| {
+        ui.horizontal(|ui| {
+            let shown = files
+                .save_dir
+                .as_deref()
+                .map_or_else(|| t("storage.default_folder").to_owned(), shorten);
+            ui.label(shown);
+            if ui.button(t("storage.change")).clicked() {
+                page.pick_folder(ui.ctx(), files.save_dir.as_deref());
+            }
+            if files.save_dir.is_some() && ui.button(t("storage.use_default")).clicked() {
+                files.save_dir = None;
+            }
+        });
+        muted(ui, t("storage.save_in_hint"));
+    });
+    card(ui, t("storage.auto_title"), |ui| {
+        ui.checkbox(&mut files.auto_download, t("storage.auto_download"));
+        muted(ui, t("storage.auto_hint"));
+    });
+    card(ui, t("storage.allowed_ext"), |ui| {
+        muted(ui, t("storage.allowed_hint"));
+        if files.trusted_extensions.is_empty() {
+            muted(ui, t("storage.allowed_none"));
+        }
+        let mut remove = None;
+        ui.horizontal_wrapped(|ui| {
+            for ext in &files.trusted_extensions {
+                if ui
+                    .button(format!(".{ext}  ×"))
+                    .on_hover_text(t("storage.allowed_remove"))
+                    .clicked()
+                {
+                    remove = Some(ext.clone());
+                }
+            }
+        });
+        if let Some(ext) = remove {
+            files.untrust(&ext);
+        }
+    });
+}
+
+/// `…/last/two` for a long path.
+fn shorten(path: &str) -> String {
+    const MAX: usize = 48;
+    if path.chars().count() <= MAX {
+        return path.to_owned();
+    }
+    let tail: String = path
+        .chars()
+        .rev()
+        .take(MAX - 1)
+        .collect::<Vec<_>>()
+        .into_iter()
+        .rev()
+        .collect();
+    format!("…{tail}")
+}
+
+// ---- overview --------------------------------------------------------------------------------
+
+fn overview(
+    ui: &mut Ui,
+    status: &StorageStatus,
+    page: &mut PageState,
+    actions: &mut Vec<DialogAction>,
+) {
+    card(ui, t("storage.data"), |ui| {
+        ui.horizontal(|ui| {
+            match (&status.report, status.busy) {
+                (_, true) => {
+                    ui.add(egui::Spinner::new());
+                    ui.label(t("storage.calculating"));
+                }
+                (Some(r), false) => {
+                    ui.label(RichText::new(format_bytes(r.total())).font(theme::semibold(18.0)));
+                    muted(ui, &tf("storage.updated", &[("time", &clock(r.at_ms))]));
+                }
+                (None, false) => {}
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if ui
+                    .add_enabled(!status.busy, egui::Button::new(t("storage.refresh")))
+                    .clicked()
+                {
+                    actions.push(DialogAction::Storage(StorageJob::Scan));
+                }
+            });
+        });
+        outcome_line(ui, status);
+        let Some(report) = &status.report else { return };
+        ui.add_space(6.0);
+        row(
+            ui,
+            t("storage.chat_data"),
+            t("storage.chat_data_desc"),
+            report.chat_data,
+            Some((t("storage.review"), !status.busy)),
+            || page.cleanup = true,
+        );
+        row(
+            ui,
+            t("storage.saved"),
+            t("storage.saved_desc"),
+            report.saved_files,
+            None,
+            || {},
+        );
+        row(
+            ui,
+            t("storage.cache"),
+            t("storage.cache_desc"),
+            report.cache,
+            Some((t("storage.clear_cache"), !status.busy && report.cache > 0)),
+            || page.confirm = Some(Confirm::Cache),
+        );
+        row(
+            ui,
+            t("storage.system"),
+            t("storage.system_desc"),
+            report.system,
+            None,
+            || {},
+        );
+        if report.other_account_count > 0 || report.other_accounts > 0 {
+            row(
+                ui,
+                t("storage.others"),
+                t("storage.others_desc"),
+                report.other_accounts,
+                Some((
+                    t("storage.remove_data"),
+                    !status.busy && report.other_accounts > 0,
+                )),
+                || page.confirm = Some(Confirm::OtherAccounts),
+            );
+        }
+    });
+}
+
+fn row(
+    ui: &mut Ui,
+    title: &str,
+    desc: &str,
+    bytes: u64,
+    button: Option<(&str, bool)>,
+    on_click: impl FnOnce(),
+) {
+    ui.horizontal(|ui| {
+        ui.vertical(|ui| {
+            ui.label(RichText::new(title).font(theme::semibold(14.0)));
+            muted(ui, desc);
+        });
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if let Some((label, enabled)) = button
+                && ui.add_enabled(enabled, egui::Button::new(label)).clicked()
+            {
+                on_click();
+            }
+            ui.label(format_bytes(bytes));
+        });
+    });
+    ui.add_space(4.0);
+}
+
+fn clock(at_ms: u64) -> String {
+    i64::try_from(at_ms)
+        .ok()
+        .and_then(|ms| Local.timestamp_millis_opt(ms).single())
+        .map_or_else(String::new, |t| t.format("%H:%M - %d/%m/%Y").to_string())
+}
+
+fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
+    let p = theme::palette(ui);
+    match &status.outcome {
+        Some(StorageOutcome::Cleared { job, bytes }) => {
+            let key = match job {
+                StorageJobKind::Cache => "storage.cache_cleared",
+                StorageJobKind::Conversations => "storage.data_deleted",
+                StorageJobKind::OtherAccounts => "storage.others_removed",
+            };
+            ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
+        }
+        Some(StorageOutcome::Failed { job, detail }) => {
+            let key = match job {
+                StorageJobKind::OtherAccounts => "storage.others_failed",
+                _ => "storage.clear_failed",
+            };
+            ui.label(RichText::new(t(key)).color(p.error))
+                .on_hover_text(detail);
+        }
+        None => {}
+    }
+}
+
+// ---- review and clean up ---------------------------------------------------------------------
+
+fn conv_name(state: &State, conv: &ConvId) -> String {
+    state
+        .conversation(conv)
+        .map_or_else(|| conv.as_str().to_owned(), |c| c.name.clone())
+}
+
+fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageState) {
+    let Some(report) = &status.report else {
+        page.cleanup = false;
+        return;
+    };
+    page.view.retain_known(report);
+    if ui.link(format!("‹  {}", t("storage.back"))).clicked() {
+        page.cleanup = false;
+        return;
+    }
+    outcome_line(ui, status);
+    card(ui, t("storage.chat_data"), |ui| {
+        muted(ui, t("storage.chatdata_desc"));
+        ui.horizontal(|ui| {
+            egui::ComboBox::from_id_salt("zalor-storage-filter")
+                .selected_text(filter_label(page.view.filter))
+                .show_ui(ui, |ui| {
+                    for f in ConvFilter::ALL {
+                        ui.selectable_value(&mut page.view.filter, f, filter_label(f));
+                    }
+                });
+            ui.add(
+                egui::TextEdit::singleline(&mut page.view.query)
+                    .hint_text(t("storage.search"))
+                    .desired_width(ui.available_width()),
+            );
+        });
+        let shown = page
+            .view
+            .visible(report, |c| conv_name(state, c), |c| state.is_hidden(c));
+        muted(
+            ui,
+            &tf("storage.conversations", &[("n", &shown.len().to_string())]),
+        );
+        if shown.is_empty() {
+            muted(ui, t("storage.cleanup_empty"));
+        }
+        let mut all = !shown.is_empty() && shown.iter().all(|c| page.view.is_selected(&c.conv));
+        if !shown.is_empty() && ui.checkbox(&mut all, t("storage.select_all")).changed() {
+            page.view.toggle_all(&shown);
+        }
+        egui::ScrollArea::vertical()
+            .id_salt("zalor-storage-convs")
+            .max_height(320.0)
+            .show(ui, |ui| {
+                for usage in &shown {
+                    let mut on = page.view.is_selected(&usage.conv);
+                    ui.horizontal(|ui| {
+                        if ui
+                            .checkbox(&mut on, conv_name(state, &usage.conv))
+                            .changed()
+                        {
+                            page.view.toggle(&usage.conv);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(format_bytes(usage.total()))
+                        });
+                    });
+                }
+            });
+    });
+    let picked = page.view.selected_bytes(report);
+    let any = !page.view.selected().is_empty();
+    ui.horizontal(|ui| {
+        let label = if any {
+            format!("{} ({})", t("storage.delete_data"), format_bytes(picked))
+        } else {
+            t("storage.delete_data").to_owned()
+        };
+        if ui
+            .add_enabled(any && !status.busy, egui::Button::new(label))
+            .clicked()
+        {
+            page.confirm = Some(Confirm::Conversations);
+        }
+        muted(ui, t("storage.delete_note"));
+    });
+}
+
+fn filter_label(f: ConvFilter) -> &'static str {
+    match f {
+        ConvFilter::All => t("storage.filter_all"),
+        ConvFilter::People => t("storage.filter_people"),
+        ConvFilter::Groups => t("storage.filter_groups"),
+        ConvFilter::Official => t("storage.filter_official"),
+    }
+}
+
+// ---- confirmations ---------------------------------------------------------------------------
+
+fn confirm_dialog(
+    ctx: &egui::Context,
+    status: &StorageStatus,
+    page: &mut PageState,
+    actions: &mut Vec<DialogAction>,
+) {
+    let Some(which) = page.confirm else { return };
+    let Some(report) = &status.report else {
+        page.confirm = None;
+        return;
+    };
+    let (title, button, body) = confirm_text(which, report, &page.view);
+    let (decision, closed) =
+        crate::modal::show(ctx, "zalor-storage-confirm", title, 420.0, true, |ui| {
+            ui.add_space(8.0);
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                ui.vertical(|ui| {
+                    for line in &body {
+                        ui.label(line);
+                    }
+                });
+            });
+            ui.add_space(12.0);
+            let mut decision = None;
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                if ui.button(t("common.cancel")).clicked() {
+                    decision = Some(false);
+                }
+                if ui.button(button).clicked() {
+                    decision = Some(true);
+                }
+            });
+            ui.add_space(12.0);
+            decision
+        });
+    match decision {
+        Some(true) => {
+            page.confirm = None;
+            let job = match which {
+                Confirm::Cache => StorageJob::ClearCache,
+                Confirm::OtherAccounts => StorageJob::ClearOtherAccounts,
+                Confirm::Conversations => {
+                    StorageJob::ClearConversations(page.view.selected().to_vec())
+                }
+            };
+            actions.push(DialogAction::Storage(job));
+        }
+        Some(false) => page.confirm = None,
+        None if closed => page.confirm = None,
+        None => {}
+    }
+}
+
+/// The title, the confirm button and the lines of a confirmation.
+fn confirm_text(
+    which: Confirm,
+    report: &StorageReport,
+    view: &CleanupView,
+) -> (&'static str, &'static str, Vec<String>) {
+    match which {
+        Confirm::Cache => (
+            t("storage.clear_cache"),
+            t("storage.clear"),
+            vec![
+                format!(
+                    "{} {}",
+                    format_bytes(report.cache),
+                    t("storage.clear_cache_desc")
+                ),
+                t("storage.clear_cache_ask").to_owned(),
+            ],
+        ),
+        Confirm::OtherAccounts => (
+            t("storage.others_title"),
+            t("storage.remove_data"),
+            vec![
+                tf(
+                    "storage.others_confirm",
+                    &[
+                        ("size", &format_bytes(report.other_accounts)),
+                        ("n", &report.other_account_count.to_string()),
+                    ],
+                ),
+                t("storage.others_caution").to_owned(),
+            ],
+        ),
+        Confirm::Conversations => (
+            t("storage.delete_data"),
+            t("common.delete"),
+            vec![
+                tf(
+                    "storage.delete_confirm",
+                    &[
+                        ("size", &format_bytes(view.selected_bytes(report))),
+                        ("n", &view.selected().len().to_string()),
+                    ],
+                ),
+                t("storage.delete_note").to_owned(),
+            ],
+        ),
+    }
+}
+
+// ---- the open-file check ---------------------------------------------------------------------
+
+/// Asks before a file with an unusual extension is opened (`WHITE_LIST_MODAL`): "File x might
+/// have unsafe contents, would you like to open this file?", with an "Always open files that
+/// have extension: ..." box.
+#[derive(Default)]
+pub(crate) struct OpenGate {
+    pending: Option<Pending>,
+}
+
+struct Pending {
+    url: String,
+    name: String,
+    ext: String,
+    always: bool,
+}
+
+impl OpenGate {
+    /// Whether `name` opens right away. Otherwise the question is held until [`Self::show`]
+    /// is answered.
+    pub(crate) fn allows(&mut self, files: &FilePrefs, url: &str, name: &str) -> bool {
+        match files.open_check(name) {
+            OpenCheck::Open => true,
+            OpenCheck::Confirm { ext } => {
+                self.pending = Some(Pending {
+                    url: url.to_owned(),
+                    name: name.to_owned(),
+                    ext,
+                    always: false,
+                });
+                false
+            }
+        }
+    }
+
+    /// Draws the question. Returns the file to open once the user agrees.
+    pub(crate) fn show(
+        &mut self,
+        ctx: &egui::Context,
+        files: &mut FilePrefs,
+    ) -> Option<(String, String)> {
+        let pending = self.pending.as_mut()?;
+        let (answer, closed) = crate::modal::show(
+            ctx,
+            "zalor-open-file",
+            t("storage.open_title"),
+            413.0,
+            true,
+            |ui| {
+                ui.add_space(8.0);
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    ui.vertical(|ui| {
+                        ui.label(tf("storage.open_msg", &[("name", &pending.name)]));
+                        ui.checkbox(
+                            &mut pending.always,
+                            tf("storage.open_always", &[("ext", &pending.ext)]),
+                        );
+                    });
+                });
+                ui.add_space(12.0);
+                let mut answer = None;
+                ui.horizontal(|ui| {
+                    ui.add_space(16.0);
+                    if ui.button(t("common.cancel")).clicked() {
+                        answer = Some(false);
+                    }
+                    if ui.button(t("storage.open_btn")).clicked() {
+                        answer = Some(true);
+                    }
+                });
+                ui.add_space(12.0);
+                answer
+            },
+        );
+        self.decide(answer, closed, files)
+    }
+
+    /// What the answer means: agreeing opens the file (and trusts the extension when ticked);
+    /// declining or closing forgets the question.
+    fn decide(
+        &mut self,
+        answer: Option<bool>,
+        closed: bool,
+        files: &mut FilePrefs,
+    ) -> Option<(String, String)> {
+        match answer {
+            Some(true) => {
+                let p = self.pending.take()?;
+                if p.always {
+                    files.trust(&p.ext);
+                }
+                Some((p.url, p.name))
+            }
+            Some(false) => {
+                self.pending = None;
+                None
+            }
+            None => {
+                if closed {
+                    self.pending = None;
+                }
+                None
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn long_paths_keep_their_end() {
+        assert_eq!(shorten("/home/a"), "/home/a");
+        let long = format!("/{}/end", "x".repeat(80));
+        let s = shorten(&long);
+        assert!(s.starts_with('…') && s.ends_with("/end"));
+        assert_eq!(s.chars().count(), 48);
+    }
+
+    #[test]
+    fn the_gate_lets_documents_through_and_holds_the_rest() {
+        let mut gate = OpenGate::default();
+        let mut files = FilePrefs::default();
+        assert!(gate.allows(&files, "u", "a.pdf"));
+        assert!(gate.pending.is_none());
+        assert!(!gate.allows(&files, "u", "tool.AppImage"));
+        assert_eq!(gate.pending.as_ref().unwrap().ext, "appimage");
+        files.trust("appimage");
+        assert!(gate.allows(&files, "u", "tool.AppImage"));
+    }
+
+    #[test]
+    fn agreeing_opens_and_always_trusts_the_extension() {
+        let mut gate = OpenGate::default();
+        let mut files = FilePrefs::default();
+        assert!(!gate.allows(&files, "https://u/1", "a.run"));
+        assert_eq!(gate.decide(None, false, &mut files), None);
+        assert!(gate.pending.is_some(), "no answer yet");
+        assert_eq!(gate.decide(Some(false), false, &mut files), None);
+        assert!(gate.pending.is_none());
+
+        assert!(!gate.allows(&files, "https://u/1", "a.run"));
+        assert_eq!(
+            gate.decide(Some(true), false, &mut files),
+            Some(("https://u/1".into(), "a.run".into()))
+        );
+        assert!(
+            files.trusted_extensions.is_empty(),
+            "the box was not ticked"
+        );
+
+        assert!(!gate.allows(&files, "https://u/2", "b.run"));
+        gate.pending.as_mut().unwrap().always = true;
+        assert!(gate.decide(Some(true), false, &mut files).is_some());
+        assert_eq!(files.trusted_extensions, ["run"]);
+        assert!(gate.allows(&files, "https://u/3", "c.run"), "asked no more");
+
+        assert!(!gate.allows(&FilePrefs::default(), "https://u/4", "d.sh"));
+        assert_eq!(gate.decide(None, true, &mut files), None);
+        assert!(gate.pending.is_none(), "closing forgets it");
+    }
+
+    #[test]
+    fn confirmations_name_sizes_and_counts() {
+        let report = StorageReport {
+            cache: 2048,
+            other_accounts: 1024,
+            other_account_count: 2,
+            ..StorageReport::default()
+        };
+        let view = CleanupView::default();
+        let (_, _, lines) = confirm_text(Confirm::Cache, &report, &view);
+        assert!(lines[0].starts_with("2.0 KB"), "{lines:?}");
+        let (_, _, lines) = confirm_text(Confirm::OtherAccounts, &report, &view);
+        assert!(
+            lines[0].contains("1.0 KB") && lines[0].contains('2'),
+            "{lines:?}"
+        );
+    }
+}

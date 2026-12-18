@@ -296,3 +296,102 @@ fn typed_keywords_load_suggestions_and_a_suggested_send_names_its_keyword() {
         })
     });
 }
+
+/// A file message from `u5` in `g1`, pushed through the realtime socket.
+fn push_file(conn: &ServerConn, msg_id: &str, name: &str, href: &str, size: u64) {
+    conn.push(
+        521,
+        0,
+        &json!({"lastActionId": msg_id, "groupMsgs": [
+            {"msgId": msg_id, "cliMsgId": msg_id, "uidFrom": "u5", "idTo": "g1", "dName": "Năm",
+             "msgType": "share.file", "ts": "1800000000070",
+             "content": {"title": name, "href": href,
+                         "params": serde_json::to_string(&json!({"fileSize": size.to_string()})).unwrap()}},
+        ]}),
+    );
+}
+
+/// One test: the switch is process-wide, so two tests flipping it would race.
+#[test]
+fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
+    use crate::real::file_prefs;
+    use zalor_model::storage::FilePrefs;
+    let (mut h, conn) = restored();
+    h.http.route(&url::<GetMiniProfiles>(), |_| {
+        Ok(reply(ok(
+            &json!({"u5": {"userId": "u5", "zaloName": "Năm"}}),
+        )))
+    });
+    let (auto, off, big) = (
+        "https://f.test/media-rules/auto.pdf",
+        "https://f.test/media-rules/off.pdf",
+        "https://f.test/media-rules/big.pdf",
+    );
+    for u in [auto, off, big] {
+        h.http.serve_bytes(u, 200, b"%PDF-1.4 auto".to_vec());
+    }
+    let seen_message = |h: &mut Harness, id: &str| {
+        let id = MsgId::new(id);
+        h.run_until("the message", move |s, _| {
+            s.messages(&g1())
+                .and_then(|w| w.by_server_id(&id))
+                .is_some()
+        });
+    };
+
+    // Switched off: nothing is fetched.
+    file_prefs::set(&FilePrefs {
+        auto_download: false,
+        ..FilePrefs::default()
+    });
+    push_file(&conn, "81", "off.pdf", off, 10);
+    seen_message(&mut h, "81");
+    // Over 30 MB: nothing is fetched.
+    file_prefs::set(&FilePrefs::default());
+    push_file(&conn, "82", "big.pdf", big, 31 * 1024 * 1024);
+    seen_message(&mut h, "82");
+    std::thread::sleep(std::time::Duration::from_millis(300));
+    assert_eq!(downloads_of(&h, off) + downloads_of(&h, big), 0);
+
+    // Under the limit: fetched into ZaloDownloads and indexed.
+    push_file(&conn, "80", "auto.pdf", auto, 13);
+    let dir = h.dir.path().join("media").join(UID).join("ZaloDownloads");
+    let deadline = Instant::now() + std::time::Duration::from_secs(10);
+    while !dir.join("auto.pdf").exists() {
+        assert!(
+            Instant::now() < deadline,
+            "the file was not downloaded ahead"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+    assert_eq!(fs::read(dir.join("auto.pdf")).unwrap(), b"%PDF-1.4 auto");
+    // Opening it later does not download again.
+    h.send(Command::OpenFile {
+        url: auto.into(),
+        name: "auto.pdf".into(),
+    });
+    h.run_until("the file", |_, seen| {
+        done(seen, 1, |e| matches!(e, ClientEvent::FileDownloaded { .. }))
+    });
+    assert_eq!(downloads_of(&h, auto), 1, "the prefetched copy was reused");
+
+    // "Save file in folder": the chosen folder is where saves go; none chosen is the system's.
+    use crate::real::Platform as _;
+    file_prefs::set(&FilePrefs {
+        auto_download: false,
+        save_dir: Some("/srv/zalo files".into()),
+        ..FilePrefs::default()
+    });
+    assert_eq!(
+        crate::real::SystemPlatform.downloads_dir(),
+        Some(std::path::PathBuf::from("/srv/zalo files"))
+    );
+    file_prefs::set(&FilePrefs {
+        auto_download: false,
+        ..FilePrefs::default()
+    });
+    assert_ne!(
+        crate::real::SystemPlatform.downloads_dir(),
+        Some(std::path::PathBuf::from("/srv/zalo files"))
+    );
+}
