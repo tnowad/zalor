@@ -789,11 +789,8 @@ impl UiApp {
         {
             core.dispatch(command);
         }
-        if let Some(image_viewer::ViewerAction::Save { url, name }) =
-            image_viewer::show(ui.ctx(), core.state())
-        {
-            let command = core.state_mut().save_file(&url, &name);
-            core.dispatch_all(command);
+        if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
+            self.viewer_action(action, &mut core);
         }
         #[cfg(not(target_arch = "wasm32"))]
         {
@@ -1099,6 +1096,43 @@ impl UiApp {
             Self::call_action(core, action);
         }
         true
+    }
+
+    /// What the image viewer's buttons ask for.
+    fn viewer_action(&mut self, action: image_viewer::ViewerAction, core: &mut ModelCore) {
+        use image_viewer::ViewerAction;
+        match action {
+            ViewerAction::Save { url, name } => {
+                let command = core.state_mut().save_file(&url, &name);
+                core.dispatch_all(command);
+            }
+            ViewerAction::Forward { conv, uid } => self.conversation.open_forward(conv, uid),
+            ViewerAction::Jump { conv, msg } => {
+                self.pending_jump = Some(((conv, msg), time_fmt::now()));
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::Copy { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::CopyImage,
+                );
+                core.dispatch_all(command);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::ShowInFolder { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::ShowInFolder,
+                );
+                core.dispatch_all(command);
+            }
+            #[cfg(target_arch = "wasm32")]
+            ViewerAction::Copy { .. } | ViewerAction::ShowInFolder { .. } => {}
+        }
     }
 
     /// Scrolls to the message a search result named, when it has loaded (and gives up when the
@@ -1713,6 +1747,9 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::SaveFile { url, name }) => {
                             core.state_mut().save_file(&url, &name)
+                        }
+                        ConversationAction::Log(LogAction::CancelDownload { url }) => {
+                            core.state_mut().cancel_download(&url)
                         }
                         ConversationAction::Contacts(action) => {
                             if self.contacts.handle(core, [action]).is_some() {

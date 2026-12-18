@@ -6,9 +6,13 @@
 //! no cookies or referer needed (docs/re/message-types.md §3); the session's transport is used
 //! anyway, as for pictures.
 
+use std::collections::HashMap;
+use std::future::Future;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
+
+use tokio::task::AbortHandle;
 
 use zalo_client::Transport;
 use zalor_model::ClientEvent;
@@ -24,6 +28,92 @@ const TIMEOUT: Duration = Duration::from_mins(10);
 const MAX_VIDEO_BYTES: u64 = 256 * 1024 * 1024;
 /// Progress events are sent at most this often (and at least this many bytes apart).
 const PROGRESS_EVERY: Duration = Duration::from_millis(150);
+
+/// The downloads that can be cancelled: file saves and opens, and video fetches, by URL.
+static RUNNING: Mutex<Option<HashMap<String, AbortHandle>>> = Mutex::new(None);
+
+fn running() -> std::sync::MutexGuard<'static, Option<HashMap<String, AbortHandle>>> {
+    RUNNING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Runs `task` (the download of `url`) so [`cancel`] can stop it. A second download of the same
+/// URL replaces the first's entry (the model never starts two at once).
+pub(super) fn spawn_tracked(url: &str, task: impl Future<Output = ()> + Send + 'static) {
+    let key = url.to_owned();
+    let handle = tokio::spawn(async move {
+        task.await;
+        untrack(&key);
+    });
+    running()
+        .get_or_insert_with(HashMap::new)
+        .insert(url.to_owned(), handle.abort_handle());
+    if handle.is_finished() {
+        untrack(url);
+    }
+}
+
+fn untrack(url: &str) {
+    if let Some(map) = running().as_mut() {
+        map.remove(url);
+    }
+}
+
+/// [`Command::CancelDownload`](zalor_model::Command::CancelDownload): stops the download of
+/// `url` if it still runs (what it already wrote is removed by the task's guards as it is
+/// dropped) and tells the model. Returns whether a download was stopped.
+pub(super) fn cancel<T: Transport + 'static>(live: &Live<T>, url: String) -> bool {
+    let stopped = stop(&url);
+    live.emit(ClientEvent::FileCancelled { url });
+    stopped
+}
+
+/// Aborts the tracked download of `url`. Returns whether there was one.
+fn stop(url: &str) -> bool {
+    let handle = running().as_mut().and_then(|m| m.remove(url));
+    let found = handle.is_some();
+    if let Some(handle) = handle {
+        handle.abort();
+    }
+    found
+}
+
+/// Removes its file when dropped, unless disarmed: a download aborted half way leaves nothing.
+struct Partial(Option<PathBuf>);
+
+impl Partial {
+    fn keep(mut self) {
+        self.0 = None;
+    }
+}
+
+impl Drop for Partial {
+    fn drop(&mut self) {
+        if let Some(path) = self.0.take() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// A progress callback for `transport` downloads: sends the event `make` builds, at most every
+/// [`PROGRESS_EVERY`] (and at the end), and not at all for bodies known to be under `min_total`
+/// bytes (they arrive before a progress bar would show).
+pub(super) fn reporter<T: Transport + 'static>(
+    live: &Live<T>,
+    min_total: u64,
+    make: impl Fn(u64, Option<u64>) -> ClientEvent + Send + Sync,
+) -> impl Fn(u64, Option<u64>) + Send + Sync {
+    let last = Mutex::new(None::<Instant>);
+    move |done, total| {
+        if total.is_some_and(|t| t < min_total) {
+            return;
+        }
+        let mut at = last.lock().unwrap_or_else(PoisonError::into_inner);
+        if at.is_none_or(|t| t.elapsed() >= PROGRESS_EVERY) || total == Some(done) {
+            *at = Some(Instant::now());
+            live.emit(make(done, total));
+        }
+    }
+}
 
 /// `name` made safe as a file name: no path separators or control characters, not empty.
 pub(super) fn safe_name(name: &str) -> String {
@@ -67,11 +157,20 @@ pub(super) async fn fetch<T: Transport + 'static>(
 ) -> Result<Vec<u8>, String> {
     // An E2EE file (`?e2esession=<key>`) is fetched without its key and decrypted.
     let (target, key) = super::e2ee::media_target(url)?;
-    let body = fetch_plain(live, &target).await?;
+    let progress = reporter(live, 0, |done, total| ClientEvent::FileProgress {
+        url: url.to_owned(),
+        done,
+        total,
+    });
+    let body = fetch_plain(live, &target, &progress).await?;
     super::e2ee::media_plain(key.as_ref(), body)
 }
 
-async fn fetch_plain<T: Transport + 'static>(live: &Live<T>, url: &str) -> Result<Vec<u8>, String> {
+async fn fetch_plain<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+    progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+) -> Result<Vec<u8>, String> {
     let parsed = url::Url::parse(url).map_err(|e| format!("bad URL: {e}"))?;
     if !matches!(parsed.scheme(), "https" | "http") {
         return Err(format!("unsupported scheme {}", parsed.scheme()));
@@ -79,12 +178,11 @@ async fn fetch_plain<T: Transport + 'static>(live: &Live<T>, url: &str) -> Resul
     let (status, body) = live
         .api
         .transport()
-        .get_bytes(parsed, TIMEOUT)
+        .get_bytes_progress(parsed, TIMEOUT, MAX_FILE_BYTES as u64, progress)
         .await
         .map_err(|e| e.to_string())?;
     match status {
-        200..=299 if body.len() <= MAX_FILE_BYTES => Ok(body),
-        200..=299 => Err(format!("too large ({} bytes)", body.len())),
+        200..=299 => Ok(body),
         404 | 410 => Err("the file is no longer on Zalo's server".to_owned()),
         s => Err(format!("HTTP {s}")),
     }
@@ -233,18 +331,13 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let path = video_path(&dir, &url);
-        let last = std::sync::Mutex::new(Instant::now());
-        let report = |done: u64, total: Option<u64>| {
-            let mut at = last.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-            if at.elapsed() >= PROGRESS_EVERY || total == Some(done) {
-                *at = Instant::now();
-                live.emit(ClientEvent::VideoProgress {
-                    url: url.clone(),
-                    done,
-                    total,
-                });
-            }
-        };
+        // A fetch cancelled half way drops this guard and takes the partial file with it.
+        let partial = Partial(Some(path.clone()));
+        let report = reporter(&live, 0, |done, total| ClientEvent::VideoProgress {
+            url: url.clone(),
+            done,
+            total,
+        });
         let status = live
             .api
             .transport()
@@ -278,6 +371,7 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
                 return Err(e);
             }
         }
+        partial.keep();
         Ok(path)
     }
     .await;
@@ -296,6 +390,57 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A cancelled download stops at its next await and its partial file goes with it.
+    #[tokio::test]
+    async fn cancel_aborts_a_tracked_download_and_removes_its_partial_file() {
+        let dir = zalo_client::testing::TempDir::new("zalor-cancel");
+        let path = dir.path().join("half.part");
+        std::fs::write(&path, b"half").unwrap();
+        let (started_tx, started_rx) = tokio::sync::oneshot::channel();
+        let guard = Partial(Some(path.clone()));
+        let url = "https://f.test/cancel-me".to_owned();
+        spawn_tracked(&url, async move {
+            let _guard = guard;
+            let _ = started_tx.send(());
+            std::future::pending::<()>().await;
+        });
+        started_rx.await.unwrap();
+        assert!(path.exists());
+        assert!(stop(&url));
+        for _ in 0..100 {
+            if !path.exists() {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!path.exists(), "the partial file is removed");
+        assert!(!stop(&url), "nothing left to stop");
+    }
+
+    /// A finished download leaves the registry, and a kept file survives its guard.
+    #[tokio::test]
+    async fn a_finished_download_untracks_itself() {
+        let dir = zalo_client::testing::TempDir::new("zalor-keep");
+        let path = dir.path().join("whole.bin");
+        std::fs::write(&path, b"x").unwrap();
+        let guard = Partial(Some(path.clone()));
+        let url = "https://f.test/finish".to_owned();
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        spawn_tracked(&url, async move {
+            guard.keep();
+            let _ = tx.send(());
+        });
+        rx.await.unwrap();
+        for _ in 0..100 {
+            if !stop(&url) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert!(!stop(&url));
+        assert!(path.exists());
+    }
 
     #[test]
     fn names_are_made_safe() {

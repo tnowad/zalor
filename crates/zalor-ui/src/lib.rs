@@ -102,6 +102,9 @@ mod texture;
 pub mod theme;
 mod time_fmt;
 mod todo_ui;
+#[cfg(test)]
+mod transfer_tests;
+mod transfer_ui;
 mod vanish_ui;
 #[cfg(test)]
 mod video_player_tests;

@@ -295,6 +295,10 @@ impl Backend for FakeBackend {
                         reason: "no files in the demo backend".into(),
                     });
                 }
+                Command::CancelDownload { url } => {
+                    // Nothing downloads in the demo; the answer keeps the model's marks right.
+                    shared.emit(ClientEvent::FileCancelled { url });
+                }
                 Command::React { conv, msg, emoji } => {
                     // The server's echo of the own reaction (the model applied it already).
                     shared.emit(ClientEvent::ReactionChanged {

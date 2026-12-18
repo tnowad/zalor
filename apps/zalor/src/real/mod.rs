@@ -1038,7 +1038,7 @@ async fn download_guarded<T: Transport + 'static>(
     }
     let now_ms = u64::try_from(map::now().millis()).unwrap_or(0);
     let result =
-        sticker_store::download_verified(url, now_ms, || download_media(live, target)).await;
+        sticker_store::download_verified(url, now_ms, || download_media(live, url, target)).await;
     if let (Some(n), Err(e)) = (negative, &result)
         && e == HTTP_NOT_FOUND
     {
@@ -1050,29 +1050,45 @@ async fn download_guarded<T: Transport + 'static>(
 /// The error of [`download_media`] for a 404.
 const HTTP_NOT_FOUND: &str = "HTTP 404";
 
-/// GETs `target` with the session's cookies.
+/// Bodies known to be smaller than this arrive before a progress ring would show.
+const MEDIA_PROGRESS_MIN: u64 = 32 * 1024;
+
+/// GETs `target` with the session's cookies, telling the model how far `url`'s body has come
+/// ([`ClientEvent::MediaProgress`]) when it is big enough to take a moment.
 async fn download_media<T: Transport + 'static>(
     live: &Live<T>,
+    url: &str,
     target: &str,
 ) -> Result<Vec<u8>, String> {
     match url::Url::parse(target) {
-        Ok(parsed) if matches!(parsed.scheme(), "https" | "http") => live
-            .api
-            .transport()
-            .get_bytes(parsed, Duration::from_secs(30))
-            .await
-            .map_err(|e| e.to_string())
-            .and_then(|(status, body)| match status {
-                200..=299 if body.len() <= MAX_MEDIA_BYTES => Ok(body),
-                200..=299 => Err(format!("too large ({} bytes)", body.len())),
-                s => Err(format!("HTTP {s}")),
-            }),
+        Ok(parsed) if matches!(parsed.scheme(), "https" | "http") => {
+            let progress = files::reporter(live, MEDIA_PROGRESS_MIN, |done, total| {
+                ClientEvent::MediaProgress {
+                    url: url.to_owned(),
+                    done,
+                    total,
+                }
+            });
+            live.api
+                .transport()
+                .get_bytes_progress(
+                    parsed,
+                    Duration::from_secs(30),
+                    MAX_MEDIA_BYTES as u64,
+                    &progress,
+                )
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(|(status, body)| match status {
+                    200..=299 => Ok(body),
+                    s => Err(format!("HTTP {s}")),
+                })
+        }
         Ok(parsed) => Err(format!("unsupported scheme {}", parsed.scheme())),
         Err(e) => Err(format!("bad URL: {e}")),
     }
 }
 
-/// Downloads a picture for the UI (avatars, thumbnails, stickers) with the session's cookies.
 async fn fetch_media<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
     // An E2EE file URL is fetched without its key and decrypted with it.
     let (target, key) = match e2ee::media_target(&url) {
@@ -1969,13 +1985,19 @@ impl<P: Platform> Runner<P> {
             },
             Command::FetchVideo { url } => match live {
                 Some(live) => {
-                    tokio::spawn(files::fetch_video(live, self.platform.clone(), url));
+                    let task = files::fetch_video(live, self.platform.clone(), url.clone());
+                    files::spawn_tracked(&url, task);
                 }
                 None => self.emit(ClientEvent::VideoFailed {
                     url,
                     reason: "not signed in".into(),
                 }),
             },
+            Command::CancelDownload { url } => {
+                if let Some(live) = live {
+                    files::cancel(&live, url);
+                }
+            }
             Command::OpenFile { url, name } => self.download(live, url, name, true),
             Command::SaveFile { url, name } => self.download(live, url, name, false),
             c @ (Command::React { .. }
@@ -2101,13 +2123,8 @@ impl<P: Platform> Runner<P> {
     ) {
         match live {
             Some(live) => {
-                tokio::spawn(files::download(
-                    live,
-                    self.platform.clone(),
-                    url,
-                    name,
-                    open,
-                ));
+                let task = files::download(live, self.platform.clone(), url.clone(), name, open);
+                files::spawn_tracked(&url, task);
             }
             None => self.emit(ClientEvent::FileFailed {
                 url,

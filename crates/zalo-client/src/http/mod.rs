@@ -155,6 +155,31 @@ pub trait Transport: Send + Sync {
         }
     }
 
+    /// [`Transport::get_bytes`] that reports `progress(bytes so far, total if known)` as the
+    /// body arrives, for chat pictures, voice messages and files. A body longer than `max_bytes`
+    /// is refused as soon as it is known to be (from `Content-Length`, else while it streams in).
+    /// The default fetches the whole body with [`Transport::get_bytes`] and reports once at the
+    /// end; [`ReqwestTransport`] reports per chunk.
+    fn get_bytes_progress(
+        &self,
+        url: Url,
+        timeout: Duration,
+        max_bytes: u64,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> impl Future<Output = Result<(u16, Vec<u8>), TransportError>> + Send {
+        async move {
+            let (status, body) = self.get_bytes(url, timeout).await?;
+            let len = body.len() as u64;
+            if (200..300).contains(&status) {
+                if len > max_bytes {
+                    return Err(TransportError::Other(format!("too large ({len} bytes)")));
+                }
+                progress(len, Some(len));
+            }
+            Ok((status, body))
+        }
+    }
+
     /// `GET url` into the file `dest` (created, replaced), reporting `progress(bytes so far,
     /// total if known)` as the body arrives, for downloads too big to hold in memory (videos).
     /// A body longer than `max_bytes` is refused (from `Content-Length` before downloading when
@@ -205,6 +230,16 @@ impl<T: Transport> Transport for std::sync::Arc<T> {
         timeout: Duration,
     ) -> impl Future<Output = Result<(u16, Vec<u8>), TransportError>> + Send {
         T::get_bytes(self, url, timeout)
+    }
+
+    fn get_bytes_progress(
+        &self,
+        url: Url,
+        timeout: Duration,
+        max_bytes: u64,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> impl Future<Output = Result<(u16, Vec<u8>), TransportError>> + Send {
+        T::get_bytes_progress(self, url, timeout, max_bytes, progress)
     }
 
     fn download(
@@ -583,6 +618,35 @@ mod tests {
         HostMap::from_login(&json!({
             "zpw_service_map_v3": { "chat": ["https://a.chat", "https://b.chat"] }
         }))
+    }
+
+    #[tokio::test]
+    async fn get_bytes_progress_reports_and_enforces_the_cap() {
+        let t = ScriptedTransport::new();
+        t.serve_bytes("https://f.test/ok", 200, b"0123456789".to_vec());
+        t.serve_bytes("https://f.test/gone", 404, b"nope".to_vec());
+        let seen = Mutex::new(Vec::new());
+        let progress = |done, total| seen.lock().unwrap().push((done, total));
+        let url = |u: &str| Url::parse(u).unwrap();
+        let secs = Duration::from_secs(1);
+        let (status, body) = t
+            .get_bytes_progress(url("https://f.test/ok"), secs, 100, &progress)
+            .await
+            .unwrap();
+        assert_eq!((status, body), (200, b"0123456789".to_vec()));
+        assert_eq!(*seen.lock().unwrap(), vec![(10, Some(10))]);
+        // Too big: refused. A failing status passes through without progress.
+        let err = t
+            .get_bytes_progress(url("https://f.test/ok"), secs, 5, &progress)
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("too large"), "{err}");
+        let (status, _) = t
+            .get_bytes_progress(url("https://f.test/gone"), secs, 100, &progress)
+            .await
+            .unwrap();
+        assert_eq!(status, 404);
+        assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
     #[tokio::test]

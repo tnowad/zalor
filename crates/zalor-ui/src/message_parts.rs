@@ -18,7 +18,7 @@ use zalor_model::{
     Attachment, AttachmentKind, Message, MessageBody, ReplyQuote, State, format_duration,
 };
 
-use crate::image_viewer::{self, ViewerItem};
+use crate::image_viewer::{self, Origin, ViewerItem};
 use crate::message_log::{LogAction, human_size};
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, media};
@@ -214,20 +214,23 @@ pub(crate) fn placeholder(ui: &Ui, rect: Rect, icon: &str, radius: u8) {
 /// The conversation's pictures for the viewer, and the index of `url` among them.
 pub(crate) fn viewer_items(state: &State, url: &str) -> (Vec<ViewerItem>, usize) {
     let mut items = Vec::new();
-    if let Some(window) = state.active().and_then(|c| state.messages(c)) {
-        for m in window.iter() {
-            if let MessageBody::Attachment(a) = &m.body
-                && matches!(
-                    a.kind,
-                    AttachmentKind::Image { .. } | AttachmentKind::Gif { .. }
-                )
-                && let Some(full) = a.viewer_url()
-            {
-                items.push(ViewerItem {
-                    url: full.to_owned(),
-                    name: picture_name(a, full),
-                });
-            }
+    if let Some(conv) = state.active() {
+        for pic in state.viewer_pictures(conv) {
+            let ext = if pic.gif { "gif" } else { "jpg" };
+            items.push(ViewerItem {
+                name: file_name_of(&pic.url, ext),
+                thumb_url: pic.thumb_url,
+                origin: Some(Origin {
+                    conv: conv.clone(),
+                    uid: pic.uid,
+                    msg: pic.msg,
+                    sender: state.display_name(&pic.sender).to_owned(),
+                    time: crate::time_fmt::local_naive(pic.ts)
+                        .map(|t| t.format("%H:%M %d/%m/%Y").to_string())
+                        .unwrap_or_default(),
+                }),
+                url: pic.url,
+            });
         }
     }
     let index = items.iter().position(|i| i.url == url);
@@ -235,6 +238,8 @@ pub(crate) fn viewer_items(state: &State, url: &str) -> (Vec<ViewerItem>, usize)
         items.push(ViewerItem {
             url: url.to_owned(),
             name: file_name_of(url, "jpg"),
+            thumb_url: url.to_owned(),
+            origin: None,
         });
     }
     let index = index.unwrap_or(items.len() - 1);
@@ -250,15 +255,6 @@ fn file_name_of(url: &str, ext: &str) -> String {
     } else {
         format!("image.{ext}")
     }
-}
-
-fn picture_name(a: &Attachment, url: &str) -> String {
-    let ext = if matches!(a.kind, AttachmentKind::Gif { .. }) {
-        "gif"
-    } else {
-        "jpg"
-    };
-    file_name_of(url, ext)
 }
 
 /// Opens the viewer on the picture of `a`.
@@ -343,9 +339,8 @@ pub(crate) fn paint_video(
     ui.painter()
         .circle_filled(center, PLAY / 2.0, Color32::from_black_alpha(140));
     if downloading {
-        egui::Spinner::new()
-            .color(Color32::WHITE)
-            .paint_at(ui, Rect::from_center_size(center, Vec2::splat(24.0)));
+        let transfer = a.url.as_deref().and_then(|u| state.transfer(u));
+        crate::transfer_ui::ring(ui, center, 13.0, transfer, Color32::WHITE);
     } else {
         ui.painter().text(
             center + vec2(2.0, 0.0),
@@ -753,7 +748,6 @@ pub(crate) fn notice_text(body: &MessageBody) -> Option<&str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use zalor_model::Album;
 
     #[test]
     fn album_grids() {
@@ -780,20 +774,7 @@ mod tests {
             ..Attachment::default()
         };
         assert_eq!(file_detail(&file), "2.05 KB");
-        let photo = Attachment {
-            kind: AttachmentKind::Image {
-                width: 1,
-                height: 1,
-            },
-            album: Some(Album {
-                id: "a".into(),
-                index: 0,
-                total: 2,
-            }),
-            ..Attachment::default()
-        };
         assert_eq!(file_name_of("https://p.test/a/b.jpg?x", "jpg"), "b.jpg");
         assert_eq!(file_name_of("https://p.test/a/b", "gif"), "image.gif");
-        assert_eq!(picture_name(&photo, "https://p.test/x"), "image.jpg");
     }
 }

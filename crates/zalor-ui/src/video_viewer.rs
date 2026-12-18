@@ -94,7 +94,7 @@ pub(crate) fn with_player<T>(f: impl FnOnce(&mut VideoPlayer) -> T) -> Option<T>
 /// Opens the overlay on the video at `url` and returns the command that downloads it (none when
 /// it is downloaded already or signed out). Another video that was open is closed first.
 pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<Command> {
-    close(ctx, state);
+    let _ = close(ctx, state);
     // Keys belong to the player now, not to a text field behind it.
     if let Some(focus) = ctx.memory(egui::Memory::focused) {
         ctx.memory_mut(|m| m.surrender_focus(focus));
@@ -183,15 +183,14 @@ pub fn control(ctx: &Context, state: &mut State, control: MediaControl) {
     ctx.request_repaint();
 }
 
-/// Closes the overlay: stops the player and deletes the temporary file.
-pub fn close(ctx: &Context, state: &mut State) {
-    let session = VIEWER.with(|v| v.borrow_mut().session.take());
-    if let Some(session) = session {
-        finish(ctx, state, session);
-    }
+/// Closes the overlay: stops the player and deletes the temporary file. Closing while the video
+/// still downloads returns the command that stops the download.
+pub fn close(ctx: &Context, state: &mut State) -> Option<Command> {
+    let session = VIEWER.with(|v| v.borrow_mut().session.take())?;
+    finish(ctx, state, session)
 }
 
-fn finish(ctx: &Context, state: &mut State, session: Session) {
+fn finish(ctx: &Context, state: &mut State, session: Session) -> Option<Command> {
     let Session {
         url,
         player,
@@ -203,9 +202,14 @@ fn finish(ctx: &Context, state: &mut State, session: Session) {
     if fullscreen {
         ctx.send_viewport_cmd(ViewportCommand::Fullscreen(false));
     }
+    // A download still running stops with the overlay; its partial file goes with it.
+    if let Some(cancel) = state.cancel_download(&url) {
+        return Some(cancel);
+    }
     if let Some(path) = state.forget_video(&url) {
         let _ = std::fs::remove_file(path);
     }
+    None
 }
 
 /// The keys of one frame.
@@ -498,6 +502,11 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                         );
                     }
                 }
+                // The PC lets the user cancel a download; here it also closes the overlay.
+                let cancel = Rect::from_center_size(centre + vec2(0.0, 80.0), vec2(120.0, 32.0));
+                if text_button(ui, cancel, t("common.cancel"), "video-cancel") {
+                    closed = true;
+                }
             }
 
             // Top bar: the name, open in the system player, close.
@@ -652,7 +661,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
         });
 
     if closed {
-        finish(ctx, state, s);
+        if let Some(cancel) = finish(ctx, state, s) {
+            action = Some(VideoAction::Command(Box::new(cancel)));
+        }
     } else {
         VIEWER.with(|v| v.borrow_mut().session = Some(s));
     }
