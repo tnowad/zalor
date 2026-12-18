@@ -94,6 +94,10 @@ pub enum LogAction {
         url: String,
         name: String,
     },
+    /// Stop the download of this file (the cancel button of a downloading file card).
+    CancelDownload {
+        url: String,
+    },
     /// A desktop file action from the context menu (save as, copy image, show in folder, open with).
     #[cfg(not(target_arch = "wasm32"))]
     FileAction {
@@ -2891,6 +2895,10 @@ fn paint_picture(
             FontId::proportional(28.0),
             p.text_secondary,
         );
+        // A big picture on its way shows how much has come.
+        if let Some(transfer) = url.and_then(|u| state.transfer(u)) {
+            crate::transfer_ui::ring(ui, rect.center(), 24.0, Some(transfer), p.primary);
+        }
     }
     if let MessageBody::Attachment(a) = &m.body
         && !matches!(a.kind, AttachmentKind::Gif { .. })
@@ -3029,10 +3037,9 @@ fn paint_file_card(
     } else {
         extras::paint_file_tile(painter, tile, file_tile_colors(&ext));
     }
+    let progress = a.url.as_deref().and_then(|u| state.transfer(u));
     if downloading {
-        egui::Spinner::new()
-            .color(Color32::WHITE)
-            .paint_at(ui, Rect::from_center_size(tile.center(), Vec2::splat(20.0)));
+        crate::transfer_ui::ring(ui, tile.center(), 11.0, progress, Color32::WHITE);
     } else {
         let (label, font) = if voice {
             let icon = if voice_look == crate::voice::Look::Playing {
@@ -3079,10 +3086,16 @@ fn paint_file_card(
             &name,
             p.text,
         );
+        // "Downloading 45% · 1.20 MB / 2.66 MB" while it comes, "Cancelled" after a cancel.
+        let line = a
+            .url
+            .as_deref()
+            .and_then(|u| crate::transfer_ui::status_line(state, u))
+            .unwrap_or_else(|| parts::file_detail(a));
         let detail = painter.text(
             Pos2::new(text_left, rect.max.y - 4.0),
             Align2::LEFT_BOTTOM,
-            parts::file_detail(a),
+            line,
             theme::regular(13.0),
             p.text_secondary,
         );
@@ -3095,10 +3108,16 @@ fn paint_file_card(
     };
     // A 24 px framed button at the card's bottom-right corner.
     let button = Rect::from_min_max(rect.max - Vec2::splat(24.0), rect.max);
+    // While the file downloads the button cancels it, as on the PC.
+    let running = !voice && state.is_downloading(url);
     let save = ui
         .interact(button, ui.scope_id().with(("save", m.uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(t("common.save_downloads"));
+        .on_hover_text(if running {
+            t("transfer.cancel")
+        } else {
+            t("common.save_downloads")
+        });
     painter.rect(
         button,
         CornerRadius::same(6),
@@ -3113,11 +3132,17 @@ fn paint_file_card(
     painter.text(
         button.center(),
         Align2::CENTER_CENTER,
-        icons::DOWNLOAD_SIMPLE,
-        FontId::proportional(24.0),
+        if running {
+            icons::X
+        } else {
+            icons::DOWNLOAD_SIMPLE
+        },
+        FontId::proportional(if running { 18.0 } else { 24.0 }),
         if save.hovered() { p.primary } else { p.text },
     );
-    if save.clicked() {
+    if save.clicked() && running {
+        actions.push(LogAction::CancelDownload { url: url.clone() });
+    } else if save.clicked() {
         actions.push(LogAction::SaveFile {
             url: url.clone(),
             name: a.name.clone(),

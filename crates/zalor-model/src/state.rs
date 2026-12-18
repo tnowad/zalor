@@ -23,6 +23,7 @@ mod starred_tests;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
+mod transfer;
 mod vanish;
 #[cfg(test)]
 mod vanish_tests;
@@ -145,6 +146,10 @@ pub struct State {
     downloads: HashSet<String>,
     /// Where each finished [`Command::OpenFile`] / [`Command::SaveFile`] download landed.
     downloaded: HashMap<String, String>,
+    /// Bytes received so far of the files and pictures downloading ([`crate::transfer`]).
+    transfers: HashMap<String, crate::transfer::Transfer>,
+    /// URLs whose download the user cancelled, until they start it again.
+    cancelled: HashSet<String>,
     /// Videos fetched for the in-app player.
     videos: HashMap<String, VideoLoad>,
     /// A one-off message for the user (a file was saved).
@@ -592,7 +597,12 @@ impl State {
     }
 
     fn start_download(&mut self, url: &str) -> bool {
-        !url.is_empty() && self.account().is_some() && self.downloads.insert(url.to_owned())
+        let start =
+            !url.is_empty() && self.account().is_some() && self.downloads.insert(url.to_owned());
+        if start {
+            self.cancelled.remove(url);
+        }
+        start
     }
 
     /// [`ClientEvent::FileDownloaded`] and [`ClientEvent::FileFailed`].
@@ -600,6 +610,7 @@ impl State {
         match event {
             ClientEvent::FileDownloaded { url, path, opened } => {
                 self.downloads.remove(&url);
+                self.transfers.remove(&url);
                 self.downloaded.insert(url, path.clone());
                 if !opened {
                     self.info = Some(format!("Saved to {path}"));
@@ -607,6 +618,7 @@ impl State {
             }
             ClientEvent::FileFailed { url, reason } => {
                 self.downloads.remove(&url);
+                self.transfers.remove(&url);
                 self.last_error = Some(format!("Download failed: {reason}"));
             }
             _ => {}
@@ -1357,6 +1369,9 @@ impl State {
             | ClientEvent::MediaFailed { .. }
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            event @ (ClientEvent::FileProgress { .. }
+            | ClientEvent::MediaProgress { .. }
+            | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
             event @ (ClientEvent::VideoProgress { .. }
             | ClientEvent::VideoReady { .. }
             | ClientEvent::VideoFailed { .. }) => self.apply_video(event),
@@ -1432,6 +1447,7 @@ impl State {
             ClientEvent::MediaFailed { url, reason: _ } => (url, Media::Failed),
             event => return self.apply_download(event),
         };
+        self.transfers.remove(&url);
         if let Some(slot) = self.media.get_mut(&url) {
             *slot = media;
         }
@@ -1798,6 +1814,8 @@ impl State {
         self.profiles.clear();
         self.media.clear();
         self.downloads.clear();
+        self.transfers.clear();
+        self.cancelled.clear();
         self.downloaded.clear();
         self.videos.clear();
         self.info = None;
@@ -1828,6 +1846,9 @@ impl State {
                 | ClientEvent::SyncProgress(_)
                 | ClientEvent::MediaLoaded { .. }
                 | ClientEvent::MediaFailed { .. }
+                | ClientEvent::MediaProgress { .. }
+                | ClientEvent::FileProgress { .. }
+                | ClientEvent::FileCancelled { .. }
                 | ClientEvent::QrReady { .. }
                 | ClientEvent::QrScanned { .. }
                 | ClientEvent::QrExpired

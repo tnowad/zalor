@@ -46,8 +46,10 @@ pub mod sticker;
 pub mod template;
 pub mod text;
 pub mod todo;
+pub mod transfer;
 pub mod vanish;
 pub mod video;
+pub mod viewer;
 mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
@@ -109,8 +111,10 @@ pub use todo::{
     Assignee, NewTask, NewTaskProblem, Task, TaskCard, TaskDraft, TodoCommand, TodoEvent,
     TodoNotice, TodoState, TodoStatus,
 };
+pub use transfer::{Transfer, human_size};
 pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use video::{VideoFeed, VideoImage, VideoSource};
+pub use viewer::ViewerPicture;
 pub use window::MessageWindow;
 
 #[cfg(test)]

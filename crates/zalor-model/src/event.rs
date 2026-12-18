@@ -254,6 +254,25 @@ pub enum ClientEvent {
         url: String,
         reason: String,
     },
+    /// `done` of `total` bytes (when the server said) of a [`Command::OpenFile`] or
+    /// [`Command::SaveFile`] download have arrived.
+    FileProgress {
+        url: String,
+        done: u64,
+        total: Option<u64>,
+    },
+    /// `done` of `total` bytes (when the server said) of a [`Command::FetchMedia`] have arrived
+    /// (a photo, a voice message). Sent for bodies big enough to take a moment.
+    MediaProgress {
+        url: String,
+        done: u64,
+        total: Option<u64>,
+    },
+    /// A [`Command::CancelDownload`] took effect: the download of `url` is stopped and its
+    /// partial file is gone.
+    FileCancelled {
+        url: String,
+    },
     /// `done` of `total` bytes (when the server said) of a [`Command::FetchVideo`] are on disk.
     VideoProgress {
         url: String,
@@ -583,6 +602,11 @@ pub enum Command {
     SaveFile {
         url: String,
         name: String,
+    },
+    /// Stop the [`Command::OpenFile`], [`Command::SaveFile`] or [`Command::FetchVideo`] download
+    /// of `url` and delete what arrived. Answered with [`ClientEvent::FileCancelled`].
+    CancelDownload {
+        url: String,
     },
     /// Photos, files, contact and bank cards (`crate::attach`).
     Attach(AttachCommand),

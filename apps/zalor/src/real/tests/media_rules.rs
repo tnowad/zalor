@@ -42,6 +42,58 @@ fn a_media_url_that_answered_404_is_not_asked_again() {
 }
 
 #[test]
+fn file_and_picture_downloads_report_their_bytes() {
+    let (mut h, _conn) = restored();
+    let file = "https://f.test/media-rules/progress.zip";
+    h.http.serve_bytes(file, 200, vec![7u8; 5000]);
+    h.send(Command::SaveFile {
+        url: file.into(),
+        name: "progress.zip".into(),
+    });
+    h.run_until("the file", |_, seen| {
+        done(seen, 1, |e| matches!(e, ClientEvent::FileDownloaded { .. }))
+    });
+    let progress: Vec<(u64, Option<u64>)> = h
+        .seen
+        .iter()
+        .filter_map(|e| match e {
+            ClientEvent::FileProgress { url, done, total } if url == file => Some((*done, *total)),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(progress.last(), Some(&(5000, Some(5000))), "{progress:?}");
+
+    // A picture over the threshold reports too; a small one does not.
+    let big = "https://f.test/media-rules/big.jpg";
+    let small = "https://f.test/media-rules/small.jpg";
+    h.http.serve_bytes(big, 200, vec![1u8; 64 * 1024]);
+    h.http.serve_bytes(small, 200, vec![1u8; 100]);
+    for url in [big, small] {
+        h.send(Command::FetchMedia { url: url.into() });
+    }
+    h.run_until("both pictures", |_, seen| {
+        done(seen, 2, |e| matches!(e, ClientEvent::MediaLoaded { .. }))
+    });
+    let reported = |which: &str| {
+        h.seen
+            .iter()
+            .any(|e| matches!(e, ClientEvent::MediaProgress { url, .. } if url == which))
+    };
+    assert!(reported(big));
+    assert!(!reported(small));
+}
+
+#[test]
+fn cancelling_a_download_that_is_not_running_still_answers() {
+    let (mut h, _conn) = restored();
+    let url = "https://f.test/media-rules/never-started.bin";
+    h.send(Command::CancelDownload { url: url.into() });
+    h.run_until("the answer", |_, seen| {
+        done(seen, 1, |e| matches!(e, ClientEvent::FileCancelled { .. }))
+    });
+}
+
+#[test]
 fn a_downloaded_file_is_reopened_without_downloading_again() {
     let (mut h, _conn) = restored();
     let url = "https://f.test/media-rules/report.pdf";

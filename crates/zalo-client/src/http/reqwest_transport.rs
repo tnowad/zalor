@@ -97,6 +97,44 @@ impl Transport for ReqwestTransport {
         Ok((status, body.to_vec()))
     }
 
+    async fn get_bytes_progress(
+        &self,
+        url: url::Url,
+        timeout: Duration,
+        max_bytes: u64,
+        progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
+    ) -> Result<(u16, Vec<u8>), TransportError> {
+        let mut resp = self
+            .client
+            .get(url)
+            .timeout(timeout)
+            .send()
+            .await
+            .map_err(|e| map_err(&e))?;
+        let status = resp.status().as_u16();
+        let total = resp.content_length();
+        if resp.status().is_success()
+            && let Some(total) = total.filter(|t| *t > max_bytes)
+        {
+            return Err(TransportError::Other(format!("too large ({total} bytes)")));
+        }
+        let mut body = Vec::with_capacity(
+            usize::try_from(total.unwrap_or(0).min(max_bytes).min(1 << 24)).unwrap_or(0),
+        );
+        while let Some(chunk) = resp.chunk().await.map_err(|e| map_err(&e))? {
+            body.extend_from_slice(&chunk);
+            if resp.status().is_success() {
+                if body.len() as u64 > max_bytes {
+                    return Err(TransportError::Other(format!(
+                        "too large (over {max_bytes} bytes)"
+                    )));
+                }
+                progress(body.len() as u64, total);
+            }
+        }
+        Ok((status, body))
+    }
+
     async fn download(
         &self,
         url: url::Url,

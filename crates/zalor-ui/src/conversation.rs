@@ -534,6 +534,12 @@ impl ConversationView {
         self.add_members = Some(AddMemberDialog::new(conv.clone()));
     }
 
+    /// Opens the forward dialog for the message with row id `uid` of `conv` (the image viewer's
+    /// forward button).
+    pub fn open_forward(&mut self, conv: ConvId, uid: u64) {
+        self.forward = Some(ForwardDialog::new(conv, uid));
+    }
+
     /// Opens or closes the in-chat search bar.
     pub fn toggle_search(&mut self) {
         self.search.toggle();

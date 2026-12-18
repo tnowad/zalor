@@ -54,13 +54,13 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 | 7. Contacts and friends | 12 | 2 | 10 | 1 | 0 | 25 |
 | 8. Search | 3 | 0 | 3 | 1 | 0 | 7 |
 | 9. Calls | 7 | 1 | 5 | 2 | 0 | 15 |
-| 10. My Cloud, files and storage | 2 | 2 | 4 | 1 | 0 | 9 |
+| 10. My Cloud, files and storage | 3 | 2 | 2 | 2 | 0 | 9 |
 | 11. To-do, reminders and notes | 2 | 0 | 7 | 1 | 0 | 10 |
 | 12. Notifications and desktop integration | 6 | 3 | 1 | 0 | 0 | 10 |
 | 13. Settings, privacy and security | 7 | 1 | 15 | 1 | 0 | 24 |
 | 14. E2EE, sync and backup | 2 | 4 | 3 | 2 | 0 | 11 |
 | 15. Profile, status, stories and everything else | 2 | 3 | 2 | 3 | 0 | 10 |
-| **Total** | **120** | **38** | **102** | **21** | **6** | **287** |
+| **Total** | **121** | **38** | **100** | **22** | **6** | **287** |
 ## 1. Login, accounts and devices
 
 - [x] QR login (request code, scan, confirm on phone, expiry countdown, new code) — ✅ — `login.rs`, `qr.rs` — — STR_LOGIN_QR_PAGE; `/api/login/reqqr` 11133
@@ -309,8 +309,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] zCloud (paid cloud) storage, plan info, offload, grace period — ⛔ — a paid VNG service with its own API — — Modal ZCLOUD_PACKAGE_INFO, ZCLOUD_MEMBERS; STR_ZCLOUD_*
 - [ ] Data & storage management (usage by conversation, clear chat data, cache, other accounts, move storage location) — ❌ — — M — STR_RESMGMT_* @8711738, Modal RES_MNT_CLEAR_CACHE_MODAL
 - [ ] Auto-download rules (file types, size under 30 MB, thumbnails) and "save file in folder" — ❌ — — S — STR_FILES_CONF_SEC_AUTO_DOWNLOAD @8642048, STR_SETTINGS_FILE_SAVE @8640507, Modal WHITE_LIST_MODAL @3280711
-- [ ] Download progress and pause / cancel (media in chat) — 🟡 — progress for video; others show a spinner — S — STR_DOWNLOADING_*
-- [ ] Image viewer extras: rotate, forward from the viewer, strip of all photos, OCR text — 🟡 — zoom, prev/next, save only — S — STR_HIDE_PV_SLIDER, STR_ROTATE_*
+- [x] Download progress and cancel (media in chat) — ✅ — files, photos, voice and video show real bytes and a percent (a ring over the tile, "Downloading 45% · 1.20 MB / 2.66 MB" on a file card); a downloading file's button cancels it, as does closing or cancelling the video player; "Cancelled" shows until it is started again. No pause: the PC has none for chat files (pause and resume exist only for the zCloud group download) — — STR_DOWNLOADING, STR_MEDIA_DOWNLOADING, STR_CANCELLED, STR_FILE_CANCEL; docs/re/media-viewer-downloads.md
+- [ ] Image viewer extras: rotate, forward from the viewer, strip of all photos, OCR text — 🟡 — rotate left/right, forward, download, the thumbnail strip with hide/show, original size, sender and time, copy photo, view in folder, jump to message; no OCR ("Extract text"): a pure-Rust route needs a bundled text model, not worth it — S — STR_HIDE_PV_SLIDER, STR_ROTATE_*, STR_OCR; docs/re/media-viewer-downloads.md
 - [x] Photo cache, avatar cache, history cache — ✅ — 64 MiB bounded — — docs/re/cache-system.md
 
 ## 11. To-do, reminders and notes
