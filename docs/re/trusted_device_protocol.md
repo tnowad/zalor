@@ -397,3 +397,106 @@ codes observed: 1 list signature, 4 companion device signature.
 - Server transport (unchanged): `chk_wait_scan` returns `link_data{enc_link_data,
   enc_link_hmac}` (see `pc-network.md` §4.1); the proof goes back as
   `encLinkingMetaData/encAccountSign/encDeviceSign/encPK` on the confirm URL.
+
+---
+
+## Login flow in the QR login (bundle 26.12.10, 2026-12-18)
+
+Read from the extracted Zalo PC 26.12.10 app (`app.asar` of the official macOS DMG; the
+extraction steps are in `docs/re/README.md`, "Getting the bundle"). Offsets are line numbers
+of the prettified file (`PC@<file>:<line>`, `prettier --print-width=100`); search strings are
+given because the build hash changes with every release. **[B]** = read in the bundle, **[I]** =
+inferred. None of this was seen on the wire: the captured servers had the three flags off.
+
+Files: `LS` = `pc-dist/lazy/login-startup.*.js`, `DLS` = `pc-dist/lazy/default-login-startup-main-startup.*.js`,
+`TW` = `pc-dist/trust-worker.*.js`.
+
+### Switches **[B]**
+
+`getServerInfo` `settings.authentication.trusted_device` (the web catalog spells the block
+`authen`; zalor reads both) feeds `key_sync.mergeServerConfig` (`PC@LS:6778`, search
+`qr_format_trust_device:`): `self_g`, `qr_format_trust_device`, `logo_qr` (each `== 1`), and
+`Q(...)` takes `disable_keychain_enc` and `enc_algorithm` (1 safe storage, 2 AES-256-GCM,
+3 noise bitwise: how the key store encrypts the private key, not on the wire). `reqqr` sends
+`self_g = serverConfig.self_g ? 1 : 0` and `qr_form = qr_format_trust_device ? 1 : 0`
+(`PC@LS:2400`, `getQRCode(...)` call in `g()`), so these are not constants.
+
+### First QR (`genFirstQR`, `PC@LS:1370`) **[B]**
+
+1. `!self_g`: the server's picture (`base64_qr`) is shown.
+2. `self_g && !qr_format_trust_device`: the client draws `qr_cnt` itself (old format).
+3. both on: `createLinkingState()` (no master id) then `generateQr(token_id, Date.now())` and
+   the QR text is `Z1@` + basE91 (see "QR" above). The token is `token_id` here and `qr_cnt`
+   in case 2. `logo_qr` only decides whether Zalo's logo is drawn in the middle.
+
+`createLinkingState(masterId?)` (`PC@LS:1100`, search `async createLinkingState`): loads the
+`LinkHistory` row by `masterId`, or the one with the newest `linkingTimestamp`; with a row it
+loads the `TrustedIdentity` of that row's uid and, if its primary key and public key equal the
+row's, makes a **re-link** state (stored key pair and linking secret, `relinkId =
+getRelinkId(primaryKey, pubKey, secret, linkingTimestamp)`); on a mismatch it deletes both and
+falls through to a **new** state (`generateIdentityKeyPairAndLinkingSecret`). `generateQr`
+passes the linking secret only for a new link and `relinkId` only for a re-link
+(`PC@LS:812`).
+
+### Scan poll (`gr`, `PC@LS:2160`; `chk_wait_scan` + `&lang=`) **[B]**
+
+| Answer | Action |
+|---|---|
+| `error_code 0` + `data{avatar, display_name, link_data{enc_link_data, enc_link_hmac}}` | `verifyDataWaitingScan`: only when both `link_data` strings are non-empty, `createCompanionLinkingProof(enc_link_data, enc_link_hmac)` (no state: throws "device linking state is corrupt"); the result is kept as `encLinkingMetaData` (base64 metadata), `encAccountSign`, `encDeviceSign`, `encPK` (our tagged public key), all standard base64 (`btoa`) |
+| **-20** + `data` | second layer: `genSecondQR(ntk or qr_cnt, base64_qr, regen_qr, uid, master_id, forceSelf = qr_cnt && !ntk)`; the new `data` replaces the whole ticket (`chk_wait_scan`, `chk_wait_cfirm`, `qr_timeout`, `qr_retry`, `token_id`) and the scan poll restarts as "QR2" |
+| **-21** | re-link refused: `triggerClearRecordAfterQR2RelinkFailed` deletes the `LinkHistory` of `_noiseIdOfQr2` (if any) and the page shows an error with "press to reload" |
+| 18010, HTTP 408 | timeout (`STR_LOGIN_QR_PAGE_QR_TIMEOUT_ERROR`, "QR is timeout") |
+
+A -20 with the data above is *not* a failure: the page shows the new code in place of the old
+one, with no extra text (there is no `STR_TRUSTED_*` string for it; `STR_LOGIN_QR_PAGE_*` is
+all the page has; the only `STR_TRUSTED_DEVICE_*` strings are the post-login "session will
+expire in N hours, open Zalo on your phone" banner texts).
+
+`genSecondQR` (`PC@LS:1431`): `forceSelf` -> draw `ntk`/`qr_cnt` (old format); else
+`base64_qr` -> picture; else new format: clear the submitted proof, `qr2uid = qr1uid`; if the
+answer's `uid` equals QR1's state uid and `master_id` equals the state's master id (known only
+after a proof) then `regen_qr == 1` reuses the state for a fresh code, otherwise the history of
+`uid` is deleted; then `createLinkingState(master_id)` and `generateQr(ntk || qr_cnt, now)`.
+
+### Confirm poll and completion **[B]**
+
+`genUrlWaitingConfirm(chk_wait_cfirm)` appends
+`&encLinkingMetaData=&encAccountSign=&encDeviceSign=&encPK=` (each `encodeURIComponent`, i.e.
+`+ / =` percent-encoded) when a proof was made. The success `data` then also has
+`devices{masterId, encIdentity, lastUpdateTs, encSignature, companions[]}` with `companions[]
+{id, linkId, encIdentity, platform, status, expireTs, encAccSign, encDeviceSign}` (`DLS`
+`toQualifiedDeviceList`, search `lastUpdateTs`). `nr()` (`PC@LS:2105`): with a linking state it
+requires `devices` ("Received device list NULL" otherwise) and calls
+`completeLinkingDevice(devices, uid)`; a re-link whose `uid` differs from the stored uid throws
+("do not match uid from server and uid relink"). `completeDeviceLink` (`PC@LS:891`) runs
+`verifyDeviceList(list, primaryIK, now, selfPublicIK)` (the *struct* export, `TW`
+`verifyDeviceList`) and on success `saveNewDeviceLink` stores the key pair, linking secret,
+primary key (encrypted with the algorithm above), a `LinkHistory` row `{masterId, uid,
+companionId, linkingSecret, identity, primaryIdentity, linkId, linkingTimestamp}` and the list
+as an ACTIVE `TrustedIdentity`. Without a linking state (password or old QR login) the stored
+identity of the uid is set DORMANT. Failure at any step ends the login. `getLoginInfo` is
+unchanged. The `zpw_kt` refresh token is stored as for every login.
+
+### Corrections to the sections above
+
+- The "Server transport (unchanged)" line is right, and now complete: the proof goes on the
+  confirm URL, the list comes back in the confirm `data.devices`; there is no other call.
+- The struct export's `platform` follows the JS enum (`Mobile 0, Web 1, Pc 2`; wire = minus one
+  for the two companion kinds), `status` is `0 Stale / 1 Active / 2 Deactivated` **[I]**: the
+  struct path of the wasm was not run here. zalor builds the `DeviceListProto` from `devices`
+  and verifies it with the existing byte-level code, trying the JS numbering first and the raw
+  numbers second.
+- A new link's QR1 is the key pair the confirm saves: the identity of QR2 is a different key
+  pair unless QR1 was a re-link (`createLinkingState(master_id)` makes a new state). The proof
+  and the list always belong to the state of the last QR shown.
+
+### zalor
+
+`zalo-client/src/login/trust.rs` (state, confirm params, list check, `TrustStore` =
+`<data_dir>/trust.json`, 0600) and `login/qr.rs` (`QrEvent::SecondQr`, flags from
+`getServerInfo`). The flow runs only with the `unverified-api` feature (both apps have it) and
+only when the server turns the flags on; with them off, or without the feature, the classic
+flow is unchanged and -20 is an error. Tests with answers shaped after the bundle:
+`login/trust_flow_tests.rs`. Open: a live check with an account whose server enables
+`qr_format_trust_device`; the struct numbering above; `logo_qr` is ignored; the stored private
+key is not wrapped by the keyring (unlike the official `enc_algorithm`).

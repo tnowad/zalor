@@ -29,6 +29,7 @@ zalo-realtime.workspace = true
 # Sync V2 crypto, framing and payload decoding (src/sync2).
 zalo-sync.workspace = true
 base64.workspace = true
+prost = { version = "0.14.1", default-features = false, features = ["std"] }
 rand_core = { version = "0.6.4", features = ["getrandom"] }
 directories.workspace = true
 log.workspace = true

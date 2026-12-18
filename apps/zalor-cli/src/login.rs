@@ -1,13 +1,14 @@
 //! `zalor login`: the QR flow over the real codecs, and its `--dry-run`.
 
 use std::fmt::Write as _;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context as _, bail};
 use zalo_client::codec::decrypt_request_params;
 use zalo_client::http::{HttpRequest, HttpResponse, Method, TransportError};
 use zalo_client::imei::{DeviceStatus, default_user_agent, host_name};
 use zalo_client::login::qr::{QrEvent, QrLogin, QrOptions, QrOutcome};
+use zalo_client::login::trust::TrustStore;
 use zalo_client::session::default_store;
 use zalo_client::{
     ApiClient, ClientInfo, CookieJar, DeviceId, EncodedParams, HostMap, LoginCodecs, ParamCodec,
@@ -21,9 +22,21 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     let device = device(args)?;
     let mut info = ClientInfo::new(&device.imei, &device.computer_name);
     info.zpw_type = args.zpw_type;
+    let trust_store = if args.dry_run {
+        None
+    } else {
+        match TrustStore::open_default() {
+            Ok(store) => Some(Arc::new(store)),
+            Err(e) => {
+                eprintln!("note: trusted-device links are kept for this login only: {e}");
+                None
+            }
+        }
+    };
     let opts = QrOptions {
         self_g: u8::from(args.qr_payload),
         server_hints: device.server_hints,
+        trust_store,
         ..QrOptions::default()
     };
     if args.dry_run {
@@ -73,7 +86,13 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
 
 fn on_event(event: &QrEvent, light_terminal: bool) {
     match event {
-        QrEvent::QrReady(code) => {
+        QrEvent::QrReady(code) | QrEvent::SecondQr(code) => {
+            if matches!(event, QrEvent::SecondQr(_)) {
+                println!(
+                    "Zalo asks for a second scan (trusted device). Scan this new code with the \
+                     phone that holds the account."
+                );
+            }
             let dir = zalo_client::session::data_dir().unwrap_or_else(|_| std::env::temp_dir());
             match qr::show(code, light_terminal, &dir) {
                 Ok(Shown::Text(t)) => println!("{t}"),

@@ -59,7 +59,7 @@ Done:
   trusted-device linking; pinned by known-answer vectors from the original wasm.
   `zalo-client::sync2` drives the 590/591/592 flow and the 601 controls, and both
   `zalor sync` and the desktop app use it (store under `<data_dir>/history/`). The
-  trusted-device linking code is not wired into QR login yet.
+  trusted-device linking is wired into QR login (`zalo-client::login::trust`), untested live.
 - `tools/capture`: desktop (zalo-for-linux) and Zalo Web capture with a redaction
   policy, `re-redact.js`, and `to_fixtures convert`/`scan`.
 
@@ -117,9 +117,11 @@ single-instance modules).
 ## Next steps
 1. Live testing with a throwaway account: CLI (`login`, `chats`, `tail`, `send`) and
    the desktop app on the real backend, including a 1-1 call and a group call.
-2. Trusted-device login: wire `zalo-sync`'s trusted-device linking into QR login
-   (the second-layer QR is still unsupported), and finish the Sync V2 live matrix
-   (S1-S5 in `docs/re/sync-v2-flow.md`).
+2. Trusted-device login is wired into QR login (flags, linking QR, second-layer QR,
+   proof on the confirm URL, device-list check, `trust.json`), from the 26.12.10 bundle
+   and behind `unverified-api`; it needs a live check with an account whose server turns
+   `qr_format_trust_device` on. Then finish the Sync V2 live matrix (S1-S5 in
+   `docs/re/sync-v2-flow.md`).
 3. Captures for 1-1 send, receipts, reactions, recall, image/file upload and calls,
    then move those calls and events out of "unverified".
 4. The Vietnamese IME matrix (`docs/stage2-ui.md` §3.1) on Wayland, X11, Windows

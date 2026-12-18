@@ -7537,6 +7537,7 @@ dependencies = [
  "keyring",
  "log",
  "md-5",
+ "prost",
  "rand_core 0.6.4",
  "reqwest",
  "rustls",

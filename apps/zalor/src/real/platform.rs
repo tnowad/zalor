@@ -175,6 +175,22 @@ impl Platform for SystemPlatform {
         zalo_client::session::data_dir()
     }
 
+    fn qr_options(&self, device: &DeviceId) -> QrOptions {
+        // Trusted-device links (`trust.json`, 0600) survive restarts, so the next login re-links.
+        let trust_store = match zalo_client::login::trust::TrustStore::open_default() {
+            Ok(store) => Some(Arc::new(store)),
+            Err(e) => {
+                log::warn!("trusted-device links are kept in memory only: {e}");
+                None
+            }
+        };
+        QrOptions {
+            server_hints: device.server_hints,
+            trust_store,
+            ..QrOptions::default()
+        }
+    }
+
     fn emoji_cache(&self) -> Option<zalo_client::emoji_sheet::Cache> {
         zalo_client::emoji_sheet::Cache::in_default_dir()
     }

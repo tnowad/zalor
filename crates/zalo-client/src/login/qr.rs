@@ -31,9 +31,17 @@
 //! `self_g`/`qr_form` and `client_time` in seconds were first described by
 //! ctdozlite's `src/qr.rs` (MIT OR Apache-2.0, © 2026 ctdoteam1110 /
 //! thanhdo1110), re-implemented here over [`Transport`] and [`RequestCodec`].
-//! Only the classic QR (`base64_qr`) is supported; the trusted-device variant
-//! needs the `trusted_device_protocol` port.
+//!
+//! Trusted-device login (`docs/re/trusted_device_protocol.md`, "Login flow"): when
+//! `getServerInfo` turns on `authentication.trusted_device.{self_g, qr_format_trust_device}`
+//! the first QR is the companion linking QR (`Z1@...`, [`trust::LinkingState`]), the scan poll
+//! may answer -20 with a second QR ([`QrEvent::SecondQr`]), the proof from the phone's
+//! `link_data` goes on the confirm URL, and the confirm answer's `devices` list is verified and
+//! stored ([`trust::TrustStore`]). It follows the bundle and was not seen on the wire (the
+//! servers had the flags off), so it only runs with the `unverified-api` feature; without it
+//! the flags are ignored and -20 ends the flow with an error.
 
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::{Deserialize, Serialize};
@@ -45,6 +53,8 @@ use crate::error::{ApiCode, Error, Result};
 use crate::hosts::DomainType;
 use crate::http::{ApiClient, ApiRequest, Transport, TransportError, parse_envelope};
 use crate::session::Session;
+
+use super::trust::{ConfirmProof, LinkingState, TrustConfig, TrustStore};
 
 /// Defaults the official client uses when `reqqr` omits them.
 const DEFAULT_QR_TIMEOUT_SECS: u64 = 180;
@@ -109,6 +119,9 @@ pub struct QrOptions {
     pub logged_uids: String,
     /// `sp_mtn` / `bkt` for `getServerInfo` (stored from the last answer).
     pub server_hints: ServerHints,
+    /// Where trusted-device links are remembered between logins. `None` keeps them for this
+    /// login only (no re-link next time).
+    pub trust_store: Option<Arc<TrustStore>>,
 }
 
 impl Default for QrOptions {
@@ -119,6 +132,7 @@ impl Default for QrOptions {
             qr_form: 0,
             logged_uids: "[]".into(),
             server_hints: ServerHints::default(),
+            trust_store: None,
         }
     }
 }
@@ -142,6 +156,9 @@ pub struct QrCode {
 pub enum QrEvent {
     /// A code is ready to display.
     QrReady(QrCode),
+    /// The server asked for a second scan (error -20, trusted-device login): this code
+    /// replaces the one on screen, and Zalo PC shows it on the same page.
+    SecondQr(QrCode),
     /// The phone scanned the code.
     Scanned { name: String, avatar: String },
     /// The user confirmed on the phone; `getLoginInfo` follows.
@@ -229,6 +246,9 @@ struct Ticket {
     qr_retry: u32,
 }
 
+/// How many second-layer QRs one login may go through before it gives up.
+const MAX_SECOND_QRS: u8 = 4;
+
 /// The QR login state machine.
 pub struct QrLogin<'a, T> {
     client: &'a ApiClient<T>,
@@ -243,10 +263,24 @@ pub struct QrLogin<'a, T> {
     /// Set after error 19000: send login calls as signed plain params.
     plain_params: bool,
     outcome: Option<QrOutcome>,
+    trust_cfg: TrustConfig,
+    trust_store: Arc<TrustStore>,
+    /// The linking state of the QR on screen (`_deviceLinkingState`).
+    linking: Option<LinkingState>,
+    /// The stored link's uid of the first QR (`_noiseIdOfQr1`) and of the second (`...Qr2`).
+    qr1_uid: String,
+    qr2_uid: String,
+    /// The proof for the confirm URL (`dataSubmitWaitingScan`).
+    submitted: Option<ConfirmProof>,
+    second_qrs: u8,
 }
 
 impl<'a, T: Transport> QrLogin<'a, T> {
     pub fn new(client: &'a ApiClient<T>, codecs: LoginCodecs<'a>, opts: QrOptions) -> Self {
+        let trust_store = opts
+            .trust_store
+            .clone()
+            .unwrap_or_else(|| Arc::new(TrustStore::in_memory()));
         Self {
             client,
             codecs,
@@ -259,6 +293,13 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             poll_errors: 0,
             plain_params: false,
             outcome: None,
+            trust_cfg: TrustConfig::default(),
+            trust_store,
+            linking: None,
+            qr1_uid: String::new(),
+            qr2_uid: String::new(),
+            submitted: None,
+            second_qrs: 0,
         }
     }
 
@@ -317,10 +358,16 @@ impl<'a, T: Transport> QrLogin<'a, T> {
     }
 
     async fn server_info(&mut self) -> Result<Step> {
-        let data =
-            fetch_server_info(self.client, self.codecs.signed_plain, self.opts.server_hints)
-                .await?;
+        let data = fetch_server_info(
+            self.client,
+            self.codecs.signed_plain,
+            self.opts.server_hints,
+        )
+        .await?;
         self.client.hosts().apply_login(&data);
+        if trust_enabled() {
+            self.trust_cfg = TrustConfig::from_server_info(&data);
+        }
         self.server_info = data;
         self.state = QrState::RequestQr;
         Ok(Step::Pending)
@@ -371,18 +418,169 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             .with("imei", info.imei.as_str())
             .with("computer_name", info.computer_name.as_str())
             .with("logged_uids", self.opts.logged_uids.as_str())
-            .with("self_g", self.opts.self_g)
-            .with("qr_form", self.opts.qr_form);
+            .with("self_g", self.opts.self_g | u8::from(self.trust_cfg.self_g))
+            .with(
+                "qr_form",
+                self.opts.qr_form | u8::from(self.trust_cfg.qr_format_trust_device),
+            );
         let data = self
             .login_call("/api/login/reqqr", "reqqr", params, &[])
             .await?;
-        let ticket = parse_ticket(&data)?;
+        let trusted = self.trust_qr();
+        let mut ticket = parse_ticket(&data, !trusted)?;
+        self.linking = None;
+        self.submitted = None;
+        if trusted {
+            // `genFirstQR`: the code is ours, made from a fresh or stored identity.
+            let state = LinkingState::create(&self.trust_store, None);
+            state
+                .link_uid()
+                .unwrap_or_default()
+                .clone_into(&mut self.qr1_uid);
+            ticket.code.image_base64 = None;
+            ticket.code.content = Some(state.generate_qr(&ticket.code.token_id, unix_millis()));
+            self.linking = Some(state);
+        }
         self.deadline = Some(Instant::now() + ticket.code.expires_in);
         self.poll_errors = 0;
+        self.second_qrs = 0;
         let code = ticket.code.clone();
         self.ticket = Some(ticket);
         self.state = QrState::WaitScan;
         Ok(Step::Event(QrEvent::QrReady(code)))
+    }
+
+    /// The first QR is the companion linking QR (`genFirstQR`: `self_g` and
+    /// `qr_format_trust_device` both on).
+    fn trust_qr(&self) -> bool {
+        trust_enabled() && self.trust_cfg.self_g && self.trust_cfg.qr_format_trust_device
+    }
+
+    /// Error -20 on the scan poll: the new ticket and QR of `genSecondQR`
+    /// (`PC@login-startup:1431`). `data` is the answer's `data`; what it lacks stays as in the
+    /// first ticket.
+    fn second_layer(&mut self, data: &Value) -> Result<Step> {
+        self.second_qrs += 1;
+        if self.second_qrs > MAX_SECOND_QRS {
+            return Err(Error::Login("too many second-layer QR codes".into()));
+        }
+        let old = self.ticket()?.clone();
+        let s = |k: &str| {
+            data.get(k)
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|v| !v.is_empty())
+                .map(str::to_owned)
+        };
+        let ntk = s("ntk");
+        let qr_cnt = s("qr_cnt");
+        let image = s("base64_qr").map(|b| strip_data_prefix(&b));
+        let key = ntk.clone().or_else(|| qr_cnt.clone()).unwrap_or_default();
+        let (uid, master_id) = (s("uid"), s("master_id"));
+        let regen = data.get("regen_qr").and_then(Value::as_i64).unwrap_or(0);
+
+        let mut code = old.code.clone();
+        code.image_base64 = None;
+        code.content = None;
+        if let Some(t) = s("token_id") {
+            code.token_id = t;
+        }
+        if let Some(t) = data
+            .get("qr_timeout")
+            .and_then(Value::as_u64)
+            .filter(|t| *t > 0)
+        {
+            code.expires_in = Duration::from_secs(t);
+        }
+        self.submitted = None;
+        if qr_cnt.is_some() && ntk.is_none() {
+            // Old format, forced self-generation.
+            code.content = Some(key);
+        } else if image.is_some() {
+            code.image_base64 = image;
+        } else {
+            self.qr2_uid = self.qr1_uid.clone();
+            let reuse = match (&uid, &master_id, &self.linking) {
+                (Some(u), Some(m), Some(l)) => {
+                    *u == self.qr1_uid && l.master_id() == Some(m.as_str())
+                }
+                _ => false,
+            };
+            if reuse && regen == 1 {
+                // Same state, a fresh code.
+            } else {
+                if let (true, Some(u)) = (reuse, &uid) {
+                    self.trust_store.delete_uid(u)?;
+                }
+                let state = LinkingState::create(&self.trust_store, master_id.as_deref());
+                state
+                    .link_uid()
+                    .unwrap_or_default()
+                    .clone_into(&mut self.qr2_uid);
+                self.linking = Some(state);
+            }
+            let state = self
+                .linking
+                .as_ref()
+                .ok_or_else(|| Error::Login("no linking state".into()))?;
+            code.content = Some(state.generate_qr(&key, unix_millis()));
+        }
+        let ticket = Ticket {
+            code: code.clone(),
+            chk_wait_scan: s("chk_wait_scan").unwrap_or(old.chk_wait_scan),
+            chk_wait_cfirm: s("chk_wait_cfirm").unwrap_or(old.chk_wait_cfirm),
+            qr_retry: data
+                .get("qr_retry")
+                .and_then(Value::as_u64)
+                .map_or(old.qr_retry, |r| u32::try_from(r).unwrap_or(u32::MAX)),
+        };
+        self.deadline = Some(Instant::now() + ticket.code.expires_in);
+        self.ticket = Some(ticket);
+        self.poll_errors = 0;
+        Ok(Step::Event(QrEvent::SecondQr(code)))
+    }
+
+    /// After a successful scan: the phone's `link_data` becomes the proof for the confirm URL
+    /// (`verifyDataWaitingScan`).
+    fn verify_scan(&mut self, data: &Value) -> Result<()> {
+        let field = |k: &str| {
+            data.get("link_data")
+                .and_then(|l| l.get(k))
+                .and_then(Value::as_str)
+                .unwrap_or_default()
+        };
+        let (link, mac) = (field("enc_link_data"), field("enc_link_hmac"));
+        if link.is_empty() || mac.is_empty() {
+            return Ok(());
+        }
+        let state = self.linking.as_mut().ok_or_else(|| {
+            Error::Login("device linking state is corrupt, terminating flow".into())
+        })?;
+        self.submitted = Some(state.create_proof(link, mac)?);
+        Ok(())
+    }
+
+    /// After the confirm: with a linking state the signed device list must verify and is stored
+    /// (`nr` in the bundle, `completeLinkingDevice`); without one a stored link of the account
+    /// is marked dormant.
+    fn finish_link(&mut self, confirm: &Value) -> Result<()> {
+        if !trust_enabled() {
+            return Ok(());
+        }
+        let uid = id_string(confirm.get("uid")).unwrap_or_default();
+        if let Some(state) = &self.linking {
+            let devices = confirm
+                .get("devices")
+                .filter(|d| d.is_object())
+                .ok_or_else(|| Error::Login("trusted device: received device list NULL".into()))?;
+            return state.complete(&self.trust_store, &uid, devices);
+        }
+        if !uid.is_empty()
+            && let Err(e) = self.trust_store.set_dormant(&uid)
+        {
+            log::warn!("trust: cannot mark the link dormant: {e}");
+        }
+        Ok(())
     }
 
     fn ticket(&self) -> Result<&Ticket> {
@@ -474,8 +672,29 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             PollAnswer::Body(Ok(_)) => {
                 return Err(Error::Login("QR scan answer has no data".into()));
             }
+            PollAnswer::Body(Err(Error::Api {
+                code: ApiCode::QrSecondLayer,
+                data: Some(data),
+                ..
+            })) if trust_enabled() => return self.second_layer(&data),
+            PollAnswer::Body(Err(e))
+                if trust_enabled() && e.api_code() == Some(ApiCode::QrRelinkFailed) =>
+            {
+                // `triggerClearRecordAfterQR2RelinkFailed`: forget the stored link; the next
+                // code starts a new one.
+                if !self.qr2_uid.is_empty() {
+                    self.trust_store.delete_uid(&self.qr2_uid)?;
+                }
+                return Err(Error::Login(
+                    "trusted device: the phone refused the re-link (error -21); scan a new code"
+                        .into(),
+                ));
+            }
             PollAnswer::Body(Err(e)) => return self.give_up(e),
         };
+        if trust_enabled() {
+            self.verify_scan(&data)?;
+        }
         self.state = QrState::WaitConfirm;
         self.poll_errors = 0;
         let text = |k: &str| {
@@ -498,7 +717,10 @@ impl<'a, T: Transport> QrLogin<'a, T> {
         if self.expired() {
             return Ok(self.finish(QrOutcome::Expired));
         }
-        let url = self.ticket()?.chk_wait_cfirm.clone();
+        let mut url = self.ticket()?.chk_wait_cfirm.clone();
+        if let Some(proof) = &self.submitted {
+            url = proof.append_to(&url);
+        }
         let failure = match self.poll(url).await {
             Ok(PollAnswer::Body(Ok(data))) if data.is_object() => {
                 if let Some(sek) = data
@@ -508,6 +730,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
                 {
                     self.client.cookie_jar().set_session_cookie(sek);
                 }
+                self.finish_link(&data)?;
                 self.confirm = data;
                 self.state = QrState::LoginInfo;
                 return Ok(Step::Event(QrEvent::Confirmed));
@@ -613,10 +836,12 @@ pub fn task_setting_of_server_info(server_info: &Value) -> Option<Value> {
         .into_iter()
         .find_map(|k| server_info.get(k)?.get("features"))
         .filter(|f| f.is_object())?;
-    Some(match features.get("task_setting").filter(|v| v.is_object()) {
-        Some(t) => t.clone(),
-        None => serde_json::json!({"enable_feature": 0}),
-    })
+    Some(
+        match features.get("task_setting").filter(|v| v.is_object()) {
+            Some(t) => t.clone(),
+            None => serde_json::json!({"enable_feature": 0}),
+        },
+    )
 }
 
 /// `settings.features.socket` of the `getLoginInfo` answer, else of the
@@ -656,7 +881,7 @@ enum PollAnswer {
 }
 
 /// Parses the `reqqr` `data` object.
-fn parse_ticket(d: &Value) -> Result<Ticket> {
+fn parse_ticket(d: &Value, require_code: bool) -> Result<Ticket> {
     let s = |k: &str| {
         d.get(k)
             .and_then(Value::as_str)
@@ -668,12 +893,9 @@ fn parse_ticket(d: &Value) -> Result<Ticket> {
         s("chk_wait_scan").ok_or_else(|| Error::Login("reqqr: no chk_wait_scan".into()))?;
     let chk_wait_cfirm =
         s("chk_wait_cfirm").ok_or_else(|| Error::Login("reqqr: no chk_wait_cfirm".into()))?;
-    let image_base64 = s("base64_qr").map(|b| match b.split_once("base64,") {
-        Some((prefix, rest)) if prefix.starts_with("data:") => rest.to_owned(),
-        _ => b,
-    });
+    let image_base64 = s("base64_qr").map(|b| strip_data_prefix(&b));
     let content = s("qr_cnt");
-    if image_base64.is_none() && content.is_none() {
+    if require_code && image_base64.is_none() && content.is_none() {
         return Err(Error::Login("reqqr: neither base64_qr nor qr_cnt".into()));
     }
     let qr_timeout = d
@@ -696,6 +918,19 @@ fn parse_ticket(d: &Value) -> Result<Ticket> {
         chk_wait_cfirm,
         qr_retry,
     })
+}
+
+/// The base64 of a `data:image/png;base64,...` URL; anything else as is.
+fn strip_data_prefix(b: &str) -> String {
+    match b.split_once("base64,") {
+        Some((prefix, rest)) if prefix.starts_with("data:") => rest.to_owned(),
+        _ => b.to_owned(),
+    }
+}
+
+/// Whether the trusted-device flow runs (see the module docs).
+const fn trust_enabled() -> bool {
+    cfg!(feature = "unverified-api")
 }
 
 /// A 64-bit id given as a string or a number.
@@ -1171,9 +1406,15 @@ mod tests {
 
     #[test]
     fn ticket_requires_poll_urls_and_a_code() {
-        assert!(parse_ticket(&json!({"base64_qr": "x", "chk_wait_cfirm": CFIRM})).is_err());
-        assert!(parse_ticket(&json!({"chk_wait_scan": SCAN, "chk_wait_cfirm": CFIRM})).is_err());
-        let t = parse_ticket(&json!({"base64_qr": "abc", "chk_wait_scan": SCAN, "chk_wait_cfirm": CFIRM, "qr_timeout": 0})).unwrap();
+        assert!(parse_ticket(&json!({"base64_qr": "x", "chk_wait_cfirm": CFIRM}), true).is_err());
+        assert!(
+            parse_ticket(
+                &json!({"chk_wait_scan": SCAN, "chk_wait_cfirm": CFIRM}),
+                true
+            )
+            .is_err()
+        );
+        let t = parse_ticket(&json!({"base64_qr": "abc", "chk_wait_scan": SCAN, "chk_wait_cfirm": CFIRM, "qr_timeout": 0}), true).unwrap();
         assert_eq!(t.code.image_base64.as_deref(), Some("abc"));
         assert_eq!(t.code.expires_in, Duration::from_mins(3));
         assert_eq!(t.qr_retry, 3);

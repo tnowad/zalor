@@ -14,6 +14,33 @@ These notes are derived from WAT disassemblies and the (minified) JS glue; they 
 | [`libzproto_backup_wasm.md`](./libzproto_backup_wasm.md) | `libzproto_backup_wasm_bg` | backup chunk encryption |
 | [`e2ee.md`](./e2ee.md) | (JS: `libs/libsignal-protocol.static.js`) | end-to-end encrypted chats: Signal protocol with Zalo's HKDF infos, ws 540–564, `/api/e2ee/pc/*` |
 
+### Getting the bundle
+
+The official app is the macOS DMG (`zalo-for-linux/scripts/download.ts` does the same). Nothing
+needs root; everything lives outside the repo, and Zalo's files must never be copied into it.
+
+```bash
+# version: the redirect of the download page names the DMG
+curl -sI -A "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36" \
+  "https://zalo.me/download/zalo-pc?utm=90000" | grep -i location
+# -> https://res-download-pc.zadn.vn/mac/ZaloSetup-universal-<ver>.dmg
+mkdir -p ~/zalo-dl ~/zalo-tools/7z ~/zalo-tools/node && cd ~/zalo-dl && curl -LO <that URL>
+# user-level 7-Zip and Node (no package manager)
+curl -sSL https://www.7-zip.org/a/7z2501-linux-x64.tar.xz | tar -xJ -C ~/zalo-tools/7z
+curl -sSL https://nodejs.org/dist/latest-v22.x/node-v22.24.0-linux-x64.tar.xz | tar -xJ -C ~/zalo-tools/node --strip-components=1
+mkdir dmg && cd dmg && ~/zalo-tools/7z/7zz x -y ../ZaloSetup-universal-<ver>.dmg 'Zalo*/Zalo.app/Contents/Resources/*'
+PATH=~/zalo-tools/node/bin:$PATH npx --yes @electron/asar extract \
+  "Zalo <ver>-universal/Zalo.app/Contents/Resources/app.asar" ~/zalo-bundle
+# a greppable copy (prettier rewrites in place: run it on a copy)
+cp -r ~/zalo-bundle/pc-dist ~/zalo-bundle/main-dist ~/zalo-bundle/pretty/ \
+  && cd ~/zalo-bundle/pretty && PATH=~/zalo-tools/node/bin:$PATH npx prettier@3 --write --no-config \
+     --print-width=100 $(find pc-dist main-dist -name '*.js' -not -path '*/libs/*' -size -3000k)
+```
+
+`pc-dist/` holds the renderer (`lazy/*.js`, workers) and `libs/*.wasm`; `main-dist/main.js` is
+the Electron main process. Cite findings as `PC@<file>:<line>` of the prettified copy plus a
+search string.
+
 ### Artifacts
 
 - WAT: `~/Projects/zalo-for-linux/wasm-wat/*.wat`

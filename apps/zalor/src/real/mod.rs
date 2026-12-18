@@ -1288,7 +1288,8 @@ async fn apply_synced<T: Transport + 'static>(live: &Arc<Live<T>>, result: &Sync
 
 fn on_qr_event(event: &QrEvent, events: &EventSink) {
     let e = match event {
-        QrEvent::QrReady(code) => match map::qr_image(code) {
+        // The second-layer QR replaces the first on the same page (Zalo PC shows no extra text).
+        QrEvent::QrReady(code) | QrEvent::SecondQr(code) => match map::qr_image(code) {
             Ok(image) => ClientEvent::QrReady {
                 image,
                 expires_at: Some(zalor_model::Timestamp(
