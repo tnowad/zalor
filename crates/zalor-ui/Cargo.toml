@@ -34,6 +34,10 @@ serde_json.workspace = true
 # eframe and the native-only integrations live in the target sections below so the web build can
 # swap the renderer and drop everything that needs a native window, filesystem or font scan.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+# Window handles for the Wayland focus hand-off (src/activation.rs); its `ViewportHooks` impl is
+# compiled on every native target, so these are not Linux-only.
+raw-window-handle = "0.6"
+winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # Random salt for the app-lock passcode.
 getrandom = "0.2"
 zalor-video.workspace = true
@@ -60,8 +64,6 @@ url = { version = "2", optional = true }
 # surface, which `ViewportHooks` and raw-window-handle give us. Same crates winit already builds.
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
-raw-window-handle = "0.6"
-winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 # WebGL2 via glow; the fork's default features pull in native-only accesskit/clipboard/wayland/

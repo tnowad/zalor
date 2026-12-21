@@ -43,7 +43,7 @@ jobs:
         # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
         # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
         # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev libegl-dev pkg-config
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Non-default feature sets of the library crates.
@@ -65,7 +65,7 @@ jobs:
         # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
         # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
         # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev libegl-dev pkg-config
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --workspace --no-deps --locked
 
@@ -86,7 +86,7 @@ jobs:
         # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
         # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
         # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev libegl-dev pkg-config
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-targets --locked
       - run: cargo test --workspace --doc --locked
@@ -119,7 +119,7 @@ jobs:
         # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
         # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
         # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev libegl-dev pkg-config
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
 

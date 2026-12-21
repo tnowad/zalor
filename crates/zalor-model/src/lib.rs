@@ -29,24 +29,24 @@ mod ids;
 pub mod link_preview;
 pub mod list_actions;
 pub mod media_hub;
-pub mod my_profile;
 pub mod my_docs;
+pub mod my_profile;
+pub mod notices;
 mod pins;
 pub mod privacy;
 pub mod quick;
-pub mod notices;
-pub mod vanish;
 mod reactions;
 pub mod recall;
 pub mod search;
 pub mod search_filter;
 pub mod segments;
 pub mod starred;
-pub mod todo;
 mod state;
 pub mod sticker;
 pub mod template;
 pub mod text;
+pub mod todo;
+pub mod vanish;
 pub mod video;
 mod window;
 
@@ -89,13 +89,8 @@ pub use my_profile::{
     MyProfileState, ProfileEdit, UserMode,
 };
 pub use pins::{PinBoard, PinnedMessage};
-pub use todo::{
-    Assignee, NewTask, NewTaskProblem, Task, TaskCard, TaskDraft, TodoCommand, TodoEvent,
-    TodoNotice, TodoState, TodoStatus,
-};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
 pub use quick::{QuickError, QuickOp, QuickOutcome};
-pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use reactions::Reactions;
 pub use segments::{CloudSegment, SegmentLog};
 pub use state::contacts::direct_conv_id;
@@ -110,6 +105,11 @@ pub use state::{
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
+pub use todo::{
+    Assignee, NewTask, NewTaskProblem, Task, TaskCard, TaskDraft, TodoCommand, TodoEvent,
+    TodoNotice, TodoState, TodoStatus,
+};
+pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use window::MessageWindow;
 

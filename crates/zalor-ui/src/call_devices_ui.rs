@@ -122,7 +122,8 @@ impl PageState {
 /// What a picker shows for the saved device `want`: its name when it is listed, else "Default
 /// device".
 fn shown_name(want: Option<&str>, available: &[String]) -> String {
-    devices::resolve(want, available).map_or_else(|| t("calls.default_device").to_owned(), str::to_owned)
+    devices::resolve(want, available)
+        .map_or_else(|| t("calls.default_device").to_owned(), str::to_owned)
 }
 
 /// What a picker returns.
@@ -214,7 +215,10 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState) {
         ) {
             d.output = c.name();
         }
-        ui.checkbox(&mut d.block_without_speaker, t("calls.block_without_speaker"));
+        ui.checkbox(
+            &mut d.block_without_speaker,
+            t("calls.block_without_speaker"),
+        );
     });
     section(ui, t("calls.camera"), |ui| {
         if let Some(c) = picker(

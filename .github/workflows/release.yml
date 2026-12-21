@@ -86,7 +86,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
-            pkg-config libdbus-1-dev libasound2-dev dpkg-dev \
+            pkg-config libdbus-1-dev libasound2-dev libegl-dev dpkg-dev \
             libpipewire-0.3-dev libgbm-dev libdrm-dev libegl1-mesa-dev \
             libxcb1-dev libwayland-dev libclang-dev g++
       - uses: Swatinem/rust-cache@v2

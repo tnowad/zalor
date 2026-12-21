@@ -115,12 +115,9 @@ impl ForwardDialog {
             ui.horizontal(|ui| {
                 ui.add_space(16.0);
                 ui.label(
-                    RichText::new(tf(
-                        "msg.selected_n",
-                        &[("n", &self.uids.len().to_string())],
-                    ))
-                    .color(p.text_secondary)
-                    .italics(),
+                    RichText::new(tf("msg.selected_n", &[("n", &self.uids.len().to_string())]))
+                        .color(p.text_secondary)
+                        .italics(),
                 );
             });
             ui.add_space(6.0);

@@ -5,7 +5,6 @@ use crate::compose::{
     ComposerLoad, GroupMembers, QuickMessage, Quote, RichText, StickerInfo, StickerPack,
 };
 use crate::contacts::{ContactsCommand, ContactsEvent};
-use crate::my_profile::{MyProfileCommand, MyProfileEvent};
 use crate::domain::{
     Account, CallOutcome, CallPhase, ConnectionState, Conversation, IncomingMessage, Profile,
     QrImage, SyncStatus, TopMember,
@@ -15,6 +14,7 @@ use crate::group_admin::{AdminCommand, AdminEvent};
 use crate::group_create::NewGroup;
 use crate::group_tools::{ToolCommand, ToolEvent};
 use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
+use crate::my_profile::{MyProfileCommand, MyProfileEvent};
 use crate::pins::PinnedMessage;
 use crate::state::presence::Activity;
 

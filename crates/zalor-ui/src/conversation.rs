@@ -620,8 +620,9 @@ impl ConversationView {
                         crate::multi_actions::Confirm::Recall(uids) => {
                             actions.push(ConversationAction::Recall(uids));
                         }
-                        crate::multi_actions::Confirm::DeleteForMe(uids) => actions
-                            .extend(uids.into_iter().map(ConversationAction::DeleteForMe)),
+                        crate::multi_actions::Confirm::DeleteForMe(uids) => {
+                            actions.extend(uids.into_iter().map(ConversationAction::DeleteForMe))
+                        }
                     }
                 }
             }

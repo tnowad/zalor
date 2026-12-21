@@ -94,7 +94,9 @@ pub enum EditProblem {
 
 /// `stripInvalidChar`: control characters 0 to 7 are dropped from the name.
 pub fn clean_name(name: &str) -> String {
-    name.chars().filter(|c| !('\u{0}'..='\u{7}').contains(c)).collect()
+    name.chars()
+        .filter(|c| !('\u{0}'..='\u{7}').contains(c))
+        .collect()
 }
 
 /// The latest birth year the picker offers when it is `today`.
@@ -176,7 +178,10 @@ impl Crop {
 
     /// The square for a zoom of `zoom` (1 = the whole short side, bigger = closer) centred on
     /// the point `(cx, cy)` given as fractions of the picture, kept inside the picture.
-    #[expect(clippy::cast_precision_loss, reason = "picture sides are far below 2^23")]
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "picture sides are far below 2^23"
+    )]
     pub fn zoomed(width: u32, height: u32, zoom: f32, cx: f32, cy: f32) -> Self {
         let short = width.min(height);
         let zoom = zoom.max(1.0);

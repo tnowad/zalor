@@ -24,7 +24,10 @@ fn modes_map_to_the_wire_and_away_becomes_available() {
 #[test]
 fn the_name_is_required_after_cleaning() {
     assert_eq!(edit("").problem(TODAY), Some(EditProblem::NameMissing));
-    assert_eq!(edit("  \u{3}\u{1} ").problem(TODAY), Some(EditProblem::NameMissing));
+    assert_eq!(
+        edit("  \u{3}\u{1} ").problem(TODAY),
+        Some(EditProblem::NameMissing)
+    );
     assert_eq!(edit(" Lan \u{2}Anh ").sent_name(), "Lan Anh");
     assert_eq!(edit("Lan").problem(TODAY), None);
 }
@@ -67,12 +70,24 @@ fn the_wire_forms_follow_the_bundle() {
 
 #[test]
 fn avatars_are_checked_size_first_then_pixels() {
-    assert_eq!(check_avatar(6 * 1024, 1000, 1000), Some(AvatarProblem::TooSmallFile));
+    assert_eq!(
+        check_avatar(6 * 1024, 1000, 1000),
+        Some(AvatarProblem::TooSmallFile)
+    );
     assert_eq!(check_avatar(7 * 1024, 1000, 1000), None);
-    assert_eq!(check_avatar(30_000_000, 1000, 1000), Some(AvatarProblem::TooLargeFile));
+    assert_eq!(
+        check_avatar(30_000_000, 1000, 1000),
+        Some(AvatarProblem::TooLargeFile)
+    );
     assert_eq!(check_avatar(29_999_999, 1000, 1000), None);
-    assert_eq!(check_avatar(50_000, 239, 500), Some(AvatarProblem::TooSmallPicture));
-    assert_eq!(check_avatar(50_000, 500, 239), Some(AvatarProblem::TooSmallPicture));
+    assert_eq!(
+        check_avatar(50_000, 239, 500),
+        Some(AvatarProblem::TooSmallPicture)
+    );
+    assert_eq!(
+        check_avatar(50_000, 500, 239),
+        Some(AvatarProblem::TooSmallPicture)
+    );
     assert_eq!(check_avatar(50_000, 240, 240), None);
 }
 
@@ -127,7 +142,10 @@ fn state_tracks_saving_failures_and_the_mode() {
     s.apply(MyProfileEvent::ModeFailed);
     assert!(s.take_mode_failed());
     assert!(!s.take_mode_failed());
-    assert!(s.mode().is_busy(), "a failed change goes back to the old mode");
+    assert!(
+        s.mode().is_busy(),
+        "a failed change goes back to the old mode"
+    );
 }
 
 fn signed_in() -> crate::State {

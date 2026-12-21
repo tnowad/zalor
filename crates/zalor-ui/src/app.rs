@@ -31,12 +31,12 @@ use crate::login::{LoginAction, LoginScreen};
 use crate::message_log::LogAction;
 use crate::model::{ModelCore, SharedModel};
 use crate::my_docs_ui::{DocsAction, MyDocs};
+use crate::noti_center::{NotiAction, NotiCenter};
 use crate::rail::{self, RailAction, Section};
 use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
 use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus, SystemAppearance};
 use crate::shortcuts::Action;
-use crate::noti_center::{NotiAction, NotiCenter};
 use crate::starred_list::{StarAction, StarredList};
 use crate::video_view::VideoView;
 use crate::window_state::WindowState;
@@ -837,7 +837,10 @@ impl UiApp {
     /// The lock screen in place of the window; "Log out" there is the way out of a forgotten
     /// passcode (the original has no other), and drops the passcode with the session.
     fn lock_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
-        let user = core.state().account().map(|a| a.user_id.as_str().to_owned());
+        let user = core
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned());
         let entry = user
             .as_deref()
             .and_then(|u| self.app_prefs.app_lock.get(u))
@@ -1122,7 +1125,10 @@ impl UiApp {
             Action::OpenSettings => self.dialog = Some(Dialog::Settings(Page::default())),
             // Locks at once; without a passcode it opens the dialog to set one.
             Action::LockApp => {
-                if let Some(user) = core.state().account().map(|a| a.user_id.as_str().to_owned())
+                if let Some(user) = core
+                    .state()
+                    .account()
+                    .map(|a| a.user_id.as_str().to_owned())
                     && !self.lock.lock_now(&user, &self.app_prefs.app_lock)
                 {
                     self.lock.open_dialog(&user, &self.app_prefs.app_lock);
@@ -1269,7 +1275,10 @@ impl UiApp {
         self.admin.show(&ctx, core);
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
-        let user = core.state().account().map(|a| a.user_id.as_str().to_owned());
+        let user = core
+            .state()
+            .account()
+            .map(|a| a.user_id.as_str().to_owned());
         let time = ctx.input(|i| i.time);
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
@@ -2198,7 +2207,14 @@ mod tests {
             texts
         };
         let texts = frames(&mut rig, 0);
-        for want in ["To-Do", "Assigned", "Received", "Follow", "Doing: 1", "Gửi báo cáo tuần"] {
+        for want in [
+            "To-Do",
+            "Assigned",
+            "Received",
+            "Follow",
+            "Doing: 1",
+            "Gửi báo cáo tuần",
+        ] {
             assert!(
                 texts.iter().any(|t| t == want),
                 "{want:?} not painted; painted: {texts:?}"

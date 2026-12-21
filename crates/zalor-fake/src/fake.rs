@@ -415,7 +415,9 @@ impl Backend for FakeBackend {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {
                         MyProfileCommand::Update(_) => MyProfileEvent::Saved { avatar: false },
-                        MyProfileCommand::SetAvatar { .. } => MyProfileEvent::Saved { avatar: true },
+                        MyProfileCommand::SetAvatar { .. } => {
+                            MyProfileEvent::Saved { avatar: true }
+                        }
                         MyProfileCommand::SetMode(mode) => MyProfileEvent::ModeSet(mode),
                     }));
                 }

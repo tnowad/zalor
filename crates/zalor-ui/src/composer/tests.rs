@@ -371,7 +371,10 @@ fn a_suggested_sticker_is_picked_with_tab_sent_with_enter_and_clears_the_input()
     let mut rig = suggested_rig();
     rig.type_text("u:2", "hello");
     assert!(rig.frame("u:2", vec![]).is_empty(), "showing sends nothing");
-    assert!(rig.frame("u:2", vec![key(Key::Tab, Modifiers::NONE)]).is_empty());
+    assert!(
+        rig.frame("u:2", vec![key(Key::Tab, Modifiers::NONE)])
+            .is_empty()
+    );
     let out = rig.frame("u:2", vec![key(Key::Enter, Modifiers::NONE)]);
     assert_eq!(out.len(), 1, "{out:?}");
     let ComposerOutput::Sticker(s, source) = &out[0] else {

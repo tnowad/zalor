@@ -126,7 +126,9 @@ impl StickerSuggest {
         shown: &Shown,
     ) -> Option<StickerInfo> {
         let p = crate::theme::palette(ui);
-        let width = input.width().min(CELL.x * shown.stickers.len() as f32 + 16.0);
+        let width = input
+            .width()
+            .min(CELL.x * shown.stickers.len() as f32 + 16.0);
         let strip = Rect::from_min_size(
             pos2(input.min.x, input.min.y - STRIP_HEIGHT - 4.0),
             vec2(width, STRIP_HEIGHT),
@@ -162,7 +164,9 @@ impl StickerSuggest {
                                     Play::Auto,
                                     response.hovered(),
                                 );
-                                if response.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                                if response
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
                                 {
                                     clicked = Some(s.clone());
                                 }
@@ -224,9 +228,11 @@ mod tests {
         set_enabled(&ctx, false);
         let s = state_with_keywords();
         let mut out = Vec::new();
-        assert!(StickerSuggest::default()
-            .update(&ctx, &s, "hello", &mut out)
-            .is_none());
+        assert!(
+            StickerSuggest::default()
+                .update(&ctx, &s, "hello", &mut out)
+                .is_none()
+        );
         assert!(out.is_empty());
     }
 }

@@ -317,9 +317,12 @@ impl<'a, T: Transport> QrLogin<'a, T> {
     }
 
     async fn server_info(&mut self) -> Result<Step> {
-        let data =
-            fetch_server_info(self.client, self.codecs.signed_plain, self.opts.server_hints)
-                .await?;
+        let data = fetch_server_info(
+            self.client,
+            self.codecs.signed_plain,
+            self.opts.server_hints,
+        )
+        .await?;
         self.client.hosts().apply_login(&data);
         self.server_info = data;
         self.state = QrState::RequestQr;
@@ -613,10 +616,12 @@ pub fn task_setting_of_server_info(server_info: &Value) -> Option<Value> {
         .into_iter()
         .find_map(|k| server_info.get(k)?.get("features"))
         .filter(|f| f.is_object())?;
-    Some(match features.get("task_setting").filter(|v| v.is_object()) {
-        Some(t) => t.clone(),
-        None => serde_json::json!({"enable_feature": 0}),
-    })
+    Some(
+        match features.get("task_setting").filter(|v| v.is_object()) {
+            Some(t) => t.clone(),
+            None => serde_json::json!({"enable_feature": 0}),
+        },
+    )
 }
 
 /// `settings.features.socket` of the `getLoginInfo` answer, else of the

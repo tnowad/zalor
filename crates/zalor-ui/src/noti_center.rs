@@ -97,7 +97,10 @@ pub fn next_visible(visible: usize, len: usize, bottom: f32, content: f32) -> us
 
 /// Whether the chips under the focused search box show: nothing typed, and the box focused (or
 /// the click that moved the focus away is still down, so the chip it lands on still takes it).
-#[allow(clippy::fn_params_excessive_bools, reason = "four plain facts of one frame")]
+#[allow(
+    clippy::fn_params_excessive_bools,
+    reason = "four plain facts of one frame"
+)]
 pub fn entry_shown(search_empty: bool, focused: bool, pointer_down: bool, held: bool) -> bool {
     search_empty && (focused || (held && pointer_down))
 }
@@ -119,11 +122,9 @@ pub fn entry_chips(ui: &mut Ui) -> Option<NotiTab> {
             (NotiTab::Mention, "noti.mention"),
             (NotiTab::Emotion, "noti.emotion"),
         ] {
-            let galley = ui.painter().layout_no_wrap(
-                t(key).to_owned(),
-                theme::regular(13.0),
-                p.text,
-            );
+            let galley =
+                ui.painter()
+                    .layout_no_wrap(t(key).to_owned(), theme::regular(13.0), p.text);
             let size = vec2(galley.size().x + 24.0, 32.0);
             let (rect, response) = ui.allocate_exact_size(size, Sense::click());
             let fill = if response.hovered() {
@@ -131,12 +132,10 @@ pub fn entry_chips(ui: &mut Ui) -> Option<NotiTab> {
             } else {
                 p.input_bg
             };
-            ui.painter().rect_filled(rect, CornerRadius::from(16.0), fill);
-            ui.painter().galley(
-                rect.center() - galley.size() / 2.0,
-                galley,
-                p.text,
-            );
+            ui.painter()
+                .rect_filled(rect, CornerRadius::from(16.0), fill);
+            ui.painter()
+                .galley(rect.center() - galley.size() / 2.0, galley, p.text);
             if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
@@ -275,7 +274,13 @@ impl NotiCenter {
         }
     }
 
-    fn emotion_tab(&mut self, ui: &mut Ui, state: &State, now: Timestamp, out: &mut Vec<NotiAction>) {
+    fn emotion_tab(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        now: Timestamp,
+        out: &mut Vec<NotiAction>,
+    ) {
         let items = state.reaction_notices(now);
         if items.is_empty() {
             empty(ui, "noti.empty_emotion", icons::SMILEY);
@@ -364,7 +369,13 @@ impl NotiCenter {
     }
 
     /// One row (`lo` item): returns what the click or menu asked for.
-    fn row(&mut self, ui: &mut Ui, state: &State, r: &Row<'_>, key: &(ConvId, MsgId)) -> Vec<RowAct> {
+    fn row(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        r: &Row<'_>,
+        key: &(ConvId, MsgId),
+    ) -> Vec<RowAct> {
         let p = theme::palette(ui);
         let mut acts = Vec::new();
         let (rect, response) =
@@ -376,7 +387,8 @@ impl NotiCenter {
         }
         let centre = rect.left_center() + vec2(8.0 + AVATAR / 2.0, 0.0);
         avatar::Avatar::user(state, r.who).paint(ui, state, centre, AVATAR);
-        r.icon.paint(ui, centre + vec2(AVATAR / 2.0 - 4.0, AVATAR / 2.0 - 4.0));
+        r.icon
+            .paint(ui, centre + vec2(AVATAR / 2.0 - 4.0, AVATAR / 2.0 - 4.0));
         let left = rect.min.x + 8.0 + AVATAR + 10.0;
         let right = rect.max.x - 10.0;
         let name = state
@@ -414,11 +426,7 @@ impl NotiCenter {
         let body = painter.layout_job(job);
         emoji_art::paint_galley(painter, Pos2::new(left, rect.min.y + 34.0), &body, color);
         if r.unread {
-            painter.circle_filled(
-                Pos2::new(right - 5.0, rect.min.y + 42.0),
-                5.0,
-                p.primary,
-            );
+            painter.circle_filled(Pos2::new(right - 5.0, rect.min.y + 42.0), 5.0, p.primary);
         }
         if response.clicked() {
             self.selected = Some(key.clone());

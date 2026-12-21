@@ -171,7 +171,8 @@ impl StickerPanel {
         let now = ui.input(|i| i.time);
         // Arrows move into and through the results before the box takes them.
         self.result_keys(ui, state);
-        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_ROW), Sense::hover());
+        let (rect, _) =
+            ui.allocate_exact_size(vec2(ui.available_width(), SEARCH_ROW), Sense::hover());
         let inner = rect.shrink2(vec2(8.0, 8.0));
         let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner));
         let clear_width = if self.search.is_empty() { 0.0 } else { 26.0 };
@@ -199,7 +200,10 @@ impl StickerPanel {
                 egui::FontId::proportional(14.0),
                 color,
             );
-            if clear.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+            if clear
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .clicked()
+            {
                 self.search.clear();
                 self.searched = false;
                 self.focus = None;
@@ -243,7 +247,12 @@ impl StickerPanel {
         }
         let len = found.len();
         ui.input_mut(|i| {
-            for key in [Key::ArrowDown, Key::ArrowUp, Key::ArrowLeft, Key::ArrowRight] {
+            for key in [
+                Key::ArrowDown,
+                Key::ArrowUp,
+                Key::ArrowLeft,
+                Key::ArrowRight,
+            ] {
                 // The box keeps left and right until the grid has the focus.
                 let wanted = self.focus.is_some() || key == Key::ArrowDown;
                 if wanted && i.consume_key(Modifiers::NONE, key) {
@@ -350,7 +359,12 @@ impl StickerPanel {
         out
     }
 
-    fn list(&mut self, ui: &mut Ui, state: &State, requests: &mut Vec<Request>) -> Option<StickerInfo> {
+    fn list(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        requests: &mut Vec<Request>,
+    ) -> Option<StickerInfo> {
         let sections = Self::sections(state);
         if sections.is_empty() {
             ui.allocate_ui(vec2(ui.available_width(), LIST_HEIGHT), |ui| {
@@ -397,10 +411,7 @@ impl StickerPanel {
                 {
                     requests.push(Request::StickerPack(id));
                 }
-                let head = Rect::from_min_size(
-                    pos2(origin.x, origin.y + top),
-                    vec2(width, LABEL),
-                );
+                let head = Rect::from_min_size(pos2(origin.x, origin.y + top), vec2(width, LABEL));
                 ui.painter().text(
                     pos2(head.min.x + 14.0, head.center().y),
                     Align2::LEFT_CENTER,
@@ -426,7 +437,10 @@ impl StickerPanel {
                         for i in 0..section.count {
                             let cell = cell_rect(origin, width, i, top + LABEL);
                             if ui.is_rect_visible(cell) {
-                                let inner = Rect::from_center_size(cell.center(), vec2(PANEL_SIDE, PANEL_SIDE) * 0.8);
+                                let inner = Rect::from_center_size(
+                                    cell.center(),
+                                    vec2(PANEL_SIDE, PANEL_SIDE) * 0.8,
+                                );
                                 ui.painter().rect_filled(inner, 8.0, p.page_bg);
                             }
                         }
@@ -486,10 +500,23 @@ impl StickerPanel {
             (0.0, crate::icons::CARET_LEFT, true),
             (bar.width() - arrow, crate::icons::CARET_RIGHT, false),
         ] {
-            let rect = Rect::from_min_size(pos2(bar.min.x + dx, bar.min.y), vec2(arrow, BAR_HEIGHT));
-            let enabled = if left { self.bar_x > 0.5 } else { self.bar_x < max_x - 0.5 };
-            let r = ui.interact(rect, ui.scope_id().with(("sticker-bar-arrow", left)), Sense::click());
-            let color = if enabled { p.text_secondary } else { p.text_secondary.gamma_multiply(0.35) };
+            let rect =
+                Rect::from_min_size(pos2(bar.min.x + dx, bar.min.y), vec2(arrow, BAR_HEIGHT));
+            let enabled = if left {
+                self.bar_x > 0.5
+            } else {
+                self.bar_x < max_x - 0.5
+            };
+            let r = ui.interact(
+                rect,
+                ui.scope_id().with(("sticker-bar-arrow", left)),
+                Sense::click(),
+            );
+            let color = if enabled {
+                p.text_secondary
+            } else {
+                p.text_secondary.gamma_multiply(0.35)
+            };
             ui.painter().text(
                 rect.center(),
                 Align2::CENTER_CENTER,
@@ -604,7 +631,11 @@ mod tests {
     #[test]
     fn arrows_move_inside_the_results() {
         assert_eq!(move_focus(0, Key::ArrowDown, 10), 4);
-        assert_eq!(move_focus(8, Key::ArrowDown, 10), 9, "stops at the last one");
+        assert_eq!(
+            move_focus(8, Key::ArrowDown, 10),
+            9,
+            "stops at the last one"
+        );
         assert_eq!(move_focus(2, Key::ArrowUp, 10), 0);
         assert_eq!(move_focus(0, Key::ArrowLeft, 10), 0);
         assert_eq!(move_focus(9, Key::ArrowRight, 10), 9);
@@ -616,7 +647,11 @@ mod tests {
         assert_eq!(tab_scroll(0, 0.0, 300.0), 0.0);
         // Icon 8 spans 352..396; a 300 wide bar at 0 must move to show its right edge.
         assert_eq!(tab_scroll(8, 0.0, 300.0), 96.0);
-        assert_eq!(tab_scroll(1, 200.0, 300.0), 44.0, "an icon left of the view");
+        assert_eq!(
+            tab_scroll(1, 200.0, 300.0),
+            44.0,
+            "an icon left of the view"
+        );
         assert_eq!(tab_scroll(5, 100.0, 300.0), 100.0, "already visible");
     }
 

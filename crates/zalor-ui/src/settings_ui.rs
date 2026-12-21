@@ -313,8 +313,11 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
             ui.label(RichText::new(t("applock.row")).color(p.text));
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 ui.label(
-                    RichText::new(t(if on { "applock.on" } else { "applock.off" }))
-                        .color(if on { p.primary } else { p.text_secondary }),
+                    RichText::new(t(if on { "applock.on" } else { "applock.off" })).color(if on {
+                        p.primary
+                    } else {
+                        p.text_secondary
+                    }),
                 );
             });
         })
