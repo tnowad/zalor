@@ -182,6 +182,10 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - name: Web capture tests (headless)
         working-directory: tools/capture/web
+        # Ubuntu 24.04 runners restrict unprivileged user namespaces (AppArmor), so Chrome's
+        # sandbox cannot start; the test page is local and trusted.
+        env:
+          ZALOR_WEB_BROWSER_ARGS: --no-sandbox
         run: node --test test/*.test.js
 
   # Desktop file, AppStream metainfo, plists and packaging scripts (docs/packaging.md).
