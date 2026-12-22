@@ -174,7 +174,7 @@ pub fn decrypt(key: &MediaKey, ciphertext: &[u8]) -> Result<Vec<u8>> {
                 .try_into()
                 .map_err(|_| Error::Malformed("media iv"))?;
             // Full blocks only, each from the start of the key stream; the tail is plain.
-            for block in out.chunks_exact_mut(BLOCK_SIZE) {
+            for block in out.as_chunks_mut::<BLOCK_SIZE>().0 {
                 ctr::Ctr128BE::<Aes256>::new((&key.key).into(), (&iv).into())
                     .apply_keystream(block);
             }

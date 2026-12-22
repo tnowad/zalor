@@ -106,22 +106,30 @@ fn wav(b: &[u8]) -> Result<Pcm, DecodeError> {
                     .map(|s| (f32::from(*s) - 128.0) / 128.0)
                     .collect(),
                 (1, 16) => data
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| f32::from(i16::from_le_bytes([c[0], c[1]])) / 32768.0)
                     .collect(),
                 (1, 24) => data
-                    .chunks_exact(3)
+                    .as_chunks::<3>()
+                    .0
+                    .iter()
                     .map(|c| {
                         let v = i32::from_le_bytes([0, c[0], c[1], c[2]]) >> 8;
                         v as f32 / 8_388_608.0
                     })
                     .collect(),
                 (1, 32) => data
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|c| i32::from_le_bytes([c[0], c[1], c[2], c[3]]) as f32 / 2_147_483_648.0)
                     .collect(),
                 (3, 32) => data
-                    .chunks_exact(4)
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
                     .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
                     .collect(),
                 _ => return Err(DecodeError::Damaged("unsupported WAV sample format")),

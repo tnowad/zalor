@@ -28,6 +28,10 @@ function readSession(dir) {
 async function capture(raw) {
   const srv = await startServer();
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'zalor-web-e2e-'));
+  // The browser's own stderr, shown when the capture finds no page (it usually says why).
+  const browserLog = path.join(tmp, 'browser.log');
+  const prevLog = process.env.ZALOR_WEB_BROWSER_LOG;
+  process.env.ZALOR_WEB_BROWSER_LOG = browserLog;
   const seen = { recv: 0, workerResult: false, workerDecrypt: false, decrypts: 0 };
   let cap;
   const ready = new Promise((resolve) => {
@@ -44,11 +48,19 @@ async function capture(raw) {
     });
   });
   const c = await cap;
+  if (prevLog === undefined) delete process.env.ZALOR_WEB_BROWSER_LOG; else process.env.ZALOR_WEB_BROWSER_LOG = prevLog;
   await Promise.race([ready, new Promise((r) => setTimeout(r, 20000).unref())]);
   await new Promise((r) => setTimeout(r, 2000)); // let hook.status arrive
   const result = await c.stop('test done');
   await srv.close();
-  return { result, files: readSession(result.sessionDir), tmp, srv };
+  const files = readSession(result.sessionDir);
+  if (!Object.keys(files).some((f) => f.startsWith('page-'))) {
+    let log = '';
+    try { log = fs.readFileSync(browserLog, 'utf8').slice(-4000); } catch (_) { /* none */ }
+    const events = Object.values(files).flat().map((e) => `${e.kind}${e.reason ? ': ' + e.reason : ''}`);
+    process.stderr.write(`no page captured with ${browser}\nevents: ${events.join('; ')}\nbrowser log:\n${log}\n`);
+  }
+  return { result, files, tmp, srv };
 }
 
 test('headless capture of the local test page (raw)', { skip: !browser && 'no Chromium found' }, async () => {

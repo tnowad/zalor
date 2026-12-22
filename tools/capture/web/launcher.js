@@ -30,7 +30,8 @@ const HELP = `usage: zalor-web-capture --session <name> [options]
   --url URL          start page (default ${DEFAULT_URL})
   --profile DIR      browser profile (default ~/.local/share/zalor-capture-web-profile)
   --browser PATH     Chromium/Chrome binary (default: Playwright's Chromium, then
-                     google-chrome-stable / chromium on PATH); env ZALOR_WEB_BROWSER
+                     google-chrome-stable / chromium on PATH); env ZALOR_WEB_BROWSER;
+                     extra browser flags from env ZALOR_WEB_BROWSER_ARGS
   --out DIR          capture base dir (default ~/.local/share/zalor-capture, or
                      $ZALOR_CAPTURE_DIR)
   --headless         no window (tests and smoke runs only)
@@ -209,6 +210,9 @@ async function start(opts) {
   ];
   if (opts.headless) args.push('--headless=new');
   if (opts.extraBrowserArgs) args.push(...opts.extraBrowserArgs);
+  // Extra flags from the environment, e.g. `--no-sandbox` on CI runners where Ubuntu's AppArmor
+  // blocks the unprivileged user namespaces Chrome's sandbox needs.
+  if (process.env.ZALOR_WEB_BROWSER_ARGS) args.push(...process.env.ZALOR_WEB_BROWSER_ARGS.split(/\s+/).filter(Boolean));
   args.push('about:blank');
   const logFd = process.env.ZALOR_WEB_BROWSER_LOG ? fs.openSync(process.env.ZALOR_WEB_BROWSER_LOG, 'a', 0o600) : 'ignore';
   const child = spawn(browserPath, args, { stdio: ['ignore', logFd, logFd, 'pipe', 'pipe'], detached: false });

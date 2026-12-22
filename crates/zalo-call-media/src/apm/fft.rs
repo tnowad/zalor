@@ -174,7 +174,7 @@ impl RealFft {
         let m = self.n / 2;
         debug_assert_eq!(input.len(), self.n);
         debug_assert_eq!(out.len(), m + 1);
-        for (z, pair) in self.scratch.iter_mut().zip(input.chunks_exact(2)) {
+        for (z, pair) in self.scratch.iter_mut().zip(input.as_chunks::<2>().0) {
             *z = C::new(pair[0], pair[1]);
         }
         self.half.run(&mut self.scratch, false);
@@ -211,7 +211,7 @@ impl RealFft {
         }
         self.half.run(&mut self.scratch, true);
         let scale = 1.0 / m as f32;
-        for (pair, z) in out.chunks_exact_mut(2).zip(&self.scratch) {
+        for (pair, z) in out.as_chunks_mut::<2>().0.iter_mut().zip(&self.scratch) {
             pair[0] = z.re * scale;
             pair[1] = z.im * scale;
         }

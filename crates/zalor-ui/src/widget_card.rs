@@ -869,7 +869,7 @@ pub fn revision() -> u64 {
 pub fn after_frame(state: &mut State) -> Vec<Command> {
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
-        let wanted: Vec<String> = r.wanted.drain(..).collect();
+        let wanted: Vec<String> = std::mem::take(&mut r.wanted);
         let mut commands: Vec<Command> = wanted
             .iter()
             .filter_map(|url| state.request_media(url))
@@ -969,7 +969,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::float_cmp, reason = "exact values read from the CSS")]
+    #[allow(clippy::float_cmp, reason = "exact values read from the CSS")]
     fn parses_the_style_block_and_the_body_tree() {
         let doc = parse(SAMPLE).unwrap();
         let mut ps = Vec::new();
@@ -1022,7 +1022,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::float_cmp, reason = "exact values read from the CSS")]
+    #[allow(clippy::float_cmp, reason = "exact values read from the CSS")]
     fn colours_and_lengths() {
         assert_eq!(color("#fff"), Some(Color32::WHITE));
         assert_eq!(color("#1f344d"), Some(Color32::from_rgb(0x1f, 0x34, 0x4d)));

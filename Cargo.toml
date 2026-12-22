@@ -83,6 +83,12 @@ missing_errors_doc = "allow"
 missing_panics_doc = "allow"
 must_use_candidate = "allow"
 cast_possible_truncation = "allow"
+# New in clippy 0.1.100 (pedantic): `assert!(v.is_empty())` reads fine in tests and the suggested
+# `assert_eq!(v, [] as [T; 0])` does not.
+assert_is_empty = "allow"
+# Also new: flags `async fn` impls of async traits (the test fakes) that never await; the trait
+# needs them async, and `fn -> impl Future` with `ready(..)` says the same thing less plainly.
+unused_async_trait_impl = "allow"
 
 # The storytold egui/winit fork that craft-libs pins (craft-libs@80a65f84 Cargo.toml), for its
 # Vietnamese IME patches. [patch] only applies at the workspace root; keep this block identical to

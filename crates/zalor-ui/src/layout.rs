@@ -182,7 +182,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::float_cmp, reason = "exact constants and clamped values")]
+    #[allow(clippy::float_cmp, reason = "exact constants and clamped values")]
     fn the_list_never_squeezes_the_conversation() {
         // Just above narrow: the list keeps its minimum, the conversation what is left.
         let r = list_range(LayoutMode::Medium, NARROW_BELOW);
@@ -206,7 +206,7 @@ mod tests {
     }
 
     #[test]
-    #[expect(clippy::float_cmp, reason = "exact constants and clamped values")]
+    #[allow(clippy::float_cmp, reason = "exact constants and clamped values")]
     fn prefs_are_sanitized() {
         let p = UiPrefs {
             zoom: 40.0,

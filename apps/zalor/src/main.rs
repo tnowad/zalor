@@ -4,7 +4,7 @@
 //! model thread that applies client events, desktop integration (tray, notifications,
 //! close-to-tray) and the UI on the main thread through `zalor_ui::launch`. The client is
 //! [`real::RealBackend`] (zalo-client and zalo-realtime); `--fake` or `ZALOR_FAKE=1` selects the
-//! scripted [`fake::FakeBackend`] instead, for development without an account.
+//! scripted `fake::FakeBackend` instead, for development without an account.
 //!
 //! The process outlives the window: with close-to-tray on, closing the window destroys it (or, on
 //! X11, unmaps it) while the tray, the notifier, the model thread and the client keep running.

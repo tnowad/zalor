@@ -349,6 +349,7 @@ impl EditDialog {
         }
     }
 
+    #[allow(clippy::too_many_lines, reason = "one form, top to bottom")]
     fn body(&mut self, ui: &mut Ui, saving: bool) -> EditOut {
         let p = theme::palette(ui);
         let mut out = EditOut::default();

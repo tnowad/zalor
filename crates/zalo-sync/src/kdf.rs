@@ -28,7 +28,7 @@ pub(crate) fn session_aad_words(session_aad: u64) -> [u64; 2] {
 
     let mut state = session_aad;
     let mut seed = [0u8; 32];
-    for chunk in seed.chunks_exact_mut(4) {
+    for chunk in seed.as_chunks_mut::<4>().0 {
         state = state.wrapping_mul(MUL).wrapping_add(INC);
         let xorshifted = (((state >> 18) ^ state) >> 27) as u32;
         let rot = (state >> 59) as u32;

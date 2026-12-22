@@ -366,6 +366,7 @@ fn push_file(conn: &ServerConn, msg_id: &str, name: &str, href: &str, size: u64)
 /// One test: the switch is process-wide, so two tests flipping it would race.
 #[test]
 fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
+    use crate::real::Platform as _;
     use crate::real::file_prefs;
     use zalor_model::storage::FilePrefs;
     let (mut h, conn) = restored();
@@ -428,7 +429,6 @@ fn incoming_files_are_downloaded_ahead_only_under_the_rules() {
     assert_eq!(downloads_of(&h, auto), 1, "the prefetched copy was reused");
 
     // "Save file in folder": the chosen folder is where saves go; none chosen is the system's.
-    use crate::real::Platform as _;
     file_prefs::set(&FilePrefs {
         auto_download: false,
         save_dir: Some("/srv/zalo files".into()),

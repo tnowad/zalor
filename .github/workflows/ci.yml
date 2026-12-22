@@ -40,10 +40,14 @@ jobs:
       - name: Install Linux build dependencies
         # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
         # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
-        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
-        # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
+        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
+        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
+        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
+          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
       - uses: Swatinem/rust-cache@v2
       - run: cargo clippy --workspace --all-targets --locked -- -D warnings
       # Non-default feature sets of the library crates.
@@ -62,10 +66,14 @@ jobs:
       - name: Install Linux build dependencies
         # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
         # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
-        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
-        # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
+        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
+        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
+        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
+          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
       - uses: Swatinem/rust-cache@v2
       - run: cargo doc --workspace --no-deps --locked
 
@@ -83,10 +91,14 @@ jobs:
         if: runner.os == 'Linux'
         # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
         # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
-        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
-        # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
+        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
+        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
+        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
+          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
       - uses: Swatinem/rust-cache@v2
       - run: cargo test --workspace --all-targets --locked
       - run: cargo test --workspace --doc --locked
@@ -116,10 +128,14 @@ jobs:
       - name: Install Linux build dependencies
         # libdbus-1-dev: keyring's sync-secret-service backend (libdbus-sys) in zalo-client.
         # libasound2-dev: cpal (ALSA) for call audio in apps/zalor (zalo-call-media, feature cpal).
-        # The desktop stack needs nothing else at build time: winit/smithay load Wayland,
-        # X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at runtime, and ksni and
-        # notify-rust talk D-Bus through zbus (pure Rust).
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends libdbus-1-dev libasound2-dev pkg-config
+        # PipeWire/GBM/DRM/EGL/XCB/Wayland headers and libclang: screen capture (xcap) and the
+        # camera bindings; g++ builds OpenH264. Same list as release.yml, minus dpkg-dev.
+        # winit/smithay load Wayland, X11 and xkbcommon with dlopen, wgpu loads Vulkan/GL at
+        # runtime, and ksni and notify-rust talk D-Bus through zbus (pure Rust).
+        run: >-
+          sudo apt-get update && sudo apt-get install -y --no-install-recommends
+          pkg-config libdbus-1-dev libasound2-dev libpipewire-0.3-dev libgbm-dev libdrm-dev
+          libegl1-mesa-dev libxcb1-dev libwayland-dev libclang-dev g++
       - uses: Swatinem/rust-cache@v2
       - run: cargo check --workspace --all-targets --locked
 
@@ -166,6 +182,10 @@ jobs:
           PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: "1"
       - name: Web capture tests (headless)
         working-directory: tools/capture/web
+        # Ubuntu 24.04 runners restrict unprivileged user namespaces (AppArmor), so Chrome's
+        # sandbox cannot start; the test page is local and trusted.
+        env:
+          ZALOR_WEB_BROWSER_ARGS: --no-sandbox
         run: node --test test/*.test.js
 
   # Desktop file, AppStream metainfo, plists and packaging scripts (docs/packaging.md).

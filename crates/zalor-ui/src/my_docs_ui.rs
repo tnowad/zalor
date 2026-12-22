@@ -5,7 +5,7 @@
 //! - A title (the conversation's name) and "You have X of storage" (`STR_MY_CLOUD_TITLE`).
 //! - "Data by media type" (`STR_GROUP_LABEL_MEDIA`): four tiles, Photos, Videos, Files and Voice
 //!   messages, each with its size; a tile narrows the list to that kind.
-//! - "All <name> data" (`STR_ALL_MEDIA_RAW`) with a toolbar: a select-all box ("Select" or
+//! - "All `<name>` data" (`STR_ALL_MEDIA_RAW`) with a toolbar: a select-all box ("Select" or
 //!   "Selected N item(s) (size)"), the sort menu, view as list / grid. With a selection the
 //!   toolbar turns into Download, Jump to message, Delete and Cancel.
 //! - The list has the columns Name, Size, Conversation, Sent date; sixty items a page with a

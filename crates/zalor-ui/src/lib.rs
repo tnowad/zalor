@@ -268,7 +268,7 @@ pub fn launch(
 
 /// Builds the [`UiApp`] from a fresh eframe creation context: installs the fonts and theme, applies
 /// the zoom and saved preferences, attaches the [`Waker`] and wires the optional [`Desktop`]. Shared
-/// by [`launch`] (native) and [`launch_web`] (web) so both start the UI identically.
+/// by [`launch`] (native) and `launch_web` (web) so both start the UI identically.
 #[expect(
     clippy::too_many_arguments,
     reason = "one parameter per piece of startup state; a struct would have no behavior"
@@ -321,7 +321,7 @@ fn build_app(
 }
 
 /// A [`UiApp`] whose model is pumped on the UI thread. There is no [`ModelThread`] on the web
-/// (`std::thread` is unavailable), so [`launch_web`] applies queued [`zalor_model::ClientEvent`]s
+/// (`std::thread` is unavailable), so `launch_web` applies queued [`zalor_model::ClientEvent`]s
 /// here, once per frame, before the UI is drawn.
 #[cfg(target_arch = "wasm32")]
 struct WebApp {

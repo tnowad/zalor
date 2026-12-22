@@ -92,7 +92,9 @@ pub fn to_i420(format: FrameFormat, width: u32, height: u32, data: &[u8]) -> Opt
         FrameFormat::RAWRGB => I420Frame::from_rgb(width, height, data),
         FrameFormat::RAWBGR => {
             let rgb: Vec<u8> = data
-                .chunks_exact(3)
+                .as_chunks::<3>()
+                .0
+                .iter()
                 .flat_map(|p| [p[2], p[1], p[0]])
                 .collect();
             I420Frame::from_rgb(width, height, &rgb)

@@ -502,7 +502,7 @@ fn node_hex_decode(s: &[u8]) -> Vec<u8> {
         _ => None,
     };
     let mut out = Vec::with_capacity(s.len() / 2);
-    for pair in s.chunks_exact(2) {
+    for pair in s.as_chunks::<2>().0 {
         match (val(pair[0]), val(pair[1])) {
             (Some(h), Some(l)) => out.push((h << 4) | l),
             _ => break,

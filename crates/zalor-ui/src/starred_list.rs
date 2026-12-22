@@ -5,7 +5,7 @@
 //!   grouped under a `DD/MM/YYYY` heading by the day each was **starred**
 //!   (`groupMessageByDate(list, true)` groups on `staredDttm`).
 //! - A row: the sender's avatar, "name - HH:mm DD/MM/YYYY" (the send time), the message, and a
-//!   footer "Chat <name>" or "Chat Group <name>" (`STR_STAR_CHAT`, `STR_STAR_MSG_GROUP_CONV_NAME`).
+//!   footer "Chat `<name>`" or "Chat Group `<name>`" (`STR_STAR_CHAT`, `STR_STAR_MSG_GROUP_CONV_NAME`).
 //!   Hovering shows a star button on the right that unstars (`STR_TOOLTIP_UNSTAR_MSG`).
 //! - Clicking a row jumps to the message in its chat; the right-click menu has "Jump to message"
 //!   (`STR_JUMP_TO_MESSAGE`) and "Unstar this message".

@@ -34,10 +34,10 @@
 //!
 //! Trusted-device login (`docs/re/trusted_device_protocol.md`, "Login flow"): when
 //! `getServerInfo` turns on `authentication.trusted_device.{self_g, qr_format_trust_device}`
-//! the first QR is the companion linking QR (`Z1@...`, [`trust::LinkingState`]), the scan poll
+//! the first QR is the companion linking QR (`Z1@...`, [`super::trust::LinkingState`]), the scan poll
 //! may answer -20 with a second QR ([`QrEvent::SecondQr`]), the proof from the phone's
 //! `link_data` goes on the confirm URL, and the confirm answer's `devices` list is verified and
-//! stored ([`trust::TrustStore`]). It follows the bundle and was not seen on the wire (the
+//! stored ([`super::trust::TrustStore`]). It follows the bundle and was not seen on the wire (the
 //! servers had the flags off), so it only runs with the `unverified-api` feature; without it
 //! the flags are ignored and -20 ends the flow with an error.
 

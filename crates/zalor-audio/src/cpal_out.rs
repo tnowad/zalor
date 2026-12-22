@@ -30,7 +30,7 @@ impl Output for CpalOutput {
             .and_then(|w| {
                 host.output_devices()
                     .ok()?
-                    .find(|d| d.description().ok().is_some_and(|x| x.name() == w))
+                    .find(|d| d.description().is_ok_and(|x| x.name() == w))
             })
             .or_else(|| host.default_output_device())
             .ok_or(OutputError::NoDevice)?;
