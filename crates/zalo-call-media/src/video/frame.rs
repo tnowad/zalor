@@ -239,7 +239,7 @@ impl I420Frame {
             let urow = &self.u[(row / 2) * cw..][..cw];
             let vrow = &self.v[(row / 2) * cw..][..cw];
             let out = &mut pixels[row * w * 4..][..w * 4];
-            for (x, px) in out.chunks_exact_mut(4).enumerate() {
+            for (x, px) in out.as_chunks_mut::<4>().0.iter_mut().enumerate() {
                 let [r, g, b] = yuv_to_rgb(yrow[x], urow[x / 2], vrow[x / 2]);
                 px[0] = r;
                 px[1] = g;
@@ -303,7 +303,7 @@ impl I420Frame {
         let cw = w / 2;
         for row in 0..h {
             let src = &data[row * w * 2..][..w * 2];
-            for (i, quad) in src.chunks_exact(4).enumerate() {
+            for (i, quad) in src.as_chunks::<4>().0.iter().enumerate() {
                 f.y[row * w + 2 * i] = quad[0];
                 f.y[row * w + 2 * i + 1] = quad[2];
                 if row % 2 == 0 {
@@ -324,7 +324,12 @@ impl I420Frame {
         }
         let mut f = Self::new(width, height);
         f.y.copy_from_slice(&data[..w * h]);
-        for (i, uv) in data[w * h..w * h + cw * ch * 2].chunks_exact(2).enumerate() {
+        for (i, uv) in data[w * h..w * h + cw * ch * 2]
+            .as_chunks::<2>()
+            .0
+            .iter()
+            .enumerate()
+        {
             f.u[i] = uv[0];
             f.v[i] = uv[1];
         }

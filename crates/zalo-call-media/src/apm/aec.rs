@@ -153,7 +153,7 @@ impl DelayEstimator {
 
 /// Box-filter decimation followed by a first difference.
 fn decimate(x: &[f32], out: &mut [f32], prev: &mut f32) {
-    for (o, chunk) in out.iter_mut().zip(x.chunks_exact(DECIM)) {
+    for (o, chunk) in out.iter_mut().zip(x.as_chunks::<DECIM>().0) {
         let m = chunk.iter().sum::<f32>() / DECIM as f32;
         *o = m - *prev;
         *prev = m;

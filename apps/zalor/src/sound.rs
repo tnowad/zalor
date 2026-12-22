@@ -177,7 +177,9 @@ mod tests {
     fn the_chime_is_audible_and_does_not_clip() {
         let wav = chime_wav();
         let samples: Vec<i16> = wav[44..]
-            .chunks_exact(2)
+            .as_chunks::<2>()
+            .0
+            .iter()
             .map(|c| i16::from_le_bytes([c[0], c[1]]))
             .collect();
         let peak = samples.iter().map(|s| s.unsigned_abs()).max().unwrap();

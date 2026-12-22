@@ -139,7 +139,7 @@ impl State {
     }
 
     /// Sends a recorded voice message (`mp3` bytes, `duration_ms` long) to `conv`. The pending
-    /// row plays from the recording itself, kept in the media store under [`local_voice_url`].
+    /// row plays from the recording itself, kept in the media store under `local_voice_url`.
     pub fn send_voice(
         &mut self,
         conv: &ConvId,

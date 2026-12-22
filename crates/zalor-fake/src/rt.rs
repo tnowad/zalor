@@ -29,7 +29,7 @@ impl Task {
 /// The future must be `Send` on the desktop because tokio's multi-threaded runtime needs it. On
 /// wasm the executor is single-threaded (`wasm_bindgen_futures::spawn_local`), so the `Send`
 /// bound is dropped there — the futures genuinely are not `Send` once they hold a
-/// [`gloo_timers::future::TimeoutFuture`].
+/// `gloo_timers::future::TimeoutFuture`.
 #[cfg(not(target_arch = "wasm32"))]
 pub fn spawn<F>(f: F) -> Task
 where

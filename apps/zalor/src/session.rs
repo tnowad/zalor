@@ -11,7 +11,7 @@
 //!   it the few seconds that takes; it is released when the process exits.
 //! - The session's `Lock` signal (`loginctl lock-session`, the idle daemon) and its `LockedHint`
 //!   property (set by GNOME, KDE Plasma and other lockers): the app lock engages
-//!   ([`ShellRequest::LockApp`]) if the "Lock zalor with the screen" setting is on and a passcode
+//!   ([`zalor_ui::ShellRequest::LockApp`]) if the "Lock zalor with the screen" setting is on and a passcode
 //!   is set.
 //!
 //! On the session bus, the `ActiveChanged(true)` signal of `org.freedesktop.ScreenSaver` (KDE,

@@ -114,7 +114,7 @@ fn nack_build_covers_seqs() {
     let seqs = [65530, 65531, 65535, 0, 3, 20, 21, 22];
     let b = rtcp::build_nack(1, 2, &seqs);
     let mut got = Vec::new();
-    for item in b[12..].chunks_exact(4) {
+    for item in b[12..].as_chunks::<4>().0 {
         let pid = u16::from_be_bytes([item[0], item[1]]);
         let blp = u16::from_be_bytes([item[2], item[3]]);
         got.push(pid);

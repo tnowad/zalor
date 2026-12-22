@@ -181,7 +181,7 @@ fn rtcp_state_machines_take_garbage() {
 fn nack_tracker_random_sequences() {
     let mut nt = rtcp::NackTracker::new();
     let seqs = noise(42, 4000);
-    for (i, pair) in (0u32..).zip(seqs.chunks_exact(2)) {
+    for (i, pair) in (0u32..).zip(seqs.as_chunks::<2>().0) {
         let seq = u16::from_be_bytes([pair[0], pair[1]]);
         let ssrc = u32::from(pair[0] & 3);
         if let Some(r) = nt.note(ssrc, seq, f64::from(i)) {

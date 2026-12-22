@@ -539,7 +539,7 @@ pub fn parse_feedback(buf: &[u8]) -> Vec<Feedback> {
             (PT_PSFB, 1) => out.push(Feedback::Pli { sender, media }),
             (PT_PSFB, 4) => {
                 // One FCI entry of 8 bytes per requested stream.
-                for fci in pkt[12..].chunks_exact(8) {
+                for fci in pkt[12..].as_chunks::<8>().0 {
                     out.push(Feedback::Fir {
                         sender,
                         media: be32(fci, 0),
@@ -548,7 +548,7 @@ pub fn parse_feedback(buf: &[u8]) -> Vec<Feedback> {
             }
             (PT_RTPFB, 1) => {
                 let mut seqs = Vec::new();
-                for fci in pkt[12..].chunks_exact(4) {
+                for fci in pkt[12..].as_chunks::<4>().0 {
                     let pid = be16(fci, 0);
                     let blp = be16(fci, 2);
                     seqs.push(pid);

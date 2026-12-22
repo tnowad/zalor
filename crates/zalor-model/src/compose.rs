@@ -331,7 +331,7 @@ impl ComposerData {
         })
     }
 
-    /// A pack of the user or one asked for with [`Self::request_pack_info`].
+    /// A pack of the user or one asked for with `Self::request_pack_info`.
     pub fn sticker_pack(&self, id: u64) -> Option<&StickerPack> {
         self.packs
             .as_deref()

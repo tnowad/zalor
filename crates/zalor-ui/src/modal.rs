@@ -143,7 +143,7 @@ mod tests {
     use super::*;
 
     #[test]
-    #[expect(clippy::float_cmp, reason = "exact constants and clamped values")]
+    #[allow(clippy::float_cmp, reason = "exact constants and clamped values")]
     fn modals_fit_small_windows() {
         assert_eq!(fit_width(400.0, 1280.0), 400.0);
         assert_eq!(fit_width(720.0, 480.0), 480.0 - 2.0 * MARGIN);

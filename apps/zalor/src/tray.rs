@@ -265,7 +265,7 @@ mod platform {
 
     fn argb(size: u32, badge: bool) -> ksni::Icon {
         let mut data = icon_rgba(size, badge);
-        for pixel in data.chunks_exact_mut(4) {
+        for pixel in data.as_chunks_mut::<4>().0 {
             pixel.rotate_right(1); // RGBA -> ARGB, network byte order
         }
         ksni::Icon {

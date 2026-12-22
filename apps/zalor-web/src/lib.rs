@@ -4,7 +4,7 @@
 //! There are no OS threads on `wasm32-unknown-unknown`, so the two background "threads" of the
 //! desktop app become:
 //! - the fake backend runs as a future on the browser's event loop (`wasm_bindgen_futures::spawn_local`),
-//! - the model is pumped on the UI thread inside [`zalor_ui::launch_web`]'s per-frame `logic` hook.
+//! - the model is pumped on the UI thread inside `zalor_ui::launch_web`'s per-frame `logic` hook.
 #![cfg(target_arch = "wasm32")]
 
 use wasm_bindgen::prelude::*;
