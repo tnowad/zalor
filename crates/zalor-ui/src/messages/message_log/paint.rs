@@ -36,6 +36,7 @@ use super::notice::expand_id;
 use super::notice::notice_avatar;
 use super::notice::notice_avatar_url;
 use super::notice::paint_poll_icon;
+use super::notice::status_id;
 use super::rows::RowSpec;
 use super::rows::react_room;
 use super::rows::status_top;
@@ -530,6 +531,9 @@ pub(super) fn paint_below(
         } else {
             crate::presence::paint_seen_avatars(ui, state, m, row)
         };
+        if hit.width() > 0.0 {
+            ui.data_mut(|d| d.insert_temp(status_id(), hit));
+        }
         // For a finger, 44 pt from the pill down (the newest row has the room under it).
         let hit = if spec.touch && hit.width() > 0.0 {
             Rect::from_min_max(

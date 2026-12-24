@@ -1033,3 +1033,32 @@ fn the_newest_own_message_stays_in_view_when_the_server_takes_it() {
         assert!(rig.find("my last words").is_some(), "{what}");
     }
 }
+
+/// The jump buttons stand above the status pill of the newest own message, not on it.
+#[test]
+fn the_jump_button_keeps_off_the_status_pill() {
+    for size in [vec2(386.0, 260.0), vec2(400.0, 700.0)] {
+        let mut state = long_chat();
+        let conv = ConvId::new("a");
+        let mut chat = zalor_model::Conversation::new(
+            conv.clone(),
+            ConversationKind::Group { member_count: 3 },
+            "a",
+        );
+        chat.unread = 60;
+        state.apply(ClientEvent::ConversationsLoaded(vec![chat]));
+        let _ = state.open_conversation(&conv);
+        let _ = state.send_text(&conv, "mine", Timestamp(1_700_010_000_000));
+        let mut rig = Rig::new(Platform::Winit, state);
+        rig.size = size;
+        rig.idle(30);
+        let button = rig.at(crate::icons::CARET_DOUBLE_UP);
+        let pill = rig.at(crate::i18n::t("receipt.sending"));
+        let radius = crate::log_extras::SCROLL_BUTTON / 2.0;
+        let above = pill.y - super::metrics::STATUS_HEIGHT / 2.0 - (button.y + radius);
+        assert!(
+            above >= 0.0,
+            "{size:?}: button {button:?}, pill {pill:?}: {above}"
+        );
+    }
+}

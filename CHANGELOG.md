@@ -61,6 +61,8 @@
   a long name is cut short.
 - In a short window Settings stays at the foot of the left rail while the rest scrolls, with a
   caret where there is more.
+- The jump buttons over a chat stand above the "Sent" mark of your newest message instead of
+  covering it.
 
 ## 0.1.1-nightly.20261224.1
 

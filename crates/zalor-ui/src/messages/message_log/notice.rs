@@ -25,6 +25,12 @@ pub(super) fn expand_id() -> egui::Id {
     egui::Id::NULL.with("zalor-log-expand")
 }
 
+/// Where the status pill (or the readers' avatars) painted this frame is left for
+/// [`MessageLog::show`], which keeps its floating buttons off it.
+pub(super) fn status_id() -> egui::Id {
+    egui::Id::NULL.with("zalor-log-status")
+}
+
 /// The chart icon of a poll notice: three outlined bars in green, 14 px wide, whose left edge is
 /// at `left_centre.x` and whose baseline is 5 px under `left_centre.y`.
 pub(super) fn paint_poll_icon(painter: &egui::Painter, left_centre: Pos2) {

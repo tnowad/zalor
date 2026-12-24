@@ -17,6 +17,7 @@ use super::metrics::BOTTOM_PAD;
 use super::metrics::LOAD_OLDER_WITHIN;
 use super::metrics::MAX_CACHED_HEIGHTS;
 use super::notice::expand_id;
+use super::notice::status_id;
 use super::paint::paint_row;
 use super::rows::Rows;
 use super::scroll::finger_scrolls;
@@ -31,10 +32,12 @@ use crate::log_geometry::Anchor;
 use crate::log_geometry::Geometry;
 use crate::msg_select;
 use crate::theme;
+use crate::tokens::space;
 use egui::CornerRadius;
 use egui::Rect;
 use egui::ScrollArea;
 use egui::Ui;
+use egui::Vec2;
 use egui::vec2;
 use zalor_model::ConvId;
 use zalor_model::Message;
@@ -401,6 +404,13 @@ impl MessageLog {
                 ui.ctx().request_repaint();
             }
         }
+        // The floating buttons stand above the status pill where the lowest would be on it.
+        let status = ui.data_mut(|d| {
+            let painted = d.get_temp::<Rect>(status_id());
+            d.remove::<Rect>(status_id());
+            painted
+        });
+        let float_area = above_status(ui.ctx(), output.inner_rect, status);
         #[cfg(test)]
         let mut button = None;
         // The first frame's place is not yet the real one: nothing counts as seen on it.
@@ -415,7 +425,7 @@ impl MessageLog {
             });
             let outcome = self.jumps.show(
                 ui,
-                output.inner_rect,
+                float_area,
                 &crate::jump_buttons::View {
                     conv,
                     targets: state.jump_targets(conv),
@@ -441,7 +451,7 @@ impl MessageLog {
             {
                 button = Some(unread);
             }
-            if extras::scroll_button(ui, output.inner_rect, unread) {
+            if extras::scroll_button(ui, float_area, unread) {
                 self.to_bottom = true;
                 ui.ctx().request_repaint();
             }
@@ -473,3 +483,18 @@ impl MessageLog {
         actions
     }
 }
+
+/// `log` as the floating buttons at its bottom right see it: ending higher where the lowest
+/// of them would lie on the status pill `status`.
+fn above_status(ctx: &egui::Context, log: Rect, status: Option<Rect>) -> Rect {
+    let side = input_mode::target(ctx, extras::SCROLL_BUTTON);
+    let inset = BUTTON_INSET + extras::SCROLL_BUTTON / 2.0;
+    let lowest = Rect::from_center_size(log.max - Vec2::splat(inset), Vec2::splat(side));
+    match status.filter(|pill| lowest.intersects(*pill)) {
+        Some(pill) => log.with_max_y(pill.min.y - space::XXS + inset - side / 2.0),
+        None => log,
+    }
+}
+
+/// From the log's edges to the floating buttons (as `log_extras` and `jump_buttons` place them).
+const BUTTON_INSET: f32 = 16.0;
