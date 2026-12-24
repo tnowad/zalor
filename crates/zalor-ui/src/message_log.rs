@@ -720,6 +720,11 @@ pub(crate) struct FrameInfo {
 #[derive(Default)]
 pub struct MessageLog {
     heights: HashMap<HeightKey, f32>,
+    /// The text scale [`Self::heights`] were measured with (its bits).
+    heights_scale: u32,
+    /// The conversation just opened that still has to scroll to its first unread message
+    /// ("Open chats at the first unread message"), and since when.
+    open_unread: Option<(ConvId, f64)>,
     rows: Option<Rows>,
     /// Per conversation, so switching back keeps the place.
     views: HashMap<ConvId, View>,
@@ -760,6 +765,8 @@ fn highlight_id() -> egui::Id {
     egui::Id::NULL.with("zalor-log-highlight")
 }
 
+/// How long an opened chat waits for its first unread message to scroll to.
+const OPEN_UNREAD_SECS: f64 = 5.0;
 /// How long a row jumped to stays highlighted.
 const FLASH_SECS: f64 = 2.0;
 
@@ -800,6 +807,13 @@ impl MessageLog {
         let width = ui.available_width();
         let messages: Vec<&Message> = window.iter().collect();
 
+        let prefs = crate::chat_prefs::get(ui.ctx());
+        let scale = prefs.text_scale().to_bits();
+        if self.heights_scale != scale {
+            self.heights_scale = scale;
+            self.heights.clear();
+            self.rows = None;
+        }
         if self.heights.len() > MAX_CACHED_HEIGHTS {
             self.heights.clear();
         }
@@ -910,6 +924,25 @@ impl MessageLog {
                     .is_some_and(|(c, before)| c == conv && *before != uid)
         }) || std::mem::take(&mut self.to_bottom);
         self.newest = newest.map(|(uid, _)| (conv.clone(), uid));
+
+        // The divider appears once the history has arrived: wait for it a few seconds, unless
+        // the user scrolls in the meantime.
+        let now = ui.input(|i| i.time);
+        if self.open_unread.as_ref().is_some_and(|(c, at)| {
+            c != conv
+                || now - at > OPEN_UNREAD_SECS
+                || (now > *at && view.placed && !view.at_bottom)
+        }) || self.jump.is_some()
+        {
+            self.open_unread = None;
+        }
+        let unread = self
+            .open_unread
+            .as_ref()
+            .and_then(|_| rows.uids.iter().position(|u| Some(*u) == divider));
+        if unread.is_some() {
+            self.open_unread = None;
+        }
 
         let mut area = ScrollArea::vertical()
             .id_salt(("zalor-log", conv.as_str()))
@@ -1641,6 +1674,18 @@ fn text_format(font: FontId, color: Color32) -> TextFormat {
     }
 }
 
+/// Applies the "Text size in conversations" setting: every section's font and line height.
+fn scale_text(job: &mut LayoutJob, scale: f32) {
+    if (scale - 1.0).abs() < f32::EPSILON {
+        return;
+    }
+    for section in &mut job.sections {
+        let f = &mut section.format;
+        f.font_id.size *= scale;
+        f.line_height = f.line_height.map(|h| h * scale);
+    }
+}
+
 /// The body as a layout job (15 px on 22 px lines), with links in the accent colour. Returns the job and
 /// the links' character ranges.
 fn body_job(text: &str, p: &Palette, max_width: f32) -> (LayoutJob, Vec<(Range<usize>, String)>) {
@@ -1743,6 +1788,7 @@ fn layout_group(
     let m = group[0];
     let painter = ui.painter();
     let p = theme::palette(ui);
+    let scale = crate::chat_prefs::get(ui.ctx()).text_scale();
     let max_bubble = max_bubble_width(width);
     let inner_max = max_bubble - 2.0 * PAD.x;
 
@@ -1833,6 +1879,7 @@ fn layout_group(
         // many (`MessageTextContent._countEmoji`, docs/re/emoji.md).
         (Visual::Text, body) if let Some(mut job) = big_emoji_job(body, p, inner_max) => {
             css_lines(&mut job, p);
+            scale_text(&mut job, scale);
             (painter.layout_job(job), Vec::new())
         }
         // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
@@ -1846,6 +1893,7 @@ fn layout_group(
             ) =>
         {
             css_lines(&mut job, p);
+            scale_text(&mut job, scale);
             (painter.layout_job(job), links)
         }
         (Visual::Text, body) => {
@@ -1853,28 +1901,32 @@ fn layout_group(
             if muted {
                 let mut job = parts::muted_job(&text, p, inner_max);
                 css_lines(&mut job, p);
+                scale_text(&mut job, scale);
                 (painter.layout_job(job), Vec::new())
             } else {
-                let (job, links) = body_job(&text, p, inner_max);
+                let (mut job, links) = body_job(&text, p, inner_max);
+                scale_text(&mut job, scale);
                 (painter.layout_job(job), links)
             }
         }
         // An album's caption, under the grid and as wide as it.
         (Visual::Album { size }, _) if let Some(text) = album_caption => {
-            let (job, links) = body_job(
+            let (mut job, links) = body_job(
                 text,
                 p,
                 (size.x.max(CAPTION_MIN_WIDTH) - 2.0 * CAPTION_PAD_X).min(inner_max),
             );
+            scale_text(&mut job, scale);
             (painter.layout_job(job), links)
         }
         // A photo's or video's caption, under the picture and as wide as it.
         (Visual::Picture { size, .. } | Visual::Video { size }, body) if caption => {
-            let (job, links) = body_job(
+            let (mut job, links) = body_job(
                 picture_caption(body).unwrap_or_default(),
                 p,
                 (size.x.max(CAPTION_MIN_WIDTH) - 2.0 * CAPTION_PAD_X).min(inner_max),
             );
+            scale_text(&mut job, scale);
             (painter.layout_job(job), links)
         }
         _ => (painter.layout_job(LayoutJob::default()), Vec::new()),
@@ -4607,6 +4659,17 @@ mod tests {
         );
         assert_eq!(link_url("www.zalor.io"), "https://www.zalor.io");
         assert!(find_links("no links, just https:// and awww.x").is_empty());
+    }
+
+    #[test]
+    fn the_text_size_setting_scales_fonts_and_line_heights() {
+        let (mut job, _) = body_job("hello", &theme::LIGHT, 300.0);
+        scale_text(&mut job, 1.0);
+        assert!((job.sections[0].format.font_id.size - BODY_SIZE).abs() < f32::EPSILON);
+        scale_text(&mut job, 1.4);
+        let f = &job.sections[0].format;
+        assert!((f.font_id.size - BODY_SIZE * 1.4).abs() < 1e-3);
+        assert!((f.line_height.unwrap_or_default() - BODY_LINE * 1.4).abs() < 1e-3);
     }
 
     #[test]

@@ -23,6 +23,25 @@ pub struct ChatPrefs {
     pub detect_qr: bool,
     /// A deleted conversation can be taken back for a few seconds ([`crate::undo_delete`]).
     pub undo_delete: bool,
+    /// The size of message text: an index into [`TEXT_SIZES`].
+    pub text_size: u8,
+}
+
+/// The message text sizes of Settings (label key, scale), "Small" to "Very large".
+pub(crate) const TEXT_SIZES: [(&str, f32); 4] = [
+    ("settings.text_size_small", 0.87),
+    ("settings.text_size_medium", 1.0),
+    ("settings.text_size_large", 1.2),
+    ("settings.text_size_huge", 1.4),
+];
+
+impl ChatPrefs {
+    /// How much message text is scaled.
+    pub(crate) fn text_scale(self) -> f32 {
+        TEXT_SIZES
+            .get(usize::from(self.text_size))
+            .map_or(1.0, |s| s.1)
+    }
 }
 
 impl Default for ChatPrefs {
@@ -34,6 +53,7 @@ impl Default for ChatPrefs {
             open_at_last_seen: false,
             detect_qr: true,
             undo_delete: false,
+            text_size: 1,
         }
     }
 }

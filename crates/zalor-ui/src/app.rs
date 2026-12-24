@@ -1296,10 +1296,18 @@ impl UiApp {
                 );
                 core.dispatch_all(command);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::Edit { url, name, conv } => {
+                let command = self
+                    .file_jobs
+                    .request_edit(core.state_mut(), &url, &name, conv);
+                core.dispatch_all(command);
+            }
             #[cfg(target_arch = "wasm32")]
             ViewerAction::Copy { .. }
             | ViewerAction::ShowInFolder { .. }
-            | ViewerAction::ScanQr { .. } => {}
+            | ViewerAction::ScanQr { .. }
+            | ViewerAction::Edit { .. } => {}
         }
     }
 
@@ -1991,13 +1999,12 @@ impl UiApp {
                         },
                         ConversationAction::Forward(request) if request.uids.len() > 1 => core
                             .state_mut()
-                            .forward_many(conv, &request.uids, &request.targets, &request.note),
-                        ConversationAction::Forward(request) => core.state_mut().forward(
-                            conv,
-                            request.uid,
-                            &request.targets,
-                            &request.note,
-                        ),
+                            .forward_many(conv, &request.uids, &request.targets, &request.note)
+                            .map(|c| c.drop_caption(request.drop_caption)),
+                        ConversationAction::Forward(request) => core
+                            .state_mut()
+                            .forward(conv, request.uid, &request.targets, &request.note)
+                            .map(|c| c.drop_caption(request.drop_caption)),
                         ConversationAction::Recall(uids) => {
                             let now = crate::time_fmt::now().millis();
                             match core.state_mut().recall(conv, &uids, now) {

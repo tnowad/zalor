@@ -725,11 +725,13 @@ pub enum Command {
     List(crate::list_actions::ListCommand),
     /// Forward message `msg` of `conv` to each conversation of `targets`, then send `note` (if
     /// any) as a text message to each. Answered with [`ClientEvent::Forwarded`].
+    /// `drop_caption` sends a photo or video without its caption.
     Forward {
         conv: ConvId,
         msg: MsgId,
         targets: Vec<ConvId>,
         note: Option<String>,
+        drop_caption: bool,
     },
     /// Forward the messages `msgs` of `conv` (oldest first) to each conversation of
     /// `targets`, one forward per message, then send `note` once to each. Answered with
@@ -739,6 +741,7 @@ pub enum Command {
         msgs: Vec<MsgId>,
         targets: Vec<ConvId>,
         note: Option<String>,
+        drop_caption: bool,
     },
     /// Recall (delete for everyone) the own messages `msgs` of `conv`: one message goes
     /// through `undo`, several through `multi_undo`. Each one that worked is answered with

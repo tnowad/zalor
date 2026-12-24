@@ -111,6 +111,7 @@ fn forward_many_goes_oldest_first_and_needs_every_message_forwardable() {
             msgs: vec![MsgId::new("1"), MsgId::new("2")],
             targets: vec![ConvId::new("b")],
             note: Some("hi".into()),
+            drop_caption: false,
         })
     );
     assert!(!s.can_forward_all(&a, &[u1, u3]));

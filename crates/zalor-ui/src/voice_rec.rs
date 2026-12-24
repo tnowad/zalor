@@ -3,8 +3,10 @@
 //! Zalo PC has no recorder (`isOffVoiceRecord: true`, `sendVoice` is never called), so the flow
 //! is zalor's own and follows the mobile apps: the microphone button in the toolbar starts the
 //! recording (a click, not a hold), the bar replaces the composer with a cancel button, a red
-//! dot and the elapsed time, the level meter and a send button. There is no preview. See
-//! `zalor_audio::record` for the limits and `zalo_client::api::voice` for the wire.
+//! dot and the elapsed time, the level meter, a stop button and a send button. Stop ends the
+//! recording without sending: the bar then plays it back, and it is sent or thrown away (as
+//! the mobile apps' preview). See `zalor_audio::record` for the limits and
+//! `zalo_client::api::voice` for the wire.
 
 #![allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
 
@@ -12,7 +14,8 @@ use std::time::Instant;
 
 use egui::{Color32, Pos2, Rect, Sense, Ui, Vec2};
 use zalor_audio::{
-    MAX_DURATION_MS, METER_BARS, Meter, RecordError, Recorded, Recorder, start_recording,
+    MAX_DURATION_MS, METER_BARS, Meter, Output, Player, RecordError, Recorded, Recorder, decode,
+    default_output, start_recording,
 };
 use zalor_model::ConvId;
 
@@ -35,10 +38,20 @@ struct Active {
     started: Instant,
 }
 
-/// The recording in progress, if any. One at a time, bound to the conversation it started in.
+/// A finished recording being listened to before it is sent.
+struct Preview {
+    conv: ConvId,
+    recorded: Recorded,
+    /// `None` when the recording cannot be played back (it can still be sent).
+    player: Option<Player>,
+}
+
+/// The recording in progress or being previewed, if any. One at a time, bound to the
+/// conversation it started in.
 #[derive(Default)]
 pub struct VoiceRecorder {
     active: Option<Active>,
+    preview: Option<Preview>,
 }
 
 /// The text for a microphone failure.
@@ -59,14 +72,15 @@ pub fn clock(ms: u64) -> String {
 }
 
 impl VoiceRecorder {
-    /// Whether a recording is in progress for `conv`.
+    /// Whether a recording (in progress or previewed) belongs to `conv`.
     pub fn is_active(&self, conv: &ConvId) -> bool {
         self.active.as_ref().is_some_and(|a| a.conv == *conv)
+            || self.preview.as_ref().is_some_and(|p| p.conv == *conv)
     }
 
-    /// Whether a recording is in progress anywhere.
+    /// Whether there is a recording (in progress or previewed) anywhere.
     pub fn is_recording(&self) -> bool {
-        self.active.is_some()
+        self.active.is_some() || self.preview.is_some()
     }
 
     /// Opens the microphone picked in Settings > Calls (the default one when none, or when it
@@ -89,6 +103,30 @@ impl VoiceRecorder {
     /// Drops the recording and releases the microphone.
     pub fn cancel(&mut self) {
         self.active = None;
+        self.preview = None;
+    }
+
+    /// Ends the recording and keeps it to listen to, playing through `output`.
+    fn stop(&mut self, output: Box<dyn Output>) -> Outcome {
+        let Some(conv) = self.active.as_ref().map(|a| a.conv.clone()) else {
+            return Outcome::Recording;
+        };
+        match self.finish() {
+            Outcome::Send(recorded) => {
+                let player = decode(&recorded.mp3).ok().map(|pcm| {
+                    let mut player = Player::new(output);
+                    player.load(pcm);
+                    player
+                });
+                self.preview = Some(Preview {
+                    conv,
+                    recorded,
+                    player,
+                });
+                Outcome::Recording
+            }
+            other => other,
+        }
     }
 
     /// Ends the recording and encodes it.
@@ -102,8 +140,72 @@ impl VoiceRecorder {
         }
     }
 
+    /// The preview bar: discard, play or pause, the position, send.
+    fn show_preview(&mut self, ui: &mut Ui) -> Outcome {
+        let Some(preview) = &mut self.preview else {
+            return Outcome::Recording;
+        };
+        let p = crate::theme::palette(ui);
+        let mut cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
+        let mut send = false;
+        let mut row = bar_row(ui);
+        let ui = &mut row;
+        if button(ui, crate::icons::X, t("voice_rec.cancel"), None) {
+            cancel = true;
+        }
+        let playing = preview.player.as_ref().is_some_and(Player::is_playing);
+        let (icon, hint) = if playing {
+            (crate::icons::PAUSE, t("voice_rec.pause"))
+        } else {
+            (crate::icons::PLAY, t("voice_rec.play"))
+        };
+        if let Some(player) = &mut preview.player
+            && button(ui, icon, hint, None)
+            && let Err(e) = player.toggle()
+        {
+            log::warn!("cannot play the recording: {e}");
+            preview.player = None;
+        }
+        let at = preview
+            .player
+            .as_ref()
+            .filter(|p| p.position_ms() > 0)
+            .map_or(preview.recorded.duration_ms, Player::position_ms);
+        ui.label(egui::RichText::new(clock(at)).monospace().color(p.text));
+        let width = (ui.available_width() - 48.0).max(40.0);
+        let (track, _) = ui.allocate_exact_size(Vec2::new(width, 4.0), Sense::hover());
+        ui.painter().rect_filled(track, 2.0, p.divider);
+        let progress = preview.player.as_ref().map_or(0.0, Player::progress);
+        let mut done = track;
+        done.set_width(track.width() * progress.clamp(0.0, 1.0));
+        ui.painter().rect_filled(done, 2.0, p.primary);
+        if button(
+            ui,
+            crate::icons::PAPER_PLANE_RIGHT,
+            t("voice_rec.send"),
+            Some(p.primary),
+        ) {
+            send = true;
+        }
+        if preview.player.as_ref().is_some_and(Player::is_playing) {
+            ui.ctx()
+                .request_repaint_after(std::time::Duration::from_millis(50));
+        }
+        if cancel {
+            self.cancel();
+            return Outcome::Dropped(None);
+        }
+        if send && let Some(preview) = self.preview.take() {
+            return Outcome::Send(preview.recorded);
+        }
+        Outcome::Recording
+    }
+
     /// Draws the bar in place of the composer, 56 px tall.
     pub fn show(&mut self, ui: &mut Ui) -> Outcome {
+        if self.preview.is_some() {
+            return self.show_preview(ui);
+        }
         let Some(active) = &self.active else {
             return Outcome::Recording;
         };
@@ -112,26 +214,10 @@ impl VoiceRecorder {
         let p = crate::theme::palette(ui);
         let mut cancel = ui.input(|i| i.key_pressed(egui::Key::Escape));
         let mut send = false;
-        let (rect, _) =
-            ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
-        let mut row = ui.new_child(
-            egui::UiBuilder::new()
-                .max_rect(rect.shrink2(Vec2::new(10.0, 8.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
+        let mut stop = false;
+        let mut row = bar_row(ui);
         let ui = &mut row;
-        ui.spacing_mut().item_spacing.x = 8.0;
-        if crate::widgets::icon_button_colored(
-            ui,
-            crate::icons::X,
-            32.0,
-            t("voice_rec.cancel"),
-            true,
-            false,
-            None,
-        )
-        .clicked()
-        {
+        if button(ui, crate::icons::X, t("voice_rec.cancel"), None) {
             cancel = true;
         }
         let live = !meter.full && meter.error.is_none();
@@ -146,8 +232,8 @@ impl VoiceRecorder {
                 .monospace()
                 .color(p.text),
         );
-        let send_w = 40.0;
-        let width = (ui.available_width() - send_w - 8.0).max(40.0);
+        let buttons_w = 80.0;
+        let width = (ui.available_width() - buttons_w - 8.0).max(40.0);
         if let Some(why) = &meter.error {
             ui.add_sized(
                 [width, 24.0],
@@ -172,17 +258,15 @@ impl VoiceRecorder {
             let (bars, _) = ui.allocate_exact_size(Vec2::new(width, 28.0), Sense::hover());
             paint_meter(ui, bars, &meter, p.primary);
         }
-        if crate::widgets::icon_button_colored(
+        if button(ui, crate::icons::STOP, t("voice_rec.preview"), None) {
+            stop = true;
+        }
+        if button(
             ui,
             crate::icons::PAPER_PLANE_RIGHT,
-            32.0,
             t("voice_rec.send"),
-            true,
-            false,
             Some(p.primary),
-        )
-        .clicked()
-        {
+        ) {
             send = true;
         }
         if live {
@@ -196,8 +280,29 @@ impl VoiceRecorder {
         if send {
             return self.finish();
         }
+        if stop {
+            ui.ctx().request_repaint();
+            return self.stop(default_output());
+        }
         Outcome::Recording
     }
+}
+
+/// The bar's row, 56 px tall.
+fn bar_row(ui: &mut Ui) -> Ui {
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(ui.available_width(), 56.0), Sense::hover());
+    let mut row = ui.new_child(
+        egui::UiBuilder::new()
+            .max_rect(rect.shrink2(Vec2::new(10.0, 8.0)))
+            .layout(egui::Layout::left_to_right(egui::Align::Center)),
+    );
+    row.spacing_mut().item_spacing.x = 8.0;
+    row
+}
+
+/// One of the bar's round buttons; whether it was clicked.
+fn button(ui: &mut Ui, icon: &str, hint: &str, color: Option<Color32>) -> bool {
+    crate::widgets::icon_button_colored(ui, icon, 32.0, hint, true, false, color).clicked()
 }
 
 /// The level bars, the newest at the right edge.
@@ -273,6 +378,32 @@ mod tests {
             v.finish(),
             Outcome::Dropped(Some(t("voice_rec.too_short").to_owned()))
         );
+    }
+
+    #[test]
+    fn stopping_keeps_the_recording_to_listen_to_before_sending() {
+        let out = zalor_audio::FakeOutput::default();
+        let mut v = VoiceRecorder::default();
+        v.start_with(&conv(), recorder(2000));
+        assert_eq!(v.stop(Box::new(out.clone())), Outcome::Recording);
+        assert!(v.is_active(&conv()) && v.is_recording());
+        let preview = v.preview.as_mut().expect("a preview");
+        assert_eq!(preview.recorded.duration_ms, 2000);
+        let player = preview.player.as_mut().expect("the MP3 plays back");
+        player.play().unwrap();
+        assert!(player.is_playing());
+        assert!(!v.is_active(&ConvId::new("b")));
+        v.cancel();
+        assert!(!v.is_recording());
+    }
+
+    #[test]
+    fn stopping_a_short_recording_drops_it() {
+        let mut v = VoiceRecorder::default();
+        v.start_with(&conv(), recorder(300));
+        let got = v.stop(Box::new(zalor_audio::FakeOutput::default()));
+        assert!(matches!(got, Outcome::Dropped(Some(_))));
+        assert!(!v.is_recording());
     }
 
     #[test]

@@ -62,6 +62,8 @@ enum Job {
     CopyImage,
     ScanQr,
     GroupAvatar(ConvId),
+    /// Open the picture in the photo editor, to send it to this conversation.
+    Edit(ConvId),
 }
 
 struct Pending {
@@ -105,6 +107,18 @@ impl FileJobs {
             FileAction::GroupAvatar => Job::GroupAvatar(state.active()?.clone()),
         };
         self.begin(state, url, name, job)
+    }
+
+    /// Downloads the picture at `url` if needed, then hands it to the photo editor
+    /// ([`take_edit_request`]).
+    pub(crate) fn request_edit(
+        &mut self,
+        state: &mut State,
+        url: &str,
+        name: &str,
+        conv: ConvId,
+    ) -> Option<Command> {
+        self.begin(state, url, name, Job::Edit(conv))
     }
 
     fn begin(&mut self, state: &mut State, url: &str, name: &str, job: Job) -> Option<Command> {
@@ -177,6 +191,15 @@ impl FileJobs {
     }
 }
 
+fn edit_request_id() -> egui::Id {
+    egui::Id::unique("zalor-edit-file")
+}
+
+/// The downloaded picture waiting to be opened in the photo editor, if any.
+pub(crate) fn take_edit_request(ctx: &Context) -> Option<(ConvId, PathBuf)> {
+    ctx.data_mut(|d| d.remove_temp(edit_request_id()))
+}
+
 /// Carries out `p.job` on the downloaded file; the banner text to show, if any.
 fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String> {
     match &p.job {
@@ -200,6 +223,12 @@ fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String
         Job::CopyImage => {
             ctx.copy_image(read_image(path)?);
             Ok(Some(t("files.image_copied").to_owned()))
+        }
+        Job::Edit(conv) => {
+            let request = (conv.clone(), path.to_path_buf());
+            ctx.data_mut(|d| d.insert_temp(edit_request_id(), request));
+            ctx.request_repaint();
+            Ok(None)
         }
         Job::ScanQr => {
             crate::qr_scan::report(ctx, crate::qr_scan::ScanResult::of_file(path));

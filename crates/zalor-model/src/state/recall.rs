@@ -102,12 +102,14 @@ impl State {
                 conv,
                 targets,
                 note,
+                drop_caption,
                 ..
             } => Some(Command::ForwardMany {
                 conv,
                 msgs,
                 targets,
                 note,
+                drop_caption,
             }),
             _ => None,
         }

@@ -488,6 +488,7 @@ mod tests {
                 msgs: vec![MsgId::new("1"), MsgId::new("2")],
                 targets: vec![ConvId::new("friend")],
                 note: None,
+                drop_caption: false,
             })
         );
     }

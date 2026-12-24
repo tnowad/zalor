@@ -343,6 +343,11 @@ impl AttachUi {
 
     /// Answers from the file dialogs and the screen capture.
     fn poll(&mut self, ctx: &Context, core: &mut ModelCore) {
+        // "Edit and send" of the picture viewer.
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some((conv, path)) = crate::files::take_edit_request(ctx) {
+            self.edit_downloaded(&conv, path);
+        }
         let mut done = Vec::new();
         for (i, (conv, kind, rx)) in self.dialogs.iter().enumerate() {
             match rx.try_recv() {

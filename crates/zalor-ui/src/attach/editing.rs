@@ -110,6 +110,23 @@ impl AttachUi {
         }
     }
 
+    /// The one picture at `path` (a downloaded photo), to be edited and sent to `conv`.
+    /// Nothing is sent without the editor's Send: a file that is not a picture only shows the
+    /// editor's error.
+    #[cfg(not(target_arch = "wasm32"))]
+    pub(super) fn edit_downloaded(&mut self, conv: &ConvId, path: PathBuf) {
+        let mut editing = Editing {
+            conv: conv.clone(),
+            target: Target::Send,
+            queue: VecDeque::from([path]),
+            loading: None,
+            dialog: None,
+        };
+        if editing.next() {
+            self.editing = Some(editing);
+        }
+    }
+
     /// Picked photos, edited one after another. GIFs would lose their animation and files that
     /// are not photos cannot be edited: both are sent as they are.
     pub(super) fn edit_paths(&mut self, core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
@@ -225,5 +242,20 @@ mod tests {
         a.doodle(&conv);
         let dialog = a.editing.as_ref().unwrap().dialog.as_ref().unwrap();
         assert_eq!(dialog.image().dimensions(), DOODLE);
+    }
+
+    #[test]
+    fn a_downloaded_photo_is_read_for_the_editor_and_sent_to_its_chat_only() {
+        let conv = ConvId::new("u:1");
+        // No extension: a downloaded picture is still edited, never sent as it is.
+        let path = std::env::temp_dir().join(format!("zalor-edit-viewed-{}", std::process::id()));
+        std::fs::write(&path, b"not a picture").unwrap();
+        let mut a = ui();
+        a.edit_downloaded(&conv, path.clone());
+        let editing = a.editing.as_ref().unwrap();
+        assert!(matches!(editing.target, Target::Send) && editing.conv == conv);
+        assert!(editing.dialog.is_none());
+        assert!(editing.loading.as_ref().unwrap().recv().unwrap().is_err());
+        std::fs::remove_file(path).unwrap();
     }
 }

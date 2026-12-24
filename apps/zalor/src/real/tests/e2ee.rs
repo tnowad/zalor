@@ -797,6 +797,7 @@ fn forwards_into_an_e2ee_chat_go_encrypted_with_their_note() {
         msg: MsgId::new("70"),
         targets: vec![u3()],
         note: Some("xem nè".into()),
+        drop_caption: false,
     });
     h.run_until("forwarded", |_, seen| {
         seen.iter().any(|e| {

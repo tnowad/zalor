@@ -153,6 +153,7 @@ impl State {
             msg,
             targets: seen,
             note: (!note.is_empty()).then(|| note.to_owned()),
+            drop_caption: false,
         })
     }
 
@@ -197,6 +198,7 @@ impl State {
             msgs: msgs.into_iter().map(|(_, id)| id).collect(),
             targets: vec![conv.clone()],
             note: None,
+            drop_caption: false,
         })
     }
 
@@ -406,5 +408,18 @@ impl State {
                 (!ranges.is_empty()).then_some(SearchHit { uid: m.uid, ranges })
             })
             .collect()
+    }
+}
+impl Command {
+    /// A forward that sends photos and videos without their captions when `drop` (the forward
+    /// dialog's "Show caption" switched off). Other commands are unchanged.
+    #[must_use]
+    pub fn drop_caption(mut self, drop: bool) -> Self {
+        if let Self::Forward { drop_caption, .. } | Self::ForwardMany { drop_caption, .. } =
+            &mut self
+        {
+            *drop_caption = drop;
+        }
+        self
     }
 }

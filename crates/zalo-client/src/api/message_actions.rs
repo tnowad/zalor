@@ -65,6 +65,20 @@ pub struct ForwardItem {
     pub info: Value,
 }
 
+impl ForwardItem {
+    /// The same forward without a photo's or video's caption (their `msgInfo.title`), as if
+    /// the file had been sent bare. Other kinds are unchanged.
+    #[must_use]
+    pub fn without_caption(mut self) -> Self {
+        if matches!(self.kind, ForwardKind::Photo | ForwardKind::Video)
+            && let Some(title) = self.info.get_mut("title")
+        {
+            *title = Value::from("");
+        }
+        self
+    }
+}
+
 fn text_of(content: &Value, key: &str) -> String {
     content
         .get(key)
