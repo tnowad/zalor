@@ -160,7 +160,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Send a folder — ❌ — — M — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
 - [x] Paste images and file URIs; drag and drop with a drop zone — ✅ — — — STR_DRAG_FILE_TEXT, STR_DROP_FILE_HERE
 - [ ] Drop text or links to send — 🟡 — files only — S — STR_DRAG_TEXT, STR_DRAG_LINK_TEXT
-- [ ] Paste a copied Excel range as a table image or text (Copy Excel setting) — ❌ — — S — Modal COPY_EXCEL @1473899, STR_SETTING_COPY_EXCEL
+- [x] Paste a copied Excel range as a table image or text (Copy Excel setting) — ✅ — ask / photo / text when the clipboard holds both; the picture is added as a chip and goes with the next send — S — Modal COPY_EXCEL @1473899, STR_SETTING_COPY_EXCEL
 - [x] Screenshot (with and without the zalor window), Ctrl+Alt+S — ✅ — Wayland portal supported — — STR_SCREENSHOT_WITH_ZALO @6632202, Modal SCREENCAP @5357389
 - [ ] Screenshot options (delay, region, annotation, OCR) — 🟡 — delay (3 / 5 s), region, pen / box / arrow with undo; no OCR — M — STR_SS_OPTS, STR_SHORTCUT_SCREENSHOT
 - [x] Send a name card (contact) — ✅ — unverified on the wire — — STR_FORWARD_NAME_CARD
@@ -393,7 +393,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] zBusiness tools: product catalog, business profile, quick pay — ❌ — niche, business accounts only — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`
 - [ ] Zalo Shop, Zing MP3 tabs — ⛔ — embedded web apps — — STR_TAB_ZALOSHOP, STR_TAB_ZMP3
 - [ ] Tools menu (Quick messages, auto reply, catalog, labels) — 🟡 — quick messages, labels and auto reply (unverified on the wire); no catalog — S — STR_MENU_TOOLS; rail.tools
-- [ ] Help / About Zalo / hotkey list — 🟡 — About zalor and a shortcut list — S — STR_MENU_ABOUT_ZALO, STR_MENU_HELP
+- [x] Help / About Zalo / hotkey list — ✅ — About zalor (version), the Shortcuts page and Ctrl+/; PC's feedback and send-log entries go to Zalo's own support, not for a third-party client — S — STR_MENU_ABOUT_ZALO, STR_MENU_HELP
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md
 - [x] CLI (`zalor`): login, chats, history, sync, send, tail, backup decrypt — ✅ — plus for zalor — — `apps/zalor-cli`

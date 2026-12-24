@@ -549,3 +549,37 @@ fn a_reply_is_reported_with_the_text() {
         }
     )));
 }
+
+#[test]
+fn pasted_cells_with_a_picture_ask_which_to_paste() {
+    let mut rig = Rig::new();
+    rig.composer.sheet.source = Some(|| {
+        Some(Arc::new(egui::ColorImage::filled(
+            [4, 3],
+            egui::Color32::RED,
+        )))
+    });
+    let paste = || Event::Paste("a\tb\n1\t2".into());
+    let conv = ConvId::new("u:2");
+    let draft = |rig: &Rig| {
+        let d = &rig.composer.drafts[&ConvId::new("u:2")];
+        (d.text.clone(), d.attachments.len())
+    };
+    rig.frame("u:2", vec![]);
+    rig.frame("u:2", vec![]);
+    // Ask: nothing is inserted until the choice.
+    rig.frame("u:2", vec![paste()]);
+    assert_eq!(draft(&rig), (String::new(), 0));
+    // The preference pastes the picture or the text without asking.
+    let source = rig.composer.sheet.source;
+    let mut rig = Rig::new();
+    rig.composer.sheet.source = source;
+    rig.frame("u:2", vec![]);
+    rig.frame("u:2", vec![]);
+    set_sheet_paste(&rig.ctx, crate::app_prefs::SheetPaste::Photo);
+    rig.frame("u:2", vec![paste()]);
+    assert_eq!(draft(&rig), (String::new(), 1));
+    set_sheet_paste(&rig.ctx, crate::app_prefs::SheetPaste::Text);
+    rig.frame("u:2", vec![paste()]);
+    assert_eq!(rig.composer.drafts[&conv].text, "a\tb\n1\t2");
+}

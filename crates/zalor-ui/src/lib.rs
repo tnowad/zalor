@@ -126,7 +126,7 @@ mod window_state;
 mod wiring;
 
 pub use app::UiApp;
-pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, ThemeChoice};
+pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
 pub use i18n::Lang;
 pub use layout::UiPrefs;

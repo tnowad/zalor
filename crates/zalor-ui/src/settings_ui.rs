@@ -15,7 +15,7 @@ use egui::{RichText, Ui};
 use zalor_model::{ConvId, State};
 
 use crate::app_prefs::{
-    AppPrefs, LoginStorage, NotifyPrefs, ThemeChoice, format_minute, parse_minute,
+    AppPrefs, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice, format_minute, parse_minute,
 };
 use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
 use crate::dialogs::{DialogAction, card, zoom_row};
@@ -190,6 +190,21 @@ const DROPDOWN_HEIGHT: f32 = 41.0;
 
 // ---- general ---------------------------------------------------------------------------------
 
+/// What pasting copied spreadsheet cells does.
+fn sheet_paste_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.sheet_paste"), |ui| {
+        ui.horizontal(|ui| {
+            for (mode, key) in [
+                (SheetPaste::Ask, "settings.sheet_paste_ask"),
+                (SheetPaste::Photo, "composer.sheet_photo"),
+                (SheetPaste::Text, "composer.sheet_text"),
+            ] {
+                ui.selectable_value(&mut prefs.sheet_paste, mode, t(key));
+            }
+        });
+    });
+}
+
 /// The sticker suggestions switch.
 fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     card(ui, t("settings.stickers"), |ui| {
@@ -311,6 +326,7 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
             );
         });
     }
+    sheet_paste_card(ui, prefs);
 }
 
 /// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver

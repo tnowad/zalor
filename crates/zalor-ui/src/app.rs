@@ -828,6 +828,10 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
+        if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
+            self.app_prefs.sheet_paste = mode;
+        }
+        crate::composer::set_sheet_paste(ui.ctx(), self.app_prefs.sheet_paste);
         let keys = self.media.frame(
             ui.ctx(),
             core.state_mut(),

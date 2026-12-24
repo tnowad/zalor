@@ -55,6 +55,8 @@ pub struct Settings {
     pub autostart: bool,
     /// ... with the window closed to the tray.
     pub start_minimized: bool,
+    /// What pasting copied spreadsheet cells does.
+    pub sheet_paste: zalor_ui::SheetPaste,
     /// The tray icon shows the account's online or busy status.
     pub status_on_taskbar: bool,
     /// Contacts and conversations are found by the desktop's search (KDE `KRunner`, GNOME Shell).
@@ -117,6 +119,7 @@ impl Settings {
             autostart: self.autostart,
             start_minimized: self.start_minimized,
             status_on_taskbar: self.status_on_taskbar,
+            sheet_paste: self.sheet_paste,
             desktop_search: self.desktop_search,
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
@@ -149,6 +152,7 @@ impl Settings {
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
         self.status_on_taskbar = prefs.status_on_taskbar;
+        self.sheet_paste = prefs.sheet_paste;
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
@@ -222,6 +226,7 @@ impl Default for Settings {
             autostart: false,
             start_minimized: false,
             status_on_taskbar: false,
+            sheet_paste: zalor_ui::SheetPaste::Ask,
             desktop_search: true,
             pause_media_in_calls: true,
             lock_with_screen: true,
@@ -414,6 +419,7 @@ mod tests {
             autostart: true,
             start_minimized: true,
             status_on_taskbar: true,
+            sheet_paste: zalor_ui::SheetPaste::Text,
             desktop_search: false,
             mutes: {
                 let mut mutes = zalor_ui::MuteList::default();

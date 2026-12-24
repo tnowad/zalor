@@ -135,6 +135,16 @@ impl Default for NotifyPrefs {
     }
 }
 
+/// What to paste when copied spreadsheet cells come with a picture of themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SheetPaste {
+    #[default]
+    Ask,
+    Photo,
+    Text,
+}
+
 /// Everything the Settings dialog edits besides the layout ([`crate::UiPrefs`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
@@ -156,6 +166,8 @@ pub struct AppPrefs {
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (only with a passcode set).
     pub lock_with_screen: bool,
+    /// "Display Excel file contents": what pasting copied spreadsheet cells does.
+    pub sheet_paste: SheetPaste,
     /// "Allow my online/busy status to be shown on taskbar" (the tray icon's dot).
     pub status_on_taskbar: bool,
     /// Offer stickers matching the typed text (PC's "Sticker suggestions").
@@ -203,6 +215,7 @@ impl Default for AppPrefs {
             lock_with_screen: true,
             sticker_suggest: true,
             status_on_taskbar: false,
+            sheet_paste: SheetPaste::Ask,
             translate_allowed: std::sync::Arc::default(),
             desktop_search: true,
             mutes: Arc::default(),
