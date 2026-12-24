@@ -787,6 +787,11 @@ impl UiApp {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
+        crate::mute::publish_exceptions(
+            ui.ctx(),
+            &self.app_prefs.mute_exceptions,
+            self.app_prefs.notify.muted_mentions,
+        );
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
@@ -1254,8 +1259,12 @@ impl UiApp {
         if requests.is_empty() {
             return;
         }
-        let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
         for request in requests {
+            if let Some(exceptions) = request.exceptions {
+                Arc::make_mut(&mut self.app_prefs.mute_exceptions).insert(request.conv, exceptions);
+                continue;
+            }
+            let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
             match request.choice {
                 Some(choice) => mutes.mute(&request.conv, choice.until(chrono::Local::now())),
                 None => mutes.unmute(&request.conv),

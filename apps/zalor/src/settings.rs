@@ -44,6 +44,8 @@ pub struct Settings {
     pub notify_calls: bool,
     /// A message that mentions the account (or @All) in a muted group still notifies.
     pub notify_muted_mentions: bool,
+    /// What still notifies from muted conversations, where the user chose.
+    pub mute_exceptions: zalor_ui::ExceptionList,
     /// No notifications during these hours.
     pub dnd: zalor_ui::DoNotDisturb,
     /// No message notifications while the desktop's own Do Not Disturb is on.
@@ -145,6 +147,7 @@ impl Settings {
             screenshot_keys: self.screenshot_keys,
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
             mutes: std::sync::Arc::new(self.mutes.clone()),
+            mute_exceptions: std::sync::Arc::new(self.mute_exceptions.clone()),
             mutes_synced: self.mutes_synced,
             sync_suggest: self.sync_suggest,
             sync_handled: std::sync::Arc::new(self.sync_handled.clone()),
@@ -187,6 +190,7 @@ impl Settings {
         self.screenshot_keys = prefs.screenshot_keys;
         self.translate_allowed.clone_from(&prefs.translate_allowed);
         self.mutes = (*prefs.mutes).clone();
+        self.mute_exceptions.clone_from(&prefs.mute_exceptions);
         self.mutes_synced = prefs.mutes_synced;
         self.sync_suggest = prefs.sync_suggest;
         self.sync_handled.clone_from(&prefs.sync_handled);
@@ -248,6 +252,7 @@ impl Default for Settings {
             notify_sound: true,
             notify_calls: true,
             notify_muted_mentions: true,
+            mute_exceptions: zalor_ui::ExceptionList::new(),
             dnd: zalor_ui::DoNotDisturb::default(),
             follow_system_dnd: true,
             dnd_until_ms: 0,
@@ -440,6 +445,15 @@ mod tests {
             notify_sound: false,
             notify_calls: false,
             notify_muted_mentions: false,
+            mute_exceptions: [(
+                "u:1".to_owned(),
+                zalor_ui::MuteExceptions {
+                    me: true,
+                    all: false,
+                    reminders: true,
+                },
+            )]
+            .into(),
             pause_media_in_calls: false,
             lock_with_screen: false,
             sticker_suggest: false,

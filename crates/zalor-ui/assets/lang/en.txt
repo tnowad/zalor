@@ -1781,3 +1781,7 @@ select.delete_confirm = Delete {n} conversations? Their messages are removed for
 select.leave_confirm = Leave {n} groups? Hand over groups you own first.
 select.leave_failed = Could not leave {name}: {reason}
 pin.to_top = Pin to top
+mute.still_notify = Still notify for
+mute.except_me = @ mentions of me
+mute.except_all = @All
+mute.except_reminders = Reminders

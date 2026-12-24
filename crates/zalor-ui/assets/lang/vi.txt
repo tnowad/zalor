@@ -1781,3 +1781,7 @@ select.delete_confirm = Xóa {n} hội thoại? Tin nhắn sẽ bị xóa ở ph
 select.leave_confirm = Rời {n} nhóm? Hãy chuyển quyền trưởng nhóm cho nhóm bạn đang quản lý trước.
 select.leave_failed = Không thể rời {name}: {reason}
 pin.to_top = Ghim lên đầu
+mute.still_notify = Vẫn thông báo khi
+mute.except_me = Được nhắc tên (@)
+mute.except_all = @All
+mute.except_reminders = Nhắc hẹn

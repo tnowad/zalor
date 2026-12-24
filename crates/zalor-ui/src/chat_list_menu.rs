@@ -221,9 +221,14 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
                     out.mutes.push(MuteRequest {
                         conv: conv.as_str().to_owned(),
                         choice: None,
+                        exceptions: None,
                     });
                     ui.close();
                 }
+                let group = state
+                    .conversation(conv)
+                    .is_some_and(zalor_model::Conversation::is_group);
+                exception_menu(ui, conv, group, out);
             }
             MenuItem::Mute { muted: false } => {
                 ui.menu_button(t("mute.mute"), |ui| {
@@ -231,6 +236,7 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
                         out.mutes.push(MuteRequest {
                             conv: conv.as_str().to_owned(),
                             choice: Some(choice),
+                            exceptions: None,
                         });
                         ui.close();
                     }
@@ -238,6 +244,26 @@ pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &m
             }
         }
     }
+}
+
+/// "Still notify for": what gets through this muted conversation. A 1-1 chat has no mentions.
+fn exception_menu(ui: &mut Ui, conv: &ConvId, group: bool, out: &mut MenuOutput) {
+    ui.menu_button(t("mute.still_notify"), |ui| {
+        let mut wanted = crate::mute::published_exceptions(ui.ctx(), conv.as_str());
+        let before = wanted;
+        if group {
+            ui.checkbox(&mut wanted.me, t("mute.except_me"));
+            ui.checkbox(&mut wanted.all, t("mute.except_all"));
+        }
+        ui.checkbox(&mut wanted.reminders, t("mute.except_reminders"));
+        if wanted != before {
+            out.mutes.push(MuteRequest {
+                conv: conv.as_str().to_owned(),
+                choice: None,
+                exceptions: Some(wanted),
+            });
+        }
+    });
 }
 
 /// The four mute durations as buttons. Returns the one clicked. Also the info panel's Mute.

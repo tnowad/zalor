@@ -219,6 +219,8 @@ impl ModelCore {
             ts: at,
             request: false,
             mention: false,
+            everyone: false,
+            reminder: true,
             avatar_url: c.and_then(|c| c.avatar_url.clone()),
             private: false,
         }
@@ -240,6 +242,8 @@ impl ModelCore {
             ts: request.at.unwrap_or_else(crate::time_fmt::now),
             request: true,
             mention: false,
+            everyone: false,
+            reminder: false,
             avatar_url: None,
             private: false,
         }

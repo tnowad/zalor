@@ -57,13 +57,25 @@ impl Clock {
 ///
 /// A muted group still notifies for a message that mentions the account or everyone (the
 /// official client checks `isGroupMentionMeMuted` / `isGroupMentionAllMuted` for muted groups),
-/// unless that is switched off.
+/// unless that is switched off. A conversation with its own choice
+/// ([`zalor_ui::MuteExceptions`]) follows that instead, reminders included.
 pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
     let muted = settings.mutes.is_muted(notice.conv.as_str(), clock.now_ms);
-    let mention_breaks_mute = notice.mention && settings.notify_muted_mentions;
+    let through = zalor_ui::exceptions_of(
+        &settings.mute_exceptions,
+        notice.conv.as_str(),
+        settings.notify_muted_mentions,
+    );
+    let breaks_mute = (notice.mention
+        && if notice.everyone {
+            through.all
+        } else {
+            through.me
+        })
+        || (notice.reminder && through.reminders);
     // The tray's timed do-not-disturb (one hour, until tomorrow, mute all).
     let timed_dnd = settings.dnd_until_ms > clock.now_ms;
-    (!muted || mention_breaks_mute)
+    (!muted || breaks_mute)
         && !settings.dnd.active_at(clock.minute_of_day)
         && !settings.paused_at(clock.now_ms)
         && !timed_dnd
@@ -955,9 +967,44 @@ mod tests {
             ts: Timestamp(0),
             request: false,
             mention: false,
+            everyone: false,
+            reminder: false,
             avatar_url: None,
             private: false,
         }
+    }
+
+    #[test]
+    fn a_muted_chat_lets_through_only_its_chosen_exceptions() {
+        let mut settings = Settings::default();
+        settings.mutes.mute("g1", i64::MAX);
+        let clock = Clock {
+            now_ms: 0,
+            minute_of_day: 0,
+        };
+        let me = MessageNotice {
+            mention: true,
+            ..notice("g1", "@me")
+        };
+        let all = MessageNotice {
+            everyone: true,
+            ..me.clone()
+        };
+        let reminder = MessageNotice {
+            reminder: true,
+            ..notice("g1", "họp")
+        };
+        let allowed = |s: &Settings| [&me, &all, &reminder].map(|n| notice_allowed(s, n, clock));
+        assert_eq!(allowed(&settings), [true, true, false]);
+        settings.mute_exceptions.insert(
+            "g1".into(),
+            zalor_ui::MuteExceptions {
+                me: true,
+                all: false,
+                reminders: true,
+            },
+        );
+        assert_eq!(allowed(&settings), [true, false, true]);
     }
 
     #[test]

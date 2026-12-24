@@ -185,6 +185,8 @@ pub struct AppPrefs {
     /// Conversations whose messages the user let Zalo AI translate.
     pub translate_allowed: std::sync::Arc<std::collections::BTreeSet<String>>,
     pub mutes: Arc<MuteList>,
+    /// What still notifies from muted conversations.
+    pub mute_exceptions: Arc<crate::mute::ExceptionList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
     pub mutes_synced: bool,
@@ -238,6 +240,7 @@ impl Default for AppPrefs {
             translate_allowed: std::sync::Arc::default(),
             desktop_search: true,
             mutes: Arc::default(),
+            mute_exceptions: Arc::default(),
             mutes_synced: false,
             sync_suggest: true,
             sync_handled: Arc::default(),

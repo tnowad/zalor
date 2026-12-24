@@ -270,6 +270,10 @@ pub struct MessageNotice {
     pub request: bool,
     /// The message mentions the account (`@me`) or everyone (`@All`) in a group.
     pub mention: bool,
+    /// The mention is of everyone only, not of the account by name.
+    pub everyone: bool,
+    /// A due reminder, not a message.
+    pub reminder: bool,
     /// The picture for the notification: the group's avatar, or the sender's in a 1-1 chat
     /// (a URL; the notifier looks it up in the local picture cache).
     pub avatar_url: Option<String>,
@@ -373,6 +377,7 @@ pub(crate) struct PendingNotice {
     preview: String,
     ts: Timestamp,
     mention: bool,
+    everyone: bool,
 }
 
 impl PendingNotice {
@@ -398,6 +403,7 @@ impl PendingNotice {
                 .unwrap_or_else(|| crate::call_text::localize(&message.body.preview_text())),
             ts: message.ts,
             mention: me.is_some_and(|me| mentions_me(me, &message.body)),
+            everyone: me.is_some_and(|me| !mentions_by_name(me, &message.body)),
         })
     }
 
@@ -426,6 +432,8 @@ impl PendingNotice {
             conv: self.conv,
             request: false,
             mention: self.mention && group,
+            everyone: self.mention && self.everyone && group,
+            reminder: false,
             avatar_url,
             private: false,
         };
@@ -467,6 +475,12 @@ fn task_preview(state: &State, sender: &UserId, body: &zalor_model::MessageBody)
     };
     let text = crate::i18n::tf(key, &[("name", state.display_name(sender))]);
     Some(format!("{text}: {}", card.task.content))
+}
+
+/// Whether `body` mentions `me` by name (`@All` does not count).
+fn mentions_by_name(me: &UserId, body: &zalor_model::MessageBody) -> bool {
+    matches!(body, zalor_model::MessageBody::RichText(rich)
+        if rich.mentions.iter().any(|m| m.kind != zalor_model::MentionKind::All && m.uid == me.as_str()))
 }
 
 /// Whether `body` mentions `me` or everyone.

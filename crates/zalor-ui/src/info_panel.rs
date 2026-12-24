@@ -624,6 +624,7 @@ fn quick_actions(
                     request = Some(crate::mute::MuteRequest {
                         conv: conv.as_str().to_owned(),
                         choice: None,
+                        exceptions: None,
                     });
                 }
             } else {
@@ -632,6 +633,7 @@ fn quick_actions(
                         request = Some(crate::mute::MuteRequest {
                             conv: conv.as_str().to_owned(),
                             choice: Some(choice),
+                            exceptions: None,
                         });
                         ui.close();
                     }
