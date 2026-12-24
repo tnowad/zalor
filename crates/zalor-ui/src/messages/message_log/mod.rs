@@ -289,6 +289,8 @@ pub struct MessageLog {
     jumps: crate::jump_buttons::JumpButtons,
     /// The open search's matches, painted over the message text.
     highlight: Option<Arc<Highlight>>,
+    /// The search moved to this message: scroll to the match in it once it is painted.
+    seek: Option<u64>,
     /// Folded poll notices shown in full: the row ids of the last notice of each run, and a
     /// count of changes so the rows are built again ([`fold_poll_events`]).
     expanded: HashSet<u64>,
@@ -308,6 +310,11 @@ fn highlight_id() -> egui::Id {
     egui::Id::NULL.with("zalor-log-highlight")
 }
 
+/// Where the log leaves the message whose match is still to be scrolled to.
+fn seek_id() -> egui::Id {
+    egui::Id::NULL.with("zalor-log-seek")
+}
+
 /// How long a row jumped to stays highlighted.
 const FLASH_SECS: f64 = 2.0;
 
@@ -321,6 +328,10 @@ impl MessageLog {
     /// search is on.
     pub fn set_highlight(&mut self, highlight: Option<Highlight>) {
         if self.highlight.as_deref() != highlight.as_ref() {
+            let current = highlight.as_ref().and_then(|h| h.current);
+            if current != self.highlight.as_ref().and_then(|h| h.current) {
+                self.seek = current;
+            }
             // A match in a folded part of a message has to be seen.
             if let Some(uid) = highlight.as_ref().and_then(|h| h.current)
                 && self.expanded.insert(uid)

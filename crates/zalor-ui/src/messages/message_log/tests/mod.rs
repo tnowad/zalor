@@ -5,6 +5,7 @@ mod gestures;
 mod rows;
 mod scrolling;
 
+use super::Highlight;
 use super::LogAction;
 use super::MessageLog;
 use super::blocks::row_specs;

@@ -1,9 +1,9 @@
 //! Body text: layout jobs, links and search highlights.
 
-use super::highlight_id;
 use super::layout::RowLayout;
 use super::metrics::BODY_LINE;
 use super::metrics::BODY_SIZE;
+use super::{highlight_id, seek_id};
 use crate::i18n::t;
 use crate::icons;
 use crate::log_extras as extras;
@@ -238,6 +238,20 @@ pub(super) fn open_links(ui: &Ui, layout: &RowLayout, body_pos: Pos2, response: 
     }
 }
 
+/// Brings the match at `rect` into view if the search has just moved to its message: a long
+/// one is jumped to by its top, and the match may be far below.
+fn seek(ui: &Ui, rect: Rect, uid: u64) {
+    if ui.data(|d| d.get_temp::<Option<u64>>(seek_id())) != Some(Some(uid)) {
+        return;
+    }
+    ui.data_mut(|d| d.insert_temp(seek_id(), None::<u64>));
+    if !ui.clip_rect().contains_rect(rect) {
+        let now = egui::style::ScrollAnimation::none();
+        ui.scroll_to_rect_animation(rect, Some(egui::Align::Center), now);
+        ui.ctx().request_repaint();
+    }
+}
+
 /// Paints the open search's matches behind the text of `galley` drawn at `pos`.
 pub(super) fn paint_highlight(ui: &Ui, galley: &Galley, pos: Pos2, uid: u64) {
     let Some(Some(highlight)) = ui.data(|d| d.get_temp::<Option<Arc<Highlight>>>(highlight_id()))
@@ -248,7 +262,11 @@ pub(super) fn paint_highlight(ui: &Ui, galley: &Galley, pos: Pos2, uid: u64) {
         return;
     }
     let color = extras::highlight_colors(ui, highlight.current == Some(uid));
-    for rect in extras::highlight_rects(galley, &highlight.query) {
+    let rects = extras::highlight_rects(galley, &highlight.query);
+    if let Some(first) = rects.first() {
+        seek(ui, first.translate(pos.to_vec2()), uid);
+    }
+    for rect in rects {
         ui.painter().rect_filled(
             rect.translate(pos.to_vec2()).expand2(vec2(1.0, 0.0)),
             radius::HAIR,

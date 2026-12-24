@@ -347,3 +347,51 @@ fn the_sticky_day_pill_shows_once_a_pill_has_scrolled_off_the_top() {
     scroll_up(&ctx, &mut log, &state);
     assert!(log.frame.sticky.is_some());
 }
+
+/// A search hit far down in a long message: unfolded and scrolled to the hit itself, once.
+#[test]
+fn a_search_hit_deep_in_a_long_message_is_scrolled_into_view() {
+    let lines: Vec<String> = (0..200)
+        .map(|i| {
+            if i == 150 {
+                "needle".to_owned()
+            } else {
+                format!("line {i}")
+            }
+        })
+        .collect();
+    let state = text_state(&lines.join("\n"));
+    let conv = ConvId::new("a");
+    let uid = state.messages(&conv).unwrap().last().unwrap().uid;
+    let ctx = harness();
+    let mut log = MessageLog::default();
+    frame(&ctx, &mut log, &state, "a");
+    log.set_highlight(Some(Highlight {
+        query: "needle".into(),
+        current: Some(uid),
+    }));
+    log.jump_to(uid);
+    let visible = |log: &mut MessageLog| {
+        let mut out = ctx.run_ui(
+            egui::RawInput {
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(800.0, 600.0))),
+                ..Default::default()
+            },
+            |ui| {
+                log.show(ui, &state, &conv);
+            },
+        );
+        out.textures_delta.clear();
+        let fill = egui::Color32::from_rgba_unmultiplied(255, 190, 40, 150);
+        out.shapes.iter().any(|s| {
+            matches!(&s.shape, egui::Shape::Rect(r)
+                if r.fill == fill && r.rect.top() >= 0.0 && r.rect.bottom() <= 600.0)
+        })
+    };
+    for _ in 0..4 {
+        frame(&ctx, &mut log, &state, "a");
+    }
+    assert!(visible(&mut log), "the hit is off screen");
+    scroll_up(&ctx, &mut log, &state);
+    assert!(!visible(&mut log), "the view was pulled back to the hit");
+}

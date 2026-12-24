@@ -12,7 +12,6 @@ use super::blocks::latest_poll_messages;
 use super::bubble::fold_id;
 use super::guard::{BROKEN_HEIGHT, paint_guarded, try_layout};
 use super::header::paint_header;
-use super::highlight_id;
 use super::hover::paint_react_buttons;
 use super::metrics::BOTTOM_PAD;
 use super::metrics::LOAD_OLDER_WITHIN;
@@ -25,6 +24,7 @@ use super::scroll::hand_drag_to_log;
 use super::scroll::measure_bottom;
 use super::scroll::measure_some;
 use super::scroll::paint_sticky_day;
+use super::{highlight_id, seek_id};
 use crate::group_tools::cards::PollAction;
 use crate::input_mode;
 use crate::log_extras as extras;
@@ -284,7 +284,10 @@ impl MessageLog {
             self.flash = None;
         }
 
-        ui.data_mut(|d| d.insert_temp(highlight_id(), self.highlight.clone()));
+        ui.data_mut(|d| {
+            d.insert_temp(highlight_id(), self.highlight.clone());
+            d.insert_temp(seek_id(), self.seek);
+        });
         // Visible rows measured while painting; applied after the anchor is taken from the
         // geometry this frame was painted with.
         let mut measured_now = Vec::new();
@@ -374,6 +377,11 @@ impl MessageLog {
                 msg_select::BarAction::Delete(u) => LogAction::DeleteSelected(u),
             });
         }
+
+        // The painter of the match takes it.
+        self.seek = ui
+            .data_mut(|d| d.remove_temp::<Option<u64>>(seek_id()))
+            .flatten();
 
         let folded: Vec<u64> = ui
             .data_mut(|d| d.remove_temp::<Vec<u64>>(expand_id()))
