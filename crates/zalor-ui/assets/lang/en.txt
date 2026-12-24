@@ -1935,3 +1935,4 @@ tools.board_notes = Notes and reminders
 tools.board_calendar = Calendar
 tools.board_no_pins = Nothing is pinned.
 tools.board_at = {what} · {when}
+gadmin.tab_admins = Owner and admins

@@ -1935,3 +1935,4 @@ tools.board_notes = Ghi chú và nhắc hẹn
 tools.board_calendar = Lịch
 tools.board_no_pins = Chưa có gì được ghim.
 tools.board_at = {what} · {when}
+gadmin.tab_admins = Trưởng và phó nhóm
