@@ -16,6 +16,7 @@
 //! (`i && i !== sendToMeId`), only the tiles are. Paging and filtering are plain functions
 //! ([`page_range`], [`page_count`]) and tested without a window.
 
+use crate::components::scroll::finger_scroll;
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -161,7 +162,7 @@ impl MyDocs {
             ))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
-                ScrollArea::vertical()
+                let scrolled = ScrollArea::vertical()
                     .auto_shrink(false)
                     .id_salt("my-docs-scroll")
                     .show(ui, |ui| {
@@ -209,6 +210,7 @@ impl MyDocs {
                             self.pager(ui, items.len());
                         }
                     });
+                finger_scroll(ui, &scrolled);
             });
         if self.confirming {
             self.confirm(ui, &items, &mut out);

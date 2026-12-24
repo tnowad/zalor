@@ -6,6 +6,7 @@ use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::{RowGeometry, geometry as row_geometry};
+use crate::components::scroll::finger_scroll;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{focus_ring, menu_body, place};
 use crate::i18n::{t, tf};
@@ -345,7 +346,7 @@ impl ChatList {
 
         let now = time_fmt::now();
         let mut clicked = favorite;
-        ScrollArea::vertical().auto_shrink(false).show_rows(
+        let scrolled = ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
             ROW_HEIGHT,
             rows.len(),
@@ -399,6 +400,7 @@ impl ChatList {
                 }
             },
         );
+        finger_scroll(ui, &scrolled);
         clicked
     }
 
@@ -1758,3 +1760,7 @@ mod tests {
 #[cfg(test)]
 #[path = "chat_list_tests.rs"]
 mod list_tests;
+
+#[cfg(test)]
+#[path = "lists_size_tests.rs"]
+mod size_tests;

@@ -15,6 +15,7 @@
 //!
 //! The grouping is a plain function ([`day_groups`]) and tested without a window.
 
+use crate::components::scroll::finger_scroll;
 use std::ops::Range;
 
 use chrono::{Datelike, NaiveDate};
@@ -154,6 +155,7 @@ impl StarredList {
                 }
             }
         });
+        finger_scroll(ui, &scroll);
         let more = next_visible(
             self.visible,
             items.len(),

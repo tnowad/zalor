@@ -4,6 +4,7 @@
 
 use crate::components::badge::{self, Badge};
 use crate::components::focus_ring;
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::tokens::{radius, size, space};
 use egui::scroll_area::ScrollBarVisibility;
@@ -70,7 +71,7 @@ pub fn show(
     // settings.
     let top_tiles = if state.todo().is_enabled() { 4.0 } else { 3.0 };
     let needed = TOP + AVATAR + AVATAR_GAP + (top_tiles + 5.0) * STEP + BOTTOM;
-    ScrollArea::vertical()
+    let scrolled = ScrollArea::vertical()
         .id_salt("rail-scroll")
         .scroll_bar_visibility(ScrollBarVisibility::AlwaysHidden)
         .auto_shrink(false)
@@ -78,8 +79,9 @@ pub fn show(
             let size = vec2(ui.available_width(), room.max(needed));
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
             tiles(ui, rect, state, section, sidebar_collapsed)
-        })
-        .inner
+        });
+    finger_scroll(ui, &scrolled);
+    scrolled.inner
 }
 
 /// The avatar, the sections from the top and the other tiles from the bottom of `rect`.

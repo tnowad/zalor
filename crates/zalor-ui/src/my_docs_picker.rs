@@ -2,6 +2,7 @@
 //! send them to the conversation that is open. Sending is a forward, so it works and fails as
 //! forwarding does (only texts can enter an encrypted chat).
 
+use crate::components::scroll::finger_scroll;
 use std::collections::BTreeSet;
 
 use egui::{Context, RichText, ScrollArea};
@@ -124,7 +125,7 @@ impl MyDocsPicker {
                     }
                     let row = input_mode::target(ui.ctx(), 22.0);
                     let room = ui.ctx().content_rect().height() - 240.0;
-                    ScrollArea::vertical()
+                    let scrolled = ScrollArea::vertical()
                         .max_height(room.clamp(2.0 * row, 320.0))
                         .show_rows(ui, row, items.len(), |ui, rows| {
                             touch_rows(ui);
@@ -132,6 +133,7 @@ impl MyDocsPicker {
                                 self.row(ui, item, row);
                             }
                         });
+                    finger_scroll(ui, &scrolled);
                     ui.add_space(space::M);
                     ui.horizontal_wrapped(|ui| {
                         let n = self.selected.len();

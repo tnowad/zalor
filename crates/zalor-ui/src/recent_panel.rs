@@ -1,6 +1,7 @@
 //! The "Recent searches" list under the focused, empty search box (the original's recent-search
 //! panel): a row opens the conversation, the cross takes it off the list.
 
+use crate::components::scroll::finger_scroll;
 use egui::{ScrollArea, Ui};
 use zalor_model::{ConvId, State};
 
@@ -69,7 +70,7 @@ pub fn show(ui: &mut Ui, state: &State) -> Option<Pick> {
         });
     }
     ui.add_space(space::S);
-    ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+    let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for c in known(state) {
             let id = ui.scope_id().with(("recent", &c.id));
             let mut remove = false;
@@ -90,5 +91,6 @@ pub fn show(ui: &mut Ui, state: &State) -> Option<Pick> {
             }
         }
     });
+    finger_scroll(ui, &scrolled);
     pick
 }

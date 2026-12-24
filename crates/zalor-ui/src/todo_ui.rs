@@ -15,6 +15,7 @@
 //! The "Assign task" dialog follows the editor's checks: content, an assignee and a due time not
 //! in the past (`onConfirm`, `generateError`).
 
+use crate::components::scroll::finger_scroll;
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 use egui::{Context, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use zalor_model::todo::{Section, Tab};
@@ -28,6 +29,7 @@ use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{self, Choice, ConfirmDialog, Footer};
 use crate::components::dropdown::Dropdown;
 use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{focus_ring, loading, menu_body, radio, section, tabs, touch_rows};
 use crate::i18n::{t, tf};
@@ -397,8 +399,10 @@ impl TodoUi {
             ui.allocate_ui(egui::vec2(width, height), |ui| {
                 tabs::show(ui, "todo-sections", &subs, &mut self.section);
             });
-            touch_rows(ui);
-            ui.menu_button(crate::icons::CARET_DOWN, |ui| {
+            let more = IconButton::new(crate::icons::CARET_DOWN, t("common.more"))
+                .size(size::TABS)
+                .show(ui);
+            egui::Popup::menu(&more).show(|ui| {
                 menu_body(ui, |ui| {
                     self.filter_entries(ui, counts.overdue, counts.not_received, counts.accepted);
                 });
@@ -461,12 +465,13 @@ impl TodoUi {
         }
         let mut open = None;
         let mut commands = Vec::new();
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             for task in &tasks {
                 self.row(ui, core.state(), task, &me, now, &mut open, &mut commands);
                 ui.separator();
             }
         });
+        finger_scroll(ui, &scrolled);
         for command in commands {
             match command {
                 Act::Status(id, status) => {
@@ -856,7 +861,7 @@ fn people_picker(
         .id_salt(title)
         .default_open(true)
         .show(ui, |ui| {
-            ScrollArea::vertical()
+            let scrolled = ScrollArea::vertical()
                 .id_salt(title)
                 .max_height(120.0)
                 .show(ui, |ui| {
@@ -875,6 +880,7 @@ fn people_picker(
                         }
                     }
                 });
+            finger_scroll(ui, &scrolled);
         });
 }
 

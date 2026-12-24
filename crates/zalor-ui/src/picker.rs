@@ -1,6 +1,7 @@
 //! A checklist of people or chats for the message dialogs (forward, add members): rows with a
 //! check circle, an avatar and a name, in a scrolling list with a search field above.
 
+use crate::components::scroll::finger_scroll;
 use egui::text::{LayoutJob, TextWrapping};
 use egui::{Color32, FontId, Pos2, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo, vec2};
 use zalor_model::{ConvId, State, UserId};
@@ -65,7 +66,7 @@ pub fn list(
     // In a short window the list gives the dialog's buttons room.
     let row_height = size::ROW;
     let room = ui.ctx().content_rect().height() - 260.0;
-    ScrollArea::vertical()
+    let scrolled = ScrollArea::vertical()
         .id_salt(salt)
         .max_height(max_height.min(room.max(2.0 * row_height)))
         .auto_shrink([false, true])
@@ -125,6 +126,7 @@ pub fn list(
                 }
             }
         });
+    finger_scroll(ui, &scrolled);
     if let Some(key) = clicked {
         toggle(picked, &key);
         true

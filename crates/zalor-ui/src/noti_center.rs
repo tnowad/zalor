@@ -21,6 +21,7 @@
 //!   to within 100 px of its end (`shouldLoadMore`: `scrollTop > scrollHeight - clientHeight -
 //!   100`). Emotion has no more pages (`loadMoreReactdMsg` resolves empty).
 
+use crate::components::scroll::finger_scroll;
 use std::ops::Range;
 
 use chrono::NaiveDate;
@@ -231,6 +232,7 @@ impl NotiCenter {
                     }
                 }
             });
+        finger_scroll(ui, &scroll);
         let more = next_visible(
             self.visible,
             items.len(),
@@ -258,7 +260,7 @@ impl NotiCenter {
         }
         let times: Vec<Timestamp> = items.iter().map(|n| n.updated).collect();
         let runs = day_runs(&times, time_fmt::local_date);
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("zalor-noti-emotions")
             .show(ui, |ui| {
@@ -269,6 +271,7 @@ impl NotiCenter {
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
     }
 
     fn mention_row(

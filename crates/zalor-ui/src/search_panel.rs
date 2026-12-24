@@ -2,6 +2,7 @@
 //! highlighted (`docs/re/chat-list-actions.md` §9). Replaces the chat list while the search
 //! field has text.
 
+use crate::components::scroll::finger_scroll;
 use std::ops::Range;
 
 use egui::text::{LayoutJob, TextWrapping};
@@ -83,7 +84,7 @@ impl SearchPanel {
             return None;
         }
         let mut picked = None;
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("zalor-search-results")
             .show(ui, |ui| {
@@ -125,6 +126,7 @@ impl SearchPanel {
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
         picked
     }
 }
@@ -201,7 +203,7 @@ impl SearchPanel {
             return None;
         }
         let mut picked = None;
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .auto_shrink(false)
             .id_salt("zalor-search-files")
             .show(ui, |ui| {
@@ -214,6 +216,7 @@ impl SearchPanel {
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
         picked
     }
 }
