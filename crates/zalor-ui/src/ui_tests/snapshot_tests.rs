@@ -508,51 +508,61 @@ fn the_security_notice_buttons_close_it() {
     }
 }
 
+/// One test per screen, so that they run side by side: each draws five sizes in every language.
+macro_rules! hints_shown_whole {
+    ($($surface:ident),+) => {
+        mod the_encryption_notices_and_hints_are_shown_whole {
+            $(
+                #[test]
+                fn $surface() {
+                    super::hint_is_shown_whole(stringify!($surface));
+                }
+            )+
+        }
+    };
+}
+
+hints_shown_whole!(off, key, report, link, cloud, task, reminder, pin, forward);
+
 /// Every new notice and hint of encrypted chats, at each tested size, in both languages: it is
 /// painted whole and inside the window. With `ZALOR_SNAPSHOT_DIR` set, each is saved in both
 /// themes.
-#[test]
-fn the_encryption_notices_and_hints_are_shown_whole() {
+fn hint_is_shown_whole(surface: &str) {
     let dir = std::env::var_os("ZALOR_SNAPSHOT_DIR").map(std::path::PathBuf::from);
     if let Some(dir) = &dir {
         std::fs::create_dir_all(dir).expect("create the snapshot folder");
     }
     let sizes = [[320, 568], [360, 800], [800, 360], [768, 1024], [1280, 800]];
-    let surfaces = [
-        "off", "key", "report", "link", "cloud", "task", "reminder", "pin", "forward",
-    ];
     let mut failed = Vec::new();
     for lang in crate::i18n::Lang::ALL {
         crate::i18n::with_lang(lang, || {
             for size in sizes {
-                for surface in surfaces {
-                    let mut shell = hint_surface(surface, size);
-                    let t = crate::i18n::t;
-                    let wanted: &[&str] = match surface {
-                        "off" => &["e2ee.off", "e2ee.off_explain", "e2ee.off_confirm"],
-                        "key" => &["e2ee.key_explain", "e2ee.dismiss"],
-                        "report" => &["e2ee.copy_report"],
-                        "link" => &["e2ee.copy_link"],
-                        "cloud" => &["e2ee.copy_cloud"],
-                        "task" => &["e2ee.copy_task"],
-                        "reminder" => &["e2ee.copy_reminder"],
-                        "pin" => &["e2ee.copy_pin"],
-                        _ => &["e2ee.copy_forward"],
-                    };
-                    let name = format!("{surface}-{}x{}-{}", size[0], size[1], lang.code());
-                    for dark in [false, true] {
-                        shell.set_dark(dark);
-                        if let Some(dir) = &dir {
-                            let theme = if dark { "dark" } else { "light" };
-                            shell
-                                .canvas()
-                                .save(&dir.join(format!("{name}-{theme}.png")));
-                        }
+                let mut shell = hint_surface(surface, size);
+                let t = crate::i18n::t;
+                let wanted: &[&str] = match surface {
+                    "off" => &["e2ee.off", "e2ee.off_explain", "e2ee.off_confirm"],
+                    "key" => &["e2ee.key_explain", "e2ee.dismiss"],
+                    "report" => &["e2ee.copy_report"],
+                    "link" => &["e2ee.copy_link"],
+                    "cloud" => &["e2ee.copy_cloud"],
+                    "task" => &["e2ee.copy_task"],
+                    "reminder" => &["e2ee.copy_reminder"],
+                    "pin" => &["e2ee.copy_pin"],
+                    _ => &["e2ee.copy_forward"],
+                };
+                let name = format!("{surface}-{}x{}-{}", size[0], size[1], lang.code());
+                for dark in [false, true] {
+                    shell.set_dark(dark);
+                    if let Some(dir) = &dir {
+                        let theme = if dark { "dark" } else { "light" };
+                        shell
+                            .canvas()
+                            .save(&dir.join(format!("{name}-{theme}.png")));
                     }
-                    for key in wanted {
-                        if shell.whole_text(t(key)) != Some(true) {
-                            failed.push(format!("{name}: {key} {:?}", shell.whole_text(t(key))));
-                        }
+                }
+                for key in wanted {
+                    if shell.whole_text(t(key)) != Some(true) {
+                        failed.push(format!("{name}: {key} {:?}", shell.whole_text(t(key))));
                     }
                 }
             }
