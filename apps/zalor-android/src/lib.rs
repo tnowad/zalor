@@ -53,7 +53,18 @@ extern "Rust" fn android_main(app: AndroidApp) {
     };
     // winit allows one event loop per process, and Android reuses the process for the next
     // activity: end it, so that the next start is a fresh one.
-    std::process::exit(status);
+    end_process(status);
+}
+
+/// Ends the process without the C library's exit handlers: they destroy globals that the
+/// system's threads (rendering, binder, ours in Java) may still be using, which aborts on some
+/// phones. Everything zalor writes is on disk by now.
+#[expect(unsafe_code, reason = "_exit is a C function")]
+fn end_process(status: i32) -> ! {
+    unsafe extern "C" {
+        safe fn _exit(status: i32) -> !;
+    }
+    _exit(status)
 }
 
 /// Gives what earlier versions stored for every account together to its owner, or sets it
