@@ -27,6 +27,13 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.calls_media", Page::General),
     ("settings.pause_media_calls", Page::General),
     ("settings.stickers", Page::General),
+    ("look.title", Page::General),
+    ("look.accent", Page::General),
+    ("look.density", Page::General),
+    ("look.background_all", Page::General),
+    ("settings.accessibility", Page::General),
+    ("settings.high_contrast", Page::General),
+    ("settings.reduce_motion", Page::General),
     ("settings.sticker_suggest", Page::General),
     ("settings.startup", Page::General),
     ("settings.autostart", Page::General),
@@ -51,6 +58,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.text_size", Page::General),
     ("settings.avatar_background", Page::General),
     ("settings.separate_tabs", Page::General),
+    ("mediabox.setting", Page::General),
     ("settings.desktop", Page::General),
     ("settings.desktop_search", Page::General),
     ("settings.sheet_paste", Page::General),
@@ -76,7 +84,6 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.page_privacy", Page::Privacy),
     ("privacy.personal", Page::Privacy),
     ("privacy.show_birthday", Page::Privacy),
-    ("privacy.show_online", Page::Privacy),
     ("privacy.msg_call_title", Page::Privacy),
     ("privacy.show_seen", Page::Privacy),
     ("privacy.allow_msg", Page::Privacy),
@@ -92,11 +99,16 @@ const ENTRIES: &[(&str, Page)] = &[
     ("security.title", Page::Privacy),
     ("settings.page_shortcuts", Page::Shortcuts),
     ("settings.shortcuts", Page::Shortcuts),
+    ("settings.change_shortcuts", Page::Shortcuts),
     ("settings.screenshot_keys", Page::Shortcuts),
     ("settings.page_calls", Page::Calls),
     ("calls.microphone", Page::Calls),
     ("calls.speaker", Page::Calls),
     ("calls.camera", Page::Calls),
+    ("calls.block_without_mic", Page::Calls),
+    ("calls.block_without_speaker", Page::Calls),
+    ("calls.check", Page::Calls),
+    ("calls.history", Page::Calls),
     ("settings.page_storage", Page::Storage),
     ("storage.save_in", Page::Storage),
     ("storage.auto_title", Page::Storage),
@@ -126,6 +138,25 @@ const ENTRIES: &[(&str, Page)] = &[
     ("about.title", Page::About),
 ];
 
+/// Whether the pages draw the row on a system (`std::env::consts::OS`; "" is the web). What is
+/// not drawn is not found either.
+fn drawn_on(key: &str, os: &str) -> bool {
+    match key {
+        // Start-up and the tray.
+        "settings.startup"
+        | "settings.autostart"
+        | "settings.start_minimized"
+        | "settings.close_to_tray"
+        | "settings.status_on_taskbar" => !matches!(os, "android" | ""),
+        // A phone has no keyring to choose, and no file dialog to back up with.
+        "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
+        "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
+        "settings.background_delivery" => os == "android",
+        "settings.detect_qr" => !os.is_empty(),
+        _ => true,
+    }
+}
+
 /// The settings that have every word of `raw` in their Vietnamese or English label (accents
 /// and case ignored), best first, by their key. One letter finds nothing.
 fn hits(raw: &str, max: usize) -> Vec<(&'static str, Page)> {
@@ -134,6 +165,7 @@ fn hits(raw: &str, max: usize) -> Vec<(&'static str, Page)> {
     };
     let mut found: Vec<(u32, &'static str, Page)> = ENTRIES
         .iter()
+        .filter(|(key, _)| drawn_on(key, std::env::consts::OS))
         .filter_map(|&(key, page)| {
             let score = Lang::ALL
                 .into_iter()
@@ -260,6 +292,36 @@ mod tests {
         });
     }
 
+    #[test]
+    fn rows_a_system_does_not_draw_are_not_found_on_it() {
+        for tray in ["settings.close_to_tray", "settings.autostart"] {
+            assert!(drawn_on(tray, "linux") && drawn_on(tray, "windows"));
+            assert!(!drawn_on(tray, "android") && !drawn_on(tray, ""));
+        }
+        assert!(drawn_on("settings.background_delivery", "android"));
+        assert!(!drawn_on("settings.background_delivery", "linux"));
+        assert!(!drawn_on("applock.with_screen", "macos"));
+        with_lang(Lang::En, || {
+            let found = hits("background delivery", usize::MAX);
+            assert_eq!(
+                found.iter().any(|h| h.0 == "settings.background_delivery"),
+                cfg!(target_os = "android")
+            );
+        });
+    }
+
+    /// An entry without its words would show as its key.
+    #[test]
+    fn every_entry_has_its_words() {
+        for lang in Lang::ALL {
+            with_lang(lang, || {
+                for (key, _) in ENTRIES {
+                    assert_ne!(t(key), *key, "{lang:?}");
+                }
+            });
+        }
+    }
+
     /// A new switch or card on a settings page is listed here too.
     #[test]
     fn every_setting_is_listed() {
@@ -267,6 +329,8 @@ mod tests {
             include_str!("settings_ui.rs"),
             include_str!("settings_ui/general.rs"),
             include_str!("privacy_ui.rs"),
+            include_str!("keys_ui.rs"),
+            include_str!("../calls/device_test.rs"),
             include_str!("storage_ui.rs"),
             include_str!("dialogs.rs"),
             include_str!("../calls/call_devices_ui.rs"),

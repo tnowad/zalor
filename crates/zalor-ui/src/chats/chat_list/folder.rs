@@ -1,0 +1,305 @@
+//! The folders of the chat list: the conversations with strangers and the "Media Box" of
+//! Official Accounts, each one line that opens into its own list.
+
+use egui::text::LayoutJob;
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Pos2, Response, Role, Sense, Ui, WidgetInfo, vec2,
+};
+use zalor_model::{ChatTab, ConvId, Conversation, State, Timestamp};
+
+use super::rows::{elided, format, more_button, paint_time_and_pin};
+use super::{
+    ChatList, HEADER_INSET, ListIntent, ROW_HEIGHT, badge, mentioned_in, passes, preview_parts, t,
+    tab_height, tf,
+};
+use crate::components::badge::Badge;
+use crate::components::list_row::{RowGeometry, geometry as row_geometry};
+use crate::components::{focus_ring, menu_body};
+use crate::tokens::size::AVATAR;
+use crate::tokens::{radius, size, text};
+use crate::{icons, theme};
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Folder {
+    Strangers,
+    MediaBox,
+}
+
+impl Folder {
+    fn title_key(self) -> &'static str {
+        match self {
+            Self::Strangers => "chats.strangers",
+            Self::MediaBox => "mediabox.title",
+        }
+    }
+
+    fn counted_key(self) -> &'static str {
+        match self {
+            Self::Strangers => "chats.strangers_n",
+            Self::MediaBox => "mediabox.title_n",
+        }
+    }
+
+    fn icon(self) -> &'static str {
+        match self {
+            Self::Strangers => icons::USER_PLUS,
+            Self::MediaBox => icons::FOLDER,
+        }
+    }
+
+    pub(super) fn members(
+        self,
+        state: &State,
+        tab: ChatTab,
+    ) -> Box<dyn Iterator<Item = &Conversation> + '_> {
+        match self {
+            Self::Strangers => Box::new(state.strangers(tab)),
+            Self::MediaBox => Box::new(state.media_box(tab)),
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum FolderAction {
+    Back,
+    MarkAllRead,
+    DeleteAll,
+    /// Media Box only: keep it at the top, or not.
+    Pin(bool),
+    /// Media Box only: list Official Accounts as ordinary chats.
+    TurnOff,
+}
+
+/// The entries of a folder's menu, from its header or (Media Box) its line.
+fn menu_items(ui: &mut Ui, folder: Folder, pinned: bool, action: &mut Option<FolderAction>) {
+    let p = theme::palette(ui);
+    let mut item = |ui: &mut Ui, label: egui::WidgetText, chosen: FolderAction| {
+        if ui.button(label).clicked() {
+            *action = Some(chosen);
+            ui.close();
+        }
+    };
+    if folder == Folder::MediaBox {
+        let pin = if pinned {
+            "mediabox.unpin"
+        } else {
+            "mediabox.pin"
+        };
+        item(ui, t(pin).into(), FolderAction::Pin(!pinned));
+    }
+    item(
+        ui,
+        t("list.mark_all_read").into(),
+        FolderAction::MarkAllRead,
+    );
+    if folder == Folder::MediaBox {
+        item(ui, t("mediabox.turn_off").into(), FolderAction::TurnOff);
+    }
+    let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
+    item(ui, delete.into(), FolderAction::DeleteAll);
+}
+
+impl ChatList {
+    /// The header of the open folder. A folder that emptied or was switched off closes.
+    pub(super) fn folder_header(&mut self, ui: &mut Ui, state: &State) {
+        let Some(folder) = self.folder else {
+            return;
+        };
+        if folder.members(state, self.tab).next().is_none() {
+            self.folder = None;
+            return;
+        }
+        let pinned = state.organizer().media_box_pinned;
+        if let Some(action) = header(ui, folder, pinned) {
+            self.folder_action(state, folder, action);
+        }
+    }
+
+    pub(super) fn folder_line(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        folder: Folder,
+        line: (usize, u32, &Conversation),
+        now: Timestamp,
+    ) {
+        let pinned = folder == Folder::MediaBox && state.organizer().media_box_pinned;
+        let response = folder_row(ui, folder, line, pinned, now);
+        if response.clicked() {
+            self.folder = Some(folder);
+        }
+        if folder == Folder::MediaBox {
+            let mut action = None;
+            response.context_menu(|ui| {
+                menu_body(ui, |ui| menu_items(ui, folder, pinned, &mut action));
+            });
+            if let Some(action) = action {
+                self.folder_action(state, folder, action);
+            }
+        }
+    }
+
+    /// The conversations of `folder` the list shows: those the filters let through.
+    pub(super) fn folder_shown(&self, state: &State, folder: Folder) -> Vec<ConvId> {
+        folder
+            .members(state, self.tab)
+            .filter(|c| passes(state, self.filter, self.unread_only, c))
+            .filter(|c| mentioned_in(state, self.mention_days, c))
+            .map(|c| c.id.clone())
+            .collect()
+    }
+
+    pub(super) fn folder_action(&mut self, state: &State, folder: Folder, action: FolderAction) {
+        match action {
+            FolderAction::Back => self.folder = None,
+            FolderAction::MarkAllRead => self.out.intents.extend(
+                folder
+                    .members(state, self.tab)
+                    .filter(|c| c.has_unread())
+                    .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
+            ),
+            // Asks first, as "Delete" of a selection does.
+            // What a filter hides stays.
+            FolderAction::DeleteAll => {
+                let shown = self.folder_shown(state, folder);
+                self.select.ask_delete(shown);
+            }
+            FolderAction::Pin(on) => self.out.media_box_pin = Some(on),
+            FolderAction::TurnOff => {
+                self.out.media_box_off = true;
+                self.folder = None;
+            }
+        }
+    }
+}
+
+/// "< Strangers" or "< Media Box" above the folder's conversations, with its "…" menu.
+fn header(ui: &mut Ui, folder: Folder, pinned: bool) -> Option<FolderAction> {
+    let p = theme::palette(ui);
+    let height = tab_height(ui);
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::click());
+    let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t(folder.title_key())));
+    focus_ring(ui, &response, rect, radius::SMALL, p.primary);
+    let mut job = LayoutJob::default();
+    job.append(
+        icons::CARET_LEFT,
+        0.0,
+        format(FontId::proportional(size::ICON_SMALL), p.text),
+    );
+    job.append(
+        &format!("  {}", t(folder.title_key())),
+        0.0,
+        format(theme::semibold(text::BODY), p.text),
+    );
+    let galley = ui.painter().layout_job(job);
+    ui.painter().galley(
+        Pos2::new(rect.min.x + 12.0, rect.center().y - galley.size().y / 2.0),
+        galley,
+        Color32::PLACEHOLDER,
+    );
+    let mut action = response.clicked().then_some(FolderAction::Back);
+    let more = more_button(ui, rect.max.x - HEADER_INSET, rect.center().y);
+    egui::Popup::menu(&more).show(|ui| {
+        ui.set_min_width(170.0);
+        menu_body(ui, |ui| {
+            menu_items(ui, folder, pinned, &mut action);
+        });
+    });
+    action
+}
+
+/// The line that stands for a folder: its name and count, the newest conversation's sender and
+/// preview, its time and the unread total.
+fn folder_row(
+    ui: &mut Ui,
+    folder: Folder,
+    (count, unread, newest): (usize, u32, &Conversation),
+    pinned: bool,
+    now: Timestamp,
+) -> Response {
+    let (rect, response) =
+        ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+    if !ui.is_rect_visible(rect) {
+        return response;
+    }
+    let title = tf(folder.counted_key(), &[("count", &count.to_string())]);
+    let p = theme::palette(ui);
+    response.widget_info(|| WidgetInfo::labeled(Role::Button, true, &title));
+    focus_ring(
+        ui,
+        &response,
+        row_geometry(rect).fill,
+        radius::CARD,
+        p.primary,
+    );
+    let painter = ui.painter();
+    let RowGeometry {
+        fill: fill_rect,
+        avatar_center: center,
+        text_left,
+        right,
+        line1,
+        line2,
+    } = row_geometry(rect);
+    if response.hovered() {
+        painter.rect_filled(fill_rect, CornerRadius::same(radius::CARD), p.row_hover);
+    }
+    painter.circle_filled(center, AVATAR / 2.0, p.input_bg);
+    painter.text(
+        center,
+        Align2::CENTER_CENTER,
+        folder.icon(),
+        FontId::proportional(size::ICON_LARGE),
+        p.text_secondary,
+    );
+    let has_unread = unread > 0;
+    let mut view = newest.clone();
+    view.pin_ts = pinned.then_some(1);
+    let x = paint_time_and_pin(
+        painter, p, &view, has_unread, false, now, right, line1, false,
+    );
+    let name_font = if has_unread {
+        theme::semibold(text::TITLE)
+    } else {
+        theme::regular(text::TITLE)
+    };
+    let mut job = LayoutJob::default();
+    job.append(&title, 0.0, format(name_font, p.text));
+    let name = elided(ui, job, (x - 8.0 - text_left).max(20.0));
+    painter.galley(
+        Pos2::new(text_left, line1 - name.size().y / 2.0),
+        name,
+        Color32::PLACEHOLDER,
+    );
+    let mut preview_right = right;
+    if has_unread {
+        let badge_rect =
+            Badge::new(unread)
+                .cap(badge::CAP_CHAT_LIST)
+                .paint(painter, p, Pos2::new(right, line2));
+        preview_right = badge_rect.min.x - 8.0;
+    }
+    let color = if has_unread { p.text } else { p.text_secondary };
+    let text = newest.last_message.as_ref().map_or_else(String::new, |m| {
+        let (_, text) = preview_parts(&m.text);
+        text
+    });
+    let line = if text.is_empty() {
+        newest.name.clone()
+    } else {
+        format!("{}: {text}", newest.name)
+    };
+    let mut job = LayoutJob::default();
+    crate::emoji_art::append_text(
+        &mut job,
+        &line,
+        0.0,
+        &format(theme::regular(text::BODY), color),
+    );
+    let galley = elided(ui, job, (preview_right - text_left).max(20.0));
+    let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
+    crate::emoji_art::paint_galley(painter, at, &galley, color);
+    response.on_hover_cursor(egui::CursorIcon::PointingHand)
+}

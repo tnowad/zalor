@@ -158,6 +158,23 @@ fn a_message_that_panics_while_read_is_set_aside() {
     assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
 }
 
+/// A control event (a group change, a setting) that panics costs itself, not the backend.
+#[test]
+fn a_control_event_that_panics_does_not_stop_the_backend() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    let data = json!({"groupId": "1", "seam": zalor_model::PANIC_SEAM});
+    assert!(conn.push(
+        601,
+        0,
+        &json!({"lastActionId": "1", "controls": [{"actionId": "1", "controlId": "1",
+            "content": {"act_type": "group", "act": "join", "data": data.to_string()}}]}),
+    ));
+    push_messages(&conn, &[text("73", "vẫn đây")], "901");
+    save(&received(&mut h, "73"));
+    assert_eq!(texts(&h), ["vẫn đây"]);
+}
+
 #[test]
 fn a_kill_before_the_save_leaves_the_cursor_behind() {
     let disk = Disk::default();

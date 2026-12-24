@@ -15,12 +15,13 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::notices::Saved;
+use zalor_model::organizer::Organizer;
 use zalor_model::segments::CloudSegment;
 use zalor_model::starred::StarredMessage;
 use zalor_model::vanish::VanishSnapshot;
 use zalor_model::{
-    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MsgId, Profile, Rejected,
-    SNAPSHOT_VERSION, Snapshot,
+    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MessageBody, MsgId, Profile,
+    Rejected, SNAPSHOT_VERSION, Snapshot,
 };
 
 /// Bumped when the folder's files change incompatibly.
@@ -28,6 +29,9 @@ const FORMAT: u32 = 1;
 pub(super) const INDEX: &str = "index";
 pub(super) const ROWS: &str = "rows";
 pub(super) const PEOPLE: &str = "people";
+/// [`Organizer`], in a file of its own and never in `index`: a version that does not know it
+/// rewrites `index` without what it cannot read, and leaves other files alone.
+pub(super) const ORGANIZER: &str = "organizer";
 const CHAT_EXT: &str = ".chat";
 /// What the stub says it is.
 const STUB_FORMAT: &str = "folder";
@@ -48,6 +52,9 @@ pub(super) struct Index {
     pub starred: Vec<StarredMessage>,
     #[serde(default, skip_serializing_if = "Saved::is_empty")]
     pub notices: Saved,
+    /// Lost under an older version, which costs one repeated notice.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub unshown: Vec<(ConvId, MsgId)>,
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
     pub vanish: VanishSnapshot,
 }
@@ -62,6 +69,7 @@ impl Index {
             hidden: head.hidden,
             starred: head.starred,
             notices: head.notices,
+            unshown: head.unshown,
             vanish: head.vanish,
         }
     }
@@ -538,6 +546,19 @@ pub(super) fn read_folder(dir: &Path) -> Result<Folder, Unusable> {
     let rows: Vec<Row> = read_part(dir, ROWS, &mut damaged).unwrap_or_default();
     let profiles: Vec<Profile> = read_part(dir, PEOPLE, &mut damaged).unwrap_or_default();
     let chats = read_chats(dir, &mut damaged);
+    let mut organizer: Organizer = read_part(dir, ORGANIZER, &mut damaged).unwrap_or_default();
+    // A version that knows no collections may have run and seen a message recalled.
+    for chat in &chats {
+        for message in chat
+            .messages
+            .iter()
+            .filter(|m| m.body == MessageBody::Recalled)
+        {
+            organizer
+                .collections
+                .drop_message(&chat.row.conversation.id, Some(&message.server_id));
+        }
+    }
 
     // A conversation's own file is never older than its row in `rows`.
     let mut all: HashMap<ConvId, Row> = rows
@@ -583,6 +604,8 @@ pub(super) fn read_folder(dir: &Path) -> Result<Folder, Unusable> {
             segments,
             starred: index.starred,
             notices: index.notices,
+            organizer,
+            unshown: index.unshown,
             vanish,
             hidden: index.hidden,
         },
@@ -651,5 +674,8 @@ pub(super) fn write_folder(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
     write_file(&dir.join(ROWS), &encode(&rows)?)?;
     write_file(&dir.join(PEOPLE), &encode(&snapshot.profiles)?)?;
     write_file(&dir.join(INDEX), &encode(&head)?)?;
+    if !snapshot.organizer.is_empty() {
+        write_file(&dir.join(ORGANIZER), &encode(&snapshot.organizer)?)?;
+    }
     sync_dir(dir)
 }

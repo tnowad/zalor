@@ -125,6 +125,8 @@ pub fn paint_divider(ui: &Ui, rect: Rect) {
         .hline(rect.min.x + 16.0..=center.x - half, center.y, stroke);
     ui.painter()
         .hline(center.x + half..=rect.max.x - 16.0, center.y, stroke);
+    let label = Rect::from_center_size(center, galley.size() + egui::vec2(12.0, 4.0));
+    crate::chat_bg::backing(ui.ctx(), ui.painter(), label, 8);
     ui.painter()
         .galley(center - galley.size() / 2.0, galley, Color32::PLACEHOLDER);
 }

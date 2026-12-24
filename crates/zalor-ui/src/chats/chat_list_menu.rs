@@ -205,6 +205,8 @@ pub struct MenuOutput {
     pub select: Option<ConvId>,
     /// Mark or unmark as a quick contact.
     pub favorite: Option<ConvId>,
+    /// "Open in a new window".
+    pub window: Option<ConvId>,
     /// A dialog entry that was clicked, with its conversation.
     pub extra: Option<(Extra, ConvId)>,
 }
@@ -218,6 +220,14 @@ pub fn show_menu(
     out: &mut MenuOutput,
 ) {
     ui.set_min_width(190.0);
+    // A hidden chat stays behind its PIN, in the main window.
+    if cfg!(not(any(target_arch = "wasm32", target_os = "android")))
+        && !state.is_hidden(conv)
+        && ui.button(t("list.open_window")).clicked()
+    {
+        out.window = Some(conv.clone());
+        ui.close();
+    }
     let label = if favorite {
         t("list.favorite_remove")
     } else {

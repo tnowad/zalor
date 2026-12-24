@@ -43,6 +43,10 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
             emit(ContactsEvent::OnlineFriends(vec![UserId::new("demo")]));
             emit(ContactsEvent::UnseenRequests(vec![UserId::new("req-2")]));
             emit(ContactsEvent::BlockedLoaded(Vec::new()));
+            emit(ContactsEvent::FriendsLoaded(vec![(
+                UserId::new("demo"),
+                "84912345678".into(),
+            )]));
             emit(ContactsEvent::BirthdaysLoaded(
                 Birthday::parse("15/06/1992", 0)
                     .map(|b| (UserId::new("demo"), b))

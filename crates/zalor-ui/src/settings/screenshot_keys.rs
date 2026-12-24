@@ -5,7 +5,7 @@
 use egui::{Context, Id, Key, KeyboardShortcut, Modifiers};
 use serde::{Deserialize, Serialize};
 
-use crate::shortcuts::{Action, BINDINGS, Scope};
+use crate::shortcuts::{Action, Scope};
 
 /// Modifiers and one letter or digit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -60,10 +60,15 @@ impl Default for ShotKeys {
 /// Whether `chord` can be used: it needs Ctrl or Alt (a bare or shifted letter is typing), and
 /// must be free of every other shortcut and of `other`, the second screenshot chord.
 pub fn usable(chord: Chord, other: Chord) -> bool {
+    usable_with(chord, other, &crate::keymap::Keys::default())
+}
+
+/// [`usable`] with the keys the user chose.
+pub fn usable_with(chord: Chord, other: Chord, keys: &crate::keymap::Keys) -> bool {
     let shortcut = chord.shortcut();
     (chord.ctrl || chord.alt)
         && chord != other
-        && !BINDINGS.iter().any(|b| {
+        && !crate::keymap::bindings(false, keys).iter().any(|b| {
             !matches!(b.action, Action::Screenshot | Action::ScreenshotHidden)
                 && matches!(b.scope, Scope::Global | Scope::Composer)
                 && b.shortcut == shortcut
@@ -103,6 +108,7 @@ pub fn poll(ctx: &Context) -> (bool, bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::shortcuts::BINDINGS;
 
     #[test]
     fn the_defaults_are_the_listed_bindings_and_clashes_are_refused() {

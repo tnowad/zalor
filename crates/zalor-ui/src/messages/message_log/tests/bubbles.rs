@@ -136,7 +136,12 @@ fn every_body_type_is_sized_and_drawn() {
                 matches!(visual(1), Visual::Picture { size, .. } if size == Vec2::splat(STICKER))
             );
             // A file card is framed, 374×48 inside 13 px of padding.
-            assert!((layouts[2].bubble.x - (FILE_CARD_WIDTH + 2.0 * PAD.x)).abs() < 0.01);
+            assert!(
+                (layouts[2].bubble.x
+                    - (FILE_CARD_WIDTH + 2.0 * crate::look::Density::default().pad().x))
+                    .abs()
+                    < 0.01
+            );
             assert!(layouts[2].framed);
             assert!(matches!(visual(1), Visual::Picture { sticker: true, .. }));
             assert!(matches!(visual(2), Visual::File { .. }));
@@ -295,7 +300,13 @@ fn rows_draw_headless() {
             // padding (the reference's 12 px inside a 1 px border).
             assert!(plain.framed && plain.sender.is_some() && plain.meta.is_none());
             assert!(
-                (plain.bubble.y - (2.0 * PAD.y + NAME_LINE + NAME_GAP + BODY_LINE)).abs() <= 1.0,
+                (plain.bubble.y
+                    - (2.0 * crate::look::Density::default().pad().y
+                        + NAME_LINE
+                        + NAME_GAP
+                        + BODY_LINE))
+                    .abs()
+                    <= 1.0,
                 "{:?}",
                 plain.bubble
             );
@@ -454,4 +465,86 @@ fn an_albums_caption_is_drawn_under_the_grid() {
         );
     });
     out.textures_delta.clear();
+}
+
+#[test]
+fn a_long_text_is_folded_until_asked_for() {
+    let long: Vec<String> = (0..40).map(|i| format!("line {i}")).collect();
+    let mut m = msg(1, "lan", 0, false);
+    m.body = MessageBody::Text(long.join("\n"));
+    let mut short = msg(2, "lan", 1, false);
+    short.body = MessageBody::Text(long[..COLLAPSE_OVER].join("\n"));
+    let messages = [m, short];
+    let state = State::new();
+    let ctx = harness();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let mut spec = specs(&messages, false)[0];
+        let folded = layout_row(ui, &state, &messages[0], spec, 600.0);
+        assert_eq!(folded.body.rows.len(), COLLAPSED_LINES);
+        assert_eq!(folded.fold.as_ref().map(|g| g.text()), Some("Show more"));
+        spec.expanded = true;
+        let open = layout_row(ui, &state, &messages[0], spec, 600.0);
+        assert_eq!(open.body.rows.len(), 40);
+        assert_eq!(open.fold.as_ref().map(|g| g.text()), Some("Show less"));
+        assert!(open.bubble.y > folded.bubble.y);
+        let spec = specs(&messages, false)[1];
+        let short = layout_row(ui, &state, &messages[1], spec, 600.0);
+        assert!(short.fold.is_none());
+    });
+    out.textures_delta.clear();
+}
+
+#[test]
+fn a_theme_change_is_a_line_and_the_words_of_a_link_stand_above_its_card() {
+    let mut theme = msg(1, "lan", 0, false);
+    theme.body = MessageBody::Unsupported {
+        msg_type: "chat.sync.theme".into(),
+    };
+    let shared = |text: &str| {
+        MessageBody::Link(zalor_model::LinkPreview {
+            url: "https://a.vn/".into(),
+            title: "Title".into(),
+            text: text.into(),
+            ..zalor_model::LinkPreview::default()
+        })
+    };
+    let mut bare = msg(2, "lan", 1, false);
+    bare.body = shared("");
+    let mut with = msg(3, "lan", 2, false);
+    with.body = shared("look at https://a.vn/");
+    let messages = [theme, bare, with];
+    let state = State::new();
+    let ctx = harness();
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        let specs = specs(&messages, false);
+        let line = layout_row(ui, &state, &messages[0], specs[0], 600.0);
+        assert_eq!(line.visual, Visual::Notice);
+        assert!(line.body.text().ends_with("changed the chat theme"));
+        let bare = layout_row(ui, &state, &messages[1], specs[1], 600.0);
+        let with = layout_row(ui, &state, &messages[2], specs[2], 600.0);
+        assert_eq!(with.links.len(), 1);
+        assert!(with.bubble.y >= bare.bubble.y + BODY_LINE);
+    });
+    out.textures_delta.clear();
+}
+
+#[test]
+fn the_words_of_a_link_are_counted_before_the_row_is_measured() {
+    let link = |text: String| {
+        let mut m = msg(1, "lan", 0, false);
+        m.body = MessageBody::Link(zalor_model::LinkPreview {
+            url: "https://a.vn/".into(),
+            text,
+            ..zalor_model::LinkPreview::default()
+        });
+        m
+    };
+    let (bare, long) = (link(String::new()), link("line\n".repeat(40)));
+    let spec = specs(std::slice::from_ref(&bare), false)[0];
+    let added = estimate_height(&long, spec, 600.0) - estimate_height(&bare, spec, 600.0);
+    let folded = f32::from(u8::try_from(COLLAPSED_LINES + 1).unwrap_or(u8::MAX)) * BODY_LINE;
+    assert!(
+        (folded..folded + 2.0 * BODY_LINE).contains(&added),
+        "{added}"
+    );
 }

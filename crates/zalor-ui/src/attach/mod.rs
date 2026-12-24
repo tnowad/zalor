@@ -133,6 +133,38 @@ impl AttachUi {
         }
     }
 
+    /// The buttons and dialogs of a conversation's own window: the same saved choices, its own
+    /// picks and dialogs.
+    pub(crate) fn for_window(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            prefs: self.prefs.clone(),
+            account: self.account.clone(),
+            unowned: self.unowned.clone(),
+            capture: self.capture.clone(),
+            delay: Duration::ZERO,
+            dialogs: Vec::new(),
+            shot: (None, Shot::Idle),
+            contacts: None,
+            docs: None,
+            bank: None,
+            editing: None,
+            notice: None,
+            sent: SentCopies::default(),
+            show_toolbar: false,
+        }
+    }
+
+    /// Takes over the account and the saved choices of `other`, the other window's.
+    pub(crate) fn adopt(&mut self, other: &Self) {
+        if self.account != other.account {
+            self.account.clone_from(&other.account);
+            self.bank = None;
+        }
+        self.prefs.clone_from(&other.prefs);
+        self.unowned.clone_from(&other.unowned);
+    }
+
     /// Takes the saved bank accounts of the account that is signed in now.
     pub fn set_account(&mut self, account: Option<&str>) {
         if self.account.as_deref() == account {
@@ -714,7 +746,7 @@ fn drop_overlay(ctx: &Context) {
         egui::Id::unique("zalor-drop-overlay"),
     ));
     let dark = ctx.style_of(ctx.theme()).visuals.dark_mode;
-    let p = theme::palette_of(dark);
+    let p = theme::palette_in(ctx, dark);
     painter.rect_filled(rect, 0.0, p.scrim);
     // The drop zone: a rounded outline inset from the window edge.
     painter.rect_stroke(

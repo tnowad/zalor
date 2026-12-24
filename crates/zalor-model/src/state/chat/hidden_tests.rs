@@ -43,7 +43,7 @@ fn listed(s: &State) -> Vec<&str> {
         .iter()
         .filter_map(|e| match e {
             ListEntry::Conversation(c) => Some(c.id.as_str()),
-            ListEntry::Strangers { .. } => None,
+            ListEntry::Strangers { .. } | ListEntry::MediaBox { .. } => None,
         })
         .collect()
 }

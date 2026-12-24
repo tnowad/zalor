@@ -110,6 +110,11 @@ final class Permissions {
         });
     }
 
+    /** A question is on screen or waiting. Main thread only. */
+    static boolean asking() {
+        return !QUEUE.isEmpty();
+    }
+
     /** Says why, then lets Android ask. */
     private static void show() {
         Ask ask = QUEUE.get(0);

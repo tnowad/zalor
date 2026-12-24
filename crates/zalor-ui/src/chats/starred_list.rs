@@ -27,6 +27,7 @@ use zalor_model::starred::{STAR_PAGE, StarredMessage};
 use zalor_model::{ConvId, Conversation, MsgId, State, Timestamp};
 
 use crate::components::empty_state::EmptyState;
+use crate::components::icon_button::IconButton;
 use crate::components::{focus_ring, menu_body};
 use crate::i18n::t;
 use crate::tokens::{radius, size, space, text};
@@ -43,6 +44,10 @@ pub enum StarAction {
     /// Open the chat and scroll to the message.
     Jump(ConvId, MsgId),
     Unstar(ConvId, MsgId),
+    /// The header button: manage the collections.
+    Collections,
+    /// Add a starred message to a collection.
+    Collect(Box<StarredMessage>),
 }
 
 /// The list's own state: how many are shown and which row was picked last.
@@ -122,11 +127,21 @@ impl StarredList {
         let p = theme::palette(ui);
         let mut out = Vec::new();
         ui.add_space(space::XXS);
-        ui.label(
-            RichText::new(t("star.title"))
-                .font(theme::semibold(text::TITLE))
-                .color(p.text),
-        );
+        ui.horizontal(|ui| {
+            ui.label(
+                RichText::new(t("star.title"))
+                    .font(theme::semibold(text::TITLE))
+                    .color(p.text),
+            );
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                if IconButton::new(icons::FOLDER, t("collections.title"))
+                    .show(ui)
+                    .clicked()
+                {
+                    out.push(StarAction::Collections);
+                }
+            });
+        });
         ui.add_space(space::S);
         // A hidden chat's stars stay with it.
         let mut items = std::borrow::Cow::Borrowed(state.starred());
@@ -252,6 +267,10 @@ impl StarredList {
                 if ui.button(t("star.jump")).clicked() {
                     self.selected = Some(key.clone());
                     out.push(StarAction::Jump(item.conv.clone(), item.server_id.clone()));
+                    ui.close();
+                }
+                if ui.button(t("collections.add")).clicked() {
+                    out.push(StarAction::Collect(Box::new(item.clone())));
                     ui.close();
                 }
                 if ui.button(t("msg.unstar")).clicked() {

@@ -6,6 +6,7 @@ use super::{
     RelayEvent, RelaySession, SenderConfig, Sig, Value, bind_udp, plan_from_zrtc_config,
     random_u32, start_audio, wall_ms,
 };
+use zalo_call_media::loudness::boost;
 
 impl<A: AudioIo> CallDriver<A> {
     /// Runs the engine's and the relay's outputs until both are quiet.
@@ -28,6 +29,7 @@ impl<A: AudioIo> CallDriver<A> {
             if let Some(m) = &mut self.media {
                 while let Some(t) = m.relay.poll_transmit() {
                     let Some(socket) = &self.socket else { break };
+                    self.route.sends_to(t.to);
                     if let Err(e) = socket.try_send_to(&t.data, t.to) {
                         log::debug!("call: UDP send to {} failed: {e}", t.to);
                     }
@@ -290,15 +292,83 @@ impl<A: AudioIo> CallDriver<A> {
         }
     }
 
+    /// Whether a device error of a running call is one to repair by opening the devices again.
+    pub(super) fn repairs_audio(&mut self, error: &str, now: Instant) -> bool {
+        if error == crate::platform_media::MICROPHONE_DENIED {
+            return false;
+        }
+        let audio = match &mut self.media {
+            Some(m) => m.audio.as_mut(),
+            None => self
+                .group_state
+                .as_mut()
+                .and_then(|g| g.audio.as_mut())
+                .map(|g| &mut g.audio),
+        };
+        let opening = error.starts_with(super::audio::AUDIO_OPEN_FAILED);
+        audio.is_some_and(|a| a.devices.failed(opening, now))
+    }
+
+    /// A new socket for the running call when the network under it changed.
+    pub(super) fn follow_network(&mut self, now: Instant) {
+        if self.socket.is_none() || !self.route.changed(now) {
+            return;
+        }
+        match bind_udp() {
+            Ok(s) => {
+                log::info!("call: the network changed, sending from a new socket");
+                self.socket = Some(s);
+                // A shared screen of a group call has a socket of its own.
+                if let Some(share) = self
+                    .group_state
+                    .as_mut()
+                    .and_then(|g| g.share_socket.as_mut())
+                    && let Ok(fresh) = bind_udp()
+                {
+                    *share = fresh;
+                }
+                self.group.network_moved(now);
+            }
+            Err(e) => log::warn!("call: cannot open a UDP socket: {e}"),
+        }
+    }
+
+    pub(super) fn boost_volume(&mut self) {
+        let audio = match &mut self.media {
+            Some(m) => m.audio.as_mut(),
+            None => self
+                .group_state
+                .as_mut()
+                .and_then(|g| g.audio.as_mut())
+                .map(|g| &mut g.audio),
+        };
+        if let Some(a) = audio {
+            a.boosted = true;
+        }
+    }
+
+    /// Offers a louder speaker for the call that runs.
+    pub(super) fn offer_volume(&self) {
+        let group = self.group_state.as_ref().map(|g| g.call_id);
+        let one = self.current.as_ref().and_then(|c| c.call_id);
+        if let Some(call_id) = one.or(group) {
+            self.emit(ClientEvent::CallUpdate(CallUpdate::Noisy { call_id }));
+        }
+    }
+
     pub(super) fn audio_tick(&mut self, now: Instant) {
         self.link_tick(now);
+        self.follow_network(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
+        a.follow_devices(now, &mut self.audio_io, &self.audio_errors_tx);
         // At most a few frames per tick, so a stalled loop does not burst.
+        let mut noisy = false;
         for _ in 0..3 {
             let Some(mut frame) = a.mic.pop_frame() else {
                 break;
             };
+            noisy |= a.noise.push(&frame);
             a.apm.capture(&mut frame);
             match a.sender.encode(&frame) {
                 Ok(opus) => {
@@ -321,8 +391,14 @@ impl<A: AudioIo> CallDriver<A> {
             if self.held {
                 far = [0; FRAME_SAMPLES];
             }
+            if a.boosted {
+                boost(&mut far);
+            }
             a.apm.render(&far);
             a.speaker.push(&far);
+        }
+        if noisy && !a.boosted {
+            self.offer_volume();
         }
     }
 }

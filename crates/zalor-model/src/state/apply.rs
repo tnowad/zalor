@@ -288,6 +288,9 @@ impl State {
         self.call = None;
         self.call_problem = None;
         self.redial = None;
+        self.member_outcomes = None;
+        self.volume_offer = None;
+        self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;
         self.connection = ConnectionState::Offline;
@@ -312,6 +315,7 @@ impl State {
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
+        self.organizer = crate::organizer::Organizer::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();
@@ -347,6 +351,7 @@ impl State {
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
+        self.watched = None;
         self.unread_marks.clear();
         self.presence = Presence::default();
         self.clear_list_meta();

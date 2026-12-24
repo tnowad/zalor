@@ -83,7 +83,8 @@ impl State {
         link: OutLink,
         now: Timestamp,
     ) -> Option<Command> {
-        let local_id: LocalId = self.insert_pending(conv, MessageBody::Link(link.card()), now)?;
+        let local_id: LocalId =
+            self.insert_pending(conv, MessageBody::Link(link.card(&text.text)), now)?;
         self.link_previews
             .remember_sent(local_id, text.clone(), link.clone());
         Some(Command::Link(LinkCommand::Send {

@@ -241,7 +241,63 @@ fn birthday_row(
     }
 }
 
-pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+/// The "remind before" choice and the switch to the whole year.
+fn birthday_options(ui: &mut Ui, state: &State, all: &mut bool, actions: &mut Vec<ContactsAction>) {
+    let choices: Vec<(u8, String)> = [0u8, 1, 3, 7]
+        .into_iter()
+        .map(|n| {
+            let label = if n == 0 {
+                t("contacts.remind_on_day").to_owned()
+            } else {
+                tf("contacts.remind_before", &[("n", &n.to_string())])
+            };
+            (n, label)
+        })
+        .collect();
+    let mut days = state.organizer().birthday_days_before;
+    ui.horizontal_wrapped(|ui| {
+        if Dropdown::new("zalor-birthday-remind", t("contacts.remind"))
+            .show(ui, &choices, &mut days)
+        {
+            actions.push(ContactsAction::RemindBefore(days));
+        }
+        let label = if *all {
+            t("contacts.birthdays_soon")
+        } else {
+            t("contacts.birthdays_year")
+        };
+        if Button::secondary(label).show(ui).clicked() {
+            *all = !*all;
+        }
+    });
+}
+
+/// Every known birthday, month by month.
+fn birthday_year(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let mut list = state.contacts().upcoming_birthdays(today(), 366);
+    list.sort_by_key(|e| (e.birthday.month, e.birthday.day));
+    let mut month = 0;
+    for e in list {
+        if state.is_hidden(&zalor_model::direct_conv_id(e.user)) {
+            continue;
+        }
+        if month != e.birthday.month {
+            month = e.birthday.month;
+            section::title(ui, &tf("contacts.month", &[("n", &month.to_string())]));
+        }
+        let name = state.display_name(e.user).to_owned();
+        let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());
+        let line = e.birthday.text();
+        birthday_row(ui, state, e.user, name, avatar_url, &line, false, actions);
+    }
+}
+
+pub(super) fn birthdays(
+    ui: &mut Ui,
+    state: &State,
+    all: &mut bool,
+    actions: &mut Vec<ContactsAction>,
+) {
     let title = t("contacts.birthdays");
     page(ui, icons::BELL, title, |ui, _| {
         let today = today();
@@ -250,6 +306,14 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
             .contacts()
             .recent_birthdays(today, RECENT_BIRTHDAY_DAYS);
         section::page_card(ui, |ui| {
+            birthday_options(ui, state, all, actions);
+            if *all {
+                let scrolled = ScrollArea::vertical()
+                    .auto_shrink(false)
+                    .show(ui, |ui| birthday_year(ui, state, actions));
+                finger_scroll(ui, &scrolled);
+                return;
+            }
             if list.is_empty() && recent.is_empty() {
                 EmptyState::new(&tf(
                     "contacts.no_birthdays",

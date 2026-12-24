@@ -31,6 +31,7 @@ pub mod apm;
 pub mod codec;
 pub mod device;
 pub mod jitter;
+pub mod loudness;
 pub mod pipeline;
 pub mod queue;
 pub mod resample;

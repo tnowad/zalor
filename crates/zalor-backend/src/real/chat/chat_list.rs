@@ -107,6 +107,9 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
             settle(&live, ticket, r);
         }
         ListCommand::Delete { ticket, conv, last } => {
+            // "Delete all" of a folder or a selection asks for many at once. The permit
+            // cannot fail: the semaphore is never closed.
+            let _permit = DELETES.acquire().await;
             let r = delete_conv(&live, &conv, last).await;
             settle(&live, ticket, r);
         }
@@ -165,6 +168,9 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
         },
     }
 }
+
+/// How many conversations are deleted on the server at a time.
+static DELETES: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
 
 fn thread(conv: &ConvId) -> Result<(ThreadKind, &str), String> {
     map::parse_conv(conv).ok_or_else(|| format!("{conv:?} is not a Zalo conversation"))

@@ -2,6 +2,63 @@
 
 ## Unreleased
 
+### Chat appearance
+- Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
+  close together. Settings > General > Message spacing has "Comfortable" for the roomier look.
+- Chat backgrounds: colours, gradients and quiet patterns, or your own picture with a dimming
+  slider (desktop), for all chats (Settings > General) or one chat (conversation info). Only
+  you see them.
+- Six accent colours.
+- Long messages fold behind "Show more". The words sent with a link stand above its card, and a
+  `.pdf` link without a title of its own shows the file's name. Writing a link asks Zalo for the
+  preview and never the linked site.
+- A theme change by the other side reads as a line in the chat.
+
+### Groups, contacts and tools
+- Media Box: chats with Official Accounts are folded into one line of the chat list, with mark all
+  as read, delete all and pin to top. Settings > General turns it off.
+- Collections: put messages into named collections, and rename, delete and search them (Starred
+  tab > folder button). They are kept on this device only and do not match the phone.
+- Product catalogs can be edited, not only read: create, rename, copy and delete catalogs; add,
+  edit (with a photo, price and description), copy, move and delete products. Not yet checked
+  against Zalo.
+- Contacts > Clean up: friends who share a phone number, friends without a message for six
+  months, vCard export and import. Notes about a person, kept on this device only. Birthday
+  reminders some days ahead and a whole-year birthday view.
+- To-do: a month calendar, a due-date filter and local reminders for due tasks, from the board as
+  it was last opened on this computer.
+### Added
+- Command palette (Ctrl/Cmd+K): jump to chats, people, settings and actions, with or without
+  Vietnamese accents, recent first. Hidden chats are never listed.
+- Desktop: a conversation can have a window of its own (the chat's right-click menu, the palette
+  or Ctrl/Cmd+Shift+O). Locking the app, signing out or hiding the chat closes it.
+- Settings > Shortcuts: change the main shortcuts; a key already in use is refused and its owner
+  named. macOS has its own defaults for switching chats (Command+Tab is the system's).
+- Accessibility: high contrast and reduced motion (also following the desktop), new messages and
+  errors announced to screen readers (never the message text), and focus returns to where it was
+  when a dialog closes.
+
+### Speed
+- Far less work per frame with many unread chats; an open search no longer runs again for every
+  message that arrives, and looks through a large account a few milliseconds per frame; the first chat opened draws only the emoji it shows; a playing voice
+  message redraws 20 times a second instead of every frame.
+### Calls
+- Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
+  blocked, lost connection) on their tile, with "Ring again" (a few times at most), and in the
+  conversation when nobody joined. The server codes are read from the Android app and are
+  unverified.
+- A call can stay in sight: "Small window" on the desktop opens a window kept on top (where the
+  system allows it), and Android goes to picture in picture when you leave the app, both with
+  mute, camera and hang up.
+- Settings > Calls checks the microphone (level meter), the speaker (test sound) and the camera
+  before a call. A call keeps going when a sound device breaks or is changed, gets a new socket
+  when the network changes, and shows a poor connection over the video too.
+- In a community that hides its member list, a member can now call the owner and deputies (and
+  only them).
+- In a noisy place a call offers "turn up the volume".
+- Call history: all, missed or one chat's calls, with call back, from the Tools menu or
+  Settings > Calls.
+
 ### Help and first start
 - Settings, Help, Diagnostics: self-checks (key protection, writable folders, notifications,
   microphone, camera, background delivery, battery limits) and a report saved as one text file you
@@ -24,6 +81,8 @@
 - A flood of events or a slow disk no longer grows memory without limit: zalor stops reading from
   the server until it has caught up. If messages cannot be saved (disk full or read-only), zalor
   says so.
+- A group change, recall or reaction that cannot be handled no longer stops the app, and messages
+  that cannot be shown are announced once, not again in every session, and not for hidden chats.
 - A long backlog arrives in one go instead of stopping after 20 pages until the next reconnect.
 - A recall that arrives before its message is applied, an expired disappearing message no longer
   comes back, and an old group call invitation no longer rings.

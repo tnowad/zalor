@@ -108,9 +108,27 @@ fn password_login_reaches_the_chat_list_after_a_wrong_password() {
     assert!(saved.cookies.iter().any(|c| c.value == "SEK"));
 }
 
-/// Why a fresh sign-in failed is said in the app's language.
+/// Why a fresh sign-in failed is said in the app's language. Run in Vietnamese, where it
+/// differs from any English text; in a process of its own, as the language is the process's.
 #[test]
 fn an_unusable_session_key_is_reported_in_the_apps_words() {
+    const CHILD: &str = "ZALOR_TEST_IN_VIETNAMESE";
+    if std::env::var_os(CHILD).is_none() {
+        let name = concat!(
+            module_path!(),
+            "::an_unusable_session_key_is_reported_in_the_apps_words"
+        );
+        let (_, name) = name.split_once("::").expect("a crate name");
+        let out = std::process::Command::new(std::env::current_exe().expect("this test"))
+            .args(["--exact", name])
+            .env(CHILD, "1")
+            .output()
+            .expect("run the test again");
+        let said = String::from_utf8_lossy(&out.stdout);
+        assert!(out.status.success() && said.contains("1 passed"), "{said}");
+        return;
+    }
+    zalor_ui::i18n::set_language(zalor_ui::i18n::Lang::Vi);
     let mut h = start("not a key");
     for c in h.state.open_password_login() {
         h.send(c);

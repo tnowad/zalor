@@ -326,6 +326,10 @@ pub struct SystemAppearance {
     pub dark: Option<bool>,
     /// The accent colour, sRGB.
     pub accent: Option<[u8; 3]>,
+    /// The desktop asks for more contrast.
+    pub high_contrast: Option<bool>,
+    /// The desktop asks for less motion.
+    pub reduced_motion: Option<bool>,
 }
 
 impl ShellStatus {

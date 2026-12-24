@@ -443,6 +443,12 @@ impl<P: Platform> Runner<P> {
             CallCommand::Hold { on } => {
                 self.call_input(call::CallInput::Hold(on));
             }
+            CallCommand::BoostVolume => {
+                self.call_input(call::CallInput::BoostVolume);
+            }
+            CallCommand::TestCamera { on } => {
+                self.call_input(call::CallInput::TestCamera(on));
+            }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));
             }
