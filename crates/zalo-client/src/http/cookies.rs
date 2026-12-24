@@ -233,7 +233,9 @@ pub(crate) fn parse_set_cookie(url: &Url, header: &str, now: u64) -> Option<Stor
             "domain" => {
                 let d = v.trim_start_matches('.').to_ascii_lowercase();
                 if !d.is_empty() {
-                    if !domain_match(&host, &d) {
+                    // A top-level domain is shared by sites that have nothing to do
+                    // with each other (RFC 6265 §5.3, public suffixes).
+                    if !domain_match(&host, &d) || (d != host && !d.contains('.')) {
                         return None;
                     }
                     c.domain = d;
@@ -413,5 +415,18 @@ mod tests {
         assert_eq!(jar.snapshot().len(), 3);
         let jar2 = CookieJar::from_cookies(jar.snapshot());
         assert_eq!(jar2.snapshot(), jar.snapshot());
+    }
+
+    #[test]
+    fn a_whole_top_level_domain_cannot_be_claimed() {
+        let jar = CookieJar::new();
+        jar.store_set_cookie(
+            &u("https://evil.com/a.jpg"),
+            "zpw_sek=theirs; Domain=com; Path=/",
+        );
+        assert_eq!(jar.cookie_header(&u("https://wpa.zaloapp.com/api/x")), None);
+        // A host without a dot may still name itself.
+        jar.store_set_cookie(&u("http://localhost/"), "a=1; Domain=localhost");
+        assert_eq!(jar.get(&u("http://localhost/"), "a").as_deref(), Some("1"));
     }
 }
