@@ -1,6 +1,10 @@
 package io.github.tnowad.zalor;
 
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.Context;
+import android.net.Uri;
+import android.os.Bundle;
 import android.text.Editable;
 import android.text.InputType;
 import android.text.Selection;
@@ -13,6 +17,7 @@ import android.view.inputmethod.EditorInfo;
 import android.view.inputmethod.ExtractedText;
 import android.view.inputmethod.ExtractedTextRequest;
 import android.view.inputmethod.InputConnection;
+import android.view.inputmethod.InputContentInfo;
 import android.view.inputmethod.InputMethodManager;
 
 /**
@@ -45,8 +50,11 @@ final class ImeView extends View {
     private int kind;
     private Connection connection;
 
-    ImeView(Context context) {
+    private final FileActions files;
+
+    ImeView(Context context, FileActions files) {
         super(context);
+        this.files = files;
         imm = context.getSystemService(InputMethodManager.class);
         setFocusable(true);
         setFocusableInTouchMode(true);
@@ -103,6 +111,10 @@ final class ImeView extends View {
         }
         info.initialSelStart = Selection.getSelectionStart(editable);
         info.initialSelEnd = Selection.getSelectionEnd(editable);
+        if (!password) {
+            // Pictures from the keyboard (its clipboard and screenshot suggestions).
+            info.contentMimeTypes = new String[] {"image/*"};
+        }
         connection = new Connection();
         return connection;
     }
@@ -292,6 +304,68 @@ final class ImeView extends View {
             out.selectionEnd = Selection.getSelectionEnd(editable);
             out.partialStartOffset = -1;
             return out;
+        }
+
+        @Override
+        public boolean commitContent(InputContentInfo content, int flags, Bundle options) {
+            if (stale() || password) {
+                return false;
+            }
+            boolean granted = (flags & INPUT_CONTENT_GRANT_READ_URI_PERMISSION) != 0;
+            if (granted) {
+                try {
+                    content.requestPermission();
+                } catch (RuntimeException e) {
+                    return false;
+                }
+            }
+            // The callback holds `content`: the grant may end when it is collected.
+            files.pasteImage(content.getContentUri(), () -> {
+                if (granted) {
+                    content.releasePermission();
+                }
+            });
+            return true;
+        }
+
+        // The keyboard's copy, cut and paste buttons.
+        @Override
+        public boolean performContextMenuAction(int id) {
+            if (stale()) {
+                return false;
+            }
+            ClipboardManager clipboard = getContext().getSystemService(ClipboardManager.class);
+            int start = Math.max(0, Selection.getSelectionStart(editable));
+            int end = Math.max(0, Selection.getSelectionEnd(editable));
+            if (id == android.R.id.paste || id == android.R.id.pasteAsPlainText) {
+                ClipData clip = clipboard.getPrimaryClip();
+                if (clip == null || clip.getItemCount() == 0) {
+                    return true;
+                }
+                Uri uri = clip.getItemAt(0).getUri();
+                if (uri != null && clip.getDescription().hasMimeType("image/*")) {
+                    files.pasteImage(uri, () -> { });
+                    return true;
+                }
+                CharSequence text = clip.getItemAt(0).getText();
+                return text == null || changed(super.commitText(text.toString(), 1));
+            }
+            if (id == android.R.id.selectAll) {
+                Selection.selectAll(editable);
+                return changed(true);
+            }
+            if ((id == android.R.id.copy || id == android.R.id.cut) && !password && start != end) {
+                int from = Math.min(start, end);
+                int to = Math.max(start, end);
+                clipboard.setPrimaryClip(FileActions.sensitive(ClipData.newPlainText(
+                        "zalor", editable.subSequence(from, to).toString())));
+                if (id == android.R.id.cut) {
+                    editable.delete(from, to);
+                    changed(true);
+                }
+                return true;
+            }
+            return false;
         }
 
         @Override

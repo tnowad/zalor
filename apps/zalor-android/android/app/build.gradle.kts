@@ -28,3 +28,8 @@ android {
         }
     }
 }
+
+dependencies {
+    // FileProvider (FileActions.java).
+    implementation("androidx.core:core:1.13.1")
+}
