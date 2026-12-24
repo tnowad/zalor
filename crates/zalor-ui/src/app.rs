@@ -1498,6 +1498,9 @@ impl UiApp {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
         }
+        if let Some(desktop) = &mut self.desktop {
+            crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
+        }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
@@ -2209,6 +2212,9 @@ impl UiApp {
             .inner;
         if self.contacts.handle(core, actions).is_some() {
             self.section = Section::Messages;
+            if let Some((conv, text)) = self.contacts.take_wish() {
+                crate::composer::request_prefill(ui.ctx(), conv, text);
+            }
         }
     }
 }

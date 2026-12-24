@@ -533,8 +533,44 @@ pub fn reminder_card(
         {
             action = Some(ReminderAction::Delete);
         }
+        #[cfg(not(target_arch = "wasm32"))]
+        if ui
+            .small_button(format!(
+                "{} {}",
+                icons::CALENDAR_BLANK,
+                t("tools.export_ics")
+            ))
+            .on_hover_text(t("tools.export_ics_hint"))
+            .clicked()
+        {
+            export_ics(ui.ctx(), r);
+        }
     });
     action
+}
+
+/// Asks where to put the reminder's calendar file and writes it, on a thread of its own.
+#[cfg(not(target_arch = "wasm32"))]
+fn export_ics(ctx: &egui::Context, r: &Reminder) {
+    let content = zalor_model::ics::reminder_ics(r);
+    let ctx = ctx.clone();
+    let spawned = std::thread::Builder::new()
+        .name("zalor-ics-dialog".into())
+        .spawn(move || {
+            let picked = rfd::FileDialog::new()
+                .set_file_name("reminder.ics")
+                .add_filter("iCalendar", &["ics"])
+                .save_file();
+            if let Some(path) = picked
+                && let Err(e) = std::fs::write(&path, content)
+            {
+                log::warn!("cannot write the calendar file: {e}");
+            }
+            ctx.request_repaint();
+        });
+    if let Err(e) = spawned {
+        log::warn!("cannot open the file dialog: {e}");
+    }
 }
 
 /// A note row: pin mark, up to three lines of text, who edited it. Returns `true` when clicked

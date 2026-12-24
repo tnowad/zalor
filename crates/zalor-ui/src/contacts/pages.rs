@@ -5,7 +5,7 @@ use egui::{RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{
     Conversation, ConversationKind, Date, FriendRequest, Lookup, PersonCard, Relation,
-    RequestSource, State,
+    RequestSource, State, UserId,
 };
 
 use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};
@@ -400,6 +400,29 @@ fn when(days: u32) -> String {
     }
 }
 
+/// "Message", and "Send wishes" on the day and after it.
+fn birthday_buttons(may_wish: bool) -> Vec<Button> {
+    let mut buttons = vec![Button::new(t("contacts.message"), false)];
+    if may_wish {
+        buttons.push(Button::new(t("contacts.wish"), true));
+    }
+    buttons
+}
+
+fn birthday_action(
+    event: RowEvent,
+    user: &UserId,
+    name: String,
+    avatar: Option<String>,
+) -> Option<ContactsAction> {
+    let user = user.clone();
+    match event {
+        RowEvent::None => None,
+        RowEvent::Button(1) => Some(ContactsAction::Wish { user, name, avatar }),
+        _ => Some(ContactsAction::Message { user, name, avatar }),
+    }
+}
+
 pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     let title = t("contacts.birthdays");
     page(ui, icons::BELL, title, |ui, _| {
@@ -446,16 +469,10 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                         avatar_url: avatar_url.as_deref(),
                         subtitle: Some(line),
                         menu: &[],
-                        buttons: &[Button::new(t("contacts.message"), e.days == 0)],
+                        buttons: &birthday_buttons(e.days == 0),
                     }
                     .show(ui, state);
-                    if event != RowEvent::None {
-                        actions.push(ContactsAction::Message {
-                            user: e.user.clone(),
-                            name,
-                            avatar: avatar_url,
-                        });
-                    }
+                    actions.extend(birthday_action(event, e.user, name, avatar_url));
                 }
                 if !recent.is_empty() {
                     section_title(ui, t("contacts.recent_birthdays"));
@@ -469,15 +486,49 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                         avatar_url: avatar_url.as_deref(),
                         subtitle: Some(e.birthday.text()),
                         menu: &[],
+                        buttons: &birthday_buttons(true),
+                    }
+                    .show(ui, state);
+                    actions.extend(birthday_action(event, e.user, name, avatar_url));
+                }
+            });
+        });
+    });
+}
+
+/// The Official Accounts with a chat, by name; hidden chats stay out.
+fn official_chats(state: &State) -> Vec<&zalor_model::Conversation> {
+    let mut list: Vec<_> = state
+        .conversations()
+        .filter(|c| matches!(c.special, zalor_model::SpecialChat::Official { .. }))
+        .filter(|c| !state.is_hidden(&c.id))
+        .collect();
+    list.sort_by_cached_key(|c| c.name.to_lowercase());
+    list
+}
+
+pub(super) fn official(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let title = t("contacts.official");
+    page(ui, icons::CHECK, title, |ui, _| {
+        let list = official_chats(state);
+        card(ui, |ui| {
+            if list.is_empty() {
+                empty(ui, t("contacts.no_official"));
+                return;
+            }
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for c in list {
+                    let event = Row {
+                        id: c.id.as_str(),
+                        name: &c.name,
+                        avatar_url: c.avatar_url.as_deref(),
+                        subtitle: None,
+                        menu: &[],
                         buttons: &[Button::new(t("contacts.message"), false)],
                     }
                     .show(ui, state);
                     if event != RowEvent::None {
-                        actions.push(ContactsAction::Message {
-                            user: e.user.clone(),
-                            name,
-                            avatar: avatar_url,
-                        });
+                        actions.push(ContactsAction::Open(c.id.clone()));
                     }
                 }
             });

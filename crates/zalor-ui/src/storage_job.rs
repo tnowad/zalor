@@ -4,7 +4,7 @@
 //! deleting run on the app's own thread; the page never touches the disk.
 
 use zalor_model::ConvId;
-use zalor_model::storage::StorageReport;
+use zalor_model::storage::{MediaType, StorageReport};
 
 /// A job the user asked for. `account` is the signed-in account's id: its data is the "current"
 /// data, everything else is "other accounts".
@@ -22,7 +22,12 @@ pub enum StorageJob {
     ClearCache,
     /// Delete the downloaded photos, videos, files and voice messages of these conversations.
     /// Messages stay (`STR_RESMGMT_DELETE_RES_NOTE`).
-    ClearConversations(Vec<ConvId>),
+    ClearConversations {
+        convs: Vec<ConvId>,
+        types: Vec<MediaType>,
+    },
+    /// Delete these downloaded files, named by their URL (the item review list).
+    DeleteItems(Vec<String>),
     /// Remove the data of the accounts that signed in here before (`STR_RESMGMT_CLEAN_OTHER_*`).
     ClearOtherAccounts,
 }

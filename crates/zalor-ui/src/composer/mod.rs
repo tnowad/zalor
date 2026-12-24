@@ -319,6 +319,26 @@ pub struct Composer {
     link_seen: HashMap<ConvId, String>,
 }
 
+fn prefill_id() -> egui::Id {
+    egui::Id::unique("zalor-composer-prefill")
+}
+
+/// Types `text` into `conv`'s composer the next time it is shown, if it is empty. Nothing is sent.
+pub fn request_prefill(ctx: &egui::Context, conv: ConvId, text: String) {
+    ctx.data_mut(|d| d.insert_temp(prefill_id(), (conv, text)));
+    ctx.memory_mut(|m| m.request_focus(input_id()));
+}
+
+fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
+    let pending: Option<(ConvId, String)> = ctx.data(|d| d.get_temp(prefill_id()));
+    if let Some((_, text)) = pending.filter(|(c, _)| c == conv) {
+        ctx.data_mut(|d| d.remove_temp::<(ConvId, String)>(prefill_id()));
+        if draft.text.is_empty() {
+            draft.replace(0..0, &text);
+        }
+    }
+}
+
 impl Composer {
     /// Replies to `quote` from `conv`'s composer.
     pub fn set_quote(&mut self, ctx: &egui::Context, conv: &ConvId, quote: Quote) {
@@ -366,6 +386,9 @@ impl Composer {
         let ctx = ui.ctx().clone();
         self.persist.fill(&mut self.drafts, state, conv);
         let draft = self.drafts.entry(conv.clone()).or_default();
+        if state.drafts_loaded() {
+            apply_prefill(&ctx, conv, draft);
+        }
         let focused = ui.memory(|m| m.has_focus(id));
         let te = TextEditState::load(&ctx, id);
         let composing = te.as_ref().is_some_and(|s| s.preedit().is_some());
@@ -1364,3 +1387,28 @@ fn send_locked(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prefill_tests {
+    use super::*;
+
+    #[test]
+    fn a_greeting_fills_only_its_empty_composer_once() {
+        let ctx = egui::Context::default();
+        let conv = ConvId::new("a");
+        request_prefill(&ctx, conv.clone(), "Happy birthday!".into());
+        let mut other = Draft::default();
+        apply_prefill(&ctx, &ConvId::new("b"), &mut other);
+        assert!(other.text.is_empty());
+        let mut draft = Draft::default();
+        apply_prefill(&ctx, &conv, &mut draft);
+        assert_eq!(draft.text, "Happy birthday!");
+        let mut again = Draft::default();
+        apply_prefill(&ctx, &conv, &mut again);
+        assert!(again.text.is_empty());
+
+        request_prefill(&ctx, conv.clone(), "x".into());
+        apply_prefill(&ctx, &conv, &mut draft);
+        assert_eq!(draft.text, "Happy birthday!", "typed text stays");
+    }
+}

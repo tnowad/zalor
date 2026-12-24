@@ -19,6 +19,7 @@
 mod autostart;
 mod backend;
 mod backup;
+mod backup_crypt;
 mod cache;
 mod call_media;
 mod dbus_extras;
@@ -40,6 +41,7 @@ mod settings;
 mod signals;
 mod single_instance;
 mod sound;
+mod speech;
 mod start_guard;
 mod storage;
 mod system;

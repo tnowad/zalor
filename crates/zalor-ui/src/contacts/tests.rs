@@ -795,3 +795,24 @@ fn an_official_account_profile_offers_block_not_friendship() {
         "{sent:?}"
     );
 }
+
+#[test]
+fn official_accounts_page_lists_their_chats() {
+    let (mut bench, commands) = bench();
+    let mut conv = Conversation::new(
+        ConvId::new("oa-1"),
+        ConversationKind::Direct {
+            peer: UserId::new("oa-1"),
+        },
+        "Weather Office",
+    );
+    conv.special = zalor_model::SpecialChat::Official { verified: true };
+    bench
+        .app
+        .model()
+        .lock()
+        .apply(ClientEvent::ConversationsDiscovered(vec![conv]));
+    drain(&commands);
+    let output = click(&mut bench, "Official Accounts");
+    assert!(painted(&output, "Weather Office"), "{:?}", texts(&output));
+}

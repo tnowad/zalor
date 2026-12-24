@@ -79,6 +79,7 @@ mod model;
 mod msg_dialogs;
 mod msg_menu;
 mod msg_select;
+mod speech_ui;
 pub use chat_prefs::ChatPrefs;
 pub use msg_menu::set_double_click_reply;
 mod multi_actions;
@@ -160,7 +161,7 @@ pub mod zalo_icons;
 
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
-pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
+pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
@@ -170,6 +171,7 @@ pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
+pub use speech_ui::Speech;
 pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
 pub use template_card::GREET_URL;
 pub use window_state::WindowState;

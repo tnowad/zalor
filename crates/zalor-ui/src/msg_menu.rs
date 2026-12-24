@@ -91,9 +91,10 @@ pub(crate) fn items(
         actions.push(LogAction::Report(m.uid));
         ui.close();
     }
-    if text_of(m).is_none() {
+    let Some(text) = text_of(m) else {
         return;
-    }
+    };
+    crate::speech_ui::menu_item(ui, text);
     if !state.task_people(conv).is_empty() && ui.button(t("todo.assign")).clicked() {
         actions.push(LogAction::AssignTask {
             uid: m.uid,

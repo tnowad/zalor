@@ -370,6 +370,14 @@ pub trait DesktopHooks {
         crate::StorageStatus::default()
     }
 
+    /// Read `text` aloud with the system voice; `None` stops it.
+    fn speak(&mut self, _text: Option<String>) {}
+
+    /// Whether there is a system voice, and whether it is speaking.
+    fn speech(&mut self) -> crate::Speech {
+        crate::Speech::Unavailable
+    }
+
     /// The user closed the window. Return `true` to close it to the tray (the process, tray,
     /// notifier and client keep running) instead of quitting.
     fn close_to_tray(&mut self) -> bool {

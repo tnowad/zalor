@@ -43,10 +43,12 @@ pub enum ContactsTab {
     Birthdays,
     Blocked,
     Find,
+    /// The Official Accounts there are chats with.
+    Official,
 }
 
 impl ContactsTab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Friends,
         Self::Groups,
         Self::Requests,
@@ -54,6 +56,7 @@ impl ContactsTab {
         Self::Birthdays,
         Self::Blocked,
         Self::Find,
+        Self::Official,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -65,6 +68,7 @@ impl ContactsTab {
             Self::Birthdays => t("contacts.birthdays"),
             Self::Blocked => t("contacts.blocked"),
             Self::Find => t("contacts.find"),
+            Self::Official => t("contacts.official"),
         }
     }
 
@@ -77,6 +81,7 @@ impl ContactsTab {
             Self::Birthdays => icons::BELL,
             Self::Blocked => icons::PHONE_X,
             Self::Find => icons::MAGNIFYING_GLASS,
+            Self::Official => icons::CHECK,
         }
     }
 }
@@ -90,6 +95,12 @@ pub enum ContactsAction {
     Open(ConvId),
     /// Open the 1-1 chat with a person, making a local one if there is none.
     Message {
+        user: UserId,
+        name: String,
+        avatar: Option<String>,
+    },
+    /// Open the chat with a birthday greeting typed in, not sent.
+    Wish {
         user: UserId,
         name: String,
         avatar: Option<String>,
@@ -144,6 +155,8 @@ pub struct ContactsView {
     friends_filter: FriendFilter,
     owned_only: bool,
     show_qr: bool,
+    /// A greeting waiting for the composer of its chat ([`Self::take_wish`]).
+    wish: Option<(ConvId, String)>,
     groups_search: String,
     groups_sort: pages::GroupSort,
     phone: String,
@@ -275,6 +288,7 @@ impl ContactsView {
             ContactsTab::Invitations => pages::invitations(ui, state, &mut actions),
             ContactsTab::Birthdays => pages::birthdays(ui, state, &mut actions),
             ContactsTab::Blocked => pages::blocked(ui, state, &mut actions),
+            ContactsTab::Official => pages::official(ui, state, &mut actions),
             ContactsTab::Find => {
                 pages::find(
                     ui,
@@ -463,6 +477,11 @@ impl ContactsView {
         self.profile = Some(profile::ProfileDialog::new(user));
     }
 
+    /// The birthday greeting to type into a chat, once.
+    pub(crate) fn take_wish(&mut self) -> Option<(ConvId, String)> {
+        self.wish.take()
+    }
+
     /// Applies what the screen, the dialog or the chat header asked for. Returns the
     /// conversation to show in Messages when one should open.
     pub fn handle(
@@ -490,6 +509,17 @@ impl ContactsView {
                         state.open_direct(&user, Some(&name), avatar.as_deref())
                     {
                         core.dispatch_all(commands);
+                        open = Some(conv);
+                    }
+                    continue;
+                }
+                ContactsAction::Wish { user, name, avatar } => {
+                    if let Some((conv, commands)) =
+                        state.open_direct(&user, Some(&name), avatar.as_deref())
+                    {
+                        core.dispatch_all(commands);
+                        let text = tf("contacts.wish_text", &[("name", &name)]);
+                        self.wish = Some((conv.clone(), text));
                         open = Some(conv);
                     }
                     continue;
