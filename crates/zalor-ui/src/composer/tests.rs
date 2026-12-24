@@ -675,7 +675,7 @@ fn mention_all_reads_and_sends_the_same_in_each_language() {
             let m = &text.mentions[0];
             assert_eq!(
                 (text.text.as_str(), m.uid.as_str(), m.pos, m.len, m.kind),
-                ("@All", "-1", 0, 4, MentionKind::All)
+                ("@All ", "-1", 0, 4, MentionKind::All)
             );
         });
     }
