@@ -37,8 +37,8 @@ mod e2ee;
 mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
-#[cfg(not(target_arch = "wasm32"))]
 pub mod expired_ui;
+#[cfg(not(target_arch = "wasm32"))]
 mod files;
 pub mod fonts;
 mod forward_dialog;

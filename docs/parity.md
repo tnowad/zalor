@@ -43,24 +43,24 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 ## Summary
 
-| Area | ✅ done | 🟡 partial | ❌ missing | ⛔ not feasible | 🔄 in progress | Total |
+| Area | ✅ done | 🟡 partial | ❌ missing | ⛔ not feasible | 🧪 unverified / other | Total |
 |---|---:|---:|---:|---:|---:|---:|
-| 1. Login, accounts and devices | 4 | 0 | 6 | 4 | 0 | 14 |
-| 2. Conversation list | 13 | 3 | 8 | 0 | 0 | 24 |
-| 3. Message types (how they are shown) | 20 | 6 | 7 | 3 | 3 | 39 |
-| 4. Composer and sending | 12 | 5 | 13 | 1 | 3 | 34 |
-| 5. Message actions | 8 | 2 | 10 | 1 | 0 | 21 |
-| 6. Groups and communities | 20 | 6 | 8 | 0 | 0 | 34 |
-| 7. Contacts and friends | 12 | 2 | 10 | 1 | 0 | 25 |
-| 8. Search | 3 | 0 | 3 | 1 | 0 | 7 |
-| 9. Calls | 7 | 1 | 5 | 2 | 0 | 15 |
+| 1. Login, accounts and devices | 4 | 0 | 2 | 5 | 3 | 14 |
+| 2. Conversation list | 19 | 1 | 1 | 3 | 0 | 24 |
+| 3. Message types (how they are shown) | 32 | 3 | 2 | 3 | 0 | 40 |
+| 4. Composer and sending | 25 | 3 | 0 | 3 | 3 | 34 |
+| 5. Message actions | 16 | 1 | 2 | 2 | 0 | 21 |
+| 6. Groups and communities | 29 | 3 | 4 | 0 | 0 | 36 |
+| 7. Contacts and friends | 20 | 1 | 0 | 4 | 0 | 25 |
+| 8. Search | 6 | 0 | 0 | 1 | 0 | 7 |
+| 9. Calls | 9 | 0 | 3 | 2 | 0 | 14 |
 | 10. My Cloud, files and storage | 3 | 4 | 0 | 2 | 0 | 9 |
-| 11. To-do, reminders and notes | 2 | 0 | 7 | 1 | 0 | 10 |
-| 12. Notifications and desktop integration | 6 | 3 | 1 | 0 | 0 | 10 |
-| 13. Settings, privacy and security | 7 | 1 | 15 | 1 | 0 | 24 |
-| 14. E2EE, sync and backup | 2 | 4 | 3 | 2 | 0 | 11 |
-| 15. Profile, status, stories and everything else | 2 | 3 | 2 | 3 | 0 | 10 |
-| **Total** | **121** | **40** | **98** | **22** | **6** | **287** |
+| 11. To-do, reminders and notes | 5 | 2 | 0 | 3 | 0 | 10 |
+| 12. Notifications and desktop integration | 6 | 4 | 1 | 0 | 0 | 11 |
+| 13. Settings, privacy and security | 19 | 1 | 2 | 2 | 0 | 24 |
+| 14. E2EE, sync and backup | 2 | 4 | 1 | 2 | 2 | 11 |
+| 15. Profile, status, stories and everything else | 4 | 2 | 1 | 3 | 0 | 10 |
+| **Total** | **199** | **29** | **19** | **35** | **8** | **290** |
 ## 1. Login, accounts and devices
 
 - [x] QR login (request code, scan, confirm on phone, expiry countdown, new code) — ✅ — `login.rs`, `qr.rs` — — STR_LOGIN_QR_PAGE; `/api/login/reqqr` 11133
@@ -400,28 +400,3 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] Welcome and feature onboarding (B2S tour, send-a-photo guide) — 🟡 — welcome screen only — S — STR_ONBOARD_B2S_*, STR_ONBOARDING_*
 - [x] Web build with the fake backend — ✅ — plus for zalor — — docs/web.md
 - [x] CLI (`zalor`): login, chats, history, sync, send, tail, backup decrypt — ✅ — plus for zalor — — `apps/zalor-cli`
-
-## Suggested priority order
-
-The 20 items a daily user would notice first, most noticeable first. Each is S or M unless noted.
-
-1. Recall own messages (delete for everyone) — section 5. The realtime side already handles recalls; only the menu entry, the command and the 24 h limit message are missing.
-2. Emoji rendering and the sticker picker — in progress by other workers; keep them first in the queue.
-3. Send a video as a video message (thumbnail, duration, inline player) — section 4.
-4. Link preview when sending URLs (`parselink`) — section 4. Recipients currently get a bare link.
-5. Privacy toggles: show "seen", online status, who can message or call me — section 13. All are one `/api/setting/update` call each.
-6. Select several messages, then forward, delete or recall — section 5.
-7. Edit profile (name, avatar, birthday, status text) and busy / away mode — sections 13 and 11.
-8. Starred messages and the Starred tab — section 5.
-9. Voice message recording and sending — section 4.
-10. Draft persistence and the "Draft:" line in the chat list — section 2.
-11. Quick messages: create, edit, delete — section 4.
-12. Notification center (mentions, reactions, important messages) — section 12.
-13. Search filters (sender, date, type) and a Manage files screen — sections 8 and 10.
-14. Personal Todo board and assigning tasks (L) — section 11.
-15. Audio and video device pickers for calls — section 9.
-16. Animated GIFs and the GIF picker — sections 3 and 4.
-17. Phone and password login, then multi-account switching (L) — section 1.
-18. Disappearing messages and the TTL picker — sections 3 and 4.
-19. Cloud storage / My Documents screen — section 10.
-20. App lock (passcode) and two-factor setting — section 13.
