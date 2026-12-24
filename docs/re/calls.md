@@ -557,7 +557,7 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
   opens that peer (§10.5 "Screen"); the 1-1 behaviour above (the screen replaces the camera in
   the same stream) is also its fallback in a group call when 12044 gives no peer. **[I]**
 - zalor: `CallEngine::set_sharing` sends 12064 (connected calls only); the app swaps the camera
-  for a screen source (`apps/zalor/src/video.rs` `ScreenCamera`, profile `screen_config`: up to
+  for a screen source (`crates/zalor-backend/src/video.rs` `ScreenCamera`, profile `screen_config`: up to
   1280x720, 10 fps, `maxShrScreenBr` or 1.5 Mb/s, a key frame at least every 5 s) and back. The
   source is picked in the call (screens, then windows, listed with `xcap`). A monitor streams
   through xcap's video recorder: X11, or on Wayland the xdg-desktop-portal screencast over
@@ -580,10 +580,10 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
 | frame rate gate, rung size, key frames; assembly + decoding + "want a key frame" | `zalo_call_media::video::pipeline::{VideoSender, VideoReceiver}` |
 | test pattern with a frame counter | `zalo_call_media::video::pattern::TestPattern` |
 | camera (feature `camera`) | `zalo_call_media::video::camera` (nokhwa) |
-| camera / decode threads, preview, fake peer | `apps/zalor/src/video.rs` |
-| driver wiring | `apps/zalor/src/real/call.rs` (`CallInput::{Dial{video}, Camera, ShareScreen}`) |
+| camera / decode threads, preview, fake peer | `crates/zalor-backend/src/video.rs` |
+| driver wiring | `crates/zalor-backend/src/real/call.rs` (`CallInput::{Dial{video}, Camera, ShareScreen}`) |
 | send-side rate control on the ladder | `zalo_call::bwe::RateController` (in `RelaySession`, `RelayEvent::VideoRung`) |
-| camera preview while ringing (outgoing, and the incoming prompt); closed on decline | `apps/zalor/src/real/call.rs` (`start_preview`), `zalor_ui::call_bar` |
+| camera preview while ringing (outgoing, and the incoming prompt); closed on decline | `crates/zalor-backend/src/real/call.rs` (`start_preview`), `zalor_ui::call_bar` |
 | pictures to the UI | `zalor_model::VideoFeed` (latest RGBA per source) |
 | stage, picture-in-picture, controls, corner window, incoming prompt | `zalor_ui` `video_view.rs`, `call_bar.rs` |
 
@@ -591,7 +591,7 @@ Tests: `crates/zalo-call/tests/video.rs` (packetizer / assembler round trips wit
 reordering and loss; ladder; RTCP parsing; relay video both ways, pacing, PLI / FIR, NACK and
 retransmission, feedback timers), `crates/zalo-call-media/tests/video_loopback.rs` (H.264 round
 trip; a 3 s two-way call through a lossy fake relay with a lost first key frame, recovered by PLI,
-and lost packets recovered by NACK), `apps/zalor/src/real/call_tests.rs` (a video call through
+and lost packets recovered by NACK), `crates/zalor-backend/src/real/call_tests.rs` (a video call through
 the driver, a localhost relay and the test-pattern camera), `apps/zalor/src/fake.rs` (the
 simulated video call), `crates/zalor-ui/src/video_tests.rs` (headless UI).
 
@@ -749,7 +749,7 @@ incoming: group_request -> 12439 -> ring
 - **Screen.** The helper shares the screen on a second peer (its own socket, `InitZRTP`
   (`[0, 0xff, 1, 0]`), `ZaviPing`, SSRC = the `shareScreenId` of 12044's answer).
   **[V-engine]** zalor does the same, in this order (`zalo_call::group_share::ShareSession`,
-  `apps/zalor/src/real/call_group.rs`):
+  `crates/zalor-backend/src/real/call_group.rs`):
   1. 12044 `{userId (our media UID), callId, hostCall, status 1, audiostate, videostate, data
      {"shareScreenId":0}}`; `audiostate` / `videostate` as in 12098 (`videostate` 1 = camera
      off). The values 0 for `shareScreenId` in the ask, and `status` 1 / 0, are **[I]**.
@@ -784,14 +784,14 @@ incoming: group_request -> 12439 -> ring
 | the state machine: dialling, ringing, accept / decline, members, greeting, ping, alone, cancel / leave / finish, joinable calls, invites | `zalo_call::group_call::GroupCallEngine` |
 | the SFU session: group `InitZRTP` with layout fallback, `ZaviPing`, `VidQual`, room / left, per-member SRTP or plain audio and video, speaking, our audio and paced camera, PLI, transport-cc | `zalo_call::group_media::GroupSession` |
 | the screen share peer: share `InitZRTP`, `ZaviPing`, paced screen video under `shareScreenId`, `EndCall`, PLI / FIR; the engine's 12044 state (`set_sharing`, `GroupMediaCommand::{ShareStart, ShareStop}`, `GroupEvent::ShareFailed`) | `zalo_call::group_share::ShareSession`, `GroupCallEngine` |
-| driver: signals of both families on one worker, one jitter buffer and decoder per member mixed to the speaker, one decode thread per member's camera | `apps/zalor/src/real/call_group.rs` |
+| driver: signals of both families on one worker, one jitter buffer and decoder per member mixed to the speaker, one decode thread per member's camera | `crates/zalor-backend/src/real/call_group.rs` |
 | model: `Call::group` (members, speaking), `OngoingGroupCall`, `CallCommand` / `CallUpdate` | `zalor_model::call`, `state/call_group.rs` |
 | UI: the header's call buttons start a group call in a group; the incoming group prompt (group, inviter, who is in it, our camera's preview); the grid (tiles, names, muted, ringing, a green ring while speaking); "group call in progress" banner with Join / Join with video | `zalor_ui` `call_bar.rs`, `video_view.rs` |
 
 Tests: `crates/zalo-call/tests/group_share.rs` (12044 in the engine: ask, answer, failure, stop
 before the answer, leaving; the share peer against a fake SFU: init bytes, token, ping, SSRC and
 PT of the screen's packets, pacing, EndCall, PLI / FIR, refusal, retries, plain RTP),
-`apps/zalor/src/real/call_tests.rs` (`group_screen_share_*`: a group call through the driver
+`crates/zalor-backend/src/real/call_tests.rs` (`group_screen_share_*`: a group call through the driver
 against a localhost fake SFU: share peer opened, camera unaffected, stop, fallback without an id
 and on a refusal) and `crates/zalo-call/tests/group.rs` (request shapes byte for byte, answers and controls,
 the engine through outgoing / incoming / decline / join later / busy / cancel / ping errors /

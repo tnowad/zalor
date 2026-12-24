@@ -15,7 +15,7 @@ forward, delete, invite or edit was made against a real account; the request sha
 unit-tested only (`crates/zalo-client/src/api/message_actions/tests.rs`).
 
 The calls are in `crates/zalo-client/src/api/message_actions.rs` (behind `unverified-api`, like
-reactions and pins). The backend is `apps/zalor/src/real/actions.rs`. The model side is
+reactions and pins). The backend is `crates/zalor-backend/src/real/actions.rs`. The model side is
 `crates/zalor-model/src/state/msg_actions.rs`.
 
 ## 1. Forward
@@ -101,7 +101,7 @@ the end of `uidTo`/`uidFrom` that is not the account]. `type` 1 or 3 deletes the
 form was not captured (no other device deleted anything while a frame log was open), so the shapes
 are the bundle's.
 
-zalor (`apps/zalor/src/real/remote_delete.rs`) intercepts these messages before they reach the log
+zalor (`crates/zalor-backend/src/real/remote_delete.rs`) intercepts these messages before they reach the log
 and maps them: `type` 1 or 3 -> `ClientEvent::MessageDeleted`, with `actionType` 1 ->
 `ClientEvent::MessageRecalled`; `type` 2 or 4 is logged and left alone (the list reloads at the next
 sign-in). `content` may be an array, a single object, or a JSON string of either. Before this, such a

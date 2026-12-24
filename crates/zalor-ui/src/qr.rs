@@ -7,6 +7,8 @@ use zalor_model::QrImage;
 const MODULE_PX: usize = 8;
 /// Light border around the code, in modules (the QR spec asks for 4).
 const QUIET_ZONE: usize = 4;
+/// The least side of the code in a saved picture, in pixels.
+const PICTURE_SIDE: u32 = 600;
 
 /// Decodes or rasterises a QR code.
 pub fn to_color_image(image: &QrImage) -> Result<ColorImage, String> {
@@ -36,9 +38,56 @@ pub fn to_color_image(image: &QrImage) -> Result<ColorImage, String> {
     }
 }
 
+/// The code as a PNG another app can scan from a gallery: at least [`PICTURE_SIDE`] pixels, with
+/// a white border.
+pub fn to_png(image: &QrImage) -> Result<Vec<u8>, String> {
+    let code = to_color_image(image)?;
+    let [width, height] = code.size;
+    if width == 0 || height == 0 {
+        return Err("the QR code has no pixels".to_owned());
+    }
+    let pixels: Vec<u8> = code.pixels.iter().flat_map(Color32::to_array).collect();
+    let code = image::RgbaImage::from_raw(width as u32, height as u32, pixels)
+        .ok_or("the QR code has no pixels")?;
+    let scale = PICTURE_SIDE.div_ceil(width.max(height) as u32);
+    let code = image::imageops::resize(
+        &code,
+        code.width() * scale,
+        code.height() * scale,
+        image::imageops::FilterType::Nearest,
+    );
+    let border = code.width() / 8;
+    let mut picture = image::RgbaImage::from_pixel(
+        code.width() + 2 * border,
+        code.height() + 2 * border,
+        image::Rgba([255; 4]),
+    );
+    image::imageops::overlay(&mut picture, &code, border.into(), border.into());
+    let mut png = std::io::Cursor::new(Vec::new());
+    picture
+        .write_to(&mut png, image::ImageFormat::Png)
+        .map_err(|e| format!("QR image: {e}"))?;
+    Ok(png.into_inner())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_saved_picture_is_large_and_has_a_white_border() {
+        let png = to_png(&QrImage::Modules {
+            size: 21,
+            dark: vec![true; 21 * 21],
+        })
+        .unwrap();
+        let picture = image::load_from_memory(&png).unwrap().to_rgba8();
+        assert!(picture.width() >= PICTURE_SIDE);
+        assert_eq!(picture.width(), picture.height());
+        assert_eq!(picture.get_pixel(0, 0).0, [255; 4]);
+        let middle = picture.width() / 2;
+        assert_eq!(picture.get_pixel(middle, middle).0, [0, 0, 0, 255]);
+    }
 
     #[test]
     fn modules_are_scaled_with_quiet_zone() {

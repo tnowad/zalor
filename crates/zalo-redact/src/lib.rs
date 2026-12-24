@@ -109,14 +109,23 @@ pub fn panic_line(location: Option<(&str, u32)>, payload: &(dyn std::any::Any + 
 /// Replaces the default panic hook, which prints the message as it is. A failed string slice,
 /// `unwrap` or `assert_eq!` quotes its operands there. `RUST_BACKTRACE` works as before.
 pub fn install_panic_hook() {
-    std::panic::set_hook(Box::new(|info| {
+    install_panic_hook_to(|text| eprintln!("{text}"));
+}
+
+/// [`install_panic_hook`] writing through `report`, for a platform that discards stderr
+/// (Android).
+pub fn install_panic_hook_to(report: fn(&str)) {
+    std::panic::set_hook(Box::new(move |info| {
         let location = info.location().map(|l| (l.file(), l.line()));
         let thread = std::thread::current();
         let name = thread.name().unwrap_or("<unnamed>");
-        eprintln!("thread '{name}' {}", panic_line(location, info.payload()));
+        report(&format!(
+            "thread '{name}' {}",
+            panic_line(location, info.payload())
+        ));
         let backtrace = std::backtrace::Backtrace::capture();
         if backtrace.status() == std::backtrace::BacktraceStatus::Captured {
-            eprintln!("{backtrace}");
+            report(&backtrace.to_string());
         }
     }));
 }

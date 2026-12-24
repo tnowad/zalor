@@ -85,7 +85,7 @@ bundle shows no code that writes a rotated copy, but this was not traced to the 
   (`crates/zalor-model/src/event.rs`), `State::transfer(url)` for every kind (file, photo or
   voice by `request_media`, video by `request_video`), `State::cancel_download`, `State::download_cancelled`
   (`state/transfer.rs`, `transfer.rs`).
-- Backend (`apps/zalor/src/real/files.rs`, `mod.rs`): `Transport::get_bytes_progress` streams the
+- Backend (`crates/zalor-backend/src/real/files.rs`, `mod.rs`): `Transport::get_bytes_progress` streams the
   body with a byte cap and reports as it arrives (the existing `Transport::download` still serves
   videos); the progress callback sends at most one event per 150 ms; pictures under 32 KiB report
   nothing. File and video downloads run as tracked tasks; `CancelDownload` aborts the task and a

@@ -6,7 +6,7 @@
 //! - **systemd** (`NOTIFY_SOCKET`, the `sd_notify(3)` protocol): `READY=1` once the instance is
 //!   up ([`ready`]), `STATUS=` with the connection state ([`status`]), `STOPPING=1` on the way out
 //!   ([`stopping`]) and `WATCHDOG=1` keep-alives while `WatchdogSec=` is set ([`Watchdog`]). A unit
-//!   uses it with `Type=notify` (the one zalor writes, [`crate::autostart`], does).
+//!   uses it with `Type=notify` (the one zalor writes, the desktop app's `autostart`, does).
 //! - **s6, s6-rc, 66, dinit** (a readiness file descriptor): `--ready-fd N` or
 //!   `ZALOR_READY_FD=N` makes [`ready`] write one newline to descriptor `N`. s6's
 //!   `notification-fd` file names the number; dinit passes it with

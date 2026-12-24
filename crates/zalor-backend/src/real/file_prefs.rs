@@ -13,7 +13,7 @@ static PREFS: RwLock<Option<FilePrefs>> = RwLock::new(None);
 
 fn initial() -> FilePrefs {
     FilePrefs {
-        auto_download: !cfg!(test),
+        auto_download: !cfg!(any(test, feature = "testing")),
         ..FilePrefs::default()
     }
 }

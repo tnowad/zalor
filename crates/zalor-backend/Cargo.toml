@@ -1,0 +1,77 @@
+[package]
+name = "zalor-backend"
+description = "zalor's live backend (zalo-client and zalo-realtime), shared by the desktop and Android apps"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish = false
+
+# The same names as the app features that forward to them (apps/zalor/Cargo.toml).
+[features]
+# Real call audio (cpal) and camera capture (nokhwa).
+call-audio = ["zalo-call-media/cpal", "voice-audio"]
+# In-app voice message playback through cpal (zalor-audio).
+voice-audio = ["zalor-audio/cpal"]
+call-camera = ["zalo-call-media/camera"]
+# Screen sharing in calls through xcap.
+screen-share = ["dep:xcap"]
+# For the tests of a dependent app: behave as under this crate's own `cfg(test)`, which keeps
+# the caches in memory or off and auto-download off.
+testing = []
+
+[dependencies]
+zalo-redact.workspace = true
+zalor-model.workspace = true
+zalor-ui.workspace = true
+# Video messages: the clip header and the poster picture of a video that is sent (`real/attach/video.rs`).
+zalor-video.workspace = true
+# The `Backend` trait, shared with the scripted fake.
+zalor-fake.workspace = true
+# `unverified-api` (enabled once, here): the 1-1 text send (`SendText`), reactions and pinned
+# messages (docs/re/reactions-and-pins.md), and stickers, mentions, replies, formatted text and
+# quick messages (zalo_client::api::composer, docs/re/rich-text.md).
+zalo-client = { workspace = true, features = ["unverified-api"] }
+zalo-realtime.workspace = true
+# End-to-end encrypted 1-1 chats (docs/re/e2ee.md, src/real/e2ee.rs).
+zalo-e2ee.workspace = true
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+# 1-1 voice and video calls (docs/re/calls.md §7, §9): the sans-IO engine and relay session, the
+# audio pipeline with real devices through cpal (ALSA on Linux: building needs libasound2-dev),
+# and H.264 video (OpenH264) with the camera through nokhwa (V4L2 on Linux: building needs
+# libclang for its bindings).
+zalo-call.workspace = true
+zalo-call-media = { path = "../zalo-call-media" }
+zalor-audio.workspace = true
+base64.workspace = true
+md-5.workspace = true
+# Folders are sent as an archive (real/attach/folder.rs).
+flate2.workspace = true
+tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net"] }
+log.workspace = true
+qrcode.workspace = true
+# Photos are resized and re-encoded as JPEG before upload (src/real/photo.rs).
+image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
+serde.workspace = true
+serde_json.workspace = true
+# Parses picture URLs for Command::FetchMedia (the transport takes a url::Url).
+url = "2"
+xcap = { version = "0.9", default-features = false, optional = true }
+directories.workspace = true
+# The local time zone offset for monthly reminder repeats (real/group_tools.rs).
+chrono = { workspace = true, features = ["clock", "std"] }
+
+# ShellExecute for opening received files, without a command interpreter in between (MIT).
+[target.'cfg(windows)'.dependencies]
+open = "5"
+
+[dev-dependencies]
+zalo-client = { workspace = true, features = ["testing"] }
+zalo-realtime = { workspace = true, features = ["testing"] }
+# The phone side of Sync V2 for the end-to-end sync test.
+zalo-sync.workspace = true
+rand_core = { version = "0.6.4", features = ["getrandom"] }
+zalor-video = { workspace = true, features = ["testing"] }
+
+[lints]
+workspace = true

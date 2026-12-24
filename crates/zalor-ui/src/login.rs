@@ -90,8 +90,45 @@ pub(crate) fn primary_button(text: &str) -> egui::Button<'static> {
     .min_size(vec2(160.0, 36.0))
 }
 
+/// Puts a PNG of the login code where another app can pick it up (the phone's gallery).
+pub type QrSaver = Box<dyn Fn(&[u8]) -> Result<(), String> + Send + Sync>;
+
+static QR_SAVER: std::sync::OnceLock<QrSaver> = std::sync::OnceLock::new();
+
+/// Offers "Save QR picture" under the login code. For a device that cannot scan its own screen
+/// (Android); without a saver the button is not shown. Later calls are ignored.
+pub fn set_qr_saver(saver: QrSaver) {
+    let _ = QR_SAVER.set(saver);
+}
+
+/// The button that saves the code's picture, and how the last press went.
+fn save_qr_row(ui: &mut Ui, saver: &QrSaver, login: &QrLogin, last: &mut Option<(u64, bool)>) {
+    let Some(image) = login.image.as_ref() else {
+        return;
+    };
+    ui.add_space(4.0);
+    if ui.add(primary_button(t("login.save_qr"))).clicked() {
+        let result = qr::to_png(image).and_then(|png| saver(&png));
+        if let Err(e) = &result {
+            log::warn!("cannot save the QR picture: {e}");
+        }
+        *last = Some((login.generation, result.is_ok()));
+    }
+    match *last {
+        Some((generation, true)) if generation == login.generation => {
+            ui.label(t("login.qr_saved"));
+        }
+        Some((generation, false)) if generation == login.generation => {
+            ui.colored_label(ui.visuals().error_fg_color, t("login.qr_save_failed"));
+        }
+        _ => {}
+    }
+}
+
 #[derive(Default)]
 pub struct LoginScreen {
+    /// The QR generation last saved as a picture, and whether that worked.
+    qr_saved: Option<(u64, bool)>,
     /// The texture of QR generation `.0`, or the error decoding it.
     texture: Option<(u64, Result<TextureHandle, String>)>,
     password: crate::password_ui::PasswordInput,
@@ -276,6 +313,9 @@ impl LoginScreen {
                                         .weak(),
                                 );
                                 ui.ctx().request_repaint_after(Duration::from_secs(1));
+                            }
+                            if let Some(saver) = QR_SAVER.get() {
+                                save_qr_row(ui, saver, login, &mut self.qr_saved);
                             }
                         }
                         QrPhase::Scanned { display_name, .. } => {

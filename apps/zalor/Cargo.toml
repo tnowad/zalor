@@ -17,40 +17,29 @@ path = "src/main.rs"
 default = ["call-audio", "call-camera", "screen-share"]
 # Real call audio (cpal/ALSA) and camera capture (nokhwa/V4L2). Both are on in every normal build
 # and release; `cargo dev` (.cargo/config.toml) turns them off to skip compiling those stacks.
-call-audio = ["zalo-call-media/cpal", "voice-audio"]
+call-audio = ["zalor-backend/call-audio", "zalo-call-media/cpal", "voice-audio"]
 # In-app voice message playback through cpal (zalor-audio).
-voice-audio = ["zalor-audio/cpal"]
-call-camera = ["zalo-call-media/camera"]
+voice-audio = ["zalor-backend/voice-audio", "zalor-audio/cpal"]
+call-camera = ["zalor-backend/call-camera", "zalo-call-media/camera"]
 # Screen sharing in calls through xcap (the same crate zalor-ui uses for screenshots: X11, and
 # the xdg-desktop-portal screencast over PipeWire on Wayland).
-screen-share = ["dep:xcap"]
+screen-share = ["zalor-backend/screen-share"]
 
 [dependencies]
 zalo-redact.workspace = true
+zalo-client.workspace = true
 zalor-model.workspace = true
 zalor-ui.workspace = true
-# Video messages: the clip header and the poster picture of a video that is sent (`real/attach/video.rs`).
-zalor-video.workspace = true
+# The live backend (`real::RealBackend`), shared with the Android app.
+zalor-backend = { path = "../../crates/zalor-backend" }
 # The scripted fake backend (`--fake`), shared with the web build. The desktop keeps the
 # simulated-call state machine (the web build is chat-only).
 zalor-fake = { workspace = true, features = ["calls"] }
-# `unverified-api` (enabled once, here): the 1-1 text send (`SendText`), reactions and pinned
-# messages (docs/re/reactions-and-pins.md), and stickers, mentions, replies, formatted text and
-# quick messages (zalo_client::api::composer, docs/re/rich-text.md).
-zalo-client = { workspace = true, features = ["unverified-api"] }
-zalo-realtime.workspace = true
-# End-to-end encrypted 1-1 chats (docs/re/e2ee.md, src/real/e2ee.rs).
-zalo-e2ee.workspace = true
-rand_core = { version = "0.6.4", features = ["getrandom"] }
-# 1-1 voice and video calls (docs/re/calls.md §7, §9): the sans-IO engine and relay session, the
-# audio pipeline with real devices through cpal (ALSA on Linux: building needs libasound2-dev),
-# and H.264 video (OpenH264) with the camera through nokhwa (V4L2 on Linux: building needs
-# libclang for its bindings).
-zalo-call.workspace = true
+# Device lists and features of calls; the calls themselves are in zalor-backend.
 zalo-call-media = { path = "../../crates/zalo-call-media" }
 zalor-audio.workspace = true
+rand_core = { version = "0.6.4", features = ["getrandom"] }
 base64.workspace = true
-md-5.workspace = true
 # In-app backup: reading Zalo PC backups (src/backup.rs), and zalor's own archive.
 zalo-backup.workspace = true
 flate2.workspace = true
@@ -58,15 +47,9 @@ thiserror.workspace = true
 # `signal`: SIGTERM/SIGINT/SIGHUP quit cleanly (src/signals.rs).
 tokio = { workspace = true, features = ["rt-multi-thread", "sync", "time", "macros", "net", "signal"] }
 log.workspace = true
-qrcode.workspace = true
-# Photos are resized and re-encoded as JPEG before upload (src/real/photo.rs).
-image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
 env_logger.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-# Parses picture URLs for Command::FetchMedia (the transport takes a url::Url).
-url = "2"
-xcap = { version = "0.9", default-features = false, optional = true }
 # Desktop integration (docs/stage2-ui.md §4.4 step 6): single instance, settings, notifications,
 # tray. All pure Rust on Linux (zbus, no libdbus or GTK).
 interprocess = "2.2"
@@ -79,7 +62,6 @@ fs4 = "0.13"
 # 4.18 is the last release on zbus 5, which accesskit_unix and ksni already use; 4.19 moved to
 # zbus 6 and would build a second D-Bus stack.
 notify-rust = "~4.18"
-# The local time zone offset for monthly reminder repeats (real/group_tools.rs).
 chrono = { workspace = true, features = ["clock", "std"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -95,10 +77,6 @@ pollster = "1.0"
 # notifications and the launcher badge. Same zbus 5 and flavour notify-rust and ksni already use.
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
 
-# ShellExecute for opening received files, without a command interpreter in between (MIT).
-[target.'cfg(windows)'.dependencies]
-open = "5"
-
 [target.'cfg(any(target_os = "windows", target_os = "macos"))'.dependencies]
 tray-icon = { version = "0.28", default-features = false }
 
@@ -107,12 +85,8 @@ tray-icon = { version = "0.28", default-features = false }
 winresource = { version = "0.1", default-features = false }
 
 [dev-dependencies]
+zalor-backend = { path = "../../crates/zalor-backend", features = ["testing"] }
 zalo-client = { workspace = true, features = ["testing"] }
-zalo-realtime = { workspace = true, features = ["testing"] }
-# The phone side of Sync V2 for the end-to-end sync test.
-zalo-sync.workspace = true
-rand_core = { version = "0.6.4", features = ["getrandom"] }
-zalor-video = { workspace = true, features = ["testing"] }
 
 [lints]
 workspace = true

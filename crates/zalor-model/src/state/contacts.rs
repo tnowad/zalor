@@ -9,7 +9,7 @@ use crate::event::Command;
 use crate::ids::{ConvId, UserId};
 
 /// The conversation id of a 1-1 chat with `peer`, as the real backend names it
-/// (`apps/zalor/src/real/map.rs`: `u:<uid>`).
+/// (`crates/zalor-backend/src/real/map.rs`: `u:<uid>`).
 pub fn direct_conv_id(peer: &UserId) -> ConvId {
     ConvId::new(format!("u:{peer}"))
 }
