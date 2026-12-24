@@ -16,6 +16,8 @@ fn account_files_of(uid: &str) -> Vec<String> {
         "list-cache",
         "search-index",
         "sticker-store",
+        "my-stickers",
+        "own-stickers",
         "download-index",
         "settings-cache",
         "drafts",

@@ -19,6 +19,7 @@
 pub(super) mod emoji;
 pub(super) mod gif;
 pub(super) mod link;
+pub(super) mod my_stickers;
 pub(super) mod quick_manage;
 mod rich;
 mod send;
@@ -211,7 +212,8 @@ pub fn command<T: Transport + 'static>(
             | Command::LoadStickerPackInfo { .. }
             | Command::LoadSuggestKeywords
             | Command::SuggestStickers { .. }
-            | Command::LoadQuickMessages => {}
+            | Command::LoadQuickMessages
+            | Command::MyStickers(_) => {}
             Command::SaveQuickMessage { id, .. } => emit(ClientEvent::QuickMessageChanged {
                 op: if id.is_some() {
                     zalor_model::QuickOp::Update
@@ -287,6 +289,7 @@ pub fn command<T: Transport + 'static>(
         Command::DeleteQuickMessage { id } => {
             tokio::spawn(super::quick_manage::delete(live, id));
         }
+        Command::MyStickers(c) => my_stickers::command(&live, c),
         other => log::warn!("not a composer command: {other:?}"),
     }
 }

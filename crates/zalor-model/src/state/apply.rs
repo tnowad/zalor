@@ -249,6 +249,7 @@ impl State {
             | ClientEvent::RecentStickersLoaded(_)
             | ClientEvent::FavoriteStickersLoaded(_)
             | ClientEvent::StickerStoreLoaded(_)
+            | ClientEvent::MyStickersLoaded(_)
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)

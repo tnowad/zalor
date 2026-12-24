@@ -89,6 +89,7 @@ use media::file_types;
 pub use media::gif;
 pub use media::hub as media_hub;
 pub use media::retention;
+pub use media::my_stickers;
 pub use media::sticker;
 pub use media::transfer;
 pub use media::video;

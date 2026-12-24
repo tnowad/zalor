@@ -6,6 +6,7 @@ pub mod emoji_set;
 pub(crate) mod file_types;
 pub mod gif;
 pub mod hub;
+pub mod my_stickers;
 pub mod retention;
 pub mod sticker;
 pub mod transfer;

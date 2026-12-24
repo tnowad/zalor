@@ -459,6 +459,8 @@ pub enum ClientEvent {
     Link(crate::link_preview::LinkEvent),
     /// The GIF tab's lists ([`crate::gif`]).
     Gif(crate::gif::GifEvent),
+    /// The answer to a [`Command::MyStickers`].
+    MyStickersLoaded(Box<crate::my_stickers::MyStickers>),
     /// The account's own product catalogs ([`crate::catalog`]).
     Catalog(crate::catalog::CatalogEvent),
     /// The server's settings for important and urgent messages.
@@ -689,6 +691,7 @@ zalo_redact::redacted_debug!(
         GroupAdmin,
         Link,
         Gif,
+        MyStickersLoaded,
         Catalog,
         Privacy,
         Security,

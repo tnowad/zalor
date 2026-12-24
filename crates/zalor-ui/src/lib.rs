@@ -24,6 +24,7 @@ mod groups;
 pub mod i18n;
 mod media;
 mod messages;
+pub mod picture;
 pub mod platform;
 mod search;
 mod settings;

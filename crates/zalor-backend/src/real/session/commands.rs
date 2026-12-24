@@ -364,6 +364,7 @@ impl<P: Platform> Runner<P> {
             | Command::LoadSuggestKeywords
             | Command::SuggestStickers { .. }
             | Command::LoadQuickMessages
+            | Command::MyStickers(_)
             | Command::SaveQuickMessage { .. }
             | Command::DeleteQuickMessage { .. }) => {
                 composer::command(live, |e| emit_to(&self.events, e), c);
