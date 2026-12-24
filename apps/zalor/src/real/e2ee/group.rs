@@ -20,10 +20,11 @@ use std::sync::Arc;
 use rand_core::OsRng;
 use zalo_client::Transport;
 use zalo_client::api::GetGroupInfo;
-use zalo_client::api::e2ee::{E2eeKind, SendE2eeGroup, sent_msg_id};
+use zalo_client::api::composer::MentionWire;
+use zalo_client::api::e2ee::{E2eeKind, EncryptUserIds, SendE2eeGroup, id_map, sent_msg_id};
 use zalo_e2ee::content;
 use zalo_e2ee::group::member_device;
-use zalo_e2ee::outgoing;
+use zalo_e2ee::outgoing::{self, Entry, GroupMention, QuoteFields};
 use zalo_e2ee::protocol::{self, SessionItem, cmd, group_init};
 use zalo_e2ee::{Address, E2eeStore, device};
 use zalo_realtime::{ChatMessage, ThreadKind};
@@ -229,6 +230,96 @@ pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     client_id: i64,
     text: &str,
 ) -> Result<MsgId, String> {
+    let mut build = |enc: &mut Enc<'_>| outgoing::group_text(enc, text, None, group, client_id);
+    send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await
+}
+
+/// Encrypts one field with our sender key.
+pub(in crate::real) type Enc<'a> = dyn FnMut(&[u8]) -> zalo_e2ee::Result<String> + 'a;
+
+/// A sticker to an encrypted group.
+pub(in crate::real) async fn send_sticker<T: Transport + 'static>(
+    live: &Live<T>,
+    group: &str,
+    client_id: i64,
+    (id, cate_id, kind): (i64, i64, i64),
+) -> Result<MsgId, String> {
+    let mut build =
+        |enc: &mut Enc<'_>| outgoing::group_sticker(enc, id, cate_id, kind, group, client_id);
+    send_entry(live, group, E2eeKind::Sticker, client_id, &mut build).await
+}
+
+/// A text with styles, mentions and/or a quoted message to an encrypted group. The people named
+/// (mentions and the quoted owner) go as encrypted global ids (`/api/gid/encrypt`).
+pub(in crate::real) async fn send_rich<T: Transport + 'static>(
+    live: &Live<T>,
+    group: &str,
+    client_id: i64,
+    text: &str,
+    styles: Option<&str>,
+    mentions: &[MentionWire],
+    quote: Option<(String, QuoteFields)>,
+) -> Result<MsgId, String> {
+    let mut users: Vec<String> = mentions.iter().map(|m| m.uid.clone()).collect();
+    users.extend(quote.as_ref().map(|(owner, _)| owner.clone()));
+    let ids = if users.is_empty() {
+        std::collections::HashMap::new()
+    } else {
+        let call = EncryptUserIds { user_ids: users };
+        let answer = live
+            .api
+            .call_api(&call, &live.codec)
+            .await
+            .map_err(|e| format!("cannot look up who is named: {e}"))?;
+        id_map(&answer)
+    };
+    let global = |uid: &str| {
+        ids.get(uid)
+            .cloned()
+            // `@All` is not a person: its id stays as it is.
+            .or_else(|| (uid == "-1").then(|| uid.to_owned()))
+            .ok_or("the server gave no global id for a person named in the message")
+    };
+    let mut named = Vec::with_capacity(mentions.len());
+    for m in mentions {
+        named.push(GroupMention {
+            pos: m.pos,
+            len: m.len,
+            kind: m.kind,
+            global_id: global(&m.uid)?,
+        });
+    }
+    let quote = match quote {
+        Some((owner, mut q)) => {
+            q.owner_global_id = global(&owner)?;
+            Some(q)
+        }
+        None => None,
+    };
+    let kind = match (&quote, named.is_empty()) {
+        (Some(_), _) => E2eeKind::Quote,
+        (None, false) => E2eeKind::Mention,
+        (None, true) => E2eeKind::Sms,
+    };
+    let mut build = |enc: &mut Enc<'_>| match &quote {
+        Some(q) => outgoing::group_quote(enc, text, styles, q, &named, group, client_id),
+        None if !named.is_empty() => {
+            outgoing::group_mention(enc, text, styles, &named, group, client_id)
+        }
+        None => outgoing::group_text(enc, text, styles, group, client_id),
+    };
+    send_entry(live, group, kind, client_id, &mut build).await
+}
+
+/// Gives every member device our sender key, then posts the entry `build` makes to
+/// `/api/e2ee/pc/group/<kind>`. Returns the server's message id.
+async fn send_entry<T: Transport + 'static>(
+    live: &Live<T>,
+    group: &str,
+    kind: E2eeKind,
+    client_id: i64,
+    build: &mut (dyn FnMut(&mut Enc<'_>) -> zalo_e2ee::Result<Entry> + Send),
+) -> Result<MsgId, String> {
     if let E2eeStatus::NotReady(why) = live.e2ee.status() {
         return Err(why);
     }
@@ -255,24 +346,23 @@ pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
         }
     }
     for (uid, d) in &targets {
-        let kind = if live.e2ee.store().has_sender_key(group, uid, *d) {
+        let init = if live.e2ee.store().has_sender_key(group, uid, *d) {
             group_init::RESPONSE
         } else {
             group_init::REINIT
         };
-        send_key(live, group, uid, *d, kind, false).await;
+        send_key(live, group, uid, *d, init, false).await;
     }
     let entry = {
         let mut store = live.e2ee.store();
         let uid = live.uid.clone();
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
-        let e = outgoing::group_text(&mut enc, text, None, group, client_id)
-            .map_err(|e| format!("cannot encrypt: {e}"))?;
+        let e = build(&mut enc).map_err(|e| format!("cannot encrypt: {e}"))?;
         live.e2ee.save(&store);
         e
     };
     let call = SendE2eeGroup {
-        kind: E2eeKind::Sms,
+        kind,
         entry_json: entry.to_json(),
     };
     let req = call.request().map_err(|e| e.to_string())?;

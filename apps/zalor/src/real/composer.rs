@@ -259,6 +259,21 @@ pub(super) fn client_id(local_id: LocalId) -> i64 {
     i64::try_from(local_id.0).unwrap_or(i64::MAX)
 }
 
+/// The plaintext quote fields of an encrypted reply; the owner's global id is filled by the
+/// sender.
+fn quote_fields(w: &QuoteWire) -> zalo_e2ee::outgoing::QuoteFields {
+    zalo_e2ee::outgoing::QuoteFields {
+        msg: w.text.clone(),
+        attach: w.attach.clone().unwrap_or_default(),
+        owner_name: String::new(),
+        owner_global_id: String::new(),
+        msg_id: w.msg_id.clone(),
+        cli_msg_id: w.cli_msg_id.clone(),
+        msg_type: w.msg_type,
+        ts: w.ts,
+    }
+}
+
 /// [`send_rich`] in an E2EE chat: the same text, styles and quote, encrypted per device.
 async fn send_rich_e2ee<T: Transport + 'static>(
     live: &Live<T>,
@@ -274,16 +289,7 @@ async fn send_rich_e2ee<T: Transport + 'static>(
         return super::e2ee::send_styled(live, peer, client_id, message, props.as_deref()).await;
     };
     let w = quote_wire(live, None, &q);
-    let fields = zalo_e2ee::outgoing::QuoteFields {
-        msg: w.text.clone(),
-        attach: w.attach.clone().unwrap_or_default(),
-        owner_name: String::new(),
-        owner_global_id: String::new(),
-        msg_id: w.msg_id.clone(),
-        cli_msg_id: w.cli_msg_id.clone(),
-        msg_type: w.msg_type,
-        ts: w.ts,
-    };
+    let fields = quote_fields(&w);
     super::e2ee::attach::send_quote(
         live,
         peer,
@@ -324,6 +330,25 @@ async fn send_rich<T: Transport + 'static>(
     let message = text.text.clone();
     if kind == ThreadKind::User && super::e2ee::attach::is_peer(&live, &id) {
         let result = send_rich_e2ee(&live, &id, client_id, &message, styles, quote).await;
+        return e2ee_ack(&live, conv, local_id, result);
+    }
+    if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(&live, &id) {
+        let props = (!styles.is_empty())
+            .then(|| zalo_client::api::composer::TextProperties { styles, ver: 0 }.to_json());
+        let quote = quote.map(|q| {
+            let w = quote_wire(&live, Some(&id), &q);
+            (w.owner.clone(), quote_fields(&w))
+        });
+        let result = super::e2ee::group::send_rich(
+            &live,
+            &id,
+            client_id,
+            &message,
+            props.as_deref(),
+            &wire_mentions(&text.mentions),
+            quote,
+        )
+        .await;
         return e2ee_ack(&live, conv, local_id, result);
     }
     let ttl = live.ttl_of(kind, &id);
@@ -425,6 +450,11 @@ async fn send_sticker<T: Transport + 'static>(
             sticker_ref.kind,
         )
         .await;
+        return e2ee_ack(&live, conv, local_id, result);
+    }
+    if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(&live, &id) {
+        let numbers = (sticker_ref.id, sticker_ref.cate_id, sticker_ref.kind);
+        let result = super::e2ee::group::send_sticker(&live, &id, client_id, numbers).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
     let ttl = live.ttl_of(kind, &id);

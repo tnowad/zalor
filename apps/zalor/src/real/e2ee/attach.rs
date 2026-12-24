@@ -25,6 +25,28 @@ pub(in crate::real) fn peer<T: Transport + 'static>(live: &Live<T>, dest: &Dest)
     (!dest.group && live.e2ee.is_peer(&dest.id)).then(|| dest.id.clone())
 }
 
+/// Whether `dest` is an encrypted chat, 1-1 or group: what has no encrypted form must not be
+/// sent there.
+pub(in crate::real) fn encrypted<T: Transport + 'static>(live: &Live<T>, dest: &Dest) -> bool {
+    if dest.group {
+        encrypted_group(live, &dest.id)
+    } else {
+        live.e2ee.is_peer(&dest.id)
+    }
+}
+
+/// Whether `group` is an encrypted group.
+pub(in crate::real) fn encrypted_group<T: Transport + 'static>(
+    live: &Live<T>,
+    group: &str,
+) -> bool {
+    live.e2ee.store().is_group(group)
+}
+
+/// What is said when photos or files are sent to an encrypted group.
+pub(in crate::real) const NO_GROUP_MEDIA: &str =
+    "photos, videos and files cannot be sent in an end-to-end encrypted group yet";
+
 /// Whether `peer` is on E2EE.
 pub(in crate::real) fn is_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) -> bool {
     live.e2ee.is_peer(peer)

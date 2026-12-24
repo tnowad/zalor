@@ -62,6 +62,8 @@ pub enum E2eeKind {
     Photo,
     /// 16005.
     File,
+    /// 16111, groups only.
+    Mention,
 }
 
 impl E2eeKind {
@@ -72,6 +74,7 @@ impl E2eeKind {
             Self::Quote => "quote",
             Self::Photo => "photo",
             Self::File => "file",
+            Self::Mention => "mention",
         }
     }
 }

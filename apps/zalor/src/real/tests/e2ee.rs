@@ -644,6 +644,60 @@ fn group_sender_keys_messages_and_sends() {
         .group_decrypt("g1", UID, 2, p["message"].as_str().unwrap())
         .unwrap();
     assert_eq!(plain, "trả lời nhóm".as_bytes());
+
+    // A sticker goes encrypted too, never to the plain group endpoint.
+    h.http.push_ok(
+        &url::<GetGroupInfo>(),
+        200,
+        &ok(&json!({"gridInfoMap": {"g1": {"groupId": "g1", "memVerList": [format!("{UID}_0"), format!("{MEMBER}_0")]}}})),
+    );
+    let sticker_url = group_url.replace("/sms", "/sticker");
+    h.http
+        .push_ok(&sticker_url, 200, &ok(&json!({"msgId": "991"})));
+    let command = h
+        .state
+        .send_sticker(
+            &g1(),
+            zalor_model::StickerInfo {
+                id: 46_990,
+                cate_id: 10_420,
+                kind: 7,
+                ..zalor_model::StickerInfo::default()
+            },
+            zalor_model::StickerSource::Panel,
+            Timestamp(1_800_000_000_700),
+        )
+        .unwrap();
+    h.send(command);
+    // Devices are asked again: ours (there are none), then the member's.
+    answer(&h, &mut conn, 541, &json!({"err": 0, "keys": []}));
+    answer(
+        &h,
+        &mut conn,
+        541,
+        &json!({"err": 0, "keys": [{"uid": MEMBER, "err": 0, "keys": [bundle_item(&member)]}]}),
+    );
+    let sent = h.requests_to(&sticker_url, 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["grid"], "g1");
+    let id = member
+        .group_decrypt("g1", UID, 2, p["stickerId"].as_str().unwrap())
+        .unwrap();
+    assert_eq!(zalo_e2ee::content::number_from(&id), Some(46_990));
+
+    // What has no encrypted form is refused, not sent in the clear.
+    let local_id = zalor_model::LocalId(1_800_000_000_800);
+    h.send(Command::Attach(
+        zalor_model::AttachCommand::SendContactCard {
+            conv: g1(),
+            local_id,
+            contact: zalor_model::UserId::new(MEMBER),
+        },
+    ));
+    h.run_until("the refusal", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::SendFailed { local_id: l, .. } if *l == local_id))
+    });
     let _ = SendE2eeGroup {
         kind: zalo_client::api::e2ee::E2eeKind::Sms,
         entry_json: String::new(),

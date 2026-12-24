@@ -468,6 +468,8 @@ async fn send_text<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let sent = if kind == ThreadKind::User && super::e2ee::attach::is_peer(live, id) {
         return composer::send_text_e2ee(live, id, client_id, text).await;
+    } else if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(live, id) {
+        return super::e2ee::group::send_encrypted(live, id, client_id, text).await;
     } else if kind == ThreadKind::Group {
         let call = SendGroupText {
             client_id,

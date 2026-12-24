@@ -454,8 +454,12 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
 | storage | Keyring-sealed store (§10). |
 | UI | A lock after the name (grey when ready, amber when not), the notice under the header; notices are i18n keys (English and Vietnamese). |
 
-Not done: E2EE in groups beyond plain text (photos, stickers, mentions, replies in groups go
-plain or fail); 1-1 mentions (PC has none); thumbnails for E2EE photos (zalor uses the photo
+In encrypted groups zalor sends texts (with styles), mentions (`group/mention`: each `uid`
+becomes an encrypted `gUid`), replies (`group/quote`) and stickers (`group/sticker`) encrypted;
+a link goes as its text. Photos, videos, files, voice, GIFs and cards are refused there (never
+sent in the clear): the group form of the photo and file params is not certain enough.
+
+Not done: E2EE photos and files in groups; 1-1 mentions (PC has none); thumbnails for E2EE photos (zalor uses the photo
 itself as its thumbnail, PC uploads a separate encrypted thumbnail); voice, GIF, contact-card and bank-card sends (refused, never sent in the
 clear); video sends (a video goes as an encrypted file);
 resend requests (`err`/`retry_key` in delivered receipts, 553 handling) — a message zalor cannot
