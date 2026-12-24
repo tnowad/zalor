@@ -166,6 +166,17 @@ pub fn zalo_only(url: &str) -> String {
     format!("{bare}#{ZALO_ONLY}")
 }
 
+/// What is asked of the server for a media download that no press asked for, or for one whose
+/// first address is Zalo's: such a download keeps to Zalo's hosts on every redirect. Another
+/// site's address, which only a press fetches, is left as it is.
+pub fn keep_on_zalo(target: &str) -> String {
+    if is_zalo_media(target) {
+        zalo_only(target)
+    } else {
+        target.to_owned()
+    }
+}
+
 /// Whether `url` is an https address of one of Zalo's own domains, the ones a client fetches
 /// from without asking (the official client's widget documents come from `zadn.vn`,
 /// docs/re/pc-network.md).

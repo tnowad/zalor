@@ -18,7 +18,7 @@ pub use parse::{Child, Doc, Node, parse};
 use parse::{Dim, color, dim, parse_css, sides};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
-use std::panic::catch_unwind;
+use zalo_redact::catching;
 use std::sync::Arc;
 
 use egui::epaint::text::TextWrapping;
@@ -483,7 +483,7 @@ pub fn after_frame(state: &mut State) -> Vec<Command> {
                     // the card keeps its fallback text.
                     let parsed = std::str::from_utf8(bytes)
                         .ok()
-                        .and_then(|html| catch_unwind(|| parse(html)).ok().flatten());
+                        .and_then(|html| catching(|| parse(html)).ok().flatten());
                     let entry = parsed.map_or(Entry::Failed, |d| Entry::Ready(Arc::new(d)));
                     if matches!(entry, Entry::Ready(_)) {
                         r.revision += 1;

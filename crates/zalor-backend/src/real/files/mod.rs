@@ -71,9 +71,31 @@ pub(super) fn reporter<T: Transport + 'static>(
     }
 }
 
+/// [`fetch`] for a download no press asked for (auto-download, the files of an export): only
+/// from Zalo, redirects included. Anything else would tell whoever sent the message that it
+/// arrived, and from where.
+pub(super) async fn fetch_unasked<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+) -> Result<Vec<u8>, String> {
+    if !zalor_model::links::is_zalo_media(url) {
+        return Err("not from Zalo: only a press downloads it".to_owned());
+    }
+    // The key of an E2EE file is in the query, which this keeps.
+    fetch_as(live, url, true).await
+}
+
 pub(super) async fn fetch<T: Transport + 'static>(
     live: &Live<T>,
     url: &str,
+) -> Result<Vec<u8>, String> {
+    fetch_as(live, url, false).await
+}
+
+async fn fetch_as<T: Transport + 'static>(
+    live: &Live<T>,
+    url: &str,
+    unasked: bool,
 ) -> Result<Vec<u8>, String> {
     // An E2EE file (`?e2esession=<key>`) is fetched without its key and decrypted.
     let (target, key) = super::e2ee::media_target(url)?;
@@ -82,6 +104,11 @@ pub(super) async fn fetch<T: Transport + 'static>(
         done,
         total,
     });
+    let target = if unasked {
+        zalor_model::links::zalo_only(&target)
+    } else {
+        target
+    };
     let body = fetch_plain(live, &target, &progress).await?;
     super::e2ee::media_plain(key.as_ref(), body)
 }
@@ -317,7 +344,9 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         // A video of an E2EE chat (`?e2esession=<key>`) is fetched without its key and
         // decrypted in place once it is all here.
         let (target, key) = super::e2ee::media_target(&url)?;
-        let parsed = url::Url::parse(&target).map_err(|e| format!("bad URL: {e}"))?;
+        // A video can play by itself: a redirect does not take it from Zalo to another site.
+        let parsed = url::Url::parse(&zalor_model::links::keep_on_zalo(&target))
+            .map_err(|e| format!("bad URL: {e}"))?;
         if !matches!(parsed.scheme(), "https" | "http") {
             return Err(format!("unsupported scheme {}", parsed.scheme()));
         }

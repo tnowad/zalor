@@ -11,7 +11,8 @@
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader};
+use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat};
+use zalor_ui::picture;
 use zalo_client::api::upload::{
     PHOTO_MAX_BYTES, PHOTO_MAX_DIMENSION, PHOTO_MAX_INPUT_BYTES, PHOTO_MAX_INPUT_DIMENSION,
     PHOTO_QUALITY_STEP, PHOTO_START_QUALITY,
@@ -37,28 +38,24 @@ pub struct Prepared {
     pub gif: bool,
 }
 
-/// The most pixels of a picture to send: its samples are held whole while it is resized, and an
-/// allocation that fails aborts the app, whatever a file of a few bytes claims.
-const MAX_INPUT_PIXELS: u64 = 200_000_000;
-
 /// Prepares `bytes` (any format `image` reads) named `name`, at HD size with `hd`.
 pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     if bytes.len() as u64 > PHOTO_MAX_INPUT_BYTES {
         return Err(zalor_ui::i18n::t("err.photo_bytes").to_owned());
     }
-    let reader = ImageReader::new(Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?;
-    let format = reader.format();
-    let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
+    // The app's one way in for pictures from outside: what a file claims is checked before
+    // anything is allocated for it (a file received and sent on can claim anything).
+    let bounds = picture::Bounds {
+        side: PHOTO_MAX_INPUT_DIMENSION,
+        ..picture::OWN
+    };
+    let format = image::guess_format(bytes).ok();
+    let mut decoder = picture::decoder_within(bytes, bounds).map_err(|e| match e {
+        picture::Error::TooLarge { .. } => zalor_ui::i18n::t("err.photo_pixels").to_owned(),
+        picture::Error::Bad(e) => e.to_string(),
+    })?;
     let orientation = decoder.orientation().ok();
     let (w, h) = decoder.dimensions();
-    if w > PHOTO_MAX_INPUT_DIMENSION
-        || h > PHOTO_MAX_INPUT_DIMENSION
-        || u64::from(w) * u64::from(h) > MAX_INPUT_PIXELS
-    {
-        return Err(zalor_ui::i18n::t("err.photo_pixels").to_owned());
-    }
     if format == Some(ImageFormat::Gif) {
         if bytes.len() as u64 > GIF_MAX_BYTES {
             return Err("GIFs over 3 MB cannot be sent as photos; send it as a file".into());

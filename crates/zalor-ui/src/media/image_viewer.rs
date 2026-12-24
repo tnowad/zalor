@@ -519,8 +519,11 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             // The picture: full size when decoded, the percent of the download meanwhile.
             let turns = v.turns[v.index];
             // Opening the viewer on a picture is asking to see it.
-            if media::held(ctx, &item.url) {
-                media::allow(ctx, &item.url);
+            // The small one too, or its tile stays blank after the picture was seen.
+            for url in [&item.url, &item.thumb_url] {
+                if media::held(ctx, url) {
+                    media::allow(ctx, url);
+                }
             }
             let texture = media::full_texture(ctx, state, &item.url);
             match texture {

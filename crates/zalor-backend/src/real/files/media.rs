@@ -146,6 +146,8 @@ pub(in crate::real) async fn fetch_media<T: Transport + 'static>(live: Arc<Live<
     };
     // The disk cache holds the body as served (still encrypted for an E2EE file).
     let cache = media_cache::MediaCache::global();
+    // Pictures load by themselves: a redirect does not take them from Zalo to another site.
+    let target = zalor_model::links::keep_on_zalo(&target);
     let result = fetch_body(&live, cache, &url, &target)
         .await
         .and_then(|body| e2ee::media_plain(key.as_ref(), body));
