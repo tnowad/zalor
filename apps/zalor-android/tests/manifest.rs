@@ -26,3 +26,36 @@ fn nothing_is_backed_up_or_transferred() {
         assert!(rules.contains(r#"<exclude domain="external" path="." />"#));
     }
 }
+
+/// A recreated activity restarts the process (the event loop cannot be made twice), which drops
+/// the connection and a running call: the changes a phone makes by itself are all handled.
+#[test]
+fn configuration_changes_do_not_recreate_the_activity() {
+    let handled = MANIFEST
+        .split_once("android:configChanges=\"")
+        .and_then(|(_, rest)| rest.split_once('"'))
+        .map(|(list, _)| list.split('|').collect::<Vec<_>>())
+        .expect("configChanges");
+    for change in [
+        "orientation",
+        "screenSize",
+        "smallestScreenSize",
+        "screenLayout",
+        "keyboard",
+        "keyboardHidden",
+        "navigation",
+        "uiMode",
+        "density",
+        "fontScale",
+        "fontWeightAdjustment",
+        "locale",
+        "layoutDirection",
+        "grammaticalGender",
+        "mcc",
+        "mnc",
+        "touchscreen",
+        "colorMode",
+    ] {
+        assert!(handled.contains(&change), "{change}");
+    }
+}
