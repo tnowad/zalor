@@ -124,11 +124,7 @@ impl<'a> Switch<'a> {
 
     fn paint(&self, ui: &Ui, rect: Rect) {
         let p = theme::palette(ui);
-        let off = if ui.visuals().dark_mode {
-            p.text_secondary
-        } else {
-            Color32::from_gray(0xb5)
-        };
+        let off = off_track(ui.visuals().dark_mode);
         let mut track = if self.on { p.primary_fill } else { off };
         let mut knob_fill = Color32::WHITE;
         let painter = ui.painter();
@@ -154,6 +150,16 @@ impl<'a> Switch<'a> {
             rect.center().y,
         );
         painter.circle_filled(knob, 6.5, knob_fill);
+    }
+}
+
+/// The track of a switch that is off: 3:1 against the white knob and against the page, in
+/// both themes (position and colour both say which way it is).
+pub(crate) fn off_track(dark: bool) -> Color32 {
+    if dark {
+        Color32::from_rgb(0x6b, 0x72, 0x80)
+    } else {
+        Color32::from_rgb(0x8a, 0x8f, 0x98)
     }
 }
 
