@@ -119,6 +119,14 @@ pub struct NotifyPrefs {
     pub dnd: DoNotDisturb,
     /// No message notifications while the desktop's own do-not-disturb is on (calls still ring).
     pub follow_system_dnd: bool,
+    /// Notify about messages in 1-1 chats (friend requests always follow [`Self::enabled`] only).
+    pub direct: bool,
+    /// Notify about messages in groups.
+    pub groups: bool,
+    /// With [`Self::preview`], put the text of 1-1 messages in the notification.
+    pub preview_direct: bool,
+    /// With [`Self::preview`], put the text of group messages in the notification.
+    pub preview_groups: bool,
 }
 
 impl Default for NotifyPrefs {
@@ -126,6 +134,10 @@ impl Default for NotifyPrefs {
         Self {
             enabled: true,
             sound: true,
+            direct: true,
+            groups: true,
+            preview_direct: true,
+            preview_groups: true,
             preview: true,
             calls: true,
             muted_mentions: true,

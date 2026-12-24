@@ -474,6 +474,10 @@ pub(crate) fn notifications(
             muted_mentions,
             dnd,
             follow_system_dnd,
+            direct,
+            groups,
+            preview_direct,
+            preview_groups,
         } = &mut prefs.notify;
         switch(
             ui,
@@ -483,6 +487,8 @@ pub(crate) fn notifications(
             true,
         );
         let on = *enabled;
+        switch(ui, direct, t("settings.notify_direct"), None, on);
+        switch(ui, groups, t("settings.notify_groups"), None, on);
         switch(ui, sound, t("settings.notify_sound"), None, on);
         switch(
             ui,
@@ -490,6 +496,21 @@ pub(crate) fn notifications(
             t("settings.notify_preview"),
             Some(t("settings.notify_preview_hint")),
             on,
+        );
+        let previews = on && *preview;
+        switch(
+            ui,
+            preview_direct,
+            t("settings.notify_preview_direct"),
+            None,
+            previews && *direct,
+        );
+        switch(
+            ui,
+            preview_groups,
+            t("settings.notify_preview_groups"),
+            None,
+            previews && *groups,
         );
         switch(
             ui,

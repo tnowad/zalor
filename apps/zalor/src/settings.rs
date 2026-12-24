@@ -48,6 +48,12 @@ pub struct Settings {
     pub dnd: zalor_ui::DoNotDisturb,
     /// No message notifications while the desktop's own Do Not Disturb is on.
     pub follow_system_dnd: bool,
+    /// Notify about messages in 1-1 chats, and in groups.
+    pub notify_direct: bool,
+    pub notify_groups: bool,
+    /// With `show_preview`, the message text in 1-1 and in group notifications.
+    pub preview_direct: bool,
+    pub preview_groups: bool,
     /// Do not disturb until this time (ms since the epoch), set from the tray: one hour, until
     /// tomorrow morning, or `mute::FOREVER` ("Mute all"). 0 is off.
     pub dnd_until_ms: i64,
@@ -128,6 +134,10 @@ impl Settings {
                 muted_mentions: self.notify_muted_mentions,
                 dnd: self.dnd,
                 follow_system_dnd: self.follow_system_dnd,
+                direct: self.notify_direct,
+                groups: self.notify_groups,
+                preview_direct: self.preview_direct,
+                preview_groups: self.preview_groups,
             },
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
@@ -169,6 +179,10 @@ impl Settings {
         self.notify_muted_mentions = prefs.notify.muted_mentions;
         self.dnd = prefs.notify.dnd;
         self.follow_system_dnd = prefs.notify.follow_system_dnd;
+        self.notify_direct = prefs.notify.direct;
+        self.notify_groups = prefs.notify.groups;
+        self.preview_direct = prefs.notify.preview_direct;
+        self.preview_groups = prefs.notify.preview_groups;
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
@@ -239,6 +253,10 @@ impl Default for Settings {
             close_to_tray: true,
             notifications: true,
             show_preview: true,
+            notify_direct: true,
+            notify_groups: true,
+            preview_direct: true,
+            preview_groups: true,
             ui_zoom_percent: 100,
             chat_list_width: 345,
             sidebar_collapsed: false,
@@ -431,6 +449,10 @@ mod tests {
             close_to_tray: false,
             notifications: true,
             show_preview: false,
+            notify_direct: false,
+            notify_groups: true,
+            preview_direct: true,
+            preview_groups: false,
             ui_zoom_percent: 120,
             chat_list_width: 360,
             sidebar_collapsed: true,

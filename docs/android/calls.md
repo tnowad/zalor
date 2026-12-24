@@ -43,7 +43,7 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 
 ## C. Notifications
 
-- [ ] Separate switches and previews for 1-1 and group messages — ❌ — zalor has one master switch and one preview switch — S — yes — setting_chat_11_title, setting_noti_group_title, setting_preview_chat_11_title
+- [x] Separate switches and previews for 1-1 and group messages — ✅ — under the master and preview switches in Settings > Notifications, kept on this device — S — yes — setting_chat_11_title, setting_noti_group_title, setting_preview_chat_11_title
 - [ ] Mute a conversation but keep exceptions (@me, @all, reminders) — 🟡 — zalor has one global "mentions in muted groups" switch. Whether exceptions are server-side was not traced — M — yes — str_mute_chat_advance_except_*
 - [ ] Reaction notifications ("X reacted to your photo") — ❌ — no reaction toast in `notify.rs` — S — yes — str_noti_reaction_content*
 - [ ] Mute call notifications from chosen friends — ❌ — list in settings, plus a suggestion banner to mute a caller; zalor has the global switch only — S — yes — str_call_setting_notif_except*, SettingMutedCallersView
