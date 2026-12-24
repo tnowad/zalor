@@ -298,7 +298,12 @@ pub(crate) fn parse_http_date(s: &str) -> Option<u64> {
         }
     }
     let (day, month, year) = (day?, month?, year?);
-    if time.len() != 3 || !(1..=31).contains(&day) || year < 1970 {
+    // Bounded so that the arithmetic below cannot overflow.
+    if time.len() != 3
+        || !(1..=31).contains(&day)
+        || !(1970..=9999).contains(&year)
+        || time.iter().any(|&t| t > 60)
+    {
         return None;
     }
     let days = days_from_civil(year, month, day);
@@ -428,5 +433,16 @@ mod tests {
         // A host without a dot may still name itself.
         jar.store_set_cookie(&u("http://localhost/"), "a=1; Domain=localhost");
         assert_eq!(jar.get(&u("http://localhost/"), "a").as_deref(), Some("1"));
+    }
+
+    #[test]
+    fn huge_dates_do_not_overflow() {
+        for s in [
+            "Thu, 01 Jan 18446744073709551615 00:00:00 GMT",
+            "Thu, 01 Jan 2030 18446744073709551615:00:00 GMT",
+            "Thu, 01 Jan 2030 00:00:18446744073709551615 GMT",
+        ] {
+            assert_eq!(parse_http_date(s), None, "{s}");
+        }
     }
 }
