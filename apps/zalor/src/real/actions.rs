@@ -471,10 +471,11 @@ async fn add_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, u
                 .cloned()
                 .collect();
             live.emit(ClientEvent::MembersAdded {
-                conv,
+                conv: conv.clone(),
                 added,
                 refused: result.refused(),
             });
+            super::conv_notices::pending_members(&live, &conv, &result.error_data);
         }
         Err(e) => live.emit(ClientEvent::Error {
             message: format!("Could not add the members: {e}"),

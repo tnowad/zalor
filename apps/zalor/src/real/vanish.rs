@@ -211,6 +211,9 @@ fn failure_text<T: Transport + 'static>(
 
 /// A `conv_settings` control: `update_ttl` (another device, or the other side, changed it).
 pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
+    if c.act == "update_block_sharing" {
+        return super::conv_notices::block_sharing(live, c);
+    }
     if c.act != "update_ttl" {
         log::debug!("conv_settings control not handled: {}", c.act);
         return;

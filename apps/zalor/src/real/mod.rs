@@ -43,6 +43,7 @@ mod cloud_segments;
 mod composer;
 mod connection;
 mod contacts;
+mod conv_notices;
 pub(crate) mod download_index;
 mod draft_store;
 mod e2ee;

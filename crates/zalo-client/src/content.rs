@@ -736,6 +736,7 @@ pub fn english_phrase(key: &str, args: &[(&str, &str)]) -> String {
         "event.unpinned" => "{actor} unpinned a message",
         "event.pin_updated" => "{actor} updated a pinned message",
         "event.board" => "{actor} updated the group board",
+        "event.community" => "Group has been upgraded to community",
         other => other,
     };
     args.iter()
@@ -745,7 +746,7 @@ pub fn english_phrase(key: &str, args: &[(&str, &str)]) -> String {
 }
 
 /// Every phrase key [`group_event_text_with`] may ask its translator for.
-pub const GROUP_EVENT_KEYS: [&str; 22] = [
+pub const GROUP_EVENT_KEYS: [&str; 23] = [
     "event.you",
     "event.you_lower",
     "event.someone",
@@ -768,6 +769,7 @@ pub const GROUP_EVENT_KEYS: [&str; 22] = [
     "event.unpinned",
     "event.pin_updated",
     "event.board",
+    "event.community",
 ];
 
 /// A group control event as a system line ("Lan joined the group"), in English. See
@@ -894,6 +896,7 @@ pub fn group_event_text_with(
         "unpin_topic" => phrase("event.unpinned", &by_actor),
         "update_pin_topic" => phrase("event.pin_updated", &by_actor),
         "update_board" | "update_topic" => phrase("event.board", &by_actor),
+        "group_type" => phrase("event.community", &[]),
         _ => return None,
     })
 }
