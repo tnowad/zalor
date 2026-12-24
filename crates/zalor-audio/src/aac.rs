@@ -156,8 +156,12 @@ pub fn audio_specific_config(track: &mp4::Mp4Track) -> Result<[u8; 2], DecodeErr
 pub fn m4a(bytes: &[u8]) -> Result<Pcm, DecodeError> {
     let size = bytes.len() as u64;
     // What the reader trusts is checked first.
-    crate::mp4_guard::check_mp4(&mut Cursor::new(bytes), size)
+    let steps = crate::mp4_guard::check_mp4(&mut Cursor::new(bytes), size)
         .map_err(|_| DecodeError::Damaged("bad MP4 file"))?;
+    // Every sample is read here, one after the other.
+    if steps > crate::mp4_guard::MAX_STEPS_AT_ONCE {
+        return Err(DecodeError::Damaged("sample tables too slow to read"));
+    }
     let mut mp4 = mp4::Mp4Reader::read_header(Cursor::new(bytes), size)
         .map_err(|_| DecodeError::Damaged("bad MP4 header"))?;
     let track_id = mp4

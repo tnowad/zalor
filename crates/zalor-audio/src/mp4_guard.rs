@@ -12,8 +12,10 @@ const MAX_BOXES: u32 = 50_000;
 /// Samples of one track: over nine hours of video at 60 pictures a second.
 pub const MAX_SAMPLES: u64 = 2_000_000;
 /// The reader walks the sample tables again for every sample: the most steps that may add up
-/// to (samples times the longest table, or the samples of one chunk).
-const MAX_STEPS: u64 = 4_000_000_000;
+/// to for a file whose samples are all read in one go (a sound file). A video is read one
+/// sample at a time, where the limit on the samples already keeps each walk short: a long one
+/// adds up to far more steps than this and plays well.
+pub(crate) const MAX_STEPS_AT_ONCE: u64 = 4_000_000_000;
 
 struct Walk<'a, R> {
     file: &'a mut R,
@@ -70,12 +72,19 @@ impl<R: Read + Seek> Walk<'_, R> {
     }
 
     /// The count of a table whose entries are `each` bytes, after `before` bytes of the box.
+    /// The reader goes through such a table from its start for a sample.
     fn table(&mut self, at: u64, end: u64, before: u64, each: u64) -> Result<u64, &'static str> {
+        let count = self.indexed(at, end, before, each)?;
+        self.longest = self.longest.max(count);
+        Ok(count)
+    }
+
+    /// A table the reader only looks single entries up in.
+    fn indexed(&mut self, at: u64, end: u64, before: u64, each: u64) -> Result<u64, &'static str> {
         let count = u64::from(self.u32(at + before)?);
         if count > MAX_SAMPLES || count * each > (end - at).saturating_sub(before + 4) {
             return Err("a table is larger than its box");
         }
-        self.longest = self.longest.max(count);
         Ok(count)
     }
 
@@ -155,7 +164,7 @@ impl<R: Read + Seek> Walk<'_, R> {
                     .samples
                     .max(u64::from(self.u32(at + 8)?).min(MAX_SAMPLES));
                 if self.u32(at + 4)? == 0 {
-                    let count = self.table(at, end, 8, 4)?;
+                    let count = self.indexed(at, end, 8, 4)?;
                     for i in 0..count {
                         if u64::from(self.u32(at + 12 + i * 4)?) > self.len {
                             return Err("a sample larger than the file");
@@ -184,8 +193,9 @@ impl<R: Read + Seek> Walk<'_, R> {
 }
 
 /// Refuses a file that the `mp4` crate cannot read safely. `len` is the file's length; the
-/// reader is left anywhere.
-pub fn check_mp4(file: &mut (impl Read + Seek), len: u64) -> Result<(), &'static str> {
+/// reader is left anywhere. Returns how many steps reading every sample takes, for who does
+/// that in one go ([`MAX_STEPS_AT_ONCE`]).
+pub fn check_mp4(file: &mut (impl Read + Seek), len: u64) -> Result<u64, &'static str> {
     let mut walk = Walk {
         file,
         len,
@@ -194,8 +204,47 @@ pub fn check_mp4(file: &mut (impl Read + Seek), len: u64) -> Result<(), &'static
         longest: 0,
     };
     walk.boxes(0, len, 0)?;
-    if walk.samples.saturating_mul(walk.longest.min(walk.samples)) > MAX_STEPS {
-        return Err("sample tables too slow to read");
+    Ok(walk
+        .samples
+        .saturating_mul(walk.longest.min(walk.samples)))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::io::Cursor;
+
+    use super::*;
+
+    fn boxed(kind: &[u8; 4], body: &[u8]) -> Vec<u8> {
+        let mut out = u32::try_from(body.len() + 8).unwrap().to_be_bytes().to_vec();
+        out.extend_from_slice(kind);
+        out.extend_from_slice(body);
+        out
     }
-    Ok(())
+
+    /// The header of a video of `samples` pictures, each with its own composition offset, as
+    /// phones write one with B-frames.
+    fn long_video(samples: u32) -> Vec<u8> {
+        let words = |w: &[u32]| w.iter().flat_map(|w| w.to_be_bytes()).collect::<Vec<u8>>();
+        let mut stsz = words(&[0, 0, samples]);
+        stsz.extend(words(&vec![1; samples as usize]));
+        let mut ctts = words(&[0, samples]);
+        for _ in 0..samples {
+            ctts.extend(words(&[1, 0]));
+        }
+        let mut stbl = boxed(b"stsz", &stsz);
+        stbl.extend(boxed(b"ctts", &ctts));
+        for kind in [b"stbl", b"minf", b"mdia", b"trak", b"moov"] {
+            stbl = boxed(kind, &stbl);
+        }
+        stbl
+    }
+
+    /// An hour of video at 30 pictures a second is not refused.
+    #[test]
+    fn a_long_video_passes() {
+        let file = long_video(108_000);
+        let steps = check_mp4(&mut Cursor::new(&file), file.len() as u64).unwrap();
+        assert!(steps > MAX_STEPS_AT_ONCE);
+    }
 }
