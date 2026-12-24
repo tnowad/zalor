@@ -5,9 +5,9 @@ classes under jadx/sources. "free"/"server side" marked [I] where inferred. Noth
 
 ## Multi-account and logged-in devices
 
-- [ ] Remember several accounts and switch quickly — ❌ — Android: "Add account", switch sheet, max N, password required to add, "back up before switching" prompt; zalor: one session, keyring already keyed by uid (parity.md §1) — L — yes — str_header_switch_account, str_add_account, str_max_switch_account, str_btn_dialog_set_pass_switch_account. FLAG: ban risk (several accounts from one client)
-- [ ] Logged-in devices list, log out one device, log out all others — ❌ — Android Settings > Account security; zalor has none (parity.md ⛔ only because PC lacks it) — M — adapted (Android uses its binary socket; whether the web/PC session may call these is untested) — str_history_login, str_logout_all_success, ui/zviews/LoginDevicesView; socket cmd 1980 list, 1981 action (defpackage/gfv Z0/m0)
-- [ ] Report a logged-in device while logging it out — ❌ — the device then gets a security question at next login — S — adapted — str_checkbox_report_device, str_content_popup_report_device; cmd 1981 mode arg 1/2. FLAG: security action on the account
+- [ ] Remember several accounts and switch quickly — ❌ — Android: "Add account", switch sheet, max N, password required to add, "back up before switching" prompt; zalor: one session, keyring already keyed by uid (parity.md §1) — L — yes — str_header_switch_account, str_add_account, str_max_switch_account, str_btn_dialog_set_pass_switch_account. FLAG: ban risk (several accounts from one client) — NOT BUILT, needs user decision (ban risk). Work it would take: several stored sessions (today one session file, keyring by uid), a sign-out that keeps the account's data, and per-account queue cursors and sync key, which are shared files today
+- [ ] Logged-in devices list, log out one device, log out all others — ❌ — Android Settings > Account security; zalor has none (parity.md ⛔ only because PC lacks it) — M — adapted (Android uses its binary socket; whether the web/PC session may call these is untested) — str_history_login, str_logout_all_success, ui/zviews/LoginDevicesView; socket cmd 1980 list, 1981 action (defpackage/gfv Z0/m0) — NOT BUILT: Android uses binary socket commands; no web/PC endpoint is known
+- [ ] Report a logged-in device while logging it out — ❌ — the device then gets a security question at next login — S — adapted — str_checkbox_report_device, str_content_popup_report_device; cmd 1981 mode arg 1/2. FLAG: security action on the account — NOT BUILT: same socket commands
 - [ ] Manage trusted companions as the primary device (authorize, sign device list, remove) — ❌ — zalor implements only the companion side — L — android-only (primary phone role; overlaps login area) — NativeE2ee.NativeAddNewTrustDevice/RemoveTrustDevice, libzproto_trust_ffi, defpackage/fkr. FLAG: getting it wrong can unlink the user's devices
 
 ## My Documents (free part)
@@ -90,3 +90,7 @@ libzproto_backup_wasm.md
 - No collection or quota endpoints were located, so those sizes are estimates.
 - DriveKeyPayload, DataProtectionCode and the /queue/mb request shapes were not examined.
 - Nothing found in this area handles government ID. Money: only the zCloud subscription.
+
+## Build status (android/cloud branch)
+
+Open lines without a note were not attempted in this round. Nothing writes to the server backup.
