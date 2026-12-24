@@ -818,3 +818,41 @@ fn a_scrolling_strip_brings_the_current_tab_into_view() {
         .unwrap();
     assert!(last.min.x >= 0.0 && last.max.x <= 320.0, "{last:?}");
 }
+
+#[test]
+fn a_one_letter_box_is_a_finger_wide_and_keeps_to_itself() {
+    const LABELS: [&str; 12] = ["i", "l", "1", ".", "i", "l", "1", ".", "i", "l", "1", "."];
+    let mut bench = Bench::new(320.0);
+    let row = |bench: &mut Bench| {
+        let mut rects = Vec::new();
+        bench.run(Vec::new(), |ui| {
+            rects.clear();
+            ui.horizontal_wrapped(|ui| {
+                for (i, label) in LABELS.into_iter().enumerate() {
+                    let id = Id::NULL.with(("narrow", i));
+                    let response = if i % 2 == 0 {
+                        Checkbox::new(id, false, label).show(ui)
+                    } else {
+                        radio::Radio::new(id, false, label).show(ui)
+                    };
+                    rects.push(response.rect);
+                }
+            });
+        });
+        rects
+    };
+    let mouse = row(&mut bench);
+    assert!(mouse.iter().all(|r| r.width() < 43.5), "{mouse:?}");
+
+    input_mode::set(&bench.ctx, InputMode::Touch);
+    let rects = row(&mut bench);
+    for (i, rect) in rects.iter().enumerate() {
+        assert!(rect.width() >= 43.5 && rect.height() >= 43.5, "{rect:?}");
+        assert!(rect.max.x <= 320.5, "{rect:?}");
+        for other in &rects[i + 1..] {
+            let shared = rect.intersect(*other);
+            assert!(!shared.is_positive(), "{rect:?} {other:?}");
+        }
+    }
+    assert!(rects[11].min.y > rects[0].min.y, "the row wraps: {rects:?}");
+}

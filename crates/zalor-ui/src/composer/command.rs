@@ -142,7 +142,7 @@ impl CommandStrip {
                                 .small()
                                 .color(p.text_secondary),
                         );
-                        egui::ScrollArea::horizontal().show(ui, |ui| {
+                        let scrolled = egui::ScrollArea::horizontal().show(ui, |ui| {
                             ui.horizontal(|ui| {
                                 ui.set_min_height(CELL.y);
                                 for gif in &gifs {
@@ -169,6 +169,7 @@ impl CommandStrip {
                                 }
                             });
                         });
+                        crate::components::scroll::finger_scroll(ui, &scrolled);
                     });
             });
         pick

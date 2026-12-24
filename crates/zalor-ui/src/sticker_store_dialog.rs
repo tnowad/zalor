@@ -6,6 +6,7 @@ use egui::{Context, Id, RichText, ScrollArea, Sense, Ui, vec2};
 use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerPack};
 
+use crate::components::scroll::finger_scroll;
 use crate::composer::Request;
 use crate::i18n::{t, tf};
 use crate::{modal, theme};
@@ -119,7 +120,7 @@ impl StickerStoreDialog {
             ui.add_space(24.0);
             return;
         }
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .id_salt(("zalor-sticker-store-list", self.page == Page::Mine))
             .max_height(380.0)
             .auto_shrink([false, true])
@@ -137,6 +138,7 @@ impl StickerStoreDialog {
                     );
                 }
             });
+        finger_scroll(ui, &scrolled);
         ui.add_space(8.0);
     }
 

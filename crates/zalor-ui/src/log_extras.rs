@@ -6,8 +6,11 @@ use chrono::NaiveDate;
 use egui::{Align2, Color32, CornerRadius, Galley, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{Attachment, AttachmentKind, Message, MessageBody};
 
+use crate::components::badge;
 use crate::i18n::t;
+use crate::input_mode;
 use crate::theme;
+use crate::tokens::text;
 
 /// Icons of the message area's new buttons (Phosphor regular code points).
 pub mod icons {
@@ -189,15 +192,6 @@ pub fn unread_below(messages: &[&Message], seen: Option<u64>) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
 
-/// The count shown on the button: "99+" past 99.
-pub fn badge_text(count: u32) -> String {
-    if count > 99 {
-        "99+".to_owned()
-    } else {
-        count.to_string()
-    }
-}
-
 /// Draws the button at the bottom right of `area` and returns whether it was clicked.
 pub fn scroll_button(ui: &Ui, area: Rect, unread: u32) -> bool {
     let p = theme::palette(ui);
@@ -206,54 +200,74 @@ pub fn scroll_button(ui: &Ui, area: Rect, unread: u32) -> bool {
         area.max.y - 16.0 - SCROLL_BUTTON / 2.0,
     );
     let rect = Rect::from_center_size(center, vec2(SCROLL_BUTTON, SCROLL_BUTTON));
+    let response = round_button(
+        ui,
+        rect,
+        "zalor-scroll-bottom",
+        t("chat.scroll_bottom"),
+        (crate::icons::CARET_DOUBLE_DOWN, 22.0, p.text),
+    );
+    if unread > 0 {
+        paint_count(ui, p, unread, Pos2::new(rect.center().x, rect.min.y - 2.0));
+    }
+    response.clicked()
+}
+
+/// A floating round button drawn in `rect`; its target is finger-sized in touch mode. `glyph`
+/// is the text, its size and colour.
+pub(crate) fn round_button(
+    ui: &Ui,
+    rect: Rect,
+    id: &str,
+    hint: &str,
+    (glyph, glyph_size, color): (&str, f32, Color32),
+) -> egui::Response {
+    let p = theme::palette(ui);
+    let side = input_mode::target(ui.ctx(), rect.width());
+    let target = Rect::from_center_size(rect.center(), vec2(side, side));
     let response = ui
-        .interact(
-            rect,
-            ui.scope_id().with("zalor-scroll-bottom"),
-            Sense::click(),
-        )
+        .interact(target, ui.scope_id().with(id), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(t("chat.scroll_bottom"));
+        .on_hover_text(hint);
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, hint));
     let painter = ui.painter();
-    painter.circle_filled(
-        center + vec2(0.0, 1.0),
-        SCROLL_BUTTON / 2.0,
-        p.bubble_shadow,
-    );
-    painter.circle_filled(
-        center,
-        SCROLL_BUTTON / 2.0,
-        if response.hovered() {
-            p.row_hover
-        } else {
-            p.surface
-        },
-    );
-    painter.circle_stroke(
-        center,
-        SCROLL_BUTTON / 2.0,
-        egui::Stroke::new(1.0, p.divider),
-    );
+    let radius = rect.width() / 2.0;
+    let center = rect.center();
+    painter.circle_filled(center + vec2(0.0, 1.0), radius, p.bubble_shadow);
+    let fill = if response.hovered() {
+        p.row_hover
+    } else {
+        p.surface
+    };
+    painter.circle_filled(center, radius, fill);
+    painter.circle_stroke(center, radius, egui::Stroke::new(1.0, p.divider));
     painter.text(
         center,
         Align2::CENTER_CENTER,
-        crate::icons::CARET_DOUBLE_DOWN,
-        theme::regular(22.0),
-        p.text,
+        glyph,
+        theme::regular(glyph_size),
+        color,
     );
-    if unread > 0 {
-        let galley =
-            painter.layout_no_wrap(badge_text(unread), theme::semibold(11.0), Color32::WHITE);
-        let size = vec2((galley.size().x + 10.0).max(18.0), 18.0);
-        let badge = Rect::from_center_size(Pos2::new(rect.center().x, rect.min.y - 2.0), size);
-        painter.rect_filled(badge, CornerRadius::from(9.0), p.badge);
-        painter.galley(
-            badge.center() - galley.size() / 2.0,
-            galley,
-            Color32::PLACEHOLDER,
-        );
-    }
-    response.clicked()
+    crate::components::focus_ring(ui, &response, rect, u8::MAX, p.primary);
+    response
+}
+
+/// The count on a round button, centred on `at`.
+pub(crate) fn paint_count(ui: &Ui, p: &theme::Palette, count: u32, at: Pos2) {
+    let painter = ui.painter();
+    let galley = painter.layout_no_wrap(
+        badge::label(count, badge::CAP_DEFAULT),
+        theme::semibold(text::BADGE),
+        Color32::WHITE,
+    );
+    let size = vec2((galley.size().x + 10.0).max(18.0), 18.0);
+    let rect = Rect::from_center_size(at, size);
+    painter.rect_filled(rect, CornerRadius::from(9.0), p.badge);
+    painter.galley(
+        rect.center() - galley.size() / 2.0,
+        galley,
+        Color32::PLACEHOLDER,
+    );
 }
 
 // ---- search highlights -------------------------------------------------------------------------
@@ -440,8 +454,6 @@ mod tests {
         assert_eq!(unread_below(&refs, Some(1)), 2);
         assert_eq!(unread_below(&refs, Some(99)), 0);
         assert_eq!(unread_below(&refs, None), 0);
-        assert_eq!(badge_text(7), "7");
-        assert_eq!(badge_text(100), "99+");
     }
 
     #[test]

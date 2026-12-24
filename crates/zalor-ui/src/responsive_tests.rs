@@ -555,11 +555,14 @@ const SIZES: [(f32, f32); 5] = [
 ];
 
 /// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
-/// each way, and none of them past a side of the window.
+/// each way, and none of them past a side of the window. Once with the modifier keys named as on
+/// Linux and Windows, once as on macOS, whatever system the test runs on.
 pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
     use egui::Role;
-    for (width, height) in SIZES {
+    use egui::os::OperatingSystem::{Mac, Nix};
+    for (os, (width, height)) in [Nix, Mac].into_iter().flat_map(|os| SIZES.map(|s| (os, s))) {
         let ctx = egui::Context::default();
+        ctx.set_os(os);
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
         ctx.enable_accesskit();
@@ -592,7 +595,10 @@ pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
             };
             let name = node.label().unwrap_or_default();
             seen += 1;
-            let place = format!("{what} {width}x{height}: {:?} {name:?} {at:?}", node.role());
+            let place = format!(
+                "{what} {width}x{height} {os:?}: {:?} {name:?} {at:?}",
+                node.role()
+            );
             assert!(at.width() >= 43.5 && at.height() >= 43.5, "{place}");
             assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
         }
@@ -751,4 +757,66 @@ fn details_follow_the_window_width() {
     let output = frames(&mut bench, 4);
     assert!(!painted(&output, "Group Info"));
     assert_eq!(bench.app.back_depth(&bench.ctx), closed);
+}
+
+/// Whether the header's title, the one painted text equal to `name` right of the chat list, is
+/// whole.
+fn header_title_is_whole(output: &egui::FullOutput, name: &str) -> bool {
+    fn walk(shape: &egui::Shape, name: &str, out: &mut Vec<(f32, f32, bool)>) {
+        match shape {
+            egui::Shape::Text(t) if t.galley.text() == name => {
+                let rect = t.galley.rect.translate(t.pos.to_vec2());
+                out.push((rect.center().y, rect.min.x, t.galley.elided));
+            }
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, name, out)),
+            _ => {}
+        }
+    }
+    let mut found = Vec::new();
+    for s in &output.shapes {
+        walk(&s.shape, name, &mut found);
+    }
+    let header = found
+        .into_iter()
+        .filter(|(y, ..)| *y < crate::conversation::HEADER_HEIGHT)
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .unwrap_or_else(|| panic!("no header title: {:?}", texts(output)));
+    !header.2
+}
+
+/// With the chat list beside it, the header gives the name its room first; the buttons that do
+/// not fit are in "More".
+#[test]
+fn a_header_beside_the_chat_list_keeps_a_whole_vietnamese_name() {
+    const NAME: &str = "Nguyễn Thị Minh Khai";
+    for width in [720.0, 768.0, 1024.0] {
+        for touch in [false, true] {
+            for group in [false, true] {
+                let (model, _commands) = model(0, 0);
+                let (id, kind) = if group {
+                    ("g:2", ConversationKind::Group { member_count: 7 })
+                } else {
+                    let peer = UserId::new("khai");
+                    ("u:khai", ConversationKind::Direct { peer })
+                };
+                model
+                    .lock()
+                    .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                        ConvId::new(id),
+                        kind,
+                        NAME,
+                    )]));
+                let mut bench = Bench::new(model, vec2(width, 800.0));
+                if touch {
+                    crate::input_mode::set(&bench.ctx, crate::input_mode::InputMode::Touch);
+                }
+                open(&bench, id);
+                let output = frames(&mut bench, 4);
+                assert!(
+                    header_title_is_whole(&output, NAME),
+                    "{width} touch {touch} group {group}"
+                );
+            }
+        }
+    }
 }

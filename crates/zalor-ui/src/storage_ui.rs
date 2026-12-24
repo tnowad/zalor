@@ -23,6 +23,7 @@ use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::dropdown::Dropdown;
+use crate::components::scroll::finger_scroll;
 use crate::components::section::{self, card};
 use crate::components::switch;
 use crate::components::tabs;
@@ -456,7 +457,7 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
         {
             page.view.toggle_all(&shown);
         }
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .id_salt("zalor-storage-convs")
             .max_height(list_height(ui))
             .show(ui, |ui| {
@@ -472,6 +473,7 @@ fn cleanup(ui: &mut Ui, status: &StorageStatus, state: &State, page: &mut PageSt
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
     });
     if page.by_item {
         return;
@@ -546,7 +548,7 @@ fn item_list(
     if shown.is_empty() {
         muted(ui, t("storage.cleanup_empty"));
     }
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-storage-items")
         .max_height(list_height(ui))
         .show(ui, |ui| {
@@ -566,6 +568,7 @@ fn item_list(
                 }
             }
         });
+    finger_scroll(ui, &scrolled);
     let (urls, bytes) = page.view.ticked_in(&shown);
     ui.horizontal_wrapped(|ui| {
         let label = if urls.is_empty() {

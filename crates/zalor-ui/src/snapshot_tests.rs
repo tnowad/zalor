@@ -26,17 +26,20 @@ use zalor_model::{
 use crate::conversation::{Chrome, ConversationView};
 
 /// A CPU canvas: premultiplied RGBA, `size` pixels.
-struct Canvas {
+pub(crate) struct Canvas {
     size: [usize; 2],
     pixels: Vec<[f32; 4]>,
 }
 
 /// The textures egui uploaded (the font atlas, mostly).
 #[derive(Default)]
-struct Textures(HashMap<TextureId, egui::ColorImage>);
+pub(crate) struct Textures(HashMap<TextureId, egui::ColorImage>);
 
 impl Textures {
-    fn apply<'a>(&mut self, set: impl IntoIterator<Item = (&'a TextureId, &'a [ImageDelta])>) {
+    pub(crate) fn apply<'a>(
+        &mut self,
+        set: impl IntoIterator<Item = (&'a TextureId, &'a [ImageDelta])>,
+    ) {
         for (id, delta) in set
             .into_iter()
             .flat_map(|(id, ds)| ds.iter().map(move |d| (*id, d)))
@@ -85,7 +88,7 @@ impl Textures {
 }
 
 impl Canvas {
-    fn new(size: [usize; 2], fill: Color32) -> Self {
+    pub(crate) fn new(size: [usize; 2], fill: Color32) -> Self {
         let c = [fill.r(), fill.g(), fill.b(), fill.a()].map(|v| f32::from(v) / 255.0);
         Self {
             size,
@@ -93,7 +96,7 @@ impl Canvas {
         }
     }
 
-    fn draw(&mut self, primitives: &[ClippedPrimitive], textures: &Textures) {
+    pub(crate) fn draw(&mut self, primitives: &[ClippedPrimitive], textures: &Textures) {
         for clipped in primitives {
             let Primitive::Mesh(mesh) = &clipped.primitive else {
                 continue;
@@ -157,7 +160,7 @@ impl Canvas {
         Color32::from_rgb(c(p[0]), c(p[1]), c(p[2]))
     }
 
-    fn save(&self, path: &std::path::Path) {
+    pub(crate) fn save(&self, path: &std::path::Path) {
         let mut img = image::RgbImage::new(self.size[0] as u32, self.size[1] as u32);
         for (x, y, px) in img.enumerate_pixels_mut() {
             let c = self.pixel(x as usize, y as usize);

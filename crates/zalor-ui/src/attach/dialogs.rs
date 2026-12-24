@@ -1,6 +1,7 @@
 //! The attachment dialogs: contact picker, bank accounts and the screenshot region selection
 //! with drawing tools.
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, Vec2, vec2};
 use zalor_model::{BankCard, State, UserId};
@@ -53,7 +54,7 @@ impl ContactPicker {
                     crate::keyboard::set(&field, crate::keyboard::Kind::Search);
                 });
                 let q = self.query.to_lowercase();
-                egui::ScrollArea::vertical()
+                let scrolled = egui::ScrollArea::vertical()
                     .max_height(360.0)
                     .auto_shrink([false, true])
                     .show(ui, |ui| {
@@ -82,6 +83,7 @@ impl ContactPicker {
                             ui.label(t("attach.no_friends"));
                         }
                     });
+                finger_scroll(ui, &scrolled);
                 footer(ui, |ui| {
                     let label = tf("attach.send_n", &[("n", &self.selected.len().to_string())]);
                     ui.add_enabled(!self.selected.is_empty(), egui::Button::new(label))

@@ -7,6 +7,7 @@ use zalor_model::ConvId;
 use zalor_model::translate::{TransLang, Translation, TranslationStatus};
 
 use crate::app_prefs::AppPrefs;
+use crate::components::scroll::finger_scroll;
 use crate::i18n::t;
 use crate::model::ModelCore;
 use crate::{modal, theme};
@@ -122,7 +123,7 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
             let p = theme::palette(ui);
-            egui::ScrollArea::vertical()
+            let scrolled = egui::ScrollArea::vertical()
                 .max_height(280.0)
                 .show(ui, |ui| {
                     match &translation.status {
@@ -143,6 +144,7 @@ fn body(ui: &mut Ui, translation: &Translation) -> Option<Choice> {
                     ui.separator();
                     ui.label(RichText::new(&translation.original).color(p.text_secondary));
                 });
+            finger_scroll(ui, &scrolled);
             if matches!(translation.status, TranslationStatus::Done(_)) {
                 ui.label(
                     RichText::new(t("translate.by"))

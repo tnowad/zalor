@@ -6,6 +6,8 @@ use egui::Ui;
 use zalor_model::{ConvId, Quote, RichText, State, Timestamp, Urgency, UrgencyRefused};
 
 use super::ComposerOutput;
+use crate::components::checkbox::Checkbox;
+use crate::components::icon_button::IconButton;
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 
@@ -26,7 +28,11 @@ pub(super) fn menu(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut Vec<Comp
         (Urgency::Important, t("composer.mark_important")),
         (Urgency::Urgent, t("composer.mark_urgent")),
     ] {
-        if ui.selectable_label(armed == Some(mark), text).clicked() {
+        let id = egui::Id::unique(("zalor-urgency", text));
+        if Checkbox::new(id, armed == Some(mark), text)
+            .show(ui)
+            .clicked()
+        {
             out.push(ComposerOutput::Urgency(Some(mark)));
         }
     }
@@ -42,12 +48,12 @@ pub(super) fn chip(ui: &mut Ui, state: &State, conv: &ConvId, out: &mut Vec<Comp
         Urgency::Urgent => t("composer.urgent_tip"),
     };
     crate::widgets::chip_inset().show(ui, |ui| {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(egui::RichText::new(label(mark)).color(p.error).strong());
             ui.label(egui::RichText::new(tip).small().color(p.text_secondary));
-            if ui
-                .small_button(crate::icons::X)
-                .on_hover_text(t("common.remove"))
+            if IconButton::new(crate::icons::X, t("common.remove"))
+                .size(24.0)
+                .show(ui)
                 .clicked()
             {
                 out.push(ComposerOutput::Urgency(None));

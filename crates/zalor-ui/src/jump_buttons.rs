@@ -3,11 +3,11 @@
 
 use std::collections::HashSet;
 
-use egui::{Align2, Color32, CornerRadius, Pos2, Rect, Sense, Ui, vec2};
+use egui::{Pos2, Rect, Ui, vec2};
 use zalor_model::{ConvId, JumpTargets, MsgId};
 
 use crate::i18n::t;
-use crate::log_extras::{SCROLL_BUTTON, badge_text};
+use crate::log_extras::{SCROLL_BUTTON, paint_count, round_button};
 use crate::theme;
 
 /// What this frame's view tells the buttons.
@@ -132,38 +132,9 @@ fn button(ui: &Ui, area: Rect, slot: f32, id: &str, glyph: &str, hint: &str, cou
         area.max.y - 16.0 - SCROLL_BUTTON / 2.0 - slot * (SCROLL_BUTTON + GAP),
     );
     let rect = Rect::from_center_size(center, vec2(SCROLL_BUTTON, SCROLL_BUTTON));
-    let response = ui
-        .interact(rect, ui.scope_id().with(id), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(hint);
-    let painter = ui.painter();
-    let radius = SCROLL_BUTTON / 2.0;
-    painter.circle_filled(center + vec2(0.0, 1.0), radius, p.bubble_shadow);
-    let fill = if response.hovered() {
-        p.row_hover
-    } else {
-        p.surface
-    };
-    painter.circle_filled(center, radius, fill);
-    painter.circle_stroke(center, radius, egui::Stroke::new(1.0, p.divider));
-    painter.text(
-        center,
-        Align2::CENTER_CENTER,
-        glyph,
-        theme::regular(20.0),
-        p.primary,
-    );
+    let response = round_button(ui, rect, id, hint, (glyph, 20.0, p.primary));
     if count > 0 {
-        let galley =
-            painter.layout_no_wrap(badge_text(count), theme::semibold(11.0), Color32::WHITE);
-        let size = vec2((galley.size().x + 10.0).max(18.0), 18.0);
-        let badge = Rect::from_center_size(Pos2::new(rect.min.x + 4.0, rect.min.y + 2.0), size);
-        painter.rect_filled(badge, CornerRadius::from(9.0), p.badge);
-        painter.galley(
-            badge.center() - galley.size() / 2.0,
-            galley,
-            Color32::PLACEHOLDER,
-        );
+        paint_count(ui, p, count, Pos2::new(rect.min.x + 4.0, rect.min.y + 2.0));
     }
     response.clicked()
 }
