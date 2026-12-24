@@ -45,6 +45,18 @@ pub(super) fn star_item(
     }
 }
 
+/// "Add to collection": what can be starred, except a disappearing message.
+fn collect_item(ui: &mut Ui, state: &State, m: &Message, actions: &mut Vec<LogAction>) {
+    if !zalor_model::starred::starrable(m) || state.message_ttl(m) != 0 {
+        return;
+    }
+    let label = format!("{} {}", icons::FOLDER, t("collections.add"));
+    if ui.button(label).clicked() {
+        actions.push(LogAction::Collect(m.uid));
+        ui.close();
+    }
+}
+
 /// The bubble's menu ([`menu_body`]).
 pub(super) fn menu_items(
     ui: &mut Ui,
@@ -113,6 +125,7 @@ fn menu_list(
             ui.close();
         }
         star_item(ui, state, conv, m, actions);
+        collect_item(ui, state, m, actions);
     }
     // With part of the text selected, "Quote" takes the place of "Reply".
     let part = found.selected.as_deref().filter(|selected| {
@@ -214,6 +227,7 @@ fn menu_list(
         actions.push(LogAction::Translate(m.uid));
         ui.close();
     }
+    collect_item(ui, state, m, actions);
     sticker_items(ui, m, actions);
     if !matches!(m.body, MessageBody::Notice(_)) && ui.button(t("msg.select")).clicked() {
         msg_select::begin(ui.ctx(), conv.as_str(), m.uid);

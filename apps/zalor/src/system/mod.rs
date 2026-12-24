@@ -37,6 +37,12 @@ pub fn scheme_is_dark(value: u32) -> Option<bool> {
     }
 }
 
+/// `org.freedesktop.appearance` `contrast` and `reduced-motion`: 1 asks for it, 0 no
+/// preference.
+pub fn asks(value: u32) -> Option<bool> {
+    (value == 1).then_some(true)
+}
+
 /// `org.freedesktop.appearance` `accent-color`: three doubles in 0..=1. Out of range (the
 /// portal's "no accent") gives `None`.
 pub fn accent_rgb(rgb: [f64; 3]) -> Option<[u8; 3]> {
@@ -126,7 +132,7 @@ mod linux {
     use zbus::blocking::Connection;
     use zbus::zvariant::{OwnedValue, Value};
 
-    use super::{SYSTEM_DND, SystemWatch, accent_rgb, mako_mode_is_dnd, scheme_is_dark};
+    use super::{SYSTEM_DND, SystemWatch, accent_rgb, asks, mako_mode_is_dnd, scheme_is_dark};
     use crate::settings::SharedSettings;
 
     const PORTAL: &str = "org.freedesktop.portal.Desktop";
@@ -161,6 +167,13 @@ mod linux {
     fn scheme(value: &Value<'_>) -> Option<bool> {
         match unwrap(value) {
             Value::U32(n) => scheme_is_dark(n),
+            _ => None,
+        }
+    }
+
+    fn flag(value: &Value<'_>) -> Option<bool> {
+        match unwrap(value) {
+            Value::U32(n) => asks(n),
             _ => None,
         }
     }
@@ -218,10 +231,14 @@ mod linux {
         let changes = zbus::blocking::MessageIterator::for_match_rule(rule, &conn, None)?;
         let dark = read(&conn, APPEARANCE, "color-scheme").and_then(|v| scheme(&v));
         let accent_now = read(&conn, APPEARANCE, "accent-color").and_then(|v| accent(&v));
+        let contrast = read(&conn, APPEARANCE, "contrast").and_then(|v| flag(&v));
+        let motion = read(&conn, APPEARANCE, "reduced-motion").and_then(|v| flag(&v));
         log::debug!("desktop appearance: dark={dark:?} accent={accent_now:?}");
         if watch.update(|a| {
             a.dark = dark;
             a.accent = accent_now;
+            a.high_contrast = contrast;
+            a.reduced_motion = motion;
         }) {
             waker.wake();
         }
@@ -237,6 +254,8 @@ mod linux {
             let updated = match key.as_str() {
                 "color-scheme" => watch.update(|a| a.dark = scheme(&value)),
                 "accent-color" => watch.update(|a| a.accent = accent(&value)),
+                "contrast" => watch.update(|a| a.high_contrast = flag(&value)),
+                "reduced-motion" => watch.update(|a| a.reduced_motion = flag(&value)),
                 _ => false,
             };
             if updated {

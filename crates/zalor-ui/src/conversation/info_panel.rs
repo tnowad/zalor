@@ -109,7 +109,7 @@ impl InfoPanel {
             vec2(WIDTH, screen.height())
         };
         let style = ctx.style_of(ctx.theme());
-        let p = theme::palette_of(style.visuals.dark_mode);
+        let p = theme::palette_in(ctx, style.visuals.dark_mode);
         let id = egui::Id::unique("zalor-info-drawer");
         let area = egui::Modal::default_area(id).anchor(Align2::RIGHT_TOP, Vec2::ZERO);
         let mut close = false;
@@ -201,6 +201,9 @@ impl InfoPanel {
                 crate::vanish_ui::info_row(ui, state, conv);
             }
             crate::sharing_ui::info_row(ui, state, conv);
+            if row(ui, icons::IMAGE, t("look.background_chat")) {
+                crate::backdrop_ui::request(ui.ctx(), Some(conv.clone()));
+            }
 
             let rev = state.messages(conv).map_or(0, MessageWindow::rev);
             if !matches!(&self.shared, Some((c, r, _)) if c == conv && *r == rev) {

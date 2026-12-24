@@ -27,7 +27,7 @@ mod video_edit;
 #[cfg(not(target_arch = "wasm32"))]
 pub use video_edit::set_temp_dir;
 mod videos;
-use videos::is_video_to_look_into;
+use videos::{needs_a_look, needs_a_video_look};
 
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
@@ -118,6 +118,9 @@ pub struct AttachUi {
     /// Videos being looked into before they are sent.
     #[cfg(not(target_arch = "wasm32"))]
     probing: Vec<videos::Probe>,
+    /// Files whose details cannot be removed, waiting to hear whether to send them.
+    #[cfg(not(target_arch = "wasm32"))]
+    asking: Vec<videos::Asking>,
     /// The picked and shared files being uploaded.
     pub(crate) sent: SentCopies,
     /// Draw the built-in attach buttons (off once the composer toolbar drives [`Self::request`]).
@@ -154,9 +157,52 @@ impl AttachUi {
             notice: None,
             #[cfg(not(target_arch = "wasm32"))]
             probing: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            asking: Vec::new(),
             sent: SentCopies::default(),
             show_toolbar: true,
         }
+    }
+
+    /// The buttons and dialogs of a conversation's own window: the same saved choices, its own
+    /// picks and dialogs.
+    pub(crate) fn for_window(&self) -> Self {
+        Self {
+            store: self.store.clone(),
+            prefs: self.prefs.clone(),
+            account: self.account.clone(),
+            unowned: self.unowned.clone(),
+            capture: self.capture.clone(),
+            delay: Duration::ZERO,
+            dialogs: Vec::new(),
+            shot: (None, Shot::Idle),
+            contacts: None,
+            docs: None,
+            bank: None,
+            editing: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            video_edit: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            trimmed: crate::platform::SentCopies::default(),
+            scanning: None,
+            notice: None,
+            #[cfg(not(target_arch = "wasm32"))]
+            probing: Vec::new(),
+            #[cfg(not(target_arch = "wasm32"))]
+            asking: Vec::new(),
+            sent: SentCopies::default(),
+            show_toolbar: false,
+        }
+    }
+
+    /// Takes over the account and the saved choices of `other`, the other window's.
+    pub(crate) fn adopt(&mut self, other: &Self) {
+        if self.account != other.account {
+            self.account.clone_from(&other.account);
+            self.bank = None;
+        }
+        self.prefs.clone_from(&other.prefs);
+        self.unowned.clone_from(&other.unowned);
     }
 
     /// Takes the saved bank accounts of the account that is signed in now.
@@ -175,6 +221,7 @@ impl AttachUi {
         {
             self.video_edit = None;
             self.probing.clear();
+            self.asking.clear();
         }
     }
 
@@ -376,15 +423,14 @@ impl AttachUi {
         }
     }
 
-    /// Photos go as albums of at most nine, other files one message each. Videos are looked
-    /// into first, off the UI thread ([`videos`]).
+    /// Photos go as albums of at most nine, other files one message each. Videos, and pictures
+    /// that are not re-encoded, are looked into first, off the UI thread ([`videos`]).
     pub(crate) fn send_paths(&mut self, core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
         // Folders first, whatever their name looks like: each goes zipped, as one file.
         let (folders, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
         Self::send_folders(core, conv, folders);
         let (photos, files) = pick::split_paths(paths);
-        let (videos, files): (Vec<_>, Vec<_>) =
-            files.into_iter().partition(|p| is_video_to_look_into(p));
+        let (looked, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| needs_a_look(p));
         let now = time_fmt::now();
         for batch in photos.chunks(MAX_PER_SEND) {
             let picked = batch.iter().cloned().map(pick::photo_from_path).collect();
@@ -393,7 +439,7 @@ impl AttachUi {
                 .send_photos(conv, picked, self.prefs.hd_photos, now);
             core.dispatch_all(cmd);
         }
-        self.send_videos_at(core, conv, videos, videos::Picked::Media);
+        self.send_videos_at(core, conv, looked, videos::Picked::Media);
         if !files.is_empty() {
             let items = files.into_iter().map(pick::file_from_path).collect();
             let cmd = core.state_mut().send_files(conv, items, now);
@@ -448,7 +494,7 @@ impl AttachUi {
                     self.sent.add(&conv, &paths);
                     let now = time_fmt::now();
                     let (videos, paths): (Vec<_>, Vec<_>) =
-                        paths.into_iter().partition(|p| is_video_to_look_into(p));
+                        paths.into_iter().partition(|p| needs_a_video_look(p));
                     self.send_videos_at(core, &conv, videos, videos::Picked::Files);
                     for batch in paths.chunks(MAX_PER_SEND) {
                         let items = batch.iter().cloned().map(pick::file_from_path).collect();
@@ -860,7 +906,7 @@ fn drop_overlay(ctx: &Context) {
         egui::Id::unique("zalor-drop-overlay"),
     ));
     let dark = ctx.style_of(ctx.theme()).visuals.dark_mode;
-    let p = theme::palette_of(dark);
+    let p = theme::palette_in(ctx, dark);
     painter.rect_filled(rect, 0.0, p.scrim);
     // The drop zone: a rounded outline inset from the window edge.
     painter.rect_stroke(

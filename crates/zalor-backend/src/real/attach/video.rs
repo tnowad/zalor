@@ -10,7 +10,8 @@
 //! picture cannot be decoded, or a memory source.
 //!
 //! Either way the video goes without its location and device details
-//! ([`zalor_video::scrub`]); one they cannot be removed from is not sent.
+//! ([`zalor_video::scrub`]); one they cannot be removed from is not sent. Pictures that are not
+//! re-encoded (HEIF, JPEG XL) and 3GP videos come the same way, to go as cleaned files.
 
 use std::path::Path;
 use std::sync::Arc;
@@ -91,8 +92,16 @@ async fn send_one<T: Transport + 'static>(
         return send_one_file(live, conv, item, cancel, true).await;
     }
     let encrypted = super::super::e2ee::attach::encrypted(live, &dest);
+    // A HEIC picture or a 3GP also comes this way, to be cleaned: neither is a video message.
+    let video_name = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
+        ["mp4", "mov", "m4v"]
+            .iter()
+            .any(|v| e.eq_ignore_ascii_case(v))
+    });
     let prepared = if encrypted {
         Err("an encrypted chat".to_owned())
+    } else if !video_name {
+        Err("not a video message's container".to_owned())
     } else {
         let p = path.clone();
         tokio::task::spawn_blocking(move || prepare(&p, cover_ms))

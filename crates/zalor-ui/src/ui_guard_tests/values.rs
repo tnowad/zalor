@@ -53,6 +53,8 @@ const DATA: &[(&str, usize)] = &[
     // Rich-text colours, which a message carries.
     ("conversation/composer/format.rs", 2),
     ("conversation/composer/styled.rs", 1),
+    // The chat backgrounds one picks from: colours and gradient stops.
+    ("conversation/chat_bg.rs", 31),
     // Chart series.
     ("groups/group_admin/analyzer.rs", 3),
     // The avatar palette and the badges on an avatar.
@@ -402,7 +404,8 @@ fn value_uses(code: &str) -> Vec<usize> {
 /// The sources but the two files that define the values.
 fn screens() -> Vec<(String, String)> {
     let mut read = sources();
-    read.retain(|(file, _)| !["style/theme.rs", "style/tokens.rs"].contains(&file.as_str()));
+    let palettes = ["style/contrast.rs", "style/theme.rs", "style/tokens.rs"];
+    read.retain(|(file, _)| !palettes.contains(&file.as_str()));
     read
 }
 

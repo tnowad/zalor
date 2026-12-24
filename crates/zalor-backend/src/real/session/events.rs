@@ -75,8 +75,18 @@ impl<P: Platform> Runner<P> {
         }
     }
 
-    #[allow(clippy::too_many_lines)] // one flow, step by step
+    /// Handles one event off the socket. A panic costs that event, never the backend, which
+    /// would die again at every start when the queue sends it again. A chat message is set
+    /// aside instead ([`Self::chat_message`]).
     pub(in crate::real) fn realtime_event(&mut self, event: RealtimeEvent) {
+        let name = short_name(&event);
+        if catch_unwind(AssertUnwindSafe(|| self.handle_event(event))).is_err() {
+            log::warn!("a realtime event could not be handled: {name}");
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one flow, step by step
+    fn handle_event(&mut self, event: RealtimeEvent) {
         let Some(live) = self.live.clone() else {
             return;
         };
@@ -85,6 +95,11 @@ impl<P: Platform> Runner<P> {
         }
         if self.connection_event(&event) || self.sync_event(&event, &live.imei) {
             return;
+        }
+        #[cfg(test)]
+        if let RealtimeEvent::Control(c) | RealtimeEvent::Action(c) = &event {
+            let asked = c.data.to_string().contains(zalor_model::PANIC_SEAM);
+            assert!(!asked, "the panic a test asked for");
         }
         match event {
             RealtimeEvent::Checkpoint(checkpoint) => delivery::mark(&live, checkpoint),

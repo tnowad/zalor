@@ -134,10 +134,9 @@ impl AttachUi {
             pick::is_photo(p) && !p.extension().is_some_and(|e| e.eq_ignore_ascii_case("gif"))
         });
         // A video that can be sent as one opens in the video editor.
-        let (videos, rest): (Vec<_>, Vec<_>) = rest
-            .into_iter()
-            .partition(|p| super::is_video_to_look_into(p));
-        self.send_videos_at(core, conv, videos, super::videos::Picked::Edit);
+        let (looked, rest): (Vec<_>, Vec<_>) =
+            rest.into_iter().partition(|p| super::needs_a_look(p));
+        self.send_videos_at(core, conv, looked, super::videos::Picked::Edit);
         if !rest.is_empty() {
             self.send_paths(core, conv, rest);
         }

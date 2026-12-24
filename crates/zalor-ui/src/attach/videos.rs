@@ -1,7 +1,8 @@
-//! Videos on their way out are looked into first, on a thread of their own: whether they can go
-//! as a video message, and whether their location and device details can be removed
-//! ([`zalor_video::scrub`]; the client removes them). A video sent as a file from "Attach a
-//! file" goes byte for byte.
+//! Videos, and pictures that are not re-encoded, are looked into before they go, on a thread of
+//! their own: whether a video can go as a video message, and whether the location and device
+//! details can be removed ([`zalor_video::scrub`]; the client removes them). Where they cannot,
+//! the user is asked before anything is sent. What is attached with "Attach a file" goes byte for
+//! byte.
 
 use std::path::Path;
 
@@ -27,10 +28,31 @@ pub(super) enum Picked {
     Edit,
 }
 
-/// Whether `path` is looked into before it is sent. There is no player on the web: a video is
-/// a file there.
-pub(super) fn is_video_to_look_into(path: &Path) -> bool {
+/// Containers that say where a video or picture was taken, and that are cleaned in place.
+const CLEANED: &[&str] = &["heic", "heif", "hif", "avif", "jxl", "3gp", "3g2", "3gpp"];
+/// Those that may say it and cannot be cleaned here.
+const CANNOT: &[&str] = &[
+    "mkv", "webm", "avi", "wmv", "flv", "mpg", "mpeg", "mts", "m2ts", "vob", "ogv", "asf", "tif",
+    "tiff", "dng", "cr2", "cr3", "nef", "arw", "orf", "rw2", "raf",
+];
+
+fn extension_in(path: &Path, list: &[&str]) -> bool {
+    path.extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| list.iter().any(|x| e.eq_ignore_ascii_case(x)))
+}
+
+/// Whether `path` could be a video message. There is no player on the web: a video is a file
+/// there.
+pub(super) fn needs_a_video_look(path: &Path) -> bool {
     cfg!(not(target_arch = "wasm32")) && super::pick::is_video_name(path)
+}
+
+/// Whether `path`, sent as a photo or video (not attached as a file), is looked into first.
+pub(super) fn needs_a_look(path: &Path) -> bool {
+    needs_a_video_look(path)
+        || cfg!(not(target_arch = "wasm32"))
+            && (extension_in(path, CLEANED) || extension_in(path, CANNOT))
 }
 
 #[cfg(target_arch = "wasm32")]
@@ -49,13 +71,13 @@ impl AttachUi {
     }
 
     #[expect(clippy::unused_self, reason = "as above")]
-    pub(crate) fn looking_into_videos(&self) -> bool {
+    pub(crate) fn holding_files(&self) -> bool {
         false
     }
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-pub(super) use native::Probe;
+pub(super) use native::{Asking, Probe};
 
 #[cfg(not(target_arch = "wasm32"))]
 mod native {
@@ -70,9 +92,11 @@ mod native {
     use crate::attach::AttachUi;
     use crate::attach::pick::{self, MAX_PER_SEND};
     use crate::attach::video_edit::VideoEdit;
-    use crate::i18n::tf;
+    use crate::components::dialog::{Choice, Footer};
+    use crate::i18n::{t, tf};
     use crate::model::ModelCore;
-    use crate::time_fmt;
+    use crate::tokens::{pad, space};
+    use crate::{modal, time_fmt};
 
     /// What each of the picked videos turned out to be.
     #[derive(Default)]
@@ -81,13 +105,27 @@ mod native {
         videos: Vec<PickedVideo>,
         /// Video messages once they have been through the editor.
         edit: Vec<PathBuf>,
-        /// Files that are cleaned on the way.
+        /// Videos and pictures that go as files, cleaned on the way.
         cleaned: Vec<PathBuf>,
         /// Files that go byte for byte.
         files: Vec<PathBuf>,
-        /// Names to tell the user about: not sent, or sent with their details.
-        refused: Vec<String>,
+        /// Files whose details cannot be removed: asked about first.
+        ask: Vec<PathBuf>,
+        /// Names to tell the user about: sent with their details, as they were asked for.
         unchanged: Vec<String>,
+    }
+
+    /// Files that may say where they were taken, until the user says whether they go.
+    pub(crate) struct Asking {
+        conv: ConvId,
+        files: Vec<PathBuf>,
+    }
+
+    #[cfg(test)]
+    impl Asking {
+        pub(crate) fn files(&self) -> &[PathBuf] {
+            &self.files
+        }
     }
 
     pub(crate) struct Probe {
@@ -100,7 +138,8 @@ mod native {
         for path in paths {
             let name = MediaSource::Path(path.clone()).name();
             let video = pick::video_from_path(&path);
-            let clean = zalor_video::scrub::can_clean(&path);
+            let clean =
+                !super::extension_in(&path, super::CANNOT) && zalor_video::scrub::can_clean(&path);
             match (video, clean) {
                 (Some(_), true) if picked == Picked::Edit => found.edit.push(path),
                 (Some(video), true) => found.videos.push(video),
@@ -112,7 +151,7 @@ mod native {
                     found.files.push(path);
                 }
                 (_, true) => found.cleaned.push(path),
-                (_, false) => found.refused.push(name),
+                (_, false) => found.ask.push(path),
             }
         }
         found
@@ -145,19 +184,73 @@ mod native {
             }
         }
 
-        /// Whether some video is still being looked into.
-        pub(crate) fn looking_into_videos(&self) -> bool {
-            !self.probing.is_empty()
+        /// Whether some picked file is still being looked into or asked about.
+        pub(crate) fn holding_files(&self) -> bool {
+            !self.probing.is_empty() || !self.asking.is_empty()
         }
 
-        /// Sends what has been looked into, in the order it was picked.
+        /// Asks about the first files whose details cannot be removed.
+        fn ask(&mut self, ctx: &Context, core: &mut ModelCore) {
+            let Some(asking) = self.asking.first() else {
+                return;
+            };
+            let mut names = MediaSource::Path(asking.files[0].clone()).name();
+            if asking.files.len() > 1 {
+                let more = (asking.files.len() - 1).to_string();
+                names = tf("attach.ask_more", &[("name", &names), ("n", &more)]);
+            }
+            let chat = core
+                .state()
+                .conversation(&asking.conv)
+                .map_or_else(String::new, |c| c.name.clone());
+            let screen = ctx.content_rect().size();
+            let width = modal::fit_width(420.0, screen.x);
+            let mut choice = None;
+            let ((), closed) = modal::show_pinned(
+                ctx,
+                "zalor-send-with-details",
+                t("attach.ask_title"),
+                width,
+                true,
+                |ui, _| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(pad::XL, 0))
+                        .show(ui, |ui| {
+                            ui.set_width((width - 32.0).max(64.0));
+                            ui.add_space(space::M);
+                            ui.label(tf("attach.ask_body", &[("name", &names), ("chat", &chat)]));
+                            ui.add_space(space::M);
+                        });
+                },
+                |ui| choice = Footer::new(t("common.send")).show(ui),
+            );
+            match choice {
+                Some(Choice::Confirm) => {
+                    let asking = self.asking.remove(0);
+                    for batch in asking.files.chunks(MAX_PER_SEND) {
+                        let items = batch.iter().cloned().map(pick::file_from_path).collect();
+                        let cmd = core
+                            .state_mut()
+                            .send_files(&asking.conv, items, time_fmt::now());
+                        core.dispatch_all(cmd);
+                    }
+                    ctx.request_repaint();
+                }
+                Some(Choice::Cancel) => drop(self.asking.remove(0)),
+                None if closed => drop(self.asking.remove(0)),
+                None => {}
+            }
+        }
+
+        /// Sends what has been looked into, in the order it was picked, and asks what has to
+        /// be asked. Call every frame.
         pub(crate) fn poll_videos(&mut self, ctx: &Context, core: &mut ModelCore) {
             while let Some(probe) = self.probing.first() {
                 let found = match probe.rx.try_recv() {
                     Ok(found) => found,
                     Err(TryRecvError::Empty) => {
                         ctx.request_repaint_after(Duration::from_millis(30));
-                        return;
+                        break;
                     }
                     Err(TryRecvError::Disconnected) => Found::default(),
                 };
@@ -165,6 +258,7 @@ mod native {
                 self.send_found(core, &conv, found);
                 ctx.request_repaint();
             }
+            self.ask(ctx, core);
         }
 
         fn send_found(&mut self, core: &mut ModelCore, conv: &ConvId, found: Found) {
@@ -190,9 +284,13 @@ mod native {
             if !found.edit.is_empty() {
                 self.video_edit = Some(VideoEdit::new(conv, found.edit));
             }
-            if let Some(name) = found.refused.first() {
-                self.notice = Some(tf("attach.video_unclean", &[("name", name)]));
-            } else if let Some(name) = found.unchanged.first() {
+            if !found.ask.is_empty() {
+                self.asking.push(Asking {
+                    conv: conv.clone(),
+                    files: found.ask,
+                });
+            }
+            if let Some(name) = found.unchanged.first() {
                 self.notice = Some(tf("attach.video_unchanged", &[("name", name)]));
             }
         }
@@ -255,9 +353,14 @@ mod tests {
         let paths = files.iter().map(|f| f.path().to_path_buf()).collect();
         ui.send_videos_at(&mut core, &conv, paths, picked);
         let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
         let deadline = Instant::now() + Duration::from_secs(10);
-        while ui.looking_into_videos() && Instant::now() < deadline {
-            ui.poll_videos(&ctx, &mut core);
+        while !ui.probing.is_empty() && Instant::now() < deadline {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |_| {
+                ui.poll_videos(&ctx, &mut core);
+            });
+            out.textures_delta.clear();
             std::thread::sleep(Duration::from_millis(2));
         }
         let mut sent = [Vec::new(), Vec::new()];
@@ -276,12 +379,13 @@ mod tests {
     }
 
     #[test]
-    fn a_video_whose_details_cannot_be_removed_is_only_sent_as_an_attached_file() {
+    fn what_cannot_be_cleaned_is_asked_about_unless_attached_as_a_file() {
         let good = TempClip::new(&sample_clip(10, 10, 5, false));
         let bad = uncleanable();
         let (ui, sent) = send(&[&good, &bad], Picked::Media);
         assert_eq!(sent, [vec![good.path().to_path_buf()], vec![]]);
-        assert!(ui.notice.as_ref().is_some_and(|n| n.contains(".mp4")));
+        assert!(ui.holding_files(), "nothing goes before the answer");
+        assert_eq!(ui.asking[0].files(), [bad.path().to_path_buf()]);
         let (ui, sent) = send(&[&good, &bad], Picked::Files);
         assert_eq!(
             sent,
@@ -290,11 +394,22 @@ mod tests {
                 vec![bad.path().to_path_buf()]
             ]
         );
-        assert!(ui.notice.is_some(), "said that it goes unchanged");
+        assert!(ui.asking.is_empty() && ui.notice.is_some());
         // With the editor, only what can be cleaned opens in it.
         let (ui, sent) = send(&[&good, &bad], Picked::Edit);
         assert!(sent.iter().all(Vec::is_empty));
-        assert!(ui.video_edit.is_some() && ui.notice.is_some());
+        assert!(ui.video_edit.is_some() && ui.holding_files());
+    }
+
+    #[test]
+    fn pictures_that_are_not_re_encoded_are_looked_into() {
+        use std::path::Path;
+        for name in ["a.HEIC", "a.jxl", "a.3gp", "a.mkv", "a.dng", "a.mov"] {
+            assert!(super::needs_a_look(Path::new(name)), "{name}");
+        }
+        for name in ["a.pdf", "a.zip", "a.jpg", "a.ts"] {
+            assert!(!super::needs_a_look(Path::new(name)), "{name}");
+        }
     }
 
     #[test]
@@ -309,6 +424,6 @@ mod tests {
         assert_eq!(sent, [vec![other.path().to_path_buf()], vec![]]);
         let (ui, sent) = send(&[&other], Picked::Files);
         assert_eq!(sent, [vec![], vec![other.path().to_path_buf()]]);
-        assert!(ui.notice.is_none());
+        assert!(ui.notice.is_none() && ui.asking.is_empty());
     }
 }

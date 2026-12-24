@@ -505,3 +505,22 @@ fn the_pin_is_known_with_the_hidden_set_although_the_list_fails() {
     h.run_until("the PIN", |s, _| s.is_hidden_pin("1234"));
     assert!(h.state.hidden_known());
 }
+
+/// "Delete all" of a folder asks for many at once; the server gets a few at a time.
+#[test]
+fn many_deletes_reach_the_server_a_few_at_a_time() {
+    let (mut h, _conn) = restored();
+    let delete = h.state.delete_conversation(&g1()).unwrap();
+    let to = url::<DeleteGroupConversation>();
+    h.http
+        .route(&to, |_| Ok(reply(encrypted(&json!({"status": 0})))));
+    let held: Vec<_> = (0..6).map(|_| h.http.hold(&to)).collect();
+    for _ in 0..6 {
+        h.send(delete.clone());
+    }
+    h.requests_to(&to, 4);
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(h.http.requests_to(&to).len(), 4);
+    drop(held);
+    h.requests_to(&to, 6);
+}

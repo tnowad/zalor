@@ -17,6 +17,8 @@ use crate::{avatar, modal, theme};
 pub(super) struct ProfileDialog {
     user: UserId,
     greeting: Option<String>,
+    /// The note about the person as edited; `None` until first drawn.
+    note: Option<String>,
 }
 
 impl ProfileDialog {
@@ -24,6 +26,7 @@ impl ProfileDialog {
         Self {
             user,
             greeting: None,
+            note: None,
         }
     }
 
@@ -43,6 +46,30 @@ impl ProfileDialog {
             |ui, (this, actions)| this.footer(ui, state, actions),
         );
         (actions, closed || done || pressed)
+    }
+
+    /// The note about the person, kept on this device.
+    fn note_field(
+        &mut self,
+        ui: &mut Ui,
+        state: &State,
+        user: &UserId,
+        actions: &mut Vec<ContactsAction>,
+    ) {
+        let kept = state.organizer().note(user).unwrap_or_default();
+        let draft = self.note.get_or_insert_with(|| kept.to_owned());
+        ui.add_space(space::M);
+        ui.label(RichText::new(t("profile.note")).font(theme::semibold(text::BODY)));
+        ui.add(egui::Label::new(RichText::new(t("profile.note_local")).small()).wrap());
+        TextArea::new("zalor-profile-note", t("profile.note"), draft)
+            .char_limit(zalor_model::organizer::MAX_NOTE)
+            .show(ui);
+        if draft.trim() != kept && Button::secondary(t("common.save")).show(ui).clicked() {
+            actions.push(ContactsAction::Note {
+                user: user.clone(),
+                text: draft.clone(),
+            });
+        }
     }
 
     fn relation(&self, state: &State) -> Relation {
@@ -220,6 +247,10 @@ impl ProfileDialog {
                 }
                 if details.is_none_or(|d| !d.loaded) {
                     loading::show(ui, Some(t("common.loading")));
+                }
+
+                if !is_me {
+                    self.note_field(ui, state, &user, actions);
                 }
 
                 // Groups in common.
@@ -486,6 +517,22 @@ mod size_tests {
         let state = crate::responsive_tests::signed_in_state();
         let mut dialog = ProfileDialog::new(UserId::new("u1"));
         crate::responsive_tests::fits_a_finger("a stranger's profile", |ui| {
+            dialog.show(ui.ctx(), &state);
+        });
+    }
+}
+
+#[cfg(test)]
+mod note_tests {
+    use super::*;
+
+    #[test]
+    fn a_profile_with_its_note_fits_a_finger() {
+        let mut state = crate::responsive_tests::signed_in_state();
+        let user = UserId::new("2");
+        state.organize(|o| o.set_note(&user, &"Ghi chú dài. ".repeat(40)));
+        let mut dialog = ProfileDialog::new(user);
+        crate::responsive_tests::fits_a_finger("profile note", |ui| {
             dialog.show(ui.ctx(), &state);
         });
     }

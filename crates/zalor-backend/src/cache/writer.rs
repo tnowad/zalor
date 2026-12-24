@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
+use zalor_model::organizer::Organizer;
 use zalor_model::{
     CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Rejected, Snapshot,
     State, UserId,
@@ -15,8 +16,8 @@ use zalor_ui::SharedModel;
 
 use super::marks::Unacknowledged;
 use super::store::{
-    self, BATCH, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, sync_dir,
-    write_file, write_files,
+    self, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single, encode,
+    sync_dir, write_file, write_files,
 };
 use super::{
     LEGACY_FILE, MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path,
@@ -53,6 +54,7 @@ struct Disk {
     index: Option<Digest>,
     rows: Option<Digest>,
     people: Option<Digest>,
+    organizer: Option<Digest>,
     /// The conversation files that are there, by name.
     chats: HashMap<String, Option<Digest>>,
     made: HashMap<ConvId, Made>,
@@ -145,6 +147,7 @@ impl Disk {
             index: Digest::of_file(&dir.join(INDEX)),
             rows: Digest::of_file(&dir.join(ROWS)),
             people: Digest::of_file(&dir.join(PEOPLE)),
+            organizer: Digest::of_file(&dir.join(ORGANIZER)),
             salt: salt.unwrap_or_else(store::new_salt),
             chats,
             dir,
@@ -259,6 +262,7 @@ impl Disk {
             && whole(self.dir.join(INDEX), self.index)
             && whole(self.dir.join(ROWS), self.rows)
             && whole(self.dir.join(PEOPLE), self.people)
+            && whole(self.dir.join(ORGANIZER), self.organizer)
             && self
                 .chats
                 .iter()
@@ -417,6 +421,25 @@ impl Disk {
         Ok(())
     }
 
+    fn write_organizer(&mut self, organizer: &Organizer) -> io::Result<()> {
+        if !organizer.is_empty() {
+            let bytes = encode(organizer)?;
+            Self::part(
+                &self.dir,
+                ORGANIZER,
+                &mut self.organizer,
+                &mut self.unsynced,
+                &bytes,
+            )?;
+        } else if self.organizer.is_some() {
+            // Emptied by the user. What was never written or could not be read stays.
+            store::remove_path(&self.dir.join(ORGANIZER));
+            self.organizer = None;
+            self.unsynced = true;
+        }
+        Ok(())
+    }
+
     /// Writes what differs, in an order in which every step leaves a readable folder.
     fn write(&mut self, look: Look) -> io::Result<()> {
         let Look {
@@ -433,6 +456,7 @@ impl Disk {
         if !self.moving {
             self.write_stub(&hidden)?;
         }
+        self.write_organizer(&head.organizer)?;
         let index = encode(&Index::of(head, &self.salt))?;
         Self::part(
             &self.dir,

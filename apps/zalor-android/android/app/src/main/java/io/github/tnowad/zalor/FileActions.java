@@ -137,6 +137,8 @@ public final class FileActions {
                     intent.putExtra(Intent.EXTRA_MIME_TYPES, new String[] {"image/*", "video/*"});
                 }
             }
+            // Picking a file is part of using zalor: a running call stays full screen.
+            intent.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION);
             try {
                 activity.startActivityForResult(intent, PICK_BASE + request % (SAVE_BASE - PICK_BASE));
             } catch (ActivityNotFoundException e) {
@@ -436,6 +438,7 @@ public final class FileActions {
         intent.addCategory(Intent.CATEGORY_OPENABLE);
         intent.setType(mime(source));
         intent.putExtra(Intent.EXTRA_TITLE, source.getName());
+        intent.addFlags(Intent.FLAG_ACTIVITY_NO_USER_ACTION);
         int code = nextSave++;
         saving.put(code, source);
         try {

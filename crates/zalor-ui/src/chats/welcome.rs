@@ -50,7 +50,6 @@ const HEIGHT: f32 = 660.0;
 const ART_WIDTH: f32 = 340.0;
 /// How far a drag has to go sideways to turn the page.
 const SWIPE: f32 = 40.0;
-const BLUE: Color32 = theme::LIGHT.primary_fill;
 
 /// Where the carousel is: the page shown and when it was shown.
 #[derive(Clone, Copy)]
@@ -349,7 +348,8 @@ fn paint_art(ui: &Ui, p: &Palette, top_center: Pos2, page: usize) {
             line,
         );
     }
-    painter.rect_filled(pill, CornerRadius::same(radius::LARGE), BLUE);
+    let fill = theme::palette_in(painter.ctx(), false).primary_fill;
+    painter.rect_filled(pill, CornerRadius::same(radius::LARGE), fill);
     painter.rect_filled(
         Rect::from_center_size(pill.center(), vec2(50.0, 5.0)),
         CornerRadius::same(radius::HAIR),
@@ -370,5 +370,32 @@ fn rotate(color: Color32, page: usize) -> Color32 {
         1 => Color32::from_rgba_unmultiplied(g, b, r, a),
         2 => Color32::from_rgba_unmultiplied(b, r, g, a),
         _ => color,
+    }
+}
+
+#[cfg(test)]
+mod accent_tests {
+    use crate::look::Accent;
+
+    #[test]
+    fn the_button_takes_the_users_accent() {
+        let ctx = egui::Context::default();
+        crate::theme::apply(&ctx);
+        crate::theme::use_accent(&ctx, Accent::Rose);
+        let want = crate::theme::palette_with(false, Accent::Rose).primary_fill;
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(1280.0, 800.0),
+            )),
+            ..egui::RawInput::default()
+        };
+        let mut out = ctx.run_ui(input, super::show);
+        out.textures_delta.clear();
+        let filled = out
+            .shapes
+            .iter()
+            .any(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == want));
+        assert!(filled);
     }
 }

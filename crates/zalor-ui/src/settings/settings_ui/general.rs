@@ -28,6 +28,27 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
+/// Accent, message spacing and the background of every chat.
+fn look_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("look.title"), |ui| {
+        crate::backdrop_ui::accent_row(ui, &mut prefs.look.accent);
+        ui.add_space(space::S);
+        ui.label(t("look.density"));
+        let densities = [
+            (Density::Compact, t("look.density_compact")),
+            (Density::Comfortable, t("look.density_comfortable")),
+        ];
+        radio::show(ui, "density", &densities, &mut prefs.look.density);
+        ui.add_space(space::S);
+        if Button::secondary(t("look.background_all"))
+            .show(ui)
+            .clicked()
+        {
+            crate::backdrop_ui::request(ui.ctx(), None);
+        }
+    });
+}
+
 /// The line under the login's storage: where it is, in the words of the device.
 pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
     t(match storage {
@@ -40,6 +61,24 @@ pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
         LoginStorage::File => "settings.keyring_status_file",
         LoginStorage::FileKeyringUnavailable => "settings.keyring_status_unavailable",
     })
+}
+
+/// High contrast and reduced motion.
+fn access_switches(ui: &mut Ui, prefs: &mut AppPrefs) {
+    for (value, label, hint) in [
+        (
+            &mut prefs.access.high_contrast,
+            t("settings.high_contrast"),
+            t("settings.high_contrast_hint"),
+        ),
+        (
+            &mut prefs.access.reduce_motion,
+            t("settings.reduce_motion"),
+            t("settings.reduce_motion_hint"),
+        ),
+    ] {
+        switch::setting(ui, value, label, Some(hint), true);
+    }
 }
 
 pub(crate) fn general(
@@ -128,6 +167,7 @@ pub(crate) fn general(
         lock_with_screen_row(ui, prefs);
     });
     messages_card(ui, prefs, state, actions);
+    look_card(ui, prefs);
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {
         card(ui, t("settings.desktop"), |ui| {
@@ -141,6 +181,9 @@ pub(crate) fn general(
         });
     }
     sheet_paste_card(ui, prefs);
+    card(ui, t("settings.accessibility"), |ui| {
+        access_switches(ui, prefs);
+    });
 }
 
 #[expect(clippy::too_many_lines, reason = "one card: a flat list of switches")]
@@ -245,6 +288,18 @@ fn messages_card(
             Some(t("settings.avatar_background_hint")),
             light,
         );
+        let mut folded = !state.organizer().media_box_off;
+        if switch::setting(
+            ui,
+            &mut folded,
+            t("mediabox.setting"),
+            Some(t("mediabox.setting_hint")),
+            state.account().is_some(),
+        )
+        .changed()
+        {
+            actions.push(DialogAction::MediaBox(folded));
+        }
         // Stored on the account, not on this computer (`archived_chat_status`).
         let mut on = state.privacy().separate_tabs();
         if switch::setting(

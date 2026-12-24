@@ -138,6 +138,8 @@ impl<A: AudioIo> CallDriver<A> {
                 self.engine.set_muted(muted);
             }
             CallInput::Camera(on) => self.set_camera(on),
+            CallInput::BoostVolume => self.boost_volume(),
+            CallInput::TestCamera(on) => self.test_camera(on),
             CallInput::Hold(on) => {
                 self.engine.set_held(on);
             }
