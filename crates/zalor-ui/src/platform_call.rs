@@ -10,6 +10,8 @@ pub struct CallControls {
     pub speaker_on: fn() -> bool,
     /// Loudspeaker, or the headset or earpiece.
     pub set_speaker: fn(bool),
+    /// The other camera (front or back).
+    pub flip_camera: fn(),
 }
 
 static CONTROLS: OnceLock<CallControls> = OnceLock::new();

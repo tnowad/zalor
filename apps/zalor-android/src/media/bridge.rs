@@ -130,3 +130,24 @@ pub(super) fn call_bool(method: &str) -> Result<bool, String> {
         .z()
     })
 }
+
+/// Calls a method that takes a session and a `boolean` and returns nothing.
+pub(super) fn call_with_session_set(method: &str, session: i64, value: bool) -> Result<(), String> {
+    with(|env, bridge| {
+        env.call_method(
+            bridge,
+            JNIString::new(method),
+            jni_sig!((jlong, jboolean) -> void),
+            &[JValue::Long(session), JValue::Bool(value)],
+        )?
+        .v()
+    })
+}
+
+/// Calls a method that takes nothing and returns nothing.
+pub(super) fn call_void(method: &str) -> Result<(), String> {
+    with(|env, bridge| {
+        env.call_method(bridge, JNIString::new(method), jni_sig!(() -> void), &[])?
+            .v()
+    })
+}

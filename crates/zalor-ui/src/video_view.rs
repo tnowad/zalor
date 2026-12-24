@@ -434,6 +434,14 @@ impl VideoView {
                     egui::Stroke::new(1.5, Color32::from_white_alpha(120)),
                     egui::StrokeKind::Outside,
                 );
+                // Where there is a front and a back camera, a tap on our picture switches.
+                if let Some(c) = crate::platform_call::call_controls()
+                    && ui
+                        .interact(rect, ui.scope_id().with("flip"), Sense::click())
+                        .clicked()
+                {
+                    (c.flip_camera)();
+                }
             }
         }
         if call.sharing {

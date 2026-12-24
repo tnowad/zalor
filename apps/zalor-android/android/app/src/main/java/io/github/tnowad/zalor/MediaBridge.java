@@ -17,6 +17,9 @@ public final class MediaBridge {
 
     /** The running call's audio; guarded by {@code this}. */
     private CallAudio call;
+    private CameraFeed camera;
+    /** Whether the running call has used the camera. */
+    private boolean video;
 
     public MediaBridge(Activity activity) {
         this.activity = activity;
@@ -41,6 +44,9 @@ public final class MediaBridge {
         }
         call = new CallAudio(activity, session);
         call.start();
+        if (video) {
+            call.setVideo();
+        }
     }
 
     /** Closes the audio of {@code session} and puts the phone's audio back as it was. */
@@ -48,7 +54,39 @@ public final class MediaBridge {
         if (call != null && call.session == session) {
             call.stop();
             call = null;
+            video = false;
         }
+    }
+
+    /** Opens a camera. {@code session} names it in what comes back to Rust. */
+    public synchronized void startCamera(long session, boolean front) {
+        if (camera != null) {
+            camera.stop();
+        }
+        camera = new CameraFeed(activity, session, front);
+        camera.start();
+        video = true;
+        if (call != null) {
+            call.setVideo();
+        }
+    }
+
+    public synchronized void stopCamera(long session) {
+        if (camera != null && camera.session == session) {
+            camera.stop();
+            camera = null;
+        }
+    }
+
+    public synchronized void flipCamera() {
+        if (camera != null) {
+            camera.flip();
+        }
+    }
+
+    /** Which cameras there are: 1 front, 2 back, 3 both. */
+    public int cameraFacings() {
+        return CameraFeed.facings(activity);
     }
 
     public synchronized boolean speakerOn() {

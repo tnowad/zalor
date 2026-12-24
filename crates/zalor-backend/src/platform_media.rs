@@ -5,6 +5,7 @@
 use std::sync::OnceLock;
 
 use zalo_call_media::PcmQueue;
+use zalo_call_media::video::I420Frame;
 
 /// Where a device reports that it failed or stopped (from any thread).
 pub type ErrorSink = Box<dyn Fn(String) + Send + Sync>;
@@ -23,4 +24,21 @@ pub fn set_audio(opener: AudioOpener) {
 
 pub(crate) fn audio() -> Option<AudioOpener> {
     AUDIO.get().copied()
+}
+
+/// Opens the camera and gives `frames` upright pictures; dropping the result closes it.
+pub type CameraOpener =
+    fn(frames: Box<dyn FnMut(I420Frame) + Send>, errors: ErrorSink) -> Box<dyn Send>;
+
+static CAMERA: OnceLock<CameraOpener> = OnceLock::new();
+
+/// Installs the platform's camera; call it once, before the backend starts.
+pub fn set_camera(opener: CameraOpener) {
+    if CAMERA.set(opener).is_err() {
+        log::warn!("the platform's camera was already set");
+    }
+}
+
+pub(crate) fn camera() -> Option<CameraOpener> {
+    CAMERA.get().copied()
 }
