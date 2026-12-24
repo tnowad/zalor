@@ -11,7 +11,7 @@
 
 /// Implements `Debug` without printing contents.
 ///
-/// An enum prints the variant's name. A variant listed in `nested` (a one-field tuple variant
+/// An enum prints the variant's name; a variant behind a `#[cfg]` repeats it here. A variant listed in `nested` (a one-field tuple variant
 /// whose field has a redacted `Debug` of its own) also prints that field.
 ///
 /// A struct prints only the listed fields, which must be harmless (ids, counts, flags).
@@ -28,11 +28,11 @@
 /// ```
 #[macro_export]
 macro_rules! redacted_debug {
-    (enum $ty:ident $(<$lt:lifetime>)? { $($variant:ident),* $(,)? } $(,)? $(nested { $($nested:ident),* $(,)? })?) => {
+    (enum $ty:ident $(<$lt:lifetime>)? { $($(#[$attr:meta])* $variant:ident),* $(,)? } $(,)? $(nested { $($nested:ident),* $(,)? })?) => {
         impl $(<$lt>)? ::core::fmt::Debug for $ty $(<$lt>)? {
             fn fmt(&self, f: &mut ::core::fmt::Formatter<'_>) -> ::core::fmt::Result {
                 match self {
-                    $(Self::$variant { .. } => f.write_str(stringify!($variant)),)*
+                    $($(#[$attr])* Self::$variant { .. } => f.write_str(stringify!($variant)),)*
                     $($(Self::$nested(inner) => f.debug_tuple(stringify!($nested)).field(inner).finish(),)*)?
                 }
             }

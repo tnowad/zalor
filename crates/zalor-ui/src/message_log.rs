@@ -177,6 +177,7 @@ zalo_redact::redacted_debug!(
         OpenFile,
         SaveFile,
         CancelDownload,
+        #[cfg(not(target_arch = "wasm32"))]
         FileAction,
         Reply,
         ReplyToSelection,
