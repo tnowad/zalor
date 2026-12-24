@@ -82,6 +82,43 @@ pub(crate) fn birthdays(
     })
 }
 
+/// One notice for the friends whose birthday is `days` days from `today`.
+pub(crate) fn birthdays_ahead(state: &State, today: Date, days: u8) -> Option<MessageNotice> {
+    let list: Vec<(UserId, Birthday)> = state
+        .contacts()
+        .upcoming_birthdays(today, u32::from(days))
+        .into_iter()
+        .filter(|e| e.days == u32::from(days))
+        .map(|e| (e.user.clone(), e.birthday))
+        .collect();
+    let day = today_after(today, u32::from(days));
+    let mut notice = birthdays(state, &list, day)?;
+    let names: Vec<&str> = list
+        .iter()
+        .filter(|(user, _)| !state.is_hidden(&zalor_model::direct_conv_id(user)))
+        .map(|(user, _)| state.display_name(user))
+        .collect();
+    notice.preview = tf(
+        "notify.birthday_ahead",
+        &[("n", &days.to_string()), ("names", &names.join(", "))],
+    );
+    Some(notice)
+}
+
+/// The date `days` days after `from`.
+fn today_after(from: Date, days: u32) -> Date {
+    use chrono::{Datelike, NaiveDate};
+    NaiveDate::from_ymd_opt(from.year, u32::from(from.month), u32::from(from.day))
+        .and_then(|d| d.checked_add_days(chrono::Days::new(u64::from(days))))
+        .map_or(from, |d| {
+            Date::new(
+                d.year(),
+                u8::try_from(d.month()).unwrap_or(1),
+                u8::try_from(d.day()).unwrap_or(1),
+            )
+        })
+}
+
 /// Today, local time.
 pub(crate) fn today() -> Date {
     use chrono::Datelike;
@@ -172,6 +209,24 @@ mod tests {
             year: None,
         };
         assert!(birthdays(&s, &[(other, born)], Date::new(2027, 3, 5)).is_none());
+    }
+
+    #[test]
+    fn a_birthday_days_ahead_is_announced() {
+        let mut s = state();
+        s.apply(ClientEvent::Contacts(
+            zalor_model::ContactsEvent::BirthdaysLoaded(vec![(
+                UserId::new("2"),
+                Birthday {
+                    day: 2,
+                    month: 1,
+                    year: None,
+                },
+            )]),
+        ));
+        let notice = birthdays_ahead(&s, Date::new(2026, 12, 30), 3).unwrap();
+        assert!(notice.preview.contains('3'));
+        assert!(birthdays_ahead(&s, Date::new(2026, 12, 30), 1).is_none());
     }
 
     #[test]

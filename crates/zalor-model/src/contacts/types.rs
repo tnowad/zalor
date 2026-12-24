@@ -413,6 +413,8 @@ pub enum ContactsEvent {
         user: UserId,
         blocked: bool,
     },
+    /// The phone numbers Zalo shares of friends (the whole set).
+    PhonesLoaded(Vec<(UserId, String)>),
     /// Birthdays of friends (the whole set).
     BirthdaysLoaded(Vec<(UserId, Birthday)>),
     /// The answer to a phone lookup; `None` for a number nobody uses.

@@ -10,6 +10,9 @@
 - Product catalogs can be edited, not only read: create, rename, copy and delete catalogs; add,
   edit (with a photo, price and description), copy, move and delete products. Not yet checked
   against Zalo.
+- Contacts > Clean up: friends who share a phone number, friends without a message for six
+  months, vCard export and import. Notes about a person, kept on this device only. Birthday
+  reminders some days ahead and a whole-year birthday view.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

@@ -46,6 +46,46 @@ impl State {
         })
     }
 
+    /// The to-do tasks to remind of now, each once: unfinished ones assigned to or made by
+    /// the account that fall due within the next hour or fell due in the last day.
+    pub fn take_task_reminders(&mut self, now: Timestamp) -> Vec<crate::Task> {
+        const AHEAD: i64 = 3_600_000;
+        const BEHIND: i64 = 86_400_000;
+        if self.organizer.task_reminders_off {
+            return Vec::new();
+        }
+        let Some(me) = self.account().map(|a| a.user_id.clone()) else {
+            return Vec::new();
+        };
+        let now = now.millis();
+        let due: Vec<(String, crate::Task)> = self
+            .todo()
+            .all()
+            .filter_map(|t| {
+                let at = t.due.filter(|d| *d > 0)?;
+                let c = t.class(&me, now);
+                let mine = c.assignee || c.creator;
+                (mine && !c.completed && (now - BEHIND..=now + AHEAD).contains(&at))
+                    .then(|| (format!("{}:{at}", t.id), t.clone()))
+            })
+            .filter(|(key, _)| !self.organizer.tasks_reminded.contains(key))
+            .collect();
+        if due.is_empty() {
+            return Vec::new();
+        }
+        // Keys of times long past can never be asked for again.
+        self.organizer.tasks_reminded.retain(|key| {
+            key.rsplit_once(':')
+                .and_then(|(_, at)| at.parse::<i64>().ok())
+                .is_some_and(|at| at >= now - BEHIND)
+        });
+        self.organizer
+            .tasks_reminded
+            .extend(due.iter().map(|(key, _)| key.clone()));
+        self.mark_changed();
+        due.into_iter().map(|(_, task)| task).collect()
+    }
+
     /// Takes the organizer of a cache; one changed since start-up stays.
     pub(super) fn restore_organizer(&mut self, organizer: Organizer) {
         if self.organizer.is_empty() {

@@ -430,6 +430,11 @@ impl TodoState {
         self.creating
     }
 
+    /// Every task read, in no particular order of meaning.
+    pub fn all(&self) -> impl Iterator<Item = &Task> {
+        self.tasks.values()
+    }
+
     pub fn task(&self, id: &str) -> Option<&Task> {
         self.tasks.get(id)
     }

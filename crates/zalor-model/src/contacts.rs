@@ -6,6 +6,11 @@
 mod types;
 pub use types::*;
 
+mod tidy;
+mod vcard;
+pub use tidy::{Imported, QUIET_AFTER_DAYS, phone_key};
+pub use vcard::{Card, parse_vcards, write_vcards};
+
 use std::collections::{HashMap, HashSet};
 
 use crate::ids::{ConvId, UserId};
@@ -24,6 +29,7 @@ pub struct Contacts {
     /// goes out (the "Allow them to view my activities" box unticked).
     hide_from: HashSet<UserId>,
     birthdays: HashMap<UserId, Birthday>,
+    phones: HashMap<UserId, String>,
     lookup: Lookup,
     lookup_relation: Relation,
     /// The lookup was by username, not by phone number.
@@ -171,6 +177,11 @@ impl Contacts {
 
     pub fn details(&self, user: &UserId) -> Option<&Details> {
         self.details.get(user)
+    }
+
+    /// The phone number of a friend who shares it.
+    pub fn phone(&self, user: &UserId) -> Option<&str> {
+        self.phones.get(user).map(String::as_str)
     }
 
     pub fn birthday(&self, user: &UserId) -> Option<Birthday> {
@@ -450,6 +461,10 @@ impl Contacts {
                 } else {
                     self.feed_blocked.remove(&user);
                 }
+                Notice::None
+            }
+            ContactsEvent::PhonesLoaded(list) => {
+                self.phones = list.into_iter().filter(|(_, p)| !p.is_empty()).collect();
                 Notice::None
             }
             ContactsEvent::BirthdaysLoaded(list) => {

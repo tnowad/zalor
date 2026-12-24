@@ -64,6 +64,20 @@ pub(super) fn birthdays(friends: &[ApiProfile]) -> Vec<(UserId, Birthday)> {
         .collect()
 }
 
+/// The numbers Zalo shares of friends.
+pub(super) fn phones(friends: &[ApiProfile]) -> Vec<(UserId, String)> {
+    friends
+        .iter()
+        .filter(|p| !p.phone_number.as_str().is_empty())
+        .map(|p| {
+            (
+                UserId::new(p.user_id.as_str()),
+                p.phone_number.as_str().to_owned(),
+            )
+        })
+        .collect()
+}
+
 /// The friends that are business accounts (a business package or an enterprise account).
 pub(super) fn business(friends: &[ApiProfile]) -> Vec<UserId> {
     friends
@@ -493,6 +507,7 @@ async fn reload_friends<T: Transport + 'static>(live: &Arc<Live<T>>) {
                 friends.iter().map(map::profile).collect(),
             ));
             live.contact(ContactsEvent::BirthdaysLoaded(birthdays(&friends)));
+            live.contact(ContactsEvent::PhonesLoaded(phones(&friends)));
             live.contact(ContactsEvent::BusinessFriends(business(&friends)));
         }
         Err(e) => log::warn!("cannot reload friends: {e}"),

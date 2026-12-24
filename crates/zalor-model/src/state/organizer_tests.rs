@@ -133,3 +133,54 @@ fn sign_out_forgets_the_organizer() {
     assert!(s.organizer().is_empty());
     assert!(!s.organize(|o| o.collections.create("y").is_some()));
 }
+
+#[test]
+fn a_due_task_is_reminded_of_once() {
+    let mut s = State::new();
+    s.apply(crate::ClientEvent::LoggedIn(crate::Account {
+        user_id: crate::UserId::new("me"),
+        display_name: "Me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    let now = 1_800_000_000_000;
+    let task = |id: &str, due: i64, creator: &str| crate::Task {
+        id: id.into(),
+        creator: crate::UserId::new(creator),
+        assignees: Vec::new(),
+        watchers: Vec::new(),
+        content: "x".into(),
+        description: String::new(),
+        due: Some(due),
+        date_type: 0,
+        status: crate::TodoStatus::Waiting,
+        updated: 0,
+        conv: None,
+        msg_id: None,
+        schedule: None,
+    };
+    s.apply(crate::ClientEvent::Todo(crate::TodoEvent::Synced {
+        deleted: Vec::new(),
+        tasks: vec![
+            task("soon", now + 60_000, "me"),
+            task("later", now + 7_200_000, "me"),
+            task("old", now - 2 * 86_400_000, "me"),
+            task("theirs", now, "other"),
+        ],
+    }));
+    let ids = |s: &mut State, at| {
+        s.take_task_reminders(crate::Timestamp(at))
+            .into_iter()
+            .map(|t| t.id)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(ids(&mut s, now), ["soon"]);
+    assert!(ids(&mut s, now).is_empty());
+    assert_eq!(ids(&mut s, now + 3_600_000), ["later"]);
+    s.organize(|o| {
+        o.tasks_reminded.clear();
+        o.task_reminders_off = true;
+        true
+    });
+    assert!(ids(&mut s, now).is_empty());
+}

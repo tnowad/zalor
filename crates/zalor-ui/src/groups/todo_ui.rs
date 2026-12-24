@@ -335,6 +335,9 @@ impl TodoUi {
             core.dispatch(command);
         }
         self.take_notice(ui.ctx(), core);
+        // From now on the board may be read for due reminders.
+        core.state_mut()
+            .organize(|o| !std::mem::replace(&mut o.todo_used, true));
         let p = theme::palette(ui);
         let now = time_fmt::now().millis();
         let mut open = None;

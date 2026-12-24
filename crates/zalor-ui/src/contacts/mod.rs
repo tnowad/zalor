@@ -18,6 +18,7 @@
 pub(crate) mod pages;
 mod profile;
 pub(crate) mod strip;
+mod tidy;
 
 use crate::components::badge::Badge;
 use crate::components::dropdown::Dropdown;
@@ -52,10 +53,12 @@ pub enum ContactsTab {
     Find,
     /// The Official Accounts there are chats with.
     Official,
+    /// Duplicates, quiet friends and vCards.
+    Tidy,
 }
 
 impl ContactsTab {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Friends,
         Self::Groups,
         Self::Requests,
@@ -64,6 +67,7 @@ impl ContactsTab {
         Self::Blocked,
         Self::Find,
         Self::Official,
+        Self::Tidy,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -76,6 +80,7 @@ impl ContactsTab {
             Self::Blocked => t("contacts.blocked"),
             Self::Find => t("contacts.find"),
             Self::Official => t("contacts.official"),
+            Self::Tidy => t("contacts.tidy"),
         }
     }
 
@@ -89,6 +94,7 @@ impl ContactsTab {
             Self::Blocked => icons::PHONE_X,
             Self::Find => icons::MAGNIFYING_GLASS,
             Self::Official => icons::CHECK,
+            Self::Tidy => icons::USERS_THREE,
         }
     }
 }
@@ -154,6 +160,19 @@ pub enum ContactsAction {
     Report(ConvId),
     /// Ask, then delete the chat (the chat list's dialog).
     DeleteChat(ConvId),
+    /// Ask, then unfriend.
+    Unfriend(UserId),
+    /// Keep a note about a person on this device.
+    Note {
+        user: UserId,
+        text: String,
+    },
+    /// How many days before a birthday to remind as well.
+    RemindBefore(u8),
+    /// Take the notes of an imported vCard file.
+    Import(Vec<zalor_model::contacts::Card>),
+    /// Go to "Add friend" and look a number up.
+    LookUp(String),
 }
 
 zalo_redact::redacted_debug!(
@@ -182,6 +201,11 @@ zalo_redact::redacted_debug!(
         DeclineInvite,
         Report,
         DeleteChat,
+        Unfriend,
+        Note,
+        RemindBefore,
+        Import,
+        LookUp,
     }
 );
 
@@ -201,6 +225,9 @@ pub struct ContactsView {
     greeting: Option<String>,
     loaded: bool,
     profile: Option<profile::ProfileDialog>,
+    tidy: tidy::Tidy,
+    /// The birthdays page lists the whole year.
+    all_birthdays: bool,
     report: crate::row_dialogs::RowDialogs,
 }
 
@@ -351,7 +378,10 @@ impl ContactsView {
                 pages::requests(ui, state, &mut actions);
             }
             ContactsTab::Invitations => pages::invitations(ui, state, &mut actions),
-            ContactsTab::Birthdays => pages::birthdays(ui, state, &mut actions),
+            ContactsTab::Birthdays => {
+                pages::birthdays(ui, state, &mut self.all_birthdays, &mut actions);
+            }
+            ContactsTab::Tidy => self.tidy.show(ui, state, &mut actions),
             ContactsTab::Blocked => pages::blocked(ui, state, &mut actions),
             ContactsTab::Official => pages::official(ui, state, &mut actions),
             ContactsTab::Find => {
@@ -643,6 +673,32 @@ impl ContactsView {
                 }
                 // The chat list owns that dialog; the app routes it there.
                 ContactsAction::DeleteChat(_) => continue,
+                ContactsAction::Unfriend(user) => {
+                    self.report.unfriend(user);
+                    continue;
+                }
+                ContactsAction::Note { user, text } => {
+                    state.organize(|o| o.set_note(&user, &text));
+                    continue;
+                }
+                ContactsAction::RemindBefore(days) => {
+                    state.organize(|o| {
+                        let changed = o.birthday_days_before != days;
+                        o.birthday_days_before = days;
+                        changed
+                    });
+                    continue;
+                }
+                ContactsAction::Import(cards) => {
+                    let done = state.import_cards(&cards);
+                    self.tidy.imported(done);
+                    continue;
+                }
+                ContactsAction::LookUp(phone) => {
+                    self.tab = ContactsTab::Find;
+                    self.phone.clone_from(&phone);
+                    state.find_by_phone(&phone)
+                }
             };
             core.dispatch_all(command);
         }
