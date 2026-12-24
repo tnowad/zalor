@@ -487,6 +487,7 @@ pub enum ContactsCommand {
 
 /// The contacts part of the state.
 #[derive(Clone, Debug, Default)]
+#[allow(clippy::struct_excessive_bools)] // independent loaded marks
 pub struct Contacts {
     received: Vec<FriendRequest>,
     sent: Vec<FriendRequest>,

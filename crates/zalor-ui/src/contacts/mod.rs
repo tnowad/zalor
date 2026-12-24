@@ -283,6 +283,7 @@ impl ContactsView {
     }
 
     /// The friends page.
+    #[allow(clippy::too_many_lines)] // one page, top to bottom
     fn friends(&mut self, ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
         let search = &mut self.search;
         let order = &mut self.friends_order;

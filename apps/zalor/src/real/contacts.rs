@@ -442,6 +442,7 @@ fn sent_name<T: Transport + 'static>(live: &Live<T>, user: &UserId) -> String {
 }
 
 /// Loads both request lists. `announce`: a person whose request just arrived, shown as news.
+#[allow(clippy::too_many_lines)] // both lists, one mapping each
 async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Option<&str>) {
     let (recs, sent) = tokio::join!(
         live.api.call_api(&ListRecommendations, &live.codec),
