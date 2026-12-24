@@ -1767,3 +1767,7 @@ composer.sheet_text = Dán dạng văn bản
 composer.sheet_remember = Đặt làm mặc định
 settings.sheet_paste = Dán ô sao chép từ bảng tính
 settings.sheet_paste_ask = Hỏi mỗi lần
+
+# Ảnh HD
+composer.hd_on = Ảnh HD: đang bật (bấm để gửi chất lượng thường)
+composer.hd_off = Gửi ảnh HD

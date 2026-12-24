@@ -1767,3 +1767,7 @@ composer.sheet_text = Paste as text
 composer.sheet_remember = Set as default
 settings.sheet_paste = Pasting copied spreadsheet cells
 settings.sheet_paste_ask = Ask every time
+
+# HD photos
+composer.hd_on = HD photos: on (click for standard quality)
+composer.hd_off = Send photos in HD

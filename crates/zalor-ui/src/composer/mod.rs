@@ -1067,6 +1067,7 @@ fn toolbar(
             if thin(ui, crate::icons::IMAGE, t("attach.send_photos"), false).clicked() {
                 actions.push(ComposerAction::PickPhotos);
             }
+            hd_button(ui, B, actions);
             if thin(
                 ui,
                 crate::icons::PAPERCLIP,
@@ -1221,6 +1222,28 @@ fn toolbar(
         egui::Stroke::new(1.0, p.divider),
     );
     ui.add_space(1.0);
+}
+
+/// The HD / Standard switch for photos, lit while HD is on.
+fn hd_button(ui: &mut Ui, size: f32, actions: &mut Vec<ComposerAction>) {
+    let on = crate::attach::hd_shown(ui.ctx());
+    let hint = if on {
+        t("composer.hd_on")
+    } else {
+        t("composer.hd_off")
+    };
+    let button = crate::widgets::thin_icon_button(ui, size, hint, on, &|p, c, color| {
+        p.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            "HD",
+            crate::theme::semibold(13.0),
+            color,
+        );
+    });
+    if button.clicked() {
+        actions.push(ComposerAction::ToggleHdPhotos);
+    }
 }
 
 /// The quick "like" button: Zalo's thumbs-up emoji when its sheet is installed, else the

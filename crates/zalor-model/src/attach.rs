@@ -71,7 +71,7 @@ pub enum AttachCommand {
     SendPhotos {
         conv: ConvId,
         items: Vec<OutgoingItem>,
-        /// Send the original size ("HD") instead of the resized copy.
+        /// Send the larger "HD" copy instead of the standard one.
         hd: bool,
     },
     /// Send files to `conv`, one message each.

@@ -135,6 +135,18 @@ impl AttachUi {
         None
     }
 
+    /// Whether photos go out in HD.
+    pub fn hd_photos(&self) -> bool {
+        self.prefs.hd_photos
+    }
+
+    /// Flips the remembered HD / Standard choice (the composer's HD button).
+    pub fn toggle_hd_photos(&mut self, ctx: &Context) {
+        self.prefs.hd_photos = !self.prefs.hd_photos;
+        publish_hd(ctx, self.prefs.hd_photos);
+        self.save_prefs();
+    }
+
     fn open_dialog(&mut self, conv: &ConvId, kind: PickKind) {
         if self.dialogs.is_empty() {
             self.dialogs
@@ -194,6 +206,7 @@ impl AttachUi {
     /// Runs every pass while `conv` is open; see the module docs.
     pub fn show(&mut self, ui: &mut Ui, core: &mut ModelCore, conv: &ConvId) {
         let ctx = ui.ctx().clone();
+        publish_hd(&ctx, self.prefs.hd_photos);
         self.input(&ctx, core, conv);
         self.poll(&ctx, core);
         self.strip(ui, core, conv);
@@ -240,7 +253,7 @@ impl AttachUi {
             return;
         }
         if !dropped.is_empty() {
-            Self::send_paths(core, conv, dropped);
+            Self::send_paths(core, conv, dropped, self.prefs.hd_photos);
         }
         // A paste into the composer becomes its image chip, sent with the draft
         // (`ComposerAction::SendImages`); only pastes elsewhere are sent here at once.
@@ -249,9 +262,10 @@ impl AttachUi {
             match pick::color_image_png(&img) {
                 Ok((png, dims)) => {
                     let photo = pick::photo_from_png("clipboard.png", png, dims);
-                    let cmd =
-                        core.state_mut()
-                            .send_photos(conv, vec![photo], false, time_fmt::now());
+                    let hd = self.prefs.hd_photos;
+                    let cmd = core
+                        .state_mut()
+                        .send_photos(conv, vec![photo], hd, time_fmt::now());
                     core.dispatch_all(cmd);
                 }
                 Err(e) => self.notice = Some(tf("attach.err_paste", &[("e", e.as_str())])),
@@ -270,7 +284,7 @@ impl AttachUi {
     }
 
     /// Photos go as albums of at most nine, other files one message each.
-    pub(crate) fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
+    pub(crate) fn send_paths(core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>, hd: bool) {
         // Folders first, whatever their name looks like: each goes zipped, as one file.
         let (folders, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
         Self::send_folders(core, conv, folders);
@@ -279,7 +293,7 @@ impl AttachUi {
         let now = time_fmt::now();
         for batch in photos.chunks(MAX_PER_SEND) {
             let picked = batch.iter().cloned().map(pick::photo_from_path).collect();
-            let cmd = core.state_mut().send_photos(conv, picked, false, now);
+            let cmd = core.state_mut().send_photos(conv, picked, hd, now);
             core.dispatch_all(cmd);
         }
         if !videos.is_empty() {
@@ -322,7 +336,9 @@ impl AttachUi {
                 continue;
             };
             match kind {
-                PickKind::Photos | PickKind::Folder => Self::send_paths(core, &conv, paths),
+                PickKind::Photos | PickKind::Folder => {
+                    Self::send_paths(core, &conv, paths, self.prefs.hd_photos);
+                }
                 PickKind::Files => {
                     let now = time_fmt::now();
                     let (videos, paths) = pick::split_videos(paths);
@@ -504,9 +520,10 @@ impl AttachUi {
                 CropOutcome::Send(png, dims) => {
                     self.shot = (None, Shot::Idle);
                     let photo = pick::photo_from_png("screenshot.png", png, dims);
-                    let cmd =
-                        core.state_mut()
-                            .send_photos(&conv, vec![photo], false, time_fmt::now());
+                    let hd = self.prefs.hd_photos;
+                    let cmd = core
+                        .state_mut()
+                        .send_photos(&conv, vec![photo], hd, time_fmt::now());
                     core.dispatch_all(cmd);
                 }
                 CropOutcome::Failed(e) => {
@@ -522,6 +539,19 @@ impl AttachUi {
             self.notice = Some(tf("attach.err_save", &[("e", e.as_str())]));
         }
     }
+}
+
+fn hd_id() -> egui::Id {
+    egui::Id::unique("zalor-hd-photos")
+}
+
+fn publish_hd(ctx: &Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(hd_id(), on));
+}
+
+/// The HD choice as last published by [`AttachUi::show`], for the composer's button.
+pub(crate) fn hd_shown(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp(hd_id())).unwrap_or(false)
 }
 
 /// The progress chips of `conv`'s uploads; returns a cancel command when one's × is clicked.

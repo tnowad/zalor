@@ -971,7 +971,7 @@ impl UiApp {
                 let files = dialog.files().to_vec();
                 self.send_to = None;
                 for conv in &targets {
-                    AttachUi::send_paths(core, conv, files.clone());
+                    AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
                 }
                 if let [conv] = targets.as_slice() {
                     self.section = Section::Messages;

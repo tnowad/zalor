@@ -8,7 +8,7 @@ Android build note: zalor's file dialogs (rfd), screen capture (xcap/portal), ca
 Android equivalents before the items below can be built there.
 
 ## 1. Composer and sending
-- [ ] HD / Standard photo choice (plus "always HD", "remember quality") — 🟡 — model and backend take `hd`, but every UI caller passes `false`, so HD cannot be chosen; parity.md says ✅ — S — yes — key:setting_photo_hd_title, setting_photo_and_video_hd_title; zalor `composer/action.rs:144`, `attach/mod.rs:254,282,509`
+- [x] HD / Standard photo choice (plus "always HD", "remember quality") — ✅ — composer "HD" button, remembered until switched off; covers picked, dropped, pasted, screenshot and "Send to" photos. HD is 4096 px / 10 MB, re-encoded (not the paid original); larger size unverified live
 - [ ] Photo editor before sending (crop, rotate, doodle, text, sticker, blur, filters) — 🟡 — zalor has crop and pen/box/arrow on screenshots only, nothing for picked or pasted photos — L — yes — layout:post_photo_editor_view, doodle_layout, crop_view; key:editor_overflow_*, effect_activity_title
 - [ ] Beautify and photo effects/filters on faces — ❌ — Android camera/editor effects; desktop only for still-photo filters — L — adapted — key:editor_overflow_beautify, editor_overflow_filter, effect_turn_on_guide_msg
 - [ ] Draw and send a doodle (free draw, handwriting) on a blank canvas — ❌ — zalor only displays `chat.doodle` — M — yes — key:drawview_title, share_doodle, tab_left_fingerPaint, tab_right_fingerPaint; layout:draw_view; msgType `chat.doodle`

@@ -2,17 +2,24 @@
 //! fit into 2560×2560, re-encode as JPEG starting at quality 0.9 and lowering it by ×0.9 until
 //! the result is at most 5 MB (at most 100 tries), and drop the metadata (re-encoding does).
 //! GIFs are sent unchanged (PC keeps them, up to 3 MB, outside albums).
+//!
+//! "HD" is Zalo Android's choice: a larger box and size cap ([`HD_MAX_DIMENSION`],
+//! [`HD_MAX_BYTES`], the upper ends of its server-tuned `photoHDSize` / `maxHDSize`). It is not
+//! PC's paid ORIGINAL mode: the picture is still re-encoded and its metadata dropped.
 
 use std::io::Cursor;
 
 use image::codecs::jpeg::JpegEncoder;
-use image::metadata::Orientation;
 use image::{DynamicImage, GenericImageView, ImageDecoder, ImageFormat, ImageReader};
 use zalo_client::api::upload::{
     PHOTO_MAX_BYTES, PHOTO_MAX_DIMENSION, PHOTO_MAX_INPUT_BYTES, PHOTO_MAX_INPUT_DIMENSION,
     PHOTO_QUALITY_STEP, PHOTO_START_QUALITY,
 };
 
+/// The box an HD photo is fitted into (Android `photoHDSize`, 1024..=4096).
+pub const HD_MAX_DIMENSION: u32 = 4096;
+/// The size cap of an HD photo (Android `maxHDSize`, 5..=10 MB).
+pub const HD_MAX_BYTES: u64 = 10 * 1024 * 1024;
 /// `maxLoopResize` (PC).
 const MAX_QUALITY_STEPS: usize = 100;
 /// `maxGifSize` (PC).
@@ -29,9 +36,8 @@ pub struct Prepared {
     pub gif: bool,
 }
 
-/// Prepares `bytes` (any format `image` reads) named `name`. With `original`, the bytes are sent
-/// as they are (PC's ORIGINAL mode, only offered to paid cloud accounts there).
-pub fn prepare(bytes: &[u8], name: &str, original: bool) -> Result<Prepared, String> {
+/// Prepares `bytes` (any format `image` reads) named `name`, at HD size with `hd`.
+pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     if bytes.len() as u64 > PHOTO_MAX_INPUT_BYTES {
         return Err("the photo is over 100 MB; send it as a file".into());
     }
@@ -57,18 +63,6 @@ pub fn prepare(bytes: &[u8], name: &str, original: bool) -> Result<Prepared, Str
             gif: true,
         });
     }
-    if original {
-        // The bytes are sent unchanged, so decoding them would only be needed to report the
-        // oriented size. The header already has it; swap the sides for a quarter turn.
-        let (width, height) = oriented_dimensions(w, h, orientation);
-        return Ok(Prepared {
-            data: bytes.to_vec(),
-            file_name: name.to_owned(),
-            width,
-            height,
-            gif: false,
-        });
-    }
     // `image` 0.25 has no decode-time scaling, so the source is decoded at full size. `fit`
     // drops it as soon as the resized image exists and caps the resize intermediate.
     let mut img = DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
@@ -76,8 +70,13 @@ pub fn prepare(bytes: &[u8], name: &str, original: bool) -> Result<Prepared, Str
         img.apply_orientation(o);
     }
     let (src_w, src_h) = (img.width(), img.height());
-    let img = fit(img, PHOTO_MAX_DIMENSION);
-    let data = encode_jpeg_under(&img, PHOTO_MAX_BYTES)?;
+    let (max_side, max_bytes) = if hd {
+        (HD_MAX_DIMENSION, HD_MAX_BYTES)
+    } else {
+        (PHOTO_MAX_DIMENSION, PHOTO_MAX_BYTES)
+    };
+    let img = fit(img, max_side);
+    let data = encode_jpeg_under(&img, max_bytes)?;
     log::debug!(
         "photo prepared: {format:?} {} bytes {src_w}x{src_h} {:?} -> jpeg {} bytes {}x{}",
         bytes.len(),
@@ -207,19 +206,6 @@ fn flatten(img: &DynamicImage) -> DynamicImage {
     DynamicImage::ImageRgb8(rgb)
 }
 
-/// The size after EXIF orientation, computed from the header instead of the pixels.
-fn oriented_dimensions(w: u32, h: u32, orientation: Option<Orientation>) -> (u32, u32) {
-    match orientation {
-        Some(
-            Orientation::Rotate90
-            | Orientation::Rotate90FlipH
-            | Orientation::Rotate270
-            | Orientation::Rotate270FlipH,
-        ) => (h, w),
-        _ => (w, h),
-    }
-}
-
 /// `name` with a `.jpg` extension (PC uploads the JPEG under the picked name).
 fn jpeg_name(name: &str) -> String {
     let stem = match name.rsplit_once('.') {
@@ -330,25 +316,6 @@ mod tests {
         assert!(back.get_pixel(1280, 640).0.iter().all(|c| *c > 240));
     }
 
-    /// The `original` pass-through only needs the header; EXIF quarter turns swap the reported
-    /// sides without decoding the pixels.
-    #[test]
-    fn original_dimensions_follow_exif_orientation() {
-        assert_eq!(
-            oriented_dimensions(10, 20, Some(Orientation::Rotate90)),
-            (20, 10)
-        );
-        assert_eq!(
-            oriented_dimensions(10, 20, Some(Orientation::Rotate270FlipH)),
-            (20, 10)
-        );
-        assert_eq!(
-            oriented_dimensions(10, 20, Some(Orientation::FlipHorizontal)),
-            (10, 20)
-        );
-        assert_eq!(oriented_dimensions(10, 20, None), (10, 20));
-    }
-
     #[test]
     fn small_photos_keep_their_size_and_alpha_is_flattened_white() {
         let p = prepare(&png(10, 20, true), "clipboard.png", false).unwrap();
@@ -378,12 +345,21 @@ mod tests {
     }
 
     #[test]
-    fn originals_and_gifs_pass_through() {
-        let src = png(5, 5, false);
-        let p = prepare(&src, "a.png", true).unwrap();
-        assert_eq!(p.data, src);
-        assert_eq!(p.file_name, "a.png");
+    fn hd_keeps_more_pixels_and_is_still_a_clean_jpeg() {
+        let src = png(5000, 2500, false);
+        let normal = prepare(&src, "a.png", false).unwrap();
+        let hd = prepare(&src, "a.png", true).unwrap();
+        assert_eq!((normal.width, normal.height), (2560, 1280));
+        assert_eq!((hd.width, hd.height), (4096, 2048));
+        assert_eq!(hd.file_name, "a.jpg");
+        assert_eq!(image::guess_format(&hd.data).unwrap(), ImageFormat::Jpeg);
+        // Never upscaled.
+        let small = prepare(&png(20, 10, false), "s.png", true).unwrap();
+        assert_eq!((small.width, small.height), (20, 10));
+    }
 
+    #[test]
+    fn gifs_pass_through() {
         let mut gif = Vec::new();
         DynamicImage::ImageRgba8(image::RgbaImage::new(4, 3))
             .write_to(&mut Cursor::new(&mut gif), ImageFormat::Gif)
