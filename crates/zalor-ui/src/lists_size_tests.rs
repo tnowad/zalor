@@ -398,3 +398,316 @@ fn a_starred_message_can_be_unstarred_without_hover() {
     let all = nodes(&mut bench);
     assert!(find(&all, t("msg.unstar")).is_some());
 }
+
+/// Opens the search box's recent panel, the notification center and the search results.
+#[test]
+fn search_and_notifications_fit_every_window() {
+    use egui::accesskit::Role;
+    for (width, height) in SIZES {
+        for mode in [InputMode::Mouse, InputMode::Touch] {
+            let what = format!("{width}x{height} {mode:?}");
+            let mut bench = bench(vec2(width, height), mode);
+            let field = centre(
+                nodes(&mut bench)
+                    .iter()
+                    .find(|n| n.role == Role::TextInput)
+                    .expect("the search box"),
+            );
+            click(&mut bench, field);
+            check(&mut bench, mode, &format!("{what} recent"));
+            let all = nodes(&mut bench);
+            let chip = centre(find(&all, t("noti.mention")).expect("the chip"));
+            click(&mut bench, chip);
+            check(&mut bench, mode, &format!("{what} notifications"));
+            let all = nodes(&mut bench);
+            let back = centre(find(&all, t("conv.back")).expect("back"));
+            click(&mut bench, back);
+            let field = centre(
+                nodes(&mut bench)
+                    .iter()
+                    .find(|n| n.role == Role::TextInput)
+                    .expect("the search box"),
+            );
+            click(&mut bench, field);
+            bench.frame(vec![Event::Text("Nh".into())]);
+            bench.settle(20);
+            assert!(
+                nodes(&mut bench)
+                    .iter()
+                    .any(|n| n.name.starts_with("Nhóm 1 ")),
+                "{what}: no results"
+            );
+            check(&mut bench, mode, &format!("{what} results"));
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+enum Dialog {
+    DeleteChat,
+    Labels,
+    AddToGroup,
+    Nickname,
+    Unfriend,
+    Report,
+    Pin,
+    DeleteSelected,
+    Forward,
+    TaskEditor,
+    Documents,
+}
+
+const DIALOGS: [Dialog; 11] = [
+    Dialog::DeleteChat,
+    Dialog::Labels,
+    Dialog::AddToGroup,
+    Dialog::Nickname,
+    Dialog::Unfriend,
+    Dialog::Report,
+    Dialog::Pin,
+    Dialog::DeleteSelected,
+    Dialog::Forward,
+    Dialog::TaskEditor,
+    Dialog::Documents,
+];
+
+/// Draws `dialog` alone and returns what is in the accessibility tree.
+fn dialog_nodes(dialog: Dialog, size: Vec2, mode: InputMode) -> Vec<Node> {
+    use crate::row_dialogs::{Extra, RowDialogs};
+    let model = model();
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    ctx.enable_accesskit();
+    input_mode::set(&ctx, mode);
+    // A person to be the peer of the 1-1 extras.
+    let peer = ConvId::new("u:1");
+    model
+        .lock()
+        .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            peer.clone(),
+            ConversationKind::Direct {
+                peer: UserId::new("1"),
+            },
+            "Bạn".to_owned(),
+        )]));
+    let chat = ConvId::new("g:0");
+    let mut pending = Some(chat.clone());
+    let mut labels = crate::chat_list_menu::LabelManager::default();
+    labels.open();
+    let mut rows = RowDialogs::default();
+    let extra = match dialog {
+        Dialog::AddToGroup => Some(Extra::AddToGroup),
+        Dialog::Nickname => Some(Extra::Nickname),
+        Dialog::Unfriend => Some(Extra::Unfriend),
+        Dialog::Report => Some(Extra::Report),
+        _ => None,
+    };
+    if let Some(extra) = extra {
+        rows.open(extra, &peer, model.lock().state());
+    } else if matches!(dialog, Dialog::Pin) {
+        rows.open_pin(None);
+    }
+    let mut selection = crate::chat_select::Selection::default();
+    selection.ask_delete(vec![chat.clone()]);
+    let uid = model
+        .lock()
+        .state()
+        .messages(&chat)
+        .and_then(|w| w.by_server_id(&MsgId::new("m1")))
+        .map(|m| m.uid)
+        .expect("the message");
+    let mut forward = crate::forward_dialog::ForwardDialog::new(chat.clone(), uid);
+    let mut todo = crate::todo_ui::TodoUi::default();
+    todo.open_editor(Some(chat.clone()));
+    let mut documents = crate::my_docs_picker::MyDocsPicker::default();
+    let mut all = Vec::new();
+    for frame in 0..6 {
+        let input = egui::RawInput {
+            screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, size)),
+            time: Some(f64::from(frame) / 60.0),
+            ..Default::default()
+        };
+        let mut output = ctx.run_ui(input, |ui| {
+            let ctx = ui.ctx().clone();
+            let mut core = model.lock();
+            match dialog {
+                Dialog::DeleteChat => {
+                    crate::chat_list_menu::delete_dialog(&ctx, core.state(), &mut pending);
+                }
+                Dialog::Labels => {
+                    labels.show(&ctx, core.state());
+                }
+                Dialog::AddToGroup
+                | Dialog::Nickname
+                | Dialog::Unfriend
+                | Dialog::Report
+                | Dialog::Pin => rows.show(&ctx, &mut core),
+                Dialog::DeleteSelected => {
+                    selection.dialogs(&ctx, core.state());
+                }
+                Dialog::Forward => {
+                    forward.show(&ctx, core.state());
+                }
+                Dialog::TaskEditor => todo.dialogs(&ctx, &mut core),
+                Dialog::Documents => {
+                    documents.show(&ctx, core.state());
+                }
+            }
+        });
+        output.textures_delta.clear();
+        if let Some(update) = output.platform_output.accesskit_update {
+            all = update
+                .nodes
+                .iter()
+                .filter_map(|(_, n)| {
+                    Some(Node {
+                        role: n.role(),
+                        name: n.label().unwrap_or_default().to_owned(),
+                        rect: n.bounds()?,
+                    })
+                })
+                .collect();
+        }
+    }
+    all
+}
+
+#[test]
+fn the_dialogs_fit_every_window_with_a_mouse_and_a_finger() {
+    use egui::accesskit::Role;
+    let mut wrong = Vec::new();
+    for (width, height) in SIZES {
+        for mode in [InputMode::Mouse, InputMode::Touch] {
+            for dialog in DIALOGS {
+                let all = dialog_nodes(dialog, vec2(width, height), mode);
+                let mut seen = 0;
+                for n in &all {
+                    if !matches!(
+                        n.role,
+                        Role::Button
+                            | Role::CheckBox
+                            | Role::RadioButton
+                            | Role::Switch
+                            | Role::ComboBox
+                            | Role::TextInput
+                    ) {
+                        continue;
+                    }
+                    seen += 1;
+                    let at = format!("{width}x{height} {mode:?} {dialog:?}: {:?}", n.role);
+                    let at = format!("{at} {:?} {:?}", n.name, n.rect);
+                    let inside = n.rect.x0 >= -0.5 && n.rect.x1 <= f64::from(width) + 0.5;
+                    // Text fields have the height of their text box, inside a finger-sized frame.
+                    let big = mode == InputMode::Mouse
+                        || n.role == Role::TextInput
+                        || (n.rect.height() >= 43.5 && n.rect.width() >= 43.5);
+                    if !inside || !big {
+                        wrong.push(at);
+                    }
+                }
+                assert!(seen > 0, "{width}x{height} {dialog:?}: nothing drawn");
+            }
+        }
+    }
+    assert!(wrong.is_empty(), "{wrong:#?}");
+}
+
+#[test]
+fn the_unstar_button_is_reached_and_pressed_with_the_keyboard() {
+    let mut bench = bench(vec2(1280.0, 800.0), InputMode::Mouse);
+    let all = nodes(&mut bench);
+    let at = centre(find(&all, t("rail.starred")).expect("the Starred tab"));
+    click(&mut bench, at);
+    let key = |key: egui::Key| {
+        let press = |pressed| Event::Key {
+            key,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        [vec![press(true)], vec![press(false)]]
+    };
+    // Tab until the button has the focus.
+    let mut reached = false;
+    for _ in 0..40 {
+        for events in key(egui::Key::Tab) {
+            bench.frame(events);
+        }
+        let (output, _) = bench.run(Vec::new());
+        let update = output.platform_output.accesskit_update.expect("accesskit");
+        reached = update
+            .nodes
+            .iter()
+            .any(|(id, n)| *id == update.focus && n.label() == Some(t("msg.unstar")));
+        if reached {
+            break;
+        }
+    }
+    assert!(reached, "the unstar button never had the focus");
+    for events in key(egui::Key::Enter) {
+        bench.frame(events);
+    }
+    bench.settle(20);
+    assert!(find(&nodes(&mut bench), t("msg.unstar")).is_none());
+}
+
+/// A row menu's submenu still opens from inside the scrolling menu body, and its item acts.
+#[test]
+fn a_submenu_of_the_row_menu_opens_and_acts_in_a_short_window() {
+    for (size, mode) in [
+        (vec2(1280.0, 800.0), InputMode::Mouse),
+        (vec2(800.0, 360.0), InputMode::Mouse),
+        (vec2(800.0, 360.0), InputMode::Touch),
+    ] {
+        let mut bench = bench(size, mode);
+        let row = |bench: &mut Bench| {
+            let all = nodes(bench);
+            centre(
+                all.iter()
+                    .find(|n| n.name.starts_with("Nhóm 1 "))
+                    .expect("the row"),
+            )
+        };
+        let open_menu = |bench: &mut Bench, at: Pos2| {
+            if mode == InputMode::Touch {
+                bench.frame(Order::Winit.down(at));
+                for _ in 0..90 {
+                    bench.frame(Vec::new());
+                }
+                bench.frame(Order::Winit.up(at));
+            } else {
+                let right = |pressed| Event::PointerButton {
+                    pos: at,
+                    button: egui::PointerButton::Secondary,
+                    pressed,
+                    modifiers: egui::Modifiers::NONE,
+                };
+                bench.frame(vec![Event::PointerMoved(at), right(true)]);
+                bench.frame(vec![right(false)]);
+            }
+            bench.settle(20);
+        };
+        let at = row(&mut bench);
+        open_menu(&mut bench, at);
+        let press = |bench: &mut Bench, start: &str| {
+            let all = nodes(bench);
+            let names: Vec<&str> = all.iter().map(|n| n.name.as_str()).collect();
+            let item = all
+                .iter()
+                .find(|n| n.name.starts_with(start))
+                .unwrap_or_else(|| panic!("{size:?} {mode:?}: no {start:?} in {names:?}"));
+            let at = centre(item);
+            click(bench, at);
+        };
+        press(&mut bench, t("mute.mute"));
+        press(&mut bench, t("mute.forever"));
+        let at = row(&mut bench);
+        open_menu(&mut bench, at);
+        assert!(
+            find(&nodes(&mut bench), t("mute.turn_on")).is_some(),
+            "{size:?} {mode:?}: not muted"
+        );
+    }
+}
