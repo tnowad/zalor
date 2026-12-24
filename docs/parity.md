@@ -280,7 +280,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Global search (contacts, groups, messages) with highlights and "show all" — ✅ — local, like the PC (its search is a local worker; no server message search) — — Ctrl+F; search-worker
 - [x] Search inside a conversation with next/previous and match count — ✅ — — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
-- [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search_filter_ui.rs`, `zalor-model/src/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
+- [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search_filter_ui.rs`, `zalor-model/src/chat/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
 - [x] Search files by name across conversations (global search "Files" tab) — ✅ — the per-chat media / files / links view with sender and date filters already exists (storage view) — — STR_SEARCH_RESULTS_TAB_FILE
 - [x] Recent searches list — ✅ — conversations opened from the results, listed under the empty search box, removable; kept on this computer (the PC can also sync them with `/api/recentsearch/*`, response shape not captured) — — PC@13650869
 - [x] Desktop search integration (KRunner, GNOME) — ✅ — plus for zalor — — `launcher_search.rs`

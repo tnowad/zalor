@@ -43,7 +43,7 @@ Zalo identifies a reaction by its `rType` (a number) and its `rIcon` (a short te
 - **Full icon table** [seen]: PC seeds a local table (`LiveEmoji`) with about 85 `rIcon`/`rType`
   pairs. It also learns pairs it has not seen yet from incoming reactions.
   - The full list is in `crates/zalo-client/src/api/reaction_icons.rs`.
-  - The emoji zalor shows for each icon are in `crates/zalor-model/src/emoji_set.rs` (`REACTION_EMOJI`).
+  - The emoji zalor shows for each icon are in `crates/zalor-model/src/media/emoji_set.rs` (`REACTION_EMOJI`).
     The UI draws each one from the emoticon's own cell of the sheet, as PC does.
   - An icon without an emoji is shown as its text.
 - **Length limit** [seen]: an `rIcon` 30 or more characters long is rejected (`R_ICON_MAX_LENGTH`).
@@ -320,7 +320,7 @@ Notes on these calls:
 
 ### 3.1 Reactions
 
-**Model** (`zalor-model/src/reactions.rs`).
+**Model** (`zalor-model/src/message/reactions.rs`).
 
 - Each message has `Reactions`: a map icon → user → count. It also keeps each user's latest
   icon, which is PC's `currentIcon`.
@@ -358,7 +358,7 @@ Notes on these calls:
 - `TopicParams::for_message` builds `params` from a `GroupMsg`.
 - `pin_event` parses group and 1-1 controls.
 
-**Model** (`zalor-model/src/pins.rs`).
+**Model** (`zalor-model/src/message/pins.rs`).
 
 - `PinBoard` holds each conversation's pinned messages, newest pin first.
 - `open_conversation` asks for the board once (`Command::LoadPins`).

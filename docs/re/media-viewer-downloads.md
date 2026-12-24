@@ -43,7 +43,7 @@ toggle and "More" (`STR_MEDIA_ACTIONS`).
 Footer groups as above, plus Rotate right and "original size"; the sender line and time sit at the
 top left (the PC puts them in the footer). The photo list is a strip of thumbnails above the
 footer, centred on the shown photo; a click selects, the footer toggle hides it, and the choice
-lasts for the session. The strip is built from `State::viewer_pictures` (`crates/zalor-model/src/viewer.rs`):
+lasts for the session. The strip is built from `State::viewer_pictures` (`crates/zalor-model/src/media/viewer.rs`):
 the photos and GIFs of the conversation's loaded history, oldest first, each with its message
 (row id and server id), sender and time. Forward closes the viewer and opens the forward dialog on
 that message; Jump closes it and scrolls the chat to the message once it is loaded
@@ -84,7 +84,7 @@ bundle shows no code that writes a rotated copy, but this was not traced to the 
 - Model: `ClientEvent::FileProgress` / `MediaProgress` / `FileCancelled`, `Command::CancelDownload`
   (`crates/zalor-model/src/event.rs`), `State::transfer(url)` for every kind (file, photo or
   voice by `request_media`, video by `request_video`), `State::cancel_download`, `State::download_cancelled`
-  (`state/transfer.rs`, `transfer.rs`).
+  (`state/media/transfer.rs`, `media/transfer.rs`).
 - Backend (`crates/zalor-backend/src/real/files.rs`, `mod.rs`): `Transport::get_bytes_progress` streams the
   body with a byte cap and reports as it arrives (the existing `Transport::download` still serves
   videos); the progress callback sends at most one event per 150 ms; pictures under 32 KiB report

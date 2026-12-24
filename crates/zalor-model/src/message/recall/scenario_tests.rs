@@ -1,4 +1,4 @@
-//! Recall and multi-message forward commands (`state/recall.rs`).
+//! Recall and multi-message forward commands (`state/message/recall.rs`).
 
 use crate::recall::{MAX_PER_RECALL, RECALL_MAX_MS, RecallRefusal};
 use crate::*;

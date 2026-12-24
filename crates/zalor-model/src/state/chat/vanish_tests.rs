@@ -1,4 +1,4 @@
-//! Disappearing messages on the state (`state/vanish.rs`).
+//! Disappearing messages on the state (`state/chat/vanish.rs`).
 
 use crate::vanish::{DAY_MS, Denied, HOUR_MS};
 use crate::*;

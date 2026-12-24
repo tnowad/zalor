@@ -301,7 +301,7 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
 
 ## 6. zalor wiring
 
-- **Model** (`crates/zalor-model/src/group_tools.rs`): `GroupTools` keeps a `Board` per
+- **Model** (`crates/zalor-model/src/group/tools.rs`): `GroupTools` keeps a `Board` per
   conversation (polls, reminders, notes, reminder answers) and the due cards. Commands travel as
   `Command::GroupTools(ToolCommand)` and events as `ClientEvent::GroupTools(ToolEvent)`.
 - **Backend** (`crates/zalor-backend/src/real/group_tools.rs`): the command-to-call table is in the module

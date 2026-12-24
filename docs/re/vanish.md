@@ -67,7 +67,7 @@ the old file call (`sharefile_full`) send no `ttl`.
 
 ## 6. In zalor
 
-`zalor_model::vanish` (durations, humanize, expiry, event id, state), `state/vanish.rs` (setting,
+`zalor_model::vanish` (durations, humanize, expiry, event id, state), `state/chat/vanish.rs` (setting,
 line, ttl by message, sweep), `zalo_client::api::vanish` (the two calls, `WithTtl`, control
 parser), `crates/zalor-backend/src/real/vanish.rs` (calls, control, `ttl` of sends, synced-history prune),
 `zalor-ui/src/vanish_ui.rs` (row, picker, intro, line, countdown). Skipped: zBusiness (`Renew`,
