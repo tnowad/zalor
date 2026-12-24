@@ -20,6 +20,13 @@ pub mod tabs;
 pub mod text_field;
 pub mod toast;
 
+/// Makes egui's own widgets in `ui` (menu entries, checkboxes, combo boxes, chips) at least a
+/// finger target tall in touch mode, where there is no component for them.
+pub(crate) fn finger_sized(ui: &mut egui::Ui) {
+    let height = crate::input_mode::target(ui.ctx(), ui.spacing().interact_size.y);
+    ui.spacing_mut().interact_size.y = height;
+}
+
 /// The keyboard-focus outline of a hand-painted control (egui's own widgets draw theirs).
 pub(crate) fn focus_ring(
     ui: &egui::Ui,

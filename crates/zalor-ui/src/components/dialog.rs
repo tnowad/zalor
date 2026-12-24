@@ -20,6 +20,9 @@ pub struct Footer<'a> {
     kind: ButtonKind,
     enabled: bool,
     busy: bool,
+    cancel: bool,
+    note: Option<&'a str>,
+    flush: bool,
 }
 
 impl<'a> Footer<'a> {
@@ -29,6 +32,9 @@ impl<'a> Footer<'a> {
             kind: ButtonKind::Primary,
             enabled: true,
             busy: false,
+            cancel: true,
+            note: None,
+            flush: false,
         }
     }
 
@@ -50,11 +56,29 @@ impl<'a> Footer<'a> {
         self
     }
 
+    /// Only the action: closing the dialog is the way out.
+    pub fn without_cancel(mut self) -> Self {
+        self.cancel = false;
+        self
+    }
+
+    /// A short grey line beside the buttons ("2 selected").
+    pub fn note(mut self, note: &'a str) -> Self {
+        self.note = Some(note);
+        self
+    }
+
+    /// No side margin: the body it is in has one already.
+    pub fn flush(mut self) -> Self {
+        self.flush = true;
+        self
+    }
+
     pub fn show(self, ui: &mut Ui) -> Option<Choice> {
         let mut choice = None;
         let height = input_mode::target(ui.ctx(), size::BUTTON);
         Frame::new()
-            .inner_margin(Margin::symmetric(16, 0))
+            .inner_margin(Margin::symmetric(if self.flush { 0 } else { 16 }, 0))
             .show(ui, |ui| {
                 if self.fits_one_row(ui) {
                     ui.allocate_ui_with_layout(
@@ -63,10 +87,13 @@ impl<'a> Footer<'a> {
                         |ui| {
                             ui.spacing_mut().item_spacing.x = space::M;
                             self.confirm_button(ui, false, &mut choice);
-                            cancel_button(ui, false, &mut choice);
+                            if self.cancel {
+                                cancel_button(ui, false, &mut choice);
+                            }
                             if self.busy {
                                 ui.spinner();
                             }
+                            self.note_label(ui);
                         },
                     );
                 } else {
@@ -77,7 +104,10 @@ impl<'a> Footer<'a> {
                             ui.spinner();
                         }
                         self.confirm_button(ui, true, &mut choice);
-                        cancel_button(ui, true, &mut choice);
+                        if self.cancel {
+                            cancel_button(ui, true, &mut choice);
+                        }
+                        self.note_label(ui);
                     });
                 }
             });
@@ -98,7 +128,31 @@ impl<'a> Footer<'a> {
         } else {
             0.0
         };
-        width(self.confirm) + space::M + width(t("common.cancel")) + spinner <= ui.available_width()
+        let cancel = if self.cancel {
+            space::M + width(t("common.cancel"))
+        } else {
+            0.0
+        };
+        let note = self.note.map_or(0.0, |note| {
+            let galley = ui.painter().layout_no_wrap(
+                note.to_owned(),
+                theme::regular(text::SMALL),
+                Color32::PLACEHOLDER,
+            );
+            space::M + galley.size().x
+        });
+        width(self.confirm) + cancel + note + spinner <= ui.available_width()
+    }
+
+    fn note_label(&self, ui: &mut Ui) {
+        if let Some(note) = self.note {
+            let color = theme::palette(ui).text_secondary;
+            ui.label(
+                egui::RichText::new(note)
+                    .font(theme::regular(text::SMALL))
+                    .color(color),
+            );
+        }
     }
 
     fn confirm_button(&self, ui: &mut Ui, full: bool, choice: &mut Option<Choice>) {

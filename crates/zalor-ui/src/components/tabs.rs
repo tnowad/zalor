@@ -16,13 +16,22 @@ pub fn show<T: Copy + PartialEq>(
 ) -> bool {
     let p = theme::palette(ui);
     let height = input_mode::target(ui.ctx(), size::TABS);
-    let (strip, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+    let room = ui.available_width();
+    let rows = arrange(ui, tabs, room);
+    let lines = rows.last().map_or(1, |r| r.0 + 1);
     #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
-    let width = strip.width() / tabs.len().max(1) as f32;
+    let size = vec2(room, height * lines as f32);
+    let (strip, _) = ui.allocate_exact_size(size, Sense::hover());
     let mut changed = false;
     let mut left = strip.min.x;
-    for (i, (tab, label)) in tabs.iter().enumerate() {
-        let rect = Rect::from_min_size(Pos2::new(left, strip.min.y), vec2(width, height));
+    let mut line = 0;
+    for (i, ((tab, label), &(row, width))) in tabs.iter().zip(&rows).enumerate() {
+        if row != line {
+            (line, left) = (row, strip.min.x);
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
+        let top = strip.min.y + height * row as f32;
+        let rect = Rect::from_min_size(Pos2::new(left, top), vec2(width, height));
         left += width;
         let response = ui
             .interact(rect, ui.scope_id().with((id, i)), Sense::click())
@@ -63,4 +72,42 @@ pub fn show<T: Copy + PartialEq>(
         egui::Stroke::new(1.0, p.divider),
     );
     changed
+}
+
+/// The line and width of each tab. Equal widths on one line while every label fits; else the
+/// tabs take their labels' widths, on as many lines as that needs, each line filled.
+fn arrange<T>(ui: &Ui, tabs: &[(T, &str)], room: f32) -> Vec<(usize, f32)> {
+    let natural: Vec<f32> = tabs
+        .iter()
+        .map(|(_, label)| {
+            let galley = ui.painter().layout_no_wrap(
+                (*label).to_owned(),
+                theme::semibold(text::BODY),
+                egui::Color32::PLACEHOLDER,
+            );
+            galley.size().x + 2.0 * space::M
+        })
+        .collect();
+    #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
+    let equal = room / tabs.len().max(1) as f32;
+    if natural.iter().all(|w| *w <= equal) {
+        return vec![(0, equal); tabs.len()];
+    }
+    let mut out = Vec::with_capacity(tabs.len());
+    let mut start = 0;
+    let mut row = 0;
+    while start < natural.len() {
+        let mut end = start + 1;
+        let mut used = natural[start];
+        while end < natural.len() && used + natural[end] <= room {
+            used += natural[end];
+            end += 1;
+        }
+        #[allow(clippy::cast_precision_loss, reason = "a handful of tabs")]
+        let extra = (room - used) / (end - start) as f32;
+        out.extend(natural[start..end].iter().map(|w| (row, w + extra)));
+        start = end;
+        row += 1;
+    }
+    out
 }
