@@ -1,10 +1,10 @@
 //! Global shortcuts: show zalor, and mute or unmute the running call, while another application
 //! has the keyboard. Off until switched on in Settings.
 //!
-//! - Linux: the `org.freedesktop.portal.GlobalShortcuts` portal ([`portal`]). The desktop asks
+//! - Linux: the `org.freedesktop.portal.GlobalShortcuts` portal (`portal`). The desktop asks
 //!   the user and picks the keys; zalor only suggests them. Desktops without the portal (most
 //!   X11 window managers) have no global shortcuts.
-//! - Windows and macOS: registered hot keys ([`native`]), with the fixed keys below.
+//! - Windows and macOS: registered hot keys (`native`), with the fixed keys below.
 
 #[cfg(any(windows, target_os = "macos"))]
 mod native;
@@ -60,7 +60,7 @@ impl GlobalKey {
     }
 }
 
-/// Something that can register the shortcuts. The app's is [`System`]; tests use a fake.
+/// Something that can register the shortcuts. The app's is from [`system`]; tests use a fake.
 pub trait GlobalKeys {
     /// Registers or removes the shortcuts. Call on the main thread; does not block.
     fn set(&mut self, on: bool);
