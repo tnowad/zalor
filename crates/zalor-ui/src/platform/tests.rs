@@ -197,3 +197,34 @@ fn sent_copies_are_released_when_their_uploads_end() {
     fail(&mut state, &b, ids[1]);
     assert_eq!(sent.take_done(&state), [file]);
 }
+
+#[test]
+fn a_share_waits_only_so_long_for_a_sign_in() {
+    let share = |name: &str| Share {
+        files: vec![PathBuf::from(name)],
+        text: None,
+    };
+    let names = |shares: &[Share]| shares.len();
+    // Arrived while signed in (and perhaps locked): it does not expire.
+    let mut shares = Shares::default();
+    shares.push(share("a"), 1_000);
+    let (taken, gone) = shares.take(1_000 + 10 * SIGNED_OUT_SHARE_MS);
+    assert_eq!((names(&taken), gone.len()), (1, 0));
+
+    // Signed out: kept for the time, then dropped with its files.
+    shares.push(share("b"), 1_000);
+    let (gone, next) = shares.wait_signed_out(2_000);
+    assert!(gone.is_empty());
+    assert_eq!(next, Some(SIGNED_OUT_SHARE_MS - 1_000));
+    shares.push(share("c"), 60_000);
+    let (gone, _) = shares.wait_signed_out(1_000 + SIGNED_OUT_SHARE_MS);
+    assert_eq!(gone, [PathBuf::from("b")]);
+    let (taken, gone) = shares.take(60_000 + SIGNED_OUT_SHARE_MS);
+    assert_eq!((names(&taken), gone), (0, vec![PathBuf::from("c")]));
+
+    // A clock set back keeps nothing, and signing out forgets all.
+    shares.push(share("d"), 500_000);
+    assert_eq!(shares.wait_signed_out(1_000).0, [PathBuf::from("d")]);
+    shares.push(share("e"), 1_000);
+    assert_eq!(shares.clear(), [PathBuf::from("e")]);
+}

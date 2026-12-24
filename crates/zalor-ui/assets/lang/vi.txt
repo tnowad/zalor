@@ -1131,6 +1131,7 @@ files.err = Không thực hiện được: {e}
 sendto.title = Gửi tới...
 sendto.send = Gửi
 sendto.files = {n} tệp
+sendto.more_files = và {n} tệp khác
 settings.stickers = Sticker
 settings.sticker_suggest = Gợi ý Sticker
 settings.sticker_suggest_hint = Hiện gợi ý Sticker phù hợp với nội dung tin nhắn đang soạn.

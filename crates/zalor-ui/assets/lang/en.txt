@@ -1131,6 +1131,7 @@ files.err = Could not finish: {e}
 sendto.title = Send to...
 sendto.send = Send
 sendto.files = {n} files
+sendto.more_files = and {n} more
 settings.stickers = Stickers
 settings.sticker_suggest = Sticker suggestions
 settings.sticker_suggest_hint = Shows stickers that match the text you type, above the message box.

@@ -211,6 +211,10 @@ pub struct UiApp {
     add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
+    /// The signed-in account of the last frame: what was shared to it does not outlive it.
+    account: Option<String>,
+    /// Since when files to send have waited with nobody signed in.
+    send_files_since: Option<i64>,
     /// A conversation a notification asked for, held while the app lock is on: opening it
     /// would mark it read behind the lock screen.
     held_open: Option<ConvId>,
@@ -296,6 +300,8 @@ impl UiApp {
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
+            account: None,
+            send_files_since: None,
             held_open: None,
             send_to: None,
             lifecycle: Lifecycle::new(surface),
@@ -832,6 +838,7 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
+        self.follow_account(&core);
         if self.lock_gate(ui, &mut core) {
             drop(core);
             self.end_frame(ui, started, lock_wait);
@@ -921,6 +928,7 @@ impl UiApp {
         // Its chats are the account that left.
         self.drop_send_to();
         self.held_open = None;
+        self.expire_waiting(ui.ctx(), time_fmt::now().millis());
         Self::signed_out_banners(ui, core);
         let fill = if ui.visuals().dark_mode {
             theme::DARK.chat_bg
@@ -932,6 +940,57 @@ impl UiApp {
             .show(ui, |ui| {
                 self.login_screen(ui, core);
             });
+    }
+
+    /// When the account signs out, drops what was waiting to be sent from it: a share must not
+    /// turn up for whoever signs in next.
+    fn follow_account(&mut self, core: &ModelCore) {
+        let account = match core.state().session() {
+            Session::SignedIn(account) => Some(account.user_id.as_str().to_owned()),
+            _ => None,
+        };
+        if self.account.is_some() && self.account != account {
+            discard_copies(&crate::platform::drop_shares());
+            self.drop_send_to();
+            self.drop_send_files();
+            self.held_open = None;
+        }
+        self.account = account;
+    }
+
+    /// While nobody is signed in: what was shared or handed over to send is kept for
+    /// [`crate::platform::SIGNED_OUT_SHARE_MS`] only.
+    fn expire_waiting(&mut self, ctx: &egui::Context, now: i64) {
+        let (files, mut next) = crate::platform::shares_wait_signed_out(now);
+        discard_copies(&files);
+        let waiting = self
+            .launches
+            .iter()
+            .any(|l| matches!(l, LaunchIntent::SendFiles(_)));
+        if waiting {
+            let since = *self.send_files_since.get_or_insert(now);
+            let left = since + crate::platform::SIGNED_OUT_SHARE_MS - now;
+            if left > 0 {
+                next = Some(next.map_or(left, |n| n.min(left)));
+            } else {
+                self.drop_send_files();
+            }
+        }
+        if let Some(ms) = next {
+            ctx.request_repaint_after(std::time::Duration::from_millis(ms.unsigned_abs()));
+        }
+    }
+
+    /// Forgets the files waiting for the "Send to..." picker.
+    fn drop_send_files(&mut self) {
+        self.send_files_since = None;
+        self.launches.retain(|intent| {
+            let LaunchIntent::SendFiles(files) = intent else {
+                return true;
+            };
+            discard_copies(files);
+            false
+        });
     }
 
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
@@ -1006,6 +1065,16 @@ impl UiApp {
     /// Carries out what other launches asked for (links, files, desktop actions) now that the
     /// account is signed in, and draws the "Send to..." picker.
     fn run_launches(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        // Files that waited too long for this sign-in go nowhere, whether or not a frame was
+        // drawn when their time ran out.
+        let now = time_fmt::now().millis();
+        if self
+            .send_files_since
+            .take()
+            .is_some_and(|since| now - since >= crate::platform::SIGNED_OUT_SHARE_MS)
+        {
+            self.drop_send_files();
+        }
         for intent in std::mem::take(&mut self.launches) {
             match intent {
                 LaunchIntent::NewMessage => {
@@ -1034,7 +1103,9 @@ impl UiApp {
                 },
             }
         }
-        for share in crate::platform::take_shares() {
+        let (shares, expired) = crate::platform::take_shares(now);
+        discard_copies(&expired);
+        for share in shares {
             match &mut self.send_to {
                 Some(dialog) => dialog.add_share(share),
                 None => self.send_to = SendToDialog::shared(share),
@@ -3290,6 +3361,28 @@ mod tests {
         h.frame(&mut rig, vec![]);
         assert_eq!(rig.app.section(), Section::Messages);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Files handed over while signed out wait only so long, and never pass to the next account.
+    #[test]
+    fn files_waiting_for_a_sign_in_expire() {
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        let files = || LaunchIntent::SendFiles(vec![std::env::current_exe().unwrap()]);
+        rig.app.launches = vec![files(), LaunchIntent::NewMessage];
+        h.frame(&mut rig, vec![]);
+        assert_eq!(rig.app.launches.len(), 2, "kept for a while");
+        let past = time_fmt::now().millis() - crate::platform::SIGNED_OUT_SHARE_MS;
+        rig.app.send_files_since = Some(past);
+        h.frame(&mut rig, vec![]);
+        assert_eq!(rig.app.launches, [LaunchIntent::NewMessage]);
+
+        // Expired between the last signed-out frame and the sign-in.
+        rig.app.launches = vec![files()];
+        rig.app.send_files_since = Some(past);
+        rig.signed_in();
+        h.frame(&mut rig, vec![]);
+        assert!(rig.app.send_to.is_none() && rig.app.launches.is_empty());
     }
 
     /// The document window opens, closes to the tray, reopens on a notification click with the
