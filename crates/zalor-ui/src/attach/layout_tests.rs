@@ -210,10 +210,10 @@ fn the_crop_tool_keeps_its_buttons_off_the_picture_and_selects_under_both_pointe
                 let image = RgbaImage::from_pixel(w, h, Rgba([20, 20, 20, 255]));
                 let mut dialog = CropDialog::new(image);
                 let mut hide = false;
-                let mut sent = None;
+                let mut outcome = None;
                 let mut draw = |ctx: &Context| {
                     if let CropOutcome::Send(_, got) = dialog.show(ctx, &mut hide) {
-                        sent = Some(got);
+                        outcome = Some(got);
                     }
                 };
                 let mut out = run(&ctx, size, Vec::new(), &mut draw);
@@ -251,7 +251,7 @@ fn the_crop_tool_keeps_its_buttons_off_the_picture_and_selects_under_both_pointe
                 for events in click(mode, send) {
                     run(&ctx, size, events, &mut draw);
                 }
-                let got = sent.unwrap_or_else(|| panic!("{what}: no selection was sent"));
+                let got = outcome.unwrap_or_else(|| panic!("{what}: no selection was sent"));
                 assert!(got.0 < w && got.1 <= h, "{what}: sent {got:?}");
             }
         }
