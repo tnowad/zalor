@@ -14,11 +14,8 @@ use zalo_client::api::{
 };
 use zalo_client::versions::{FRESH_PROFILE_REFRESH_THROTTLE_MS, ServerVersions, VersionCache};
 
-use super::{Live, map, versions_store};
-
-fn now_ms() -> u64 {
-    u64::try_from(map::now().millis()).unwrap_or(0)
-}
+use super::map::now_ms;
+use super::{Live, versions_store};
 
 /// The stored versioned cache of the account and the server versions of this sign-in.
 pub(super) async fn open(
