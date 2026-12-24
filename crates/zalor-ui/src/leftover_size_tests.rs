@@ -1,7 +1,10 @@
 //! The smaller dialogs and lists under a finger, at every window size
 //! ([`fits_a_finger`]). Screens with private parts test themselves.
 
-use zalor_model::{Account, ClientEvent, State, StickerPack, UserId};
+use zalor_model::{
+    Account, ClientEvent, ConvId, Conversation, ConversationKind, ListEvent, State, StickerPack,
+    UserId,
+};
 
 use crate::responsive_tests::{fits_a_finger, signed_in_state};
 
@@ -263,4 +266,71 @@ fn sticker_pack_names_line_up_at_the_left() {
         assert_eq!(lefts.len(), 2, "{width}");
         assert!((lefts[0] - lefts[1]).abs() < 0.5, "{width}: {lefts:?}");
     }
+}
+
+#[test]
+fn the_hidden_pin_question_fits_a_finger() {
+    let (commands, _sent) = std::sync::mpsc::channel();
+    let model = crate::SharedModel::new(Box::new(commands), &crate::ModelOptions::default());
+    let conv = ConvId::new("g");
+    let mut core = model.lock();
+    for event in [
+        ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }),
+        ClientEvent::ConversationsLoaded(vec![group(&conv)]),
+        ClientEvent::List(ListEvent::HiddenSet(vec![conv.clone()])),
+        ClientEvent::List(ListEvent::HiddenPin(Some(zalor_model::pin_hash("1234")))),
+    ] {
+        core.apply(event);
+    }
+    core.state_mut().open_conversation(&conv);
+    assert!(core.state().pin_request().is_some());
+    let mut gate = crate::hidden_chats::PinGate::default();
+    fits_a_finger("hidden chat PIN", |ui| {
+        gate.show(ui.ctx(), &mut core);
+    });
+}
+
+#[test]
+fn the_offer_to_show_chats_anyway_fits_a_finger() {
+    let mut state = signed_in_state();
+    for event in [
+        ClientEvent::List(ListEvent::HiddenPending),
+        ClientEvent::ConversationsLoaded(vec![group(&ConvId::new("g"))]),
+        ClientEvent::List(ListEvent::HiddenUnavailable),
+    ] {
+        state.apply(event);
+    }
+    assert!(state.hidden_check_failed());
+    let mut list = crate::chat_list::ChatList::default();
+    fits_a_finger("hidden chats unread", |ui| {
+        list.show(ui, &state);
+    });
+}
+
+#[test]
+fn the_discard_recording_question_fits_a_finger() {
+    let capture = zalor_audio::Capture::new(16_000);
+    capture.push(&vec![0.2; 32_000], 1);
+    let mut voice = crate::voice_rec::VoiceRecorder::default();
+    voice.start_with(
+        &ConvId::new("g"),
+        zalor_audio::Recorder::new(capture, Box::new(())),
+    );
+    voice.ask_discard();
+    fits_a_finger("discard recording", |ui| {
+        voice.show(ui);
+    });
+}
+
+fn group(conv: &ConvId) -> Conversation {
+    Conversation::new(
+        conv.clone(),
+        ConversationKind::Group { member_count: 3 },
+        "A group with a rather long name",
+    )
 }
