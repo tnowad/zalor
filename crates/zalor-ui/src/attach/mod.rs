@@ -428,7 +428,7 @@ impl AttachUi {
     pub(crate) fn send_paths(&mut self, core: &mut ModelCore, conv: &ConvId, paths: Vec<PathBuf>) {
         // Folders first, whatever their name looks like: each goes zipped, as one file.
         let (folders, paths): (Vec<_>, Vec<_>) = paths.into_iter().partition(|p| p.is_dir());
-        Self::send_folders(core, conv, folders);
+        self.send_videos_at(core, conv, folders, videos::Picked::Media);
         let (photos, files) = pick::split_paths(paths);
         let (looked, files): (Vec<_>, Vec<_>) = files.into_iter().partition(|p| needs_a_look(p));
         let now = time_fmt::now();
@@ -445,19 +445,6 @@ impl AttachUi {
             let cmd = core.state_mut().send_files(conv, items, now);
             core.dispatch_all(cmd);
         }
-    }
-
-    /// One file message per folder; the client zips it. The size is unknown until then.
-    fn send_folders(core: &mut ModelCore, conv: &ConvId, folders: Vec<PathBuf>) {
-        if folders.is_empty() {
-            return;
-        }
-        let items = folders
-            .into_iter()
-            .map(|p| (zalor_model::MediaSource::Path(p), 0))
-            .collect();
-        let cmd = core.state_mut().send_files(conv, items, time_fmt::now());
-        core.dispatch_all(cmd);
     }
 
     /// Answers from the file dialogs and the screen capture.

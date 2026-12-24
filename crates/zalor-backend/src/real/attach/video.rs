@@ -27,8 +27,8 @@ use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
 use zalor_video::Clip;
 
 use super::{
-    Live, Outcome, cleaned, client_id, dest, error_text, file_len, msg_id_of, progress,
-    read_source, report, send_one_file,
+    Live, Outcome, cleaned_source, client_id, dest, error_text, file_len, msg_id_of, progress,
+    report, send_one_file,
 };
 
 /// The poster's longest side in pixels.
@@ -85,11 +85,13 @@ pub(super) async fn send_one<T: Transport + 'static>(
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
+    // A folder is zipped, its pictures and videos cleaned one by one.
+    let folder = matches!(&item.source, MediaSource::Path(p) if p.is_dir());
     let MediaSource::Path(path) = &item.source else {
         return send_one_file(live, conv, item, cancel, true).await;
     };
     let size = file_len(path);
-    if size > VIDEO_MAX_BYTES {
+    if folder || size > VIDEO_MAX_BYTES {
         // `send_one_file` words the refusal.
         return send_one_file(live, conv, item, cancel, true).await;
     }
@@ -115,12 +117,17 @@ pub(super) async fn send_one<T: Transport + 'static>(
         }
     };
     // Cleaned before either way out: encrypted or not, it goes without those details.
-    let data = cleaned(read_source(&item.source).await?).await?;
+    let plain = cleaned_source(&item.source).await?;
     let name = item.source.name();
     if super::super::e2ee::attach::encrypted(live, &dest) {
-        return send_encrypted(live, conv, item, &dest, data, prepared, cancel).await;
+        return send_encrypted(live, conv, item, &dest, plain, prepared, cancel).await;
     }
-    let video_url = upload_video(live, conv, item, &dest, &name, data.into(), cancel).await?;
+    let data = match plain {
+        super::Plain::Bytes(data) => data.into(),
+        super::Plain::Clean(stream) => stream.upload_data().map_err(|e| e.to_string())?,
+        super::Plain::Path(_) => return Err("the video was not read".into()),
+    };
+    let video_url = upload_video(live, conv, item, &dest, &name, data, cancel).await?;
     let thumb_url = upload_poster(live, item, &dest, prepared.poster_jpeg, cancel).await?;
     // The optimistic row plays and shows its poster from now on.
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
@@ -162,13 +169,13 @@ async fn send_encrypted<T: Transport + 'static>(
     conv: &ConvId,
     item: &OutgoingItem,
     dest: &Dest,
-    data: Arc<[u8]>,
+    plain: super::Plain,
     prepared: Prepared,
     cancel: &CancelToken,
 ) -> Result<Outcome, String> {
     use super::super::e2ee::attach;
 
-    let video = attach::encrypt_to_disk(live, attach::Plain::Bytes(data), cancel).await?;
+    let video = attach::encrypt_to_disk(live, plain, cancel).await?;
     let name = attach::upload_name("video", &item.source.name());
     let url = upload_video(live, conv, item, dest, &name, video.data, cancel).await?;
     let video_url = attach::keyed_url(&url, &video.key);

@@ -23,6 +23,9 @@
   now videos, HEIC, AVIF, JPEG XL, 3GP and GIF; the picture and sound are not touched. Where that
   cannot be done, zalor asks before sending. What is attached with "Attach a file" is not
   changed, except a video that goes as a video message.
+- A folder with pictures or videos is asked about before it goes: "Remove location data", on by
+  default, cleans them (JPEG, PNG and WebP too) as they are zipped.
+- Large videos are cleaned as they are sent, without being held in memory.
 - iPhone .mov videos open, play and trim, and are sent as video messages.
 - Videos a phone filmed upright play upright, with an upright cover.
 - Photo editor: undo and redo back to the start, lines, circles, pixelate and blur, styled text

@@ -120,6 +120,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("storage.data", Page::Storage),
     ("export.title", Page::Storage),
     ("storage.chat_data", Page::Storage),
+    ("storage.history_title", Page::Storage),
     ("ownerless.title", Page::Storage),
     ("settings.page_sync", Page::Sync),
     ("conv.sync_phone", Page::Sync),
