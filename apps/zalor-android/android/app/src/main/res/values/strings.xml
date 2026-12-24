@@ -3,4 +3,6 @@
 <resources>
     <string name="notify_failed">Not sent. Open zalor to try again.</string>
     <string name="notify_decline">Decline</string>
+    <string name="notify_accept">Accept</string>
+    <string name="notify_in_call">Call in progress</string>
 </resources>

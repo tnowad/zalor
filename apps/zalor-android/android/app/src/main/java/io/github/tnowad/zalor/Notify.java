@@ -15,6 +15,7 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
+import android.content.pm.ServiceInfo;
 import android.media.AudioAttributes;
 import android.media.RingtoneManager;
 import android.net.ConnectivityManager;
@@ -40,6 +41,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     static final String ACTION_DISMISS = "dismiss";
     static final String ACTION_DECLINE = "decline";
     static final String EXTRA_CALL = "io.github.tnowad.zalor.call";
+    private static final String EXTRA_ANSWER = "io.github.tnowad.zalor.answer";
     private static final String EXTRA_TOKEN = "io.github.tnowad.zalor.token";
 
     private static final String CHANNEL_MESSAGES = "messages";
@@ -51,6 +53,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private static final int ID_SUMMARY = 2;
     private static final int ID_CALL = 3;
     static final int ID_SERVICE = 4;
+    static final int ID_CALL_SERVICE = 5;
     private static final long RING_MS = 60_000;
 
     private static Notify instance;
@@ -63,6 +66,11 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private boolean serviceRunning;
     private boolean serviceForeground;
     private boolean permissionWanted;
+    private boolean callWanted;
+    private boolean callRunning;
+    private boolean callForeground;
+    /** The service types the running call service was started for. */
+    private int callTypes;
 
     // Set by configure(), in the app's language.
     private String readLabel = "";
@@ -75,6 +83,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     private static native void nativeAttach(Notify notify);
     private static native void nativeForeground(boolean foreground);
     private static native void nativeOpen(String conv);
+    private static native void nativeAnswer(int callId);
     static native boolean nativeReply(String conv, String text);
     static native boolean nativeMarkRead(String conv);
     static native void nativeDismissed(String conv);
@@ -93,7 +102,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         return instance;
     }
 
-    static synchronized void attach(Activity activity) {
+    static synchronized void attach(Activity activity, boolean freshStart) {
         boolean first = instance == null;
         if (first) {
             instance = new Notify(activity);
@@ -106,23 +115,38 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         if (first) {
             instance.watchSystem();
         }
-        open(activity.getIntent());
+        // A restored activity still holds the intent it was first started with.
+        if (freshStart) {
+            open(activity.getIntent());
+        }
     }
 
     /**
-     * A tap on a notification. The activity is exported (it is the launcher's), so any app can
-     * send it a conversation id: only one carrying our own token opens a chat, which would
-     * otherwise let it send a read receipt.
+     * A tap on a notification, or its Accept button. The activity is exported (it is the
+     * launcher's), so any app can send it these extras: only an intent carrying our own token
+     * counts, which would otherwise let it send a read receipt or answer a call. Reopening from
+     * the recent apps repeats the old intent and does nothing.
      */
     static void open(Intent intent) {
         Notify notify = get();
-        String conv = intent == null ? null : intent.getStringExtra(EXTRA_CONV);
-        if (notify != null && conv != null) {
-            String token = intent.getStringExtra(EXTRA_TOKEN);
-            intent.removeExtra(EXTRA_CONV);
-            if (notify.token().equals(token)) {
-                nativeOpen(conv);
-            }
+        if (notify == null || intent == null
+                || (intent.getFlags() & Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY) != 0) {
+            return;
+        }
+        String conv = intent.getStringExtra(EXTRA_CONV);
+        boolean answer = intent.hasExtra(EXTRA_ANSWER);
+        if (conv == null && !answer) {
+            return;
+        }
+        boolean ours = notify.token().equals(intent.getStringExtra(EXTRA_TOKEN));
+        int callId = intent.getIntExtra(EXTRA_ANSWER, 0);
+        intent.removeExtra(EXTRA_CONV);
+        intent.removeExtra(EXTRA_ANSWER);
+        if (ours && conv != null) {
+            nativeOpen(conv);
+        }
+        if (ours && answer) {
+            nativeAnswer(callId);
         }
     }
 
@@ -193,6 +217,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         manager.createNotificationChannel(calls);
         manager.createNotificationChannel(service);
         syncService();
+        syncCallService();
     }
 
     public void show(String conv, String title, boolean group, String[] senders, String[] texts,
@@ -301,6 +326,17 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
                 PendingIntent.getBroadcast(context, id, decline,
                         PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
                 .build());
+        // Opens the app, which answers once it is in front: the microphone is only given there.
+        Intent accept = new Intent(context, ZalorActivity.class)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP)
+                .setData(Uri.fromParts("zalor-call", Integer.toString(id), null))
+                .putExtra(EXTRA_ANSWER, id)
+                .putExtra(EXTRA_TOKEN, token());
+        builder.addAction(new Notification.Action.Builder(null,
+                context.getString(R.string.notify_accept),
+                PendingIntent.getActivity(context, id, accept,
+                        PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT))
+                .build());
         Notification notification = builder.build();
         if (!silent) {
             // Rings until cancelled or timed out.
@@ -326,6 +362,57 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
     public synchronized void service(boolean wanted) {
         serviceWanted = wanted;
         syncService();
+    }
+
+    public synchronized void callService(boolean wanted) {
+        callWanted = wanted;
+        syncCallService();
+    }
+
+    /** The foreground service types a call may use: those whose permission is held. */
+    static int callServiceTypes(Context context) {
+        int types = 0;
+        if (context.checkSelfPermission(Manifest.permission.RECORD_AUDIO)
+                == PackageManager.PERMISSION_GRANTED) {
+            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE;
+        }
+        if (context.checkSelfPermission(Manifest.permission.CAMERA)
+                == PackageManager.PERMISSION_GRANTED) {
+            types |= ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA;
+        }
+        return types;
+    }
+
+    private synchronized void syncCallService() {
+        Intent intent = new Intent(context, CallService.class);
+        int types = callWanted ? callServiceTypes(context) : 0;
+        if (types != 0 && resumed && !serviceText.isEmpty()
+                && (!callRunning || types != callTypes)) {
+            // Android 14 gives these types only to an app in the foreground. A permission
+            // granted mid-call restarts it with the new type, when its dialog closes.
+            context.startForegroundService(intent);
+            callRunning = true;
+            callTypes = types;
+        } else if (!callWanted && callRunning && callForeground) {
+            context.stopService(intent);
+            callRunning = false;
+            callForeground = false;
+        }
+    }
+
+    synchronized void callServiceStarted() {
+        callRunning = true;
+        callForeground = true;
+        syncCallService();
+    }
+
+    synchronized void callServiceStopped() {
+        callRunning = false;
+        callForeground = false;
+    }
+
+    synchronized boolean resumed() {
+        return resumed;
     }
 
     /** Asks for POST_NOTIFICATIONS (Android 13) once; again when the user turns delivery on. */
@@ -431,8 +518,8 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
             return;
         }
         preferences().edit().putBoolean("asked", true).apply();
-        a.runOnUiThread(() -> a.requestPermissions(
-                new String[] {Manifest.permission.POST_NOTIFICATIONS}, 1));
+        // Through the queue: the microphone or camera question may be up.
+        Permissions.request(a, Manifest.permission.POST_NOTIFICATIONS, granted -> {});
     }
 
     // ---- the activity's lifecycle ---------------------------------------------------------------
@@ -445,6 +532,7 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         }
         nativeForeground(true);
         syncService();
+        syncCallService();
         syncPermission();
     }
 

@@ -204,8 +204,8 @@ DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backen
 
 The APK is signed with the local debug key, so an install over one built on another machine fails
 until the old one is removed (which also removes the login). Its permissions are `INTERNET`,
-`ACCESS_NETWORK_STATE`, `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_SPECIAL_USE` and
-`POST_NOTIFICATIONS` (asked once, after signing in).
+`ACCESS_NETWORK_STATE`, the foreground service ones, `POST_NOTIFICATIONS` (asked once, after
+signing in) and those for calls and recording (`android-media.md`).
 `versionCode` is the commit time of `HEAD` in minutes since 1970, so a build of a newer commit
 (a nightly, or the release after it) always installs over an older one. Building an older commit
 gives a lower code, which Android refuses to install over a newer one.
@@ -289,8 +289,8 @@ What the app does for the phone:
 Not tried on a device or emulator: none of the above has run. Also open:
 
 - Logging in may end the account's desktop or web session (§4 item 6).
-- Calls, camera and screen share are not built; recording a voice message fails without the
-  microphone permission, which is not asked for.
+- Calls, the camera and voice recording are described in `android-media.md`; screen sharing is
+  not built.
 - No folder picker ("Send folder" does nothing).
 - Only the settings notifications need (and theme and language) are saved between runs.
 - The `android check` CI job only type-checks `zalor-android`: it does not link it or build the APK.
@@ -320,8 +320,8 @@ the chat list therefore moves the app to the background instead of quitting.
 `Notify.java` posts what `apps/zalor-android/src/notify.rs` decides. The rules are
 `zalor_ui::notify_rules`, the desktop's too (mutes, mentions, do-not-disturb, previews, hidden
 chats, app lock). A change of default network or leaving Doze asks the connection to reconnect
-(`Command::NetworkChanged`). Incoming calls can be declined from the notification but not
-answered: Android builds have no call audio.
+(`Command::NetworkChanged`). Incoming calls can be accepted or declined from the notification;
+a running call has its own foreground service (`android-media.md`).
 
 To confirm on a device: delivery over hours with the screen off (Doze can delay it, and some
 vendors kill foreground services anyway), battery use in the background (including that the

@@ -23,6 +23,8 @@ use zalor_model::{
 };
 
 use crate::call_bar::{self, CallAction, RED, filled};
+use crate::components::icon_button::IconButton;
+use crate::platform_call::call_controls;
 use crate::{avatar, icons, input_mode, modal, theme};
 
 /// Height of the control row at the bottom of the stage.
@@ -41,6 +43,10 @@ const NARROW: f32 = 560.0;
 enum Control {
     Camera,
     Mute,
+    /// The loudspeaker, an icon-only toggle (platforms with [`call_controls`]).
+    Speaker,
+    /// The other camera (the same platforms).
+    Flip,
     Hold,
     Share,
     Add,
@@ -57,14 +63,16 @@ impl Control {
         match self {
             Self::Leave => 0,
             Self::Mute => 1,
-            Self::Camera => 2,
-            Self::Chats => 3,
-            Self::Hold => 4,
-            Self::Share => 5,
-            Self::Add => 6,
-            Self::Fullscreen => 7,
-            Self::View => 8,
-            Self::Snapshot => 9,
+            Self::Speaker => 2,
+            Self::Camera => 3,
+            Self::Chats => 4,
+            Self::Hold => 5,
+            Self::Share => 6,
+            Self::Add => 7,
+            Self::Fullscreen => 8,
+            Self::View => 9,
+            Self::Snapshot => 10,
+            Self::Flip => 11,
         }
     }
 }
@@ -88,6 +96,64 @@ fn inline(buttons: &[(u8, f32)], room: f32, gap: f32, more: f32) -> Vec<bool> {
         kept[i] = true;
     }
     kept
+}
+
+/// A button in the control row; the loudspeaker is an icon, `label` its name.
+fn control_button(
+    ui: &mut Ui,
+    control: Control,
+    label: &str,
+    fill: Color32,
+    size: Vec2,
+) -> egui::Response {
+    if control != Control::Speaker {
+        return ui.add(filled(label, fill).min_size(size));
+    }
+    let on = call_controls().is_some_and(|c| (c.speaker_on)());
+    ui.add(
+        IconButton::new(icons::SPEAKER_HIGH, label)
+            .size(32.0)
+            .overlay()
+            .round()
+            .active(on),
+    )
+}
+
+/// The button behind which the controls with no room in the row wait; returns the one clicked.
+fn overflow_menu(ui: &mut Ui, rest: &[(Control, &str)], height: f32) -> Option<Control> {
+    let mut clicked = None;
+    let more = ui
+        .add(
+            filled(icons::DOTS_THREE, Color32::from_white_alpha(40)).min_size(vec2(height, height)),
+        )
+        .on_hover_text(t("viewer.more"));
+    // The menu scrolls where the window is too short for it.
+    let above = more.rect.top() - ui.ctx().content_rect().top() - 24.0;
+    egui::Popup::menu(&more)
+        .align(egui::RectAlign::TOP_END)
+        .show(|ui| {
+            egui::ScrollArea::vertical()
+                .max_height(above.max(height))
+                .show(ui, |ui| {
+                    for &(control, label) in rest {
+                        let entry = egui::Button::new(label).min_size(vec2(160.0, height));
+                        if ui.add(entry).clicked() {
+                            clicked = Some(control);
+                        }
+                    }
+                });
+        });
+    clicked
+}
+
+/// The platform's own switches: nothing for the call engine to do.
+fn platform_switch(control: Control) {
+    let Some(c) = call_controls() else { return };
+    if control == Control::Speaker {
+        (c.set_speaker)(!(c.speaker_on)());
+    } else {
+        (c.flip_camera)();
+    }
 }
 
 /// A picture uploaded as a texture, and the feed generation it shows.
@@ -491,6 +557,14 @@ impl VideoView {
                     egui::Stroke::new(1.5, Color32::from_white_alpha(120)),
                     egui::StrokeKind::Outside,
                 );
+                // Where there is a front and a back camera, a tap on our picture switches.
+                if let Some(c) = call_controls()
+                    && ui
+                        .interact(rect, ui.scope_id().with("flip"), Sense::click())
+                        .clicked()
+                {
+                    (c.flip_camera)();
+                }
             }
         }
         if call.sharing {
@@ -747,6 +821,20 @@ impl VideoView {
             t("call.mute")
         };
         out.push((Control::Mute, mute, Some(t("call.mute_tip")), grey));
+        if let Some(platform) = call_controls() {
+            if connected {
+                // Named for what a press does, as the camera button is.
+                let speaker = if (platform.speaker_on)() {
+                    t("call.speaker_off")
+                } else {
+                    t("call.speaker_on")
+                };
+                out.push((Control::Speaker, speaker, None, grey));
+            }
+            if call.video && call.camera_on {
+                out.push((Control::Flip, t("call.flip_camera"), None, grey));
+            }
+        }
         if call.group.is_none() && connected {
             let hold = if call.held {
                 t("call.resume")
@@ -755,7 +843,8 @@ impl VideoView {
             };
             out.push((Control::Hold, hold, None, grey));
         }
-        if call.video && connected {
+        // Android cannot share its screen yet: that needs MediaProjection.
+        if call.video && connected && !cfg!(target_os = "android") {
             if call.sharing {
                 out.push((Control::Share, t("call.stop_sharing"), None, grey));
             } else {
@@ -806,6 +895,9 @@ impl VideoView {
         let ranked: Vec<(u8, f32)> = buttons
             .iter()
             .map(|&(control, label, ..)| {
+                if control == Control::Speaker {
+                    return (control.rank(), height);
+                }
                 let text = ui.painter().layout_no_wrap(
                     label.to_owned(),
                     theme::semibold(14.0),
@@ -818,9 +910,19 @@ impl VideoView {
         let kept = inline(&ranked, inner.width(), gap, height);
         let all = kept.iter().all(|k| *k);
         let total = if all && !narrow {
+            let widths: f32 = buttons
+                .iter()
+                .map(|b| {
+                    if b.0 == Control::Speaker {
+                        height
+                    } else {
+                        min_width + 8.0
+                    }
+                })
+                .sum();
             #[expect(clippy::cast_precision_loss, reason = "a handful of buttons")]
-            let count = buttons.len() as f32;
-            count * (min_width + 8.0) + (count - 1.0) * gap
+            let gaps = (buttons.len() as f32 - 1.0) * gap;
+            widths + gaps
         } else {
             let shown = ranked.iter().zip(&kept).filter(|(_, k)| **k);
             let widths: f32 = shown.map(|(b, _)| b.1 + gap).sum();
@@ -836,7 +938,8 @@ impl VideoView {
         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
         let mut clicked = None;
         for (&(control, label, tip, fill), _) in buttons.iter().zip(&kept).filter(|(_, k)| **k) {
-            let mut response = ui.add(filled(label, fill).min_size(vec2(min_width, height)));
+            let size = vec2(min_width, height);
+            let mut response = control_button(ui, control, label, fill, size);
             if let Some(tip) = tip {
                 response = response.on_hover_text(tip);
             }
@@ -845,34 +948,14 @@ impl VideoView {
             }
         }
         if !all {
-            let more = ui
-                .add(
-                    filled(icons::DOTS_THREE, Color32::from_white_alpha(40))
-                        .min_size(vec2(height, height)),
-                )
-                .on_hover_text(t("viewer.more"));
-            // The menu scrolls where the window is too short for it.
-            let above = more.rect.top() - ui.ctx().content_rect().top() - 24.0;
-            egui::Popup::menu(&more)
-                .align(egui::RectAlign::TOP_END)
-                .show(|ui| {
-                    egui::ScrollArea::vertical()
-                        .max_height(above.max(height))
-                        .show(ui, |ui| {
-                            for (&(control, label, ..), _) in
-                                buttons.iter().zip(&kept).filter(|(_, k)| !**k)
-                            {
-                                let entry = egui::Button::new(label).min_size(vec2(160.0, height));
-                                if ui.add(entry).clicked() {
-                                    clicked = Some(control);
-                                }
-                            }
-                        });
-                });
+            let left = buttons.iter().zip(&kept).filter(|(_, k)| !**k);
+            let left: Vec<(Control, &str)> = left.map(|(b, _)| (b.0, b.1)).collect();
+            clicked = overflow_menu(ui, &left, height).or(clicked);
         }
         match clicked? {
             Control::Camera => return Some(CallAction::Camera(!call.camera_on)),
             Control::Mute => return Some(CallAction::Mute(!call.muted)),
+            c @ (Control::Speaker | Control::Flip) => platform_switch(c),
             Control::Hold => return Some(CallAction::Hold(!call.held)),
             Control::Share if call.sharing => return Some(CallAction::ShareScreen(None)),
             Control::Share => self.picker = Some((self.sources)()),

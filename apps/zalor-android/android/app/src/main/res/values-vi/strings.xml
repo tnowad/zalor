@@ -2,4 +2,6 @@
 <resources>
     <string name="notify_failed">Chưa gửi được. Mở zalor để thử lại.</string>
     <string name="notify_decline">Từ chối</string>
+    <string name="notify_accept">Trả lời</string>
+    <string name="notify_in_call">Đang trong cuộc gọi</string>
 </resources>

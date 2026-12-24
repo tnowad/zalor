@@ -29,7 +29,7 @@ public class ZalorActivity extends NativeActivity {
         ime = new ImeView(this, files);
         // NativeActivity draws into the window's surface, so this view is never seen.
         addContentView(ime, new ViewGroup.LayoutParams(1, 1));
-        Notify.attach(this);
+        Notify.attach(this, savedInstanceState == null);
     }
 
     /** Called from the Rust thread (apps/zalor-android/src/platform.rs). */

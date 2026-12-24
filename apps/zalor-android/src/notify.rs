@@ -10,7 +10,7 @@ use std::time::Instant;
 use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
-use zalor_model::{ConvId, State};
+use zalor_model::{CallPhase, ConvId, State};
 use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
 use zalor_ui::notify_rules::{self, Rules};
@@ -29,6 +29,7 @@ struct Java {
 }
 
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent flags")]
 struct Hub {
     java: Option<Java>,
     model: Option<(SharedModel, ShellSender, Waker)>,
@@ -44,11 +45,38 @@ struct Hub {
     /// A conversation to open once signed in (a tap that started the app).
     open: Option<ConvId>,
     ringing: Option<(u32, String)>,
+    /// A call accepted from its notification, to answer once the app is in front and unlocked.
+    answer: Option<u32>,
+    /// Running call audio (the backend's hook).
+    call_audio: u32,
+    /// The model has a call that was placed or answered.
+    call_live: bool,
+    /// What the call service was last told.
+    call_service: bool,
+}
+
+impl Hub {
+    /// Whether a call needs the microphone and camera kept.
+    fn in_call(&self) -> bool {
+        self.call_live || self.call_audio > 0
+    }
+
+    /// The new wish for the call service, if it changed.
+    fn call_service_change(&mut self) -> Option<bool> {
+        let wanted = self.in_call();
+        (wanted != self.call_service).then(|| {
+            self.call_service = wanted;
+            wanted
+        })
+    }
 }
 
 static HUB: Mutex<Option<Hub>> = Mutex::new(None);
 /// Whether the activity is resumed; kept outside the hub as Java can report it first.
 static FOREGROUND: AtomicBool = AtomicBool::new(false);
+
+/// Keeps the calls that tell Java about the call service in the order of what they read.
+static CALL: Mutex<()> = Mutex::new(());
 
 /// Never held while the model is locked or Java is called.
 fn hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
@@ -58,6 +86,85 @@ fn hub<R>(f: impl FnOnce(&mut Hub) -> R) -> R {
 
 fn model() -> Option<(SharedModel, ShellSender, Waker)> {
     hub(|h| h.model.clone())
+}
+
+/// Makes the call service follow the call's audio. Call before the backend starts.
+pub(crate) fn install_call_hook() {
+    zalor_backend::call_media::set_hook(|_pause_others| {
+        call_audio(true);
+        Box::new(CallAudio)
+    });
+}
+
+/// Held by the backend while a call's audio runs.
+struct CallAudio;
+
+impl Drop for CallAudio {
+    fn drop(&mut self) {
+        call_audio(false);
+    }
+}
+
+fn call_audio(started: bool) {
+    let _order = CALL.lock().unwrap_or_else(PoisonError::into_inner);
+    let change = hub(|h| {
+        h.call_audio = if started {
+            h.call_audio + 1
+        } else {
+            h.call_audio.saturating_sub(1)
+        };
+        h.call_service_change()
+    });
+    if let Some(wanted) = change {
+        set_call_service(wanted);
+    }
+}
+
+/// Follows the model's call: the service that keeps the microphone, and the ringing
+/// notification of a call answered or declined in the app (the model reports no notice then).
+fn sync_call() {
+    let Some((model, ..)) = model() else {
+        return;
+    };
+    let _order = CALL.lock().unwrap_or_else(PoisonError::into_inner);
+    let call = model.lock().state().call().map(|c| (c.call_id, c.phase));
+    let live = call.is_some_and(|(_, p)| !matches!(p, CallPhase::Incoming | CallPhase::Ending));
+    let (picked_up, change) = hub(|h| {
+        h.call_live = live;
+        let picked_up = h.ringing.take_if(|(id, _)| {
+            call.is_some_and(|(c, p)| c == Some(*id) && p != CallPhase::Incoming)
+        });
+        (picked_up, h.call_service_change())
+    });
+    if let Some((_, name)) = picked_up {
+        call_over(&name, "");
+    }
+    if let Some(wanted) = change {
+        set_call_service(wanted);
+    }
+}
+
+/// Answers the call accepted from its notification, once the app is in front (Android gives the
+/// microphone only then) and unlocked (the lock screen has no call controls).
+fn answer_if_ready() {
+    if !FOREGROUND.load(Ordering::SeqCst) || zalor_ui::app_lock_ui::is_locked() {
+        return;
+    }
+    let Some((model, _, waker)) = model() else {
+        return;
+    };
+    let Some(call_id) = hub(|h| h.answer.take()) else {
+        return;
+    };
+    {
+        let mut core = model.lock();
+        if core.state().call().and_then(|c| c.call_id) != Some(call_id) {
+            return;
+        }
+        core.call_intent(State::answer_call);
+    }
+    sync_call();
+    waker.wake();
 }
 
 /// Loads the stored settings and wires the model. Call before the model thread starts.
@@ -96,7 +203,8 @@ pub(crate) fn start(
     }
     publish_labels();
     mobile_notify::set_leave_handler(Box::new(|| {
-        let stay = mobile_notify::background_delivery() && hub(|h| h.signed_in);
+        // Quitting would also end a call.
+        let stay = hub(|h| (mobile_notify::background_delivery() && h.signed_in) || h.in_call());
         if stay {
             call_java("background", |env, object| {
                 env.call_method(object, jni_str!("background"), jni_sig!("()V"), &[])?;
@@ -115,6 +223,7 @@ pub(crate) fn start(
 /// The app is quitting: the connection ends, so the service and a ringing call go.
 pub(crate) fn stop() {
     set_service(false);
+    set_call_service(false);
     call_over("", "");
 }
 
@@ -126,6 +235,9 @@ impl DesktopHooks for Hooks {
         if mobile_notify::background_delivery() == hub(|h| h.stored.background_off) {
             save_if_changed();
         }
+        // Also where an unlock, and a call placed or answered in the window, are noticed.
+        answer_if_ready();
+        sync_call();
         Some(hub(|h| h.prefs.clone()))
     }
 
@@ -203,6 +315,7 @@ impl NoticeSink for Sink {
             }
             CallNotice::Over { call_id, text } => {
                 let name = hub(|h| {
+                    h.answer.take_if(|id| *id == call_id);
                     h.ringing
                         .take_if(|(id, _)| *id == call_id)
                         .map(|(_, name)| name)
@@ -218,6 +331,7 @@ impl NoticeSink for Sink {
 
     fn batch_applied(&mut self, status: &ShellStatus) {
         apply_status(status);
+        sync_call();
     }
 }
 
@@ -442,6 +556,18 @@ fn call_over(title: &str, missed: &str) {
     });
 }
 
+fn set_call_service(wanted: bool) {
+    call_java("callService", |env, object| {
+        env.call_method(
+            object,
+            jni_str!("callService"),
+            jni_sig!("(Z)V"),
+            &[JValue::Bool(wanted)],
+        )?;
+        Ok(())
+    });
+}
+
 fn set_service(wanted: bool) {
     call_java("service", |env, object| {
         env.call_method(
@@ -541,6 +667,9 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
     model.lock().set_background(!foreground);
     // A frame reports the window again.
     waker.wake();
+    if foreground {
+        answer_if_ready();
+    }
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
@@ -628,6 +757,17 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeDecline<'local>(
     if core.state().call().and_then(|c| c.call_id) == Some(call_id.cast_unsigned()) {
         core.call_intent(State::decline_call);
     }
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeAnswer<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    call_id: i32,
+) {
+    hub(|h| h.answer = Some(call_id.cast_unsigned()));
+    answer_if_ready();
 }
 
 #[expect(unsafe_code, reason = "Java finds native methods by their symbol")]

@@ -111,6 +111,7 @@ mod picker;
 mod pin_banner;
 mod pin_limit;
 pub mod platform;
+mod platform_call;
 mod presence;
 mod privacy_ui;
 #[cfg(test)]
@@ -192,6 +193,7 @@ pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
+pub use platform_call::{CallControls, call_controls, set_call_controls};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

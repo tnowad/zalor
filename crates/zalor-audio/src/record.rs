@@ -45,6 +45,12 @@ pub enum RecordError {
     TooShort,
     #[error("cannot encode the recording: {0}")]
     Encode(String),
+    /// The platform is asking the user for the microphone (Android, first use).
+    #[error("waiting for the microphone permission")]
+    AskingPermission,
+    /// The user refused the microphone.
+    #[error("the app may not use the microphone")]
+    NoPermission,
 }
 
 #[derive(Default)]
@@ -156,6 +162,7 @@ impl Recorder {
 /// Starts recording from the input device called `device` (`None`: the default one). Without
 /// the `cpal` feature there is no microphone: [`RecordError::NoDevice`].
 pub fn start_recording(device: Option<&str>) -> Result<Recorder, RecordError> {
+    crate::mic_access::check()?;
     #[cfg(feature = "cpal")]
     {
         crate::cpal_in::start(device)
