@@ -12,7 +12,7 @@ use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_backend::cache::CacheFlush;
 use zalor_backend::storage::{self, StorageRunner};
-use zalor_model::{CallPhase, ConvId, State};
+use zalor_model::{CallCommand, CallPhase, Command, ConvId, State};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
@@ -791,7 +791,7 @@ pub fn on_pause(save: Option<CacheFlush>) {
 
 fn reconnect(wanted: bool) {
     if wanted && let Some((model, ..)) = model() {
-        model.lock().dispatch(zalor_model::Command::NetworkChanged);
+        model.lock().dispatch(Command::NetworkChanged);
     }
 }
 
@@ -829,6 +829,12 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
         // Here, not on the next frame, which may only come when the user returns. The UI then
         // keeps the recording as a preview. Calls record through `CallAudio`, not this.
         zalor_audio::release_microphones();
+        // The camera check of Settings > Calls, for the same reason.
+        if let Some((model, ..)) = model() {
+            model
+                .lock()
+                .dispatch(Command::Call(CallCommand::TestCamera { on: false }));
+        }
         let save = SAVE_ON_PAUSE
             .lock()
             .unwrap_or_else(PoisonError::into_inner)

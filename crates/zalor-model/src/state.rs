@@ -158,6 +158,8 @@ pub struct State {
     call: Option<Call>,
     /// The last call that did not get through ([`State::redial`]).
     pub(crate) redial: Option<crate::call::Redial>,
+    /// Who was rung into which running group call (the limit on ringing again).
+    pub(crate) rung: Vec<(u32, UserId)>,
     /// The call that is offered a louder speaker ([`State::volume_offer`]).
     pub(crate) volume_offer: Option<u32>,
     /// Why nobody joined the last group call we made ([`State::member_outcomes`]).

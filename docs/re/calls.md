@@ -891,13 +891,16 @@ never seen on the PC session; that the PC `voip` controls carry the same `status
   decline), 5 their connection failed.
 - **`group_end_call` `status`** (cmd 455): 1 their connection failed, anything else: left.
 - **`failedId`** in the answers of 12433 / 12434 / 12435: an object `{zalo id: code}`: -1000
-  unreachable, -102 their app has no group calls, -101 blocked. Which of the three texts goes with
-  which code is read from decompiled branches whose order jadx can invert; -1000 also marks every
-  invitee of an add request that failed, so it is the generic one.
+  unreachable, -102 their app has no group calls, -101 blocked; any other code shows nothing on
+  Android. jadx prints these branches inverted (as written the "blocked" one could not be reached),
+  so the pairing was checked in the bytecode (`dexdump` of `wma`: `if-eq` on -1000, -102, -101,
+  each jumping to its own text). -1000 also marks every invitee of an add request that failed.
 - **Ring time out** (`aat`): a member never rung (`callState` 1) is unreachable, a rung one did
   not answer.
 
-zalor (`MemberOutcome`): the tile says why, with "Ring again" (12435); when nobody at all joined,
+zalor (`MemberOutcome`): the tile says why (a code not listed above: only "did not join"), with
+"Ring again" (12435; not after a block or an unsupported app, at most three times per person in a
+call, and only the owner and deputies where the member list is hidden); when nobody at all joined,
 the reasons stay in the conversation until closed. zalor does not send `status` 1 itself while
 busy (what Android sends then was not read).
 

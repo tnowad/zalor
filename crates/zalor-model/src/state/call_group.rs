@@ -2,12 +2,15 @@
 
 use super::State;
 use crate::call::{
-    CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
-    MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
+    CallCommand, CallMember, CallMemberOutcome, CallMemberState, CallProblem, CallUpdate,
+    GroupCall, MAX_GROUP_CALL_USERS, MemberOutcomes, OngoingGroupCall, Redial, ScreenSource,
 };
 use crate::domain::{Call, CallPhase, ConversationKind};
 use crate::event::Command;
 use crate::ids::{ConvId, UserId};
+
+/// The most times one person is rung into a group call that already runs.
+const RINGS_PER_CALL: usize = 3;
 
 impl State {
     /// A group call that can be joined from conversation `conv`.
@@ -139,6 +142,39 @@ impl State {
         })
     }
 
+    /// Whether `user` may still be rung into the running call: each person at most
+    /// [`RINGS_PER_CALL`] times, and in a community with a hidden member list only the owner
+    /// and the deputies.
+    fn may_ring(&self, user: &UserId) -> bool {
+        let Some(c) = &self.call else { return false };
+        let rung = self
+            .rung
+            .iter()
+            .filter(|(id, u)| Some(*id) == c.call_id && u == user)
+            .count();
+        rung < RINGS_PER_CALL
+            && (!self.community_restricted(&c.conv) || self.role_of(&c.conv, user).is_admin())
+    }
+
+    /// Whether the tile of `user`, who did not make it, offers "Ring again". Not after a block
+    /// or an app that cannot: ringing again would change nothing.
+    pub fn can_ring_again(&self, user: &UserId) -> bool {
+        self.call
+            .as_ref()
+            .filter(|c| c.phase == CallPhase::Connected)
+            .and_then(|c| c.group.as_ref())
+            .is_some_and(|g| {
+                g.tiles().any(|m| {
+                    m.user.as_ref() == Some(user)
+                        && matches!(m.state, CallMemberState::Failed(why) if !matches!(
+                            why,
+                            CallMemberOutcome::Blocked | CallMemberOutcome::Unsupported
+                        ))
+                })
+            })
+            && self.may_ring(user)
+    }
+
     /// The members of the running group call's group who can be rung into it: not us and not
     /// already there. Empty until the group's members are loaded
     /// ([`State::request_group_members`]).
@@ -150,11 +186,10 @@ impl State {
             return Vec::new();
         };
         let me = self.my_id();
-        let restricted = self.community_restricted(&c.conv);
         self.composer.members(&c.conv).map_or_else(Vec::new, |m| {
             m.members
                 .iter()
-                .filter(|u| !restricted || self.role_of(&c.conv, u).is_admin())
+                .filter(|u| self.may_ring(u))
                 .filter(|u| Some(*u) != me && !g.present().any(|t| t.user.as_ref() == Some(*u)))
                 .cloned()
                 .collect()
@@ -172,7 +207,8 @@ impl State {
                 g.members
                     .iter()
                     .filter(|m| matches!(m.state, CallMemberState::Failed(_)))
-                    .filter_map(|m| m.user.clone()),
+                    .filter_map(|m| m.user.clone())
+                    .filter(|u| self.may_ring(u)),
             );
         }
         let invitees: Vec<UserId> = users
@@ -209,6 +245,10 @@ impl State {
             .members
             .retain(|m| m.user.as_ref().is_none_or(|u| !invitees.contains(u)));
         group.members.extend(new);
+        let call_id = self.call.as_ref()?.call_id?;
+        self.rung.retain(|(id, _)| *id == call_id);
+        self.rung
+            .extend(invitees.iter().map(|u| (call_id, u.clone())));
         Some(Command::Call(CallCommand::InviteToGroupCall { invitees }))
     }
 

@@ -70,7 +70,17 @@ public class ZalorActivity extends NativeActivity {
     @Override
     protected void onUserLeaveHint() {
         super.onUserLeaveHint();
-        CallPip.enter(this);
+        // A permission question is no leaving; the pickers say so themselves (FileActions).
+        if (!Permissions.asking()) {
+            CallPip.enter(this);
+        }
+    }
+
+    /** Fully in front again, whatever the small window reported on its way out. */
+    @Override
+    protected void onResume() {
+        super.onResume();
+        CallPip.nativePictureInPicture(isInPictureInPictureMode());
     }
 
     @Override

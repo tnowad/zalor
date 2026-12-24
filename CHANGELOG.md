@@ -4,8 +4,9 @@
 
 ### Calls
 - Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
-  blocked, lost connection) on their tile, with "Ring again", and in the conversation when nobody
-  joined. The server codes are read from the Android app and are unverified.
+  blocked, lost connection) on their tile, with "Ring again" (a few times at most), and in the
+  conversation when nobody joined. The server codes are read from the Android app and are
+  unverified.
 - A call can stay in sight: "Small window" on the desktop opens a window kept on top (where the
   system allows it), and Android goes to picture in picture when you leave the app, both with
   mute, camera and hang up.

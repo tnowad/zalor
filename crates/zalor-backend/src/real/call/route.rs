@@ -112,7 +112,10 @@ mod tests {
         r.sends_to(a);
         assert!(r.changed_with(at(6), |_| Some(mobile)));
         r.sends_to(b);
-        assert!(!r.changed_with(at(7), |_| Some(mobile)), "one change, not two");
+        assert!(
+            !r.changed_with(at(7), |_| Some(mobile)),
+            "one change, not two"
+        );
     }
 
     #[test]

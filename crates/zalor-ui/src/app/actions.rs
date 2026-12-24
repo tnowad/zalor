@@ -2,6 +2,8 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::calls::pop_out::PopOut;
+use crate::shell::ShellRequest;
 use crate::tokens::pad;
 
 impl UiApp {
@@ -354,7 +356,11 @@ impl UiApp {
             return false;
         }
         let Some(call) = core.state().call().cloned() else {
-            return false;
+            // The call ended and the window is about to go: chats never float over other apps.
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(crate::tokens::overlay::STAGE))
+                .show(ui, |_| {});
+            return true;
         };
         self.video.sync(ui.ctx(), Some(&call), core.video());
         let private = self.lock.is_locked() || crate::app_lock_ui::is_locked();
@@ -372,8 +378,30 @@ impl UiApp {
             return;
         };
         let call = call_bar::shown(core.state(), call);
-        if let Some(action) = self.video.show_pop_out(ctx, &call, time_fmt::now()) {
-            self.call_action(core, action);
+        match self.video.show_pop_out(ctx, &call, time_fmt::now()) {
+            PopOut::Stay => {}
+            PopOut::Do(action) => self.call_action(core, action),
+            PopOut::Close => {
+                let (effects, _) = self.lifecycle.request(ShellRequest::Show);
+                self.apply_effects(ctx, effects);
+            }
+        }
+    }
+
+    /// The small window outlives a main window closed to the tray: nothing else would show the
+    /// call. A locked app shows none, as with a window.
+    pub(super) fn call_window_from_tray(&mut self, ctx: &egui::Context) {
+        if !self.video.popped() || self.lock.is_locked() {
+            return;
+        }
+        let model = self.model.clone();
+        let mut core = model.lock();
+        let call = core.state().call().cloned();
+        self.video.sync(ctx, call.as_ref(), core.video());
+        if self.video.popped() {
+            self.call_window(ctx, &mut core);
+            // The duration counts on.
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
         }
     }
 

@@ -253,12 +253,24 @@ async fn the_camera_check_does_not_outlive_into_a_voice_call() {
     let mut rig = Rig::new().await;
     let generation = |rig: &Rig| rig.feed.latest(VideoSource::Local).0;
     rig.inputs.send(CallInput::TestCamera(true)).unwrap();
-    assert!(wait_for(&mut rig, 5, |r| r.feed.latest(VideoSource::Local).1.is_some()).await);
+    assert!(
+        wait_for(&mut rig, 5, |r| r
+            .feed
+            .latest(VideoSource::Local)
+            .1
+            .is_some())
+        .await
+    );
     // A voice call rings while the window draws nothing, so the check is never ended by it.
     incoming(&rig, 77);
     rig.until(phase_is(CallPhase::Incoming)).await;
     assert!(
-        wait_for(&mut rig, 5, |r| r.feed.latest(VideoSource::Local).1.is_none()).await,
+        wait_for(&mut rig, 5, |r| r
+            .feed
+            .latest(VideoSource::Local)
+            .1
+            .is_none())
+        .await,
         "the camera still runs"
     );
     let after = generation(&rig);

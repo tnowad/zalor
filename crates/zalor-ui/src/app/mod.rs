@@ -958,6 +958,10 @@ impl eframe::App for UiApp {
                 }
             }
         }
+        if !self.lifecycle.is_open() {
+            let ctx = ui.ctx().clone();
+            self.call_window_from_tray(&ctx);
+        }
         self.note_window_frame();
     }
 

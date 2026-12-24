@@ -3,7 +3,7 @@
 //! (Android uses picture in picture). Wayland compositors decide about "on top" themselves and
 //! most ignore the request.
 
-use egui::{CornerRadius, TextureHandle, ViewportBuilder, ViewportCommand, ViewportId, vec2};
+use egui::{CornerRadius, TextureHandle, ViewportBuilder, ViewportId, vec2};
 use zalor_model::{Call, CallPhase, Timestamp};
 
 use crate::calls::call_bar::{self, CallAction};
@@ -48,10 +48,6 @@ pub(crate) fn show(
             .show(ui, |ui| out = body(ui, call, now, picture));
         if ui.input(|i| i.viewport().close_requested()) {
             out = PopOut::Close;
-        }
-        if matches!(out, PopOut::Close) {
-            ui.ctx()
-                .send_viewport_cmd_to(ViewportId::ROOT, ViewportCommand::Focus);
         }
         out
     })

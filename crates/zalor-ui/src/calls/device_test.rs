@@ -188,6 +188,27 @@ impl DeviceTest {
             .request_repaint_after(std::time::Duration::from_millis(100));
     }
 
+    /// Nobody sees the check (the window is closed, minimized, locked, in the background, or
+    /// signed out), and no frame may draw: everything it holds is let go now. `Some(false)`:
+    /// the camera preview has to stop.
+    pub(crate) fn stop(&mut self) -> Option<bool> {
+        self.drawn = false;
+        self.end_frame(false)
+    }
+
+    /// As if the camera check had been running for a while.
+    #[cfg(test)]
+    pub(crate) fn run_camera_for_test(&mut self) {
+        self.camera = true;
+        self.camera_sent = true;
+        self.drawn = true;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn holds_camera(&self) -> bool {
+        self.camera || self.camera_sent
+    }
+
     /// Call once a frame after the settings were drawn: releases what a page that is gone (or a
     /// call) no longer shows. `Some(on)`: the camera preview has to start or stop.
     pub(crate) fn end_frame(&mut self, in_call: bool) -> Option<bool> {

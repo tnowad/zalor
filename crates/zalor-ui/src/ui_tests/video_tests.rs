@@ -1047,3 +1047,28 @@ fn an_ended_call_is_in_the_history_and_can_be_called_back() {
         texts(&after)
     );
 }
+
+/// An outgoing call has no id until the server answers; its small window stays when it gets one.
+#[test]
+fn a_small_window_opened_while_dialing_stays() {
+    let (mut bench, commands, _feed) = setup(vec2(1280.0, 800.0));
+    bench.ctx.set_embed_viewports(false);
+    {
+        let mut core = bench.app.model().lock();
+        core.call_intent(|s| s.start_video_call(&ConvId::new("u:lan")));
+    }
+    frames(&mut bench, 2);
+    click(&mut bench, "Small window");
+    apply(
+        &bench,
+        ClientEvent::CallStarted {
+            call_id: 5,
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            video: true,
+        },
+    );
+    frames(&mut bench, 3);
+    assert!(bench.app.video_view().popped(), "the window closed");
+    sent_now(&commands);
+}

@@ -237,9 +237,10 @@ impl UiApp {
             HistoryAction::CallBack { conv, video } => (conv, Some(video)),
         };
         self.dialog = None;
-        self.section = Section::Messages;
-        let commands = core.state_mut().open_conversation(&conv);
-        core.dispatch_all(commands);
+        self.leave(
+            core,
+            Leave::chat(conv.clone(), None, Some(Section::Messages)),
+        );
         let call = match video {
             Some(true) => core.state_mut().start_video_call(&conv),
             Some(false) => core.state_mut().start_call(&conv),

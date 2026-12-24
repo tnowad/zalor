@@ -23,7 +23,7 @@ An Android build of zalor additionally needs the permissions noted per line.
 - [ ] Video beauty filter (skin smoothing) — ❌ — local video processing — M — adapted — str_call_filter_btn_tip, ZVideoFilterManager — left: not done: needs a video processing stage; lower priority.
 - [x] "Turn up the volume?" prompt in noisy places — ✅ — offered once when the background stays loud for six seconds (zalor's own threshold); doubles the call's playback — S — adapted — str_call_boost_*
 - [ ] Official Account calls (in and out, DTMF keypad, "OA does not take calls") — ❌ — M — yes — str_call_calloa_*, KeyboardDTMFView, `zrtc_peer_play_dtmf`, fields `withOA`/`showDtmf` — left: no PC signalling known for OA calls.
-- [x] Minimised call over other apps (PiP / bubble) — ✅ — desktop: "Small window" in a call opens a second window kept on top (most Wayland compositors ignore that), with mute, camera, hang up; Android: picture in picture on leaving the app during a call, with the same buttons. Neither has been tried on a real desktop session or phone — M — adapted — str_setting_call_mini_mode, FloatingVideoCallView
+- [x] Minimised call over other apps (PiP / bubble) — ✅ — desktop: "Small window" in a call opens a second window kept on top (most Wayland compositors ignore that), with mute, camera, hang up; the window also stays when the main one is closed to the tray. Android: picture in picture on leaving the app during a call (not for a file picker or a permission question), with the same buttons. Neither has been tried on a real desktop session or phone — M — adapted — str_setting_call_mini_mode, FloatingVideoCallView
 - [ ] Custom ringtones, waiting background, ringback from a song library — ⛔ — Zing MP3 VIP / zStyle paid — L — yes — str_call_rbt_*, str_call_ringtone_setting_zing_mp3. FLAG money
 - [ ] Phone integration: system call screen, full-screen incoming, hardware/headset buttons, Bluetooth/speaker routing — ❌ — L — android-only (MANAGE_OWN_CALLS, USE_FULL_SCREEN_INTENT, BLUETOOTH_CONNECT, FOREGROUND_SERVICE_PHONE_CALL) — CallConnectionService (s03), zm.voip.service.CallService
 - [ ] Call shortcut on the home screen, `tel:` handling, "call with Zalo" from phone contacts — ❌ — M — android-only (READ/WRITE_CONTACTS) — str_shortcut_call_*, CallIntentHandlerActivityAlias
@@ -138,4 +138,5 @@ H6. Group add member, cmd 456 (zalor 12435 `data` was inferred)
   back. Built from the call lines of the loaded chats, so it goes as far back as they do.
 - Settings > Calls checks the microphone, speaker and camera before a call.
 - A broken or changed sound device is opened again without ending the call; a network change gets
-  the call a new socket (whether Zalo's relay follows it is unverified).
+  the call a new socket (whether Zalo's relay follows it is unverified; a group call whose media
+  stops arriving after one ends after ten seconds).

@@ -178,28 +178,21 @@ impl VideoView {
         }
     }
 
-    /// The small window, while the call is popped out. Returns what was asked there.
-    pub fn show_pop_out(
-        &mut self,
-        ctx: &egui::Context,
-        call: &Call,
-        now: Timestamp,
-    ) -> Option<CallAction> {
+    /// The small window, while the call is popped out. Returns what was asked there;
+    /// [`PopOut::Close`] asks for the main window back.
+    pub fn show_pop_out(&mut self, ctx: &egui::Context, call: &Call, now: Timestamp) -> PopOut {
         if !self.popped || call.phase == CallPhase::Incoming {
-            return None;
+            return PopOut::Stay;
         }
         if !self.minimized {
             self.leave_window(ctx);
         }
-        match pop_out::show(ctx, call, now, self.small_picture(call)) {
-            PopOut::Stay => None,
-            PopOut::Do(action) => Some(action),
-            PopOut::Close => {
-                self.popped = false;
-                self.minimized = false;
-                None
-            }
+        let out = pop_out::show(ctx, call, now, self.small_picture(call));
+        if matches!(out, PopOut::Close) {
+            self.popped = false;
+            self.minimized = false;
         }
+        out
     }
 
     /// Our camera's picture (the incoming prompt's preview).
@@ -228,9 +221,12 @@ impl VideoView {
 
     /// Keeps the textures current and drops them when there is no call on the stage.
     pub fn sync(&mut self, ctx: &egui::Context, call: Option<&Call>, feed: &VideoFeed) {
-        // The small window belongs to one call.
-        if call.is_none_or(|c| c.call_id != self.popped_call) {
-            self.popped = false;
+        // The small window belongs to one call. One popped out while still dialing gets its id
+        // afterwards.
+        match call {
+            Some(c) if self.popped && self.popped_call.is_none() => self.popped_call = c.call_id,
+            Some(c) if c.call_id == self.popped_call => {}
+            _ => self.popped = false,
         }
         let staged = call.filter(|c| Self::staged(c));
         let id = staged.and_then(|c| c.call_id);
@@ -538,7 +534,7 @@ impl VideoView {
                 vec2((rect.width() - 16.0).min(140.0), height),
             );
             let button = call_bar::filled(t("group_call.ring_again"), overlay::FILL);
-            if ui.put(at, button).clicked() {
+            if model.can_ring_again(user) && ui.put(at, button).clicked() {
                 action = Some(CallAction::RingAgain(user.clone()));
             }
         }
