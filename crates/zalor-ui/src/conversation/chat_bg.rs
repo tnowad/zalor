@@ -246,6 +246,10 @@ const KEPT: usize = 3;
 const MAX_DECODED: u64 = 256 << 20;
 
 /// A background picture of the user's own.
+#[cfg_attr(
+    any(target_arch = "wasm32", target_os = "android"),
+    expect(dead_code, reason = "no picture can be chosen there")
+)]
 pub(crate) enum Picture {
     /// Still being decoded, on a thread of its own.
     Loading,
