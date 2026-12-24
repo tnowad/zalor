@@ -2,11 +2,11 @@ mod reference;
 pub(super) use reference::{ref_one, ref_three, ref_two};
 mod scenes;
 pub(super) use scenes::{
-    account, add_members, cloud, contacts, direct, emoji, emoji_inline, emoji_recent, empty, group,
-    login, manage_group, members, message_hover, message_menu, name_card, panel_bottom, poll_card,
-    poll_card_vi, poll_create, poll_create_advanced, poll_create_advanced_vi, poll_create_filled,
-    poll_details, poll_panel, polls, rich, settings, stickers, stickers_filled, storage, trust_key,
-    trust_off, viewer,
+    account, add_members, cloud, contacts, direct, emoji, emoji_inline, emoji_recent, empty,
+    encrypted_hint, group, login, manage_group, members, message_hover, message_menu, name_card,
+    panel_bottom, poll_card, poll_card_vi, poll_create, poll_create_advanced,
+    poll_create_advanced_vi, poll_create_filled, poll_details, poll_panel, polls, rich, settings,
+    stickers, stickers_filled, storage, trust_key, trust_off, viewer,
 };
 use std::sync::mpsc;
 
@@ -40,7 +40,7 @@ pub(super) struct Shell {
     time: f64,
     last: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
     commands: mpsc::Receiver<Command>,
-    model: SharedModel,
+    pub(super) model: SharedModel,
 }
 
 impl Shell {
@@ -164,6 +164,36 @@ impl Shell {
             walk(&s.shape, want, &mut out);
         }
         out.into_iter().max_by(|a, b| a.x.total_cmp(&b.x))
+    }
+
+    /// Whether `want` is painted with all of it inside the window and its clip.
+    pub(super) fn whole_text(&self, want: &str) -> Option<bool> {
+        fn walk(shape: &egui::Shape, want: &str) -> Option<(bool, Rect)> {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == want => {
+                    Some((t.galley.elided, t.galley.rect.translate(t.pos.to_vec2())))
+                }
+                egui::Shape::Vec(v) => v.iter().find_map(|s| walk(s, want)),
+                _ => None,
+            }
+        }
+        let window =
+            Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32));
+        let (shapes, _) = self.last.as_ref()?;
+        shapes.iter().find_map(|s| {
+            let (elided, at) = walk(&s.shape, want)?;
+            let seen = s.clip_rect.intersect(window).expand(1.0);
+            Some(!elided && seen.contains_rect(at))
+        })
+    }
+
+    pub(super) fn set_dark(&mut self, dark: bool) {
+        self.ctx.set_theme(if dark {
+            egui::Theme::Dark
+        } else {
+            egui::Theme::Light
+        });
+        self.frames(6);
     }
 
     pub(super) fn click_at(&mut self, pos: Pos2) {

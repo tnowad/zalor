@@ -74,6 +74,62 @@ pub(in crate::ui_tests::snapshot_tests) fn trust_off(size: [usize; 2]) -> Shell 
     trust("u:1", notice, size)
 }
 
+/// An encrypted chat with one message from somebody else, to copy text out of: a group, or
+/// with `direct` a chat with one person. `link` puts a link's card above the composer.
+pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(
+    direct: bool,
+    link: bool,
+    size: [usize; 2],
+) -> Shell {
+    Shell::build(
+        |core| {
+            main_shell(core);
+            let (conv, from) = if direct { ("u:1", "f1") } else { ("g:0", "f0") };
+            let id = ConvId::new(conv);
+            open(core, conv);
+            core.apply(ClientEvent::E2eeStatus {
+                conv: id.clone(),
+                status: Some(zalor_model::E2eeStatus::Ready),
+            });
+            core.apply(ClientEvent::HistoryLoaded {
+                conv: id.clone(),
+                messages: vec![msg(
+                    1,
+                    from,
+                    ts(day_at(0, 9, 10), 0),
+                    MessageBody::Text("The tickets are booked".into()),
+                )],
+                has_older: false,
+            });
+            if link {
+                let url = "https://example.com/trip";
+                let Some(Command::Link(zalor_model::link_preview::LinkCommand::Load {
+                    url, ..
+                })) = core.state_mut().link_text_changed(&id, url, true, false)
+                else {
+                    panic!("no card to load");
+                };
+                core.apply(ClientEvent::Link(
+                    zalor_model::link_preview::LinkEvent::Loaded {
+                        conv: id,
+                        url,
+                        link: Some(zalor_model::link_preview::OutLink {
+                            href: "https://example.com/trip".into(),
+                            title: "Trip plan".into(),
+                            desc: "Where we meet and what to bring".into(),
+                            src: "example.com".into(),
+                            media: "{}".into(),
+                            ..Default::default()
+                        }),
+                    },
+                ));
+            }
+        },
+        &[],
+        size,
+    )
+}
+
 pub(in crate::ui_tests::snapshot_tests) fn login() -> Shell {
     Shell::new(|core| {
         let command = core.state_mut().start_qr_login();

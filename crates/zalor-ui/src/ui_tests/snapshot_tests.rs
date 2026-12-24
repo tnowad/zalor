@@ -508,32 +508,128 @@ fn the_security_notice_buttons_close_it() {
     }
 }
 
-/// The encryption notices and marks, at desktop and phone size.
+/// Every new notice and hint of encrypted chats, at each tested size, in both languages: it is
+/// painted whole and inside the window. With `ZALOR_SNAPSHOT_DIR` set, each is saved in both
+/// themes.
 #[test]
-fn snapshot_e2ee_trust() {
-    let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
-        return;
-    };
-    let dir = std::path::Path::new(&dir);
-    std::fs::create_dir_all(dir).expect("create the snapshot folder");
-    for (size, device) in [([1200, 900], "desktop"), ([390, 780], "phone")] {
-        for (name, row, make) in [
-            (
-                "key",
-                "Weekend hiking club",
-                shell::trust_key as fn([usize; 2]) -> shell::Shell,
-            ),
-            ("off", "Dang Quan", shell::trust_off),
-        ] {
-            let mut shell = make(size);
-            // A phone starts on the chat list.
-            if device == "phone" {
-                shell.click_text(row);
-                shell.frames(6);
+fn the_encryption_notices_and_hints_are_shown_whole() {
+    let dir = std::env::var_os("ZALOR_SNAPSHOT_DIR").map(std::path::PathBuf::from);
+    if let Some(dir) = &dir {
+        std::fs::create_dir_all(dir).expect("create the snapshot folder");
+    }
+    let sizes = [[320, 568], [360, 800], [800, 360], [768, 1024], [1280, 800]];
+    let surfaces = [
+        "off", "key", "report", "link", "cloud", "task", "reminder", "pin", "forward",
+    ];
+    let mut failed = Vec::new();
+    for lang in crate::i18n::Lang::ALL {
+        crate::i18n::with_lang(lang, || {
+            for size in sizes {
+                for surface in surfaces {
+                    let mut shell = hint_surface(surface, size);
+                    let t = crate::i18n::t;
+                    let wanted: &[&str] = match surface {
+                        "off" => &["e2ee.off", "e2ee.off_explain", "e2ee.off_confirm"],
+                        "key" => &["e2ee.key_explain", "e2ee.dismiss"],
+                        "report" => &["e2ee.copy_report"],
+                        "link" => &["e2ee.copy_link"],
+                        "cloud" => &["e2ee.copy_cloud"],
+                        "task" => &["e2ee.copy_task"],
+                        "reminder" => &["e2ee.copy_reminder"],
+                        "pin" => &["e2ee.copy_pin"],
+                        _ => &["e2ee.copy_forward"],
+                    };
+                    let name = format!("{surface}-{}x{}-{}", size[0], size[1], lang.code());
+                    for dark in [false, true] {
+                        shell.set_dark(dark);
+                        if let Some(dir) = &dir {
+                            let theme = if dark { "dark" } else { "light" };
+                            shell
+                                .canvas()
+                                .save(&dir.join(format!("{name}-{theme}.png")));
+                        }
+                    }
+                    for key in wanted {
+                        if shell.whole_text(t(key)) != Some(true) {
+                            failed.push(format!("{name}: {key} {:?}", shell.whole_text(t(key))));
+                        }
+                    }
+                }
             }
-            shell
-                .canvas()
-                .save(&dir.join(format!("e2ee-{name}-{device}.png")));
+        });
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
+/// The screen that shows `surface`'s notice.
+fn hint_surface(surface: &str, size: [usize; 2]) -> shell::Shell {
+    let t = crate::i18n::t;
+    let (mut shell, row) = match surface {
+        "off" => (shell::trust_off(size), "Dang Quan"),
+        "key" => (shell::trust_key(size), "Weekend hiking club"),
+        // Only a person can be reported.
+        "report" => (shell::encrypted_hint(true, false, size), "Dang Quan"),
+        _ => (
+            shell::encrypted_hint(false, surface == "link", size),
+            "Weekend hiking club",
+        ),
+    };
+    shell.frames(4);
+    // A narrow window starts on the chat list.
+    if size[0] < 700 {
+        shell.click_text(row);
+        shell.frames(6);
+    }
+    let item = match surface {
+        "report" => t("msg.report").to_owned(),
+        "cloud" => t("msg.save_to_my_docs").to_owned(),
+        "task" => t("todo.assign").to_owned(),
+        "reminder" => t("tools.create_reminder").to_owned(),
+        "pin" => format!("{} {}", crate::icons::PUSH_PIN, t("msg.pin")),
+        "forward" => format!(
+            "{} {}",
+            crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
+            t("chat.forward")
+        ),
+        _ => return shell,
+    };
+    let message = shell.text_at("The tickets are booked").expect("a message");
+    shell.right_click_at(message);
+    assert!(
+        shell.text_at(&item).is_some(),
+        "{surface} {size:?}: no {item}"
+    );
+    shell.click_text(&item);
+    shell.frames(20);
+    if surface == "forward" {
+        let row = shell.rightmost_text("Dang Quan").expect("a row");
+        shell.click_at(row);
+        shell.frames(10);
+    }
+    shell
+}
+
+/// The notice's button is as big as a finger wants, and in view, at every size.
+#[test]
+fn the_security_notice_fits_a_finger() {
+    for make in [
+        shell::trust_off as fn([usize; 2]) -> shell::Shell,
+        shell::trust_key,
+    ] {
+        let shell = make([1280, 800]);
+        for conv in ["u:1", "g:0"] {
+            if shell.security_notice(conv).is_none() {
+                continue;
+            }
+            let state = shell.model.lock().state().clone();
+            let conv = zalor_model::ConvId::new(conv);
+            for lang in crate::i18n::Lang::ALL {
+                crate::i18n::with_lang(lang, || {
+                    crate::responsive_tests::fits_a_finger("security notice", |ui| {
+                        crate::e2ee::notice(ui, &state, &conv);
+                    });
+                });
+            }
         }
     }
 }
