@@ -1,5 +1,5 @@
 //! Phosphor glyphs that only group administration uses (the icon font has them all; see
-//! `icons.rs` for the shared ones).
+//! `style/icons.rs` for the shared ones).
 
 pub const KEY: &str = "\u{E2D6}";
 pub const SHIELD: &str = "\u{E40A}";

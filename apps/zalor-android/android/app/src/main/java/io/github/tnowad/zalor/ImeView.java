@@ -23,7 +23,7 @@ import android.view.inputmethod.InputMethodManager;
 /**
  * The soft keyboard's editor: a real Editable holding a copy of the focused text field, so that
  * composing (Telex, VNI), autocorrect and swipe typing work. After each change the whole text
- * and selection go to Rust (crates/zalor-ui/src/ime_bridge.rs), which applies the difference.
+ * and selection go to Rust (crates/zalor-ui/src/platform/ime_bridge.rs), which applies the difference.
  */
 final class ImeView extends View {
     private static final int KEY_ENTER = 0;

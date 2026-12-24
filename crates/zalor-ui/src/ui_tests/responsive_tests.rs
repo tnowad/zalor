@@ -507,7 +507,7 @@ fn press_and_hold(bench: &mut Bench, pos: Pos2, held: usize) -> egui::FullOutput
 }
 
 /// Android has no right button: resting a finger opens the same menus (egui's long touch, at
-/// the delay `android.rs` sets).
+/// the delay `platform/android.rs` sets).
 #[test]
 fn long_press_opens_the_context_menus() {
     for (open_conv, target, entry) in [

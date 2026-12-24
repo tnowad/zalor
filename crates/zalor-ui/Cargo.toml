@@ -22,7 +22,7 @@ egui = { workspace = true, features = ["monochrome_emoji_fonts"] }
 # Only for the feature: turns on epaint's COLR/sbix/CBDT colour-glyph rasterizer
 # in the storytold fork. egui re-exports the same epaint; we don't use this by name.
 epaint = { version = "0.37", default-features = false, features = ["color_fonts"] }
-# Decodes the Brotli-compressed bundled fonts (src/fonts.rs) once at startup.
+# Decodes the Brotli-compressed bundled fonts (src/style/fonts.rs) once at startup.
 brotli-decompressor = { version = "6", default-features = false, features = ["std"] }
 log.workspace = true
 # `wasmbind` makes `Utc::now`/`Local::now` read the browser clock instead of `SystemTime`, which
@@ -44,7 +44,7 @@ serde_json.workspace = true
 getrandom = "0.2"
 zalor-video.workspace = true
 directories.workspace = true
-# Finds Segoe UI among the installed fonts (src/system_font.rs); it is never bundled.
+# Finds Segoe UI among the installed fonts (src/style/system_font.rs); it is never bundled.
 fontdb = "0.24"
 
 # Desktop only: none of rfd, arboard or xcap has an Android implementation (docs/android-build.md).
@@ -62,20 +62,20 @@ xcap = { version = "0.9", default-features = false, optional = true }
 # No `accesskit` here: eframe only allows it on Android with the game-activity backend.
 [target.'cfg(target_os = "android")'.dependencies]
 eframe = { workspace = true, features = ["wgpu", "default_fonts"] }
-# For `AndroidApp` (src/android.rs); the backend comes from the activity features below.
+# For `AndroidApp` (src/platform/android.rs); the backend comes from the activity features below.
 winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
-# The soft keyboard bridge (src/android_ime.rs); the version android-activity already uses.
+# The soft keyboard bridge (src/platform/android_ime.rs); the version android-activity already uses.
 jni = "0.22.4"
 
 # Wayland screen capture comes from the xdg-desktop-portal (src/attach/capture.rs); these are the
 # same versions xcap already pulls in, so the dependency graph does not grow.
 [target.'cfg(target_os = "linux")'.dependencies]
-# `open_uri`: "Open with..." (src/files/portal.rs); it also re-exports the zbus used for
+# `open_uri`: "Open with..." (src/platform/files/portal.rs); it also re-exports the zbus used for
 # FileManager1.ShowItems. These are always built on Linux, not only with `screenshot`.
 ashpd = { version = "0.14", default-features = false, features = ["async-io", "screenshot", "open_uri"] }
 pollster = "1"
 url = { version = "2", optional = true }
-# Wayland focus hand-off (src/activation.rs): xdg-activation-v1 on eframe's own display and
+# Wayland focus hand-off (src/shell/activation.rs): xdg-activation-v1 on eframe's own display and
 # surface, which `ViewportHooks` and raw-window-handle give us. Same crates winit already builds.
 wayland-client = { version = "0.31", features = ["system"] }
 wayland-protocols = { version = "0.32", features = ["client", "staging"] }
@@ -87,7 +87,7 @@ winit = { version = "0.30", default-features = false, features = ["rwh_06"] }
 # wgpu/x11/system_fonts/links, so they are left off here.
 eframe = { workspace = true, default-features = false, features = ["glow", "default_fonts", "web_screen_reader"] }
 # `std::time::Instant::now`/`SystemTime::now` panic on wasm32-unknown-unknown; `web-time` reads
-# `performance.now()`/`Date.now()` there and re-exports `std::time` on native (see src/clock.rs).
+# `performance.now()`/`Date.now()` there and re-exports `std::time` on native (see src/time_fmt.rs).
 web-time = "1"
 
 [features]

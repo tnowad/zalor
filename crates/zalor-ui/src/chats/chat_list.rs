@@ -32,7 +32,7 @@ use crate::{icons, input_mode, time_fmt};
 
 /// Row pitch: the 70 px selection fill plus a 4 px gap above and below.
 const ROW_HEIGHT: f32 = size::ROW_CHAT;
-/// The margin of the list's frame in `app.rs` (`list_frame`). The list bleeds over it so its
+/// The margin of the list's frame in `app/mod.rs` (`list_frame`). The list bleeds over it so its
 /// rows and dividers run edge to edge like the reference; set both to 0 if that margin goes.
 const FRAME_MARGIN: egui::Vec2 = vec2(8.0, 12.0);
 /// Inset of the header's controls (search, tabs) from the list's edges.

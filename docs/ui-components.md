@@ -1,7 +1,7 @@
 # UI components
 
-Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, coloured by
-`theme::Palette`. `group_admin/confirm.rs` is the worked example.
+Screens are built from `crates/zalor-ui/src/components/`, sized by `style/tokens.rs`, coloured by
+`theme::Palette`. `groups/group_admin/confirm.rs` is the worked example.
 
 ## Which one
 

@@ -7,7 +7,7 @@ import android.view.ViewGroup;
 
 /**
  * NativeActivity plus the view the soft keyboard types into (ImeView). The ime* methods are
- * called from the Rust thread (crates/zalor-ui/src/android_ime.rs) and run on the UI thread.
+ * called from the Rust thread (crates/zalor-ui/src/platform/android_ime.rs) and run on the UI thread.
  */
 public class ZalorActivity extends NativeActivity {
     // NativeActivity loads the library with dlopen, which does not resolve Java's native

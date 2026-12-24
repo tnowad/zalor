@@ -35,36 +35,38 @@ const DELIBERATE: &[(&str, usize)] = &[
     ("attach/dialogs.rs", 1),
     // Context and popup menu items, sized by `menu_body` or `touch_rows`.
     ("attach/editor.rs", 1),
-    ("chat_list.rs", 8),
-    ("chat_list_menu.rs", 10),
-    ("chat_select.rs", 1),
-    ("conversation.rs", 1),
-    ("group_admin/members.rs", 1),
-    ("group_admin/storage.rs", 5),
-    ("message_log/menu.rs", 23),
-    ("msg_menu.rs", 6),
-    ("noti_center.rs", 3),
-    ("pin_banner.rs", 2),
-    ("speech_ui.rs", 2),
-    ("starred_list.rs", 2),
-    ("tools_menu.rs", 1),
-    ("video_view.rs", 2),
+    ("chats/chat_list/rows.rs", 8),
+    ("chats/chat_list_menu.rs", 10),
+    ("chats/chat_select.rs", 1),
+    ("conversation/mod.rs", 1),
+    ("groups/group_admin/members.rs", 1),
+    ("groups/group_admin/storage.rs", 5),
+    ("messages/message_log/menu.rs", 23),
+    ("messages/msg_menu.rs", 6),
+    ("chats/noti_center.rs", 3),
+    ("conversation/pin_banner.rs", 2),
+    ("messages/speech_ui.rs", 2),
+    ("chats/starred_list.rs", 2),
+    ("chats/rail.rs", 1),
+    ("calls/video_view.rs", 1),
+    ("calls/video_view/stage.rs", 1),
     // The composer's menus and toolbar toggles, and its multiline fields, which no component
     // covers (the draft has its own layout and styling).
-    ("composer/mod.rs", 2),
-    ("composer/quick_manager.rs", 1),
-    ("composer/toolbar.rs", 6),
+    ("conversation/composer/mod.rs", 1),
+    ("conversation/composer/show.rs", 1),
+    ("conversation/composer/quick_manager.rs", 1),
+    ("conversation/composer/toolbar.rs", 6),
     // The row menu's entries, some in the error colour.
     ("contacts/mod.rs", 1),
     // Removable chips of the picked people, and a card's quick replies.
-    ("new_group.rs", 1),
-    ("card_actions.rs", 1),
+    ("groups/new_group.rs", 1),
+    ("messages/card_actions.rs", 1),
     // The emoji of a reaction picker and the tabs of who reacted.
-    ("reactions.rs", 3),
+    ("messages/reactions.rs", 3),
     // A calendar's day cells.
-    ("group_tools/board.rs", 1),
+    ("groups/group_tools/board.rs", 1),
     // The coloured call pills, drawn over the accent strip and the video.
-    ("call_bar.rs", 1),
+    ("calls/call_bar.rs", 1),
 ];
 
 /// The lines of `source` before its test module that use a stock control.
