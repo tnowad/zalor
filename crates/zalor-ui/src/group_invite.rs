@@ -5,6 +5,7 @@
 //! Like [`crate::group_admin`], other parts of the UI ask with [`request`] on the egui context;
 //! the app calls [`GroupInviteUi::show`] once per frame.
 
+use crate::components::scroll::finger_scroll;
 use egui::{Context, Id, RichText, ScrollArea, Ui};
 use zalor_model::group_admin::{Action, GroupLink};
 use zalor_model::group_invite::{InviteProblem, InviteReport, ReportLine, parse_phones};
@@ -320,7 +321,7 @@ fn report_body(ui: &mut Ui, state: &State, report: &InviteReport, link: bool) ->
         });
         ui.add_space(space::S);
     }
-    ScrollArea::vertical()
+    let scrolled = ScrollArea::vertical()
         .id_salt("zalor-invite-report-list")
         .max_height(280.0)
         .show(ui, |ui| {
@@ -341,6 +342,7 @@ fn report_body(ui: &mut Ui, state: &State, report: &InviteReport, link: bool) ->
                 });
             }
         });
+    finger_scroll(ui, &scrolled);
     let mut send = false;
     let mut close = false;
     pad(ui, |ui| {

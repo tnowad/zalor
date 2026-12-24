@@ -25,6 +25,7 @@ use crate::components::dropdown::Dropdown;
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
+use crate::components::scroll::finger_scroll;
 use crate::components::section;
 use crate::components::text_field::TextField;
 use crate::layout::{self, HeightClass};
@@ -283,7 +284,7 @@ impl ContactsView {
     /// The nav column (drawn in the chat-list panel's place).
     pub fn nav(&mut self, ui: &mut Ui, state: &State) {
         // Scrolls in a short window, where the eight entries do not fit.
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .id_salt("zalor-contacts-nav")
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
@@ -306,6 +307,7 @@ impl ContactsView {
                     }
                 }
             });
+        finger_scroll(ui, &scrolled);
     }
 
     /// The nav column's entries as a row of icons, for windows that do not draw the column.
@@ -433,7 +435,7 @@ impl ContactsView {
                     .show(ui);
                     return;
                 }
-                ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     if search.is_empty() && short {
                         pages::online_strip(ui, state, actions);
@@ -535,6 +537,7 @@ impl ContactsView {
                         }
                     }
                 });
+                finger_scroll(ui, &scrolled);
             });
         });
     }

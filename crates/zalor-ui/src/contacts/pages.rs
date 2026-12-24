@@ -1,6 +1,7 @@
 //! The pages of the contacts screen other than the friends list.
 
 use crate::components::button::{Button as TextButton, ButtonKind};
+use crate::components::scroll::finger_scroll;
 use chrono::Datelike;
 use egui::{Id, Pos2, RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
@@ -156,7 +157,7 @@ pub(super) fn groups(
                 .show(ui);
                 return;
             }
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 for c in list {
                     let ConversationKind::Group { member_count } = c.kind else {
@@ -174,6 +175,7 @@ pub(super) fn groups(
                     }
                 }
             });
+            finger_scroll(ui, &scrolled);
         });
     });
 }
@@ -227,7 +229,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
     page(ui, icons::USER_PLUS, title, |ui, _| {
         let contacts = state.contacts();
         section::page_card(ui, |ui| {
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if let Some(code) = contacts.last_request_error() {
                     let color = theme::palette(ui).badge;
                     ui.label(RichText::new(request_error_text(code)).color(color));
@@ -293,6 +295,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                 }
                 suggestions(ui, state, actions);
             });
+            finger_scroll(ui, &scrolled);
         });
     });
 }
@@ -350,7 +353,7 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                 }
                 return;
             }
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for i in contacts.invites() {
                     let busy = contacts.is_invite_busy(&i.group);
                     let by = if i.inviter.is_empty() {
@@ -388,6 +391,7 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                         });
                 }
             });
+            finger_scroll(ui, &scrolled);
         });
     });
 }
@@ -467,7 +471,7 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                 .show(ui);
                 return;
             }
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 let mut heading_shown = None;
                 for e in list {
                     let heading = if e.days == 0 {
@@ -501,6 +505,7 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                     birthday_row(ui, state, e.user, name, avatar_url, &line, true, actions);
                 }
             });
+            finger_scroll(ui, &scrolled);
         });
     });
 }
@@ -525,7 +530,7 @@ pub(super) fn official(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                 EmptyState::new(t("contacts.no_official")).show(ui);
                 return;
             }
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for c in list {
                     let paint = |ui: &Ui, center: Pos2| {
                         avatar::show(
@@ -550,6 +555,7 @@ pub(super) fn official(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                     }
                 }
             });
+            finger_scroll(ui, &scrolled);
         });
     });
 }
@@ -576,7 +582,7 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                 }
                 return;
             }
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for b in contacts.blocked() {
                     let busy = contacts.is_busy(&b.user);
                     let paint = person_avatar(state, &b.name, &b.user, b.avatar_url.as_deref());
@@ -594,6 +600,7 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                     }
                 }
             });
+            finger_scroll(ui, &scrolled);
         });
     });
 }
@@ -616,9 +623,10 @@ pub(super) fn find(
     page(ui, icons::MAGNIFYING_GLASS, title, |ui, p| {
         section::page_card(ui, |ui| {
             // Scrolls: the QR code and a found person are taller than a short window.
-            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+            let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 find_body(ui, state, p, phone, greeting, show_qr, actions);
             });
+            finger_scroll(ui, &scrolled);
         });
     });
 }
@@ -749,7 +757,7 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
             .font(theme::semibold(text::BODY))
             .color(p.text),
     );
-    ScrollArea::horizontal()
+    let scrolled = ScrollArea::horizontal()
         .id_salt("zalor-online-friends")
         .show(ui, |ui| {
             ui.horizontal(|ui| {
@@ -774,6 +782,7 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
                 }
             });
         });
+    finger_scroll(ui, &scrolled);
     ui.add_space(8.0);
 }
 

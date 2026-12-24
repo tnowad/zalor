@@ -16,10 +16,11 @@
 //! Whether the right column is open is kept for the session by [`super::GroupToolsUi`].
 
 use crate::components::button::Button;
-use crate::components::finger_sized;
 use crate::components::icon_button::IconButton;
+use crate::components::scroll::finger_scroll;
 use crate::components::switch::Switch;
 use crate::components::text_field::TextField;
+use crate::components::touch_rows;
 use crate::keyboard::Kind;
 use crate::tokens::{size, space, text};
 use chrono::{Datelike, Local, NaiveDate};
@@ -169,11 +170,12 @@ fn options(ui: &mut Ui, form: &mut PollForm) -> Option<usize> {
         }
     };
     if count > 5 {
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .id_salt("poll-options")
             .max_height(5.0 * height + 4.0 * space::M)
             .auto_shrink([false, true])
             .show(ui, |ui| rows(ui, form, &mut remove));
+        finger_scroll(ui, &scrolled);
     } else {
         rows(ui, form, &mut remove);
     }
@@ -314,17 +316,18 @@ fn picker(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
     let screen = ui.ctx().content_rect();
     let cell = crate::input_mode::target(ui.ctx(), RIGHT / 7.0);
     let width = (7.0 * cell).min(screen.width() - 2.0 * space::XL);
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("poll-picker")
         .max_height(screen.height() - 2.0 * space::XL)
         .show(ui, |ui| picker_body(ui, form, now, width));
+    finger_scroll(ui, &scrolled);
 }
 
 fn picker_body(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32) {
     let p = theme::palette(ui);
     ui.set_width(width);
     ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-    finger_sized(ui);
+    touch_rows(ui);
     ui.horizontal_wrapped(|ui| {
         for q in [Quick::In15, Quick::In30, Quick::TomorrowNine] {
             let active = form.has_deadline && form.deadline.quick == q;

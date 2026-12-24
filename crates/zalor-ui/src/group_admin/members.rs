@@ -13,7 +13,7 @@ use crate::components::button::Button;
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
-use crate::components::{finger_sized, loading, tabs};
+use crate::components::{loading, tabs, touch_rows};
 use crate::i18n::{t, tf};
 use crate::tokens::{size, space};
 use crate::{icons, modal, picker, theme};
@@ -221,7 +221,7 @@ impl MembersDialog {
             let more = IconButton::new(icons::DOTS_THREE, t("common.more")).show(ui);
             egui::Popup::menu(&more).show(|ui| {
                 ui.set_min_width(200.0);
-                finger_sized(ui);
+                touch_rows(ui);
                 for action in actions {
                     if menu_item(ui, *action, row, &self.conv, out) {
                         ui.close();

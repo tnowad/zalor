@@ -19,7 +19,7 @@ use crate::components::button::Button;
 use crate::components::dropdown::Dropdown;
 use crate::components::empty_state::EmptyState;
 use crate::components::list_row::ListRow;
-use crate::components::{finger_sized, tabs};
+use crate::components::{tabs, touch_rows};
 use crate::i18n::{t, tf};
 use crate::message_log::{find_links, human_size, link_url};
 use crate::tokens::{space, text};
@@ -395,7 +395,7 @@ impl StorageView {
 
 /// "Delete for me", as the PC's storage view deletes the message behind an item.
 fn delete_entry(ui: &mut Ui, conv: &ConvId, item: &Item, out: &mut Out) {
-    finger_sized(ui);
+    touch_rows(ui);
     if ui.button(t("gadmin.delete_for_me")).clicked() {
         out.delete.push((conv.clone(), item.uid));
         ui.close();
@@ -468,7 +468,7 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
                     ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                 }
                 response.context_menu(|ui| {
-                    finger_sized(ui);
+                    touch_rows(ui);
                     if ui.button(t("gadmin.open")).clicked() {
                         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
                         ui.close();
@@ -547,7 +547,7 @@ fn link_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Ou
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
     }
     response.context_menu(|ui| {
-        finger_sized(ui);
+        touch_rows(ui);
         if ui.button(t("gadmin.open")).clicked() {
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();

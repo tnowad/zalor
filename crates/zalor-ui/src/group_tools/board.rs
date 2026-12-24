@@ -1,6 +1,7 @@
 //! The group board (Zalo's "Bảng tin nhóm"): everything, pins, polls, notes and reminders, and
 //! a month calendar of the chat's reminders.
 
+use crate::components::scroll::finger_scroll;
 use chrono::{Datelike, Duration, NaiveDate};
 use egui::{RichText, Ui, vec2};
 use zalor_model::group_tools::Reminder;
@@ -190,7 +191,7 @@ pub fn show(
         .is_some_and(zalor_model::Conversation::is_group);
     let entries = BoardTab::ALL.map(|(tab, key)| (tab, t(key)));
     tabs::show_wrapped(ui, "board-tabs", &entries, &mut view.tab);
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .max_height(460.0)
         .id_salt(("board", view.tab as u8))
         .show(ui, |ui| {
@@ -212,6 +213,7 @@ pub fn show(
                 calendar(ui, view, state, conv, today);
             }
         });
+    finger_scroll(ui, &scrolled);
     out
 }
 

@@ -2,14 +2,22 @@
 //! send them to the conversation that is open. Sending is a forward, so it works and fails as
 //! forwarding does (only texts can enter an encrypted chat).
 
+use crate::components::scroll::finger_scroll;
 use std::collections::BTreeSet;
 
-use egui::{Context, RichText, ScrollArea, TextEdit};
+use egui::{Context, RichText, ScrollArea};
 use zalor_model::my_docs::{self, DocItem, DocKind, DocSort, MAX_SEND, TypeFilter};
 use zalor_model::{ConvId, MsgId, State};
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dropdown::Dropdown;
+use crate::components::empty_state::EmptyState;
+use crate::components::text_field::TextField;
+use crate::components::{dialog, touch_rows};
 use crate::i18n::{t, tf};
-use crate::{modal, theme};
+use crate::tokens::{size, space};
+use crate::{input_mode, modal, theme};
 
 /// What the picker asks for.
 pub enum PickOutcome {
@@ -44,6 +52,9 @@ pub(crate) fn filter_key(filter: TypeFilter) -> &'static str {
     }
 }
 
+/// The widest the type filter gets.
+const FILTER_WIDTH: f32 = 160.0;
+
 /// The type filter and the search box, shared by the picker and the page.
 pub(crate) fn search_row(
     ui: &mut egui::Ui,
@@ -52,21 +63,21 @@ pub(crate) fn search_row(
     query: &mut String,
 ) -> bool {
     let mut changed = false;
+    let height = input_mode::target(ui.ctx(), size::CONTROL);
     ui.horizontal(|ui| {
-        let field = ui.add(
-            TextEdit::singleline(query)
-                .hint_text(t("docs.search"))
-                .desired_width(220.0),
-        );
-        crate::keyboard::set(&field, crate::keyboard::Kind::Search);
-        changed |= field.changed();
-        egui::ComboBox::from_id_salt(id)
-            .selected_text(t(filter_key(*filter)))
-            .show_ui(ui, |ui| {
-                for f in TypeFilter::ALL {
-                    changed |= ui.selectable_value(filter, f, t(filter_key(f))).changed();
-                }
-            });
+        let gap = ui.spacing().item_spacing.x;
+        let filter_width = FILTER_WIDTH.min(ui.available_width() / 2.0);
+        let width = (ui.available_width() - filter_width - gap).min(260.0);
+        ui.allocate_ui(egui::vec2(width, height), |ui| {
+            changed |= TextField::search(id, query)
+                .hint(t("docs.search"))
+                .show(ui)
+                .changed();
+        });
+        let options = TypeFilter::ALL.map(|f| (f, t(filter_key(f))));
+        changed |= Dropdown::new(id, t("docs.by_type"))
+            .width(filter_width)
+            .show(ui, &options, filter);
     });
     changed
 }
@@ -106,30 +117,31 @@ impl MyDocsPicker {
             true,
             |ui| {
                 let p = theme::palette(ui);
-                egui::Frame::new().inner_margin(12).show(ui, |ui| {
+                dialog::body(ui, |ui| {
                     search_row(ui, "picker-type", &mut self.filter, &mut self.query);
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     if items.is_empty() {
-                        ui.label(RichText::new(t("docs.empty")).color(p.text_secondary));
+                        EmptyState::new(t("docs.empty")).show(ui);
                     }
-                    ScrollArea::vertical().max_height(320.0).show_rows(
-                        ui,
-                        22.0,
-                        items.len(),
-                        |ui, rows| {
+                    let row = input_mode::target(ui.ctx(), 22.0);
+                    let room = ui.ctx().content_rect().height() - 240.0;
+                    let scrolled = ScrollArea::vertical()
+                        .max_height(room.clamp(2.0 * row, 320.0))
+                        .show_rows(ui, row, items.len(), |ui, rows| {
+                            touch_rows(ui);
                             for item in &items[rows] {
-                                self.row(ui, item);
+                                self.row(ui, item, row);
                             }
-                        },
-                    );
-                    ui.add_space(8.0);
-                    ui.horizontal(|ui| {
+                        });
+                    finger_scroll(ui, &scrolled);
+                    ui.add_space(space::M);
+                    ui.horizontal_wrapped(|ui| {
                         let n = self.selected.len();
                         let send = tf("docs.picker_send", &[("count", &n.to_string())]);
-                        if ui.add_enabled(n > 0, egui::Button::new(send)).clicked() {
+                        if Button::primary(&send).enabled(n > 0).show(ui).clicked() {
                             outcome = PickOutcome::Send(self.selected.iter().cloned().collect());
                         }
-                        if ui.button(t("docs.cancel")).clicked() {
+                        if Button::secondary(t("docs.cancel")).show(ui).clicked() {
                             outcome = PickOutcome::Cancel;
                         }
                         if n >= MAX_SEND {
@@ -146,26 +158,39 @@ impl MyDocsPicker {
         outcome
     }
 
-    fn row(&mut self, ui: &mut egui::Ui, item: &DocItem) {
-        let mut ticked = self.selected.contains(&item.server_id);
+    fn row(&mut self, ui: &mut egui::Ui, item: &DocItem, height: f32) {
+        let ticked = self.selected.contains(&item.server_id);
         let enabled = ticked || self.selected.len() < MAX_SEND;
-        ui.horizontal(|ui| {
-            let size = if item.size > 0 {
-                format!(" · {}", crate::message_log::human_size(item.size))
-            } else {
-                String::new()
-            };
-            let text = format!("{}{size}", label(item));
-            if ui
-                .add_enabled(enabled, egui::Checkbox::new(&mut ticked, text))
-                .changed()
-            {
-                if ticked {
-                    self.selected.insert(item.server_id.clone());
-                } else {
-                    self.selected.remove(&item.server_id);
+        let size = if item.size > 0 {
+            format!(" · {}", crate::message_log::human_size(item.size))
+        } else {
+            String::new()
+        };
+        let text = format!("{}{size}", label(item));
+        // One line each: the list skips rows by their height.
+        let width = ui.available_width();
+        ui.allocate_ui(egui::vec2(width, height), |ui| {
+            ui.horizontal(|ui| {
+                let id = ui.scope_id().with(&item.server_id);
+                let clicked = Checkbox::new(id, ticked, &text)
+                    .enabled(enabled)
+                    .hide_label()
+                    .show(ui)
+                    .clicked();
+                let name = ui.add(
+                    egui::Label::new(&text)
+                        .truncate()
+                        .selectable(false)
+                        .sense(egui::Sense::click()),
+                );
+                if clicked || (enabled && name.clicked()) {
+                    if ticked {
+                        self.selected.remove(&item.server_id);
+                    } else {
+                        self.selected.insert(item.server_id.clone());
+                    }
                 }
-            }
+            });
         });
     }
 }

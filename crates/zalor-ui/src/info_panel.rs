@@ -3,6 +3,7 @@
 //! avatar and name, quick actions, then collapsible sections for members, reminders, polls and
 //! notes (`group_tools`), photos and videos, files and links found in the loaded messages.
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use std::collections::{HashMap, HashSet};
 
@@ -17,7 +18,7 @@ use zalor_model::{
 use crate::components::empty_state::EmptyState;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
-use crate::components::{finger_sized, focus_ring};
+use crate::components::{focus_ring, touch_rows};
 use crate::group_tools::{self, Intent, cards};
 use crate::layout::LayoutMode;
 use crate::message_log::{find_links, human_size, link_url};
@@ -184,7 +185,7 @@ impl InfoPanel {
         ui.painter()
             .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
 
-        ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+        let scrolled = ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = 0.0;
             let muted =
                 crate::mute::is_muted(ui.ctx(), conv.as_str(), crate::time_fmt::now().millis());
@@ -278,6 +279,7 @@ impl InfoPanel {
             ui.add_space(space::XL);
             self.shared = Some((conv.clone(), rev, shared));
         });
+        finger_scroll(ui, &scrolled);
         ui.spacing_mut().item_spacing.y = spacing;
         intents
     }
@@ -642,7 +644,7 @@ fn quick_actions(
                 }
             } else {
                 egui::Popup::menu(&button).show(|ui| {
-                    finger_sized(ui);
+                    touch_rows(ui);
                     if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
                         request = Some(crate::mute::MuteRequest {
                             conv: conv.as_str().to_owned(),

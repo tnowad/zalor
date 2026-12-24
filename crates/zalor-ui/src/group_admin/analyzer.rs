@@ -1,5 +1,6 @@
 //! The "Community analyzer" dialog: the week's figures and two line charts, as in Zalo PC.
 
+use crate::components::scroll::finger_scroll;
 use egui::{Color32, Context, Pos2, RichText, ScrollArea, Sense, Stroke, Ui, vec2};
 use zalor_model::group_stats::{DayStats, Figure, summarize};
 use zalor_model::{ConvId, State};
@@ -52,7 +53,7 @@ impl AnalyzerDialog {
             ui.add_space(12.0);
             return;
         }
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .id_salt("group-admin-analyzer-body")
             .show(ui, |ui| {
                 let s = summarize(days);
@@ -99,6 +100,7 @@ impl AnalyzerDialog {
                 );
                 ui.add_space(12.0);
             });
+        finger_scroll(ui, &scrolled);
     }
 }
 

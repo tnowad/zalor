@@ -6,6 +6,7 @@
 //!   other), repeat.
 //! - "Create note" / "Edit note": content (3000 characters) and "Pin to the top of the chat".
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use egui::{Context, RichText, Ui};
 use zalor_model::group_tools::{
@@ -23,7 +24,7 @@ use crate::components::dialog::{Choice, Footer};
 use crate::components::dropdown::Dropdown;
 use crate::components::loading;
 use crate::components::text_field::TextField;
-use crate::components::{finger_sized, radio, section};
+use crate::components::{radio, section, touch_rows};
 use crate::tokens::{space, text};
 use crate::{modal, theme};
 
@@ -198,7 +199,7 @@ fn body<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::M;
             // Chips and the other egui widgets without a component.
-            finger_sized(ui);
+            touch_rows(ui);
             f(ui)
         })
         .inner
@@ -410,7 +411,7 @@ fn poll_details(
             return Outcome::Open;
         };
         let mut outcome = Outcome::Open;
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .max_height(420.0)
             .id_salt("poll-details")
             .show(ui, |ui| {
@@ -440,6 +441,7 @@ fn poll_details(
                 }
                 not_voted(ui, state, conv, p);
             });
+        finger_scroll(ui, &scrolled);
         if p.allow_add && p.is_open(now) {
             let mut pressed = false;
             ui.horizontal(|ui| {

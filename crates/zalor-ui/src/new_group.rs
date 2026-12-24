@@ -20,9 +20,9 @@ use zalor_model::{ConvId, ConversationKind, NewGroup, State, UserId};
 
 use crate::attach::pick::{self, PickKind};
 use crate::components::dialog::Footer;
-use crate::components::finger_sized;
 use crate::components::icon_button::IconButton;
 use crate::components::text_field::TextField;
+use crate::components::touch_rows;
 use crate::group_admin::pad;
 use crate::group_invite::PhoneFind;
 use crate::picker::{self, PickAvatar, PickRow};
@@ -257,7 +257,7 @@ impl NewGroupDialog {
         let mut remove = None;
         pad(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                finger_sized(ui);
+                touch_rows(ui);
                 for (id, name) in &self.picked {
                     let chip = ui.add(
                         egui::Button::new(format!("{name}  {}", icons::X))
