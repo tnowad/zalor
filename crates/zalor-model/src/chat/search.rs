@@ -291,7 +291,7 @@ pub struct SearchJob {
     /// [`State::data_epoch`] it began in.
     epoch: u64,
     out: Option<SearchResults>,
-    hits: Vec<MessageHit>,
+    found: Found,
     /// The conversations still to look through, the next one last.
     left: Vec<ConvId>,
 }
@@ -309,7 +309,7 @@ impl SearchJob {
             filter,
             epoch: state.data_epoch(),
             out: None,
-            hits: Vec::new(),
+            found: Found::default(),
             left,
         }
     }
@@ -344,23 +344,24 @@ impl SearchJob {
                 seen += 1;
                 if let Some(msg) = &m.server_id {
                     let found = (&c.id, c.name.as_str(), msg, &m.sender, m.ts, &m.body);
-                    push_hit(state, q, &self.filter, &mut self.hits, found);
+                    push_hit(state, q, &self.filter, &mut self.found, found);
                 }
             }
         }
         if !self.left.is_empty() {
             return None;
         }
-        stored_hits(state, q, &self.filter, &mut self.hits);
+        stored_hits(state, q, &self.filter, &mut self.found);
         let mut out = self.out.take().unwrap_or_default();
         // What was hidden or deleted while the search ran.
         let shown = |conv: &ConvId| !state.is_hidden(conv);
         for hits in [&mut out.contacts, &mut out.groups] {
             hits.retain(|h| h.conv.as_ref().is_none_or(shown));
         }
-        let mut hits = std::mem::take(&mut self.hits);
-        hits.retain(|h| shown(&h.conv));
-        (out.messages, out.per_conv) = ranked(hits);
+        let mut found = std::mem::take(&mut self.found);
+        found.hits.retain(|h| shown(&h.conv));
+        found.counts.retain(|c| shown(&c.conv));
+        (out.messages, out.per_conv) = found.ranked();
         Some(out)
     }
 }
@@ -441,11 +442,64 @@ type Candidate<'a> = (
     &'a MessageBody,
 );
 
+/// The messages found so far: the best ones, and how many there are in each conversation.
+#[derive(Default)]
+struct Found {
+    hits: Vec<MessageHit>,
+    /// In the order the conversations were first found in.
+    counts: Vec<ConvCount>,
+    /// The score and time a hit must beat to be among the best, once there are enough.
+    floor: Option<(u32, Timestamp)>,
+}
+
+/// Hits held before the worse ones are let go: far fewer than a common word finds.
+const HELD_HITS: usize = 4 * MAX_MESSAGE_HITS;
+
+impl Found {
+    /// Counts a match, and says whether it is good enough to be listed.
+    fn count(&mut self, conv: &ConvId, name: &str, score: u32, ts: Timestamp) -> bool {
+        // A conversation's messages come together, so the newest entry is nearly always it.
+        match self.counts.iter_mut().rev().find(|c| c.conv == *conv) {
+            Some(c) => c.count += 1,
+            None => self.counts.push(ConvCount {
+                conv: conv.clone(),
+                name: name.to_owned(),
+                count: 1,
+            }),
+        }
+        // As good as the last listed one is not enough: the one found first stays.
+        self.floor.is_none_or(|floor| (score, ts) > floor)
+    }
+
+    fn push(&mut self, hit: MessageHit) {
+        self.hits.push(hit);
+        if self.hits.len() >= HELD_HITS {
+            self.keep_best();
+            self.floor = self.hits.last().map(|h| (h.score, h.ts));
+        }
+    }
+
+    /// Best match first, then newest.
+    fn keep_best(&mut self) {
+        self.hits
+            .sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)));
+        self.hits.truncate(MAX_MESSAGE_HITS);
+    }
+
+    /// The hits to show, and the count per conversation, most first.
+    fn ranked(mut self) -> (Vec<MessageHit>, Vec<ConvCount>) {
+        self.keep_best();
+        self.counts
+            .sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
+        (self.hits, self.counts)
+    }
+}
+
 fn push_hit(
     state: &State,
     q: &Query,
     filter: &Filter,
-    hits: &mut Vec<MessageHit>,
+    found: &mut Found,
     (conv, conv_name, id, sender, ts, body): Candidate<'_>,
 ) {
     // Stored hits come from the synced store, hidden chats and all.
@@ -471,8 +525,11 @@ fn push_hit(
     let Some(score) = q.score(&text) else {
         return;
     };
+    if !found.count(conv, conv_name, score, ts) {
+        return;
+    }
     let (snippet, ranges) = snippet(&text, q);
-    hits.push(MessageHit {
+    found.push(MessageHit {
         conv: conv.clone(),
         conv_name: conv_name.to_owned(),
         sender_name: state.display_name(sender).to_owned(),
@@ -488,7 +545,7 @@ fn push_hit(
 }
 
 /// The hits of the synced history on disk that no loaded window holds.
-fn stored_hits(state: &State, q: &Query, filter: &Filter, hits: &mut Vec<MessageHit>) {
+fn stored_hits(state: &State, q: &Query, filter: &Filter, found: &mut Found) {
     if let Some((stored_query, stored)) = state.stored_hits()
         && Query::new(stored_query).as_ref() == Some(q)
     {
@@ -501,30 +558,10 @@ fn stored_hits(state: &State, q: &Query, filter: &Filter, hits: &mut Vec<Message
                 continue;
             }
             let name = state.conversation(&h.conv).map_or("", |c| c.name.as_str());
-            let found = (&h.conv, name, &m.server_id, &m.sender, m.ts, &m.body);
-            push_hit(state, q, filter, hits, found);
+            let candidate = (&h.conv, name, &m.server_id, &m.sender, m.ts, &m.body);
+            push_hit(state, q, filter, found, candidate);
         }
     }
-}
-
-/// The count per conversation, and the best hits.
-fn ranked(mut hits: Vec<MessageHit>) -> (Vec<MessageHit>, Vec<ConvCount>) {
-    let mut counts: Vec<ConvCount> = Vec::new();
-    for h in &hits {
-        match counts.iter_mut().find(|c| c.conv == h.conv) {
-            Some(c) => c.count += 1,
-            None => counts.push(ConvCount {
-                conv: h.conv.clone(),
-                name: h.conv_name.clone(),
-                count: 1,
-            }),
-        }
-    }
-    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
-    // Best match first, then newest.
-    hits.sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)));
-    hits.truncate(MAX_MESSAGE_HITS);
-    (hits, counts)
 }
 
 /// A clipped one-line piece of `text` around the first match, and the matches inside it.
