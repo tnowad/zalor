@@ -260,6 +260,12 @@ fn main() -> ExitCode {
         );
     }
 
+    // Early, so that a crash while the stored data is read is kept too. The fake backend
+    // leaves the user's own data alone.
+    if !fake {
+        diagnostics::keep();
+    }
+
     let config_dir = dirs.as_ref().map(|d| d.config.clone());
     if !fake {
         // Before the client: its start removes what earlier sign-outs left, traces included.
@@ -294,9 +300,8 @@ fn main() -> ExitCode {
     }
     real::file_prefs::set(&loaded.files);
     let settings = SharedSettings::new(loaded, config_dir.clone());
-    // The fake backend leaves the user's own data alone.
     if !fake {
-        diagnostics::install(settings.clone());
+        diagnostics::probe(settings.clone());
     }
     if let Err(e) = launch::spawn_worker(launch_rx, shell.clone(), settings.clone()) {
         log::warn!("later launches cannot be handled: {e}");

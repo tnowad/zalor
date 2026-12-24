@@ -50,7 +50,10 @@ pub(crate) struct HelpState {
     storage: Option<u64>,
     /// The checks and the storage walk, off the UI thread.
     running: Option<Receiver<(Vec<Check>, Option<u64>)>>,
-    report: Option<Vec<String>>,
+    /// The report made last: whole, and its lines.
+    report: Option<(String, Vec<String>)>,
+    /// The last crash, read once.
+    crash: Option<Option<String>>,
     step: usize,
     results: Option<Results>,
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
@@ -142,14 +145,16 @@ fn home(ui: &mut Ui, page: &mut HelpState) {
             page.view = View::Diagnostics;
         }
     });
-    card(ui, t("help.whats_new"), |ui| {
-        if Button::secondary(t("help.open_whats_new"))
-            .show(ui)
-            .clicked()
-        {
-            page.view = View::WhatsNew;
-        }
-    });
+    if !super::welcome::notes_for(super::welcome::release()).is_empty() {
+        card(ui, t("help.whats_new"), |ui| {
+            if Button::secondary(t("help.open_whats_new"))
+                .show(ui)
+                .clicked()
+            {
+                page.view = View::WhatsNew;
+            }
+        });
+    }
 }
 
 fn diagnostics(ui: &mut Ui, state: &State, page: &mut HelpState) {
@@ -180,7 +185,7 @@ fn diagnostics(ui: &mut Ui, state: &State, page: &mut HelpState) {
             page.start_checks(ui.ctx());
         }
     });
-    if let Some(text) = crash::last() {
+    if let Some(text) = page.crash.get_or_insert_with(crash::last) {
         card(ui, t("diag.last_crash"), |ui| {
             note(ui, t("diag.last_crash_hint"));
             note(ui, &text.lines().take(4).collect::<Vec<_>>().join("\n"));
@@ -216,6 +221,9 @@ fn diagnostics(ui: &mut Ui, state: &State, page: &mut HelpState) {
     });
 }
 
+/// The height the report is read in.
+const REPORT_HEIGHT: f32 = 240.0;
+
 fn report_card(ui: &mut Ui, state: &State, page: &mut HelpState) {
     card(ui, t("diag.report"), |ui| {
         note(ui, t("diag.report_hint"));
@@ -225,33 +233,41 @@ fn report_card(ui: &mut Ui, state: &State, page: &mut HelpState) {
             .clicked()
         {
             let made = report::build(&report::facts(state), &page.checks, page.storage);
-            page.report = Some(made.lines().map(str::to_owned).collect());
+            let lines = made.lines().map(str::to_owned).collect();
+            page.report = Some((made, lines));
             page.saved = None;
         }
-        let Some(lines) = &page.report else { return };
+        let Some((whole, lines)) = &page.report else {
+            return;
+        };
         let height = ui.text_style_height(&egui::TextStyle::Monospace);
         egui::ScrollArea::both()
             .id_salt("zalor-report")
-            .max_height(240.0)
+            .max_height(REPORT_HEIGHT)
+            // Inside the page's own scrolling it would otherwise shrink to two lines.
+            .min_scrolled_height(REPORT_HEIGHT)
             .show_rows(ui, height, lines.len(), |ui, rows| {
                 for line in &lines[rows] {
                     let line = RichText::new(line).monospace().size(text::CAPTION);
                     ui.add(egui::Label::new(line).extend().selectable(true));
                 }
             });
-        let whole = lines.join("\n");
         ui.add_space(space::XS);
+        let (mut save, mut copy) = (false, false);
         ui.horizontal_wrapped(|ui| {
-            if Button::secondary(t("diag.save")).show(ui).clicked() {
-                save_report(ui.ctx(), &whole, page);
-            }
-            if Button::secondary(t("diag.copy")).show(ui).clicked() {
-                match crate::platform::get() {
-                    Some(platform) => platform.copy_text(&whole),
-                    None => ui.ctx().copy_text(whole.clone()),
-                }
-            }
+            save = Button::secondary(t("diag.save")).show(ui).clicked();
+            copy = Button::secondary(t("diag.copy")).show(ui).clicked();
         });
+        if copy {
+            match crate::platform::get() {
+                Some(platform) => platform.copy_text(whole),
+                None => ui.ctx().copy_text(whole.clone()),
+            }
+        }
+        if save {
+            let whole = whole.clone();
+            save_report(ui.ctx(), &whole, page);
+        }
         match page.saved {
             Some(true) => note(ui, t("diag.saved")),
             Some(false) => note(ui, t("diag.save_failed")),
@@ -374,16 +390,8 @@ fn live_checks(ui: &mut Ui, page: &mut HelpState) {
 
 fn whats_new(ui: &mut Ui) {
     card(ui, t("help.whats_new"), |ui| {
-        for line in super::welcome::latest_changes() {
-            match line.strip_prefix("### ") {
-                Some(head) => {
-                    ui.add_space(space::S);
-                    ui.label(RichText::new(head).strong());
-                }
-                None => {
-                    ui.add(egui::Label::new(line).wrap());
-                }
-            }
+        for line in super::welcome::notes_for(super::welcome::release()) {
+            ui.add(egui::Label::new(format!("\u{2022} {line}")).wrap());
         }
     });
 }

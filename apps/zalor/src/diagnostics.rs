@@ -7,12 +7,16 @@ use zalor_ui::diagnostics::checks::{Check, CheckId, Probe, Status, set_probe};
 
 use crate::settings::SharedSettings;
 
-/// Keeps the log and crash records beside the app's other data, and answers the self-checks.
-pub(crate) fn install(settings: SharedSettings) {
+/// Keeps the log and crash records beside the app's other data.
+pub(crate) fn keep() {
     match zalo_client::session::data_dir() {
-        Ok(data) => zalor_ui::diagnostics::install(&data.join("diagnostics")),
+        Ok(data) => zalor_ui::diagnostics::install(&data.join(zalo_redact::report::FOLDER)),
         Err(e) => log::warn!("diagnostics are not kept: {e}"),
     }
+}
+
+/// Answers the self-checks.
+pub(crate) fn probe(settings: SharedSettings) {
     set_probe(Arc::new(Desktop(settings)));
 }
 

@@ -21,7 +21,7 @@ const API_NOTIFICATION_SWITCH: i32 = 24;
 /// process ended, and answers the self-checks. Call after the private directories are set.
 pub(crate) fn install(app: &AndroidApp) {
     if let Some(files) = app.internal_data_path() {
-        zalor_ui::diagnostics::install(&files.join("diagnostics"));
+        zalor_ui::diagnostics::install(&files.join(zalo_redact::report::FOLDER));
     }
     let exit = with_activity(app, |env, activity| last_exit(env, activity));
     if let Some(Some((reason, at_ms))) = exit {

@@ -346,7 +346,7 @@ impl UiApp {
             expired_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
-            notices: crate::diagnostics::welcome::Notices::default(),
+            notices: crate::diagnostics::welcome::Notices::new(crate::diagnostics::dir()),
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
@@ -401,6 +401,12 @@ impl UiApp {
         self.reported_prefs = self.prefs;
         self.info_open = self.prefs.info_open;
         self
+    }
+
+    /// The welcome, the crash offer and "What's new" with their marks in `dir`.
+    #[cfg(test)]
+    pub(crate) fn keep_marks_in(&mut self, dir: std::path::PathBuf) {
+        self.notices = crate::diagnostics::welcome::Notices::new(Some(dir));
     }
 
     /// Starts with the app preferences the app stored (the theme and language are already in
@@ -653,7 +659,11 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.open_held(&mut core);
             self.main_screen(ui, &mut core);
-            if let Some(view) = self.notices.over_main(ui.ctx()) {
+            // Not over an open chat's composer, a dialog or a call.
+            let busy = self.dialog.is_some()
+                || core.state().active().is_some()
+                || core.state().call().is_some();
+            if let Some(view) = self.notices.over_main(ui.ctx(), busy) {
                 crate::diagnostics::page::open(ui.ctx(), view);
                 self.dialog = Some(Dialog::Settings(Page::Help));
             }
@@ -826,7 +836,7 @@ impl UiApp {
         } else {
             LOGIN_BG
         };
-        self.notices.signed_out(ui, core.state());
+        self.notices.signed_out(ui, core.state(), fill);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(fill))
             .show(ui, |ui| {
@@ -860,6 +870,8 @@ impl UiApp {
             self.conversation.composer_mut().drop_recording();
             self.leaving = None;
             self.gated = None;
+            // Its report and check notes are removed from the disk with the sign-out.
+            self.settings_page.help = Default::default();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)

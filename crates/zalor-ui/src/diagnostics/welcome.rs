@@ -1,82 +1,90 @@
 //! The first start's welcome, the crash offer and the quiet "What's new" line.
 //!
-//! All of them need the diagnostics folder for their marks, so none shows without it.
+//! All of them keep their marks in the diagnostics folder, so none shows without it.
 
-use std::sync::OnceLock;
+use std::path::PathBuf;
 
 use egui::{RichText, Ui};
 use zalor_model::State;
 
-use super::{crash, read, save};
+use super::{crash, read_in, save_in};
 use crate::components::button::Button;
 use crate::i18n::{Lang, t};
+use crate::layout::{self, LayoutMode};
 use crate::theme;
 use crate::tokens::{pad, space, text};
 
-const WELCOMED: &str = "welcome-seen";
-const SEEN_VERSION: &str = "seen-version";
-const VERSION: &str = env!("CARGO_PKG_VERSION");
-const CHANGELOG: &str = include_str!("../../../../CHANGELOG.md");
-/// Lines of the change log shown.
-const LINES: usize = 200;
+pub(crate) const WELCOMED: &str = "welcome-seen";
+pub(crate) const SEEN_VERSION: &str = "seen-version";
 
-/// The newest section of the change log, one entry per line, without the link targets.
-pub(crate) fn latest_changes() -> Vec<String> {
-    section(CHANGELOG)
+/// The release this build belongs to: nightly builds of one release are not announced
+/// each on their own.
+pub(crate) fn release() -> &'static str {
+    let version = env!("CARGO_PKG_VERSION");
+    version.split(['-', '+']).next().unwrap_or(version)
 }
 
-pub(crate) fn section(log: &str) -> Vec<String> {
-    let mut out: Vec<String> = Vec::new();
-    let mut inside = false;
-    for line in log.lines() {
-        if line.starts_with("## ") {
-            // An empty "Unreleased" is passed over.
-            if inside && !out.is_empty() {
-                break;
-            }
-            inside = true;
-            continue;
-        }
-        if !inside || line.trim().is_empty() || out.len() >= LINES {
-            continue;
-        }
-        match out.last_mut() {
-            Some(last) if line.starts_with("  ") => {
-                last.push(' ');
-                last.push_str(line.trim());
-            }
-            _ => out.push(line.replace('`', "")),
-        }
+/// What is new in the release `whatsnew.version` names, in short words for a user.
+const NOTES: [&str; 5] = [
+    "whatsnew.note.messages",
+    "whatsnew.note.encrypted",
+    "whatsnew.note.language",
+    "whatsnew.note.search",
+    "whatsnew.note.help",
+];
+
+/// The notes about `release`; none when nobody wrote them, and then nothing is said.
+pub(crate) fn notes_for(release: &str) -> Vec<&'static str> {
+    if t("whatsnew.version") == release {
+        NOTES.map(t).to_vec()
+    } else {
+        Vec::new()
     }
-    out
 }
 
 /// What the window keeps between frames.
 #[derive(Default)]
 #[expect(clippy::struct_excessive_bools, reason = "independent notices")]
 pub(crate) struct Notices {
+    /// Where the marks are.
+    dir: Option<PathBuf>,
     loaded: bool,
     welcome: bool,
     whats_new: bool,
+    /// The release is noted as announced.
+    marked: bool,
     crash: bool,
     /// Diagnostics opened from the sign-in screen, which has no Settings.
     help: Option<super::page::HelpState>,
 }
 
 impl Notices {
-    fn load(&mut self, signed_in: bool) {
-        if self.loaded || super::dir().is_none() {
-            return;
+    pub(crate) fn new(dir: Option<PathBuf>) -> Self {
+        Self {
+            dir,
+            ..Self::default()
         }
+    }
+
+    fn load(&mut self, signed_in: bool) {
+        let Some(dir) = self.dir.as_deref().filter(|_| !self.loaded) else {
+            return;
+        };
         self.loaded = true;
-        self.crash = crash::take_pending();
-        let welcomed = read(WELCOMED).is_some();
+        self.crash = crash::take_pending(dir);
+        let welcomed = read_in(dir, WELCOMED).is_some();
         // Someone signed in already has used zalor before.
         self.welcome = !welcomed && !signed_in;
-        let seen = read(SEEN_VERSION);
-        self.whats_new = !self.welcome && seen.as_deref() != Some(VERSION);
+        let seen = read_in(dir, SEEN_VERSION);
+        self.whats_new = !self.welcome && seen.as_deref() != Some(release());
         if !welcomed && signed_in {
-            save(WELCOMED, "1");
+            save_in(dir, WELCOMED, "1");
+        }
+    }
+
+    fn save(&self, name: &str, text: &str) {
+        if let Some(dir) = &self.dir {
+            save_in(dir, name, text);
         }
     }
 
@@ -88,8 +96,8 @@ impl Notices {
             return false;
         }
         if welcome_screen(ui, set_language) {
-            save(WELCOMED, "1");
-            save(SEEN_VERSION, VERSION);
+            self.save(WELCOMED, "1");
+            self.save(SEEN_VERSION, release());
             self.welcome = false;
         }
         true
@@ -97,19 +105,37 @@ impl Notices {
 
     /// The crash offer and the "What's new" line over the signed-in window. Returns the
     /// Help view the user asked for.
-    pub(crate) fn over_main(&mut self, ctx: &egui::Context) -> Option<super::page::View> {
+    pub(crate) fn over_main(
+        &mut self,
+        ctx: &egui::Context,
+        busy: bool,
+    ) -> Option<super::page::View> {
         self.load(true);
+        // Signed in from under the sign-in screen's diagnostics: it is not there next time.
+        self.help = None;
         let mut open = None;
         if self.crash {
             if self.offer_crash(ctx) {
                 open = Some(super::page::View::Diagnostics);
             }
-        } else if self.whats_new {
-            // Once: whether or not it is read, this version is not announced again.
-            static MARKED: OnceLock<()> = OnceLock::new();
-            MARKED.get_or_init(|| save(SEEN_VERSION, VERSION));
+        } else if self.whats_new && !busy && !notes_for(release()).is_empty() {
+            // Once: whether or not it is read, this release is not announced again.
+            if !self.marked {
+                self.marked = true;
+                self.save(SEEN_VERSION, release());
+            }
+            // Clear of the tab bar under a narrow window's lists; over the chat list in a
+            // wide one.
+            let width = ctx.content_rect().width();
+            let (side, at) = if LayoutMode::for_width(width).single_pane() {
+                let up = layout::NAV_BAR_HEIGHT + space::S;
+                (egui::Align2::CENTER_BOTTOM, [0.0, -up])
+            } else {
+                let right = crate::rail::WIDTH + space::M;
+                (egui::Align2::LEFT_BOTTOM, [right, -space::M])
+            };
             egui::Area::new(egui::Id::unique("zalor-whats-new"))
-                .anchor(egui::Align2::CENTER_BOTTOM, [0.0, -space::XL])
+                .anchor(side, at)
                 .order(egui::Order::Foreground)
                 .show(ctx, |ui| {
                     egui::Frame::popup(ui.style()).show(ui, |ui| {
@@ -145,13 +171,14 @@ impl Notices {
 
     /// Under the sign-in screen: a way to the diagnostics, and the crash offer. Signing in
     /// is what is most likely to go wrong the first time.
-    pub(crate) fn signed_out(&mut self, ui: &mut Ui, state: &State) {
-        if super::dir().is_none() {
+    pub(crate) fn signed_out(&mut self, ui: &mut Ui, state: &State, fill: egui::Color32) {
+        if self.dir.is_none() {
             return;
         }
         let mut show = self.crash && self.offer_crash(ui.ctx());
         egui::Panel::bottom("zalor-signed-out-help")
-            .frame(egui::Frame::new())
+            .frame(egui::Frame::new().fill(fill))
+            .show_separator_line(false)
             .show(ui, |ui| {
                 ui.vertical_centered(|ui| {
                     show |= Button::text(t("help.diagnostics")).show(ui).clicked();

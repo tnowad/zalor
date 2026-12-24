@@ -16,7 +16,7 @@ use zalo_redact::report::{Codes, short_path};
 
 use super::{lock, now_secs, private, read, remove, save, stamp};
 
-const NOW: &str = "log.txt";
+pub(super) const NOW: &str = "log.txt";
 const OLD: &str = "log.old.txt";
 /// When the detailed level ends, in seconds since 1970.
 const UNTIL: &str = "detail-until";

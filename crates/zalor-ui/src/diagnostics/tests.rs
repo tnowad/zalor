@@ -7,6 +7,7 @@ use zalor_model::State;
 use super::checks::{Check, CheckId, Status};
 use super::live::{Outcome, Results, STEPS, StepResult};
 use super::{crash, report, ring, welcome};
+use crate::i18n::{Lang, with_lang};
 
 /// One of every kind of thing that must not reach the disk or the report.
 const SECRETS: &[&str] = &[
@@ -23,7 +24,16 @@ const SECRETS: &[&str] = &[
     "https://chat.zalo.me/?token=abc",
     "192.168.1.23",
     "lan@example.com",
+    "Thảo",
+    "g7654321098765432",
+    "+84 901 234 567",
+    "C:\\Users\\Thảo\\Luong.docx",
+    "tt-group-wpa.chat.zalo.me",
 ];
+
+/// Names and words: no mask can tell them apart from the rest of a note, so what the user
+/// types there goes into the report as typed (the page says so under the field).
+const WORDS_ONLY: &[&str] = &["Xin chào bạn, hẹn gặp ở quán cũ", "Nguyễn Thị Lan", "Thảo"];
 
 fn assert_clean(text: &str) {
     for secret in SECRETS {
@@ -83,7 +93,10 @@ fn a_crash_record_has_the_place_and_stack_but_no_message() {
 #[test]
 fn the_report_holds_no_secret() {
     let mut results = Results::default();
-    for (step, secret) in STEPS.iter().zip(SECRETS.iter().skip(2)) {
+    for (step, secret) in STEPS
+        .iter()
+        .zip(SECRETS.iter().filter(|s| !WORDS_ONLY.contains(s)))
+    {
         results.set(
             step.0,
             StepResult {
@@ -125,13 +138,18 @@ fn every_step_has_its_words() {
 }
 
 #[test]
-fn the_newest_changes_are_picked() {
-    let log = "# Changelog\n\n## Unreleased\n\n## 0.2\n\n### Fixed\n- One `thing`\n  and more.\n- Two\n\n## 0.1\n- Old\n";
-    assert_eq!(
-        welcome::section(log),
-        ["### Fixed", "- One thing and more.", "- Two"]
-    );
-    assert!(!welcome::latest_changes().is_empty());
+fn whats_new_is_said_only_when_written_in_the_language_shown() {
+    let release = welcome::release();
+    assert!(!release.contains('-'), "{release}");
+    for lang in Lang::ALL {
+        with_lang(lang, || {
+            let written = crate::i18n::t("whatsnew.version");
+            let notes = welcome::notes_for(written);
+            assert!(!notes.is_empty());
+            assert!(notes.iter().all(|n| !n.starts_with("whatsnew.")));
+            assert!(welcome::notes_for("0.0.0").is_empty());
+        });
+    }
 }
 
 #[test]

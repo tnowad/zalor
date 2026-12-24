@@ -20,6 +20,8 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+use zalo_redact::report::ACCOUNT_FILES;
+
 static DIR: Mutex<Option<PathBuf>> = Mutex::new(None);
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -31,17 +33,26 @@ pub(crate) fn dir() -> Option<PathBuf> {
     lock(&DIR).clone()
 }
 
-/// Starts keeping the log and crash records in `dir`, which is created private.
+/// Starts keeping the log and crash records in `dir`, which is created private. A second
+/// call does nothing: this run's own records must not be taken for the last run's.
 pub fn install(dir: &Path) {
+    let mut current = lock(&DIR);
+    if current.is_some() {
+        return;
+    }
     let mut builder = fs::DirBuilder::new();
     builder.recursive(true);
     #[cfg(unix)]
     std::os::unix::fs::DirBuilderExt::mode(&mut builder, 0o700);
     if let Err(e) = builder.create(dir) {
+        drop(current);
         log::warn!("diagnostics are not kept: {e}");
         return;
     }
-    *lock(&DIR) = Some(dir.to_path_buf());
+    // Before anything here can panic.
+    crash::keep_previous(dir);
+    *current = Some(dir.to_path_buf());
+    drop(current);
     ring::attach(dir);
 }
 
@@ -59,9 +70,8 @@ pub(crate) fn private(path: &Path, append: bool) -> std::io::Result<fs::File> {
     options.open(path)
 }
 
-/// Writes `name` in the diagnostics folder.
-pub(crate) fn save(name: &str, text: &str) {
-    let Some(dir) = dir() else { return };
+/// Writes `name` in the diagnostics folder `dir`.
+pub(crate) fn save_in(dir: &Path, name: &str, text: &str) {
     if private(&dir.join(name), false)
         .and_then(|mut f| f.write_all(text.as_bytes()))
         .is_err()
@@ -70,8 +80,19 @@ pub(crate) fn save(name: &str, text: &str) {
     }
 }
 
+pub(crate) fn read_in(dir: &Path, name: &str) -> Option<String> {
+    fs::read_to_string(dir.join(name)).ok()
+}
+
+/// [`save_in`] the installed folder, if there is one.
+pub(crate) fn save(name: &str, text: &str) {
+    if let Some(dir) = dir() {
+        save_in(&dir, name, text);
+    }
+}
+
 pub(crate) fn read(name: &str) -> Option<String> {
-    fs::read_to_string(dir()?.join(name)).ok()
+    read_in(&dir()?, name)
 }
 
 pub(crate) fn remove(name: &str) {
@@ -80,18 +101,16 @@ pub(crate) fn remove(name: &str) {
     }
 }
 
-/// What sign-out removes: the log, the crash records and the check results. The welcome
-/// and "What's new" marks stay, which say nothing about an account.
+/// What sign-out removes ([`ACCOUNT_FILES`]): the log, the crash records and the check
+/// results. The welcome and "What's new" marks stay.
 pub fn clear() {
     ring::clear();
-    for name in [
-        crash::PENDING,
-        crash::LAST,
-        live::FILE,
-        report::LAST_SYNC,
-        report::SAVED,
-    ] {
-        remove(name);
+    report::forget();
+    for name in ACCOUNT_FILES {
+        // The log was emptied above and is being written.
+        if *name != ring::NOW {
+            remove(name);
+        }
     }
 }
 

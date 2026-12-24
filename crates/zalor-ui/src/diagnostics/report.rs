@@ -20,6 +20,11 @@ const LOG_LINES: usize = 400;
 /// When the connection was last up, and the sync phase last seen.
 static SEEN: Mutex<(Option<i64>, Option<SyncPhase>, bool)> = Mutex::new((None, None, false));
 
+/// Forgets what was noted, at sign-out.
+pub(super) fn forget() {
+    *lock(&SEEN) = (None, None, false);
+}
+
 /// Notes the connection and the end of a sync. Cheap: called every frame.
 pub(crate) fn observe(state: &State) {
     let online = state.connection() == ConnectionState::Online;

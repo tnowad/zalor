@@ -5,8 +5,9 @@
 ### Help and first start
 - Settings, Help, Diagnostics: self-checks (key protection, writable folders, notifications,
   microphone, camera, background delivery, battery limits) and a report saved as one text file you
-  can read before sharing. It holds no message text, names, numbers, ids, addresses or file names,
-  and zalor never sends it.
+  can read before sharing. It holds no message text, names, numbers, ids, addresses or file names
+  (your own notes on the live checks are included, with numbers and addresses masked), and zalor
+  never sends it.
 - A small log is kept on this device, also on Android, private to you and removed at sign-out. A
   detailed level turns itself off after a day.
 - After a crash, the next start offers once to show where it happened.
