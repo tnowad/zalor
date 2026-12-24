@@ -524,7 +524,7 @@ fn the_format_bar_formats_the_selection() {
             let bold = screen.on_screen(crate::composer::icons::TEXT_B);
             screen.press(bold);
             assert_eq!(
-                screen.ctx.memory(|m| m.focused()),
+                screen.ctx.memory(egui::Memory::focused),
                 Some(crate::composer::input_id()),
                 "the input keeps typing: {size:?} touch {touch}"
             );

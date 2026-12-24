@@ -108,7 +108,6 @@ fn stranger(
     actions: &mut Vec<ContactsAction>,
 ) {
     let p = theme::palette(ui);
-    use ButtonKind::{Primary, Secondary};
     let contacts = state.contacts();
     let busy = contacts.is_busy(peer);
     ui.label(
@@ -119,24 +118,26 @@ fn stranger(
     ui.label(RichText::new(t("contacts.stranger_warning")).color(p.text_secondary));
     ui.horizontal_wrapped(|ui| {
         if contacts.is_received(peer) {
-            if action(ui, "contacts.accept", Primary, !busy) {
+            if action(ui, "contacts.accept", ButtonKind::Primary, !busy) {
                 actions.push(ContactsAction::Accept(peer.clone()));
             }
         } else if contacts.is_sent(peer) {
-            if action(ui, "contacts.cancel_request", Secondary, !busy) {
+            if action(ui, "contacts.cancel_request", ButtonKind::Secondary, !busy) {
                 actions.push(ContactsAction::Undo(peer.clone()));
             }
-        } else if action(ui, "contacts.add_friend", Primary, !busy) {
+        } else if action(ui, "contacts.add_friend", ButtonKind::Primary, !busy) {
             // The profile dialog has the greeting to edit before anything is sent.
             actions.push(ContactsAction::Profile(peer.clone()));
         }
-        if action(ui, "contacts.stranger_block", Secondary, !busy) {
+        if action(ui, "contacts.stranger_block", ButtonKind::Secondary, !busy) {
             actions.push(ContactsAction::Block(peer.clone()));
         }
-        if action(ui, "contacts.stranger_report", Secondary, true) {
+        if action(ui, "contacts.stranger_report", ButtonKind::Secondary, true) {
             actions.push(ContactsAction::Report(c.id.clone()));
         }
-        if c.last_message.is_some() && action(ui, "contacts.stranger_delete", Secondary, true) {
+        if c.last_message.is_some()
+            && action(ui, "contacts.stranger_delete", ButtonKind::Secondary, true)
+        {
             actions.push(ContactsAction::DeleteChat(c.id.clone()));
         }
     });

@@ -145,9 +145,9 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let live = crate::presence::header_line(state, c, crate::time_fmt::now());
     let subtitle = match (&live, &c.kind) {
         // A group's typing line names people, maybe with emoji.
-        (Some((line, typing)), _) => {
+        (Some((said, typing)), _) => {
             let mut job = crate::presence::text_job(
-                line,
+                said,
                 &egui::TextFormat::simple(
                     crate::theme::regular(text::SMALL),
                     if *typing { p.primary } else { p.text_secondary },
