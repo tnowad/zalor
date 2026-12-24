@@ -1,3 +1,5 @@
+mod layout;
+
 use super::*;
 use zalor_model::outbox::OutboxRow;
 use zalor_model::{

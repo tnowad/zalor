@@ -77,7 +77,8 @@ impl Composer {
             .then(|| suggest::trigger(&draft.text, sel.end, draft.mentions(), group))
             .flatten()
             .filter(|t| t.kind != TriggerKind::Mention || suggest_mentions(ui.ctx()));
-        if raw.is_none() {
+        // A composition hides the trigger for a moment; it does not undo an Escape.
+        if raw.is_none() && !composing {
             self.dismissed = None;
         }
         let mut cmd = command::parse(&draft.text).map(|(k, q)| (k, q.to_owned()));
@@ -311,7 +312,8 @@ impl Composer {
         // The focus goes back after the input is drawn: before, the input takes this frame's
         // click as one elsewhere and gives it up again.
         // Also over any selection, without being opened.
-        let bar = self.format || !target.is_empty();
+        // Not over the text an input method is still composing, which may show as selected.
+        let bar = self.format || (!target.is_empty() && !composing);
         let formatted = bar && format::bar(ui, draft, &target);
         // Opening the bar over a selection keeps the selection too.
         let opened = self.format && !format_was_open && !target.is_empty();

@@ -98,8 +98,8 @@ pub struct AttachUi {
     docs: Option<(ConvId, MyDocsPicker)>,
     bank: Option<(ConvId, BankDialog)>,
     editing: Option<editing::Editing>,
-    /// Files pasted with the keyboard, waiting for the go-ahead.
-    pasted: Option<(ConvId, Vec<PathBuf>)>,
+    /// Files pasted or dropped, waiting for the go-ahead.
+    asked: Option<Asked>,
     notice: Option<String>,
     /// The picked and shared files being uploaded.
     pub(crate) sent: SentCopies,
@@ -107,8 +107,18 @@ pub struct AttachUi {
     pub show_toolbar: bool,
 }
 
-/// Pasted files named in the question; the rest are counted.
+/// Files named in the question before sending; the rest are counted.
 const PASTE_LISTED: usize = 5;
+
+/// Files that are not sent until the user says so.
+struct Asked {
+    /// Whose chat it is: the question does not outlive the account.
+    account: Option<zalor_model::UserId>,
+    conv: ConvId,
+    files: Vec<PathBuf>,
+    /// Dropped on the window, not pasted.
+    dropped: bool,
+}
 
 impl Default for AttachUi {
     fn default() -> Self {
@@ -132,7 +142,7 @@ impl AttachUi {
             docs: None,
             bank: None,
             editing: None,
-            pasted: None,
+            asked: None,
             notice: None,
             sent: SentCopies::default(),
             show_toolbar: true,
@@ -278,7 +288,7 @@ impl AttachUi {
         let modal_open = self.contacts.is_some()
             || self.bank.is_some()
             || self.editing.is_some()
-            || self.pasted.is_some()
+            || self.asked.is_some()
             || matches!(self.shot.1, Shot::Cropping(_));
         #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
         let mut copied: Vec<PathBuf> = Vec::new();
@@ -315,13 +325,20 @@ impl AttachUi {
         if modal_open {
             return;
         }
-        // A drop is aimed at the chat; a paste may not be what the clipboard was thought to
-        // hold, so it is shown first.
-        if !copied.is_empty() {
-            self.pasted = Some((conv.clone(), copied));
-        }
-        if !dropped.is_empty() {
-            Self::send_paths(core, conv, dropped, self.prefs.hd_photos);
+        // Nothing goes on a gesture alone: a slipped drop or an unexpected clipboard is shown
+        // first.
+        let (files, was_dropped) = if dropped.is_empty() {
+            (copied, false)
+        } else {
+            (dropped, true)
+        };
+        if !files.is_empty() {
+            self.asked = Some(Asked {
+                account: core.state().account().map(|a| a.user_id.clone()),
+                conv: conv.clone(),
+                files,
+                dropped: was_dropped,
+            });
         }
         // A paste into the composer becomes its image chip, sent with the draft
         // (`ComposerAction::SendImages`); only pastes elsewhere are sent here at once.
@@ -531,20 +548,41 @@ impl AttachUi {
             });
     }
 
-    fn pasted_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
-        let Some((conv, files)) = &self.pasted else {
+    fn asked_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        let Some(asked) = &self.asked else {
             return;
         };
+        if core.state().account().map(|a| &a.user_id) != asked.account.as_ref() {
+            self.asked = None;
+            return;
+        }
+        let chat = core
+            .state()
+            .conversation(&asked.conv)
+            .map(|c| c.name.clone())
+            .unwrap_or_default();
+        let title = if asked.dropped {
+            t("attach.drop_title")
+        } else {
+            t("attach.paste_title")
+        };
+        let files = &asked.files;
         let (choice, ()) = crate::components::dialog::ConfirmDialog::new(
             "zalor-paste-files",
-            t("attach.paste_title"),
+            title,
             t("outbox.send"),
         )
         .show(ctx, |ui| {
+            let to = tf("attach.send_to", &[("name", &chat)]);
+            ui.add(egui::Label::new(to).truncate());
             for file in files.iter().take(PASTE_LISTED) {
                 let name = file.file_name().unwrap_or_default().to_string_lossy();
-                let size = std::fs::metadata(file).map_or(0, |m| m.len());
-                let line = format!("{name} · {}", crate::message_log::human_size(size));
+                let line = match std::fs::metadata(file) {
+                    Ok(m) if m.is_file() => {
+                        format!("{name} · {}", crate::message_log::human_size(m.len()))
+                    }
+                    _ => name.into_owned(),
+                };
                 ui.add(egui::Label::new(line).truncate());
             }
             if files.len() > PASTE_LISTED {
@@ -554,12 +592,11 @@ impl AttachUi {
         });
         match choice {
             Some(crate::components::dialog::Choice::Confirm) => {
-                let conv = conv.clone();
-                if let Some((_, files)) = self.pasted.take() {
-                    Self::send_paths(core, &conv, files, self.prefs.hd_photos);
+                if let Some(asked) = self.asked.take() {
+                    Self::send_paths(core, &asked.conv, asked.files, self.prefs.hd_photos);
                 }
             }
-            Some(crate::components::dialog::Choice::Cancel) => self.pasted = None,
+            Some(crate::components::dialog::Choice::Cancel) => self.asked = None,
             None => {}
         }
     }
@@ -584,7 +621,7 @@ impl AttachUi {
             }
         }
         self.editor_ui(ctx, core);
-        self.pasted_ui(ctx, core);
+        self.asked_ui(ctx, core);
         if let Some((conv, picker)) = &mut self.contacts {
             match picker.show(ctx, core.state()) {
                 ContactOutcome::Open => {}
@@ -854,3 +891,6 @@ mod tests {
         );
     }
 }
+
+#[cfg(test)]
+mod asked_tests;

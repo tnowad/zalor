@@ -339,6 +339,77 @@ fn render(theme: egui::Theme, size: [usize; 2], pointer: Option<Pos2>) -> Canvas
     canvas
 }
 
+/// The window sizes new screens are looked at in.
+pub(crate) const LOOK_SIZES: [(f32, f32); 5] = [
+    (320.0, 568.0),
+    (360.0, 800.0),
+    (800.0, 360.0),
+    (768.0, 1024.0),
+    (1280.0, 800.0),
+];
+
+/// With `ZALOR_SNAPSHOT_DIR` set, saves `screen` at every [`LOOK_SIZES`], light and dark, in
+/// both languages, as `<name>-<width>x<height>-<theme>-<language>.png`; the small sizes in
+/// touch mode. `events` are fed on the given frames. Run alone: the language is the process's.
+pub(crate) fn look_at(
+    name: &str,
+    events: &dyn Fn(usize, (f32, f32)) -> Vec<egui::Event>,
+    screen: &mut dyn FnMut(&mut egui::Ui),
+) {
+    let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
+        return;
+    };
+    for (lang, code) in [(crate::i18n::Lang::En, "en"), (crate::i18n::Lang::Vi, "vi")] {
+        crate::i18n::set_language(lang);
+        for (w, h) in LOOK_SIZES {
+            for (theme, shade) in [(egui::Theme::Light, "light"), (egui::Theme::Dark, "dark")] {
+                let ctx = egui::Context::default();
+                crate::fonts::install(&ctx);
+                crate::theme::apply(&ctx);
+                ctx.set_theme(theme);
+                let mode = if w < 1000.0 {
+                    crate::input_mode::InputMode::Touch
+                } else {
+                    crate::input_mode::InputMode::Mouse
+                };
+                crate::input_mode::set(&ctx, mode);
+                let mut textures = Textures::default();
+                let window = Rect::from_min_size(Pos2::ZERO, vec2(w, h));
+                let mut last = None;
+                for frame in 0..10 {
+                    let raw = egui::RawInput {
+                        screen_rect: Some(window),
+                        time: Some(frame as f64 / 10.0),
+                        events: events(frame, (w, h)),
+                        ..Default::default()
+                    };
+                    let mut out = ctx.run_ui(raw, |ui| {
+                        let fill = crate::theme::palette(ui).surface;
+                        ui.painter().rect_filled(window, 0.0, fill);
+                        screen(ui);
+                    });
+                    textures.apply(
+                        out.textures_delta
+                            .set
+                            .iter()
+                            .map(|(id, ds)| (id, ds.as_slice())),
+                    );
+                    out.textures_delta.clear();
+                    last = Some((out.shapes, out.pixels_per_point));
+                }
+                let (shapes, ppp) = last.expect("a frame");
+                let primitives = ctx.tessellate(shapes, ppp);
+                let fill = crate::theme::palette_of(theme == egui::Theme::Dark).surface;
+                let mut canvas = Canvas::new([w as usize, h as usize], fill);
+                canvas.draw(&primitives, &textures);
+                let file = format!("{name}-{}x{}-{shade}-{code}.png", w as u32, h as u32);
+                canvas.save(&std::path::Path::new(&dir).join(file));
+            }
+        }
+    }
+    crate::i18n::set_language(crate::i18n::Lang::En);
+}
+
 #[test]
 fn snapshot_renders_both_themes() {
     for (theme, name) in [

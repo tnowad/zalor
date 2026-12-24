@@ -149,6 +149,20 @@ impl Picker {
 /// ([`crate::emoji_vi`]), those first, or anywhere in the English name. A word typed with accents
 /// matches only with them; one typed without matches either way.
 pub fn search(query: &str) -> Vec<&'static str> {
+    thread_local! {
+        // Asked for again on every frame while it is on screen.
+        static LAST: std::cell::RefCell<(String, Vec<&'static str>)> = std::cell::RefCell::default();
+    }
+    LAST.with_borrow_mut(|(last, found)| {
+        if last != query {
+            *found = find(query);
+            query.clone_into(last);
+        }
+        found.clone()
+    })
+}
+
+fn find(query: &str) -> Vec<&'static str> {
     let words: Vec<(String, String)> = query
         .split_whitespace()
         .map(|w| (w.to_lowercase(), fold_vietnamese(w)))

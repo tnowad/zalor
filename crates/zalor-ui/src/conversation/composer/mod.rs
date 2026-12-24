@@ -227,6 +227,7 @@ pub fn apply(
             OutboxAction::Retry(id) => core.state_mut().retry_send(conv, id),
             OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
             OutboxAction::SendHeld => core.state().send_held(),
+            OutboxAction::Hold => core.state().hold_queued(),
             OutboxAction::Answer(send) => core.state_mut().answer_outbox_question(send),
         },
         ComposerOutput::Voice(r) => {
@@ -565,19 +566,53 @@ fn close_button(ui: &mut Ui, hint: &str) -> bool {
         .clicked()
 }
 
-/// The preview of a pasted picture, made once for each.
-fn thumbnail(ctx: &egui::Context, a: &PastedImage) -> egui::TextureHandle {
-    let id = egui::Id::unique(("zalor-pasted", a.id, Arc::as_ptr(&a.image) as usize));
-    if let Some(texture) = ctx.data(|d| d.get_temp::<egui::TextureHandle>(id)) {
-        return texture;
-    }
-    let texture = ctx.load_texture("pasted", a.image.clone(), egui::TextureOptions::LINEAR);
-    ctx.data_mut(|d| d.insert_temp(id, texture.clone()));
-    texture
-}
-
 /// The side of a pasted picture's preview.
 const THUMBNAIL: f32 = 40.0;
+/// The most pixels along a side of the preview's texture: enough for a dense screen, and far
+/// within what any GPU takes (a pasted screenshot need not be).
+const THUMBNAIL_PIXELS: usize = 160;
+
+type Thumbnails = Arc<Vec<((u64, usize), egui::TextureHandle)>>;
+
+/// `image` sampled down to at most [`THUMBNAIL_PIXELS`] a side.
+fn shrunk(image: &egui::ColorImage) -> egui::ColorImage {
+    let [w, h] = image.size;
+    let step = w.max(h).div_ceil(THUMBNAIL_PIXELS).max(1);
+    let size = [w.div_ceil(step), h.div_ceil(step)];
+    let pixels = (0..h)
+        .step_by(step)
+        .flat_map(|y| (0..w).step_by(step).map(move |x| image.pixels[y * w + x]))
+        .collect();
+    egui::ColorImage::new(size, pixels)
+}
+
+/// The previews of the pasted pictures `attachments`, made once for each; those of pictures
+/// that are gone are freed.
+fn thumbnails(ctx: &egui::Context, attachments: &[PastedImage]) -> Thumbnails {
+    let id = egui::Id::unique("zalor-pasted-thumbnails");
+    let old: Thumbnails = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
+    let keys: Vec<(u64, usize)> = attachments
+        .iter()
+        .map(|a| (a.id, Arc::as_ptr(&a.image) as usize))
+        .collect();
+    if keys.iter().eq(old.iter().map(|(k, _)| k)) {
+        return old;
+    }
+    let new: Thumbnails = Arc::new(
+        keys.into_iter()
+            .zip(attachments)
+            .map(|(key, a)| {
+                let texture = old.iter().find(|(k, _)| *k == key).map_or_else(
+                    || ctx.load_texture("pasted", shrunk(&a.image), egui::TextureOptions::LINEAR),
+                    |(_, t)| t.clone(),
+                );
+                (key, texture)
+            })
+            .collect(),
+    );
+    ctx.data_mut(|d| d.insert_temp(id, new.clone()));
+    new
+}
 
 /// A line under the input, laid out from the right.
 fn chip_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
@@ -644,6 +679,7 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
 /// Pasted images waiting to be sent, each with a remove button.
 fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
     if draft.attachments.is_empty() {
+        thumbnails(ui.ctx(), &[]);
         return None;
     }
     // What the editor finished since the last pass.
@@ -652,6 +688,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
             a.image = image;
         }
     }
+    let pictures = thumbnails(ui.ctx(), &draft.attachments);
     let mut remove = None;
     let mut edit = None;
     crate::widgets::chip_inset().show(ui, |ui| {
@@ -667,9 +704,10 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
                     )
                 );
                 ui.group(|ui| {
-                    let picture = thumbnail(ui.ctx(), a);
-                    let side = egui::vec2(THUMBNAIL, THUMBNAIL);
-                    ui.add(egui::Image::new(&picture).fit_to_exact_size(side));
+                    if let Some((_, picture)) = pictures.iter().find(|((id, _), _)| *id == a.id) {
+                        let side = egui::vec2(THUMBNAIL, THUMBNAIL);
+                        ui.add(egui::Image::new(picture).fit_to_exact_size(side));
+                    }
                     if ui
                         .add(egui::Label::new(label).sense(egui::Sense::click()))
                         .on_hover_cursor(egui::CursorIcon::PointingHand)

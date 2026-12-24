@@ -26,6 +26,8 @@ pub enum OutboxAction {
     Retry(LocalId),
     Delete(LocalId),
     SendHeld,
+    /// Stop sending what waits.
+    Hold,
     /// The answer to "send it again?".
     Answer(bool),
 }
@@ -158,18 +160,25 @@ impl Panel {
         }
         if let Some(words) = line(state, conv, patient) {
             let p = crate::theme::palette(ui);
-            ui.horizontal(|ui| {
-                ui.add_space(space::M);
+            let view = listed(state, conv).next().is_some();
+            // The button takes its place first, from the right: the words wrap in what is left.
+            let row = egui::vec2(ui.available_width(), crate::tokens::size::CONTROL);
+            let layout = egui::Layout::right_to_left(egui::Align::Center);
+            ui.allocate_ui_with_layout(row, layout, |ui| {
                 ui.spacing_mut().item_spacing.x = space::M;
-                let label = egui::RichText::new(words)
-                    .size(text::SMALL)
-                    .color(p.text_secondary);
-                ui.add(egui::Label::new(label).wrap());
-                if listed(state, conv).next().is_some()
-                    && Button::text(t("outbox.view")).show(ui).clicked()
-                {
+                if view && Button::text(t("outbox.view")).show(ui).clicked() {
                     self.open = true;
                 }
+                let width = (ui.available_width() - space::M).max(0.0);
+                let left = egui::Layout::left_to_right(egui::Align::Center);
+                ui.allocate_ui_with_layout(egui::vec2(width, row.y), left, |ui| {
+                    ui.set_min_width(width);
+                    ui.add_space(space::M);
+                    let label = egui::RichText::new(words)
+                        .size(text::SMALL)
+                        .color(p.text_secondary);
+                    ui.add(egui::Label::new(label).wrap());
+                });
             });
         }
         if self.open {
@@ -204,6 +213,11 @@ impl Panel {
                         && Button::primary(t("outbox.send_held")).show(ui).clicked()
                     {
                         actions.push(OutboxAction::SendHeld);
+                    }
+                    if entries.iter().any(|e| e.state == OutboxState::Waiting)
+                        && Button::secondary(t("outbox.pause")).show(ui).clicked()
+                    {
+                        actions.push(OutboxAction::Hold);
                     }
                     for (n, entry) in entries.iter().enumerate() {
                         if n > 0 {
