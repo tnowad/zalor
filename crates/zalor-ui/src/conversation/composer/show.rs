@@ -234,6 +234,9 @@ impl Composer {
         }
 
         let p = crate::theme::palette(ui);
+        let mut queued = Vec::new();
+        self.outbox.show(ui, state, conv, draft, &mut queued);
+        out.extend(queued.into_iter().map(ComposerOutput::Outbox));
         quote_chip(ui, state, draft);
         urgency::chip(ui, state, conv, &mut out);
         if link_preview::show(ui, state, conv) {

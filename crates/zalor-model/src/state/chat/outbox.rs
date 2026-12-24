@@ -91,6 +91,7 @@ impl State {
         let entry = self.outbox.entries.remove(at);
         let id = entry.id()?;
         for row in &entry.rows {
+            self.uploads.remove(&row.local_id);
             self.remove_unsent(&entry.conv, row.local_id);
         }
         self.mark_changed();

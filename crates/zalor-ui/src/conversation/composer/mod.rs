@@ -22,6 +22,7 @@ mod format;
 mod gifs;
 pub mod icons;
 mod link_preview;
+mod outbox;
 mod panel;
 mod persist;
 pub(crate) mod quick_manager;
@@ -53,6 +54,7 @@ use zalor_model::{
 pub use action::{ComposerAction, Features, PastedImage};
 pub use draft::Draft;
 use draft::{SyncOutcome, Toggle};
+pub use outbox::OutboxAction;
 pub use sheet_paste::{set_mode as set_sheet_paste, take_remembered as take_sheet_paste};
 use suggest::{Candidate, TriggerKind};
 
@@ -145,6 +147,8 @@ pub enum ComposerOutput {
     Urgency(Option<zalor_model::Urgency>),
     /// Send a recorded voice message (MP3).
     Voice(zalor_audio::Recorded),
+    /// Something done with a message that is not sent yet.
+    Outbox(OutboxAction),
 }
 
 zalo_redact::redacted_debug!(
@@ -158,6 +162,7 @@ zalo_redact::redacted_debug!(
         CloseLink,
         Urgency,
         Voice,
+        Outbox,
     },
     nested {
         Gif,
@@ -212,6 +217,12 @@ pub fn apply(
             core.state_mut().delete_quick_message(id)
         }
         ComposerOutput::Draft { conv, draft } => core.state_mut().save_draft(&conv, draft, now),
+        ComposerOutput::Outbox(action) => match action {
+            OutboxAction::Retry(id) => core.state_mut().retry_send(conv, id),
+            OutboxAction::Delete(id) => core.state_mut().delete_queued(id),
+            OutboxAction::SendHeld => core.state().send_held(),
+            OutboxAction::Answer(send) => core.state_mut().answer_outbox_question(send),
+        },
         ComposerOutput::Voice(r) => {
             let ms = u32::try_from(r.duration_ms).unwrap_or(u32::MAX);
             core.state_mut().send_voice(conv, r.mp3, ms, now)
@@ -366,6 +377,8 @@ pub struct Composer {
     persist: persist::Persist,
     /// The quick-message manager ([`quick_manager`]).
     quick_manager: quick_manager::Manager,
+    /// The line about unsent messages and their sheet ([`outbox`]).
+    outbox: outbox::Panel,
     /// The `@gif` / `@sticker` results ([`command`]).
     command: command::CommandStrip,
     /// Escape left the command in the draft.

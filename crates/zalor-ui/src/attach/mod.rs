@@ -666,7 +666,12 @@ pub(crate) fn hd_shown(ctx: &Context) -> bool {
 /// Public so the composer can draw them where it wants.
 pub fn chips(ui: &mut Ui, state: &State, conv: &ConvId) -> Option<Command> {
     let mut cancel = None;
-    let uploads: Vec<_> = state.uploads(conv).cloned().collect();
+    // One that waits for its turn has no progress to show.
+    let uploads: Vec<_> = state
+        .uploads(conv)
+        .filter(|u| !state.outbox_waiting(u.local_id))
+        .cloned()
+        .collect();
     if uploads.is_empty() {
         return None;
     }
