@@ -11,8 +11,16 @@ use zalor_model::{
     AutoReplyCommand, ConversationKind, ReplyRule, ReplyScope, RuleProblem, State, Timestamp,
 };
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{Choice, Footer};
+use crate::components::empty_state::EmptyState;
+use crate::components::switch::Switch;
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::components::{loading, radio};
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
+use crate::tokens::space;
 use crate::{modal, theme, time_fmt};
 
 fn request_id() -> Id {
@@ -147,45 +155,48 @@ impl AutoReplyUi {
         let replies = core.state().auto_replies();
         if replies.failed() {
             ui.label(RichText::new(t("autoreply.load_failed")).color(p.error));
-            if ui.button(t("common.retry")).clicked() {
+            if Button::secondary(t("common.retry")).show(ui).clicked() {
                 send(core, AutoReplyCommand::Load);
             }
             return;
         }
         if !replies.is_loaded() {
-            ui.spinner();
+            loading::show(ui, None);
             return;
         }
         let rules = replies.rules().to_vec();
         let busy = replies.is_busy();
         let mut command = None;
         if rules.is_empty() {
-            ui.add_space(8.0);
-            ui.label(t("autoreply.empty"));
+            EmptyState::new(t("autoreply.empty")).show(ui);
+            ui.add_space(space::M);
         }
-        ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+        let height = (ui.ctx().content_rect().height() / 2.0).min(320.0);
+        ScrollArea::vertical().max_height(height).show(ui, |ui| {
             for rule in &rules {
                 ui.separator();
-                ui.horizontal(|ui| {
-                    let mut on = rule.enable;
-                    if ui
-                        .add_enabled(!busy, egui::Checkbox::without_text(&mut on))
-                        .changed()
-                    {
-                        command = Some(AutoReplyCommand::Save(ReplyRule {
-                            enable: on,
-                            ..rule.clone()
-                        }));
-                    }
-                    ui.label(format!("{} · {}", range_text(rule), scope_text(rule.scope)));
-                });
+                let line = format!("{} · {}", range_text(rule), scope_text(rule.scope));
+                let mut on = rule.enable;
+                let id = egui::Id::NULL.with(("auto-reply", &rule.id));
+                if Switch::new(id, on)
+                    .enabled(!busy)
+                    .show_row(ui, &line, None)
+                    .clicked()
+                {
+                    on = !on;
+                    command = Some(AutoReplyCommand::Save(ReplyRule {
+                        enable: on,
+                        ..rule.clone()
+                    }));
+                }
                 ui.add(egui::Label::new(&rule.content).wrap());
-                ui.horizontal(|ui| {
-                    if ui.button(t("autoreply.edit")).clicked() {
+                ui.horizontal_wrapped(|ui| {
+                    if Button::secondary(t("autoreply.edit")).show(ui).clicked() {
                         self.editor = Some(editor_of(rule.clone()));
                     }
-                    if ui
-                        .add_enabled(!busy, egui::Button::new(t("autoreply.delete")))
+                    if Button::danger(t("autoreply.delete"))
+                        .enabled(!busy)
+                        .show(ui)
                         .clicked()
                     {
                         command = Some(AutoReplyCommand::Delete {
@@ -195,8 +206,8 @@ impl AutoReplyUi {
                 });
             }
         });
-        ui.add_space(8.0);
-        if ui.button(t("autoreply.create")).clicked() {
+        ui.add_space(space::M);
+        if Button::primary(t("autoreply.create")).show(ui).clicked() {
             // `createNewRule`: ten minutes from now to an hour from now.
             let now = time_fmt::now().millis();
             self.editor = Some(editor_of(ReplyRule {
@@ -226,20 +237,26 @@ impl AutoReplyUi {
         ui.add_space(8.0);
         ui.label(RichText::new(t("autoreply.time")).small());
         ui.horizontal(|ui| {
-            ui.add(egui::TextEdit::singleline(&mut ed.from).desired_width(56.0));
+            TextField::new("auto-reply-from", &mut ed.from)
+                .style(FieldStyle::Filled)
+                .width(TIME_WIDTH)
+                .show(ui);
             ui.label("-");
-            ui.add(egui::TextEdit::singleline(&mut ed.to).desired_width(56.0));
+            TextField::new("auto-reply-to", &mut ed.to)
+                .style(FieldStyle::Filled)
+                .width(TIME_WIDTH)
+                .show(ui);
         });
         ui.add_space(8.0);
         ui.label(RichText::new(t("autoreply.send_to")).small());
-        for scope in [
+        let scopes = [
             ReplyScope::Everyone,
             ReplyScope::Strangers,
             ReplyScope::Except,
             ReplyScope::Only,
-        ] {
-            ui.radio_value(&mut ed.rule.scope, scope, scope_text(scope));
-        }
+        ]
+        .map(|scope| (scope, scope_text(scope)));
+        radio::show(ui, "auto-reply-scope", &scopes, &mut ed.rule.scope);
         if ed.rule.scope.picks() {
             picker(ui, core.state(), &mut ed.rule.uids);
         }
@@ -247,19 +264,12 @@ impl AutoReplyUi {
             ui.label(RichText::new(problem).small().color(p.error));
         }
         ui.add_space(8.0);
-        let mut back = false;
-        let mut save = false;
-        ui.horizontal(|ui| {
-            let busy = core.state().auto_replies().is_busy();
-            save = ui
-                .add_enabled(!busy, egui::Button::new(t("common.save")))
-                .clicked();
-            back = ui.button(t("common.cancel")).clicked();
-        });
-        if back {
+        let busy = core.state().auto_replies().is_busy();
+        let choice = Footer::new(t("common.save")).enabled(!busy).show(ui);
+        if choice == Some(Choice::Cancel) {
             return;
         }
-        if save {
+        if choice == Some(Choice::Confirm) {
             let now = time_fmt::local_naive(time_fmt::now());
             let times = now
                 .and_then(|now| window(&ed.from, &ed.to, now))
@@ -285,27 +295,33 @@ impl AutoReplyUi {
     }
 }
 
+/// The height of the list of people, and the width of a `HH:MM` field.
+const PICKER_HEIGHT: f32 = 160.0;
+const TIME_WIDTH: f32 = 72.0;
+
 /// The friends of the 1-1 chats, with a tick each.
 fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
     ScrollArea::vertical()
         .id_salt("auto-reply-people")
-        .max_height(120.0)
+        .max_height(PICKER_HEIGHT)
         .show(ui, |ui| {
             for c in state.conversations() {
                 let ConversationKind::Direct { peer } = &c.kind else {
                     continue;
                 };
                 let id = peer.as_str();
-                let mut on = picked.iter().any(|u| u == id);
+                let on = picked.iter().any(|u| u == id);
                 let room = on || picked.len() < MAX_PICKED;
-                if ui
-                    .add_enabled(room, egui::Checkbox::new(&mut on, &c.name))
-                    .changed()
+                let row = egui::Id::NULL.with(("auto-reply-pick", id));
+                if Checkbox::new(row, on, &c.name)
+                    .enabled(room)
+                    .show_row(ui, None)
+                    .clicked()
                 {
                     if on {
-                        picked.push(id.to_owned());
-                    } else {
                         picked.retain(|u| u != id);
+                    } else {
+                        picked.push(id.to_owned());
                     }
                 }
             }
