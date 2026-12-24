@@ -1,0 +1,200 @@
+//! One-line text inputs, with an optional leading icon and clear button.
+
+use egui::{
+    Align2, Color32, CornerRadius, FontId, Frame, Pos2, Rect, Response, Role, Sense, Ui,
+    WidgetInfo, vec2,
+};
+
+use crate::i18n::t;
+use crate::tokens::{radius, size, text};
+use crate::{icons, input_mode, theme};
+
+/// The reference's search-field fill and border in the light theme.
+const LIGHT_FILL: Color32 = Color32::from_rgb(0xf1, 0xf2, 0xf4);
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum FieldStyle {
+    /// Grey fill, no border: lists and panels.
+    Filled,
+    /// Surface fill, 1 px border: inside page-coloured views.
+    Outlined,
+}
+
+#[must_use = "a field does nothing until shown"]
+pub struct TextField<'a> {
+    id: &'a str,
+    value: &'a mut String,
+    hint: &'a str,
+    style: FieldStyle,
+    icon: Option<&'a str>,
+    clearable: bool,
+    password: bool,
+    enabled: bool,
+    char_limit: usize,
+}
+
+impl<'a> TextField<'a> {
+    /// `id` must be unique among the fields on screen.
+    pub fn new(id: &'a str, value: &'a mut String) -> Self {
+        Self {
+            id,
+            value,
+            hint: "",
+            style: FieldStyle::Outlined,
+            icon: None,
+            clearable: false,
+            password: false,
+            enabled: true,
+            char_limit: usize::MAX,
+        }
+    }
+
+    /// A search field: magnifier and clear button.
+    pub fn search(id: &'a str, value: &'a mut String) -> Self {
+        Self::new(id, value)
+            .icon(icons::MAGNIFYING_GLASS)
+            .clearable()
+    }
+
+    pub fn hint(mut self, hint: &'a str) -> Self {
+        self.hint = hint;
+        self
+    }
+
+    pub fn style(mut self, style: FieldStyle) -> Self {
+        self.style = style;
+        self
+    }
+
+    pub fn icon(mut self, icon: &'a str) -> Self {
+        self.icon = Some(icon);
+        self
+    }
+
+    pub fn clearable(mut self) -> Self {
+        self.clearable = true;
+        self
+    }
+
+    pub fn password(mut self) -> Self {
+        self.password = true;
+        self
+    }
+
+    /// False shows the value without letting it change.
+    pub fn enabled(mut self, enabled: bool) -> Self {
+        self.enabled = enabled;
+        self
+    }
+
+    /// The most characters the field takes.
+    pub fn char_limit(mut self, limit: usize) -> Self {
+        self.char_limit = limit;
+        self
+    }
+
+    /// Takes the width that is left. Returns the text edit's response.
+    pub fn show(self, ui: &mut Ui) -> Response {
+        let p = theme::palette(ui);
+        let height = input_mode::target(ui.ctx(), size::CONTROL);
+        let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), height), Sense::hover());
+        let filled = self.style == FieldStyle::Filled;
+        // The magnifier's left edge and size, and where the text starts after it.
+        let (icon_x, icon_size, edit_left, font_size) = if filled {
+            (10.0, 16.0, 32.0, text::BODY)
+        } else {
+            (7.0, size::ICON_SMALL, 30.0, text::SMALL)
+        };
+        let dark = ui.visuals().dark_mode;
+        if filled {
+            let fill = if dark { p.input_bg } else { LIGHT_FILL };
+            ui.painter()
+                .rect_filled(rect, CornerRadius::same(radius::CONTROL), fill);
+        } else {
+            ui.painter().rect(
+                rect,
+                CornerRadius::same(radius::SMALL),
+                p.surface,
+                egui::Stroke::new(1.0, if dark { p.divider } else { LIGHT_FILL }),
+                egui::StrokeKind::Inside,
+            );
+        }
+        let mut left = rect.min.x + 10.0;
+        if let Some(icon) = self.icon {
+            ui.painter().text(
+                Pos2::new(rect.min.x + icon_x, rect.center().y),
+                Align2::LEFT_CENTER,
+                icon,
+                FontId::proportional(icon_size),
+                p.text_secondary,
+            );
+            left = rect.min.x + edit_left;
+        }
+        let clear = self.enabled && self.clearable && !self.value.is_empty();
+        let clear_side = input_mode::target(ui.ctx(), 20.0);
+        let right_room = if clear {
+            (clear_side + 8.0).max(if filled { 28.0 } else { 30.0 })
+        } else if filled {
+            8.0
+        } else {
+            10.0
+        };
+        let edit_rect = Rect::from_min_max(
+            Pos2::new(left, rect.min.y),
+            Pos2::new(rect.max.x - right_room, rect.max.y),
+        );
+        let field = ui.put(
+            edit_rect,
+            egui::TextEdit::singleline(self.value)
+                .id_salt(self.id)
+                .hint_text(self.hint)
+                .password(self.password)
+                .interactive(self.enabled)
+                .char_limit(self.char_limit)
+                .text_color_opt((!self.enabled).then_some(p.text_secondary))
+                .frame(Frame::NONE)
+                .margin(egui::Margin::ZERO)
+                .min_size(edit_rect.size())
+                .align(Align2::LEFT_CENTER)
+                .font(theme::regular(font_size))
+                .desired_width(edit_rect.width()),
+        );
+        if clear {
+            let x_center = rect.max.x
+                - if clear_side > 20.0 {
+                    clear_side / 2.0
+                } else {
+                    16.0
+                };
+            let x_rect = Rect::from_center_size(
+                Pos2::new(x_center, rect.center().y),
+                vec2(clear_side, clear_side),
+            );
+            let response = ui
+                .interact(
+                    x_rect,
+                    ui.scope_id().with((self.id, "clear")),
+                    Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t("chats.clear"));
+            response.widget_info(|| WidgetInfo::labeled(Role::Button, true, t("chats.clear")));
+            crate::components::focus_ring(ui, &response, x_rect, radius::SMALL, p.primary);
+            ui.painter().text(
+                x_rect.center(),
+                Align2::CENTER_CENTER,
+                icons::X,
+                FontId::proportional(size::ICON_SMALL),
+                if response.hovered() {
+                    p.text
+                } else {
+                    p.text_secondary
+                },
+            );
+            if response.clicked() {
+                self.value.clear();
+            }
+        }
+        field
+    }
+}
