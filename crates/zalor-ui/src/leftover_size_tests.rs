@@ -218,3 +218,49 @@ fn the_report_and_task_dialogs_fit_a_finger() {
         todo.dialogs(ui.ctx(), &mut model.lock());
     });
 }
+
+#[test]
+fn sticker_pack_names_line_up_at_the_left() {
+    let mut state = signed_in_state();
+    let pack = |id, name: &str| StickerPack {
+        id,
+        name: name.into(),
+        icon_url: None,
+        total: 24,
+    };
+    let packs = vec![pack(1, "Cats"), pack(2, "A much longer pack of dogs")];
+    state.apply(ClientEvent::StickerStoreLoaded(packs.clone()));
+    state.apply(ClientEvent::StickerPacksLoaded(packs));
+    let mut store = crate::sticker_store_dialog::StickerStoreDialog::default();
+    for width in [320.0, 1280.0] {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut lefts = Vec::new();
+        for _ in 0..4 {
+            let raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(width, 700.0),
+                )),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                store.show(ui.ctx(), &state);
+            });
+            out.textures_delta.clear();
+            lefts = out
+                .shapes
+                .iter()
+                .filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if t.galley.text().ends_with("(24)") => {
+                        Some(t.pos.x + t.galley.rect.min.x)
+                    }
+                    _ => None,
+                })
+                .collect();
+        }
+        assert_eq!(lefts.len(), 2, "{width}");
+        assert!((lefts[0] - lefts[1]).abs() < 0.5, "{width}: {lefts:?}");
+    }
+}

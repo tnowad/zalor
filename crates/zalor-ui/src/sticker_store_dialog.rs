@@ -243,8 +243,14 @@ fn name(ui: &mut Ui, state: &State, pack: &StickerPack, out: &mut Output) {
         &[("name", &pack.name), ("n", &pack.total.to_string())],
     );
     let label = egui::Label::new(name).truncate().sense(Sense::click());
+    // As tall as a finger and as wide as the room, with the words at the left.
+    let room = vec2(ui.available_width() - space::M, size::TOUCH_TARGET);
+    let layout = egui::Layout::left_to_right(egui::Align::Center)
+        .with_main_justify(true)
+        .with_main_align(egui::Align::Min);
     if ui
-        .add_sized(vec2(ui.available_width(), size::TOUCH_TARGET), label)
+        .allocate_ui_with_layout(room, layout, |ui| ui.add(label))
+        .inner
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .clicked()
     {
