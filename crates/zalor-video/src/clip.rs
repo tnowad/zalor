@@ -370,7 +370,7 @@ mod table_tests {
     use crate::testing::{TempClip, sample_clip};
 
     /// The clip with four bytes of the first box `name` changed, `at` bytes after its name.
-    fn patched(name: &[u8; 4], at: usize, value: u32) -> TempClip {
+    fn patched(name: [u8; 4], at: usize, value: u32) -> TempClip {
         let mut bytes = sample_clip(10, 10, 5, false);
         let found = bytes.windows(4).position(|w| w == name).unwrap();
         bytes[found + at..found + at + 4].copy_from_slice(&value.to_be_bytes());
@@ -381,13 +381,13 @@ mod table_tests {
     fn hostile_sample_tables_are_refused_without_allocating_or_dividing_by_zero() {
         // `stsz`: flags, one size for all, count.
         for (name, at, value) in [
-            (b"stsz", 12, u32::MAX),
-            (b"stsz", 8, u32::MAX),
+            (*b"stsz", 12, u32::MAX),
+            (*b"stsz", 8, u32::MAX),
             // `stsc`: flags, count, first chunk, samples per chunk.
-            (b"stsc", 16, 0),
-            (b"stsc", 12, 0),
+            (*b"stsc", 16, 0),
+            (*b"stsc", 12, 0),
             // `mdhd`: flags, two times, timescale.
-            (b"mdhd", 16, 0),
+            (*b"mdhd", 16, 0),
         ] {
             let clip = patched(name, at, value);
             assert!(

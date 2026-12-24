@@ -84,16 +84,7 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
     let (video_scale, _, matrix) = track(&mut clip, video_id)?;
 
     let out = BufWriter::new(File::create(target).map_err(|e| failed(&e))?);
-    let config = Mp4Config {
-        major_brand: "isom".parse().map_err(|e| failed(&e))?,
-        minor_version: 512,
-        compatible_brands: ["isom", "iso2", "avc1", "mp41"]
-            .iter()
-            .filter_map(|b| b.parse().ok())
-            .collect(),
-        timescale: 1000,
-    };
-    let mut writer = Mp4Writer::write_start(out, &config).map_err(|e| failed(&e))?;
+    let mut writer = Mp4Writer::write_start(out, &config()?).map_err(|e| failed(&e))?;
     let add = |writer: &mut Mp4Writer<_>, track_type, timescale, media_conf| {
         writer
             .add_track(&TrackConfig {
@@ -140,6 +131,19 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
         matrix.a, matrix.b, matrix.u, matrix.c, matrix.d, matrix.v, matrix.x, matrix.y, matrix.w,
     ];
     set_matrix(target, turn).map_err(|e| failed(&e))
+}
+
+/// The header of the new file.
+fn config() -> Result<Mp4Config, ClipError> {
+    Ok(Mp4Config {
+        major_brand: "isom".parse().map_err(|e| failed(&e))?,
+        minor_version: 512,
+        compatible_brands: ["isom", "iso2", "avc1", "mp41"]
+            .iter()
+            .filter_map(|b| b.parse().ok())
+            .collect(),
+        timescale: 1000,
+    })
 }
 
 fn copy<W: std::io::Write + Seek>(

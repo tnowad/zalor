@@ -142,7 +142,7 @@ mod player {
             let behind = ctx.input(|i| i.viewport().focused == Some(false));
             let covered = crate::video_viewer::is_open()
                 || crate::image_viewer::is_open(ctx)
-                || ctx.memory(|m| m.top_modal_layer()).is_some()
+                || ctx.memory(egui::Memory::top_modal_layer).is_some()
                 || state.call().is_some();
             if behind || covered {
                 self.slots.clear();

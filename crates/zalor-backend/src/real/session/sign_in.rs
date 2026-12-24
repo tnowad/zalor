@@ -126,7 +126,7 @@ impl<P: Platform> Runner<P> {
             Err(e) => {
                 return self.sign_in_failed(
                     restored,
-                    zalor_ui::i18n::tf("err.http_client", &[("e", &e.to_string())]),
+                    zalor_ui::i18n::tf("err.http_client", &[("e", &e)]),
                     t(phrases::SESSION_UNREADABLE).into(),
                 );
             }
