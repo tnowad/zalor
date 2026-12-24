@@ -119,7 +119,11 @@ fn claim(base: &Path) -> io::Result<(PathBuf, File)> {
     for _ in 0..8 {
         let name = unique_name();
         let lock_path = base.join(format!("{name}.lock"));
-        let lock = match File::options().write(true).create_new(true).open(&lock_path) {
+        let lock = match File::options()
+            .write(true)
+            .create_new(true)
+            .open(&lock_path)
+        {
             Ok(lock) => lock,
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
             Err(e) => return Err(e),
@@ -170,9 +174,7 @@ fn sweep_folders(base: &Path, own: &Path) {
             let abandoned = match lock.try_lock() {
                 Ok(()) => true,
                 Err(TryLockError::WouldBlock) => false,
-                Err(TryLockError::Error(_)) => {
-                    older_than_stale(&folder, SystemTime::now())
-                }
+                Err(TryLockError::Error(_)) => older_than_stale(&folder, SystemTime::now()),
             };
             if abandoned && remove(&folder) {
                 // Closed first: Windows does not remove an open file.

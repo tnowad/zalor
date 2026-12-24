@@ -60,7 +60,7 @@ mod tests {
         started.recv().unwrap();
         let (closed_tx, closed) = std::sync::mpsc::channel();
         let (done_tx, done) = std::sync::mpsc::channel();
-        let waiting = {
+        let signing_out = {
             let fence = fence.clone();
             std::thread::spawn(move || {
                 fence.close();
@@ -76,7 +76,7 @@ mod tests {
         release.send(()).unwrap();
         done.recv_timeout(Duration::from_secs(10)).unwrap();
         writing.join().unwrap();
-        waiting.join().unwrap();
+        signing_out.join().unwrap();
     }
 
     /// A cancelled download stops at its next await and its partial file goes with it.

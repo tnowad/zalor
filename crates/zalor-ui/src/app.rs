@@ -862,6 +862,8 @@ impl UiApp {
         let lock_wait = started.elapsed();
         self.follow_account(&core);
         if self.lock_gate(ui, &mut core) {
+            // A question left open behind the lock is not asked again after it.
+            self.expired_logout = false;
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;

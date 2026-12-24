@@ -174,7 +174,12 @@ fn the_window_is_signed_out_before_the_files_are_removed() {
     });
     assert!(h.store.lock().unwrap().is_none(), "the login is gone");
     assert!(h.dir.path().join("signed-out/100").exists());
-    assert!(h.dir.path().join("media/100/ZaloDownloads/secret.pdf").exists());
+    assert!(
+        h.dir
+            .path()
+            .join("media/100/ZaloDownloads/secret.pdf")
+            .exists()
+    );
     std::fs::remove_file(h.dir.path().join(HOLD_FILE)).unwrap();
     wait_for_removal(&mut h);
     assert_eq!(

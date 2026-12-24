@@ -103,8 +103,11 @@ mod tests {
         for file in theirs.iter().chain(&mine) {
             let path = dir.join(file);
             std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-            std::fs::write(path, br#"{"version":1,"uid":"222","identityKey":"","pending":[]}"#)
-                .unwrap();
+            std::fs::write(
+                path,
+                br#"{"version":1,"uid":"222","identityKey":"","pending":[]}"#,
+            )
+            .unwrap();
         }
         remove_account_files(&dir, Some("100")).unwrap();
         for file in theirs {

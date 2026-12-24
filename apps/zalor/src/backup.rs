@@ -228,17 +228,6 @@ pub fn save_history(path: &Path, history: &History) -> io::Result<()> {
     zalo_client::session::write_private_with(path, &bytes, false).map_err(io::Error::other)
 }
 
-/// Puts `history` into the model's conversations. Returns the number of conversations.
-pub fn apply_history(model: &SharedModel, history: &History) -> usize {
-    let mut core = model.lock();
-    let events = history.events(|id| core.state().display_name(&UserId::new(id)).to_owned());
-    for event in events {
-        let follow_ups = core.state_mut().apply(event);
-        core.dispatch_all(follow_ups);
-    }
-    history.conversations.len()
-}
-
 /// Moves the history without an owner into that of `uid`: removed only once saved there.
 fn adopt_unowned(data_dir: &Path, uid: &str) -> io::Result<()> {
     let unowned = history_path(data_dir);
@@ -733,7 +722,11 @@ impl BackupRunner {
                 (name, data)
             })
             .collect();
-        write_files(&self.dirs, &files)?;
+        {
+            // Not while a history without an owner is being moved.
+            let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            write_files(&self.dirs, &files)?;
+        }
         self.step("backup.step_restore", 0.8);
         // Into the running app: no restart needed.
         for (name, data) in &files {
@@ -1196,7 +1189,11 @@ mod tests {
             key: "wrong".into(),
         });
         assert_eq!(wait(&runner).outcome, Some(BackupOutcome::WrongKeyOrFile));
-        assert!(!account_history_path(dirs.data.as_ref().unwrap(), "me").unwrap().exists());
+        assert!(
+            !account_history_path(dirs.data.as_ref().unwrap(), "me")
+                .unwrap()
+                .exists()
+        );
 
         runner.start(BackupRequest::ImportZalo {
             path: zalo,
