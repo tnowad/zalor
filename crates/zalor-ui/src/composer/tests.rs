@@ -689,3 +689,22 @@ fn texts(shape: &egui::Shape) -> Vec<String> {
         _ => Vec::new(),
     }
 }
+
+/// A draft saved when the mention read "@Tất cả" in Vietnamese keeps its text and its mention,
+/// and is sent with the offsets of that text.
+#[test]
+fn a_draft_with_the_old_mention_all_text_still_sends_it() {
+    let old = RichText {
+        text: "chào @Tất cả ơi".into(),
+        mentions: vec![zalor_model::Mention {
+            pos: 5,
+            len: 7,
+            uid: "-1".into(),
+            kind: MentionKind::All,
+        }],
+        ..RichText::default()
+    };
+    let back = super::draft::Draft::from_rich(&old, None).to_rich();
+    assert_eq!(back.text, old.text);
+    assert_eq!(back.mentions, old.mentions);
+}
