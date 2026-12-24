@@ -81,7 +81,6 @@ pub(in crate::real) fn by_reason(reason: &str) -> Outcome {
     let ours = [
         super::FILE_GONE,
         super::WAS_ENCRYPTED,
-        crate::real::e2ee::attach::NO_GROUP_MEDIA,
         crate::real::e2ee::attach::TURNED_ON,
         crate::real::e2ee::trust::OFF_UNCONFIRMED,
         crate::real::e2ee::trust::NOT_LISTED_YET,

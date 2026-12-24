@@ -36,7 +36,7 @@
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
 mod account;
-mod attach;
+pub(crate) mod attach;
 mod call;
 mod chat;
 mod composer;
@@ -192,6 +192,8 @@ struct Live<T> {
     device_name: String,
     /// See [`Platform::sync_root`]; `None` when there is no data directory.
     sync_root: Option<PathBuf>,
+    /// [`Platform::open_dir`]: passing copies, emptied at start-up and sign-out.
+    passing: PathBuf,
     /// The session's "My Documents" account, if the session knows it.
     send2me_id: Option<String>,
     /// `settings.features.task_setting` of this sign-in ([`Session::task_setting`]).

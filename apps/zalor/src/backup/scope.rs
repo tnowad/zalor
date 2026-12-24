@@ -243,6 +243,8 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         suggest_mentions,
         chat,
         avatar_background,
+        look,
+        access,
         screenshot_keys,
         sync_suggest,
         react_button,
@@ -279,6 +281,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         favorites: _,
         mutes: _,
         mutes_synced: _,
+        chat_backdrops: _,
         extra: _,
     } = restored;
     let mut new = Settings {
@@ -308,6 +311,8 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         suggest_mentions,
         chat,
         avatar_background,
+        look,
+        access,
         screenshot_keys,
         sync_suggest,
         react_button,
@@ -349,6 +354,7 @@ pub fn restored_prefs(kept: AccountPrefs, restored: AccountPrefs) -> AccountPref
         mute_exceptions: restored.mute_exceptions,
         muted_callers: restored.muted_callers,
         favorites: restored.favorites,
+        backdrops: restored.backdrops,
         ..kept
     }
 }

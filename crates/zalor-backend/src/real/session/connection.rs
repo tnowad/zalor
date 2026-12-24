@@ -118,9 +118,12 @@ impl<P: Platform> Runner<P> {
                 });
                 self.set_connection(ConnectionState::Connecting);
             }
-            Err(e) => self.emit(ClientEvent::Error {
-                message: zalor_ui::i18n::tf("err.realtime", &[("e", &e.to_string())]),
-            }),
+            Err(e) => {
+                self.set_connection(ConnectionState::Offline);
+                self.emit(ClientEvent::Error {
+                    message: zalor_ui::i18n::tf("err.realtime", &[("e", &e.to_string())]),
+                });
+            }
         }
     }
 

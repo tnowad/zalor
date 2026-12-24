@@ -415,6 +415,46 @@ fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
 }
 
 impl Composer {
+    /// Saves what is typed for `conv` now, without waiting for the typing to pause.
+    pub(crate) fn save_now(&mut self, conv: &ConvId, state: &mut State) -> Option<Command> {
+        let mut out = Vec::new();
+        self.persist.flush_now(&self.drafts, conv, &mut out);
+        match out.pop()? {
+            ComposerOutput::Draft {
+                conv,
+                draft,
+                images,
+            } => {
+                let now = crate::time_fmt::now();
+                state.save_draft_with(&conv, draft, images, now)
+            }
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn type_text(&mut self, conv: &ConvId, text: &str) {
+        let draft = Draft::from_rich(&zalor_model::RichText::plain(text), None);
+        self.drafts.insert(conv.clone(), draft);
+    }
+
+    pub(crate) fn typed(&self, conv: &ConvId) -> &str {
+        self.drafts.get(conv).map_or("", |d| d.text.as_str())
+    }
+
+    /// Moves `conv`'s unsent input (text, reply, pictures) into `to`, the composer of the
+    /// window that shows the conversation from now on.
+    pub(crate) fn move_draft(&mut self, to: &mut Self, conv: &ConvId) {
+        // Pictures keep their ids, so the other composer numbers its own after them.
+        to.next_image = to.next_image.max(self.next_image);
+        if let Some(draft) = self.drafts.remove(conv) {
+            to.drafts.insert(conv.clone(), draft);
+        }
+        self.persist.move_to(&mut to.persist, conv);
+    }
+}
+
+impl Composer {
     /// Replies to `quote` from `conv`'s composer.
     pub fn set_quote(&mut self, ctx: &egui::Context, conv: &ConvId, quote: Quote) {
         self.drafts.entry(conv.clone()).or_default().quote = Some(quote);
@@ -588,8 +628,8 @@ fn shrunk(image: &egui::ColorImage) -> egui::ColorImage {
 
 /// The previews of the pasted pictures `attachments`, made once for each; those of pictures
 /// that are gone are freed.
-fn thumbnails(ctx: &egui::Context, attachments: &[PastedImage]) -> Thumbnails {
-    let id = egui::Id::unique("zalor-pasted-thumbnails");
+fn thumbnails(ctx: &egui::Context, conv: &ConvId, attachments: &[PastedImage]) -> Thumbnails {
+    let id = egui::Id::unique(("zalor-pasted-thumbnails", conv.as_str()));
     let old: Thumbnails = ctx.data(|d| d.get_temp(id)).unwrap_or_default();
     let keys: Vec<(u64, usize)> = attachments
         .iter()
@@ -677,9 +717,9 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
 }
 
 /// Pasted images waiting to be sent, each with a remove button.
-fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
+fn attachment_chips(ui: &mut Ui, conv: &ConvId, draft: &mut Draft) -> Option<ComposerAction> {
     if draft.attachments.is_empty() {
-        thumbnails(ui.ctx(), &[]);
+        thumbnails(ui.ctx(), conv, &[]);
         return None;
     }
     // What the editor finished since the last pass.
@@ -688,7 +728,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
             a.image = image;
         }
     }
-    let pictures = thumbnails(ui.ctx(), &draft.attachments);
+    let pictures = thumbnails(ui.ctx(), conv, &draft.attachments);
     let mut remove = None;
     let mut edit = None;
     crate::widgets::chip_inset().show(ui, |ui| {

@@ -189,6 +189,7 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
         );
         targets.retain(|a| store.has_session(a));
         let mut entries = Vec::new();
+        let ttl = live.ttl_of(ThreadKind::User, peer);
         for addr in &targets {
             let remote = store.remote_registration_id(addr).unwrap_or(0);
             let ext = protocol::E2eeExt {
@@ -198,7 +199,10 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
             };
             let mut enc = |p: &[u8]| store.encrypt(addr, p).map(|e| e.envelope);
             match build(&mut enc, &ext, &addr.uid, addr.device) {
-                Ok(e) => entries.push(e),
+                Ok(mut e) => {
+                    e.set_ttl(ttl);
+                    entries.push(e);
+                }
                 Err(e) => log::warn!("e2ee: cannot encrypt for a device: {e}"),
             }
         }
@@ -277,7 +281,9 @@ pub(in crate::real) async fn send_styled<T: Transport + 'static>(
          ext: &protocol::E2eeExt,
          to: &str,
          device: u32| text_entry(enc, text, styles, ext, to, device);
-    send_to_peer(live, peer, client_id, E2eeKind::Sms, &mut build).await
+    let id = send_to_peer(live, peer, client_id, E2eeKind::Sms, &mut build).await?;
+    super::sent::text(live, &super::user(peer), &id, client_id, text);
+    Ok(id)
 }
 
 // ---- receipts and media ----------------------------------------------------------------------

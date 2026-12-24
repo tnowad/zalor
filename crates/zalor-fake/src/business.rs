@@ -17,6 +17,13 @@ pub(crate) fn catalog_reply(command: CatalogCommand) -> ClientEvent {
             id: "demo".into(),
             name: "Demo".into(),
         }])),
+        CatalogCommand::Create { .. }
+        | CatalogCommand::Rename { .. }
+        | CatalogCommand::Delete { .. }
+        | CatalogCommand::Save { .. }
+        | CatalogCommand::DeleteProducts { .. }
+        | CatalogCommand::Copy { .. }
+        | CatalogCommand::Duplicate { .. } => CatalogEvent::Changed { ok: true },
         CatalogCommand::Products { catalog } => CatalogEvent::Products {
             catalog,
             items: Some(vec![Product {
@@ -26,6 +33,7 @@ pub(crate) fn catalog_reply(command: CatalogCommand) -> ClientEvent {
                 currency: "₫".into(),
                 description: "Rang xay".into(),
                 photos: Vec::new(),
+                create_time: 0,
             }]),
         },
     })

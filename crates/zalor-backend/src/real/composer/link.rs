@@ -32,13 +32,32 @@ pub fn out_link(url: &str, data: &LinkData) -> OutLink {
     };
     OutLink {
         href: url_with_protocol(url),
-        title: data.title.clone(),
+        title: if data.title.is_empty() {
+            pdf_name(url).unwrap_or_default()
+        } else {
+            data.title.clone()
+        },
         desc: data.desc.clone(),
         thumb: data.thumb.clone(),
         src: data.src.clone(),
         media,
         kind: data.media.get("type").and_then(Value::as_i64).unwrap_or(0),
     }
+}
+
+/// The file name a `.pdf` link's address ends in: the card's title when the preview has none.
+fn pdf_name(url: &str) -> Option<String> {
+    let parsed = url::Url::parse(&url_with_protocol(url)).ok()?;
+    let last = parsed.path_segments()?.next_back()?;
+    // Percent escapes decoded as a form value would be, a `+` kept.
+    let escaped = format!("n={}", last.replace('+', "%2B").replace('&', "%26"));
+    let name: String = url::form_urlencoded::parse(escaped.as_bytes())
+        .next()?
+        .1
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    name.to_ascii_lowercase().ends_with(".pdf").then_some(name)
 }
 
 fn wire(link: &OutLink) -> LinkWire {
@@ -111,12 +130,24 @@ pub(in crate::real) async fn send<T: Transport + 'static>(
         return;
     };
     let client_id = client_id(local_id);
-    if kind == ThreadKind::User && super::e2ee::attach::is_peer(&live, &id) {
-        let result = super::e2ee::send_styled(&live, &id, client_id, &text.text, None).await;
-        return e2ee_ack(&live, conv, local_id, result);
-    }
-    if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(&live, &id) {
-        let result = super::e2ee::group::send_encrypted(&live, &id, client_id, &text.text).await;
+    let dest = zalo_client::api::upload::Dest {
+        group: kind == ThreadKind::Group,
+        id: id.clone(),
+    };
+    if super::e2ee::attach::encrypted(&live, &dest) {
+        // The card's own fields: mentions in a link's text are not carried.
+        let card = wire(&link);
+        let fields = zalo_e2ee::outgoing::LinkFields {
+            msg: text.text,
+            href: card.href,
+            src: card.src,
+            title: card.title,
+            desc: card.desc,
+            thumb: card.thumb,
+            params: card.media,
+            kind: card.kind,
+        };
+        let result = super::e2ee::attach::send_link(&live, &dest, client_id, fields).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
     if super::e2ee::trust::refused_plain(&live, &conv, local_id) {
@@ -152,6 +183,28 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_pdf_link_is_named_after_its_file() {
+        let name = pdf_name;
+        assert_eq!(
+            name("a.vn/docs/B%C3%A1o%20c%C3%A1o+1.PDF?x=1#p2").as_deref(),
+            Some("Báo cáo+1.PDF")
+        );
+        assert_eq!(name("https://a.vn/a&b.pdf").as_deref(), Some("a&b.pdf"));
+        assert_eq!(name("https://a.vn/page"), None);
+        assert_eq!(name("https://a.vn/?f=x.pdf"), None);
+        assert_eq!(name("https://a.pdf"), None);
+    }
+
+    #[test]
+    fn a_pdf_preview_without_a_title_gets_the_file_name() {
+        let untitled = LinkData::default();
+        assert_eq!(out_link("a.vn/d/x.pdf", &untitled).title, "x.pdf");
+        assert_eq!(out_link("a.vn/d/page", &untitled).title, "");
+        let titled: LinkData = serde_json::from_value(json!({"title": "T"})).unwrap();
+        assert_eq!(out_link("a.vn/d/x.pdf", &titled).title, "T");
+    }
 
     #[test]
     fn out_link_follows_the_server_parser() {

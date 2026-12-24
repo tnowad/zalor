@@ -237,7 +237,8 @@ fn thing_of(c: char) -> Option<Thing> {
     })
 }
 
-/// Every emoji that has art, in atlas order.
+/// Every emoji that has art.
+#[cfg(test)]
 pub const KEYS: &[char] = &[
     '\u{1F642}',
     '\u{1F627}',

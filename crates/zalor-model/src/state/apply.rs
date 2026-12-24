@@ -88,6 +88,7 @@ impl State {
                     self.terminated = None;
                 }
                 self.connection = state;
+                self.connection_reported = true;
             }
             ClientEvent::Outbox(entries) => self.outbox_changed(entries),
             ClientEvent::ProfilesLoaded(profiles) => {
@@ -107,6 +108,12 @@ impl State {
                 self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
+            ClientEvent::CaptionFailed {
+                conv,
+                text,
+                reason,
+                at,
+            } => self.caption_failed(&conv, text, reason, at),
             ClientEvent::DeleteFailed { reason, .. } => self.set_outside_error(reason),
             ClientEvent::RecallFailed { code, reason, .. } => self.recall_failed(code, &reason),
             ClientEvent::MembersAdded {
@@ -201,6 +208,9 @@ impl State {
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
             }
+            ClientEvent::MessageRevealed { conv, msg, body } => {
+                self.message_revealed(&conv, &msg, body);
+            }
             event @ (ClientEvent::CallStarted { .. }
             | ClientEvent::CallIncoming { .. }
             | ClientEvent::CallPhase { .. }
@@ -290,6 +300,9 @@ impl State {
         self.call = None;
         self.call_problem = None;
         self.redial = None;
+        self.member_outcomes = None;
+        self.volume_offer = None;
+        self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;
         self.connection = ConnectionState::Offline;
@@ -315,6 +328,7 @@ impl State {
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
+        self.organizer = crate::organizer::Organizer::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();
@@ -332,6 +346,7 @@ impl State {
         self.composer = ComposerData::default();
         self.pending_quotes.clear();
         self.pending_stickers.clear();
+        self.pending_sends.clear();
         self.link_previews.clear();
         self.gifs.clear();
         self.catalogs.clear();
@@ -350,6 +365,7 @@ impl State {
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
+        self.watched = None;
         self.unread_marks.clear();
         self.presence = Presence::default();
         self.clear_list_meta();

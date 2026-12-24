@@ -237,6 +237,7 @@ fn recommended_link_contact_and_calls() {
             thumb: "https://p.test/t.jpg".into(),
             site: "example.vn".into(),
             sticker_pack: 0,
+            text: String::new(),
         })
     );
     let card = web(

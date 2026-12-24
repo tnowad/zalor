@@ -260,7 +260,7 @@ impl Composer {
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
         }
-        if let Some(edit) = attachment_chips(ui, draft) {
+        if let Some(edit) = attachment_chips(ui, conv, draft) {
             out.push(ComposerOutput::Action(edit));
         }
         // Uploads in flight (photos, files, screenshots), with their cancel buttons.
@@ -342,7 +342,6 @@ impl Composer {
             let styles = draft.styles().to_vec();
             let lines = draft.line_styles().to_vec();
             let mentions = draft.mentions().to_vec();
-            let dark = ui.visuals().dark_mode;
             let conv_name = state.conversation(conv).map_or("", |c| c.name.as_str());
             // A conversation with disappearing messages says so (`STR_SEND_TTL_TO`).
             let hint = if state.conv_ttl(conv) > 0 {
@@ -372,7 +371,7 @@ impl Composer {
                             &mentions,
                             FONT,
                             p.text,
-                            dark,
+                            p.primary,
                             wrap,
                         );
                         ui.fonts_mut(|f| f.layout_job(job))

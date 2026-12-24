@@ -53,6 +53,8 @@ const LEFT: &str = "outbox.reason_left";
 const CHAT_DELETED: &str = "outbox.reason_chat_deleted";
 const BLOCKED: &str = "outbox.reason_blocked";
 const QUOTE_RECALLED: &str = "outbox.reason_quote_recalled";
+/// What an upload says when the server accepted it but gave no id.
+pub(super) const NO_MESSAGE_ID: &str = "the server returned no message id";
 /// How far the wall clock may be behind the time a message started waiting.
 const CLOCK_SLACK_MS: i64 = 5 * 60 * 1000;
 
@@ -223,6 +225,14 @@ impl Outbox {
             limit: false,
         };
         self.lock().noted.entry(local_id).or_insert(noted);
+    }
+
+    /// A send that may have several steps failed. What the server was asked has noted its
+    /// error; unless it accepted the message without giving an id, the rest gave up before.
+    pub(super) fn gave_up(&self, local_id: u64, reason: &str) {
+        if reason != NO_MESSAGE_ID && reason != zalor_ui::i18n::t("err.no_message_id") {
+            self.note_unsent(local_id);
+        }
     }
 
     /// The writer of the file, for sign-out to wait for.

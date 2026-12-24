@@ -801,10 +801,10 @@ fn a_large_pasted_picture_gets_one_small_preview_that_goes_with_it() {
         id: 1,
         image: Arc::new(egui::ColorImage::filled([4000, 100], egui::Color32::RED)),
     };
-    let first = thumbnails(&ctx, std::slice::from_ref(&picture));
+    let first = thumbnails(&ctx, &ConvId::new("u:1"), std::slice::from_ref(&picture));
     let [width, height] = first[0].1.size();
     assert!(width <= THUMBNAIL_PIXELS && height >= 1, "{width}x{height}");
-    let again = thumbnails(&ctx, std::slice::from_ref(&picture));
+    let again = thumbnails(&ctx, &ConvId::new("u:1"), std::slice::from_ref(&picture));
     assert_eq!(first[0].1.id(), again[0].1.id());
-    assert!(thumbnails(&ctx, &[]).is_empty());
+    assert!(thumbnails(&ctx, &ConvId::new("u:1"), &[]).is_empty());
 }

@@ -157,6 +157,7 @@ async fn update<T: Transport + 'static>(live: &Live<T>, task: Task) {
             }
         }
     };
+    remember(live, &event).await;
     emit(live, event);
 }
 
@@ -198,6 +199,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: TodoCommand) {
                     }
                 }
             };
+            remember(&live, &event).await;
             emit(&live, event);
         }
         TodoCommand::Remind { id } => {
@@ -377,6 +379,19 @@ pub(super) fn start<T: Transport + 'static, P: super::Platform>(
         live,
         TodoEvent::Enabled(Setting::of(known.as_ref()).enabled),
     );
+    // Reminders go by the board as last seen here: Zalo is not asked until it is opened.
+    if Setting::of(known.as_ref()).enabled {
+        let live = live.clone();
+        tokio::spawn(async move {
+            let stored = read_stored(&live).await;
+            if !stored.tasks.is_empty() {
+                emit(
+                    &live,
+                    TodoEvent::Stored(stored.tasks.into_values().collect()),
+                );
+            }
+        });
+    }
     if known.is_some() {
         return;
     }
@@ -434,6 +449,22 @@ async fn write_stored<T: Transport + 'static>(live: &Live<T>, stored: &Stored) {
     let _ =
         tokio::task::spawn_blocking(move || fence.write(|| todo_store::save(&root, &uid, &stored)))
             .await;
+}
+
+/// Keeps a change made here in the stored board, so that a restart does not remind of a task
+/// that was finished or deleted since the last read.
+async fn remember<T: Transport + 'static>(live: &Live<T>, event: &TodoEvent) {
+    let mut stored = read_stored(live).await;
+    match event {
+        TodoEvent::Created(t) | TodoEvent::Changed(t) => {
+            stored.tasks.insert(t.id.clone(), t.clone());
+        }
+        TodoEvent::Removed(id) => {
+            stored.tasks.remove(id);
+        }
+        _ => return,
+    }
+    write_stored(live, &stored).await;
 }
 
 /// Hands the model the stored tasks (and the ids that went).
@@ -556,6 +587,7 @@ async fn create<T: Transport + 'static>(live: &Live<T>, new: NewTask) {
             }
         }
     };
+    remember(live, &event).await;
     emit(live, event);
 }
 
@@ -581,7 +613,9 @@ async fn set_status<T: Transport + 'static>(live: &Live<T>, id: String, status: 
         .await
     {
         Ok(item) if !item.id.is_empty() => {
-            emit(live, TodoEvent::Changed(task_of(&item, Some(&live.uid))));
+            let event = TodoEvent::Changed(task_of(&item, Some(&live.uid)));
+            remember(live, &event).await;
+            emit(live, event);
         }
         // The change is made; the optimistic copy stays.
         other => {

@@ -102,6 +102,20 @@ impl Persist {
         drafts.insert(conv.clone(), d);
     }
 
+    /// Hands what is known of `conv`'s draft to the composer that shows it from now on.
+    pub(super) fn move_to(&mut self, to: &mut Self, conv: &ConvId) {
+        if self.filled.remove(conv) {
+            to.filled.insert(conv.clone());
+        }
+        // The model may not have the newest text yet: the next pause, or leaving, hands it over.
+        if let Some(saved) = self.saved.remove(conv) {
+            to.saved.insert(conv.clone(), saved);
+        }
+        if self.current.as_ref().is_some_and(|(c, ..)| c == conv) {
+            self.current = None;
+        }
+    }
+
     /// After a frame of `conv`'s composer: hands the model a changed draft once the typing paused
     /// (at once when it emptied, as after a send), and the previous conversation's when the user
     /// came from another one.
@@ -147,6 +161,19 @@ impl Persist {
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(wait));
             }
+        }
+    }
+
+    /// [`Self::flush`] without waiting for a pause, as when the composer's window closes. An
+    /// input that was never used does not clear a saved draft it has not been filled with.
+    pub(super) fn flush_now(
+        &mut self,
+        drafts: &HashMap<ConvId, Draft>,
+        conv: &ConvId,
+        out: &mut Vec<ComposerOutput>,
+    ) {
+        if self.saved.contains_key(conv) || drafts.get(conv).is_some_and(|d| !is_blank(d)) {
+            self.flush(drafts, conv, out);
         }
     }
 

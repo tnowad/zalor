@@ -126,6 +126,11 @@ impl RowDialogs {
         };
     }
 
+    /// Asks whether to unfriend `user`, also when there is no chat with them.
+    pub fn unfriend(&mut self, user: UserId) {
+        self.open = Some(Open::Unfriend { user });
+    }
+
     /// Opens the PIN dialog: the first PIN (and then hide `then_hide`), or a changed one.
     pub fn open_pin(&mut self, then_hide: Option<ConvId>) {
         self.open = Some(Open::Pin(PinDialog {

@@ -187,6 +187,32 @@ mod tests {
             },
             suggest_mentions: false,
             avatar_background: true,
+            look: zalor_ui::look::LookPrefs {
+                accent: zalor_ui::look::Accent::Teal,
+                density: zalor_ui::look::Density::Comfortable,
+                backdrop: zalor_ui::look::Backdrop::Picture {
+                    path: "/srv/pictures/a.jpg".into(),
+                    dim: 55,
+                },
+            },
+            chat_backdrops: [("u:9".to_owned(), zalor_ui::look::Backdrop::Pattern(1))].into(),
+            access: zalor_ui::AccessPrefs {
+                keys: zalor_ui::keymap::Keys(
+                    [(
+                        "palette".to_owned(),
+                        zalor_ui::keymap::KeyChord {
+                            command: true,
+                            mac_ctrl: false,
+                            alt: false,
+                            shift: false,
+                            key: "J".to_owned(),
+                        },
+                    )]
+                    .into(),
+                ),
+                high_contrast: true,
+                reduce_motion: true,
+            },
             screenshot_keys: {
                 let mut keys = zalor_ui::screenshot_keys::ShotKeys::default();
                 keys.capture.key = 'Q';

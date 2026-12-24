@@ -23,6 +23,10 @@ public final class NotificationActionReceiver extends BroadcastReceiver {
             return;
         }
         String action = intent.getAction();
+        if (CallPip.ACTION.equals(action)) {
+            CallPip.nativeCallButton(intent.getIntExtra(CallPip.EXTRA_BUTTON, -1));
+            return;
+        }
         String conv = intent.getStringExtra(Notify.EXTRA_CONV);
         if (Notify.ACTION_DECLINE.equals(action)) {
             Notify.nativeDecline(intent.getIntExtra(Notify.EXTRA_CALL, 0));

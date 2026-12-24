@@ -204,3 +204,35 @@ fn another_account_never_sees_the_queue() {
     s.apply(ClientEvent::ConversationsLoaded(vec![chat("u:1")]));
     assert!(rows(&s, "u:1").is_empty());
 }
+
+/// Only what is on its way holds up a change of account.
+#[test]
+fn what_waits_does_not_count_as_sending() {
+    let mut s = state();
+    assert!(!s.sending());
+    s.send_text(&conv("u:1"), "vừa viết", Timestamp(1)).unwrap();
+    assert!(s.sending(), "not in the queue yet: it may be on its way");
+    let id = s.messages(&conv("u:1")).unwrap().iter().last().unwrap();
+    let id = id.local_id.unwrap().0;
+    for waiting in [
+        OutboxState::Waiting,
+        OutboxState::Held,
+        OutboxState::Unconfirmed,
+        OutboxState::Failed("x".into()),
+    ] {
+        s.apply(ClientEvent::Outbox(vec![entry(
+            "u:1",
+            id,
+            "vừa viết",
+            waiting,
+        )]));
+        assert!(!s.sending());
+    }
+    s.apply(ClientEvent::Outbox(vec![entry(
+        "u:1",
+        id,
+        "vừa viết",
+        OutboxState::Sending,
+    )]));
+    assert!(s.sending());
+}

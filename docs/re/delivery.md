@@ -84,6 +84,20 @@ Every send is written to `outbox/<uid>.json` before it leaves, one at a time per
 (`crates/zalor-backend/src/real/outbox`). Nothing here adds an endpoint. Forwards and tasks do
 not go through it.
 
+What goes through the queue, and what does not:
+
+| Send | Queue |
+|---|---|
+| Text, styled text, reply, mention, urgent; quick messages and invite links sent as text | yes |
+| A link card, and the styled text that follows it; the retry of a failed forward caption | yes |
+| Sticker, GIF | yes |
+| Photos, files, videos, voice, contact card, bank card; pasted and dropped files | yes |
+| Forwards (one or many, plain or encrypted), their note and caption | **no**: not repeated by itself; what fails is told |
+| Tasks, reminders, polls, notes, call invitations | **no**: not messages written in the composer |
+
+In an encrypted chat the queue keeps what was written, unencrypted on disk (see below), and it
+is encrypted when it is sent, with the keys of that moment.
+
 - **Never twice.** A send is repeated by itself only when it certainly did not leave: no
   connection could be made, or the server said the session is gone. This is told by the kind of
   `zalo_client::Error`, not its words. Everything unclear is *unconfirmed*: removed when its echo
@@ -98,7 +112,8 @@ not go through it.
 - **The chat moved on.** Left, removed, disbanded, deleted here or blocked here: the message
   stays, unsent. A recalled message is taken out of waiting replies to it, which then wait for
   the user. A message written in an encrypted chat goes without encryption only after the user
-  was told so and said "send again". The disappearing time is the chat's when the message goes.
+  was told so and said "send again". The disappearing time is the chat's when the message goes;
+  while it cannot be read, what waited goes on waiting.
 - **On disk** it is as protected as the chat cache: files 0600, not encrypted by zalor. Files up
   to 100 MB are copied (500 MB per account), larger ones and folders are referenced and refused
   when changed or gone.
@@ -113,8 +128,9 @@ before the first waiting message goes.
 The rule: **waiting messages stay with their account; only a send in progress holds up a
 switch.** The merge needs:
 
-1. `State::sending()` must not count what only waits: skip an upload or a `Pending` row whose id
-   is `outbox_waiting`. (Without this, one message written offline blocks switching.)
+1. `State::sending()` is here already (`state/chat/outbox.rs`): only a queue entry being sent,
+   or an upload or `Pending` row outside the queue, counts. That branch deletes its own copy in
+   `state/switch.rs` and uses this one.
 2. A switch ends the old sign-in through `Runner::end_session` (it stops the queue's task), and
    the model's queue is cleared by the same `end_sign_in` as at sign-out. It must **not** close
    the queue's writer while files are still being copied: a closed writer means signed out, and

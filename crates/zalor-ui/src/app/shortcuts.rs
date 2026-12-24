@@ -51,6 +51,10 @@ impl Scope {
 /// Something a shortcut does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Action {
+    /// The command palette (`search/palette.rs`).
+    CommandPalette,
+    /// The open conversation in a window of its own.
+    OpenWindow,
     FocusSearch,
     NewGroup,
     NextConversation,
@@ -86,6 +90,8 @@ impl Action {
     /// The language key of what it does.
     pub fn label_key(self) -> &'static str {
         match self {
+            Self::CommandPalette => "shortcuts.palette",
+            Self::OpenWindow => "shortcuts.open_window",
             Self::FocusSearch => "shortcuts.search",
             Self::NewGroup => "shortcuts.new_group",
             Self::NextConversation => "shortcuts.next_chat",
@@ -119,8 +125,7 @@ impl Action {
     fn external(self) -> bool {
         matches!(
             self,
-            Self::ToggleSidebar
-                | Self::ZoomIn
+            Self::ZoomIn
                 | Self::ZoomOut
                 | Self::ZoomReset
                 | Self::CloseDialog
@@ -164,8 +169,10 @@ const NONE: Modifiers = Modifiers::NONE;
 
 /// Every shortcut, in the order the help dialog lists them.
 pub const BINDINGS: &[Binding] = &[
+    bind(Action::CommandPalette, CMD, Key::K, Scope::Global),
     bind(Action::FocusSearch, CMD, Key::F, Scope::Global),
     bind(Action::NewGroup, CMD, Key::N, Scope::Global),
+    bind(Action::OpenWindow, CMD_SHIFT, Key::O, Scope::Global),
     bind(Action::NextConversation, CMD, Key::Tab, Scope::Global),
     bind(Action::NextConversation, CMD, Key::PageDown, Scope::Global),
     bind(
@@ -266,6 +273,8 @@ pub fn format(ctx: &Context, shortcut: &KeyboardShortcut) -> String {
         Key::PageUp => "PgUp",
         Key::ArrowLeft => "←",
         Key::ArrowRight => "→",
+        Key::ArrowUp => "↑",
+        Key::ArrowDown => "↓",
         other => return ctx.format_shortcut(&KeyboardShortcut::new(shortcut.modifiers, other)),
     };
     // egui knows the platform's modifier names; borrow them by formatting a letter key.
@@ -284,7 +293,7 @@ pub fn keys_text(ctx: &Context, action: Action) -> String {
         Action::ScreenshotHidden => return format(ctx, &shots.hidden.shortcut()),
         _ => {}
     }
-    BINDINGS
+    crate::keymap::live(ctx)
         .iter()
         .filter(|b| b.action == action)
         .map(|b| format(ctx, &b.shortcut))
@@ -292,13 +301,29 @@ pub fn keys_text(ctx: &Context, action: Action) -> String {
         .join(" / ")
 }
 
+fn held() -> egui::Id {
+    egui::Id::unique("zalor-shortcuts-held")
+}
+
+/// Leaves the keys alone on the next pass: a new shortcut is being typed.
+pub fn hold(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(held(), pass + 1));
+}
+
 /// Consumes the global shortcuts pressed this frame and returns what they ask for. Actions whose
 /// keys other code consumes (zoom, sidebar, Escape, the composer's) are not returned.
 pub fn poll(ctx: &Context) -> Vec<Action> {
+    if ctx
+        .data(|d| d.get_temp::<u64>(held()))
+        .is_some_and(|p| p >= ctx.cumulative_pass_nr())
+    {
+        return Vec::new();
+    }
     // egui matches a shortcut even when the press holds extra Shift or Alt, and consumes it. The
     // keys with more modifiers go first, so Ctrl+Shift+Tab is not taken as Ctrl+Tab.
-    let mut live: Vec<&Binding> = BINDINGS
-        .iter()
+    let mut live: Vec<Binding> = crate::keymap::live(ctx)
+        .into_iter()
         .filter(|b| b.scope == Scope::Global && !b.action.external())
         .collect();
     live.sort_by_key(|b| {

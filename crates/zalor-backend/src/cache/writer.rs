@@ -7,6 +7,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 
 use zalo_client::seal::ASIDE_SUFFIXES;
+use zalor_model::organizer::Organizer;
 use zalor_model::{
     CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Profile, Rejected, Snapshot,
     State, UserId,
@@ -15,8 +16,8 @@ use zalor_ui::SharedModel;
 
 use super::marks::Unacknowledged;
 use super::store::{
-    self, BATCH, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, sync_dir,
-    write_file, write_files,
+    self, BATCH, Chat, Digest, INDEX, Index, ORGANIZER, PEOPLE, ROWS, Row, Single, encode,
+    sync_dir, write_file, write_files,
 };
 use super::{
     LEGACY_FILE, MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path,
@@ -53,6 +54,7 @@ struct Disk {
     index: Option<Digest>,
     rows: Option<Digest>,
     people: Option<Digest>,
+    organizer: Option<Digest>,
     /// The conversation files that are there, by name.
     chats: HashMap<String, Option<Digest>>,
     made: HashMap<ConvId, Made>,
@@ -145,6 +147,7 @@ impl Disk {
             index: Digest::of_file(&dir.join(INDEX)),
             rows: Digest::of_file(&dir.join(ROWS)),
             people: Digest::of_file(&dir.join(PEOPLE)),
+            organizer: Digest::of_file(&dir.join(ORGANIZER)),
             salt: salt.unwrap_or_else(store::new_salt),
             chats,
             dir,
@@ -259,6 +262,7 @@ impl Disk {
             && whole(self.dir.join(INDEX), self.index)
             && whole(self.dir.join(ROWS), self.rows)
             && whole(self.dir.join(PEOPLE), self.people)
+            && whole(self.dir.join(ORGANIZER), self.organizer)
             && self
                 .chats
                 .iter()
@@ -417,8 +421,59 @@ impl Disk {
         Ok(())
     }
 
+    /// The last step of the move from a single file: the folder is read back, then the file
+    /// is replaced by the stub.
+    fn finish_move(&mut self, hidden: &Stubbed) -> io::Result<()> {
+        if self.moving {
+            match store::read_folder(&self.dir) {
+                Ok(folder) if folder.damaged.is_empty() => {
+                    self.write_stub(hidden)?;
+                    self.sync()?;
+                    self.moving = false;
+                }
+                _ => return Err(io::Error::other("the moved chat cache does not read back")),
+            }
+        }
+        Ok(())
+    }
+
+    fn write_organizer(&mut self, organizer: &Organizer) -> io::Result<()> {
+        if !organizer.is_empty() {
+            let bytes = encode(organizer)?;
+            Self::part(
+                &self.dir,
+                ORGANIZER,
+                &mut self.organizer,
+                &mut self.unsynced,
+                &bytes,
+            )?;
+        } else if self.organizer.is_some() {
+            // Emptied by the user. What was never written or could not be read stays.
+            store::remove_path(&self.dir.join(ORGANIZER));
+            self.organizer = None;
+            self.unsynced = true;
+        }
+        Ok(())
+    }
+
+    /// [`Self::write`] under `files`, which is let go between the steps so that a sign-in or
+    /// a removal does not wait for all of it. Also returns whether the write stopped because
+    /// account files were removed meanwhile.
+    fn write_locked(&mut self, files: super::Files, look: Look) -> (io::Result<()>, bool) {
+        let mut files = Some(files);
+        let mut removed = false;
+        let written = self.write(look, &mut || {
+            let (held, same) = files.take().expect("held").yield_to_others();
+            files = Some(held);
+            removed = !same;
+            same.then_some(())
+                .ok_or_else(|| io::Error::other("account files were removed"))
+        });
+        (written, removed)
+    }
+
     /// Writes what differs, in an order in which every step leaves a readable folder.
-    fn write(&mut self, look: Look) -> io::Result<()> {
+    fn write(&mut self, look: Look, pause: &mut dyn FnMut() -> io::Result<()>) -> io::Result<()> {
         let Look {
             head,
             cached,
@@ -433,6 +488,8 @@ impl Disk {
         if !self.moving {
             self.write_stub(&hidden)?;
         }
+        pause()?;
+        self.write_organizer(&head.organizer)?;
         let index = encode(&Index::of(head, &self.salt))?;
         Self::part(
             &self.dir,
@@ -441,6 +498,7 @@ impl Disk {
             &mut self.unsynced,
             &index,
         )?;
+        pause()?;
         if let Some(people) = people {
             let bytes = encode(&people)?;
             Self::part(
@@ -452,6 +510,7 @@ impl Disk {
             )?;
             self.people_made = Some(people.into_iter().map(|p| (p.user_id.clone(), p)).collect());
         }
+        pause()?;
         let mut batch = Vec::new();
         for (conv, stamp, mut chat) in fresh {
             let name = self.name(&conv);
@@ -470,9 +529,11 @@ impl Disk {
             });
             if batch.len() == BATCH {
                 self.flush(&mut batch)?;
+                pause()?;
             }
         }
         self.flush(&mut batch)?;
+        pause()?;
         self.made.retain(|conv, _| cached.contains(conv));
 
         let wanted: HashSet<String> = cached.iter().map(|c| self.name(c)).collect();
@@ -492,6 +553,7 @@ impl Disk {
         for name in surplus.iter().filter(|n| !emptied.contains(*n)) {
             self.remove_chat(name)?;
         }
+        pause()?;
         if let Some(rows) = rows {
             let bytes = encode(&rows)?;
             Self::part(&self.dir, ROWS, &mut self.rows, &mut self.unsynced, &bytes)?;
@@ -512,17 +574,9 @@ impl Disk {
         // Before anything else counts on these files: the file they were moved from, and the
         // queue cursors that pass their messages.
         self.sync()?;
+        pause()?;
 
-        if self.moving {
-            match store::read_folder(&self.dir) {
-                Ok(folder) if folder.damaged.is_empty() => {
-                    self.write_stub(&hidden)?;
-                    self.sync()?;
-                    self.moving = false;
-                }
-                _ => return Err(io::Error::other("the moved chat cache does not read back")),
-            }
-        }
+        self.finish_move(&hidden)?;
         Ok(())
     }
 }
@@ -600,6 +654,7 @@ impl Writer {
 
     /// Brings the files up to date and calls the marks of what they hold. `false` when that
     /// is not done and has to be tried again.
+    #[allow(clippy::too_many_lines)] // one pass, step by step
     pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) -> bool {
         // Somebody else touched the files: look at them again.
         if self.disk.as_ref().is_some_and(|disk| !disk.intact()) {
@@ -662,8 +717,8 @@ impl Writer {
             return self.skip(model, changes);
         };
         // Held from the look to the last file: a removal is before the one or after the other.
-        let files = super::files();
-        if files.contains(&folder) {
+        let files = super::files(data_dir);
+        if files.signed_out(&folder) {
             self.disk = None;
             drop(files);
             return self.skip(model, changes);
@@ -695,11 +750,15 @@ impl Writer {
         };
         // Before the look's files: nothing is acknowledged while one of the two fails.
         let mut dropped = 0;
-        let written = disk
+        let (written, removed) = disk
             .set_aside_rejected(&mut self.rejected, &mut dropped)
-            .and_then(|()| disk.write(look));
-        drop(files);
+            .map_or_else(|e| (Err(e), false), |()| disk.write_locked(files, look));
         model.lock().state_mut().note_unkept(dropped);
+        if removed {
+            // What this write was made from may be gone: the next one reads the folder again.
+            self.disk = None;
+            return false;
+        }
         match written {
             Ok(()) => {
                 self.written = Some(changes);

@@ -22,6 +22,24 @@ impl State {
             .is_some_and(|e| e.state == OutboxState::Waiting)
     }
 
+    /// Whether a message or a file is on its way now. Its result is heard only while its
+    /// account is signed in, so this, and only this, holds up a change of account: what waits
+    /// in the queue stays with its account.
+    pub fn sending(&self) -> bool {
+        let outside = |id: LocalId| self.outbox_entry(id).is_none();
+        self.outbox
+            .entries
+            .iter()
+            .any(|e| e.state == OutboxState::Sending)
+            || self.uploads.keys().any(|id| outside(*id))
+            || self
+                .windows
+                .values()
+                .flat_map(crate::MessageWindow::iter)
+                .filter(|m| m.status == crate::DeliveryStatus::Pending)
+                .any(|m| m.local_id.is_none_or(outside))
+    }
+
     /// How many messages go by themselves once they can.
     pub fn outbox_queued(&self) -> usize {
         self.outbox_count(OutboxState::is_automatic)

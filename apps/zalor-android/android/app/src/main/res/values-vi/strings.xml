@@ -4,4 +4,9 @@
     <string name="notify_decline">Từ chối</string>
     <string name="notify_accept">Trả lời</string>
     <string name="notify_in_call">Đang trong cuộc gọi</string>
+    <string name="call_mute">Tắt mic</string>
+    <string name="call_unmute">Bật mic</string>
+    <string name="call_camera_on">Bật camera</string>
+    <string name="call_camera_off">Tắt camera</string>
+    <string name="call_hang_up">Kết thúc</string>
 </resources>

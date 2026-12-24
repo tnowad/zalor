@@ -85,7 +85,7 @@ fn bodies(item: &Item) -> Vec<OutboxRow> {
             detail: String::new(),
         }),
         Payload::BankCard(card) => MessageBody::BankAccount(card.clone()),
-        Payload::Link { link, .. } => MessageBody::Link(link.card()),
+        Payload::Link { text, link } => MessageBody::Link(link.card(&text.text)),
         Payload::Gif(gif) => MessageBody::Attachment(Attachment {
             kind: AttachmentKind::Gif {
                 width: gif.width,
