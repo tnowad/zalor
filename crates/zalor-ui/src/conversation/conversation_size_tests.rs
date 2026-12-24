@@ -640,3 +640,128 @@ fn a_quick_message_from_more_replaces_the_selection() {
     screen.key(egui::Key::Enter, egui::Modifiers::NONE);
     assert_eq!(screen.sent(), ["chào bạn"]);
 }
+
+/// A message of the chat, `n` seconds after the first of the screen's.
+fn said(n: i64) -> IncomingMessage {
+    IncomingMessage {
+        server_id: MsgId::new((1_000 + n).to_string()),
+        local_id: None,
+        sender: UserId::new("lan"),
+        ts: Timestamp(1_700_000_000_000 + n * 1_000),
+        body: MessageBody::Text(format!("tin {n}")),
+        reactions: zalor_model::Reactions::default(),
+    }
+}
+
+fn loads(screen: &Screen) -> Vec<&zalor_model::HistoryTarget> {
+    screen
+        .actions
+        .iter()
+        .filter_map(|a| match a {
+            ConversationAction::LoadHistoryAt(target) => Some(target),
+            _ => None,
+        })
+        .collect()
+}
+
+#[test]
+fn go_to_date_fits_every_size_and_asks_for_that_day() {
+    for size in SIZES {
+        for touch in [false, true] {
+            let mut screen = Screen::new(size, touch, false);
+            screen.view.toggle_search();
+            screen.frames(3);
+            let at = screen.on_screen(icons::CALENDAR_BLANK);
+            screen.press(at);
+            screen.on_screen(t("chat.date_go"));
+            screen.on_screen(t("chat.date_show"));
+            screen.frame(vec![Event::Text("01/01/2020".into())]);
+            screen.frames(3);
+            screen.save("date-jump");
+            // The day is before all that is loaded and more may be stored: it asks.
+            screen.state.apply(ClientEvent::LocalHistoryLoaded {
+                conv: screen.conv.clone(),
+                messages: vec![said(0)],
+                has_older: true,
+            });
+            let at = screen.on_screen(t("chat.date_show"));
+            screen.press(at);
+            assert!(
+                matches!(
+                    loads(&screen)[..],
+                    [zalor_model::HistoryTarget::Since(_), ..]
+                ),
+                "{size:?} touch {touch}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_stored_match_and_an_old_pin_are_loaded_from_this_device() {
+    let mut screen = Screen::new((360.0, 800.0), true, false);
+    screen.view.toggle_search();
+    screen.frames(3);
+    screen.frame(vec![Event::Text("xa lắm".into())]);
+    screen.frames(2);
+    assert!(screen.actions.iter().any(
+        |a| matches!(a, ConversationAction::SearchHistory { query, .. } if query == "xa lắm")
+    ));
+    let filter = zalor_model::search_filter::Filter::default();
+    let conv = screen.conv.clone();
+    let _ = screen
+        .state
+        .request_history_search(&conv, "xa lắm", &filter);
+    screen.state.apply(ClientEvent::HistorySearched {
+        conv: conv.clone(),
+        query: "xa lắm".into(),
+        filter,
+        hits: vec![(MsgId::new("7"), Timestamp(1_000))],
+    });
+    screen.frames(2);
+    let wanted = zalor_model::HistoryTarget::Message(MsgId::new("7"));
+    assert!(loads(&screen).contains(&&wanted));
+
+    screen.view.close_search();
+    screen.actions.clear();
+    screen.view.open_pin(&screen.state, &conv, &MsgId::new("8"));
+    screen.frames(2);
+    let pinned = zalor_model::HistoryTarget::Message(MsgId::new("8"));
+    assert!(loads(&screen).contains(&&pinned));
+}
+
+#[test]
+fn a_hole_in_a_group_has_a_button_that_loads_it() {
+    for size in SIZES {
+        for touch in [false, true] {
+            let mut screen = Screen::new(size, touch, true);
+            let conv = screen.conv.clone();
+            for n in [1, 2, 90] {
+                screen.state.apply(ClientEvent::MessageReceived {
+                    conv: conv.clone(),
+                    message: said(n),
+                });
+            }
+            screen.frames(3);
+            assert!(screen.find(t("chat.history_gap")).is_none());
+            screen.state.apply(ClientEvent::CloudPageLoaded {
+                conv: conv.clone(),
+                before: None,
+                ids: vec![MsgId::new("1090"), MsgId::new("1091")],
+                has_more: true,
+                at: Timestamp(1_700_000_100_000),
+            });
+            screen.frames(4);
+            screen.save("gap");
+            let at = screen.on_screen(t("chat.history_gap"));
+            screen.press(at);
+            assert!(
+                screen.actions.iter().any(|a| matches!(
+                    a,
+                    ConversationAction::Log(crate::message_log::LogAction::LoadGap(_))
+                )),
+                "{size:?} touch {touch}"
+            );
+        }
+    }
+}

@@ -345,7 +345,17 @@ pub(super) fn paint_row(
         Sense::click()
     };
     // Under the bubble, so only the row's free space beside it is left to this.
-    let beside = ui.interact(rect, ui.scope_id().with(("beside", m.uid)), Sense::click());
+    // Under the pill above the row, which has its own click.
+    let below_pill = if layout.more.is_some() {
+        rect.with_min_y((rect.min.y + layout.above()).min(rect.max.y))
+    } else {
+        rect
+    };
+    let beside = ui.interact(
+        below_pill,
+        ui.scope_id().with(("beside", m.uid)),
+        Sense::click(),
+    );
     if beside.clicked() {
         set_tapped(ui.ctx(), None);
     }
