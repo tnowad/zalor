@@ -101,6 +101,9 @@ pub enum ShellRequest {
     /// The desktop's screen locked: engage the app lock if a passcode is set. Unlike the
     /// shortcut, it never opens the dialog to set one, and it does not show the window.
     LockApp,
+    /// Mute or unmute our microphone in the running call, without showing the window (global
+    /// shortcut).
+    ToggleCallMute,
 }
 
 zalo_redact::redacted_debug!(
@@ -117,6 +120,7 @@ zalo_redact::redacted_debug!(
         MarkRead,
         Reply,
         LockApp,
+        ToggleCallMute,
     },
     nested { Launch }
 );
@@ -154,6 +158,19 @@ pub(crate) fn apply_conversation_request(
     request: &ShellRequest,
     locked: bool,
 ) -> Applied {
+    // Muting the microphone needs no unlocking: it shows nothing and the call goes on anyway.
+    // Unmuting does: whoever is at a locked computer must not open the microphone.
+    if *request == ShellRequest::ToggleCallMute {
+        let mut core = model.lock();
+        let muted = core.state().call().map(|c| c.muted);
+        if locked && muted == Some(true) {
+            log::info!("zalor is locked; the microphone stays muted");
+            return Applied::Refused;
+        }
+        let command = muted.and_then(|m| core.state_mut().set_call_muted(!m));
+        core.dispatch_all(command);
+        return Applied::Done;
+    }
     if !matches!(
         request,
         ShellRequest::MarkRead(_) | ShellRequest::Reply { .. }
@@ -496,6 +513,15 @@ pub trait DesktopHooks {
     fn speech(&mut self) -> crate::Speech {
         crate::Speech::Unavailable
     }
+
+    /// What the desktop app can do beyond the preferences (global shortcuts, the check for new
+    /// versions) and how that is going. Read while Settings is open.
+    fn desktop_info(&mut self) -> crate::desktop_prefs::DesktopInfo {
+        crate::desktop_prefs::DesktopInfo::default()
+    }
+
+    /// "Check for updates" was pressed. Must not block.
+    fn check_for_updates(&mut self) {}
 
     /// The user closed the window. Return `true` to close it to the tray (the process, tray,
     /// notifier and client keep running) instead of quitting.

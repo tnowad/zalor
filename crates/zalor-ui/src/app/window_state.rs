@@ -26,6 +26,18 @@ pub struct WindowState {
     pub maximized: bool,
 }
 
+/// One screen, in physical pixels of the desktop.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Monitor {
+    pub position: [i32; 2],
+    pub size: [u32; 2],
+}
+
+/// How much of the title bar has to be on a screen for the window to be reachable.
+const GRAB: [i64; 2] = [100, 10];
+/// The height the title bar is taken to have.
+const TITLE_BAR: i64 = 40;
+
 impl Default for WindowState {
     fn default() -> Self {
         Self {
@@ -51,6 +63,41 @@ impl WindowState {
             self.position = None;
         }
         self
+    }
+
+    /// Drops a saved position that none of `monitors` shows enough of to drag the window by (a
+    /// screen was unplugged or rearranged), leaving the place to the desktop. Returns whether
+    /// the position stays. Without a list of screens nothing is changed.
+    pub fn keep_on_screen(&mut self, monitors: &[Monitor]) -> bool {
+        let Some([x, y]) = self.position else {
+            return true;
+        };
+        let (x, y, w) = (i64::from(x), i64::from(y), i64::from(self.size[0]));
+        let reachable = monitors.is_empty()
+            || monitors.iter().any(|m| {
+                let (mx, my) = (i64::from(m.position[0]), i64::from(m.position[1]));
+                let (mw, mh) = (i64::from(m.size[0]), i64::from(m.size[1]));
+                let across = (x + w).min(mx + mw) - x.max(mx);
+                let down = (y + TITLE_BAR).min(my + mh) - y.max(my);
+                across >= GRAB[0].min(w) && down >= GRAB[1]
+            });
+        if !reachable {
+            self.position = None;
+        }
+        reachable
+    }
+
+    /// Where to put the window in the middle of the first screen.
+    pub fn centred_on(&self, monitors: &[Monitor]) -> Option<[i32; 2]> {
+        let m = monitors.first()?;
+        let middle = |start: i32, room: u32, size: u32| {
+            let free = i64::from(room.saturating_sub(size)) / 2;
+            i32::try_from(i64::from(start) + free).unwrap_or(start)
+        };
+        Some([
+            middle(m.position[0], m.size[0], self.size[0]),
+            middle(m.position[1], m.size[1], self.size[1]),
+        ])
     }
 
     /// Units [`egui::ViewportBuilder`] takes: egui points = physical px / (current zoom * saved
@@ -175,6 +222,41 @@ mod tests {
         // No position (Wayland) stays no position.
         let (pos, _) = WindowState::default().builder_units(1.0);
         assert_eq!(pos, None);
+    }
+
+    #[test]
+    fn a_position_on_a_removed_screen_is_dropped() {
+        let left = Monitor {
+            position: [-1920, 0],
+            size: [1920, 1080],
+        };
+        let main = Monitor {
+            position: [0, 0],
+            size: [2560, 1440],
+        };
+        let at = |x, y| WindowState {
+            position: Some([x, y]),
+            size: [1000, 700],
+            ..WindowState::default()
+        };
+        let kept = |state: WindowState, screens: &[Monitor]| {
+            let mut state = state;
+            let kept = state.keep_on_screen(screens);
+            assert_eq!(kept, state.position.is_some());
+            kept
+        };
+        // On the second screen while it is there, not once it is gone.
+        assert!(kept(at(-1500, 100), &[main, left]));
+        assert!(!kept(at(-1500, 100), &[main]));
+        // Half off an edge is still reachable; a sliver or a title bar above the top is not.
+        assert!(kept(at(2000, 100), &[main]));
+        assert!(!kept(at(2500, 100), &[main]));
+        assert!(!kept(at(100, -100), &[main]));
+        assert!(!kept(at(100, 1435), &[main]));
+        // Nothing is known about the screens (Wayland): kept as it is.
+        assert!(kept(at(9000, 9000), &[]));
+        assert_eq!(at(0, 0).centred_on(&[main]), Some([780, 370]));
+        assert_eq!(at(0, 0).centred_on(&[]), None);
     }
 
     #[test]

@@ -186,7 +186,7 @@ fn a_widget_with_a_downloaded_layout_is_drawn_from_it_and_keeps_its_fallback_oth
             description: "Fallback line".into(),
             ..TemplateItem::default()
         }),
-        data_url: Some("https://w.test/layout".into()),
+        data_url: Some("https://w.zadn.vn/layout".into()),
         ..Template::default()
     };
     // Not downloaded yet: the fallback text.
@@ -200,7 +200,7 @@ fn a_widget_with_a_downloaded_layout_is_drawn_from_it_and_keeps_its_fallback_oth
          <body><div class=\"c\"><p class=\"t\">Hello card</p><img style=\"content: url(https://p.test/x.jpg); width: 100%; aspect-ratio: 2/1\"></div></body>",
     )
     .unwrap();
-    crate::widget_card::insert_for_test("https://w.test/layout", doc);
+    crate::widget_card::insert_for_test("https://w.zadn.vn/layout", doc);
     let after = with_painter(|ui, painter| layout(painter, theme::palette(ui), &widget, 300.0));
     let laid = after.widget.as_ref().expect("the downloaded layout");
     assert!(

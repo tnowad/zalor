@@ -33,7 +33,7 @@ use super::{Live, map};
 mod times;
 
 pub use times::Waits;
-pub(in crate::real) use times::{Time, Ttls, ensure, start};
+pub(in crate::real) use times::{Time, Ttls, ensure, poll, start, wait};
 
 tokio::task_local! {
     /// The time the user chose for the message being sent ([`with_time`]).

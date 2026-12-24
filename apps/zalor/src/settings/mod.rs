@@ -150,6 +150,8 @@ pub struct Settings {
     /// The react button's default icon (empty: a like).
     pub quick_reaction: String,
     pub react_button: bool,
+    /// Sounds per kind, global shortcuts and the check for new versions.
+    pub desktop: zalor_ui::desktop_prefs::DesktopPrefs,
     pub emoji: zalor_ui::KeptEmoji,
     /// What else the file holds is written back: what has not moved yet is not lost.
     #[serde(flatten)]
@@ -225,6 +227,7 @@ impl Settings {
             unowned_declined: self.unowned_declined.clone(),
             accounts: std::sync::Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(std::sync::Arc::new),
+            desktop: self.desktop,
         }
     }
 
@@ -260,6 +263,7 @@ impl Settings {
         self.files = prefs.files.clone();
         self.quick_reaction.clone_from(&prefs.quick_reaction);
         self.react_button = prefs.react_button;
+        self.desktop = prefs.desktop;
         self.emoji.clone_from(&prefs.emoji);
         self.sticker_suggest = prefs.sticker_suggest;
         self.show_typing = prefs.show_typing;
@@ -387,6 +391,7 @@ impl Default for Settings {
             unowned_declined: String::new(),
             accounts: std::collections::BTreeMap::new(),
             unowned: None,
+            desktop: zalor_ui::desktop_prefs::DesktopPrefs::default(),
             extra: serde_json::Map::new(),
         }
     }

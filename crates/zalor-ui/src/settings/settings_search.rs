@@ -147,6 +147,12 @@ const ENTRIES: &[(&str, Page)] = &[
     ("live.open", Page::Help),
     ("settings.page_about", Page::About),
     ("about.title", Page::About),
+    ("desktop.check_updates", Page::About),
+    ("desktop.shortcuts", Page::General),
+    ("desktop.shortcuts_on", Page::General),
+    ("desktop.sounds", Page::Notifications),
+    ("desktop.updates", Page::About),
+    ("desktop.check_auto", Page::About),
 ];
 
 /// Whether the pages draw the row on a system (`std::env::consts::OS`; "" is the web). What is
@@ -162,6 +168,7 @@ fn drawn_on(key: &str, os: &str) -> bool {
         // A phone has no keyring to choose, and no file dialog to back up with.
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
         "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
+        _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
         | "settings.notify_lock_screen"
         | "applock.biometric"
@@ -340,22 +347,25 @@ mod tests {
     /// A new switch or card on a settings page is listed here too.
     #[test]
     fn every_setting_is_listed() {
-        let sources = [
-            include_str!("settings_ui.rs"),
-            include_str!("settings_ui/general.rs"),
-            include_str!("privacy_ui.rs"),
-            include_str!("keys_ui.rs"),
-            include_str!("../calls/device_test.rs"),
-            include_str!("storage_ui.rs"),
-            include_str!("auto_backup.rs"),
-            include_str!("dialogs.rs"),
-            include_str!("../calls/call_devices_ui.rs"),
-            include_str!("../account/account_security_ui.rs"),
-            include_str!("../account/ownerless.rs"),
-            include_str!("../diagnostics/page.rs"),
-        ];
+        // Every source file, so that a new page cannot be left out of this check.
+        let mut folders = vec![std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut sources = Vec::new();
+        while let Some(folder) = folders.pop() {
+            for entry in std::fs::read_dir(folder).expect("the sources") {
+                let path = entry.expect("an entry").path();
+                if path.is_dir() {
+                    folders.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs")
+                    // This file names the patterns; a group's statistics are no setting.
+                    && !path.ends_with("settings_search.rs")
+                    && !path.ends_with("group_admin/analyzer.rs")
+                {
+                    sources.push(std::fs::read_to_string(&path).expect("a source file"));
+                }
+            }
+        }
         let mut missing = Vec::new();
-        for source in sources {
+        for source in &sources {
             let flat: String = source.split_whitespace().collect();
             for part in flat.split("switch::setting(").skip(1) {
                 // Within the call itself.

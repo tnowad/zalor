@@ -87,7 +87,7 @@ pub fn active_text(status: OnlineStatus, now: Timestamp) -> Option<String> {
         OnlineStatus::Unknown => None,
         OnlineStatus::Active => Some(t("presence.active_now").to_owned()),
         OnlineStatus::LastSeen(at) => {
-            let secs = (now.millis() - at.millis()) / 1000;
+            let secs = now.millis().saturating_sub(at.millis()) / 1000;
             Some(if secs < 3600 {
                 let m = (secs / 60).max(1);
                 if m == 1 {
@@ -169,7 +169,8 @@ pub fn tick(ctx: &Context, core: &mut ModelCore) {
     let now = time_fmt::now();
     core.state_mut().expire_presence(now);
     if let Some(deadline) = core.state().next_presence_deadline() {
-        let wait = u64::try_from((deadline.millis() - now.millis()).max(0)).unwrap_or(0) + 20;
+        let wait =
+            u64::try_from(deadline.millis().saturating_sub(now.millis()).max(0)).unwrap_or(0) + 20;
         ctx.request_repaint_after(std::time::Duration::from_millis(wait));
     }
     if let Some(conv) = core.state().active().cloned() {

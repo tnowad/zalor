@@ -540,6 +540,39 @@ fn notification_reply_and_mark_read_are_refused_while_locked() {
     assert_eq!(rig.app.model().lock().state().total_unread(), 0);
 }
 
+/// Behind the lock the call's mute key mutes the microphone and does not open it again.
+#[test]
+fn a_locked_app_mutes_a_call_and_does_not_unmute_it() {
+    use zalor_model::app_lock::{LockEntry, LockStore};
+    let mut store = LockStore::default();
+    store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+    let mut rig = Rig::new();
+    rig.signed_in();
+    rig.events.send(nothing_hidden());
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("a", 2)]));
+    rig.pump();
+    let model = rig.app.model().clone();
+    {
+        let mut core = model.lock();
+        let call = core.state_mut().start_call(&ConvId::new("a"));
+        core.dispatch_all(call);
+    }
+    let muted = || model.lock().state().call().map(|c| c.muted);
+    assert_eq!(muted(), Some(false), "a call is running");
+    rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+    assert!(rig.app.lock.lock_now("me", &store));
+    rig.app.conversation_request(&ShellRequest::ToggleCallMute);
+    assert_eq!(muted(), Some(true));
+    rig.commands.try_iter().for_each(drop);
+    rig.app.conversation_request(&ShellRequest::ToggleCallMute);
+    assert_eq!(muted(), Some(true), "stays muted behind the lock");
+    assert_eq!(rig.commands.try_iter().count(), 0);
+    rig.app.lock = crate::app_lock_ui::AppLock::new(&LockStore::default());
+    rig.app.conversation_request(&ShellRequest::ToggleCallMute);
+    assert_eq!(muted(), Some(false));
+}
+
 /// A failed hidden-chat read can be overridden, with a warning; a hidden chat opened from
 /// elsewhere asks for the PIN.
 #[test]
@@ -721,11 +754,55 @@ fn mark_read_and_reply_apply_without_a_frame() {
         text: "ok".into(),
     }));
     assert_eq!(rig.app.model().lock().state().total_unread(), 0);
-    assert!(
-        rig.commands
-            .try_iter()
-            .any(|c| matches!(c, Command::SendText { .. }))
+    let texts = rig
+        .commands
+        .try_iter()
+        .filter(|c| matches!(c, Command::SendText { .. }))
+        .count();
+    assert_eq!(texts, 1, "one reply, one send");
+}
+
+/// The share sheet's and dropped files' picker: each chosen chat gets each thing once, through
+/// the same commands as the composer's, which the queue takes.
+#[test]
+fn send_to_sends_to_each_chat_once() {
+    let mut rig = Rig::new();
+    rig.signed_in();
+    rig.events.send(nothing_hidden());
+    rig.events.send(ClientEvent::ConversationsLoaded(vec![
+        conv("a", 0),
+        conv("b", 0),
+    ]));
+    rig.pump();
+    rig.commands.try_iter().for_each(drop);
+    let dir = std::env::temp_dir().join(format!("zalor-sendto-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ghi chu.txt");
+    std::fs::write(&file, b"abc").unwrap();
+    let model = rig.app.model().clone();
+    let targets = [ConvId::new("a"), ConvId::new("b")];
+    rig.app.send_to_chats(
+        &mut model.lock(),
+        &targets,
+        std::slice::from_ref(&file),
+        Some("xem nhé"),
     );
+    let _ = std::fs::remove_dir_all(&dir);
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    for target in &targets {
+        let texts = sent
+            .iter()
+            .filter(|c| matches!(c, Command::SendText { conv, .. } if conv == target))
+            .count();
+        let files = sent
+            .iter()
+            .filter(|c| {
+                matches!(c, Command::Attach(zalor_model::AttachCommand::SendFiles { conv, items })
+                    if conv == target && items.len() == 1)
+            })
+            .count();
+        assert_eq!((texts, files), (1, 1), "{sent:?}");
+    }
 }
 
 /// A second launch while the window is closed reopens it.
@@ -799,7 +876,26 @@ fn activation_tokens_reach_the_window_with_the_request_that_raises_it() {
     assert_eq!(got().len(), 2);
 }
 
-/// A refused lookup sends nothing, and a group link only fills its dialog.
+/// The window's title carries the unread count, and the mute shortcut does nothing outside a
+/// call.
+#[test]
+fn the_title_counts_unread_and_the_mute_key_needs_a_call() {
+    let mut h = Headless::new();
+    let (mut rig, shell, _seen) = with_desktop(Rig::new());
+    rig.signed_in();
+    let plain = rig.app.title();
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("a", 3)]));
+    assert!(shell.send(ShellRequest::ToggleCallMute));
+    h.frame(&mut rig, vec![]);
+    rig.app.shell_logic(&h.ctx);
+    assert_eq!(rig.app.title(), format!("(3) {plain}"));
+    assert!(rig.app.model.lock().state().call().is_none());
+}
+
+/// A link from outside sends nothing by itself: two in a row are asked about one by one, a
+/// refused one is forgotten, a group link only fills its dialog, and behind the lock or after a
+/// sign-out nothing is asked.
 #[test]
 fn links_from_outside_ask_before_anything_is_sent() {
     let mut h = Headless::new();
@@ -807,21 +903,86 @@ fn links_from_outside_ask_before_anything_is_sent() {
     rig.signed_in();
     h.frame(&mut rig, vec![]);
     let _ = rig.commands.try_iter().count();
-    rig.app.launches = vec![LaunchIntent::FindPhone("0912345678".into())];
+    let looked_up = |rig: &Rig| -> Vec<String> {
+        rig.commands
+            .try_iter()
+            .filter_map(|c| match c {
+                Command::Contacts(zalor_model::ContactsCommand::FindByPhone { phone }) => {
+                    Some(phone)
+                }
+                Command::GroupAdmin(c) => Some(format!("{c:?}")),
+                _ => None,
+            })
+            .collect()
+    };
+    rig.app.launches = vec![
+        LaunchIntent::FindPhone("0911111111".into()),
+        LaunchIntent::FindPhone("0922222222".into()),
+    ];
     h.frame(&mut rig, vec![]);
     h.frame(&mut rig, vec![]);
     press_text(&mut rig, &mut h, crate::i18n::t("common.cancel"));
-    assert!(rig.app.link_ask.show(&h.ctx).is_none());
+    h.frame(&mut rig, vec![]);
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
+    press_text(&mut rig, &mut h, crate::i18n::t("linkask.confirm"));
+    assert_eq!(looked_up(&rig), ["0922222222"]);
+
     rig.app.launches = vec![LaunchIntent::JoinGroup("https://zalo.me/g/abc".into())];
     h.frame(&mut rig, vec![]);
     h.frame(&mut rig, vec![]);
-    let sent: Vec<_> = rig.commands.try_iter().collect();
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
+
+    let asked = |h: &mut Headless, rig: &mut Rig| {
+        h.frame(rig, vec![]);
+        h.frame(rig, vec![]);
+        h.painted(rig)
+            .contains_key(crate::i18n::t("linkask.confirm"))
+    };
+    let mut store = zalor_model::app_lock::LockStore::default();
+    store.set(
+        "me",
+        zalor_model::app_lock::LockEntry::with_iterations("1234", [3; 16], 20),
+    );
+    rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+    assert!(rig.app.lock.lock_now("me", &store));
+    rig.app.launches = vec![LaunchIntent::FindPhone("0933333333".into())];
+    assert!(!asked(&mut h, &mut rig), "not on the lock screen");
+    assert_eq!(rig.app.launches.len(), 1);
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
+
+    let mut h = Headless::new();
+    let mut rig = Rig::new();
+    rig.app.launches = vec![LaunchIntent::FindPhone("0944444444".into())];
+    assert!(!asked(&mut h, &mut rig), "not while signed out");
+    rig.signed_in();
+    assert!(asked(&mut h, &mut rig));
+    assert_eq!(looked_up(&rig), Vec::<String>::new());
+}
+
+/// The root window keeps its title while it is hidden in the tray, so a count that changes
+/// then has to reach it: nothing sends it again when the window is shown.
+#[test]
+fn a_hidden_window_gets_the_new_count_too() {
+    let mut h = Headless::new();
+    let (mut rig, shell, _seen) = with_desktop(Rig::new());
+    // X11: the window is the root viewport, hidden rather than closed.
+    rig.app.lifecycle = Lifecycle::new(Surface::Root { can_hide: true });
+    rig.signed_in();
+    h.frame(&mut rig, vec![]);
+    let plain = rig.app.title();
+    assert!(shell.send(ShellRequest::Hide));
+    rig.app.shell_logic(&h.ctx);
+    assert!(!rig.app.lifecycle.is_open());
+    let _ = h.ctx.run_ui(egui::RawInput::default(), |_| {});
+    rig.events
+        .send(ClientEvent::ConversationsLoaded(vec![conv("a", 3)]));
+    rig.pump();
+    rig.app.shell_logic(&h.ctx);
+    let mut output = h.ctx.run_ui(egui::RawInput::default(), |_| {});
+    output.textures_delta.clear();
+    let sent = &output.viewport_output[&egui::ViewportId::ROOT].commands;
     assert!(
-        !sent.iter().any(|c| matches!(
-            c,
-            Command::Contacts(zalor_model::ContactsCommand::FindByPhone { .. })
-                | Command::GroupAdmin(_)
-        )),
+        sent.contains(&egui::ViewportCommand::Title(format!("(3) {plain}"))),
         "{sent:?}"
     );
 }

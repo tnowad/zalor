@@ -9,6 +9,7 @@
 #   PREFIX/share/krunner/dbusplugins/io.github.tnowad.Zalor.runner.desktop (KDE KRunner)
 #   PREFIX/share/gnome-shell/search-providers/io.github.tnowad.Zalor.search-provider.ini
 #   PREFIX/share/icons/hicolor/{NxN,scalable}/apps/io.github.tnowad.Zalor.{png,svg}
+#   PREFIX/share/man/man1/zalor-desktop.1 and its shell completions
 #
 # usage: install-files.sh [--no-cli] BIN_DIR PREFIX
 #   BIN_DIR  directory holding the built binaries, e.g. target/release
@@ -55,3 +56,11 @@ for size in 16 24 32 48 64 128 256 512; do
         "$prefix/share/icons/hicolor/${size}x${size}/apps/$app_id.png"
 done
 install -Dm644 "$pkg/icons/$app_id.svg" "$prefix/share/icons/hicolor/scalable/apps/$app_id.svg"
+
+install -Dm644 "$pkg/linux/man/zalor-desktop.1" "$prefix/share/man/man1/zalor-desktop.1"
+install -Dm644 "$pkg/linux/completions/zalor-desktop.bash" \
+    "$prefix/share/bash-completion/completions/zalor-desktop"
+install -Dm644 "$pkg/linux/completions/_zalor-desktop" \
+    "$prefix/share/zsh/site-functions/_zalor-desktop"
+install -Dm644 "$pkg/linux/completions/zalor-desktop.fish" \
+    "$prefix/share/fish/vendor_completions.d/zalor-desktop.fish"

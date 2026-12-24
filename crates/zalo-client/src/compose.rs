@@ -268,6 +268,24 @@ fn optional(what: &str, r: Result<Value>) -> Value {
     })
 }
 
+async fn hidden_answer<T: Transport>(client: &ApiClient<T>, codec: &SessionCodec) -> Result<Value> {
+    match client.call_api_raw(&ListHidden, codec).await {
+        // An answered call without data: the account has nothing hidden.
+        Ok(v) if is_empty_data(&v) => Ok(Value::Object(serde_json::Map::new())),
+        answer => answer,
+    }
+}
+
+/// `hiddenconvers/get-all` on its own, as the chat list reads it: the hidden threads (`None`
+/// for an answer of an unexpected shape) and the answer itself.
+pub async fn fetch_hidden<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+) -> Result<(Option<HashSet<ConvKey>>, Value)> {
+    let answer = hidden_answer(client, codec).await?;
+    Ok((hidden_keys(&answer), answer))
+}
+
 /// Whether an answer's `data` says nothing at all: `null`, `""` or an empty array.
 fn is_empty_data(data: &Value) -> bool {
     data.is_null() || data.as_str() == Some("") || data.as_array().is_some_and(Vec::is_empty)
@@ -399,9 +417,7 @@ pub async fn fetch_chat_list_reporting<T: Transport>(
     now_ms: u64,
     on_hidden: impl FnOnce(Option<&HashSet<ConvKey>>, &Value),
 ) -> Result<(ChatList, ListCache)> {
-    let hidden = match client.call_api_raw(&ListHidden, codec).await {
-        // An answered call without data: the account has nothing hidden.
-        Ok(v) if is_empty_data(&v) => Value::Object(serde_json::Map::new()),
+    let hidden = match hidden_answer(client, codec).await {
         Err(e) if e.is_session_expired() => {
             on_hidden(None, &Value::Null);
             return Err(e);

@@ -145,6 +145,12 @@ pub(crate) fn storage_page(
             if Button::secondary(t("export.open")).show(ui).clicked() {
                 actions.push(DialogAction::Export);
             }
+            // A phone has no backup of zalor's own to go to.
+            if cfg!(not(target_os = "android"))
+                && Button::text(t("export.to_backup")).show(ui).clicked()
+            {
+                actions.push(DialogAction::ShowPage(crate::dialogs::Page::Sync));
+            }
         });
     }
     history_dialog(ui.ctx(), &mut prefs.files, status, page, actions);
