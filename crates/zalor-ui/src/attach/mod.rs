@@ -438,14 +438,20 @@ impl AttachUi {
                     core.dispatch_all(cmd);
                 }
                 BankOutcome::Save(account) => {
-                    self.prefs.bank_accounts.push(account);
+                    self.prefs.add_account(account);
                     self.save_prefs();
                 }
                 BankOutcome::Delete(i) => {
-                    if i < self.prefs.bank_accounts.len() {
-                        self.prefs.bank_accounts.remove(i);
-                        self.save_prefs();
-                    }
+                    self.prefs.delete_account(i);
+                    self.save_prefs();
+                }
+                BankOutcome::Update(i, account) => {
+                    self.prefs.update_account(i, account);
+                    self.save_prefs();
+                }
+                BankOutcome::MakeDefault(i) => {
+                    self.prefs.make_default(i);
+                    self.save_prefs();
                 }
             }
         }

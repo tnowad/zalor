@@ -165,7 +165,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Screenshot options (delay, region, annotation, OCR) — 🟡 — full capture and crop only — M — STR_SS_OPTS, STR_SHORTCUT_SCREENSHOT
 - [x] Send a name card (contact) — ✅ — unverified on the wire — — STR_FORWARD_NAME_CARD
 - [x] Send a bank account — ✅ — bank list, STK add/save — unverified on the wire — — Modal BANK_ACCOUNT_MANAGEMENT @6660643; `/api/transfer/*`
-- [ ] Bank account management (edit, delete, default account) — 🟡 — add and send only — S — STR_BANK_ACCOUNT_DELETE_CONFIRM
+- [x] Bank account management (edit, delete, default account) — ✅ — on the locally saved accounts (zalor writes none to the server); the default one is preselected and cannot be deleted while there are others — — STR_BANK_ACCOUNT_DELETE_CONFIRM
 - [ ] Stickers and sticker suggestions while typing — 🔄 — picker is being reworked — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
 - [ ] Emoji picker and emoticon shortcuts (`:)`, `/-heart`) — 🔄 — being reworked — — STR_EMOTICON_TT; Modal EMOJI_SETTING
 - [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor — — `/api/message/giphy/*`; STR_GIF_RECENT
