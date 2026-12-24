@@ -251,7 +251,16 @@ pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     text: &str,
 ) -> Result<MsgId, String> {
     let mut build = |enc: &mut Enc<'_>| outgoing::group_text(enc, text, None, group, client_id);
-    send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await
+    let id = send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await?;
+    super::sent::text(live, &dest(group), &id, client_id, text);
+    Ok(id)
+}
+
+fn dest(group: &str) -> zalo_client::api::upload::Dest {
+    zalo_client::api::upload::Dest {
+        group: true,
+        id: group.to_owned(),
+    }
 }
 
 /// Encrypts one field with our sender key.
@@ -266,7 +275,9 @@ pub(in crate::real) async fn send_sticker<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let mut build =
         |enc: &mut Enc<'_>| outgoing::group_sticker(enc, id, cate_id, kind, group, client_id);
-    send_entry(live, group, E2eeKind::Sticker, client_id, &mut build).await
+    let sent_id = send_entry(live, group, E2eeKind::Sticker, client_id, &mut build).await?;
+    super::sent::sticker(live, &dest(group), &sent_id, client_id, (id, cate_id, kind));
+    Ok(sent_id)
 }
 
 /// A text with styles, mentions and/or a quoted message to an encrypted group. The people named
@@ -328,7 +339,9 @@ pub(in crate::real) async fn send_rich<T: Transport + 'static>(
         }
         None => outgoing::group_text(enc, text, styles, group, client_id),
     };
-    send_entry(live, group, kind, client_id, &mut build).await
+    let id = send_entry(live, group, kind, client_id, &mut build).await?;
+    super::sent::text(live, &dest(group), &id, client_id, text);
+    Ok(id)
 }
 
 /// Gives every member device our sender key, then posts the entry `build` makes to

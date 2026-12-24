@@ -269,7 +269,9 @@ pub(in crate::real) async fn send_styled<T: Transport + 'static>(
          ext: &protocol::E2eeExt,
          to: &str,
          device: u32| text_entry(enc, text, styles, ext, to, device);
-    send_to_peer(live, peer, client_id, E2eeKind::Sms, &mut build).await
+    let id = send_to_peer(live, peer, client_id, E2eeKind::Sms, &mut build).await?;
+    super::sent::text(live, &super::user(peer), &id, client_id, text);
+    Ok(id)
 }
 
 // ---- receipts and media ----------------------------------------------------------------------

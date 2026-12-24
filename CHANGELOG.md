@@ -9,7 +9,9 @@
   against Zalo yet.
 - Photos get their own encrypted thumbnail; large files are encrypted and saved without being
   loaded into memory.
-- Messages can be forwarded into encrypted chats.
+- Messages can be forwarded into encrypted chats, your own encrypted messages too.
+- The names of photos, files, videos and recordings of encrypted chats are no longer readable by
+  Zalo's upload server.
 - A message that could not be read fills in when the sender's key arrives.
 - A failed photo, file, video, voice message or contact card can be sent again.
 

@@ -642,6 +642,7 @@ mod chat_list;
 mod delivery;
 mod e2ee;
 mod e2ee_media;
+mod e2ee_media_review;
 mod e2ee_trust;
 mod expiry;
 mod files;

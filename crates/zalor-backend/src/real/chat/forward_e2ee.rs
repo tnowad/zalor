@@ -66,12 +66,12 @@ async fn media<T: Transport + 'static>(
         Resend::Video => "video.mp4".to_owned(),
         Resend::File => safe_name(text(m, "title")),
     };
-    let root = live.sync_root.clone().unwrap_or_else(std::env::temp_dir);
-    std::fs::create_dir_all(&root).map_err(|e| format!("cannot write the file: {e}"))?;
-    // A folder of its own, so the file keeps its name; removed with what is in it.
+    std::fs::create_dir_all(&live.passing).map_err(|e| format!("cannot write the file: {e}"))?;
+    // A folder of its own, so the file keeps its name; removed with what is in it. What a
+    // killed process leaves of a decrypted file goes at sign-out or the next start.
     let dir = tempfile::Builder::new()
         .prefix(".forward-")
-        .tempdir_in(&root)
+        .tempdir_in(&live.passing)
         .map_err(|e| format!("cannot write the file: {e}"))?;
     let got = fetch_into(live, url, dir.path(), &|_, _| {}).await?;
     let path = dir.path().join(name);
@@ -222,9 +222,11 @@ pub(super) async fn forward<T: Transport + 'static>(
             reactions: Reactions::default(),
         },
     });
-    // A photo's caption follows as a text of its own.
+    // A photo's or video's caption follows as a text of its own.
     let caption = text(source, "title");
-    if !drop_caption && source.msg_type.starts_with("chat.photo") && !caption.is_empty() {
+    let captioned =
+        source.msg_type.starts_with("chat.photo") || source.msg_type == "chat.video.msg";
+    if !drop_caption && captioned && !caption.is_empty() {
         super::super::e2ee::send_text_to(live, conv, caption).await?;
     }
     Ok(())

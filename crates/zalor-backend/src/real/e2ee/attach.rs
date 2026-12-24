@@ -26,7 +26,7 @@ use zalo_e2ee::protocol::E2eeExt;
 use zalor_model::{AttachEvent, ClientEvent, ConvId, LocalId, MsgId};
 
 use super::group::Enc;
-use super::{Live, group, send_to_peer};
+use super::{Live, group, send_to_peer, sent, user};
 
 /// One message's entry, for a device of a 1-1 chat or for a group.
 pub(in crate::real) type Build<'a> =
@@ -285,7 +285,9 @@ pub(in crate::real) async fn send_photo<T: Transport + 'static>(
         hd_url: hd,
     };
     let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::photo(enc, &fields, tail);
-    send(live, dest, client_id, E2eeKind::Photo, &mut build).await
+    let id = send(live, dest, client_id, E2eeKind::Photo, &mut build).await?;
+    sent::photo(live, dest, &id, &fields);
+    Ok(id)
 }
 
 /// An uploaded encrypted file.
@@ -296,7 +298,9 @@ pub(in crate::real) async fn send_file<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let client_id = fields.client_id;
     let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::file(enc, &fields, tail);
-    send(live, dest, client_id, E2eeKind::File, &mut build).await
+    let id = send(live, dest, client_id, E2eeKind::File, &mut build).await?;
+    sent::file(live, dest, &id, &fields);
+    Ok(id)
 }
 
 /// A link with its preview card.
@@ -307,7 +311,9 @@ pub(in crate::real) async fn send_link<T: Transport + 'static>(
     link: LinkFields,
 ) -> Result<MsgId, String> {
     let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::link(enc, &link, tail);
-    send(live, dest, client_id, E2eeKind::Link, &mut build).await
+    let id = send(live, dest, client_id, E2eeKind::Link, &mut build).await?;
+    sent::link(live, dest, &id, client_id, &link);
+    Ok(id)
 }
 
 /// A GIF of the picker.
@@ -318,7 +324,9 @@ pub(in crate::real) async fn send_gif<T: Transport + 'static>(
     gif: GifFields,
 ) -> Result<MsgId, String> {
     let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::gif(enc, &gif, tail);
-    send(live, dest, client_id, E2eeKind::Gif, &mut build).await
+    let id = send(live, dest, client_id, E2eeKind::Gif, &mut build).await?;
+    sent::gif(live, dest, &id, client_id, &gif);
+    Ok(id)
 }
 
 /// What goes as an encrypted forward: a contact card, a video, a voice message, a place.
@@ -330,7 +338,9 @@ pub(in crate::real) async fn send_forward<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let kind = E2eeKind::Forward(what.msg_type());
     let mut build = |enc: &mut Enc<'_>, tail: Tail<'_>| outgoing::forward(enc, &what, tail);
-    send(live, dest, client_id, kind, &mut build).await
+    let id = send(live, dest, client_id, kind, &mut build).await?;
+    sent::forward(live, dest, &id, client_id, &what);
+    Ok(id)
 }
 
 /// `/api/e2ee/pc/message/sticker`.
@@ -350,7 +360,9 @@ pub(in crate::real) async fn send_sticker<T: Transport + 'static>(
         e.device_tail(ext, to, device);
         Ok(e)
     };
-    send_to_peer(live, peer, client_id, E2eeKind::Sticker, &mut build).await
+    let sent_id = send_to_peer(live, peer, client_id, E2eeKind::Sticker, &mut build).await?;
+    sent::sticker(live, &user(peer), &sent_id, client_id, (id, cate_id, kind));
+    Ok(sent_id)
 }
 
 /// `/api/e2ee/pc/message/quote`: a reply. The quoted message's owner goes as a global id
@@ -380,5 +392,7 @@ pub(in crate::real) async fn send_quote<T: Transport + 'static>(
          ext: &E2eeExt,
          to: &str,
          device: u32| outgoing::quote(enc, text, styles, &quote, ext, to, device);
-    send_to_peer(live, peer, client_id, E2eeKind::Quote, &mut build).await
+    let id = send_to_peer(live, peer, client_id, E2eeKind::Quote, &mut build).await?;
+    sent::text(live, &user(peer), &id, client_id, text);
+    Ok(id)
 }

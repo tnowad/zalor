@@ -31,6 +31,7 @@ pub(super) mod group;
 pub(super) mod off;
 mod pending;
 mod send;
+mod sent;
 mod sessions;
 pub(super) mod trust;
 mod vault;
@@ -954,6 +955,14 @@ fn registered<T: Transport + 'static>(live: &Live<T>) -> bool {
         .local
         .as_ref()
         .is_some_and(|l| l.registered)
+}
+
+/// The 1-1 chat with `peer` as a destination.
+fn user(peer: &str) -> zalo_client::api::upload::Dest {
+    zalo_client::api::upload::Dest {
+        group: false,
+        id: peer.to_owned(),
+    }
 }
 
 /// Where to fetch a media URL and the key to decrypt it with: an E2EE URL
