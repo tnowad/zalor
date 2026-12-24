@@ -378,7 +378,7 @@ mod tests {
             text: "trả lời".into(),
         };
         let applied = crate::shell::apply_conversation_request(&model, &reply, false);
-        assert!(applied == crate::shell::Applied::Refused);
+        assert_eq!(applied, crate::shell::Applied::Refused);
         s.frame(vec![egui::Event::Text("gõ vào đâu".into())]);
         s.settle();
         assert!(s.rig.commands.try_recv().is_err());

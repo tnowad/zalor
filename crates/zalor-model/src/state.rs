@@ -136,6 +136,7 @@ zalo_redact::redacted_debug!(
 /// (`send_text`, `open_conversation`, ...) that return the [`Command`]s to dispatch. The desktop
 /// app keeps it behind a mutex shared by its model thread (which applies events) and the UI.
 #[derive(Clone, Default)]
+#[expect(clippy::struct_excessive_bools, reason = "unrelated flags")]
 pub struct State {
     session: Session,
     connection: ConnectionState,
