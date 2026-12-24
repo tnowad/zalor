@@ -164,6 +164,7 @@ impl PasswordInput {
             vec2(width, height),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
                 TextField::new("password-country", &mut self.iso)
                     .char_limit(2)
                     .kind(crate::keyboard::Kind::Code)
@@ -311,7 +312,7 @@ impl PasswordInput {
 }
 
 /// How wide the country code's field is.
-const COUNTRY_WIDTH: f32 = 52.0;
+const COUNTRY_WIDTH: f32 = 64.0;
 
 /// One field of the form, hinted by the translation of `hint`.
 fn field<'a>(value: &'a mut String, id: &'a str, hint: &'static str) -> TextField<'a> {

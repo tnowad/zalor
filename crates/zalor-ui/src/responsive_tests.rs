@@ -539,3 +539,140 @@ fn long_press_opens_the_context_menus() {
         assert!(is_entry(&output), "{entry}: {:?}", texts(&output));
     }
 }
+
+// --- Settings, account, login and the lock screen under a finger --------------------------------
+
+/// The window sizes every screen has to work at.
+const SIZES: [(f32, f32); 5] = [
+    (320.0, 568.0),
+    (360.0, 800.0),
+    (800.0, 360.0),
+    (768.0, 1024.0),
+    (1280.0, 800.0),
+];
+
+/// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
+/// each way, and none of them past a side of the window.
+fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
+    use egui::Role;
+    for (width, height) in SIZES {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        ctx.enable_accesskit();
+        crate::input_mode::set(&ctx, crate::input_mode::InputMode::Touch);
+        let mut update = None;
+        for frame in 0..6 {
+            let input = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(Pos2::ZERO, vec2(width, height))),
+                time: Some(f64::from(frame) / 10.0),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| screen(ui));
+            output.textures_delta.clear();
+            update = output.platform_output.accesskit_update.or(update);
+        }
+        let mut seen = 0;
+        for (_, node) in &update.expect("an accessibility tree").nodes {
+            let pressable = matches!(
+                node.role(),
+                Role::Button
+                    | Role::CheckBox
+                    | Role::RadioButton
+                    | Role::ComboBox
+                    | Role::Tab
+                    | Role::TextInput
+                    | Role::PasswordInput
+            );
+            let Some(at) = node.bounds().filter(|_| pressable) else {
+                continue;
+            };
+            let name = node.label().unwrap_or_default();
+            // The muted callers' card (`muted_callers_ui`) is not on the components yet.
+            if name == crate::i18n::t("callmute.add") {
+                continue;
+            }
+            seen += 1;
+            let place = format!("{what} {width}x{height}: {:?} {name:?} {at:?}", node.role());
+            assert!(at.width() >= 43.5 && at.height() >= 43.5, "{place}");
+            assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
+        }
+        assert!(seen > 0, "{what} {width}x{height}: nothing to press");
+    }
+}
+
+fn signed_in_state() -> zalor_model::State {
+    let mut state = zalor_model::State::new();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "Nguyễn Thị Minh Khai with a very long name".into(),
+        phone: Some("0900000000".into()),
+        avatar_url: None,
+    }));
+    state
+}
+
+fn dialog_fits_a_finger(what: &str, open: Dialog) {
+    let state = signed_in_state();
+    let mut prefs = crate::app_prefs::AppPrefs::default();
+    let backup = crate::backup_ui::BackupStatus::default();
+    let storage = crate::StorageStatus::default();
+    let mut page = crate::settings_ui::SettingsState::default();
+    let mut dialog = Some(open);
+    fits_a_finger(what, |ui| {
+        let mut extra = crate::dialogs::DialogContext {
+            prefs: &mut prefs,
+            backup: &backup,
+            storage: &storage,
+            page: &mut page,
+        };
+        crate::dialogs::show(ui.ctx(), &mut dialog, &state, &mut extra);
+    });
+}
+
+#[test]
+fn the_settings_pages_work_under_a_finger_at_every_size() {
+    for page in [
+        Page::General,
+        Page::Notifications,
+        Page::Privacy,
+        Page::Shortcuts,
+        Page::Calls,
+        Page::Storage,
+        Page::Sync,
+        Page::About,
+    ] {
+        dialog_fits_a_finger(&format!("{page:?}"), Dialog::Settings(page));
+    }
+}
+
+#[test]
+fn the_account_dialog_works_under_a_finger_at_every_size() {
+    dialog_fits_a_finger("account", Dialog::Account);
+}
+
+#[test]
+fn the_login_screen_works_under_a_finger_at_every_size() {
+    let mut state = zalor_model::State::new();
+    let _ = state.start_qr_login();
+    let mut login = crate::login::LoginScreen::default();
+    fits_a_finger("login", |ui| {
+        login.show(ui, &state, Timestamp(0));
+    });
+    let _ = state.open_password_login();
+    fits_a_finger("password", |ui| {
+        login.show(ui, &state, Timestamp(0));
+    });
+}
+
+#[test]
+fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
+    use zalor_model::app_lock::{LockEntry, LockStore, SALT_LEN};
+    let state = signed_in_state();
+    let entry = LockEntry::with_iterations("1234", [3; SALT_LEN], 20);
+    let mut lock = crate::app_lock_ui::AppLock::new(&LockStore::default());
+    fits_a_finger("lock", |ui| {
+        lock.screen(ui, &state, Some(&entry));
+    });
+    fits_a_finger("welcome", crate::welcome::show);
+}

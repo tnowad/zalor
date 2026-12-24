@@ -522,7 +522,7 @@ fn nav(ui: &mut Ui, side: Rect, stacked: bool, page: &mut Page) {
 /// The UI zoom: smaller, the percentage (click resets), larger. Ctrl +, Ctrl - and Ctrl 0 do
 /// the same anywhere.
 pub(crate) fn zoom_row(ui: &mut Ui) {
-    ui.horizontal_wrapped(|ui| {
+    ui.horizontal(|ui| {
         ui.label(t("settings.zoom"))
             .on_hover_text(t("settings.zoom_tip"));
         let zoom = ui.ctx().zoom_factor();
