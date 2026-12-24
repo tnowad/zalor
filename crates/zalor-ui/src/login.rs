@@ -9,6 +9,9 @@ use egui::{
 };
 use zalor_model::{QrLogin, QrPhase, Session, State, Timestamp};
 
+use crate::components::button::Button;
+use crate::components::radio::Radio;
+use crate::tokens::space;
 use crate::{brand, qr, theme};
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -36,59 +39,35 @@ const TOP_SPACE: f32 = 68.0;
 /// The "Tiếng Việt / English" links under the card: they switch the interface language at once
 /// (the app also stores the choice, as the Settings page does).
 fn language_links(ui: &mut Ui) -> Option<LoginAction> {
-    let mut action = None;
-    let p = theme::palette(ui);
     let current = crate::i18n::language();
-    let gap = 10.0;
-    let galleys: Vec<_> = Lang::ALL
-        .into_iter()
-        .rev()
-        .map(|lang| {
-            let font = if lang == current {
-                theme::semibold(12.0)
-            } else {
-                theme::regular(12.0)
-            };
-            (
-                lang,
-                ui.painter()
-                    .layout_no_wrap(lang.native_name().to_owned(), font, p.primary),
-            )
-        })
-        .collect();
-    let total = galleys.iter().map(|(_, g)| g.size().x + gap).sum::<f32>() - gap;
-    let height = galleys.iter().map(|(_, g)| g.size().y).fold(0.0, f32::max);
-    let (row, _) = ui.allocate_exact_size(vec2(total, height), egui::Sense::hover());
-    let mut x = row.min.x;
-    for (lang, galley) in galleys {
-        let rect = egui::Rect::from_min_size(egui::pos2(x, row.min.y), galley.size());
-        x = rect.max.x + gap;
-        let response = ui
-            .interact(
-                rect,
-                ui.scope_id().with(("login-lang", lang.code())),
-                egui::Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand);
-        ui.painter().galley(rect.min, galley, Color32::PLACEHOLDER);
-        if response.clicked() {
-            action = Some(LoginAction::SetLanguage(lang));
+    let tabs = [Lang::ALL[1], Lang::ALL[0]];
+    let mut action = None;
+    // A click on the current one is reported too: the choice is then stored.
+    let mut row = |ui: &mut Ui| {
+        for lang in tabs {
+            let id = egui::Id::NULL.with(("login-lang", lang.code()));
+            if Radio::new(id, lang == current, lang.native_name())
+                .show(ui)
+                .clicked()
+            {
+                action = Some(LoginAction::SetLanguage(lang));
+            }
+            ui.add_space(space::L);
         }
-    }
+    };
+    let width = LANGUAGES_WIDTH.min(ui.available_width());
+    ui.allocate_ui_with_layout(
+        vec2(width, 0.0),
+        Layout::left_to_right(Align::Center),
+        |ui| {
+            row(ui);
+        },
+    );
     action
 }
 
-/// A filled button in the accent colour.
-pub(crate) fn primary_button(text: &str) -> egui::Button<'static> {
-    egui::Button::new(
-        RichText::new(text.to_owned())
-            .color(Color32::WHITE)
-            .font(theme::semibold(14.0)),
-    )
-    .fill(theme::LIGHT.primary)
-    .corner_radius(6)
-    .min_size(vec2(160.0, 36.0))
-}
+/// About what the two language choices take.
+const LANGUAGES_WIDTH: f32 = 220.0;
 
 /// Puts a PNG of the login code where another app can pick it up (the phone's gallery).
 pub type QrSaver = Box<dyn Fn(&[u8]) -> Result<(), String> + Send + Sync>;
@@ -107,7 +86,7 @@ fn save_qr_row(ui: &mut Ui, saver: &QrSaver, login: &QrLogin, last: &mut Option<
         return;
     };
     ui.add_space(4.0);
-    if ui.add(primary_button(t("login.save_qr"))).clicked() {
+    if Button::primary(t("login.save_qr")).show(ui).clicked() {
         let result = qr::to_png(image).and_then(|png| saver(&png));
         if let Err(e) = &result {
             log::warn!("cannot save the QR picture: {e}");
@@ -234,14 +213,14 @@ impl LoginScreen {
             Session::SignedOut => {
                 ui.label(t("login.scan_hint"));
                 ui.add_space(12.0);
-                if ui.add(primary_button(t("login.show_qr"))).clicked() {
+                if Button::primary(t("login.show_qr")).show(ui).clicked() {
                     action = Some(LoginAction::StartQr);
                 }
             }
             Session::QrLogin(login) => {
                 action = self.qr(ui, login, now);
                 ui.add_space(8.0);
-                if ui.link(t("password.title")).clicked() {
+                if Button::text(t("password.title")).show(ui).clicked() {
                     // A forgotten password is not kept from last time.
                     self.password = crate::password_ui::PasswordInput::default();
                     action = Some(LoginAction::OpenPassword);
@@ -327,13 +306,13 @@ impl LoginScreen {
                         }
                         QrPhase::Expired => {
                             ui.label(t("login.expired"));
-                            if ui.add(primary_button(t("login.new_code"))).clicked() {
+                            if Button::primary(t("login.new_code")).show(ui).clicked() {
                                 action = Some(LoginAction::StartQr);
                             }
                         }
                         QrPhase::Failed { reason } => {
                             ui.colored_label(ui.visuals().error_fg_color, reason);
-                            if ui.add(primary_button(t("login.try_again"))).clicked() {
+                            if Button::primary(t("login.try_again")).show(ui).clicked() {
                                 action = Some(LoginAction::StartQr);
                             }
                         }

@@ -14,7 +14,11 @@ use egui::{Align2, Color32, Context, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, v
 use zalor_model::vanish::{DURATIONS_MS, Denied, Unit, humanize, parse_event_id, progress};
 use zalor_model::{ConvId, Message, MsgId, State, Timestamp};
 
+use crate::components::button::Button;
+use crate::components::dialog::{Choice, ConfirmDialog};
+use crate::components::radio;
 use crate::i18n::{t, tf};
+use crate::tokens::space;
 use crate::{icons, modal, theme};
 
 const BUS: &str = "zalor-vanish-requests";
@@ -110,22 +114,15 @@ impl VanishUi {
                 400.0,
                 true,
                 |ui| {
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0);
-                        ui.vertical(|ui| {
-                            crate::modal::max_width(ui, 368.0);
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::same(16))
+                        .show(ui, |ui| {
                             ui.label(t("vanish.intro_p1"));
-                            ui.add_space(6.0);
+                            ui.add_space(space::S);
                             ui.label(t("vanish.intro_p2"));
+                            ui.add_space(space::L);
+                            done = Button::primary(t("vanish.got_it")).show(ui).clicked();
                         });
-                    });
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0);
-                        done = ui.button(t("vanish.got_it")).clicked();
-                    });
-                    ui.add_space(12.0);
                 },
             );
             if done || closed {
@@ -160,42 +157,24 @@ impl VanishUi {
             self.picker = None;
             return;
         };
-        let mut confirmed = false;
-        let mut cancelled = false;
         let selected = &mut picker.selected;
-        let ((), closed) = modal::show(
-            ctx,
-            "vanish-picker",
-            t("vanish.set_title"),
-            336.0,
-            true,
-            |ui| {
-                ui.add_space(8.0);
-                for ms in DURATIONS_MS {
-                    ui.horizontal(|ui| {
-                        ui.add_space(16.0);
-                        ui.radio_value(selected, ms, duration_text(ms));
-                    });
-                    ui.add_space(2.0);
-                }
-                ui.add_space(8.0);
-                ui.horizontal(|ui| {
-                    ui.add_space(16.0);
-                    cancelled = ui.button(t("common.cancel")).clicked();
-                    confirmed = ui
-                        .add_enabled(*selected != current, egui::Button::new(t("vanish.confirm")))
-                        .clicked();
-                });
-                ui.add_space(12.0);
-            },
-        );
+        let id = "vanish-picker";
+        let (choice, ()) = ConfirmDialog::new(id, t("vanish.set_title"), t("vanish.confirm"))
+            .width(336.0)
+            .enabled(*selected != current)
+            .show(ctx, |ui| {
+                let durations = DURATIONS_MS.map(|ms| (ms, duration_text(ms)));
+                radio::show(ui, id, &durations, selected);
+            });
         let (conv, selected) = (picker.conv.clone(), picker.selected);
-        if confirmed {
-            self.picker = None;
-            let command = core.state_mut().set_conv_ttl(&conv, selected);
-            core.dispatch_all(command);
-        } else if cancelled || closed {
-            self.picker = None;
+        match choice {
+            Some(Choice::Confirm) => {
+                self.picker = None;
+                let command = core.state_mut().set_conv_ttl(&conv, selected);
+                core.dispatch_all(command);
+            }
+            Some(Choice::Cancel) => self.picker = None,
+            None => {}
         }
     }
 }
@@ -214,6 +193,10 @@ pub fn info_row(ui: &mut Ui, state: &State, conv: &ConvId) {
             Sense::hover()
         },
     );
+    response.widget_info(|| {
+        egui::WidgetInfo::labeled(egui::Role::Button, denied.is_none(), t("vanish.title"))
+    });
+    crate::components::focus_ring(ui, &response, rect, 0.0, p.primary);
     if denied.is_none() && response.hovered() {
         ui.painter().rect_filled(rect, 0.0, p.row_hover);
     }
@@ -346,4 +329,33 @@ pub fn countdown_mark(ui: &Ui, id: Id, rect: Rect, ttl_ms: i64, ts: Timestamp, c
     ui.interact(rect.expand(3.0), id, Sense::hover())
         .on_hover_text(tip);
     ui.ctx().request_repaint_after(TICK);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_picker_works_under_a_finger_at_every_size() {
+        use zalor_model::{ClientEvent, Conversation, ConversationKind, UserId};
+        let (model, _commands) = crate::responsive_tests::signed_in_model();
+        let conv = ConvId::new("u:7");
+        model
+            .lock()
+            .apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Direct {
+                    peer: UserId::new("7"),
+                },
+                "Lan",
+            )]));
+        let mut vanish = VanishUi {
+            picker: Some(Picker { conv, selected: 0 }),
+            last_tick: 0,
+        };
+        crate::responsive_tests::fits_a_finger("disappearing messages", |ui| {
+            vanish.show(ui.ctx(), &mut model.lock());
+        });
+        assert!(vanish.picker.is_some(), "the chat may set it");
+    }
 }
