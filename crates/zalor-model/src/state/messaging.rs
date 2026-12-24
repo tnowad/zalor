@@ -340,15 +340,17 @@ impl State {
             window.rev += 1;
         }
         for message in messages {
-            let before = self.before(conv);
+            let before = self.before(conv, &message);
             let id = message.server_id.clone();
             let added = self.caught(conv, &before, |s| {
                 s.ingest(conv, message, false);
                 panic_seam(s.windows.get(conv), &id);
             });
             if added.is_none() {
-                self.drop_half_added(conv, &id);
+                self.drop_half_added(conv, &id, before);
+                // Not set aside: the server still has it.
                 log::warn!("a message of a history page could not be applied");
+                self.note_unshown(conv, &id);
             }
         }
         self.prune_window(conv);
@@ -360,11 +362,11 @@ impl State {
         conv: ConvId,
         message: IncomingMessage,
     ) -> Vec<Command> {
-        let before = self.before(&conv);
+        let before = self.before(&conv, &message);
         let kept = message.clone();
         let applied = self.caught(&conv, &before, |s| s.apply_received(conv.clone(), message));
         applied.unwrap_or_else(|| {
-            self.drop_half_added(&conv, &kept.server_id);
+            self.drop_half_added(&conv, &kept.server_id, before);
             self.reject(Rejected::Live {
                 conv,
                 message: Box::new(kept),
