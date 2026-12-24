@@ -76,6 +76,7 @@ fn preview_markers_become_icons() {
 
 /// Draws a list with every row variant (group, pinned, unread, media preview) headless.
 #[test]
+#[expect(clippy::too_many_lines, reason = "one list with a row of every kind")]
 fn rows_draw_headless() {
     use zalor_model::{Account, ClientEvent, ConversationKind, Preview, UserId};
 
@@ -134,10 +135,19 @@ fn rows_draw_headless() {
     other.tab = ChatTab::Other;
     other.marked_unread = true;
     other.last_activity = time_fmt::now();
+    let mut official = Conversation::new(
+        ConvId::new("oa"),
+        ConversationKind::Direct {
+            peer: UserId::new("oa"),
+        },
+        "Zalo",
+    );
+    official.special = zalor_model::SpecialChat::Official { verified: true };
+    official.unread = 1;
     state.apply(ClientEvent::ConversationsLoaded(vec![
-        group, direct, stranger, other,
+        group, direct, stranger, other, official,
     ]));
-    assert_eq!(state.chat_list(ChatTab::Focused).len(), 3);
+    assert_eq!(state.chat_list(ChatTab::Focused).len(), 4);
 
     let ctx = egui::Context::default();
     crate::fonts::install(&ctx);
@@ -152,12 +162,20 @@ fn rows_draw_headless() {
     }
     for (tab, strangers) in [(ChatTab::Focused, true), (ChatTab::Other, false)] {
         list.tab = tab;
-        list.strangers = strangers;
+        list.folder = strangers.then_some(folder::Folder::Strangers);
         let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
             list.show(ui, &state);
         });
         out.textures_delta.clear();
     }
+    list.tab = ChatTab::Focused;
+    list.folder = Some(folder::Folder::MediaBox);
+    let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+        list.show(ui, &state);
+    });
+    out.textures_delta.clear();
+    assert_eq!(list.folder, Some(folder::Folder::MediaBox));
+    assert_eq!(list.nth(&state, 1), Some(ConvId::new("oa")));
     list.search = "zzz".into();
     let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
         list.show(ui, &state);

@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+### Groups, contacts and tools
+- Media Box: chats with Official Accounts are folded into one line of the chat list, with mark all
+  as read, delete all and pin to top. Settings > General turns it off.
+
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.

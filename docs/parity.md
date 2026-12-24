@@ -233,7 +233,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Share the group invite link into chats — ✅ — from the link dialog, with an optional note — — STR_SHARE_GROUP_LINK
 - [x] Copy group (new group with the same members) — ✅ — in the group info panel — — STR_COPY_GROUP
 - [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
-- [ ] Pin Media Box to the top / media box for a conversation — ❌ — needs the "Media Box" folder of official accounts in the chat list, which zalor does not have — STR_PIN_MEDIA_BOX
+- [x] Media Box folder of official accounts, pin to top, turn off — 🟡 — Official Account chats fold into one "Media Box" line with mark all read, delete all and pin; Settings > General turns it off; the settings are kept on this device only (the official app's server setting is not read) — S — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
 - [ ] Group call: add members during the call, member list actions — 🟡 — "Add members" rings more of the group into a running call (12435, unverified); no other member actions (the PC picker is the only one found) — S — STR_TITLE_GROUP_CALL_ADD_MEMBERS
 - [x] Highlight messages from owner/admins, admin-only sending, admin-only pins — ✅ — — — STR_MARK_ADMIN_MESSAGE, STR_LOCK_SEND_MESSAGE_MESSAGE_FULL

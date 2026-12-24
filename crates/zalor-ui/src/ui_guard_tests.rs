@@ -37,7 +37,8 @@ const DELIBERATE: &[(&str, usize)] = &[
     ("attach/dialogs.rs", 1),
     // Context and popup menu items, sized by `menu_body` or `touch_rows`.
     ("attach/editor.rs", 1),
-    ("chats/chat_list/rows.rs", 8),
+    ("chats/chat_list/folder.rs", 1),
+    ("chats/chat_list/rows.rs", 6),
     ("chats/chat_list_menu.rs", 10),
     ("chats/chat_select.rs", 1),
     ("conversation/mod.rs", 1),

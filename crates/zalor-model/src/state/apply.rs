@@ -307,6 +307,7 @@ impl State {
         self.recent_searches.clear();
         self.search_words = crate::recent_search::SearchWords::default();
         self.stars = crate::starred::StarStore::default();
+        self.organizer = crate::organizer::Organizer::default();
         self.notices = crate::notices::NoticeStore::default();
         self.pending_reactions.clear();
         self.conversations.clear();

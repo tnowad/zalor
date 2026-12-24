@@ -15,6 +15,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::notices::Saved;
+use zalor_model::organizer::Organizer;
 use zalor_model::segments::CloudSegment;
 use zalor_model::starred::StarredMessage;
 use zalor_model::vanish::VanishSnapshot;
@@ -48,6 +49,8 @@ pub(super) struct Index {
     pub starred: Vec<StarredMessage>,
     #[serde(default, skip_serializing_if = "Saved::is_empty")]
     pub notices: Saved,
+    #[serde(default, skip_serializing_if = "Organizer::is_empty")]
+    pub organizer: Organizer,
     #[serde(default, skip_serializing_if = "VanishSnapshot::is_empty")]
     pub vanish: VanishSnapshot,
 }
@@ -62,6 +65,7 @@ impl Index {
             hidden: head.hidden,
             starred: head.starred,
             notices: head.notices,
+            organizer: head.organizer,
             vanish: head.vanish,
         }
     }
@@ -515,6 +519,7 @@ pub(super) fn read_folder(dir: &Path) -> Result<Folder, Unusable> {
             segments,
             starred: index.starred,
             notices: index.notices,
+            organizer: index.organizer,
             vanish,
             hidden: index.hidden,
         },

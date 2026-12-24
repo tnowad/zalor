@@ -18,6 +18,7 @@ mod top_members_tests;
 mod call_group;
 pub(crate) mod contacts;
 mod my_profile;
+mod organizer;
 pub(crate) mod presence;
 mod snapshot;
 mod todo;
@@ -179,6 +180,9 @@ pub struct State {
     pub(crate) pins: HashMap<ConvId, crate::pins::PinBoard>,
     /// Starred messages ([`crate::starred`]); local only, kept in the chat cache.
     stars: crate::starred::StarStore,
+    /// The Media Box settings, collections and notes ([`crate::organizer`]); local only, kept in
+    /// the chat cache.
+    organizer: crate::organizer::Organizer,
     /// The notification center's lists ([`crate::notices`]); local only, kept in the chat cache.
     notices: crate::notices::NoticeStore,
     pub(crate) pending_reactions: Vec<crate::reactions::PendingReaction>,

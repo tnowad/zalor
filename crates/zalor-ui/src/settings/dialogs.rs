@@ -63,6 +63,8 @@ pub enum DialogAction {
     PrivacyLoadBlocked,
     /// Change a privacy setting.
     PrivacySet(zalor_model::PrivacyKey, i64),
+    /// Keep Official Accounts in the Media Box folder, or list them as ordinary chats.
+    MediaBox(bool),
     /// Take someone off the block list.
     PrivacyUnblock(zalor_model::UserId),
     /// Put someone on the block list.
