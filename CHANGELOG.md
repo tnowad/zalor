@@ -10,7 +10,8 @@
   you see them.
 - Six accent colours.
 - Long messages fold behind "Show more". The words sent with a link stand above its card, and a
-  `.pdf` link shows the file's name and size (asked of the site itself, so not in encrypted chats).
+  `.pdf` link without a title of its own shows the file's name. Writing a link asks Zalo for the
+  preview and never the linked site.
 - A theme change by the other side reads as a line in the chat.
 
 ### Reliability

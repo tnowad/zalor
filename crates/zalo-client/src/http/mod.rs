@@ -155,21 +155,6 @@ pub trait Transport: Send + Sync {
     ) -> impl Future<Output = Result<HttpResponse, TransportError>> + Send;
     fn cookie_jar(&self) -> &CookieJar;
 
-    /// `HEAD url`: the status and the length the server announces, without the body (the size a
-    /// link preview shows for a document). Transports that cannot download say so.
-    fn head(
-        &self,
-        url: Url,
-        timeout: Duration,
-    ) -> impl Future<Output = Result<(u16, Option<u64>), TransportError>> + Send {
-        let _ = (url, timeout);
-        async {
-            Err(TransportError::Other(
-                "this transport cannot download files".into(),
-            ))
-        }
-    }
-
     /// `GET url` and return the status and the raw body bytes, for binary
     /// downloads (Sync V2 batch files). Cookies from the jar are attached as
     /// for [`Transport::send`]. Transports that cannot download say so.
@@ -253,14 +238,6 @@ impl<T: Transport> Transport for std::sync::Arc<T> {
 
     fn cookie_jar(&self) -> &CookieJar {
         T::cookie_jar(self)
-    }
-
-    fn head(
-        &self,
-        url: Url,
-        timeout: Duration,
-    ) -> impl Future<Output = Result<(u16, Option<u64>), TransportError>> + Send {
-        T::head(self, url, timeout)
     }
 
     fn get_bytes(

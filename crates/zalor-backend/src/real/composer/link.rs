@@ -10,7 +10,6 @@
 //! 1-1 chat gets the text alone: PC's encrypted link message is not implemented.
 
 use std::sync::Arc;
-use std::time::Duration;
 
 use serde_json::Value;
 use zalo_client::Transport;
@@ -22,7 +21,6 @@ use zalor_model::link_preview::url_with_protocol;
 use zalor_model::{ClientEvent, ConvId, LinkCommand, LinkEvent, LocalId, OutLink, RichText};
 
 use super::composer::{ack, client_id, e2ee_ack, wire_mentions};
-use super::e2ee::trust::plain_refusal;
 use super::{Live, map};
 
 /// The card PC builds from a `parselink` answer (`LinkParser.parse` of the server parser plus
@@ -34,7 +32,11 @@ pub fn out_link(url: &str, data: &LinkData) -> OutLink {
     };
     OutLink {
         href: url_with_protocol(url),
-        title: data.title.clone(),
+        title: if data.title.is_empty() {
+            pdf_name(url).unwrap_or_default()
+        } else {
+            data.title.clone()
+        },
         desc: data.desc.clone(),
         thumb: data.thumb.clone(),
         src: data.src.clone(),
@@ -43,11 +45,8 @@ pub fn out_link(url: &str, data: &LinkData) -> OutLink {
     }
 }
 
-/// How long the size of a document is waited for.
-const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
-
-/// The URL of a `.pdf` link and the file's name, which PC shows as the card's title.
-fn pdf_target(url: &str) -> Option<(url::Url, String)> {
+/// The file name a `.pdf` link's address ends in: the card's title when the preview has none.
+fn pdf_name(url: &str) -> Option<String> {
     let parsed = url::Url::parse(&url_with_protocol(url)).ok()?;
     let last = parsed.path_segments()?.next_back()?;
     // Percent escapes decoded as a form value would be, a `+` kept.
@@ -58,27 +57,7 @@ fn pdf_target(url: &str) -> Option<(url::Url, String)> {
         .chars()
         .filter(|c| !c.is_control())
         .collect();
-    name.to_ascii_lowercase()
-        .ends_with(".pdf")
-        .then_some((parsed, name))
-}
-
-/// The card of a `.pdf` link: PC asks its size with a `HEAD` request and shows the file name and
-/// that size (docs/re/link-preview.md). `None` (no answer, no size) leaves it to `parselink`.
-async fn pdf_card<T: Transport + 'static>(live: &Live<T>, url: &str) -> Option<OutLink> {
-    let (parsed, name) = pdf_target(url)?;
-    let host = parsed.host_str().unwrap_or_default().to_owned();
-    let (status, length) = live.api.transport().head(parsed, HEAD_TIMEOUT).await.ok()?;
-    let size = length.filter(|n| *n > 0 && (200..300).contains(&status))?;
-    Some(OutLink {
-        href: url_with_protocol(url),
-        title: name,
-        desc: zalor_model::human_size(size),
-        thumb: String::new(),
-        src: host,
-        media: "{}".to_owned(),
-        kind: 0,
-    })
+    name.to_ascii_lowercase().ends_with(".pdf").then_some(name)
 }
 
 fn wire(link: &OutLink) -> LinkWire {
@@ -111,14 +90,6 @@ pub fn command<T: Transport + 'static>(
         }),
         (Some(live), LinkCommand::Load { conv, url }) => {
             tokio::spawn(async move {
-                // `HEAD` goes to the site itself. An encrypted chat was only told that Zalo
-                // gets the link, so there the site is not asked.
-                if plain_refusal(&live, &conv).is_none()
-                    && let Some(link) = pdf_card(&live, &url).await
-                {
-                    let link = Some(link);
-                    return live.emit(ClientEvent::Link(LinkEvent::Loaded { conv, url, link }));
-                }
                 let answer = live
                     .api
                     .call_api(&ParseLink::new(url.as_str()), &live.codec)
@@ -203,7 +174,7 @@ mod tests {
 
     #[test]
     fn a_pdf_link_is_named_after_its_file() {
-        let name = |url| pdf_target(url).map(|(_, name)| name);
+        let name = pdf_name;
         assert_eq!(
             name("a.vn/docs/B%C3%A1o%20c%C3%A1o+1.PDF?x=1#p2").as_deref(),
             Some("Báo cáo+1.PDF")
@@ -212,6 +183,15 @@ mod tests {
         assert_eq!(name("https://a.vn/page"), None);
         assert_eq!(name("https://a.vn/?f=x.pdf"), None);
         assert_eq!(name("https://a.pdf"), None);
+    }
+
+    #[test]
+    fn a_pdf_preview_without_a_title_gets_the_file_name() {
+        let untitled = LinkData::default();
+        assert_eq!(out_link("a.vn/d/x.pdf", &untitled).title, "x.pdf");
+        assert_eq!(out_link("a.vn/d/page", &untitled).title, "");
+        let titled: LinkData = serde_json::from_value(json!({"title": "T"})).unwrap();
+        assert_eq!(out_link("a.vn/d/x.pdf", &titled).title, "T");
     }
 
     #[test]

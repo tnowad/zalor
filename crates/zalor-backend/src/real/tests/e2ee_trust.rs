@@ -801,29 +801,54 @@ fn agreeing_to_send_in_the_clear_is_for_one_chat_until_encryption_returns() {
 
 // ---- link previews -----------------------------------------------------------------------
 
-/// The size of a `.pdf` link is asked of the site itself: not for an encrypted chat, whose
-/// notice only names Zalo.
+/// Composing a link asks Zalo for its preview and nobody else: the linked site must not learn
+/// of a draft, or this computer's address from one (a `.pdf` link included).
 #[test]
-fn a_pdf_link_is_not_asked_of_its_site_from_an_encrypted_chat() {
+fn composing_a_link_makes_no_request_to_its_own_host() {
     let (mut h, _conn, _mine, _phone) = paired();
-    let url = "https://files.test/a.pdf";
-    h.http.serve_bytes(url, 200, vec![0; 2000]);
-    let ask = |h: &mut Harness, conv: ConvId| {
-        let before = h.seen.len();
-        h.send(Command::Link(
-            zalor_model::link_preview::LinkCommand::Load {
-                conv,
-                url: url.into(),
-            },
-        ));
-        h.run_until("the card", move |_, seen| {
-            seen[before..]
-                .iter()
-                .any(|e| matches!(e, ClientEvent::Link(_)))
+    h.http
+        .route(&url::<zalo_client::api::link::ParseLink>(), |_| {
+            Ok(reply(encrypted(&json!({
+                "data": {"desc": "D", "thumb": "https://files.test/t.jpg", "src": "files.test"},
+                "error_maps": {}
+            }))))
         });
-    };
-    ask(&mut h, u3());
-    assert!(h.http.heads().is_empty(), "{:?}", h.http.heads());
-    ask(&mut h, g1());
-    assert_eq!(h.http.heads(), [url]);
+    let links = [
+        "https://files.test/a.pdf",
+        "files.test/page",
+        "http://files.test:8080/b.PDF?x=1",
+        "https://files.test/photo.jpg",
+    ];
+    for conv in [g1(), u3()] {
+        for link in links {
+            let before = h.seen.len();
+            h.send(Command::Link(
+                zalor_model::link_preview::LinkCommand::Load {
+                    conv: conv.clone(),
+                    url: link.into(),
+                },
+            ));
+            h.run_until("the card", move |_, seen| {
+                seen[before..]
+                    .iter()
+                    .any(|e| matches!(e, ClientEvent::Link(_)))
+            });
+        }
+    }
+    let asked = h.http.requests();
+    assert!(
+        asked.iter().all(|r| r.url.host_str() != Some("files.test")),
+        "{asked:?}"
+    );
+    assert_eq!(
+        h.http
+            .requests_to(&url::<zalo_client::api::link::ParseLink>())
+            .len(),
+        2 * links.len()
+    );
+    let downloads = h.http.downloads();
+    assert!(
+        downloads.iter().all(|u| !u.contains("files.test")),
+        "{downloads:?}"
+    );
 }
