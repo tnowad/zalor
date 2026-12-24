@@ -118,6 +118,8 @@ mod presence;
 mod privacy_ui;
 #[cfg(test)]
 mod privacy_ui_tests;
+#[cfg(test)]
+mod hidden_filter_tests;
 mod profile_media_ui;
 mod qr;
 mod qr_scan;

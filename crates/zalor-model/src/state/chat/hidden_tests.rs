@@ -120,3 +120,83 @@ fn search_finds_no_chat_person_or_stored_message_that_may_be_hidden() {
     assert!(crate::search::search(&s, "secret").is_empty());
     assert!(crate::search::search(&s, "Hoa").is_empty());
 }
+
+#[test]
+fn the_chats_show_anyway_only_after_a_failure_and_only_until_sign_out() {
+    let mut s = restarted(&signed_in());
+    s.show_chats_anyway();
+    assert!(s.hidden_withheld(), "not while still asking");
+    s.apply(ClientEvent::List(ListEvent::HiddenUnavailable));
+    assert!(s.hidden_withheld(), "never by itself");
+    s.show_chats_anyway();
+    assert_eq!(listed(&s).len(), 2);
+    assert!(s.hidden_settled() && !s.hidden_known());
+    // A new attempt does not take them away again.
+    s.apply(ClientEvent::List(ListEvent::HiddenPending));
+    s.apply(ClientEvent::List(ListEvent::HiddenUnavailable));
+    assert!(!s.hidden_withheld());
+    // Nothing about it is stored: the next start withholds again.
+    assert!(restarted(&s).hidden_withheld());
+    // An answer that arrives later still counts.
+    s.apply(hidden_set(&["h"]));
+    assert_eq!(listed(&s), ["a"]);
+
+    s.apply(ClientEvent::LoggedOut { reason: None });
+    assert!(!s.hidden_settled());
+}
+
+#[test]
+fn a_hidden_chat_is_not_counted() {
+    let mut s = signed_in();
+    assert_eq!(s.total_unread(), 5);
+    assert_eq!(s.unread_in(ChatTab::Focused), 2);
+    s.apply(hidden_set(&["h"]));
+    assert_eq!(s.total_unread(), 1);
+    assert_eq!(s.unread_in(ChatTab::Focused), 1);
+}
+
+#[test]
+fn a_hidden_chat_opens_only_with_its_pin() {
+    let mut s = signed_in();
+    s.apply(hidden_set(&["h"]));
+    assert!(s.open_conversation(&conv("h")).is_empty());
+    assert_eq!(s.active(), None);
+    assert_eq!(s.pin_request(), Some(&conv("h")));
+    // The PIN is not known yet: nothing matches.
+    assert!(s.answer_pin_request("1234").is_none());
+
+    s.apply(ClientEvent::List(ListEvent::HiddenPin(Some(pin_hash(
+        "1234",
+    )))));
+    assert!(s.answer_pin_request("9999").is_none());
+    assert_eq!(s.active(), None);
+    let (opened, commands) = s.answer_pin_request("1234").unwrap();
+    assert_eq!(opened, conv("h"));
+    assert!(!commands.is_empty(), "its history is asked for");
+    assert_eq!(s.active(), Some(&conv("h")));
+    assert_eq!(s.pin_request(), None);
+    // Open already: a jump inside it asks nothing.
+    s.open_conversation(&conv("h"));
+    assert_eq!(s.pin_request(), None);
+    // Left and opened again: asked again.
+    s.open_conversation(&conv("a"));
+    s.open_conversation(&conv("h"));
+    assert_eq!(s.pin_request(), Some(&conv("h")));
+    s.cancel_pin_request();
+
+    // From the hidden chats' own viewer, which is behind the PIN already.
+    s.allow_hidden(&conv("h"));
+    s.open_conversation(&conv("h"));
+    assert_eq!(s.active(), Some(&conv("h")));
+}
+
+/// "Message" on a contact whose chat is hidden, which the server's chat list leaves out.
+#[test]
+fn messaging_a_hidden_contact_asks_for_the_pin() {
+    let mut s = signed_in();
+    s.apply(hidden_set(&["u:x"]));
+    let (id, commands) = s.open_direct(&UserId::new("x"), Some("X"), None).unwrap();
+    assert!(commands.is_empty());
+    assert_eq!(s.active(), None);
+    assert_eq!(s.pin_request(), Some(&id));
+}

@@ -150,6 +150,8 @@ pub struct UiApp {
     /// A call accepted from a notification while the app was locked: answered after an unlock,
     /// if it still rings.
     pending_accept: Option<u32>,
+    /// The PIN question of a hidden chat something tried to open.
+    hidden_gate: crate::hidden_chats::PinGate,
     /// The docked info panel's toggle (wide layout).
     info_open: bool,
     /// The info panel drawer (medium and narrow layouts), closed until the header opens it.
@@ -283,6 +285,7 @@ impl UiApp {
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
             pending_accept: None,
+            hidden_gate: crate::hidden_chats::PinGate::default(),
             info_open: true,
             info_drawer: false,
             mode: LayoutMode::Wide,
@@ -722,16 +725,13 @@ impl UiApp {
         if now - *since >= OPEN_WAIT_MS || active != was_active.as_ref() {
             return;
         }
-        if !core.state().hidden_known() || core.state().conversation(&held.conv).is_none() {
+        if !core.state().hidden_settled() || core.state().conversation(&held.conv).is_none() {
             self.held_open = Some(held);
             return;
         }
-        // A notification click only shows the window for a hidden chat: opening it would get
-        // past its PIN.
-        if !core.state().is_hidden(&held.conv) {
-            let follow_ups = core.state_mut().open_conversation(&held.conv);
-            core.dispatch_all(follow_ups);
-        }
+        // A hidden chat asks for its PIN first.
+        let follow_ups = core.state_mut().open_conversation(&held.conv);
+        core.dispatch_all(follow_ups);
     }
 
     /// The screen locked ([`ShellRequest::LockApp`]): lock if the setting is on and the signed-in
@@ -1781,6 +1781,9 @@ impl UiApp {
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
+        if self.hidden_gate.show(&ctx, core) {
+            self.section = Section::Messages;
+        }
         self.auto_reply.show(&ctx, core);
         if let Some(conv) = crate::busy_ui::show(&ctx, core) {
             let commands = core.state_mut().open_conversation(&conv);
@@ -1841,6 +1844,9 @@ impl UiApp {
         }
         self.chat_list.favorites = self.app_prefs.favorites.clone();
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
+            if self.chat_list.take_pin_passed() {
+                core.state_mut().allow_hidden(&conv);
+            }
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
         }
@@ -2649,11 +2655,8 @@ fn counted_unread_with(
 ) -> (u32, std::sync::Arc<[crate::UnreadConv]>) {
     let mut total = 0u32;
     let mut convs = Vec::new();
-    // Any of them may be a hidden chat: no badge, no names.
-    if state.hidden_withheld() {
-        return (0, std::sync::Arc::from([]));
-    }
-    for c in state.conversations() {
+    // A hidden chat is neither counted nor named.
+    for c in state.conversations().filter(|c| !state.is_hidden(&c.id)) {
         if c.unread == 0 && !c.marked_unread {
             continue;
         }
@@ -2661,8 +2664,7 @@ fn counted_unread_with(
             continue;
         }
         total = total.saturating_add(c.unread);
-        // The tray names no hidden chat.
-        if c.unread > 0 && !state.is_hidden(&c.id) {
+        if c.unread > 0 {
             convs.push((
                 c.last_activity,
                 crate::UnreadConv {
@@ -3432,12 +3434,12 @@ mod tests {
         let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
         assert_eq!(count, 28 - 2);
         assert_eq!(top[0].conv.as_str(), "g");
-        // A hidden chat still counts, but the tray does not name it.
+        // A hidden chat is neither counted nor named.
         core.state_mut().apply(zalor_model::ClientEvent::List(
             zalor_model::ListEvent::HiddenSet(vec![ConvId::new("f")]),
         ));
         let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |_| false);
-        assert_eq!(count, 28 - 2 - 7);
+        assert_eq!(count, 28 - 2 - 7 - 6);
         assert!(top.iter().all(|u| u.conv.as_str() != "f"));
     }
 
@@ -3848,6 +3850,64 @@ mod tests {
         h.frame(&mut rig, vec![]);
         let painted = h.painted(&mut rig);
         assert!(painted.keys().any(|text| text.contains("Quyên")));
+    }
+
+    /// A failed hidden-chat read can be overridden, with a warning; a hidden chat opened from
+    /// elsewhere asks for the PIN.
+    #[test]
+    fn show_anyway_and_the_pin_question() {
+        use crate::i18n::t;
+        use zalor_model::ListEvent;
+        let mut h = Headless::new();
+        let mut rig = Rig::new();
+        rig.signed_in();
+        for event in [
+            ClientEvent::List(ListEvent::HiddenPending),
+            ClientEvent::ConversationsLoaded(vec![conv("Quyên", 3)]),
+            ClientEvent::List(ListEvent::HiddenUnavailable),
+        ] {
+            rig.events.send(event);
+        }
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(painted.contains_key(t("common.retry")));
+        assert!(
+            painted.contains_key(t("chats.show_anyway_warning")),
+            "{painted:?}"
+        );
+        h.click(&mut rig, painted[t("chats.show_anyway")]);
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(painted.keys().any(|text| text.contains("Quyên")));
+
+        rig.events
+            .send(ClientEvent::List(ListEvent::HiddenSet(vec![ConvId::new(
+                "Quyên",
+            )])));
+        rig.events
+            .send(ClientEvent::List(ListEvent::HiddenPin(Some(
+                zalor_model::pin_hash("1234"),
+            ))));
+        rig.pump();
+        rig.app
+            .model()
+            .lock()
+            .state_mut()
+            .open_conversation(&ConvId::new("Quyên"));
+        h.frame(&mut rig, vec![]);
+        h.frame(&mut rig, vec![]);
+        let painted = h.painted(&mut rig);
+        assert!(
+            painted.contains_key(t("hidden.open_intro")),
+            "{painted:?}"
+        );
+        assert!(!painted.keys().any(|text| text.contains("Quyên")));
+        h.frame(&mut rig, vec![egui::Event::Text("1234".into())]);
+        h.click(&mut rig, painted[t("common.open")]);
+        let active = rig.app.model().lock().state().active().cloned();
+        assert_eq!(active, Some(ConvId::new("Quyên")));
     }
 
     #[test]

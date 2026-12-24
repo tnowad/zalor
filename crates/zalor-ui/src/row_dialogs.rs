@@ -255,7 +255,7 @@ impl RowDialogs {
     }
 }
 
-fn add_to_group_body(
+pub(crate) fn add_to_group_body(
     ui: &mut Ui,
     state: &State,
     peer: &UserId,

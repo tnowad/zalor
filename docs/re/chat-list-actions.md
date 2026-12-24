@@ -93,8 +93,14 @@ first hide opens the "create PIN" dialog.
 
 zalor: Hide checks `get-all`; with no PIN set the UI first asks for one (§11) and hides once the
 server has it; the backend still refuses (and rolls back) if it finds none. At login zalor takes
-`get-all` threads as the hidden set and keeps them out of the list and search; the hidden chats
-are viewed and unhidden by typing the PIN into the search box (§11).
+`get-all` threads as the hidden set and keeps them out of the list, search, pickers, starred
+messages and unread badges; the hidden chats are viewed and unhidden by typing the PIN into the
+search box (§11). Opening one from anywhere else (Contacts, a group link, a notification) asks
+for the PIN. Until the set is known (this session's answer or the one stored with the chat cache)
+no chat is shown; if the read fails the user can retry or choose "Show chats anyway" for the
+session. A successful answer without data (`null`, `""`, `[]`, missing fields) means nothing is
+hidden. I: only the empty account's answer (`pin` null, `threads` empty) has been captured; the
+other empty shapes are accepted defensively.
 
 Realtime (V): control `hidden_chat`, `act` `add_remove` (`data.add_items`/`del_items`; I: the
 items are `{thread_id, is_group}` like `get-all`), `reset`, `change_pin`.

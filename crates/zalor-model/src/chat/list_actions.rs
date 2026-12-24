@@ -431,6 +431,12 @@ pub(crate) struct ListMeta {
     pub hidden_withheld: bool,
     /// The last attempt to read the hidden chats failed while they were withheld.
     pub hidden_failed: bool,
+    /// The user chose to see the chats without that answer, for this session.
+    pub hidden_overridden: bool,
+    /// A hidden chat something tried to open: its PIN is asked for.
+    pub pin_asked: Option<ConvId>,
+    /// The hidden chat whose PIN was just given.
+    pub pin_passed: Option<ConvId>,
     pub labels: Vec<Label>,
     pub labels_version: i64,
     pub next_ticket: u64,

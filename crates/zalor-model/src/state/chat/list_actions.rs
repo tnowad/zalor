@@ -76,13 +76,69 @@ impl State {
         Some(Command::LoadConversations)
     }
 
+    /// Shows the chats although reading the hidden ones failed, until the account signs out.
+    /// Hidden chats may then appear; an answer that arrives later still takes effect.
+    pub fn show_chats_anyway(&mut self) {
+        if self.hidden_check_failed() {
+            self.list.hidden_overridden = true;
+            self.list.hidden_withheld = false;
+            self.changes += 1;
+        }
+    }
+
+    /// Whether what is hidden is as settled as it gets in this session: the client said, or the
+    /// user chose [`Self::show_chats_anyway`].
+    pub fn hidden_settled(&self) -> bool {
+        self.list.hidden_known || self.list.hidden_overridden
+    }
+
+    /// The hidden chat waiting for its PIN before it opens.
+    pub fn pin_request(&self) -> Option<&ConvId> {
+        self.list.pin_asked.as_ref()
+    }
+
+    pub fn cancel_pin_request(&mut self) {
+        self.list.pin_asked = None;
+    }
+
+    /// Lets the next [`Self::open_conversation`] of `conv` through: its PIN was just given.
+    pub fn allow_hidden(&mut self, conv: &ConvId) {
+        self.list.pin_passed = Some(conv.clone());
+    }
+
+    /// Opens the chat of [`Self::pin_request`] if `pin` is the hidden-chat PIN.
+    pub fn answer_pin_request(&mut self, pin: &str) -> Option<(ConvId, Vec<Command>)> {
+        if !self.is_hidden_pin(pin) {
+            return None;
+        }
+        let conv = self.list.pin_asked.take()?;
+        self.allow_hidden(&conv);
+        let commands = self.open_conversation(&conv);
+        Some((conv, commands))
+    }
+
+    /// Whether opening `conv` needs the PIN first; then it is asked for.
+    pub(in crate::state) fn hold_for_pin(&mut self, conv: &ConvId) -> bool {
+        let asks = self.list.hidden.contains(conv)
+            && self.active.as_ref() != Some(conv)
+            && self.list.pin_passed.as_ref() != Some(conv);
+        if asks {
+            self.list.pin_asked = Some(conv.clone());
+            self.changes += 1;
+        } else {
+            self.list.pin_asked = None;
+            self.list.pin_passed = None;
+        }
+        asks
+    }
+
     /// Whether `conv` must not be shown: it is hidden, or [`Self::hidden_withheld`].
     pub fn is_hidden(&self, conv: &ConvId) -> bool {
         self.list.hidden_withheld || self.list.hidden.contains(conv)
     }
 
     fn withhold_unless_hidden_is_known(&mut self) {
-        if !self.list.hidden_known && !self.list.hidden_cached {
+        if !self.hidden_settled() && !self.list.hidden_cached {
             self.list.hidden_withheld = true;
             self.active = None;
         }
@@ -612,6 +668,9 @@ impl State {
                     .is_some_and(|a| hidden.contains(a) && !self.list.hidden.contains(a))
                 {
                     self.active = None;
+                }
+                if self.list.pin_asked.as_ref().is_some_and(|c| !hidden.contains(c)) {
+                    self.list.pin_asked = None;
                 }
                 self.list.hidden = hidden;
                 self.list.hidden_known = true;

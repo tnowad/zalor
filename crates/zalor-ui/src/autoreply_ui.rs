@@ -304,7 +304,7 @@ const PICKER_HEIGHT: f32 = 160.0;
 const TIME_WIDTH: f32 = 72.0;
 
 /// The friends of the 1-1 chats, with a tick each.
-fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
+pub(crate) fn picker(ui: &mut Ui, state: &State, picked: &mut Vec<String>) {
     let scrolled = ScrollArea::vertical()
         .id_salt("auto-reply-people")
         .max_height(PICKER_HEIGHT)

@@ -44,6 +44,8 @@ pub enum ListIntent {
     DeleteLabel(i64),
     /// Read the hidden chats again, after that failed.
     RetryHidden,
+    /// Show the chats without knowing which are hidden, after that failed.
+    ShowAnyway,
 }
 
 zalo_redact::redacted_debug!(
@@ -59,6 +61,7 @@ zalo_redact::redacted_debug!(
         EditLabel,
         DeleteLabel,
         RetryHidden,
+        ShowAnyway,
     }
 );
 
@@ -66,6 +69,10 @@ zalo_redact::redacted_debug!(
 pub fn apply(state: &mut State, intent: ListIntent, now: Timestamp) -> Option<Command> {
     match intent {
         ListIntent::RetryHidden => state.retry_hidden(),
+        ListIntent::ShowAnyway => {
+            state.show_chats_anyway();
+            None
+        }
         ListIntent::Pin(c, pin) => state.pin_conversation(&c, pin, now),
         ListIntent::MarkUnread(c, unread) => state.mark_unread(&c, unread),
         ListIntent::Archive(c, archive) => state.archive_conversation(&c, archive),
