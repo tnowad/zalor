@@ -97,7 +97,8 @@ async fn a_download_follows_redirects_it_may_follow() {
     for path in ["GET / ", "GET /next "] {
         let head = requests.recv().unwrap();
         assert!(head.starts_with(path), "{head}");
-        assert!(head.contains("cookie: a=1"), "{head}");
+        // Not a Zalo host: the jar's cookie stays here, on the redirect too.
+        assert!(!head.contains("cookie:"), "{head}");
     }
 }
 
@@ -242,4 +243,68 @@ fn only_zalo_hosts_may_add_cookies() {
     ] {
         assert_eq!(set(url), 0, "{url}");
     }
+}
+
+/// A message can name any address: whatever the jar holds, and through redirects between
+/// hosts, no cookie or account header reaches them.
+#[tokio::test]
+async fn an_address_a_message_names_gets_no_cookie() {
+    let (url, requests) = serve(vec![
+        redirect("http://zalo.me.example.com:1/b"),
+    ]);
+    let port = url.port().unwrap();
+    let (other, others) = serve(vec![ok("y")]);
+    let jar = CookieJar::new();
+    jar.set_session_cookie("SECRET");
+    // As a login might leave one: not marked `Secure`.
+    jar.store_set_cookie(
+        &Url::parse("https://chat.zalo.me/").unwrap(),
+        "plain=SECRET2; Domain=zalo.me; Path=/",
+    );
+    let mut t = ReqwestTransport::build("test", &[], jar, true).unwrap();
+    let here = |port| std::net::SocketAddr::from(([127, 0, 0, 1], port));
+    t.downloads = reqwest::Client::builder()
+        .redirect(reqwest::redirect::Policy::none())
+        .resolve("chat.zalo.me", here(port))
+        .resolve("zalo.me.example.com", here(other.port().unwrap()))
+        .no_proxy()
+        .build()
+        .unwrap();
+    let get = |u: String| t.get_bytes(Url::parse(&u).unwrap(), TIMEOUT);
+    // A Zalo name over plain http, answering with a redirect (to a port nothing listens on).
+    let _ = get(format!("http://chat.zalo.me:{port}/a")).await;
+    get(format!(
+        "http://zalo.me.example.com:{}/c",
+        other.port().unwrap()
+    ))
+    .await
+    .unwrap();
+    for head in [requests.recv().unwrap(), others.recv().unwrap()] {
+        let head = head.to_ascii_lowercase();
+        assert!(!head.contains("secret"), "{head}");
+        for name in ["cookie:", "authorization:", "referer:", "origin:"] {
+            assert!(!head.contains(name), "{head}");
+        }
+    }
+}
+
+#[test]
+fn download_cookies_go_to_zalo_over_https_only() {
+    let jar = CookieJar::new();
+    jar.set_session_cookie("sek");
+    let cookie = |u: &str| download_cookie(&jar, &Url::parse(u).unwrap());
+    assert!(cookie("https://chat.zalo.me/x").is_some());
+    assert!(cookie("https://wpa.zaloapp.com/x").is_some());
+    for other in [
+        "http://chat.zalo.me/x",
+        "https://zalo.me.example.com/x",
+        "https://notzalo.me/x",
+        "https://chat.zalo.me@example.com/x",
+        "https://example.com/?u=https://chat.zalo.me",
+    ] {
+        assert_eq!(cookie(other), None, "{other}");
+    }
+    // A cookie of another site in the jar is not sent either.
+    jar.store_set_cookie(&Url::parse("https://example.com/").unwrap(), "a=b");
+    assert_eq!(cookie("https://example.com/"), None);
 }

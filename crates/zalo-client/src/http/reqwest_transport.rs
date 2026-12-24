@@ -93,7 +93,8 @@ impl ReqwestTransport {
     }
 
     /// `GET url`, checking the address of the request and of every redirect (see [`guard`]).
-    /// Cookies from the jar go to the hosts they belong to; answers cannot add to the jar.
+    /// The address may be one a message names, so cookies go only where [`download_cookie`]
+    /// allows, hop by hop; answers cannot add to the jar.
     async fn fetch(
         &self,
         mut url: Url,
@@ -104,7 +105,7 @@ impl ReqwestTransport {
                 .await
                 .map_err(|why| TransportError::Other(format!("refused: {why}")))?;
             let mut rb = self.downloads.get(url.clone()).timeout(timeout);
-            if let Some(cookie) = self.jar.cookie_header(&url) {
+            if let Some(cookie) = download_cookie(&self.jar, &url) {
                 rb = rb.header(COOKIE, cookie);
             }
             let resp = rb.send().await.map_err(|e| download_error(&e))?;
@@ -329,6 +330,14 @@ fn message_without_query(e: &reqwest::Error) -> String {
         }
         _ => msg,
     }
+}
+
+/// The `Cookie` header of a download: only over https and only for Zalo's own hosts, whatever
+/// else the jar holds. Over plain http a cookie without `Secure` could be read on the way.
+fn download_cookie(jar: &CookieJar, url: &Url) -> Option<String> {
+    (url.scheme() == "https" && is_zalo_host(url))
+        .then(|| jar.cookie_header(url))
+        .flatten()
 }
 
 /// The domains Zalo serves its API, login and chat from.
