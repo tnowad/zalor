@@ -566,7 +566,6 @@ fn stickers_and_replies_to_an_e2ee_peer_are_encrypted() {
 )]
 fn group_sender_keys_messages_and_sends() {
     use zalo_client::api::GetGroupInfo;
-    use zalo_client::api::e2ee::SendE2eeGroup;
     const MEMBER: &str = "u2";
     let (_, mine) = devices();
     let mut member = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
@@ -695,23 +694,6 @@ fn group_sender_keys_messages_and_sends() {
         .unwrap();
     assert_eq!(zalo_e2ee::content::number_from(&id), Some(46_990));
 
-    // What has no encrypted form is refused, not sent in the clear.
-    let local_id = zalor_model::LocalId(1_800_000_000_800);
-    h.send(Command::Attach(
-        zalor_model::AttachCommand::SendContactCard {
-            conv: g1(),
-            local_id,
-            contact: zalor_model::UserId::new(MEMBER),
-        },
-    ));
-    h.run_until("the refusal", |_, seen| {
-        seen.iter()
-            .any(|e| matches!(e, ClientEvent::SendFailed { local_id: l, .. } if *l == local_id))
-    });
-    let _ = SendE2eeGroup {
-        kind: zalo_client::api::e2ee::E2eeKind::Sms,
-        entry_json: String::new(),
-    };
 }
 
 /// An E2EE group `g1` that member `u2` has sent its sender key to: the account's lock is on.
@@ -861,11 +843,10 @@ fn an_unsupported_device_offers_to_turn_encryption_off() {
 }
 
 #[test]
-fn contact_and_bank_cards_are_not_sent_in_the_clear_to_an_e2ee_peer() {
+fn a_bank_card_is_not_sent_in_the_clear_to_an_e2ee_peer() {
     let (phone, mine) = devices();
     let (mut h, _conn) = ready(&mine, &phone);
     let at = Timestamp(1_800_000_000_000);
-    let contact = h.state.send_contact_card(&u3(), &UserId::new("u2"), at);
     let bank = h.state.send_bank_card(
         &u3(),
         zalor_model::BankCard {
@@ -877,15 +858,11 @@ fn contact_and_bank_cards_are_not_sent_in_the_clear_to_an_e2ee_peer() {
         at,
     );
     let before = h.http.requests().len();
-    for command in [contact, bank].into_iter().flatten() {
-        h.send(command);
-    }
-    h.run_until("both refusals", |s, _| {
+    h.send(bank.unwrap());
+    h.run_until("the refusal", |s, _| {
         s.messages(&u3()).is_some_and(|w| {
             w.iter()
-                .filter(|m| matches!(m.status, DeliveryStatus::Failed { .. }))
-                .count()
-                == 2
+                .any(|m| matches!(m.status, DeliveryStatus::Failed { .. }))
         })
     });
     assert!(

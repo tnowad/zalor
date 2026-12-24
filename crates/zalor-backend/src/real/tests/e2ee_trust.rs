@@ -693,12 +693,21 @@ fn tasks_gifs_and_links_to_a_chat_turned_off_send_nothing() {
 }
 
 #[test]
-fn gifs_are_refused_and_links_go_encrypted_in_an_encrypted_chat() {
+fn gifs_and_links_go_encrypted_in_an_encrypted_chat() {
     let (mut h, _conn, _mine, _phone) = paired();
+    let base = url::<SendE2eeText>();
+    h.http.push_ok(
+        &base.replace("/sms", "/gif"),
+        200,
+        &ok(&json!({"msgId": "49"})),
+    );
     h.send(gif(u3(), 1));
-    failure(&mut h, LocalId(1));
-    h.http
-        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "50"})));
+    acked(&mut h, "49");
+    h.http.push_ok(
+        &base.replace("/sms", "/link"),
+        200,
+        &ok(&json!({"msgId": "50"})),
+    );
     h.send(link(u3(), 2));
     acked(&mut h, "50");
     assert!(h.http.requests().iter().all(|r| {

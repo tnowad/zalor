@@ -164,7 +164,11 @@ pub fn decrypt_message(
                     uri_field(c.entry(k).or_insert(Value::Null), &mut dec)?;
                 }
                 mentions(o, &mut dec, &mut out)?;
-            } else {
+            } else if matches!(
+                action,
+                "recommened.user" | "recommend.user" | "recommened.vip" | "recommened.stickerset"
+            ) {
+                // Other actions (call logs among them) are the server's own, not ciphertext.
                 let keys = if matches!(action, "recommened.vip" | "recommened.stickerset") {
                     ["title", "thumb", "href", "description"]
                 } else {
@@ -396,7 +400,8 @@ mod tests {
         // A field that is not a ciphertext does not decrypt: the message is never shown.
         for kind in ["chat.gif", "chat.recommended", "chat.location.new"] {
             assert!(is_checked_kind(kind));
-            let mut m = json!({"msgType": kind, "content": {"title": "plain"}});
+            let mut m = json!({"msgType": kind,
+                "content": {"title": "plain", "action": "recommened.user"}});
             assert!(decrypt_message(&mut m, dec).is_err());
         }
         // Which fields of a recall are ciphertexts is not known.
@@ -441,6 +446,15 @@ mod tests {
             (place["title"].as_str(), place["description"].as_str()),
             (Some("t"), Some("d"))
         );
+    }
+
+    #[test]
+    fn a_call_log_is_left_as_it_is() {
+        let mut m = json!({"msgType": "chat.recommended",
+            "content": {"action": "recommened.misscall", "params": "{\"calltype\":1}"}});
+        let before = m.clone();
+        decrypt_message(&mut m, dec).unwrap();
+        assert_eq!(m, before);
     }
 
     #[test]
