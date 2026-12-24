@@ -750,3 +750,35 @@ fn reaction_targets_are_apart_for_a_finger() {
     assert!(react.min.y >= bubble.max.y - 13.0);
     assert!(react.max.y <= bubble.max.y + super::metrics::TOUCH_REACT_SPACE);
 }
+
+/// A voice message and, if `reacted`, an own newest message with a reaction.
+fn voice_state() -> State {
+    state_of(vec![MessageBody::Attachment(zalor_model::Attachment {
+        kind: zalor_model::AttachmentKind::Voice,
+        name: "a.aac".into(),
+        url: Some("https://example.com/a.aac".into()),
+        duration_ms: 12_000,
+        ..zalor_model::Attachment::default()
+    })])
+}
+
+/// The card is too low for two 44 pt buttons: "to text" must get the tap, not the save button.
+#[test]
+fn a_tap_on_to_text_converts_and_does_not_save() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, voice_state());
+        rig.tap(Pos2::new(350.0, 100.0));
+        rig.idle(3);
+        let button = rig.at(crate::icons::TEXT_AA);
+        for offset in [vec2(0.0, 0.0), vec2(-18.0, 18.0), vec2(18.0, -18.0)] {
+            rig.actions.clear();
+            rig.tap(button + offset);
+            assert!(
+                matches!(rig.actions.as_slice(), [LogAction::VoiceToText(_)]),
+                "{platform:?} {offset:?}: {:?}",
+                rig.actions
+            );
+        }
+        assert!(rig.find(crate::icons::DOWNLOAD_SIMPLE).is_none());
+    }
+}

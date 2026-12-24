@@ -156,7 +156,8 @@ pub(super) fn paint_file_card(
             ui,
             rect,
             tile,
-            rect.max.x - 32.0,
+            // For a finger, clear of the 44 pt button at the card's right.
+            rect.max.x - input_mode::target(ui.ctx(), 28.0) - 4.0,
             m.uid,
             // Kept for the desktop's media controls, which a hidden chat stays out of.
             if state.active().is_some_and(|c| state.is_hidden(c)) {
@@ -240,6 +241,12 @@ pub(super) fn paint_file_card(
     let Some(url) = &a.url else {
         return actions;
     };
+    if voice
+        && input_mode::is_touch(ui.ctx())
+        && crate::voice_text_ui::offers_button(state, &m.body)
+    {
+        return actions;
+    }
     // A 24 px framed button at the card's bottom-right corner.
     let button = Rect::from_min_max(rect.max - Vec2::splat(24.0), rect.max);
     // While the file downloads the button cancels it, as on the PC.

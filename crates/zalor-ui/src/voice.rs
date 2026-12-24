@@ -461,6 +461,27 @@ pub fn bar_levels(entry: Option<&Entry>) -> Vec<f32> {
     }
 }
 
+/// The least distance between two bars.
+const MIN_SLOT: f32 = 4.0;
+
+/// `levels` as a waveform `width` wide draws them: fewer when they do not all fit, each the
+/// loudest of those it stands for.
+#[expect(
+    clippy::cast_possible_truncation,
+    clippy::cast_sign_loss,
+    reason = "a width of a few hundred points"
+)]
+fn fit_bars(levels: &[f32], width: f32) -> Vec<f32> {
+    let n = ((width / MIN_SLOT) as usize).clamp(1, levels.len().max(1));
+    (0..n)
+        .map(|i| {
+            levels[i * levels.len() / n..(i + 1) * levels.len() / n]
+                .iter()
+                .fold(0.0, |a: f32, b| a.max(*b))
+        })
+        .collect()
+}
+
 /// The fraction of the waveform at `x` in `wave` (for seeking).
 pub fn fraction_at(x: f32, wave: egui::Rect) -> f32 {
     ((x - wave.min.x) / wave.width().max(1.0)).clamp(0.0, 1.0)
@@ -479,6 +500,7 @@ pub fn paint(
     sender: &str,
     attachment: &zalor_model::Attachment,
 ) -> Vec<crate::message_log::LogAction> {
+    use egui::emath::GuiRounding as _;
     use egui::{Color32, Pos2, Rect, Sense};
 
     use crate::message_log::LogAction;
@@ -496,13 +518,32 @@ pub fn paint(
         )
     });
     let mut actions = Vec::new();
+    // The bars stand a whole number of points apart, as many as fit: a narrow card draws fewer
+    // of them rather than unevenly spaced ones.
+    let levels = bar_levels(entry.as_ref());
+    let left = (tile.max.x + 8.0).round();
+    let levels = fit_bars(&levels, right - left);
+    let slot = ((right - left) / levels.len() as f32).floor().max(1.0);
     let wave = Rect::from_min_max(
-        Pos2::new(tile.max.x + 8.0, rect.min.y + 6.0),
-        Pos2::new(right, rect.min.y + 30.0),
+        Pos2::new(left, rect.min.y + 6.0),
+        Pos2::new(left + slot * levels.len() as f32, rect.min.y + 30.0),
     );
+    // For a finger, 44 pt around the play button and the waveform.
+    let (tile_target, wave_target) = if crate::input_mode::is_touch(ui.ctx()) {
+        let side = crate::tokens::size::TOUCH_TARGET;
+        (
+            tile.expand2(egui::vec2(((side - tile.width()) / 2.0).max(0.0), 0.0)),
+            Rect::from_min_max(
+                wave.min - egui::vec2(0.0, 6.0),
+                wave.max + egui::vec2(0.0, 14.0),
+            ),
+        )
+    } else {
+        (tile, wave)
+    };
     let button = ui
         .interact(
-            tile,
+            tile_target,
             ui.scope_id().with(("voice-play", uid)),
             Sense::click(),
         )
@@ -514,7 +555,7 @@ pub fn paint(
         });
     let wave_response = ui
         .interact(
-            wave,
+            wave_target,
             ui.scope_id().with(("voice-wave", uid)),
             Sense::click(),
         )
@@ -540,13 +581,11 @@ pub fn paint(
         });
     }
     // The bars: played ones in the accent colour.
-    let levels = bar_levels(entry.as_ref());
-    let slot = wave.width() / levels.len() as f32;
     let played = progress.unwrap_or(0.0);
     let quiet = p.text_secondary.gamma_multiply(0.55);
     for (i, level) in levels.iter().enumerate() {
         let h = (level * wave.height()).max(3.0);
-        let x = wave.min.x + slot * (i as f32 + 0.5);
+        let x = (wave.min.x + slot * (i as f32 + 0.5)).round_to_pixel_center(ui.pixels_per_point());
         let color = if (i as f32 + 0.5) / levels.len() as f32 <= played {
             p.primary
         } else {
@@ -557,7 +596,7 @@ pub fn paint(
                 Pos2::new(x, wave.center().y - h / 2.0),
                 Pos2::new(x, wave.center().y + h / 2.0),
             ],
-            egui::Stroke::new((slot * 0.6).clamp(1.5, 3.0), color),
+            egui::Stroke::new((slot * 0.6).floor().clamp(2.0, 3.0), color),
         );
     }
     // The duration, or position / duration while it is the message in the player.
@@ -605,6 +644,14 @@ mod tests {
     use zalor_audio::FakeOutput;
 
     use super::*;
+
+    #[test]
+    fn a_narrow_waveform_draws_fewer_bars() {
+        let levels = bar_levels(None);
+        assert_eq!(fit_bars(&levels, 300.0), levels);
+        assert_eq!(fit_bars(&levels, 81.0).len(), 20);
+        assert_eq!(fit_bars(&[0.1, 0.9, 0.2, 0.3], 8.0), [0.9, 0.3]);
+    }
 
     fn wav(frames: usize) -> Arc<[u8]> {
         let samples: Vec<i16> = (0..frames)

@@ -7,8 +7,10 @@ use egui::{Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, S
 use zalor_model::{AttachmentKind, Message, MessageBody, State, VoiceText};
 
 use crate::i18n::t;
+use crate::input_mode;
 use crate::message_log::LogAction;
 use crate::theme::{self, Palette};
+use crate::tokens::size;
 
 pub(crate) const GAP: f32 = 6.0;
 const BUTTON: f32 = 22.0;
@@ -39,6 +41,21 @@ pub(crate) fn layout(
     };
     let width = width.min(crate::message_log::FILE_CARD_WIDTH);
     Some(painter.layout(text, theme::regular(14.0), color, width))
+}
+
+/// Whether the voice card of `body` shows the "to text" button.
+pub(crate) fn offers_button(state: &State, body: &MessageBody) -> bool {
+    voice_url(body).is_some_and(|url| {
+        !state.is_expired(url)
+            && !matches!(
+                state.voice_text(url),
+                Some(
+                    VoiceText::Pending
+                        | VoiceText::Done { .. }
+                        | VoiceText::Failed { retry: false }
+                )
+            )
+    })
 }
 
 /// Draws the button and the text of `m`'s voice card at `card`; `height` is the card's with
@@ -73,19 +90,30 @@ pub(crate) fn paint(
     {
         return vec![LogAction::VoiceToText(url.to_owned())];
     }
-    if matches!(
-        state.voice_text(url),
-        Some(VoiceText::Pending | VoiceText::Done { .. } | VoiceText::Failed { retry: false })
-    ) {
+    if !offers_button(state, &m.body) {
         return Vec::new();
     }
-    let button = Rect::from_min_size(
-        Pos2::new(card.max.x - BUTTON, card.min.y),
-        vec2(BUTTON, BUTTON),
-    );
+    // For a finger the button is 44 pt at the card's right, in place of the save button (which
+    // the long-press menu also has): the card is too low for both.
+    let (button, target) = if input_mode::is_touch(ui.ctx()) {
+        let target = Rect::from_min_max(
+            Pos2::new(card.max.x - size::TOUCH_TARGET, card.min.y),
+            Pos2::new(card.max.x, card.min.y + size::TOUCH_TARGET),
+        );
+        (
+            Rect::from_center_size(target.center(), vec2(BUTTON, BUTTON)),
+            target,
+        )
+    } else {
+        let button = Rect::from_min_size(
+            Pos2::new(card.max.x - BUTTON, card.min.y),
+            vec2(BUTTON, BUTTON),
+        );
+        (button, button)
+    };
     let response = ui
         .interact(
-            button,
+            target,
             ui.scope_id().with(("voice-text", m.uid)),
             Sense::click(),
         )
