@@ -6,7 +6,6 @@ use crate::components::checkbox::Checkbox;
 use crate::components::list_row::ListRow;
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
-use crate::components::tabs;
 use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
 use crate::tokens::space;
@@ -449,20 +448,26 @@ impl CropDialog {
                     .show(ui, |ui| {
                         ui.set_width((width - 32.0).max(64.0));
                         ui.label(t("attach.drag_region"));
-                        let tools = [
-                            (Tool::Select, t("attach.tool_select")),
-                            (Tool::Pen, t("attach.tool_pen")),
-                            (Tool::Box, t("attach.tool_box")),
-                            (Tool::Arrow, t("attach.tool_arrow")),
-                        ];
-                        tabs::show_wrapped(ui, "screenshot-tool", &tools, &mut self.tool);
-                        if Button::secondary(t("attach.undo_mark"))
-                            .enabled(!self.marks.is_empty())
-                            .show(ui)
-                            .clicked()
-                        {
-                            self.marks.pop();
-                        }
+                        ui.horizontal_wrapped(|ui| {
+                            for (tool, key) in [
+                                (Tool::Select, "attach.tool_select"),
+                                (Tool::Pen, "attach.tool_pen"),
+                                (Tool::Box, "attach.tool_box"),
+                                (Tool::Arrow, "attach.tool_arrow"),
+                            ] {
+                                let id = egui::Id::unique(("screenshot-tool", key));
+                                if Radio::new(id, self.tool == tool, t(key)).show(ui).clicked() {
+                                    self.tool = tool;
+                                }
+                            }
+                            if Button::secondary(t("attach.undo_mark"))
+                                .enabled(!self.marks.is_empty())
+                                .show(ui)
+                                .clicked()
+                            {
+                                self.marks.pop();
+                            }
+                        });
                     });
                 // Pixel sizes are far below f32's exact-integer range.
                 #[expect(clippy::cast_precision_loss)]
@@ -471,7 +476,7 @@ impl CropDialog {
                 // and footer, so the buttons never end up below the fold.
                 let max = vec2(
                     (width - 32.0).max(64.0),
-                    (screen.y * 0.7).min(screen.y - 200.0).max(120.0),
+                    (screen.y * 0.7).min(screen.y - 240.0).max(120.0),
                 );
                 let mut size = vec2(max.x, max.x * aspect);
                 if size.y > max.y {
