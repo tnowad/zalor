@@ -837,7 +837,7 @@ mod hostile_tests {
         let rules = parse_css(&css);
         let took = started.elapsed();
         assert_eq!(rules.len(), 20_000);
-        assert!(rules.values().all(|decls| decls.is_empty()));
+        assert!(rules.values().all(Vec::is_empty));
         assert!(took.as_secs() < 8, "{took:?}");
     }
 
