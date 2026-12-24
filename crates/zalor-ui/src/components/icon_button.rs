@@ -140,7 +140,12 @@ impl Widget for IconButton<'_> {
             }
             let base = if self.overlay { overlay::FG } else { p.text };
             let fg = if !self.enabled {
-                base.gamma_multiply(0.3)
+                // Over a picture the ground is dark: half the white reads there.
+                if self.overlay {
+                    base.gamma_multiply(0.5)
+                } else {
+                    p.text_secondary.gamma_multiply(theme::DISABLED_ALPHA)
+                }
             } else if self.active && !self.overlay {
                 p.primary
             } else {

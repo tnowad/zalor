@@ -63,6 +63,8 @@
   caret where there is more.
 - The jump buttons over a chat stand above the "Sent" mark of your newest message instead of
   covering it.
+- Disabled buttons, glyphs, checkboxes and switches are easier to read (at least 3:1 in both
+  themes) while still looking disabled.
 
 ## 0.1.1-nightly.20261224.1
 

@@ -158,11 +158,12 @@ impl Mark<'_> {
             if self.enabled {
                 c
             } else {
-                c.lerp_to_gamma(p.surface, 0.55)
+                c.lerp_to_gamma(p.surface, 1.0 - theme::DISABLED_ALPHA)
             }
         };
-        // A radio is a ring on the page; a checked box is a fill under a white tick.
-        let accent = fade(if self.round {
+        // A radio is a ring on the page; a checked box is a fill under a white tick. Disabled, the
+        // box takes the lighter accent, which keeps its contrast faded.
+        let accent = fade(if self.round || !self.enabled {
             p.primary
         } else {
             p.primary_fill

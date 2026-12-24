@@ -524,7 +524,8 @@ impl StickerPanel {
             let color = if enabled {
                 p.text_secondary
             } else {
-                p.text_secondary.gamma_multiply(0.35)
+                p.text_secondary
+                    .gamma_multiply(crate::theme::DISABLED_ALPHA)
             };
             ui.painter().text(
                 rect.center(),

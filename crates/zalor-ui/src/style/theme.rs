@@ -227,11 +227,16 @@ pub fn semibold(size: f32) -> FontId {
 }
 
 /// egui visuals built on the stock light or dark ones.
+/// How much of a disabled control's own colour is left on its ground: enough to read at 3:1 in
+/// both themes, little enough to look switched off.
+pub const DISABLED_ALPHA: f32 = 0.75;
+
 pub fn visuals(theme: Theme) -> Visuals {
     let (mut v, p) = match theme {
         Theme::Light => (Visuals::light(), &LIGHT),
         Theme::Dark => (Visuals::dark(), &DARK),
     };
+    v.disabled_alpha = DISABLED_ALPHA;
     v.panel_fill = p.surface;
     v.window_fill = p.surface;
     v.window_stroke = Stroke::new(1.0, p.divider);
@@ -387,6 +392,34 @@ mod tests {
                 let ratio = contrast(text, ground);
                 if ratio < 4.5 {
                     low.push(format!("{theme} {name} on {ground:?}: {ratio:.2}"));
+                }
+            }
+        }
+        assert!(low.is_empty(), "{}", low.join("\n"));
+    }
+
+    /// Disabled controls are faded, and still read: words, glyphs and outlines at 3:1.
+    #[test]
+    fn disabled_controls_read_at_3_to_1() {
+        let mut low = Vec::new();
+        for (theme, p, v) in [
+            ("light", &LIGHT, visuals(Theme::Light)),
+            ("dark", &DARK, visuals(Theme::Dark)),
+        ] {
+            // As egui fades a disabled widget.
+            let fade = |c: Color32| c.gamma_multiply(v.disabled_alpha);
+            for ground in [p.surface, p.list_bg, p.page_bg] {
+                // A button: its label and its box are faded together.
+                let filled = ground.blend(fade(p.input_bg));
+                for (name, ink, under) in [
+                    ("button", fade(p.text_secondary), filled),
+                    ("text button or icon", fade(p.text_secondary), ground),
+                    ("check or switch", fade(p.primary), ground),
+                ] {
+                    let ratio = contrast(ink, under);
+                    if ratio < 3.0 {
+                        low.push(format!("{theme} {name} on {under:?}: {ratio:.2}"));
+                    }
                 }
             }
         }
