@@ -17,7 +17,9 @@ use egui::{Context, FontId, Galley, Id, Pos2, Rect, Response, Sense, Stroke, Ui,
 use zalor_model::recall::{MAX_PER_DELETE, MAX_PER_RECALL, MAX_SELECTED};
 use zalor_model::{ConvId, Message, State};
 
+use crate::components::button::Button;
 use crate::i18n::{t, tf};
+use crate::tokens::space;
 use crate::{icons, theme, time_fmt};
 
 /// The selection inside one text body.
@@ -64,6 +66,9 @@ pub(crate) enum BarAction {
     Recall(Vec<u64>),
     Delete(Vec<u64>),
 }
+
+/// The selection bar's width when the log has room for it: its buttons on one line.
+const BAR_WIDTH: f32 = 600.0;
 
 /// Seconds a bar notice stays.
 const NOTICE_SECS: f64 = 3.0;
@@ -133,20 +138,20 @@ pub(crate) fn text_bar(ctx: &Context, state: &State, messages: &[&Message], area
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.spacing_mut().interact_size.y = 36.0;
                 ui.horizontal(|ui| {
                     ui.label(t("msg.select_text"));
                     let copy =
-                        egui::Button::new(t("msg.select_text_copy")).min_size(vec2(64.0, 36.0));
-                    if ui.add_enabled(selected.is_some(), copy).clicked()
+                        Button::secondary(t("msg.select_text_copy")).enabled(selected.is_some());
+                    if ui.add(copy).clicked()
                         && let Some(text) = selected
                     {
                         ui.ctx().copy_text(text);
                         end_text(ui.ctx());
                     }
-                    let done =
-                        egui::Button::new(t("msg.select_text_done")).min_size(vec2(64.0, 36.0));
-                    if ui.add(done).clicked() {
+                    if ui
+                        .add(Button::secondary(t("msg.select_text_done")))
+                        .clicked()
+                    {
                         end_text(ui.ctx());
                     }
                 });
@@ -361,9 +366,18 @@ pub(crate) fn cancel(ctx: &Context) {
     multi_set(ctx, None);
 }
 
-/// Leaves the mode when the log shows another conversation.
+/// Leaves the modes when the log shows another conversation. "Select text" also ends when the
+/// log was not shown for a pass: the conversation was closed and opened again.
 pub(crate) fn sync_conv(ctx: &Context, conv: &str) {
-    if text_mode(ctx).is_some_and(|(c, _)| c != conv) {
+    let pass = ctx.cumulative_pass_nr();
+    let last = Id::NULL.with("zalor-log-shown-pass");
+    let before = ctx.data_mut(|d| {
+        let before = d.get_temp::<u64>(last);
+        d.insert_temp(last, pass);
+        before
+    });
+    let away = before.is_some_and(|b| b + 1 < pass);
+    if text_mode(ctx).is_some_and(|(c, _)| away || c != conv) {
         end_text(ctx);
     }
     if multi_get(ctx).is_some_and(|m| m.conv != conv) {
@@ -492,6 +506,10 @@ pub(crate) fn multi_text(state: &State, messages: &[&Message], selected: &[u64])
 /// window's rows in order. Buttons as in the official bar (`div_SelectedMsg_*`, 656300): Share
 /// (only when every selected message can be forwarded), Copy text, Recall (only when every
 /// one can be recalled, at most 50), Delete, Cancel. Returns what a button asked for.
+#[expect(
+    clippy::too_many_lines,
+    reason = "one bar: its buttons and their rules"
+)]
 pub(crate) fn action_bar(
     ctx: &Context,
     state: &State,
@@ -526,63 +544,86 @@ pub(crate) fn action_bar(
     if notice.is_some() {
         ctx.request_repaint_after(std::time::Duration::from_millis(500));
     }
-    let width = 560.0_f32.min(area.width() - 16.0);
-    let pos = Pos2::new(area.center().x - width / 2.0, area.max.y - 56.0);
+    let width = BAR_WIDTH.min(area.width() - 2.0 * space::M);
+    // Narrower than its one line: the count on its own line and the buttons wrapped under it.
+    let narrow = width < BAR_WIDTH;
     egui::Area::new(multi_id().with("bar"))
-        .fixed_pos(pos)
+        .pivot(egui::Align2::CENTER_BOTTOM)
+        .fixed_pos(Pos2::new(area.center().x, area.max.y - space::L))
         .order(egui::Order::Foreground)
         .show(ctx, |ui| {
             egui::Frame::popup(ui.style()).show(ui, |ui| {
-                ui.set_width(width - 20.0);
-                ui.horizontal(|ui| {
-                    ui.label(tf(
-                        "msg.selected_n",
-                        &[("n", &m.selected.len().to_string())],
-                    ));
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.button(t("common.cancel")).clicked() {
-                            cancel(ui.ctx());
-                        }
-                        if ui
-                            .add_enabled(any, egui::Button::new(t("common.delete")))
-                            .clicked()
-                        {
-                            if m.selected.len() > MAX_PER_DELETE {
-                                // `STR_NOT_DEL_MULTIPLE_MSG`
-                                m.notice = Some((
-                                    tf(
-                                        "recall.delete_too_many",
-                                        &[("n", &MAX_PER_DELETE.to_string())],
-                                    ),
-                                    time,
-                                ));
-                                multi_set(ui.ctx(), Some(m.clone()));
-                            } else {
-                                out = Some(BarAction::Delete(m.selected.clone()));
+                ui.set_width(width - 2.0 * space::M - 4.0);
+                let count = tf("msg.selected_n", &[("n", &m.selected.len().to_string())]);
+                let mut buttons = |ui: &mut Ui, order: [usize; 5]| {
+                    for button in order {
+                        match button {
+                            0 => {
+                                if ui.add(Button::secondary(t("common.cancel"))).clicked() {
+                                    cancel(ui.ctx());
+                                }
+                            }
+                            1 => {
+                                let delete = Button::secondary(t("common.delete")).enabled(any);
+                                if ui.add(delete).clicked() {
+                                    if m.selected.len() > MAX_PER_DELETE {
+                                        // `STR_NOT_DEL_MULTIPLE_MSG`
+                                        m.notice = Some((
+                                            tf(
+                                                "recall.delete_too_many",
+                                                &[("n", &MAX_PER_DELETE.to_string())],
+                                            ),
+                                            time,
+                                        ));
+                                        multi_set(ui.ctx(), Some(m.clone()));
+                                    } else {
+                                        out = Some(BarAction::Delete(m.selected.clone()));
+                                    }
+                                }
+                            }
+                            2 => {
+                                let recall =
+                                    Button::secondary(t("recall.menu")).enabled(can_recall);
+                                if ui.add(recall).clicked() {
+                                    out = Some(BarAction::Recall(m.selected.clone()));
+                                }
+                            }
+                            3 => {
+                                let copy =
+                                    Button::secondary(t("msg.copy_multi")).enabled(any && !blocked);
+                                if ui
+                                    .add(copy)
+                                    .on_disabled_hover_text(if blocked {
+                                        t("sharing.on")
+                                    } else {
+                                        ""
+                                    })
+                                    .clicked()
+                                {
+                                    ui.ctx().copy_text(multi_text(state, messages, &m.selected));
+                                    cancel(ui.ctx());
+                                }
+                            }
+                            _ => {
+                                let share = Button::secondary(t("recall.share")).enabled(can_share);
+                                if ui.add(share).clicked() {
+                                    out = Some(BarAction::Forward(m.selected.clone()));
+                                }
                             }
                         }
-                        if ui
-                            .add_enabled(can_recall, egui::Button::new(t("recall.menu")))
-                            .clicked()
-                        {
-                            out = Some(BarAction::Recall(m.selected.clone()));
-                        }
-                        if ui
-                            .add_enabled(any && !blocked, egui::Button::new(t("msg.copy_multi")))
-                            .on_disabled_hover_text(if blocked { t("sharing.on") } else { "" })
-                            .clicked()
-                        {
-                            ui.ctx().copy_text(multi_text(state, messages, &m.selected));
-                            cancel(ui.ctx());
-                        }
-                        if ui
-                            .add_enabled(can_share, egui::Button::new(t("recall.share")))
-                            .clicked()
-                        {
-                            out = Some(BarAction::Forward(m.selected.clone()));
-                        }
+                    }
+                };
+                if narrow {
+                    ui.label(count);
+                    ui.horizontal_wrapped(|ui| buttons(ui, [4, 3, 2, 1, 0]));
+                } else {
+                    ui.horizontal(|ui| {
+                        ui.label(count);
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            buttons(ui, [0, 1, 2, 3, 4]);
+                        });
                     });
-                });
+                }
                 if let Some(text) = &notice {
                     ui.colored_label(ui.visuals().error_fg_color, text);
                 }
