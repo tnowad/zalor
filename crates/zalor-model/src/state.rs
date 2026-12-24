@@ -45,6 +45,7 @@ use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, Timestamp, UserId};
 use crate::window::MessageWindow;
 
+pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
@@ -160,6 +161,12 @@ pub struct State {
     call: Option<Call>,
     /// The last call that did not get through ([`State::redial`]).
     pub(crate) redial: Option<crate::call::Redial>,
+    /// Who was rung into which running group call (the limit on ringing again).
+    pub(crate) rung: Vec<(u32, UserId)>,
+    /// The call that is offered a louder speaker ([`State::volume_offer`]).
+    pub(crate) volume_offer: Option<u32>,
+    /// Why nobody joined the last group call we made ([`State::member_outcomes`]).
+    pub(crate) member_outcomes: Option<crate::call::MemberOutcomes>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).

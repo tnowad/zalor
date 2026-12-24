@@ -42,6 +42,22 @@
 - Far less work per frame with many unread chats; an open search no longer runs again for every
   message that arrives, and looks through a large account a few milliseconds per frame; the first chat opened draws only the emoji it shows; a playing voice
   message redraws 20 times a second instead of every frame.
+### Calls
+- Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
+  blocked, lost connection) on their tile, with "Ring again" (a few times at most), and in the
+  conversation when nobody joined. The server codes are read from the Android app and are
+  unverified.
+- A call can stay in sight: "Small window" on the desktop opens a window kept on top (where the
+  system allows it), and Android goes to picture in picture when you leave the app, both with
+  mute, camera and hang up.
+- Settings > Calls checks the microphone (level meter), the speaker (test sound) and the camera
+  before a call. A call keeps going when a sound device breaks or is changed, gets a new socket
+  when the network changes, and shows a poor connection over the video too.
+- In a community that hides its member list, a member can now call the owner and deputies (and
+  only them).
+- In a noisy place a call offers "turn up the volume".
+- Call history: all, missed or one chat's calls, with call back, from the Tools menu or
+  Settings > Calls.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

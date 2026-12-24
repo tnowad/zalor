@@ -288,6 +288,9 @@ impl State {
         self.call = None;
         self.call_problem = None;
         self.redial = None;
+        self.member_outcomes = None;
+        self.volume_offer = None;
+        self.rung.clear();
         self.session = Session::SignedOut;
         self.password_form = None;
         self.connection = ConnectionState::Offline;

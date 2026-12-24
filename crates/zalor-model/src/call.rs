@@ -16,7 +16,34 @@ pub enum CallMemberState {
     Ringing,
     InCall,
     Left,
+    /// Asked to join and did not, or lost.
+    Failed(CallMemberOutcome),
 }
+
+/// Why a member of a group call did not join, or dropped out.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CallMemberOutcome {
+    Busy,
+    Declined,
+    NoAnswer,
+    Unreachable,
+    Unsupported,
+    Blocked,
+    LostConnection,
+    NotJoined,
+}
+
+/// A group call we made that ended with nobody joining: why, per person.
+#[derive(Clone, PartialEq, Eq)]
+pub struct MemberOutcomes {
+    pub conv: ConvId,
+    /// Name (may be empty) and why.
+    pub members: Vec<(String, CallMemberOutcome)>,
+}
+
+zalo_redact::redacted_debug!(
+    struct MemberOutcomes { conv }
+);
 
 /// One member of a group call (never us).
 #[derive(Clone, PartialEq, Eq)]
@@ -59,7 +86,13 @@ impl GroupCall {
             .filter(|m| m.state == CallMemberState::InCall)
     }
 
-    /// The members shown as tiles: everyone not gone.
+    /// The members who are in the call or being asked into it.
+    pub fn present(&self) -> impl Iterator<Item = &CallMember> {
+        self.tiles()
+            .filter(|m| !matches!(m.state, CallMemberState::Failed(_)))
+    }
+
+    /// The members shown as tiles: everyone not gone, and those who did not make it.
     pub fn tiles(&self) -> impl Iterator<Item = &CallMember> {
         self.members
             .iter()
@@ -125,6 +158,10 @@ pub enum CallCommand {
     SilenceMember { uid: u32, on: bool },
     /// Hold or resume the running 1-1 call.
     Hold { on: bool },
+    /// Play the running call louder.
+    BoostVolume,
+    /// Show our camera's picture for the check in Settings > Calls, or stop. No call.
+    TestCamera { on: bool },
 }
 
 /// The most people in a group call, us included.
@@ -205,6 +242,8 @@ pub enum CallUpdate {
     Link { call_id: u32, link: CallLink },
     /// The 1-1 call with `conv` was dropped because the media stopped arriving.
     WeakNetwork { conv: ConvId, video: bool },
+    /// The place is noisy: offer to turn the volume up.
+    Noisy { call_id: u32 },
     /// Our screen share started or stopped (or could not start).
     Sharing { call_id: u32, on: bool },
     /// A device problem to tell the user about. `refused`: the call they just asked for was
@@ -220,6 +259,7 @@ zalo_redact::redacted_debug!(
         Speaking,
         OngoingGone,
         PeerHold,
+        Noisy,
         Link,
         WeakNetwork,
         Sharing,

@@ -240,7 +240,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Mute participants on entry; "new members can read recent messages" — ✅ — the read-recent switch is in settings; STR_MUTE_PARTICIPANT is a string no PC 26.12.10 code uses, so there is nothing to mirror — — STR_MUTE_PARTICIPANT
 - [x] Mutual groups with a person — ✅ — in the profile dialog — — STR_MUTUAL_GROUP
 - [ ] Upgrade a group to a community (limits, quotas, KYC verification) — ❌ — — L — Modal COMMUNITY_UPGRADE @722462, COMMUNITY_ACCOUNT_VERIFY; `/api/group/upgrade/community`
-- [x] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — ✅ — communities are recognised: no @All for members; with the member list hidden only owner/deputies can be mentioned, listed as senders, and receipts are hidden. group calls ring the whole group: PC 26.12.10 ships "You can only call owner/admins" but no code reads it, so there is nothing to mirror — S — STR_COMMUNITY_GROUP_PRIVACY_*
+- [x] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — ✅ — communities are recognised: no @All for members; with the member list hidden only owner/deputies can be mentioned, listed as senders, and receipts are hidden. group calls ring the whole group: PC 26.12.10 ships "You can only call owner/admins" but no code reads it, so there is nothing to mirror — S — STR_COMMUNITY_GROUP_PRIVACY_* A restricted member can ring the owner and deputies.
 - [x] Community analyzer (statistics) — ✅ — owner and deputies, five weekly figures and two charts; unverified on the wire — — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
 - [ ] Group chat "waiting room" / lobby for communities — ❌ — — M — STR_COMMUNITY_GROUP_LOBBY_INFO
 - [x] Disappearing messages in groups (owner only) — ✅ — done (creator only, as `canSetTTL`) — M — STR_VANISH_ONLY_FOR_OWNER
@@ -291,14 +291,14 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] 1-1 voice call (relay), mute, hang up, ringing and incoming dialog — ✅ — unverified live — — `/api/voicecall/*`
 - [x] 1-1 video call, camera on/off, voice-only answer — ✅ — — — STR_VIDEO_CALL_*
 - [x] Screen sharing (1-1 and group) — ✅ — — — `/api/voicecall/requestsharescreen`
-- [x] Group voice and video calls, join late, member tiles — ✅ — unverified live — — `/api/voicecall/group/*`
+- [x] Group voice and video calls, join late, member tiles — ✅ — unverified live — — `/api/voicecall/group/*` Says why a member did not join (codes from Android).
 - [x] Call lines in the chat (missed, declined, duration) and call-back — ✅ — — — STR_VIDEO_CALL_CALL_BACK
 - [x] Echo cancellation, noise suppression, gain control — ✅ — — — STR_CALL_*
 - [x] Call notifications, ring in DND, pause media during calls, MPRIS, sleep inhibit — ✅ — plus for zalor — — docs/settings.md
-- [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; the PC page has no test sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
+- [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; zalor's page also checks microphone, speaker and camera before a call, which the PC page does not sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
 - [ ] Hold / resume — 🟡 — Hold button in 1-1 calls (not on a narrow video window); the incoming control's name is assumed and it has never been exercised live — S — `/api/voicecall/holdreq`, `unholdreq`; docs/re/calls.md §10.9
 - [ ] Voice call to video upgrade — ❌ — needs a capture of a phone upgrading: the keys of `requestaudio2video` are not in the PC client, which never sends it — S — `/api/voicecall/requestaudio2video`; docs/re/calls.md §9.7
-- Call history page — ⛔ — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat, as here — — docs/re/calls.md §11
+- Call history page — ⛔ (PC) — Zalo PC 26.12.10 has none (no page, modal or text; `VIDEO_CALL_SUGGEST` is the web app's "download the PC app" prompt): calls appear in their chat. zalor adds its own list (all / missed / one chat, call back) from the loaded chats' call lines — — docs/re/calls.md §11
 - [ ] Peer-to-peer media — ⛔ — relay and SFU only; needs ICE-like negotiation not captured — — docs/re/calls.md
 - [x] Call error dialogs (no microphone, no speaker, no camera, device in use) — ✅ — a call without a microphone or speaker is not placed; a device that does not open shows a dialog — — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_NO_CAMERA, STR_CALL_CRASH
 - [ ] Meetings (Zalo Meeting / Zavi: meeting id, password, list, invitations) — ⛔ — a separate product with its own service — — STR_MEETING_*, STR_ZAVI_*

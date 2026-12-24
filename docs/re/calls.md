@@ -870,7 +870,9 @@ Android transport, and nothing shows what the PC session sends or receives for t
   then asks the user. Accept, decline and camera state are 421: `i32 peerId, i32 callId,
   i32 type (1 on, 0 off), u16 len + string, i32 reason` (10 accepted, 11 rejected, 13 camera
   toggle, 15 blocked). Gate `enableA2V` (401 reply and incoming request). The PC's table has
-  12056 `requestaudio2video` with no wrapper, so its params are unknown.
+  12056 `requestaudio2video` with no wrapper, so its params are unknown. zalor has only the rules of the exchange
+  (`zalo_call::upgrade`: 30 s to answer, 60 s for the prompt, no camera before agreement, tested
+  between two peers), with no wire behind it and no button.
 - **New relay mid-call:** 440 / 441 `{id, extraData}`; group ZRTP change 418 / 419
   `{sessId, servers[]}`; 447 updates `zrtcConfig`.
 - **Partner device trouble:** 448 `{id, err_type, err_code}`.
@@ -879,6 +881,28 @@ Android transport, and nothing shows what the PC session sends or receives for t
   u16 len + data, u16 len + partners`; `data` = `{rtpAddress, rtcpAddress, rtpAddressIPv6,
   rtcpAddressIPv6, data:"{hostCall, maxUsers, groupName, groupAvatar, groupId}"}` (the shape
   zalor's 12435 already sends).
+
+### 10.12 Why a member did not join
+
+Read from Zalo Android 26.12.01 (`hat.t` / `hat.u`, `o9t`, `aat`, `wma`, `b630`), **[V-android]**,
+never seen on the PC session; that the PC `voip` controls carry the same `status` is **[I]**.
+
+- **`group_answer` `status`** (Android cmd 454): 0 joined, 1 busy, 3 declined (what 12436 sends to
+  decline), 5 their connection failed.
+- **`group_end_call` `status`** (cmd 455): 1 their connection failed, anything else: left.
+- **`failedId`** in the answers of 12433 / 12434 / 12435: an object `{zalo id: code}`: -1000
+  unreachable, -102 their app has no group calls, -101 blocked; any other code shows nothing on
+  Android. jadx prints these branches inverted (as written the "blocked" one could not be reached),
+  so the pairing was checked in the bytecode (`dexdump` of `wma`: `if-eq` on -1000, -102, -101,
+  each jumping to its own text). -1000 also marks every invitee of an add request that failed.
+- **Ring time out** (`aat`): a member never rung (`callState` 1) is unreachable, a rung one did
+  not answer.
+
+zalor (`MemberOutcome`): the tile says why (a code not listed above: only "did not join"), with
+"Ring again" (12435; not after a block or an unsupported app, at most three times per person in a
+call, and only the owner and deputies where the member list is hidden); when nobody at all joined,
+the reasons stay in the conversation until closed. zalor does not send `status` 1 itself while
+busy (what Android sends then was not read).
 
 ## 11. Parts not implemented
 

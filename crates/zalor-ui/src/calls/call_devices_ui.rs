@@ -10,16 +10,20 @@
 //! camera preview in the PC page.
 //!
 //! The choice lives in [`zalor_audio::devices`]; this module reads it from, and writes it to,
-//! `call_devices.json` in the config directory. The device lists are re-read every few seconds
+//! `call_devices.json` in the config directory. zalor adds a check before a call
+//! (`crate::calls::device_test`). The device lists are re-read every few seconds
 //! while the page is open, so a plugged or unplugged device shows up without reopening it.
 
+use crate::components::button::Button;
 use crate::tokens::text;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use egui::{RichText, Ui};
 use zalor_audio::devices::{self, CallDevices};
+use zalor_model::VideoFeed;
 
+use crate::calls::device_test::{DeviceTest, Has};
 use crate::components::dropdown::Dropdown;
 use crate::components::section::card;
 use crate::components::switch;
@@ -88,6 +92,7 @@ pub(crate) struct PageState {
     lists: Arc<Mutex<Option<Lists>>>,
     shown: Lists,
     asked: Option<Instant>,
+    pub(crate) test: DeviceTest,
 }
 
 impl PageState {
@@ -169,7 +174,7 @@ fn picker(
 const PICKER_WIDTH: f32 = 320.0;
 
 /// The Calls page.
-pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState) {
+pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState, feed: &VideoFeed) {
     state.refresh();
     ui.ctx().request_repaint_after(REFRESH);
     let p = theme::palette(ui);
@@ -177,6 +182,10 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState) {
     let before = d.clone();
     let lists = state.shown.clone();
 
+    // Phones have no rail with its Tools menu: the history is reached from here too.
+    if Button::secondary(t("calls.history")).show(ui).clicked() {
+        crate::calls::history::request(ui.ctx());
+    }
     card(ui, t("calls.microphone"), |ui| {
         if let Some(c) = picker(
             ui,
@@ -217,6 +226,12 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState) {
             d.camera = c;
         }
     });
+    let has = Has {
+        mic: !lists.mics.is_empty(),
+        speaker: !lists.speakers.is_empty(),
+        camera: !lists.cameras.is_empty(),
+    };
+    state.test.show(ui, feed, has);
     ui.label(
         RichText::new(t("calls.note"))
             .size(text::CAPTION)

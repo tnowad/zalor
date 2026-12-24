@@ -82,11 +82,13 @@ impl UiApp {
                 .state()
                 .call()
                 .filter(|c| VideoView::staged(c) && c.phase != zalor_model::CallPhase::Incoming)
+                .filter(|_| !self.video.popped())
             {
                 let call = call_bar::shown(core.state(), call.clone());
                 self.video.show_mini(ui.ctx(), &call, time_fmt::now());
             }
         }
+        self.call_window(ui.ctx(), core);
         if self.dialog.is_some()
             && let Some(desktop) = &mut self.desktop
         {
@@ -104,6 +106,7 @@ impl UiApp {
             backup: &self.backup_status,
             storage: &self.storage_status,
             page: &mut self.settings_page,
+            video: core.video(),
         };
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
             if let DialogAction::Backup(request) = action {
@@ -133,6 +136,10 @@ impl UiApp {
             } else {
                 Self::dialog_action(core, &action);
             }
+        }
+        let in_call = core.state().call().is_some();
+        if let Some(on) = self.settings_page.calls.test.end_frame(in_call) {
+            core.dispatch(Command::Call(zalor_model::CallCommand::TestCamera { on }));
         }
         match self.settings_page.ownerless.request.take() {
             Some(ownerless::Request::Claim) => self.claim_ownerless(),
@@ -190,6 +197,7 @@ impl UiApp {
             self.section = Section::Messages;
         }
         self.tools_ui.show(&ctx, core);
+        self.call_history_ui(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
         crate::backdrop_ui::show(&ctx, &mut self.app_prefs);
         if let Some((conv, msg)) = self.collections.show(&ctx, core) {
@@ -211,6 +219,7 @@ impl UiApp {
         match tool {
             crate::rail::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
             crate::rail::Tool::AutoReply => crate::autoreply_ui::request(ctx),
+            crate::rail::Tool::CallHistory => self.call_history.open(),
             crate::rail::Tool::Labels => {
                 // The label dialog is drawn with the chat list.
                 self.section = Section::Messages;
@@ -218,6 +227,28 @@ impl UiApp {
                 self.chat_list.open_labels();
             }
         }
+    }
+
+    fn call_history_ui(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        use crate::calls::history::HistoryAction;
+        let Some(action) = self.call_history.show(ctx, core.state()) else {
+            return;
+        };
+        let (conv, video) = match action {
+            HistoryAction::Open(conv) => (conv, None),
+            HistoryAction::CallBack { conv, video } => (conv, Some(video)),
+        };
+        self.dialog = None;
+        self.leave(
+            core,
+            Leave::chat(conv.clone(), None, Some(Section::Messages)),
+        );
+        let call = match video {
+            Some(true) => core.state_mut().start_video_call(&conv),
+            Some(false) => core.state_mut().start_call(&conv),
+            None => None,
+        };
+        core.dispatch_all(call);
     }
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).

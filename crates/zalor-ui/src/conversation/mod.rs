@@ -245,7 +245,8 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         }
     }
 
-    let restricted = state.community_restricted(&c.id);
+    // Nobody to ring: a community hides its members and names no owner or deputy to us.
+    let restricted = state.community_restricted(&c.id) && state.callable_admins(&c.id).is_empty();
     actions.extend(header_buttons(
         ui, state, direct, &tools, restricted, chrome,
     ));

@@ -121,7 +121,7 @@ pub use app_prefs::{
     AccessPrefs, AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice,
 };
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
-pub use calls::{CallControls, call_controls, set_call_controls};
+pub use calls::{CallControls, call_controls, set_call_controls, set_picture_in_picture};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;

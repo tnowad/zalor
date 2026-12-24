@@ -49,6 +49,7 @@ use zalo_call::signal::{CallKind, PeerEnd, PeerMedia, VoipControl};
 use zalo_call::video::{VideoPlan, plan_from_zrtc_config};
 use zalo_call_media::codec::EncoderConfig;
 use zalo_call_media::jitter::JitterConfig;
+use zalo_call_media::loudness::NoiseWatch;
 use zalo_call_media::video::EncodedFrame;
 use zalo_call_media::video::pipeline::SenderConfig;
 use zalo_call_media::{
@@ -68,6 +69,7 @@ mod group;
 pub(super) mod group_cards;
 mod input;
 mod relay;
+mod route;
 mod signal;
 pub use group::{GroupInput, prepare_group_dial};
 use group::{GroupShare, GroupState, Sig, SigCmd};
@@ -93,6 +95,10 @@ pub enum CallInput {
     /// Hold or resume the 1-1 call.
     Hold(bool),
     /// Our camera on or off (video calls; before answering, it answers without the camera).
+    /// Play the running call louder.
+    BoostVolume,
+    /// The settings' camera check.
+    TestCamera(bool),
     Camera(bool),
     /// Group calls: dial or join.
     Group(GroupInput),
@@ -123,6 +129,10 @@ struct Audio {
     /// Echo cancellation, noise suppression and gain control of the microphone; the speaker's
     /// frames are its echo reference.
     apm: AudioProcessor,
+    devices: audio::Devices,
+    noise: NoiseWatch,
+    /// The user turned the volume up.
+    boosted: bool,
 }
 
 /// The relay session (its socket is [`CallDriver::socket`]).
@@ -171,6 +181,7 @@ struct Current {
 pub type ConvFor = fn(&str) -> ConvId;
 
 /// The call task's state.
+#[expect(clippy::struct_excessive_bools, reason = "independent switches")]
 pub struct CallDriver<A> {
     engine: CallEngine,
     imei: String,
@@ -180,6 +191,8 @@ pub struct CallDriver<A> {
     audio_io: A,
     media: Option<Media>,
     socket: Option<UdpSocket>,
+    /// Which way `socket` sends, to notice a network change.
+    route: route::Route,
     /// The 20 ms audio clock, while audio runs.
     ticker: Option<Interval>,
     muted: bool,
@@ -193,6 +206,8 @@ pub struct CallDriver<A> {
     camera_io: Box<dyn CameraIo>,
     /// Our camera, as the user wants it (video calls).
     camera_on: bool,
+    /// The camera runs for the settings' check, not for a call.
+    testing_camera: bool,
     /// The video plan of the negotiated call (video calls).
     video_plan: Option<VideoPlan>,
     video: Option<Video>,
@@ -302,6 +317,7 @@ impl<A: AudioIo> CallDriver<A> {
             audio_io,
             media: None,
             socket: None,
+            route: route::Route::default(),
             ticker: None,
             muted: false,
             held: false,
@@ -318,6 +334,7 @@ impl<A: AudioIo> CallDriver<A> {
                 tint: 0,
             }),
             camera_on: false,
+            testing_camera: false,
             video_plan: None,
             video: None,
             video_errors_tx,
@@ -435,6 +452,9 @@ impl<A: AudioIo> CallDriver<A> {
                 }
                 Step::AudioError(Some(e)) => {
                     log::warn!("call audio: {e}");
+                    if self.repairs_audio(&e, now) {
+                        continue;
+                    }
                     match audio_problem(&e) {
                         Some(problem) => self.problem(problem, false),
                         None => self.emit(ClientEvent::Error {
@@ -477,6 +497,7 @@ impl<A: AudioIo> CallDriver<A> {
                 Step::Response(None) | Step::AudioError(None) | Step::VideoError(None) => {}
             }
             self.pump(now);
+            self.end_test_for_call();
         }
         // Signed out or quitting: end the call properly, then let the last signals go.
         if self.engine.call_id().is_some() || self.group.is_active() {

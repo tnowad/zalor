@@ -247,3 +247,33 @@ async fn screen_share_replaces_the_camera_and_tells_the_peer() {
     rig.inputs.send(CallInput::HangUp).unwrap();
     rig.until(is_ended).await;
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn the_camera_check_does_not_outlive_into_a_voice_call() {
+    let mut rig = Rig::new().await;
+    let generation = |rig: &Rig| rig.feed.latest(VideoSource::Local).0;
+    rig.inputs.send(CallInput::TestCamera(true)).unwrap();
+    assert!(
+        wait_for(&mut rig, 5, |r| r
+            .feed
+            .latest(VideoSource::Local)
+            .1
+            .is_some())
+        .await
+    );
+    // A voice call rings while the window draws nothing, so the check is never ended by it.
+    incoming(&rig, 77);
+    rig.until(phase_is(CallPhase::Incoming)).await;
+    assert!(
+        wait_for(&mut rig, 5, |r| r
+            .feed
+            .latest(VideoSource::Local)
+            .1
+            .is_none())
+        .await,
+        "the camera still runs"
+    );
+    let after = generation(&rig);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    assert_eq!(generation(&rig), after);
+}

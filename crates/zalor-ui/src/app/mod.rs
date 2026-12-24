@@ -148,6 +148,7 @@ pub struct UiApp {
     auto_reply: crate::autoreply_ui::AutoReplyUi,
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
     tools_ui: crate::rail::ToolsUi,
+    call_history: crate::calls::history::CallHistory,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
     /// The collections dialog ([`crate::collections_ui`]).
@@ -313,6 +314,7 @@ impl UiApp {
             todo: crate::todo_ui::TodoUi::default(),
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::rail::ToolsUi::default(),
+            call_history: crate::calls::history::CallHistory::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
             collections: crate::collections_ui::CollectionsUi::default(),
             copy_toast: crate::components::toast::Toast::default(),
@@ -672,6 +674,11 @@ impl UiApp {
             &self.app_prefs.mute_exceptions,
             self.app_prefs.notify.muted_mentions,
         );
+        if self.picture_in_picture(ui, &mut core) {
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
@@ -842,6 +849,7 @@ impl UiApp {
     /// What is drawn without an account.
     fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         self.dialog = None;
+        self.call_history.close();
         // Its chats are the account that left.
         self.drop_send_to();
         // Not while the session is still being restored: that is when a tap on a notification
@@ -926,6 +934,7 @@ impl UiApp {
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
+        self.call_history.close();
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted
@@ -989,6 +998,10 @@ impl eframe::App for UiApp {
                     self.draw(ui);
                 }
             }
+        }
+        if !self.lifecycle.is_open() {
+            let ctx = ui.ctx().clone();
+            self.call_window_from_tray(&ctx);
         }
         self.note_window_frame();
     }

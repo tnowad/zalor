@@ -1,8 +1,8 @@
 //! The server's controls and answers, and the timers.
 
 use super::{
-    GroupCallEngine, GroupEndReason, GroupEvent, GroupMediaCommand, GroupOutput, MemberState,
-    Share, State, answer_signal, incoming_current, share_signal, wire_state,
+    GroupCallEngine, GroupEndReason, GroupEvent, GroupMediaCommand, GroupOutput, MemberOutcome,
+    MemberState, Share, State, answer_signal, incoming_current, share_signal, wire_state,
 };
 use crate::group::{
     GroupCommand, GroupControl, GroupInvite, GroupRequestCallResponse, GroupSignal, ping_error,
@@ -48,18 +48,26 @@ impl GroupCallEngine {
                     MemberState::Ringing
                 };
                 self.upsert(who, now, |m| {
-                    if m.state != MemberState::InCall || in_call {
+                    // A late broadcast does not bring back someone who declined.
+                    let failed = matches!(m.state, MemberState::Failed(_)) && !in_call;
+                    if !failed && (m.state != MemberState::InCall || in_call) {
                         m.state = state;
                     }
                     m.muted = muted;
                     m.camera_on = camera_on;
                 });
             }
-            GroupControl::Answer { who, .. } => {
+            GroupControl::Answer { who, status, .. } => {
                 if incoming && (who == 0 || who == local) {
                     self.finish(GroupEndReason::HandledElsewhere, false, now);
                 } else if who != 0 && who != local {
-                    self.upsert(who, now, |m| m.state = MemberState::InCall);
+                    if status == 0 {
+                        self.upsert(who, now, |m| m.state = MemberState::InCall);
+                    } else if let Some(outcome) = MemberOutcome::from_answer_status(status) {
+                        // Someone we had only a Zalo id for gets the UID first.
+                        self.upsert(who, now, |_| {});
+                        self.member_failed(who, outcome, now);
+                    }
                 }
             }
             GroupControl::RingRing { who, .. } if who != 0 && who != local => {
@@ -68,6 +76,11 @@ impl GroupCallEngine {
                         m.state = MemberState::Ringing;
                     }
                 });
+            }
+            GroupControl::EndCall { who, status: 1, .. }
+                if who != 0 && who != local && !(incoming && who == host) =>
+            {
+                self.member_failed(who, MemberOutcome::LostConnection, now);
             }
             GroupControl::EndCall { who, .. } | GroupControl::Cancel { who, .. } => {
                 if incoming && (who == 0 || who == host || who == local) {
@@ -118,6 +131,7 @@ impl GroupCallEngine {
                 if !r.to_ids.is_empty() {
                     self.bind_invitees(&r.to_ids, &r);
                 }
+                self.fail_invitees(&r.failed, now);
             }
             GroupCommand::Ping => {
                 let Some(c) = &self.current else { return };
@@ -200,6 +214,7 @@ impl GroupCallEngine {
         c.state = State::Preparing;
         self.bind_invitees(&r.to_ids, &r);
         self.negotiate();
+        self.fail_invitees(&r.failed, now);
     }
 
     /// The SFU answered our `InitZRTP` (`Some`: the server in use) or nobody did.
@@ -251,6 +266,13 @@ impl GroupCallEngine {
         self.broadcast();
         self.emit_phase();
         self.emit_members();
+        // Everyone we asked already refused (12433's `failedId`): do not ring an empty room.
+        let empty = self.current.as_ref().is_some_and(|c| {
+            c.caller && !c.members.is_empty() && c.members.iter().all(|m| m.state.is_gone())
+        });
+        if empty {
+            self.check_empty(now);
+        }
     }
 
     /// Wall-clock milliseconds when the media started (12446 `joinTime`).
@@ -330,6 +352,8 @@ impl GroupCallEngine {
         for id in expired {
             self.drop_ongoing(id);
         }
+        // Our own unanswered call: everyone gets an outcome, then check_empty leaves.
+        self.expire_ringing(now);
         let Some(c) = &mut self.current else { return };
         if c.ring_deadline.is_some_and(|d| now >= d) {
             c.ring_deadline = None;
@@ -343,6 +367,18 @@ impl GroupCallEngine {
             }
             if c.caller && !c.answered {
                 self.leave(GroupEndReason::NoAnswer, now);
+                return;
+            }
+        }
+        let Some(c) = &mut self.current else { return };
+        if let Some(moved) = c.moved_at
+            && now >= moved + self.config.media_idle
+        {
+            c.moved_at = None;
+            let followed = self.last_media_rx.is_some_and(|t| t > moved);
+            // With nobody else left there is nothing to hear.
+            if !followed && c.members.iter().any(|m| m.state == MemberState::InCall) {
+                self.finish(GroupEndReason::PingFailed, true, now);
                 return;
             }
         }

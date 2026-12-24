@@ -2,6 +2,8 @@
 #![allow(clippy::wildcard_imports, reason = "one module kept in several files")]
 
 use super::*;
+use crate::calls::pop_out::PopOut;
+use crate::shell::ShellRequest;
 use crate::tokens::pad;
 
 impl UiApp {
@@ -284,10 +286,16 @@ impl UiApp {
                 time_fmt::now(),
                 self.video.preview(),
             ),
-            None => {
-                call_bar::ongoing(ui, core.state()).or_else(|| call_bar::redial(ui, core.state()))
-            }
+            None => call_bar::ongoing(ui, core.state())
+                .or_else(|| call_bar::redial(ui, core.state()))
+                .or_else(|| call_bar::outcomes(ui, core.state())),
         };
+        let action = action.or_else(|| {
+            core.state()
+                .volume_offer()
+                .then(|| call_bar::volume_offer(ui))
+                .flatten()
+        });
         if let Some(action) = action {
             if action == CallAction::LeaveVoiceMessage
                 && let Some(conv) = core.state().active().cloned()
@@ -307,6 +315,12 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::PopOut {
+            if let Some(call) = core.state().call() {
+                self.video.pop_out(call);
+            }
+            return;
+        }
         if action == CallAction::Snapshot {
             send_snapshot(core);
             return;
@@ -323,8 +337,14 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers | CallAction::Snapshot => None,
+            CallAction::OpenAddMembers | CallAction::Snapshot | CallAction::PopOut => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
+            CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
+            CallAction::Volume(turn_up) => state.answer_volume_offer(turn_up),
+            CallAction::DismissOutcomes => {
+                state.dismiss_member_outcomes();
+                None
+            }
             CallAction::CallAgain => state.call_again(),
             CallAction::LeaveVoiceMessage | CallAction::DismissCallAgain => {
                 state.dismiss_redial();
@@ -351,6 +371,61 @@ impl UiApp {
             self.call_action(core, action);
         }
         true
+    }
+
+    /// In picture in picture a running call is all there is to draw.
+    pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        if !crate::calls::picture_in_picture() {
+            return false;
+        }
+        let Some(call) = core.state().call().cloned() else {
+            // The call ended and the window is about to go: chats never float over other apps.
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(crate::tokens::overlay::STAGE))
+                .show(ui, |_| {});
+            return true;
+        };
+        self.video.sync(ui.ctx(), Some(&call), core.video());
+        let private = self.lock.is_locked() || crate::app_lock_ui::is_locked();
+        let call = call_bar::shown(core.state(), call);
+        self.video
+            .show_picture_in_picture(ui, &call, time_fmt::now(), private);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+        true
+    }
+
+    /// The call's own small window, while it is popped out.
+    pub(super) fn call_window(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let Some(call) = core.state().call().cloned() else {
+            return;
+        };
+        let call = call_bar::shown(core.state(), call);
+        match self.video.show_pop_out(ctx, &call, time_fmt::now()) {
+            PopOut::Stay => {}
+            PopOut::Do(action) => self.call_action(core, action),
+            PopOut::Close => {
+                let (effects, _) = self.lifecycle.request(ShellRequest::Show);
+                self.apply_effects(ctx, effects);
+            }
+        }
+    }
+
+    /// The small window outlives a main window closed to the tray: nothing else would show the
+    /// call. A locked app shows none, as with a window.
+    pub(super) fn call_window_from_tray(&mut self, ctx: &egui::Context) {
+        if !self.video.popped() || self.lock.is_locked() {
+            return;
+        }
+        let model = self.model.clone();
+        let mut core = model.lock();
+        let call = core.state().call().cloned();
+        self.video.sync(ctx, call.as_ref(), core.video());
+        if self.video.popped() {
+            self.call_window(ctx, &mut core);
+            // The duration counts on.
+            ctx.request_repaint_after(std::time::Duration::from_millis(500));
+        }
     }
 
     /// What the image viewer's buttons ask for.

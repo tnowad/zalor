@@ -318,6 +318,7 @@ fn group_controls_round_trip() {
         GroupControl::Answer {
             call_id: Some(1),
             who: 5,
+            status: 0,
         },
         GroupControl::Broadcast {
             call_id: Some(1),
@@ -448,6 +449,7 @@ fn outgoing_call_rings_connects_and_tracks_members() {
         GroupControl::Answer {
             call_id: Some(1_500_000_000),
             who: 222,
+            status: 0,
         },
         false,
         t0,
@@ -612,6 +614,7 @@ fn incoming_call_taken_elsewhere_or_cancelled() {
         GroupControl::Answer {
             call_id: Some(5),
             who: 222_222_222,
+            status: 0,
         },
         false,
         t0,
@@ -719,11 +722,14 @@ fn invite_more_members() {
     e.answer(true, t0).unwrap();
     e.on_prepared(Some(server()), t0);
     drain(&mut e);
-    e.invite(vec![Invitee {
-        zalo_id: "900".into(),
-        name: "New".into(),
-        avatar: String::new(),
-    }])
+    e.invite(
+        vec![Invitee {
+            zalo_id: "900".into(),
+            name: "New".into(),
+            avatar: String::new(),
+        }],
+        t0,
+    )
     .unwrap();
     let out = drain(&mut e);
     let GroupOutput::Signal(s @ GroupSignal::AddUser { .. }) = &out[0] else {
@@ -737,11 +743,14 @@ fn invite_more_members() {
         &(None, "New".into(), MemberState::Calling)
     );
     // Someone already being rung is not rung twice.
-    e.invite(vec![Invitee {
-        zalo_id: "900".into(),
-        name: "New".into(),
-        avatar: String::new(),
-    }])
+    e.invite(
+        vec![Invitee {
+            zalo_id: "900".into(),
+            name: "New".into(),
+            avatar: String::new(),
+        }],
+        t0,
+    )
     .unwrap();
     assert!(drain(&mut e).is_empty());
 }
@@ -1117,4 +1126,177 @@ fn a_refused_join_is_offered_again_unless_the_call_is_over() {
     e.offer_card(card(5), t0);
     e.end_card(5);
     assert!(e.ongoing().is_empty());
+}
+
+/// A call of ours, ringing An (222) and Binh (333), with the media up.
+fn ringing_two(t0: Instant) -> GroupCallEngine {
+    let mut e = GroupCallEngine::new(GroupCallConfig::default());
+    e.dial(info(), invitees(), CallKind::Voice, 1_500_000_000, t0)
+        .unwrap();
+    let answer = json!({
+        "hostCall": 111, "callSetting": setting(KEY).to_value().to_string(),
+        "toId": [222, 333], "noise": ["100", "200"]
+    });
+    e.on_response(GroupCommand::RequestCall, &answer, t0);
+    e.on_prepared(Some(server()), t0);
+    drain(&mut e);
+    e
+}
+
+fn answer_control(who: u32, status: i64) -> GroupControl {
+    GroupControl::Answer {
+        call_id: Some(1_500_000_000),
+        who,
+        status,
+    }
+}
+
+fn states(e: &GroupCallEngine) -> Vec<MemberState> {
+    e.members().iter().map(|m| m.state).collect()
+}
+
+#[test]
+fn answers_that_are_not_a_join_name_why() {
+    use zalo_call::group_call::MemberOutcome as O;
+    let t0 = Instant::now();
+    let mut e = ringing_two(t0);
+    e.on_control(answer_control(222, 1), false, t0);
+    assert_eq!(
+        states(&e),
+        vec![MemberState::Failed(O::Busy), MemberState::Calling]
+    );
+    // A late state broadcast does not bring them back to ringing.
+    e.on_control(
+        GroupControl::Broadcast {
+            call_id: Some(1_500_000_000),
+            who: 222,
+            in_call: false,
+            muted: false,
+            camera_on: false,
+        },
+        false,
+        t0,
+    );
+    assert_eq!(states(&e)[0], MemberState::Failed(O::Busy));
+    // The last one declines: nobody is left, the call is over.
+    e.on_control(answer_control(333, 3), false, t0);
+    let out = drain(&mut e);
+    assert_eq!(ended(&out), Some(GroupEndReason::NoAnswer));
+    assert!(signals(&out).contains(&GroupCommand::Cancel));
+}
+
+#[test]
+fn a_lost_connection_is_not_a_plain_leave() {
+    use zalo_call::group_call::MemberOutcome as O;
+    let t0 = Instant::now();
+    let mut e = ringing_two(t0);
+    e.on_control(answer_control(222, 0), false, t0);
+    e.on_control(answer_control(333, 0), false, t0);
+    e.on_control(
+        GroupControl::EndCall {
+            call_id: Some(1_500_000_000),
+            who: 222,
+            status: 1,
+        },
+        false,
+        t0,
+    );
+    assert_eq!(
+        states(&e),
+        vec![MemberState::Failed(O::LostConnection), MemberState::InCall]
+    );
+}
+
+#[test]
+fn members_who_ring_too_long_get_an_outcome() {
+    use zalo_call::group_call::MemberOutcome as O;
+    let t0 = Instant::now();
+    let mut e = ringing_two(t0);
+    let at = t0 + Duration::from_secs(1);
+    e.on_control(answer_control(222, 0), false, at);
+    e.on_control(
+        GroupControl::RingRing {
+            call_id: Some(1_500_000_000),
+            who: 333,
+        },
+        false,
+        at,
+    );
+    drain(&mut e);
+    e.handle_timeout(t0 + Duration::from_secs(59));
+    assert_eq!(states(&e)[1], MemberState::Ringing);
+    e.handle_timeout(t0 + Duration::from_secs(60));
+    assert_eq!(states(&e)[1], MemberState::Failed(O::NoAnswer));
+    assert_eq!(states(&e)[0], MemberState::InCall);
+    // Ringing them again starts over.
+    let mut again = invitees();
+    again.remove(0);
+    let later = t0 + Duration::from_secs(70);
+    e.invite(again, later).unwrap();
+    assert_eq!(states(&e)[1], MemberState::Calling);
+    e.handle_timeout(later + Duration::from_secs(60));
+    assert_eq!(states(&e)[1], MemberState::Failed(O::Unreachable));
+}
+
+#[test]
+fn people_the_server_could_not_ring_are_named() {
+    use zalo_call::group_call::MemberOutcome as O;
+    let t0 = Instant::now();
+    let mut e = GroupCallEngine::new(GroupCallConfig::default());
+    e.dial(info(), invitees(), CallKind::Voice, 1_500_000_000, t0)
+        .unwrap();
+    let answer = json!({
+        "hostCall": 111, "callSetting": setting(KEY).to_value().to_string(),
+        "failedId": {"100": -101, "200": -102}
+    });
+    e.on_response(GroupCommand::RequestCall, &answer, t0);
+    assert_eq!(
+        states(&e),
+        vec![
+            MemberState::Failed(O::Blocked),
+            MemberState::Failed(O::Unsupported)
+        ]
+    );
+    drain(&mut e);
+    // Nobody to ring: the call ends as soon as the media is up.
+    e.on_prepared(Some(server()), t0);
+    assert_eq!(ended(&drain(&mut e)), Some(GroupEndReason::NoAnswer));
+}
+
+#[test]
+fn a_call_whose_media_does_not_follow_a_new_network_ends() {
+    let t0 = Instant::now();
+    let at = |s| t0 + Duration::from_secs(s);
+    let moved = |follows: bool| {
+        let mut e = ringing_two(t0);
+        e.on_control(answer_control(222, 0), false, t0);
+        e.note_media(at(1));
+        e.network_moved(at(2));
+        drain(&mut e);
+        if follows {
+            e.note_media(at(5));
+        }
+        e.handle_timeout(at(11));
+        assert_eq!(ended(&drain(&mut e)), None, "too soon");
+        e.handle_timeout(at(12));
+        ended(&drain(&mut e))
+    };
+    assert_eq!(moved(false), Some(GroupEndReason::PingFailed));
+    assert_eq!(moved(true), None);
+    // Nothing was arriving before the change: nothing to wait for.
+    let mut e = ringing_two(t0);
+    e.on_control(answer_control(222, 0), false, t0);
+    e.network_moved(at(2));
+    drain(&mut e);
+    e.handle_timeout(at(30));
+    assert_eq!(ended(&drain(&mut e)), None);
+}
+
+#[test]
+fn a_refusal_code_that_was_not_read_gives_no_reason() {
+    use zalo_call::group_call::MemberOutcome as O;
+    assert_eq!(O::from_failed_code(-1000), O::Unreachable);
+    assert_eq!(O::from_failed_code(-101), O::Blocked);
+    assert_eq!(O::from_failed_code(-102), O::Unsupported);
+    assert_eq!(O::from_failed_code(-7), O::NotJoined);
 }
