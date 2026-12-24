@@ -64,6 +64,13 @@ pub enum DialogAction {
     )]
     Export,
     /// Turn to another page of Settings (a link on a page). Done by the dialog itself.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(
+            dead_code,
+            reason = "its one link is to the export, which is not on the web"
+        )
+    )]
     ShowPage(Page),
     /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
     Storage(crate::StorageJob),
