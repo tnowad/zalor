@@ -39,7 +39,7 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 - [ ] Mute one participant locally; remove a participant (host) — ❌ — native calls exist; a visible menu item was not confirmed — S — yes — `group_call_peer_mute_partner_audio`, `group_call_peer_kick_partner` — left: local mute done (right-click a tile); removing a member has no known request.
 - [x] Per-member outcome notices (busy, declined, no answer, unreachable, unsupported, blocked, lost connection) — ✅ — on the member's tile with "Ring again", and in the conversation when nobody joined; codes read from Android, unverified on the PC session (`docs/re/calls.md` §10.12) — S — yes — str_call_partner_*_incall_noti_text
 - [ ] "Turn camera on when joining?" preview — 🟡 — zalor previews on the incoming prompt, not on join from the banner — S — yes — str_gc_preview_camera_* — left: the banner has 'Join' and 'Join with video'; no preview before joining.
-- [ ] Communities: may call only owner / deputies — ❌ — same as parity — S — yes — str_hide_members_group_call_for_other — left: not done: belongs with the community settings, which zalor does not read yet.
+- [x] Communities: may call only owner / deputies — ✅ — a member of a community with a hidden member list rings the owner and deputies only — S — yes — str_hide_members_group_call_for_other
 
 ## C. Notifications
 

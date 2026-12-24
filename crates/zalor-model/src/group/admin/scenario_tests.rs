@@ -685,10 +685,16 @@ fn a_community_that_hides_its_members_keeps_calls_for_admins() {
             },
         ));
         assert_eq!(s.community_restricted(&conv()), restricted, "{me}");
-        assert_eq!(
-            s.start_group_call(&conv(), false).is_none(),
-            restricted,
-            "{me}"
-        );
+        // A restricted member rings the owner and the deputy, nobody else.
+        let Some(Command::Call(crate::CallCommand::StartGroupCall { invitees, .. })) =
+            s.start_group_call(&conv(), false)
+        else {
+            panic!("{me}: no call");
+        };
+        if restricted {
+            let mut invitees: Vec<&str> = invitees.iter().map(crate::UserId::as_str).collect();
+            invitees.sort_unstable();
+            assert_eq!(invitees, ["d", "o"]);
+        }
     }
 }

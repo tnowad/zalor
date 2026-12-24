@@ -33,7 +33,10 @@ impl State {
     /// Calls group `conv` (voice, or video). `None` when a call runs or `conv` is no group.
     pub fn start_group_call(&mut self, conv: &ConvId, video: bool) -> Option<Command> {
         self.account()?;
-        if self.call.is_some() || self.community_restricted(conv) {
+        let restricted = self.community_restricted(conv);
+        // With the member list hidden, only the owner and the deputies can be rung.
+        let admins = self.callable_admins(conv);
+        if self.call.is_some() || (restricted && admins.is_empty()) {
             return None;
         }
         let c = self.conversations.get(conv)?;
@@ -42,17 +45,20 @@ impl State {
         }
         let title = c.name.clone();
         let me = self.my_id().cloned();
-        let invitees: Vec<UserId> = self
-            .composer
-            .members(conv)
-            .map(|m| {
-                m.members
-                    .iter()
-                    .filter(|u| Some(*u) != me.as_ref())
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default();
+        let invitees: Vec<UserId> = if restricted {
+            admins
+        } else {
+            self.composer
+                .members(conv)
+                .map(|m| {
+                    m.members
+                        .iter()
+                        .filter(|u| Some(*u) != me.as_ref())
+                        .cloned()
+                        .collect()
+                })
+                .unwrap_or_default()
+        };
         let members = invitees
             .iter()
             .map(|u| CallMember {
@@ -119,6 +125,20 @@ impl State {
         Some(Command::Call(CallCommand::JoinGroupCall { call_id, video }))
     }
 
+    /// The owner and deputies of `conv` other than the account: whom a member of a community
+    /// with a hidden member list may call ("Bạn chỉ có thể gọi cho trưởng/phó nhóm").
+    pub fn callable_admins(&self, conv: &ConvId) -> Vec<UserId> {
+        let me = self.my_id();
+        self.composer.members(conv).map_or_else(Vec::new, |m| {
+            m.owner
+                .iter()
+                .chain(&m.admins)
+                .filter(|u| Some(*u) != me)
+                .cloned()
+                .collect()
+        })
+    }
+
     /// The members of the running group call's group who can be rung into it: not us and not
     /// already there. Empty until the group's members are loaded
     /// ([`State::request_group_members`]).
@@ -130,9 +150,11 @@ impl State {
             return Vec::new();
         };
         let me = self.my_id();
+        let restricted = self.community_restricted(&c.conv);
         self.composer.members(&c.conv).map_or_else(Vec::new, |m| {
             m.members
                 .iter()
+                .filter(|u| !restricted || self.role_of(&c.conv, u).is_admin())
                 .filter(|u| Some(*u) != me && !g.present().any(|t| t.user.as_ref() == Some(*u)))
                 .cloned()
                 .collect()

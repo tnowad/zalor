@@ -12,6 +12,8 @@
 - Settings > Calls checks the microphone (level meter), the speaker (test sound) and the camera
   before a call. A call keeps going when a sound device breaks or is changed, gets a new socket
   when the network changes, and shows a poor connection over the video too.
+- In a community that hides its member list, a member can now call the owner and deputies (and
+  only them).
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
