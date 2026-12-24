@@ -5,6 +5,9 @@
 //! chunk offset stays right.
 //!
 //! What is inside the encoded pictures and sound themselves is not looked at.
+//!
+//! The pictures that go out as they are (HEIF, AVIF, JPEG XL, GIF) are cleaned by [`picture`];
+//! which a file is, its first bytes say.
 
 use std::fs::File;
 use std::io::{BufReader, Read, Seek, SeekFrom};
@@ -18,9 +21,11 @@ const MAX_ENTRIES: usize = 2_000_000;
 /// Most boxes at the top level of one file.
 const MAX_BOXES: usize = 200_000;
 
+mod picture;
+
 /// The file's details cannot be removed for certain, so it must not go out as if they had been.
 #[derive(Debug, thiserror::Error, Clone, Copy, PartialEq, Eq)]
-#[error("the video's details cannot be removed: {0}")]
+#[error("the file's details cannot be removed: {0}")]
 pub struct Unclean(&'static str);
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,6 +33,12 @@ enum Edit {
     /// The box type at this position becomes `free`.
     Free(u64),
     Zero(Range<u64>),
+    /// The range is filled with `fill`, after `stub` if that fits.
+    Put {
+        range: Range<u64>,
+        stub: &'static [u8],
+        fill: u8,
+    },
 }
 
 /// The changes that clean one file.
@@ -36,7 +47,7 @@ pub struct Plan {
     edits: Vec<Edit>,
 }
 
-/// Whether [`plan`] can clean the file at `path`. Reads only its headers.
+/// Whether [`scrub`] can clean the file at `path`. Reads only its headers.
 pub fn can_clean(path: &Path) -> bool {
     let Ok(file) = File::open(path) else {
         return false;
@@ -44,15 +55,38 @@ pub fn can_clean(path: &Path) -> bool {
     let Ok(len) = file.metadata().map(|m| m.len()) else {
         return false;
     };
-    plan(&mut BufReader::new(file), len).is_ok()
+    let mut r = BufReader::new(file);
+    let mut head = Vec::new();
+    if (&mut r).take(64).read_to_end(&mut head).is_err() {
+        return false;
+    }
+    head.starts_with(b"GIF8") || plan(&mut r, len, &head).is_ok()
 }
 
 /// Cleans the whole file held in `data`.
-pub fn scrub(data: &mut [u8]) -> Result<(), Unclean> {
+pub fn scrub(data: &mut Vec<u8>) -> Result<(), Unclean> {
+    if data.starts_with(b"GIF8") {
+        *data = picture::gif(data);
+        return Ok(());
+    }
     let len = data.len() as u64;
-    let plan = plan(&mut std::io::Cursor::new(&*data), len)?;
+    let head = data[..data.len().min(64)].to_vec();
+    let plan = plan(&mut std::io::Cursor::new(&data[..]), len, &head)?;
     plan.apply(data);
     Ok(())
+}
+
+/// The changes for the file of `len` bytes behind `r`, which starts with `head`.
+fn plan<R: Read + Seek>(r: &mut R, len: u64, head: &[u8]) -> Result<Plan, Unclean> {
+    if head.starts_with(&picture::JXL_BARE) {
+        Ok(Plan::default())
+    } else if head.get(4..8) == Some(b"JXL ") {
+        picture::jxl(r, len)
+    } else if picture::is_heif(head) {
+        picture::heif(r, len)
+    } else {
+        video(r, len)
+    }
 }
 
 impl Plan {
@@ -70,6 +104,15 @@ impl Plan {
                     let (from, to) = (at(range.start), at(range.end));
                     if from < to {
                         data[from..to].fill(0);
+                    }
+                }
+                Edit::Put { range, stub, fill } => {
+                    let (from, to) = (at(range.start), at(range.end));
+                    if from < to {
+                        data[from..to].fill(*fill);
+                        if let Some(head) = data[from..to].get_mut(..stub.len()) {
+                            head.copy_from_slice(stub);
+                        }
                     }
                 }
             }
@@ -91,21 +134,21 @@ impl Plan {
 
 /// One box: where it starts, where what it holds starts, and where it ends.
 #[derive(Debug, Clone, Copy)]
-struct Atom {
-    kind: [u8; 4],
-    start: u64,
-    body: u64,
-    end: u64,
+pub(crate) struct Atom {
+    pub(crate) kind: [u8; 4],
+    pub(crate) start: u64,
+    pub(crate) body: u64,
+    pub(crate) end: u64,
 }
 
 /// A header read into memory, and where it is in the file.
-struct Header {
-    at: u64,
-    data: Vec<u8>,
+pub(crate) struct Header {
+    pub(crate) at: u64,
+    pub(crate) data: Vec<u8>,
 }
 
 impl Header {
-    fn bytes(&self, range: Range<u64>) -> &[u8] {
+    pub(crate) fn bytes(&self, range: Range<u64>) -> &[u8] {
         let index = |v: u64| usize::try_from(v.saturating_sub(self.at)).unwrap_or(usize::MAX);
         self.data
             .get(index(range.start)..index(range.end))
@@ -113,7 +156,7 @@ impl Header {
     }
 
     /// The boxes inside `parent`, which must fill it (up to a few bytes of padding).
-    fn children(&self, parent: &Atom) -> Result<Vec<Atom>, Unclean> {
+    pub(crate) fn children(&self, parent: &Atom) -> Result<Vec<Atom>, Unclean> {
         let mut out = Vec::new();
         let mut at = parent.body;
         while parent.end.saturating_sub(at) >= 8 {
@@ -145,7 +188,7 @@ impl Header {
         Ok(out)
     }
 
-    fn child(&self, parent: &Atom, kind: [u8; 4]) -> Result<Option<Atom>, Unclean> {
+    pub(crate) fn child(&self, parent: &Atom, kind: [u8; 4]) -> Result<Option<Atom>, Unclean> {
         Ok(self.children(parent)?.into_iter().find(|b| b.kind == kind))
     }
 }
@@ -163,7 +206,10 @@ fn be64(data: &[u8], at: usize) -> u64 {
 }
 
 /// The boxes of the file, and the bytes after the last whole one.
-fn top_level<R: Read + Seek>(r: &mut R, len: u64) -> Result<(Vec<Atom>, Range<u64>), Unclean> {
+pub(crate) fn top_level<R: Read + Seek>(
+    r: &mut R,
+    len: u64,
+) -> Result<(Vec<Atom>, Range<u64>), Unclean> {
     let read = |_| Unclean("it cannot be read");
     let mut out = Vec::new();
     let mut at = 0;
@@ -202,7 +248,7 @@ fn top_level<R: Read + Seek>(r: &mut R, len: u64) -> Result<(Vec<Atom>, Range<u6
     Ok((out, at..len))
 }
 
-fn load<R: Read + Seek>(r: &mut R, b: &Atom) -> Result<Header, Unclean> {
+pub(crate) fn load<R: Read + Seek>(r: &mut R, b: &Atom) -> Result<Header, Unclean> {
     let read = |_| Unclean("it cannot be read");
     let size = b.end - b.start;
     if size > MAX_HEADER {
@@ -220,8 +266,8 @@ struct Track {
     kept: bool,
 }
 
-/// Finds what has to change in the file of `len` bytes behind `r`.
-pub fn plan<R: Read + Seek>(r: &mut R, len: u64) -> Result<Plan, Unclean> {
+/// What has to change in an MP4, MOV or 3GP.
+fn video<R: Read + Seek>(r: &mut R, len: u64) -> Result<Plan, Unclean> {
     let (boxes, rest) = top_level(r, len)?;
     let mut plan = Plan::default();
     let mut moov = None;
@@ -257,12 +303,30 @@ pub fn plan<R: Read + Seek>(r: &mut R, len: u64) -> Result<Plan, Unclean> {
         }
     }
     let moov = moov.ok_or(Unclean("it is not an MP4 or MOV"))?;
-    let header = load(r, &moov)?;
+    movie(&mut plan, r, &moov, fragmented, rest)?;
+    for edit in &mut plan.edits {
+        if let Edit::Zero(range) = edit {
+            *range = range.start.min(len)..range.end.min(len);
+        }
+    }
+    Ok(plan)
+}
+
+/// The changes inside the movie header `moov`, and to the samples of the tracks that go and to
+/// `rest`, the bytes after the last whole box.
+fn movie<R: Read + Seek>(
+    plan: &mut Plan,
+    r: &mut R,
+    moov: &Atom,
+    fragmented: bool,
+    rest: Range<u64>,
+) -> Result<(), Unclean> {
+    let header = load(r, moov)?;
     let mut tracks = Vec::new();
-    for child in header.children(&moov)? {
+    for child in header.children(moov)? {
         match &child.kind {
-            b"mvhd" => times(&mut plan, &header, &child),
-            b"trak" => tracks.push(track(&mut plan, &header, &child)?),
+            b"mvhd" => times(plan, &header, &child),
+            b"trak" => tracks.push(track(plan, &header, &child)?),
             b"mvex" | b"iods" => {}
             b"cmov" => return Err(Unclean("its header is compressed")),
             _ => plan.blank(&child),
@@ -292,10 +356,10 @@ pub fn plan<R: Read + Seek>(r: &mut R, len: u64) -> Result<Plan, Unclean> {
             }
         }
         for range in wipe {
-            plan.zero(range.start.min(len)..range.end.min(len));
+            plan.zero(range);
         }
     }
-    Ok(plan)
+    Ok(())
 }
 
 /// Zeroes the creation and modification times of `mvhd`, `tkhd` and `mdhd`.

@@ -135,3 +135,141 @@ fn hostile_tables_do_not_panic() {
         }
     }
 }
+
+/// A HEIF still: a picture item, its Exif and XMP in `mdat`, and a second XMP in `idat`.
+fn heic() -> Vec<u8> {
+    let ftyp = atom(*b"ftyp", b"heic\0\0\0\0mif1heic");
+    let infe = |id: u16, kind: &[u8], rest: &[u8]| {
+        let mut body = vec![2, 0, 0, 0];
+        body.extend(id.to_be_bytes());
+        body.extend([0, 0]);
+        body.extend(kind);
+        body.extend(rest);
+        atom(*b"infe", &body)
+    };
+    let iinf = atom(
+        *b"iinf",
+        &[
+            vec![0, 0, 0, 0, 0, 4],
+            infe(1, b"hvc1", b"\0"),
+            infe(2, b"Exif", b"\0"),
+            infe(3, b"mime", b"\0application/rdf+xml\0"),
+            infe(4, b"mime", b"\0application/rdf+xml\0"),
+        ]
+        .concat(),
+    );
+    let idat = atom(*b"idat", b"<x>GPS 21.0278 in idat</x>");
+    let data: [&[u8]; 3] = [
+        b"PICTURE-BYTES",
+        b"\0\0\0\0MM Exif GPS 21.0278 SecretPhone",
+        b"<x:xmpmeta>GPS 21.0278</x:xmpmeta>",
+    ];
+    // `iloc` version 1: four byte offsets and lengths, no base.
+    let iloc = |first: u32| {
+        let mut body = vec![1, 0, 0, 0, 0x44, 0x00, 0, 4];
+        let mut at = first;
+        for (id, part) in (1u16..).zip(data) {
+            body.extend(id.to_be_bytes());
+            body.extend([0, 0, 0, 0, 0, 1]);
+            body.extend(at.to_be_bytes());
+            let len = u32::try_from(part.len()).unwrap();
+            body.extend(len.to_be_bytes());
+            at += len;
+        }
+        // The fourth is at the start of `idat`.
+        body.extend([0, 4, 0, 1, 0, 0, 0, 1]);
+        body.extend(0u32.to_be_bytes());
+        body.extend(u32::try_from(idat.len() - 8).unwrap().to_be_bytes());
+        atom(*b"iloc", &body)
+    };
+    let meta = |first| {
+        let inside = [vec![0; 4], iinf.clone(), iloc(first), idat.clone()].concat();
+        atom(*b"meta", &inside)
+    };
+    let first = u32::try_from(ftyp.len() + meta(0).len() + 8).unwrap();
+    [ftyp.clone(), meta(first), atom(*b"mdat", &data.concat())].concat()
+}
+
+#[test]
+fn a_heif_picture_loses_its_exif_and_xmp_and_keeps_the_picture() {
+    let before = heic();
+    let mut after = before.clone();
+    scrub(&mut after).unwrap();
+    assert_eq!(after.len(), before.len());
+    assert!(find(&after, b"PICTURE-BYTES").is_some());
+    for secret in [&b"21.0278"[..], b"SecretPhone", b"xmpmeta"] {
+        assert_eq!(find(&after, secret), None, "{secret:?}");
+    }
+    assert!(can_clean(TempClip::new(&before).path()));
+}
+
+#[test]
+fn a_heif_picture_whose_details_share_the_pictures_bytes_is_refused() {
+    let mut data = heic();
+    // The Exif item's offset now points into the picture.
+    let iloc = find(&data, b"iloc").unwrap();
+    let picture = data[iloc + 4 + 8 + 8..][..4].to_vec();
+    data[iloc + 4 + 8 + 14 + 8..][..4].copy_from_slice(&picture);
+    let before = data.clone();
+    assert!(scrub(&mut data).is_err());
+    assert_eq!(data, before);
+    // And nothing hostile panics.
+    let whole = heic();
+    for at in 0..whole.len() - 4 {
+        for value in [0u32, 1, 8, u32::MAX] {
+            let mut data = whole.clone();
+            data[at..at + 4].copy_from_slice(&value.to_be_bytes());
+            let _ = scrub(&mut data);
+        }
+        let _ = scrub(&mut whole[..at].to_vec());
+    }
+}
+
+#[test]
+fn a_jpeg_xl_box_file_loses_its_metadata_boxes() {
+    let mut data = [
+        atom(*b"JXL ", b"\r\n\x87\n"),
+        atom(*b"ftyp", b"jxl \0\0\0\0jxl "),
+        atom(*b"Exif", b"GPS 21.0278"),
+        atom(*b"xml ", b"<x>21.0278</x>"),
+        atom(*b"brob", b"xml GPS21.0278"),
+        atom(*b"jxlc", b"\xff\x0aCODESTREAM"),
+    ]
+    .concat();
+    scrub(&mut data).unwrap();
+    assert!(find(&data, b"21.0278").is_none() && find(&data, b"CODESTREAM").is_some());
+    let mut bare = b"\xff\x0aCODESTREAM".to_vec();
+    scrub(&mut bare).unwrap();
+    assert_eq!(bare, b"\xff\x0aCODESTREAM");
+}
+
+#[test]
+fn a_gif_loses_its_comments_and_xmp_but_keeps_its_frames_and_loop() {
+    let frame = [
+        &[0x21, 0xf9, 4, 0, 10, 0, 0, 0][..],
+        &[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0],
+    ]
+    .concat();
+    let looped = b"\x21\xff\x0bNETSCAPE2.0\x03\x01\x00\x00\x00";
+    let head = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00\xff\xff\xff";
+    let clean = [&head[..], looped, &frame, &frame, b"\x3b"].concat();
+    let mut data = [
+        &head[..],
+        looped,
+        b"\x21\xfe\x0bGPS 21.0278\x00",
+        b"\x21\xff\x0bXMP DataXMP\x07 21.027\x00",
+        &frame,
+        &frame,
+        b"\x3bhidden 21.0278",
+    ]
+    .concat();
+    scrub(&mut data).unwrap();
+    assert_eq!(data, clean);
+    let image = [&head[..], b"\x2c\x00"].concat();
+    let mut cut = image.clone();
+    scrub(&mut cut).unwrap();
+    assert!(cut.ends_with(b"\x3b"));
+    for at in 0..clean.len() {
+        let _ = scrub(&mut clean[..at].to_vec());
+    }
+}

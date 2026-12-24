@@ -8,6 +8,8 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use mp4::{MediaType, Mp4Reader, Mp4Track, TrackType};
 
+use crate::quicktime::View;
+
 /// Why a clip cannot be played in the app.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
 pub enum ClipError {
@@ -37,7 +39,7 @@ const MAX_SAMPLES: u32 = 2_000_000;
 
 /// Refuses sample tables that would make reading them allocate without bound, spin, or divide
 /// by zero: every number in them is the sender's.
-fn check_tables(reader: &Mp4Reader<BufReader<File>>, size: u64) -> Result<(), ClipError> {
+fn check_tables(reader: &Mp4Reader<BufReader<View>>, size: u64) -> Result<(), ClipError> {
     let bad = Err(ClipError::Damaged("bad sample tables"));
     for track in reader.tracks().values() {
         let stbl = &track.trak.mdia.minf.stbl;
@@ -260,7 +262,7 @@ pub struct AudioConfig {
 }
 
 pub struct Clip {
-    reader: Mp4Reader<BufReader<File>>,
+    reader: Mp4Reader<BufReader<View>>,
     /// Quarter turns clockwise a picture takes to stand upright (a phone held upright films
     /// sideways and says so in the header). `info` has the upright size.
     pub turn: u8,
@@ -293,7 +295,8 @@ impl Clip {
             .len();
         // The demuxer and the tables it reads come from outside: a file it panics on is damaged.
         std::panic::catch_unwind(move || {
-            let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
+            let view = View::new(file, size).map_err(|e| ClipError::Open(e.to_string()))?;
+            let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, view), size)
                 .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
             check_tables(&reader, size)?;
             Self::from_reader(reader)
@@ -301,7 +304,7 @@ impl Clip {
         .unwrap_or(Err(ClipError::Damaged("bad MP4 header")))
     }
 
-    fn from_reader(reader: Mp4Reader<BufReader<File>>) -> Result<Self, ClipError> {
+    fn from_reader(reader: Mp4Reader<BufReader<View>>) -> Result<Self, ClipError> {
         let (video, video_times, width, height, fps, turn) = {
             let track = reader
                 .tracks()
@@ -396,12 +399,12 @@ impl Clip {
         })
     }
 
-    pub(crate) fn reader_ref(&self) -> &Mp4Reader<BufReader<File>> {
+    pub(crate) fn reader_ref(&self) -> &Mp4Reader<BufReader<View>> {
         &self.reader
     }
 
     /// The reader, for copying samples as they are ([`crate::trim`]).
-    pub(crate) fn reader(&mut self) -> &mut Mp4Reader<BufReader<File>> {
+    pub(crate) fn reader(&mut self) -> &mut Mp4Reader<BufReader<View>> {
         &mut self.reader
     }
 
