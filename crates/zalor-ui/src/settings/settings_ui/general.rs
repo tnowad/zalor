@@ -266,6 +266,14 @@ fn messages_card(
             None,
             true,
         );
+        #[cfg(not(target_arch = "wasm32"))]
+        switch::setting(
+            ui,
+            &mut prefs.chat.autoplay_videos,
+            t("settings.autoplay_videos"),
+            Some(t("settings.autoplay_videos_hint")),
+            true,
+        );
         switch::setting(
             ui,
             &mut prefs.chat.undo_delete,

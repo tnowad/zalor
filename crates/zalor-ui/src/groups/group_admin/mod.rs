@@ -121,6 +121,8 @@ pub(crate) struct Out {
     pub older: Option<ConvId>,
     /// Messages (conversation, row) the storage view deletes for the account only.
     pub delete: Vec<(ConvId, u64)>,
+    /// Messages of a conversation the storage view wants forwarded.
+    pub forward: Option<(ConvId, Vec<u64>)>,
     /// Mute this group instead of leaving it.
     pub mute: Option<ConvId>,
 }
@@ -179,6 +181,8 @@ pub struct GroupAdminUi {
     pick: Option<Receiver<Vec<PathBuf>>>,
     /// A file the storage view asked to open.
     open_file: Option<(String, String)>,
+    /// Messages the storage view wants forwarded.
+    forward: Option<(ConvId, Vec<u64>)>,
     mutes: Vec<crate::mute::MuteRequest>,
 }
 
@@ -186,6 +190,11 @@ impl GroupAdminUi {
     /// The file to open, once.
     pub(crate) fn take_open_file(&mut self) -> Option<(String, String)> {
         self.open_file.take()
+    }
+
+    /// The messages to forward, once.
+    pub(crate) fn take_forward(&mut self) -> Option<(ConvId, Vec<u64>)> {
+        self.forward.take()
     }
 
     /// Opens what `request` asks for and loads what it needs.
@@ -292,6 +301,9 @@ impl GroupAdminUi {
         core.dispatch_all(out.raw);
         if out.open_file.is_some() {
             self.open_file = out.open_file;
+        }
+        if out.forward.is_some() {
+            self.forward = out.forward;
         }
         if let Some(conv) = out.older {
             let older = core

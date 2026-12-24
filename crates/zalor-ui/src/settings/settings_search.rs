@@ -59,6 +59,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.avatar_background", Page::General),
     ("settings.separate_tabs", Page::General),
     ("mediabox.setting", Page::General),
+    ("settings.autoplay_videos", Page::General),
     ("settings.desktop", Page::General),
     ("settings.desktop_search", Page::General),
     ("settings.sheet_paste", Page::General),

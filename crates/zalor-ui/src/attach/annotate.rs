@@ -17,6 +17,9 @@ pub enum Tool {
     Pen,
     Box,
     Arrow,
+    /// A straight line (the photo editor's).
+    Line,
+    Ellipse,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -24,6 +27,9 @@ pub enum Mark {
     Pen(Vec<Point>),
     Box(Point, Point),
     Arrow(Point, Point),
+    Line(Point, Point),
+    /// The ellipse inside the box between the two points.
+    Ellipse(Point, Point),
 }
 
 impl Mark {
@@ -34,6 +40,8 @@ impl Mark {
             Tool::Pen => Some(Self::Pen(vec![p])),
             Tool::Box => Some(Self::Box(p, p)),
             Tool::Arrow => Some(Self::Arrow(p, p)),
+            Tool::Line => Some(Self::Line(p, p)),
+            Tool::Ellipse => Some(Self::Ellipse(p, p)),
         }
     }
 
@@ -41,7 +49,7 @@ impl Mark {
     pub fn drag_to(&mut self, p: Point) {
         match self {
             Self::Pen(points) => points.push(p),
-            Self::Box(_, b) | Self::Arrow(_, b) => *b = p,
+            Self::Box(_, b) | Self::Arrow(_, b) | Self::Line(_, b) | Self::Ellipse(_, b) => *b = p,
         }
     }
 
@@ -54,6 +62,17 @@ impl Mark {
                 let (a, b) = (at(*a), at(*b));
                 let (c, d) = ((b.0, a.1), (a.0, b.1));
                 vec![(a, c), (c, b), (b, d), (d, a)]
+            }
+            Self::Line(a, b) => vec![(at(*a), at(*b))],
+            Self::Ellipse(a, b) => {
+                let (a, b) = (at(*a), at(*b));
+                let centre = (f32::midpoint(a.0, b.0), f32::midpoint(a.1, b.1));
+                let (rx, ry) = ((b.0 - a.0).abs() / 2.0, (b.1 - a.1).abs() / 2.0);
+                let point = |i: u16| {
+                    let (sin, cos) = (f32::from(i) * std::f32::consts::TAU / 64.0).sin_cos();
+                    (centre.0 + rx * cos, centre.1 + ry * sin)
+                };
+                (0..64).map(|i| (point(i), point(i + 1))).collect()
             }
             Self::Arrow(a, b) => {
                 let (a, b) = (at(*a), at(*b));
@@ -91,10 +110,17 @@ pub fn apply(img: &RgbaImage, marks: &[Mark]) -> RgbaImage {
 /// [`apply`] in a colour of the caller's choice.
 pub fn apply_colored(img: &RgbaImage, marks: &[Mark], color: Rgba<u8>) -> RgbaImage {
     let mut out = img.clone();
-    let (width, height) = img.dimensions();
+    let width = stroke_width(img.width(), img.height());
+    stroke(&mut out, marks, color, width);
+    out
+}
+
+/// Paints the marks onto `out` with a stroke `thickness` pixels wide.
+pub fn stroke(out: &mut RgbaImage, marks: &[Mark], color: Rgba<u8>, thickness: u32) {
+    let (width, height) = out.dimensions();
     #[expect(clippy::cast_precision_loss, reason = "screen sizes are small")]
     let size = (width as f32, height as f32);
-    let half = i64::from(stroke_width(width, height) / 2).max(1);
+    let half = i64::from(thickness / 2).max(1);
     for mark in marks {
         for (a, b) in mark.segments(size.0, size.1) {
             let steps = (b.0 - a.0).abs().max((b.1 - a.1).abs()).ceil().max(1.0);
@@ -106,12 +132,11 @@ pub fn apply_colored(img: &RgbaImage, marks: &[Mark], color: Rgba<u8>) -> RgbaIm
                     (a.0 + (b.0 - a.0) * t).round() as i64,
                     (a.1 + (b.1 - a.1) * t).round() as i64,
                 );
-                dot(&mut out, x, y, half, color);
+                dot(out, x, y, half, color);
                 i += 1.0;
             }
         }
     }
-    out
 }
 
 fn dot(img: &mut RgbaImage, x: i64, y: i64, radius: i64, color: Rgba<u8>) {

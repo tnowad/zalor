@@ -186,7 +186,7 @@ fn target(command: &Command) -> Option<(&ConvId, Vec<LocalId>)> {
         Command::Attach(a) => match a {
             AttachCommand::SendPhotos { conv, items, .. }
             | AttachCommand::SendFiles { conv, items }
-            | AttachCommand::SendVideos { conv, items } => {
+            | AttachCommand::SendVideos { conv, items, .. } => {
                 (conv, items.iter().map(|i| i.local_id).collect())
             }
             AttachCommand::SendVoice { conv, item, .. } => (conv, vec![item.local_id]),

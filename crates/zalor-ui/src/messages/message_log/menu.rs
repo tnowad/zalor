@@ -352,6 +352,7 @@ pub(super) fn file_items(
     if copyable {
         items.push((FileAction::CopyImage, "files.copy_image"));
         items.push((FileAction::ScanQr, "qr.scan"));
+        items.push((FileAction::ScanDocument, "scan.title"));
     }
     // A phone has no folder to show; its menu has "Share" (`msg_menu`).
     if crate::platform::get().is_none() {

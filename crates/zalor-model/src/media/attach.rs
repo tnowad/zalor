@@ -99,6 +99,8 @@ pub enum AttachCommand {
     SendVideos {
         conv: ConvId,
         items: Vec<OutgoingItem>,
+        /// Where in each video its poster is taken, in milliseconds (the chosen cover).
+        cover_ms: u32,
     },
     /// Send a recorded voice message (`item.source` is the MP3 in memory) to `conv`.
     SendVoice {

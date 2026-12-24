@@ -813,18 +813,53 @@ fn storage_filters_by_sender_and_date() {
 }
 
 #[test]
-fn storage_groups_items_by_day() {
+fn storage_groups_items_by_month_and_lists_their_days() {
     let now = time_fmt::now();
     let (model, _rx) = rig("me");
     with_history(&model, now.millis());
     let core = model.lock();
     let items = storage::collect(core.state().messages(&conv()).unwrap().iter());
-    let all = storage::filtered(&items, StorageTab::Files, None, Range::Any, now);
-    let days = storage::by_day(&all);
-    assert_eq!(days.len(), 2, "two files on two days");
-    assert!(days[0].0 > days[1].0, "newest day first");
-    let same_day = [&items[0], &items[0]];
-    assert_eq!(storage::by_day(&same_day).len(), 1);
+    let all = storage::filtered(&items, StorageTab::Media, None, Range::Any, now);
+    let months = storage::by_month(&all);
+    assert!(months.len() >= 2, "40 days apart is two months");
+    assert!(months[0].0 > months[1].0, "newest month first");
+    assert_eq!(months.iter().map(|m| m.1.len()).sum::<usize>(), 2);
+    assert_eq!(storage::days(&all).len(), 2);
+    let same = [&items[0], &items[0]];
+    assert_eq!(storage::by_month(&same).len(), 1);
+    assert_eq!(storage::days(&same).len(), 1);
+}
+
+#[test]
+fn storage_lists_the_largest_files_first() {
+    let now = time_fmt::now();
+    let (model, _rx) = rig("me");
+    with_history(&model, now.millis());
+    let core = model.lock();
+    let mut items = storage::collect(core.state().messages(&conv()).unwrap().iter());
+    items.iter_mut().find(|i| i.name == "old.jpg").unwrap().size = 9000;
+    let mut shown = storage::filtered(&items, StorageTab::Largest, None, Range::Any, now);
+    storage::largest(&mut shown);
+    assert_eq!(shown[0].name, "old.jpg");
+    assert_eq!(shown.len(), 4, "links have no size");
+}
+
+#[test]
+fn the_storage_view_selects_and_offers_actions() {
+    let ctx = context();
+    let (model, _rx) = rig("me");
+    with_history(&model, time_fmt::now().millis());
+    let core = model.lock();
+    let mut view = StorageView::new(conv(), StorageTab::Files);
+    view.selecting = true;
+    let shown = frame(&ctx, |_| {
+        view.show(&ctx, core.state());
+    });
+    assert!(
+        has(&shown, "0 selected") && has(&shown, "Forward"),
+        "{shown:?}"
+    );
+    assert!(has(&shown, "Delete for me") && has(&shown, "plan.xlsx"));
 }
 
 #[test]

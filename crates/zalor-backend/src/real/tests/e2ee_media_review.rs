@@ -479,3 +479,39 @@ fn a_refused_caption_is_retried_without_its_media() {
     assert!(list[0]["message"].is_string());
     assert_eq!(h.http.requests_to(&api("forward")).len(), 1, "one video");
 }
+
+/// What is encrypted is the cleaned video: the recipient gets no place with it, whether it
+/// goes as a video message or (a container no video message takes) as a file.
+#[test]
+fn a_video_is_cleaned_before_it_is_encrypted() {
+    use super::e2ee_trust::{PLACE, tagged_clip};
+    let tagged = tagged_clip();
+    let video = std::fs::read(tagged.path()).unwrap();
+    assert!(video.windows(PLACE.len()).any(|w| w == PLACE));
+    let dir = tempfile::tempdir().unwrap();
+    for (name, endpoint) in [("clip.mp4", "forward"), ("clip.3gp", "file")] {
+        let (mut h, mut conn, mut others) = chat();
+        let path = dir.path().join(name);
+        std::fs::write(&path, &video).unwrap();
+        let send = Command::Attach(AttachCommand::SendVideos {
+            conv: u3(),
+            items: vec![OutgoingItem {
+                local_id: LocalId(1_800_000_000_900),
+                source: MediaSource::Path(path),
+                size: video.len() as u64,
+            }],
+            cover_ms: 0,
+        });
+        let e = exchange(&mut h, &mut conn, &mut others, endpoint, "980", send);
+        let url = if endpoint == "forward" {
+            let info: Value = serde_json::from_str(e["msgInfo"].as_str().unwrap()).unwrap();
+            info["videoUrl"].clone()
+        } else {
+            e["fileUrl"].clone()
+        };
+        // A video message's URL carries its key the way `body` reads it.
+        let bytes = body(&h, &mut others, &url);
+        assert_eq!(bytes.len(), video.len(), "{name}");
+        assert!(!bytes.windows(PLACE.len()).any(|w| w == PLACE), "{name}");
+    }
+}

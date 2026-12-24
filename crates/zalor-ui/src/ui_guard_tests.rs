@@ -44,7 +44,7 @@ const DELIBERATE: &[(&str, usize)] = &[
     ("chats/chat_select.rs", 1),
     ("conversation/mod.rs", 1),
     ("groups/group_admin/members.rs", 1),
-    ("groups/group_admin/storage.rs", 5),
+    ("groups/group_admin/storage/items.rs", 5),
     ("messages/message_log/menu.rs", 24),
     ("messages/msg_menu.rs", 6),
     ("chats/noti_center.rs", 3),

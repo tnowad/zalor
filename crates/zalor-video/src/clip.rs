@@ -3,8 +3,12 @@
 use std::fs::File;
 use std::io::BufReader;
 use std::path::Path;
+use std::sync::Arc;
+use std::sync::mpsc::{self, Receiver, TryRecvError};
 
 use mp4::{MediaType, Mp4Reader, Mp4Track, TrackType};
+
+use crate::quicktime::View;
 
 /// Why a clip cannot be played in the app.
 #[derive(Debug, thiserror::Error, Clone, PartialEq, Eq)]
@@ -28,6 +32,111 @@ pub struct ClipInfo {
     pub duration_ms: u64,
     /// The sound is AAC-LC and will play; false means the picture plays silently.
     pub has_audio: bool,
+}
+
+/// Most samples a track may name: more than eight hours of video at 60 pictures a second.
+const MAX_SAMPLES: u32 = 2_000_000;
+
+/// Refuses sample tables that would make reading them allocate without bound, spin, or divide
+/// by zero: every number in them is the sender's.
+fn check_tables(reader: &Mp4Reader<BufReader<View>>, size: u64) -> Result<(), ClipError> {
+    let bad = Err(ClipError::Damaged("bad sample tables"));
+    for track in reader.tracks().values() {
+        let stbl = &track.trak.mdia.minf.stbl;
+        let count = stbl.stsz.sample_count;
+        let timed: u64 = stbl
+            .stts
+            .entries
+            .iter()
+            .map(|e| u64::from(e.sample_count))
+            .sum();
+        let largest = if stbl.stsz.sample_size > 0 {
+            stbl.stsz.sample_size
+        } else {
+            stbl.stsz.sample_sizes.iter().copied().max().unwrap_or(0)
+        };
+        if track.timescale() == 0
+            || track.trak.mdia.mdhd.duration > u64::MAX / 1_000_000
+            || count > MAX_SAMPLES
+            || timed < u64::from(count)
+            || u64::from(largest) > size
+            || stbl
+                .stsc
+                .entries
+                .iter()
+                .any(|e| e.first_chunk == 0 || e.samples_per_chunk == 0)
+        {
+            return bad;
+        }
+    }
+    Ok(())
+}
+
+/// The quarter turns clockwise a track header asks for. Flips and odd angles are left alone.
+fn turn_of(a: i32, b: i32, c: i32, d: i32) -> u8 {
+    match (a.signum(), b.signum(), c.signum(), d.signum()) {
+        (0, 1, -1, 0) => 1,
+        (-1, 0, 0, -1) => 2,
+        (0, -1, 1, 0) => 3,
+        _ => 0,
+    }
+}
+
+/// The RGBA picture of `width` by `height` turned by `turn` quarter turns clockwise.
+pub fn upright(turn: u8, width: u32, height: u32, pixels: Vec<u8>) -> (u32, u32, Vec<u8>) {
+    let (w, h) = (width as usize, height as usize);
+    if turn.is_multiple_of(4) || w == 0 || h == 0 || pixels.len() != w * h * 4 {
+        return (width, height, pixels);
+    }
+    let (to_w, to_h) = if turn % 2 == 1 { (h, w) } else { (w, h) };
+    let mut out = Vec::with_capacity(pixels.len());
+    for y in 0..to_h {
+        for x in 0..to_w {
+            let (from_x, from_y) = match turn % 4 {
+                1 => (y, h - 1 - x),
+                2 => (w - 1 - x, h - 1 - y),
+                _ => (w - 1 - y, x),
+            };
+            let at = (from_y * w + from_x) * 4;
+            out.extend_from_slice(&pixels[at..at + 4]);
+        }
+    }
+    let size = |v: usize| u32::try_from(v).unwrap_or(0);
+    (size(to_w), size(to_h), out)
+}
+
+/// A clip being read on a thread of its own: a large or slow file's header does not hold up
+/// the caller.
+#[derive(Debug)]
+pub struct Opening(Receiver<Result<Clip, ClipError>>);
+
+impl Opening {
+    /// Starts reading `path`; `wake` is called once it is done.
+    pub fn start(path: &Path, wake: Arc<dyn Fn() + Send + Sync>) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let path = path.to_path_buf();
+        let spawned = std::thread::Builder::new()
+            .name("zalor-video-open".into())
+            .spawn(move || {
+                let _ = tx.send(Clip::open(&path));
+                wake();
+            });
+        if let Err(e) = spawned {
+            log::warn!("video header thread: {e}");
+        }
+        Self(rx)
+    }
+
+    /// The clip, once; `None` while it is being read.
+    pub fn take(&mut self) -> Option<Result<Clip, ClipError>> {
+        match self.0.try_recv() {
+            Ok(result) => Some(result),
+            Err(TryRecvError::Empty) => None,
+            Err(TryRecvError::Disconnected) => {
+                Some(Err(ClipError::Open("the reader stopped".into())))
+            }
+        }
+    }
 }
 
 /// Presentation times of one track's samples.
@@ -63,13 +172,11 @@ impl Timeline {
         dts.truncate(count);
         let mut pts: Vec<i64> = dts.iter().map(|d| i64::try_from(*d).unwrap_or(0)).collect();
         if let Some(ctts) = &stbl.ctts {
-            let mut i = 0;
+            let mut rest = pts.iter_mut();
             for e in &ctts.entries {
-                for _ in 0..e.sample_count {
-                    if let Some(p) = pts.get_mut(i) {
-                        *p += i64::from(e.sample_offset);
-                    }
-                    i += 1;
+                // Never more steps than there are samples, whatever the entry claims.
+                for p in rest.by_ref().take(e.sample_count as usize) {
+                    *p = p.saturating_add(i64::from(e.sample_offset));
                 }
             }
         }
@@ -85,7 +192,7 @@ impl Timeline {
             }
             None => vec![true; pts.len()],
         };
-        let to_ms = |v: i64| u64::try_from(v.max(0)).unwrap_or(0) * 1000 / scale;
+        let to_ms = |v: i64| u64::try_from(v.max(0)).unwrap_or(0).saturating_mul(1000) / scale;
         Self {
             pts_ms: pts.into_iter().map(to_ms).collect(),
             sync,
@@ -155,7 +262,12 @@ pub struct AudioConfig {
 }
 
 pub struct Clip {
-    reader: Mp4Reader<BufReader<File>>,
+    reader: Mp4Reader<BufReader<View>>,
+    /// Quarter turns clockwise a picture takes to stand upright (a phone held upright films
+    /// sideways and says so in the header). `info` has the upright size.
+    pub turn: u8,
+    /// The size of the pictures as they are stored.
+    pub coded: (u32, u32),
     pub info: ClipInfo,
     pub video: VideoConfig,
     pub video_times: Timeline,
@@ -181,13 +293,19 @@ impl Clip {
             .metadata()
             .map_err(|e| ClipError::Open(e.to_string()))?
             .len();
-        let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
-            .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
-        Self::from_reader(reader)
+        // The demuxer and the tables it reads come from outside: a file it panics on is damaged.
+        zalo_redact::catching(std::panic::AssertUnwindSafe(move || {
+            let view = View::new(file, size).map_err(|e| ClipError::Open(e.to_string()))?;
+            let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, view), size)
+                .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
+            check_tables(&reader, size)?;
+            Self::from_reader(reader)
+        }))
+        .unwrap_or(Err(ClipError::Damaged("bad MP4 header")))
     }
 
-    fn from_reader(reader: Mp4Reader<BufReader<File>>) -> Result<Self, ClipError> {
-        let (video, video_times, width, height, fps) = {
+    fn from_reader(reader: Mp4Reader<BufReader<View>>) -> Result<Self, ClipError> {
+        let (video, video_times, width, height, fps, turn) = {
             let track = reader
                 .tracks()
                 .values()
@@ -225,6 +343,10 @@ impl Clip {
                 u32::from(track.width()),
                 u32::from(track.height()),
                 track.frame_rate() as f32,
+                {
+                    let m = &track.trak.tkhd.matrix;
+                    turn_of(m.a, m.b, m.c, m.d)
+                },
             )
         };
         if video_times.is_empty() {
@@ -251,6 +373,12 @@ impl Clip {
         };
         let origin = video_times.pts_ms.iter().copied().min().unwrap_or(0);
         let duration_ms = video_times.end_ms().saturating_sub(origin);
+        let coded = (width, height);
+        let (width, height) = if turn % 2 == 1 {
+            (height, width)
+        } else {
+            coded
+        };
         let info = ClipInfo {
             width,
             height,
@@ -260,6 +388,8 @@ impl Clip {
         };
         Ok(Self {
             reader,
+            turn,
+            coded,
             info,
             video,
             video_times,
@@ -267,6 +397,15 @@ impl Clip {
             audio,
             audio_times,
         })
+    }
+
+    pub(crate) fn reader_ref(&self) -> &Mp4Reader<BufReader<View>> {
+        &self.reader
+    }
+
+    /// The reader, for copying samples as they are ([`crate::trim`]).
+    pub(crate) fn reader(&mut self) -> &mut Mp4Reader<BufReader<View>> {
+        &mut self.reader
     }
 
     /// Video sample `index` (0-based, decode order) as Annex-B, with the parameter sets in front
@@ -315,5 +454,39 @@ impl Clip {
             .map_err(|_| ClipError::Damaged("cannot read an audio sample"))?
             .ok_or(ClipError::Damaged("missing audio sample"))?;
         Ok(sample.bytes.to_vec())
+    }
+}
+
+#[cfg(test)]
+mod table_tests {
+    use super::*;
+    use crate::testing::{TempClip, sample_clip};
+
+    /// The clip with four bytes of the first box `name` changed, `at` bytes after its name.
+    fn patched(name: [u8; 4], at: usize, value: u32) -> TempClip {
+        let mut bytes = sample_clip(10, 10, 5, false);
+        let found = bytes.windows(4).position(|w| w == name).unwrap();
+        bytes[found + at..found + at + 4].copy_from_slice(&value.to_be_bytes());
+        TempClip::new(&bytes)
+    }
+
+    #[test]
+    fn hostile_sample_tables_are_refused_without_allocating_or_dividing_by_zero() {
+        // `stsz`: flags, one size for all, count.
+        for (name, at, value) in [
+            (*b"stsz", 12, u32::MAX),
+            (*b"stsz", 8, u32::MAX),
+            // `stsc`: flags, count, first chunk, samples per chunk.
+            (*b"stsc", 16, 0),
+            (*b"stsc", 12, 0),
+            // `mdhd`: flags, two times, timescale.
+            (*b"mdhd", 16, 0),
+        ] {
+            let clip = patched(name, at, value);
+            assert!(
+                matches!(Clip::open(clip.path()), Err(ClipError::Damaged(_))),
+                "{name:?} at {at}"
+            );
+        }
     }
 }

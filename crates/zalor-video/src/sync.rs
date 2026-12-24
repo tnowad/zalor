@@ -47,6 +47,8 @@ pub struct MasterClock {
     last_ms: u64,
     /// While running without audio: `last_ms` at `since`.
     since: Option<Instant>,
+    /// Media milliseconds per millisecond of the wall clock.
+    speed: f64,
 }
 
 impl MasterClock {
@@ -55,7 +57,16 @@ impl MasterClock {
         Self {
             last_ms: ms,
             since: None,
+            speed: 1.0,
         }
+    }
+
+    /// Runs the wall clock at `speed` times real time from `now`.
+    pub fn set_speed(&mut self, speed: f64, now: Instant) {
+        if self.since.is_some() {
+            self.read(None, now);
+        }
+        self.speed = speed;
     }
 
     pub fn running(&self) -> bool {
@@ -90,10 +101,18 @@ impl MasterClock {
             }
             (Some(a), None) => self.last_ms = a,
             (None, Some(since)) => {
-                let elapsed = u64::try_from(now.saturating_duration_since(since).as_millis())
-                    .unwrap_or(u64::MAX);
-                self.last_ms = self.last_ms.saturating_add(elapsed);
-                self.since = Some(now);
+                let real = now.saturating_duration_since(since).as_secs_f64();
+                #[expect(
+                    clippy::cast_possible_truncation,
+                    clippy::cast_sign_loss,
+                    reason = "a few seconds of milliseconds, never negative"
+                )]
+                let elapsed = (real * 1000.0 * self.speed) as u64;
+                // Keeps the fraction of a millisecond for the next reading.
+                if elapsed > 0 {
+                    self.last_ms = self.last_ms.saturating_add(elapsed);
+                    self.since = Some(now);
+                }
             }
             (None, None) => {}
         }

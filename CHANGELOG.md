@@ -2,6 +2,24 @@
 
 ## Unreleased
 
+### Media
+- Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
+  to save, forward or delete for you, and lists the chat's largest files.
+- Document scanner (More menu, or a picture's menu): finds the page's corners, flattens it, in
+  colour, grey or black and white, several pages, sent as pictures or one PDF.
+- Videos in a chat can play muted by themselves (Settings, General; off by default), but not
+  under a dialog or during a call. Only videos already on the device play, unless "Videos too"
+  is on under Auto-download.
+- Videos and pictures go without their location, device name and times: photos as before, and
+  now videos, HEIC, AVIF, JPEG XL, 3GP and GIF; the picture and sound are not touched. Where that
+  cannot be done, zalor asks before sending. What is attached with "Attach a file" is not
+  changed, except a video that goes as a video message.
+- iPhone .mov videos open, play and trim, and are sent as video messages.
+- Videos a phone filmed upright play upright, with an upright cover.
+- Photo editor: undo and redo back to the start, lines, circles, pixelate and blur, styled text
+  and emoji stickers.
+- "Edit and send" also takes videos: trim them and choose the cover picture.
+- The video player has playback speeds and can shrink into a corner of the window.
 ### Chat appearance
 - Message bubbles are compact, as on Zalo web: less padding, and one sender's messages sit
   close together. Settings > General > Message spacing has "Comfortable" for the roomier look.
