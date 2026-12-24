@@ -181,3 +181,6 @@ mod tests {
         assert_eq!(window_text(61, false), "1 minute 1 second");
     }
 }
+
+#[cfg(test)]
+mod scenario_tests;

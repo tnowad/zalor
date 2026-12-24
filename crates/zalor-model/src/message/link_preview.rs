@@ -659,3 +659,6 @@ const SCHEMES: [&str; 267] = [
     "z39.50r",
     "z39.50s",
 ];
+
+#[cfg(test)]
+mod tests;

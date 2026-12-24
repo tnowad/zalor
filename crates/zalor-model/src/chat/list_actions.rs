@@ -431,3 +431,6 @@ pub(crate) struct ListMeta {
 }
 
 zalo_redact::redacted_debug!(struct ListMeta { labels_version, next_ticket });
+
+#[cfg(test)]
+mod tests;

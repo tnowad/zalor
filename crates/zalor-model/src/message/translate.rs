@@ -5,6 +5,8 @@
 //!
 //! The PC picks the source language with a model in the page; here [`detect`] reads the script
 //! and the Vietnamese diacritics, so Vietnamese typed without them counts as English.
+//!
+//! The text of a voice message, asked from Zalo AI (PC `STR_VOICE_TO_TEXT_*`).
 
 use crate::ids::ConvId;
 
@@ -177,6 +179,29 @@ impl Translator {
         self.current = None;
     }
 }
+
+/// Where the conversion of one voice message is.
+#[derive(Clone, PartialEq, Eq)]
+pub enum VoiceText {
+    Pending,
+    Done {
+        text: String,
+        /// The server cut a long message's text short.
+        truncated: bool,
+    },
+    /// `retry`: asking again may work.
+    Failed {
+        retry: bool,
+    },
+}
+
+zalo_redact::redacted_debug!(
+    enum VoiceText {
+        Pending,
+        Done,
+        Failed,
+    }
+);
 
 #[cfg(test)]
 mod tests {

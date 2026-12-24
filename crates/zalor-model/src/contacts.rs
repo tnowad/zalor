@@ -1071,3 +1071,6 @@ zalo_redact::redacted_debug!(
         Error,
     }
 );
+
+#[cfg(test)]
+mod tests;
