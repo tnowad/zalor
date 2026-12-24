@@ -11,9 +11,11 @@ use super::dropdown::Dropdown;
 use super::icon_button::IconButton;
 use super::list_row::ListRow;
 use super::radio;
+use super::scroll::finger_scroll;
 use super::section;
 use super::switch::Switch;
 use super::tabs;
+use super::text_area::TextArea;
 use super::text_field::TextField;
 use super::toast::{SECONDS, Toast};
 use crate::input_mode::{self, InputMode};
@@ -600,6 +602,142 @@ fn a_radio_click_and_a_checkbox_click_are_reported() {
     assert_eq!((current, ticks), (2, 1));
 }
 
+/// What a scroll area under test did with a first finger drag.
+#[derive(Default)]
+struct Scrolled {
+    outer: Vec2,
+    inner: Vec2,
+    slider: f32,
+}
+
+#[derive(Clone, Copy)]
+enum Inside {
+    Labels,
+    Horizontal,
+    Nested,
+    Slider,
+}
+
+/// Drags a finger from `from` by `delta` over areas that have never seen a touch.
+fn first_drag(inside: Inside, from: Pos2, delta: Vec2) -> Scrolled {
+    let mut bench = Bench::new(400.0);
+    let mut seen = Scrolled::default();
+    let mut value = 0.0_f32;
+    let mut body = |ui: &mut Ui| {
+        let lines = |ui: &mut Ui| {
+            for i in 0..60 {
+                ui.label(format!("line {i}"));
+            }
+        };
+        let outer = egui::ScrollArea::vertical()
+            .max_height(300.0)
+            .show(ui, |ui| {
+                match inside {
+                    Inside::Labels => {}
+                    Inside::Horizontal => {
+                        let area = egui::ScrollArea::horizontal().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                for i in 0..60 {
+                                    ui.label(format!("column {i}"));
+                                }
+                            });
+                        });
+                        finger_scroll(ui, &area);
+                        seen.inner = area.state.unclamped_offset();
+                    }
+                    Inside::Nested => {
+                        let area = egui::ScrollArea::vertical()
+                            .id_salt("inner")
+                            .max_height(100.0)
+                            .show(ui, lines);
+                        finger_scroll(ui, &area);
+                        seen.inner = area.state.unclamped_offset();
+                    }
+                    Inside::Slider => {
+                        ui.spacing_mut().slider_width = 300.0;
+                        ui.add(egui::Slider::new(&mut value, 0.0..=100.0).show_value(false));
+                    }
+                }
+                lines(ui);
+            });
+        finger_scroll(ui, &outer);
+        seen.outer = outer.state.unclamped_offset();
+    };
+    bench.run(Vec::new(), &mut body);
+    bench.run(Vec::new(), &mut body);
+    let start = touch(from, egui::TouchPhase::Start);
+    bench.run(
+        vec![start, Event::PointerMoved(from), button(from, true)],
+        &mut body,
+    );
+    let mut at = from;
+    for _ in 0..8 {
+        at += delta / 8.0;
+        let moved = touch(at, egui::TouchPhase::Move);
+        bench.run(vec![moved, Event::PointerMoved(at)], &mut body);
+    }
+    bench.run(
+        vec![
+            touch(at, egui::TouchPhase::End),
+            button(at, false),
+            Event::PointerGone,
+        ],
+        &mut body,
+    );
+    seen.slider = value;
+    seen
+}
+
+#[test]
+fn a_first_drag_goes_to_the_innermost_area_or_the_control_under_it() {
+    let labels = first_drag(Inside::Labels, pos2(60.0, 200.0), vec2(0.0, -120.0));
+    assert!(labels.outer.y > 60.0, "{}", labels.outer);
+
+    let across = first_drag(Inside::Horizontal, pos2(200.0, 16.0), vec2(-150.0, 0.0));
+    assert!(across.inner.x > 60.0, "{}", across.inner);
+
+    let nested = first_drag(Inside::Nested, pos2(60.0, 80.0), vec2(0.0, -60.0));
+    assert!(nested.inner.y > 30.0, "{}", nested.inner);
+    assert!(nested.outer.y.abs() < 1.0, "{}", nested.outer);
+
+    let slider = first_drag(Inside::Slider, pos2(50.0, 16.0), vec2(150.0, -40.0));
+    assert!(slider.slider > 30.0, "{}", slider.slider);
+    assert!(slider.outer.y.abs() < 1.0, "{}", slider.outer);
+}
+
+/// A tap whose press and release arrive in one frame leaves nothing dragged: the content would
+/// follow the pointer afterwards.
+#[test]
+fn a_tap_within_one_frame_leaves_nothing_dragged() {
+    let mut bench = Bench::new(400.0);
+    let mut body = |ui: &mut Ui| {
+        let area = egui::ScrollArea::vertical()
+            .max_height(300.0)
+            .show(ui, |ui| {
+                for i in 0..60 {
+                    ui.label(format!("line {i}"));
+                }
+            });
+        finger_scroll(ui, &area);
+    };
+    bench.run(Vec::new(), &mut body);
+    bench.run(Vec::new(), &mut body);
+    let at = pos2(60.0, 200.0);
+    bench.run(
+        vec![
+            touch(at, egui::TouchPhase::Start),
+            Event::PointerMoved(at),
+            button(at, true),
+            touch(at, egui::TouchPhase::End),
+            button(at, false),
+            Event::PointerGone,
+        ],
+        &mut body,
+    );
+    bench.run(Vec::new(), &mut body);
+    assert_eq!(bench.ctx.dragged_id(), None);
+}
+
 #[test]
 fn what_follows_a_field_in_a_row_starts_after_its_box() {
     let mut bench = Bench::new(320.0);
@@ -614,4 +752,107 @@ fn what_follows_a_field_in_a_row_starts_after_its_box() {
         });
     });
     assert!(next.is_positive());
+}
+
+#[test]
+fn a_text_area_is_named_tagged_counted_and_grows() {
+    let mut bench = Bench::new(320.0);
+    bench.ctx.enable_accesskit();
+    let mut value = "abc".to_owned();
+    let mut height = 0.0;
+    let mut body = |ui: &mut Ui| {
+        let top = ui.cursor().top();
+        let field = TextArea::new("note", "Note text", &mut value)
+            .char_limit(200)
+            .counter()
+            .show(ui);
+        assert_eq!(
+            crate::keyboard::of(ui.ctx(), field.id),
+            crate::keyboard::Kind::Text
+        );
+        height = ui.cursor().top() - top;
+    };
+    let output = bench.run(Vec::new(), &mut body);
+    let update = output.platform_output.accesskit_update.clone().unwrap();
+    assert!(
+        update
+            .nodes
+            .iter()
+            .any(|(_, node)| node.label() == Some("Note text")
+                && node.role() == egui::accesskit::Role::MultilineTextInput)
+    );
+    assert!(texts(&output).iter().any(|(t, _)| t == "3/200"));
+    let short = height;
+    value = "line\n".repeat(12);
+    let mut body = |ui: &mut Ui| {
+        let top = ui.cursor().top();
+        TextArea::new("note", "Note text", &mut value).show(ui);
+        height = ui.cursor().top() - top;
+    };
+    bench.run(Vec::new(), &mut body);
+    bench.run(Vec::new(), &mut body);
+    assert!(height > short, "{height} <= {short}");
+}
+
+#[test]
+fn a_scrolling_strip_brings_the_current_tab_into_view() {
+    let mut bench = Bench::new(320.0);
+    let entries = [
+        (0, "a", "Friends", false),
+        (1, "b", "Groups and communities", false),
+        (2, "c", "Friend requests", true),
+        (3, "d", "Group invitations", false),
+        (4, "e", "Official Accounts", false),
+    ];
+    let mut current = 4;
+    let mut body = |ui: &mut Ui| {
+        tabs::show_scrolling(ui, "strip", &entries, &mut current);
+    };
+    for _ in 0..40 {
+        bench.run(Vec::new(), &mut body);
+    }
+    let output = bench.run(Vec::new(), &mut body);
+    let (_, last) = texts(&output)
+        .into_iter()
+        .find(|(t, _)| t == "Official Accounts")
+        .unwrap();
+    assert!(last.min.x >= 0.0 && last.max.x <= 320.0, "{last:?}");
+}
+
+#[test]
+fn a_one_letter_box_is_a_finger_wide_and_keeps_to_itself() {
+    const LABELS: [&str; 12] = ["i", "l", "1", ".", "i", "l", "1", ".", "i", "l", "1", "."];
+    let mut bench = Bench::new(320.0);
+    let row = |bench: &mut Bench| {
+        let mut rects = Vec::new();
+        bench.run(Vec::new(), |ui| {
+            rects.clear();
+            ui.horizontal_wrapped(|ui| {
+                for (i, label) in LABELS.into_iter().enumerate() {
+                    let id = Id::NULL.with(("narrow", i));
+                    let response = if i % 2 == 0 {
+                        Checkbox::new(id, false, label).show(ui)
+                    } else {
+                        radio::Radio::new(id, false, label).show(ui)
+                    };
+                    rects.push(response.rect);
+                }
+            });
+        });
+        rects
+    };
+    let mouse = row(&mut bench);
+    assert!(mouse.iter().all(|r| r.width() < 43.5), "{mouse:?}");
+
+    input_mode::set(&bench.ctx, InputMode::Touch);
+    let rects = row(&mut bench);
+    for (i, rect) in rects.iter().enumerate() {
+        assert!(rect.width() >= 43.5 && rect.height() >= 43.5, "{rect:?}");
+        assert!(rect.max.x <= 320.5, "{rect:?}");
+        for other in &rects[i + 1..] {
+            let shared = rect.intersect(*other);
+            assert!(!shared.is_positive(), "{rect:?} {other:?}");
+        }
+    }
+    assert!(rects[11].min.y > rects[0].min.y, "the row wraps: {rects:?}");
 }

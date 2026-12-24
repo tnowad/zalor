@@ -6,7 +6,7 @@
 //! | one JSON file per account, `download-index/<uid>.json`: URL to `{path, size, ...}` | `Media.db` `file(localPath, folderPath, ...)`; "a file with `localPath` that exists is opened, not downloaded again" |
 //! | a file opened with the system's app is kept in `<data>/media/<uid>/ZaloDownloads/` | `media/<uid>/ZaloDownloads/` |
 //! | an entry is used only while the file exists and has the recorded size | the `localPath` existence check (and `verifyChecksum` for a forwarded file) |
-//! | an entry of a kept (not saved) file is dropped, and its file deleted, [`SHELF_LIFE_MS`] after the download | `enable_expired: true`, `min_shelf_life*: 7` days (`getMediaTTL`) |
+//! | an entry of a kept (not saved) file is dropped, and its file deleted, [`SHELF_LIFE_MS`] after the download; the file only while it is still what was downloaded ([`DownloadIndex::may_delete`]) | `enable_expired: true`, `min_shelf_life*: 7` days (`getMediaTTL`) |
 //!
 //! Deviations: the original counts the shelf life from when the server stops serving the file;
 //! zalor counts from the download. A file saved to the user's own downloads folder never expires
@@ -14,12 +14,16 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use serde::{Deserialize, Serialize};
 
 /// `min_shelf_life: 7` days.
 pub const SHELF_LIFE_MS: u64 = 7 * 86_400_000;
 const VERSION: u32 = 1;
+/// How much later than the entry a file may have been modified and still be its download (FAT
+/// keeps times to 2 s).
+const MTIME_SLACK_MS: u128 = 2_000;
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -51,12 +55,16 @@ impl DownloadIndex {
         (meta.is_file() && meta.len() == e.size).then(|| PathBuf::from(&e.path))
     }
 
+    /// Records that `url` was just written to `path`, a new file: whatever else was recorded
+    /// there is gone, so its entry goes too.
     pub fn record(&mut self, url: &str, path: &Path, size: u64, saved: bool, now_ms: u64) {
         self.version = VERSION;
+        let taken = path.display().to_string();
+        self.files.retain(|_, e| e.path != taken);
         self.files.insert(
             url.to_owned(),
             Entry {
-                path: path.display().to_string(),
+                path: taken,
                 size,
                 at_ms: now_ms,
                 saved,
@@ -69,26 +77,50 @@ impl DownloadIndex {
         self.files.iter().map(|(url, e)| (url.as_str(), e))
     }
 
-    /// Drops the entry of `url` (the caller deletes the file).
+    /// Whether the file of `entry`, already dropped from the index, is its download and may be
+    /// deleted: no other entry has the path, and the file has the recorded size and was not
+    /// modified since. The user may have deleted it and let another file take the name, or
+    /// edited it.
+    pub fn may_delete(&self, entry: &Entry) -> bool {
+        if self.files.values().any(|e| e.path == entry.path) {
+            return false;
+        }
+        let Ok(meta) = std::fs::metadata(&entry.path) else {
+            return false;
+        };
+        let modified = meta
+            .modified()
+            .ok()
+            .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok());
+        meta.is_file()
+            && meta.len() == entry.size
+            && modified.is_some_and(|m| m.as_millis() <= u128::from(entry.at_ms) + MTIME_SLACK_MS)
+    }
+
+    /// Drops the entry of `url` (the caller deletes the file, if it [may](Self::may_delete)).
     pub fn forget(&mut self, url: &str) -> Option<Entry> {
         self.files.remove(url)
     }
 
     /// Drops the entries past their shelf life and those whose file is gone; returns the files
-    /// of expired kept entries, for the caller to delete.
+    /// of expired kept entries that [may be deleted](Self::may_delete), for the caller to do so.
     pub fn prune(&mut self, now_ms: u64) -> Vec<PathBuf> {
-        let mut doomed = Vec::new();
+        let mut expired = Vec::new();
         self.files.retain(|_, e| {
             if e.saved {
                 return Path::new(&e.path).is_file();
             }
             if now_ms.abs_diff(e.at_ms) >= SHELF_LIFE_MS {
-                doomed.push(PathBuf::from(&e.path));
+                expired.push(e.clone());
                 return false;
             }
             Path::new(&e.path).is_file()
         });
-        doomed
+        expired
+            .iter()
+            .filter(|e| self.may_delete(e))
+            .map(|e| PathBuf::from(&e.path))
+            .collect()
     }
 
     #[cfg(test)]
@@ -133,9 +165,31 @@ pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
     }
 }
 
+/// Held from loading an index to saving it, so that no change is lost to another one made
+/// meanwhile (and the two do not write the same temporary file).
+static CHANGING: Mutex<()> = Mutex::new(());
+
+fn changing() -> MutexGuard<'static, ()> {
+    CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Loads the index, lets `change` edit it and saves it if it did, as one step: every change goes
+/// through here. Blocks on the disk and on other changes, so call it from a blocking thread.
+pub fn update<R>(root: &Path, uid: &str, change: impl FnOnce(&mut DownloadIndex) -> R) -> R {
+    let _one = changing();
+    let mut index = load(root, uid);
+    let before = index.clone();
+    let out = change(&mut index);
+    if index != before {
+        save(root, uid, &index);
+    }
+    out
+}
+
 /// Sign-out: removes the index and the kept files (the user's own saved files stay).
 pub fn remove(root: &Path, uid: &str) {
     if let Some(p) = index_path(root, uid) {
+        let _one = changing();
         let _ = std::fs::remove_file(p);
     }
     if let Some(d) = downloads_dir(root, uid) {
@@ -169,15 +223,105 @@ mod tests {
         std::fs::write(&kept, b"k").unwrap();
         std::fs::write(&saved, b"s").unwrap();
         let mut i = DownloadIndex::default();
-        i.record("k", &kept, 1, false, 1000);
-        i.record("s", &saved, 1, true, 1000);
-        let late = 1000 + SHELF_LIFE_MS;
+        let now = wall_ms();
+        i.record("k", &kept, 1, false, now);
+        i.record("s", &saved, 1, true, now);
+        let late = now + SHELF_LIFE_MS;
         assert!(i.lookup("k", late - 1).is_some());
         assert!(i.lookup("k", late).is_none());
         assert!(i.lookup("s", late).is_some());
         assert_eq!(i.prune(late - 1), Vec::<PathBuf>::new());
         assert_eq!(i.prune(late), vec![kept]);
         assert_eq!(i.len(), 1);
+    }
+
+    /// Two downloads finishing together both stay in the index: the second update waits for
+    /// the first instead of loading what the first is about to overwrite.
+    #[test]
+    fn concurrent_updates_do_not_lose_entries() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let dir = zalo_client::testing::TempDir::new("zalor-download-update");
+        let (loaded_tx, loaded_rx) = mpsc::channel();
+        let (second_tx, second_rx) = mpsc::channel::<()>();
+        let root = dir.path();
+        std::thread::scope(|s| {
+            s.spawn(move || {
+                update(root, "1", |i| {
+                    loaded_tx.send(()).unwrap();
+                    // Stay between load and save while the other one tries to get in.
+                    let _ = second_rx.recv_timeout(Duration::from_millis(300));
+                    i.record("first", Path::new("/a"), 1, true, 5);
+                });
+            });
+            loaded_rx.recv().unwrap();
+            update(root, "1", |i| {
+                i.record("second", Path::new("/b"), 1, true, 5);
+            });
+            let _ = second_tx.send(());
+        });
+        let urls: Vec<String> = load(root, "1")
+            .entries()
+            .map(|(url, _)| url.to_owned())
+            .collect();
+        assert_eq!(urls, ["first", "second"]);
+    }
+
+    #[test]
+    fn many_updates_at_once_all_stay() {
+        let dir = zalo_client::testing::TempDir::new("zalor-download-many");
+        let start = std::sync::Barrier::new(16);
+        std::thread::scope(|s| {
+            for n in 0..16 {
+                let (start, root) = (&start, dir.path());
+                s.spawn(move || {
+                    start.wait();
+                    update(root, "1", |i| {
+                        let path = format!("/x{n}");
+                        i.record(&format!("u{n}"), Path::new(&path), 1, true, 5);
+                    });
+                });
+            }
+        });
+        assert_eq!(load(dir.path(), "1").len(), 16);
+    }
+
+    fn wall_ms() -> u64 {
+        let since = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH);
+        u64::try_from(since.unwrap().as_millis()).unwrap()
+    }
+
+    /// The user deletes a downloaded file by hand and a later download takes its name: expiry of
+    /// the first must not delete the second.
+    #[test]
+    fn expiry_spares_a_later_download_of_the_same_name() {
+        let dir = zalo_client::testing::TempDir::new("zalor-download-reused");
+        let path = dir.path().join("a.pdf");
+        std::fs::write(&path, b"new!").unwrap();
+        let now = wall_ms();
+        let mut index = DownloadIndex::default();
+        index.record("old", &path, 4, false, now - SHELF_LIFE_MS);
+        index.record("new", &path, 4, false, now);
+        assert!(index.prune(now).is_empty());
+        assert_eq!(index.lookup("new", now), Some(path));
+        assert_eq!(index.lookup("old", now), None);
+    }
+
+    /// A file that appeared at an expired entry's path is not that entry's download.
+    #[test]
+    fn expiry_spares_a_file_that_is_not_the_one_downloaded() {
+        let dir = zalo_client::testing::TempDir::new("zalor-download-foreign");
+        let newer = dir.path().join("newer");
+        let other_size = dir.path().join("other-size");
+        std::fs::write(&newer, b"mine").unwrap();
+        std::fs::write(&other_size, b"longer than before").unwrap();
+        let now = wall_ms();
+        let mut index = DownloadIndex::default();
+        index.record("a", &newer, 4, false, now - SHELF_LIFE_MS);
+        index.record("b", &other_size, 4, false, now);
+        assert!(index.prune(now + SHELF_LIFE_MS).is_empty());
+        assert_eq!(index.len(), 0);
     }
 
     #[test]

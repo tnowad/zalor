@@ -6,6 +6,9 @@ use zalor_model::{ConvId, Gender, OfficialInfo, Relation, SpecialChat, State, Us
 
 use super::ContactsAction;
 use super::pages::{button, default_greeting, request_error_text};
+use crate::components::button::Button;
+use crate::components::loading;
+use crate::components::text_area::TextArea;
 use crate::i18n::{t, tf};
 use crate::{avatar, modal, theme};
 
@@ -144,19 +147,16 @@ impl ProfileDialog {
                 ];
                 for (label, value) in rows {
                     let Some(value) = value else { continue };
-                    ui.horizontal(|ui| {
+                    ui.horizontal_top(|ui| {
                         ui.add_sized(
                             [100.0, 20.0],
                             egui::Label::new(RichText::new(label).color(p.text_secondary)),
                         );
-                        ui.label(RichText::new(value).color(p.text));
+                        ui.add(egui::Label::new(RichText::new(value).color(p.text)).wrap());
                     });
                 }
                 if details.is_none_or(|d| !d.loaded) {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.weak(t("common.loading"));
-                    });
+                    loading::show(ui, Some(t("common.loading")));
                 }
 
                 // Groups in common.
@@ -179,7 +179,7 @@ impl ProfileDialog {
                         .color(p.text),
                     );
                     for (conv, group) in mutual.iter().take(8) {
-                        if ui.link(*group).clicked() {
+                        if Button::text(group).show(ui).clicked() {
                             actions.push(ContactsAction::Open((*conv).clone()));
                             return true;
                         }
@@ -265,15 +265,11 @@ impl ProfileDialog {
                     && let Some(text) = &mut self.greeting
                 {
                     ui.add_space(8.0);
-                    ui.add(
-                        egui::TextEdit::multiline(text)
-                            .id_salt("zalor-profile-greeting")
-                            .desired_rows(3)
-                            .desired_width(f32::INFINITY),
-                    );
+                    let name = t("contacts.greeting");
+                    TextArea::new("zalor-profile-greeting", name, text).show(ui);
                     crate::profile_media_ui::activities_box(ui, state, &user, actions);
                     let mut cancel = false;
-                    ui.horizontal(|ui| {
+                    ui.horizontal_wrapped(|ui| {
                         if button(ui, t("contacts.send_request"), true, !busy).clicked() {
                             actions.push(ContactsAction::Send {
                                 user: user.clone(),
@@ -316,7 +312,7 @@ impl ProfileDialog {
                     }
                 });
                 if let Some(conv) = state.direct_conversation(&user)
-                    && ui.link(t("row.report")).clicked()
+                    && Button::text(t("row.report")).show(ui).clicked()
                 {
                     actions.push(ContactsAction::Report(conv.clone()));
                     close = true;

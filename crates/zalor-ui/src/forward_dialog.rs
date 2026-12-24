@@ -4,9 +4,14 @@ use egui::{Align, Context, Layout, RichText, Ui, vec2};
 use zalor_model::text::matches_search;
 use zalor_model::{ConvId, ConversationKind, MessageBody, State};
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dialog;
+use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
-use crate::{modal, theme};
+use crate::tokens::{size, space};
+use crate::{input_mode, modal, theme};
 
 /// What the dialog asks for when Forward is clicked.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -152,17 +157,16 @@ impl ForwardDialog {
             ui.add_space(6.0);
         }
         if has_caption(state, &self.conv, &self.uids) {
-            ui.horizontal(|ui| {
-                ui.add_space(16.0);
-                let mut keep = !self.drop_caption;
-                if ui
-                    .checkbox(&mut keep, t("chat.forward_keep_caption"))
-                    .changed()
+            dialog::body(ui, |ui| {
+                let keep = !self.drop_caption;
+                let id = egui::Id::unique("zalor-forward-caption");
+                if Checkbox::new(id, keep, t("chat.forward_keep_caption"))
+                    .show_row(ui, None)
+                    .clicked()
                 {
-                    self.drop_caption = !keep;
+                    self.drop_caption = keep;
                 }
             });
-            ui.add_space(6.0);
         }
         picker::search_field(ui, &mut self.search, t("chat.forward_search"));
         ui.add_space(6.0);
@@ -177,31 +181,24 @@ impl ForwardDialog {
             300.0,
         );
         ui.separator();
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.add(
-                egui::TextEdit::singleline(&mut self.note)
-                    .hint_text(t("chat.forward_note"))
-                    .desired_width(ui.available_width() - 16.0),
-            );
+        dialog::body(ui, |ui| {
+            TextField::new("zalor-forward-note", &mut self.note)
+                .hint(t("chat.forward_note"))
+                .show(ui);
         });
+        let height = input_mode::target(ui.ctx(), size::BUTTON) + space::L;
         ui.allocate_ui_with_layout(
-            vec2(ui.available_width(), 44.0),
+            vec2(ui.available_width(), height),
             Layout::right_to_left(Align::Center),
             |ui| {
-                ui.add_space(16.0);
-                let button =
-                    egui::Button::new(RichText::new(t("chat.forward")).color(p.on_primary))
-                        .fill(p.primary);
-                if ui.add_enabled(!self.picked.is_empty(), button).clicked() {
-                    send = true;
-                }
+                ui.add_space(space::XL);
+                send = Button::primary(t("chat.forward"))
+                    .enabled(!self.picked.is_empty())
+                    .show(ui)
+                    .clicked();
+                let n = self.picked.len().to_string();
                 ui.label(
-                    RichText::new(tf(
-                        "newgroup.selected",
-                        &[("n", &self.picked.len().to_string())],
-                    ))
-                    .color(p.text_secondary),
+                    RichText::new(tf("newgroup.selected", &[("n", &n)])).color(p.text_secondary),
                 );
             },
         );

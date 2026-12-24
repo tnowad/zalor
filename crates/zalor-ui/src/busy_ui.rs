@@ -5,6 +5,7 @@ use egui::{Context, RichText, ScrollArea, Sense};
 use zalor_model::busy::BusyChat;
 use zalor_model::{ConvId, State};
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::{modal, theme};
@@ -48,7 +49,7 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
                 .show(ui, |ui| {
                     let p = theme::palette(ui);
                     ui.label(RichText::new(t("busy.desc")).color(p.text_secondary));
-                    ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
+                    let scrolled = ScrollArea::vertical().max_height(320.0).show(ui, |ui| {
                         for (conv, chat) in state.busy_stats().chats() {
                             let Some(c) = state.conversation(conv) else {
                                 continue;
@@ -64,6 +65,7 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
                             }
                         }
                     });
+                    finger_scroll(ui, &scrolled);
                     ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         read = ui.button(t("busy.mark_read")).clicked();

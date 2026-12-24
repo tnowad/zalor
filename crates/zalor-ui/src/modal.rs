@@ -104,12 +104,13 @@ pub fn show_with<T>(
                 }
             }
             ui.spacing_mut().item_spacing.y = 6.0;
-            let result = egui::ScrollArea::vertical()
+            let scrolled = egui::ScrollArea::vertical()
                 .id_salt((id, "body"))
                 .max_height(max_body)
                 .auto_shrink([false, true])
-                .show(ui, body)
-                .inner;
+                .show(ui, body);
+            crate::components::scroll::finger_scroll(ui, &scrolled);
+            let result = scrolled.inner;
             if header_kind == Header::Hidden && closable {
                 // Drawn after the body so it is on top of whatever the body put there.
                 close_button = close(ui, top + vec2(width - CLOSE_INSET, CLOSE_INSET));

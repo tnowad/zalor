@@ -17,6 +17,7 @@ pub mod forms;
 mod poll_form;
 pub mod time;
 
+use crate::components::icon_button::IconButton;
 use crate::i18n::t;
 use egui::{Align2, Context, RichText, vec2};
 use zalor_model::group_tools::{Note, PollId, Reminder};
@@ -430,7 +431,8 @@ fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {
                     .shadow(ui.visuals().popup_shadow)
                     .inner_margin(12)
                     .show(ui, |ui| {
-                        ui.set_width(280.0);
+                        let room = ui.ctx().content_rect().width() - 56.0;
+                        ui.set_width(280.0_f32.min(room));
                         ui.horizontal(|ui| {
                             ui.label(
                                 RichText::new(format!("{} {}", icons::BELL, t("model.reminder")))
@@ -440,7 +442,8 @@ fn due_cards(ctx: &Context, core: &ModelCore) -> Option<Intent> {
                             ui.with_layout(
                                 egui::Layout::right_to_left(egui::Align::Center),
                                 |ui| {
-                                    if ui.small_button(icons::X).clicked() {
+                                    let close = IconButton::new(icons::X, t("common.close"));
+                                    if close.show(ui).clicked() {
                                         out = Some(Intent::DismissDue(i));
                                     }
                                 },

@@ -242,7 +242,10 @@ fn narrow_single_pane_navigation() {
     let output = click(&mut bench, icons::ADDRESS_BOOK);
     assert_eq!(bench.app.section(), Section::Contacts);
     assert!(painted(&output, "Nguyễn Lan"));
-    assert!(!painted(&output, "Groups and communities"));
+    // The switcher: each name under its icon, not beside it as in the column.
+    let name = text_at(&output, "Groups and communities").expect("the switcher's label");
+    let icon = text_at(&output, icons::USERS_THREE).expect("the switcher's icon");
+    assert!(name.y > icon.y + 8.0, "{name:?} {icon:?}");
     // The bar's settings tile opens the settings modal, which fits the window.
     let output = click(&mut bench, icons::GEAR_SIX);
     assert_eq!(bench.app.dialog(), Some(Dialog::Settings(Page::General)));
@@ -552,11 +555,14 @@ const SIZES: [(f32, f32); 5] = [
 ];
 
 /// Draws `screen` in touch mode at every size and checks its pressable things: at least 44 pt
-/// each way, and none of them past a side of the window.
+/// each way, and none of them past a side of the window. Once with the modifier keys named as on
+/// Linux and Windows, once as on macOS, whatever system the test runs on.
 pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
     use egui::Role;
-    for (width, height) in SIZES {
+    use egui::os::OperatingSystem::{Mac, Nix};
+    for (os, (width, height)) in [Nix, Mac].into_iter().flat_map(|os| SIZES.map(|s| (os, s))) {
         let ctx = egui::Context::default();
+        ctx.set_os(os);
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
         ctx.enable_accesskit();
@@ -589,7 +595,10 @@ pub(crate) fn fits_a_finger(what: &str, mut screen: impl FnMut(&mut egui::Ui)) {
             };
             let name = node.label().unwrap_or_default();
             seen += 1;
-            let place = format!("{what} {width}x{height}: {:?} {name:?} {at:?}", node.role());
+            let place = format!(
+                "{what} {width}x{height} {os:?}: {:?} {name:?} {at:?}",
+                node.role()
+            );
             assert!(at.width() >= 43.5 && at.height() >= 43.5, "{place}");
             assert!(at.x0 >= -0.5 && at.x1 <= f64::from(width) + 0.5, "{place}");
         }
@@ -710,4 +719,42 @@ fn the_profile_editor_works_under_a_finger_at_every_size() {
         // Each size has its own context.
         asked = ui.ctx().cumulative_frame_nr() < 5;
     });
+}
+
+/// Conversation details: a page on a phone, a drawer on a tablet, docked on a desktop. It
+/// stays open across the first two, and Back counts it as one level.
+#[test]
+fn details_follow_the_window_width() {
+    let (model, _commands) = model(0, 3);
+    let mut bench = Bench::new(model, vec2(360.0, 740.0));
+    open(&bench, "g:1");
+    let output = frames(&mut bench, 2);
+    let closed = bench.app.back_depth(&bench.ctx);
+    let pos = last_text_at(&output, icons::SIDEBAR_SIMPLE).expect("header toggle");
+    let output = click_at(&mut bench, pos);
+    assert!(painted(&output, "Group Info"), "{:?}", texts(&output));
+    assert_eq!(bench.app.back_depth(&bench.ctx), closed + 1);
+    for width in [719.0, 720.0, 1179.0, 700.0] {
+        bench.size = vec2(width, 740.0);
+        let output = frames(&mut bench, 3);
+        let title = text_at(&output, "Group Info").expect("still open");
+        let page = width < 720.0;
+        assert_eq!(painted(&output, icons::CARET_LEFT), page, "{width}");
+        assert!(
+            page || title.x > width - crate::info_panel::WIDTH,
+            "{width}"
+        );
+    }
+    assert_eq!(bench.app.back(&bench.ctx), crate::app::Back::Escape);
+    let escape = Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![escape]);
+    let output = frames(&mut bench, 4);
+    assert!(!painted(&output, "Group Info"));
+    assert_eq!(bench.app.back_depth(&bench.ctx), closed);
 }
