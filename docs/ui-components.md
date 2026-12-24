@@ -21,6 +21,7 @@ Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, 
 | A search box | `TextField::search(id, &mut s)`; `.style(FieldStyle::Filled)` in lists and panels |
 | Other one-line input | `TextField::new(id, &mut s)`; `.password()`, `.char_limit(n)`, `.enabled(bool)` |
 | Text of more than one line | `TextArea::new(id, name, &mut s)`; `.hint()`, `.rows(n)`, `.char_limit(n)`, `.counter()`, `.enabled(bool)`, `.width(w)` |
+| Switching between many views on a narrow screen | `tabs::show_scrolling(ui, id, &[(tab, icon, label, waiting)], &mut current)`: one line that scrolls sideways |
 | Switching between views of one screen | `tabs::show(ui, id, &tabs, &mut current)` |
 | Nothing to list | `EmptyState::new(message)`, `.detail()`, `.icon()` |
 | Content on its way | `loading::show` (a button's own work: `Footer::busy`) |

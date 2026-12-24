@@ -316,7 +316,15 @@ fn contact_pages_fit_every_screen() {
             crate::rail::Section::Contacts,
             "{size:?}"
         );
-        assert_inside(&output, &[], size, "friends");
+        // The switcher's line scrolls sideways: its last names start off the window.
+        let strip = if size.x < 720.0 {
+            crate::contacts::ContactsTab::ALL
+                .map(|t| t.label().to_owned())
+                .to_vec()
+        } else {
+            Vec::new()
+        };
+        assert_inside(&output, &strip, size, "friends");
     }
 }
 

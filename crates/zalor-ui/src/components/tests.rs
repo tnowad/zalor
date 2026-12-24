@@ -656,3 +656,28 @@ fn a_text_area_is_named_tagged_counted_and_grows() {
     bench.run(Vec::new(), &mut body);
     assert!(height > short, "{height} <= {short}");
 }
+
+#[test]
+fn a_scrolling_strip_brings_the_current_tab_into_view() {
+    let mut bench = Bench::new(320.0);
+    let entries = [
+        (0, "a", "Friends", false),
+        (1, "b", "Groups and communities", false),
+        (2, "c", "Friend requests", true),
+        (3, "d", "Group invitations", false),
+        (4, "e", "Official Accounts", false),
+    ];
+    let mut current = 4;
+    let mut body = |ui: &mut Ui| {
+        tabs::show_scrolling(ui, "strip", &entries, &mut current);
+    };
+    for _ in 0..40 {
+        bench.run(Vec::new(), &mut body);
+    }
+    let output = bench.run(Vec::new(), &mut body);
+    let (_, last) = texts(&output)
+        .into_iter()
+        .find(|(t, _)| t == "Official Accounts")
+        .unwrap();
+    assert!(last.min.x >= 0.0 && last.max.x <= 320.0, "{last:?}");
+}

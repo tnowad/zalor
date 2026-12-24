@@ -242,7 +242,10 @@ fn narrow_single_pane_navigation() {
     let output = click(&mut bench, icons::ADDRESS_BOOK);
     assert_eq!(bench.app.section(), Section::Contacts);
     assert!(painted(&output, "Nguyễn Lan"));
-    assert!(!painted(&output, "Groups and communities"));
+    // The switcher: each name under its icon, not beside it as in the column.
+    let name = text_at(&output, "Groups and communities").expect("the switcher's label");
+    let icon = text_at(&output, icons::USERS_THREE).expect("the switcher's icon");
+    assert!(name.y > icon.y + 8.0, "{name:?} {icon:?}");
     // The bar's settings tile opens the settings modal, which fits the window.
     let output = click(&mut bench, icons::GEAR_SIX);
     assert_eq!(bench.app.dialog(), Some(Dialog::Settings(Page::General)));

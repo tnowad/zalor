@@ -27,6 +27,7 @@ use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
 use crate::components::scroll::finger_scroll;
 use crate::components::section;
+use crate::components::tabs;
 use crate::components::text_field::TextField;
 use crate::layout::{self, HeightClass};
 use crate::tokens::{size, space, text};
@@ -54,7 +55,7 @@ pub enum ContactsTab {
 }
 
 impl ContactsTab {
-    const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::Friends,
         Self::Groups,
         Self::Requests,
@@ -310,26 +311,18 @@ impl ContactsView {
         finger_scroll(ui, &scrolled);
     }
 
-    /// The nav column's entries as a row of icons, for windows that do not draw the column.
+    /// The nav column's entries as a line of labelled tabs, for windows that do not draw the
+    /// column.
     pub fn tabs(&mut self, ui: &mut Ui, state: &State) {
-        ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing.x = 4.0;
-            for tab in ContactsTab::ALL {
-                let waiting = match tab {
-                    ContactsTab::Requests => state.contacts().unseen_count(),
-                    ContactsTab::Invitations => state.contacts().invites_count(),
-                    _ => 0,
-                };
-                let color = (waiting > 0).then(|| theme::palette(ui).badge);
-                let tile = IconButton::new(tab.icon(), tab.label())
-                    .size(36.0)
-                    .color(color)
-                    .active(tab == self.tab);
-                if tile.show(ui).clicked() {
-                    self.tab = tab;
-                }
-            }
+        let entries = ContactsTab::ALL.map(|tab| {
+            let waiting = match tab {
+                ContactsTab::Requests => state.contacts().unseen_count(),
+                ContactsTab::Invitations => state.contacts().invites_count(),
+                _ => 0,
+            };
+            (tab, tab.icon(), tab.label(), waiting > 0)
         });
+        tabs::show_scrolling(ui, "zalor-contacts-switcher", &entries, &mut self.tab);
     }
 
     /// The page of the chosen entry.
