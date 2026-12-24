@@ -519,7 +519,7 @@ fn one_line(text: &str, max: usize) -> String {
         .map(|c| if c.is_whitespace() { ' ' } else { c })
         .filter(|c| {
             !c.is_control()
-                && !matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                && !matches!(c, '\u{061c}' | '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
         })
         .take(max)
         .collect();
@@ -552,18 +552,12 @@ fn location(c: &Value, p: &Value) -> Location {
     if address == label {
         address.clear();
     }
-    let thumb = s(c, "thumb");
-    let thumb = if crate::http::is_zalo_picture(&thumb) {
-        thumb
-    } else {
-        String::new()
-    };
     Location {
         lat,
         lng,
         label,
         address,
-        thumb,
+        thumb: s(c, "thumb"),
         ..Location::default()
     }
 }

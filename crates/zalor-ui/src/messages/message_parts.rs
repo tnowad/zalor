@@ -551,7 +551,7 @@ pub(crate) fn card_layout(
         MessageBody::Location(l) => {
             let (body, footer) = crate::place_ui::card_text(l, sharer);
             (
-                l.thumb_url.clone().map(|u| (u, (width * 0.52).round())),
+                l.picture_url().map(|u| (u, (width * 0.52).round())),
                 Some(Lead::Icon(icons::MAP_PIN, p.error)),
                 crate::place_ui::title(l),
                 body,

@@ -1052,23 +1052,19 @@ fn a_place_keeps_only_what_is_a_place() {
     assert_eq!((l.lat.as_str(), l.lng.as_str()), ("", ""));
     assert_eq!(l.label, "Cafe");
     assert_eq!(l.address.chars().count(), 300);
-    assert_eq!(l.thumb, "", "not Zalo's host");
-    for (thumb, kept) in [
-        ("https://s.zadn.vn/a.jpg", true),
-        ("http://s.zadn.vn/a.jpg", false),
-        ("https://zadn.vn.evil.test/a.jpg", false),
-        ("javascript:alert(1)", false),
-    ] {
-        let place = web(
-            "chat.location.new",
-            json!({"thumb": thumb, "params": {"latitude": "NaN", "longitude": "1"}}),
-        );
-        let Content::Location(l) = content(&place) else {
-            panic!("a location");
-        };
-        assert_eq!(!l.thumb.is_empty(), kept, "{thumb}");
-        assert_eq!(l.lat, "");
-    }
+}
+
+#[test]
+fn coordinates_that_are_no_number_are_dropped() {
+    let place = web(
+        "chat.location.new",
+        json!({"title": "A\u{061c}B", "params": {"latitude": "NaN", "longitude": "1"}}),
+    );
+    let Content::Location(l) = content(&place) else {
+        panic!("a location");
+    };
+    assert_eq!((l.lat.as_str(), l.lng.as_str()), ("", ""));
+    assert_eq!(l.label, "AB");
 }
 
 #[test]

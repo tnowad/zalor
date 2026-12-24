@@ -81,7 +81,8 @@ impl State {
             if !self
                 .live_ends
                 .iter()
-                .any(|(c, e)| c == conv && e.target == end.target)
+                // Per sender: an end from somebody else must not stand in the sharer's way.
+                .any(|(c, e)| c == conv && e.target == end.target && e.sender == end.sender)
             {
                 if self.live_ends.len() >= MAX_EARLY_ENDS {
                     self.live_ends.pop_front();
@@ -90,10 +91,18 @@ impl State {
             }
             return true;
         };
-        let mut changed = false;
+        // An end that changes nothing must not count as a change of the row.
+        let ends = window.by_uid(uid).is_some_and(|m| {
+            let mut body = m.body.clone();
+            end.apply(&m.sender, &mut body)
+        });
+        if !ends {
+            return true;
+        }
         let updated = window
-            .update(uid, |m| changed = end.apply(&m.sender, &mut m.body))
-            .filter(|_| changed)
+            .update(uid, |m| {
+                end.apply(&m.sender, &mut m.body);
+            })
             .cloned();
         if let Some(m) = updated {
             if let Some(c) = self.conversations.get_mut(conv)

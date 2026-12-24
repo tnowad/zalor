@@ -951,7 +951,7 @@ impl ConversationView {
                 self.msg_dialog = None;
             }
         }
-        if let Some(wanted) = crate::place_ui::PlaceDialog::wanted(ctx, conv) {
+        if let Some(wanted) = crate::place_ui::PlaceDialog::wanted(ctx, state, conv) {
             self.place = Some(wanted);
         }
         if let Some(dialog) = &mut self.place

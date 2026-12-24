@@ -2,6 +2,7 @@
 //! polls and albums. Mapped from Zalo's message types in the desktop app (docs/re/message-types.md).
 
 use crate::ids::{MsgId, Timestamp, UserId};
+use crate::links;
 
 /// The quoted message of a reply.
 #[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -58,7 +59,7 @@ pub struct Location {
     pub label: String,
     #[serde(default)]
     pub address: String,
-    /// A preview picture Zalo sent with it, on Zalo's own hosts.
+    /// A preview picture sent with it, as sent: load it through [`Location::picture_url`] only.
     #[serde(default)]
     pub thumb_url: Option<String>,
     #[serde(default)]
@@ -102,6 +103,15 @@ fn decimal(v: f64) -> String {
 }
 
 impl Location {
+    /// The preview picture to load unasked: one on Zalo's own hosts, marked so that no
+    /// redirect leads elsewhere ([`links::zalo_only`]).
+    pub fn picture_url(&self) -> Option<String> {
+        self.thumb_url
+            .as_deref()
+            .filter(|url| links::is_zalo_address(url))
+            .map(links::zalo_only)
+    }
+
     /// Latitude and longitude, when both are numbers in range.
     pub fn coords(&self) -> Option<(f64, f64)> {
         Some((coordinate(&self.lat, 90.0)?, coordinate(&self.lng, 180.0)?))

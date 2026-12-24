@@ -1,5 +1,6 @@
 mod desktop;
 mod mutes;
+mod places;
 use desktop::{conv, with_desktop};
 use std::cell::RefCell;
 use std::rc::Rc;

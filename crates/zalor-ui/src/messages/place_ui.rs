@@ -29,7 +29,11 @@ pub(crate) fn request(ctx: &Context, uid: u64) {
     ctx.request_repaint();
 }
 
-fn take_request(ctx: &Context) -> Option<u64> {
+/// The request, when it is for a message of `conv`: several windows may each show a
+/// conversation, and one must not take another's.
+fn take_request(ctx: &Context, state: &State, conv: &ConvId) -> Option<u64> {
+    let uid = ctx.data(|d| d.get_temp::<u64>(want_id()))?;
+    state.messages(conv)?.by_uid(uid)?;
     ctx.data_mut(|d| d.remove_temp::<u64>(want_id()))
 }
 
@@ -58,7 +62,12 @@ fn live_lines(place: &Location, sharer: &str) -> Vec<String> {
     let mut lines = vec![tf("place.shared_by", &[("name", sharer)])];
     let at = place.coords_text();
     if let Some(when) = live.ended_at {
-        lines.push(tf("place.ended", &[("time", &clock(when))]));
+        let time = clock(when);
+        lines.push(if time.is_empty() {
+            t("place.ended_plain").to_owned()
+        } else {
+            tf("place.ended", &[("time", &time)])
+        });
         lines.extend(at.map(|at| tf("place.last", &[("at", &at)])));
     } else {
         lines.push(t("place.follow").to_owned());
@@ -101,8 +110,8 @@ pub(crate) struct PlaceDialog {
 
 impl PlaceDialog {
     /// The dialog a click asked for since the last call, over `conv`.
-    pub(crate) fn wanted(ctx: &Context, conv: &ConvId) -> Option<Self> {
-        take_request(ctx).map(|uid| Self {
+    pub(crate) fn wanted(ctx: &Context, state: &State, conv: &ConvId) -> Option<Self> {
+        take_request(ctx, state, conv).map(|uid| Self {
             conv: conv.clone(),
             uid,
             copied: false,

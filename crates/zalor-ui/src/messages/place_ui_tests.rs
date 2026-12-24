@@ -98,7 +98,9 @@ fn the_dialog_closes_when_its_message_is_recalled_and_opens_nothing_by_itself() 
     crate::fonts::install(&ctx);
     let uid = state.messages(&conv).unwrap().iter().next().unwrap().uid;
     request(&ctx, uid);
-    let mut dialog = PlaceDialog::wanted(&ctx, &conv).expect("asked for");
+    let other = ConvId::new("another window's");
+    assert!(PlaceDialog::wanted(&ctx, &state, &other).is_none());
+    let mut dialog = PlaceDialog::wanted(&ctx, &state, &conv).expect("asked for");
     let mut frame = |state: &State| {
         let mut done = false;
         let mut out = ctx.run_ui(egui::RawInput::default(), |_| {

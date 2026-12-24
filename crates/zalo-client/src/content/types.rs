@@ -207,7 +207,7 @@ pub struct Location {
     pub lng: String,
     pub label: String,
     pub address: String,
-    /// A preview picture on one of Zalo's own hosts.
+    /// The preview picture's address as sent: whoever loads it checks the host first.
     pub thumb: String,
     /// `chat.livelocation`, and the updates of one.
     pub live: bool,

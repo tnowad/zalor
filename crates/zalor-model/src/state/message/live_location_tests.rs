@@ -106,6 +106,65 @@ fn only_the_sharer_can_end_it_and_only_a_live_location() {
 }
 
 #[test]
+fn somebody_elses_early_end_does_not_block_the_sharers() {
+    let mut s = state();
+    receive(&mut s, end("2", "mallory", "1", "1"));
+    receive(&mut s, end("3", "lan", "1", "22"));
+    receive(&mut s, start("1", "lan"));
+    assert_eq!(places(&s), [("22".to_owned(), Some(Timestamp(20)))]);
+}
+
+#[test]
+fn an_end_that_changes_nothing_leaves_the_row_and_the_history_alone() {
+    let mut s = state();
+    s.keep_history();
+    receive(&mut s, start("1", "lan"));
+    receive(&mut s, end("2", "lan", "1", "22"));
+    let rev = |s: &State| s.messages(&conv()).unwrap().iter().next().unwrap().rev;
+    let before = rev(&s);
+    s.take_history_ops();
+    for id in ["3", "4", "5"] {
+        receive(&mut s, end(id, "lan", "1", "23"));
+        receive(&mut s, end(id, "mallory", "1", "23"));
+        receive(&mut s, end(id, "lan", "nowhere", "23"));
+    }
+    assert_eq!(rev(&s), before);
+    assert!(s.take_history_ops().is_empty());
+}
+
+#[test]
+fn an_early_end_is_forgotten_at_sign_out() {
+    let mut s = state();
+    receive(&mut s, end("2", "lan", "1", "22"));
+    s.apply(ClientEvent::LoggedOut { reason: None });
+    assert!(s.live_ends.is_empty());
+}
+
+#[test]
+fn a_picture_is_loaded_only_from_zalo_and_stays_there() {
+    let picture = |url: &str| {
+        Location {
+            thumb_url: Some(url.into()),
+            ..Location::default()
+        }
+        .picture_url()
+    };
+    assert_eq!(
+        picture("https://s.zadn.vn/a.jpg").as_deref(),
+        Some("https://s.zadn.vn/a.jpg#zalor-zalo-only")
+    );
+    for url in [
+        "http://s.zadn.vn/a.jpg",
+        "https://zadn.vn.evil.test/a.jpg",
+        "https://evil.test\\@s.zadn.vn/a.jpg",
+        "javascript:alert(1)",
+        "",
+    ] {
+        assert_eq!(picture(url), None, "{url}");
+    }
+}
+
+#[test]
 fn a_plain_list_is_folded_the_same_way() {
     let mut list = vec![start("1", "lan"), end("2", "lan", "1", "22")];
     fold_live_updates(&mut list);
