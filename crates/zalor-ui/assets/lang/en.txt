@@ -1892,3 +1892,4 @@ call.view_full = Full view
 call.snapshot = Send snapshot
 group_call.silence = Mute for me
 group_call.unsilence = Unmute for me
+list.reacted = {name} reacted {icon} to your message

@@ -238,6 +238,7 @@ impl State {
                 }
             });
         }
+        self.note_reaction_line(conv, msg, user, icon_seen.as_deref());
         self.note_notice_reaction(conv, msg, user, icon_seen.as_deref());
     }
 

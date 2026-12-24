@@ -1228,6 +1228,20 @@ fn row(
             galley,
             Color32::PLACEHOLDER,
         );
+    } else if let Some(line) = state.reaction_line(&conv.id) {
+        let color = if unread { p.text } else { p.text_secondary };
+        let text = tf(
+            "list.reacted",
+            &[
+                ("name", state.display_name(&line.user)),
+                ("icon", &line.icon),
+            ],
+        );
+        let mut job = LayoutJob::default();
+        crate::emoji_art::append_text(&mut job, &text, 0.0, &format(theme::regular(14.0), color));
+        let galley = elided(ui, job, (preview_right - text_left).max(20.0));
+        let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
+        crate::emoji_art::paint_galley(painter, at, &galley, color);
     } else if let Some(preview) = &conv.last_message {
         let prefix = if state.account().is_some_and(|a| a.user_id == preview.sender) {
             format!("{}: ", t("chats.you"))

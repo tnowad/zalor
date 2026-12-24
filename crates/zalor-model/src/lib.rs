@@ -126,6 +126,7 @@ pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, MAX_GROUP_SEEN_MEMBERS, OnlineStatus,
     ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
+pub use state::ReactionLine;
 pub use state::{
     CachedMessages, HISTORY_PAGE, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media,
     PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, SNAPSHOT_VERSION, SearchHit,

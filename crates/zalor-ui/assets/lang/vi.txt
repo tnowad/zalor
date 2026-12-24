@@ -1892,3 +1892,4 @@ call.view_full = Toàn khung
 call.snapshot = Gửi ảnh chụp
 group_call.silence = Tắt tiếng với tôi
 group_call.unsilence = Bật tiếng với tôi
+list.reacted = {name} đã bày tỏ {icon} tin nhắn của bạn

@@ -20,6 +20,7 @@ mod notices_tests;
 mod privacy;
 mod recall;
 mod report;
+mod reaction_line;
 mod row_extras;
 mod segments;
 mod snapshot;
@@ -37,6 +38,7 @@ mod vanish;
 mod vanish_tests;
 mod voice_text;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
+pub use reaction_line::ReactionLine;
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -1991,6 +1993,7 @@ impl State {
         let convs = &self.conversations;
         let drafts_at = &self.drafts;
         let drafts = &self.contacts.drafts;
+        let lines = &self.list.reaction_lines;
         self.order = convs
             .iter()
             .filter(|(id, c)| !(c.last_message.is_none() && drafts.contains(*id)))
@@ -2000,7 +2003,12 @@ impl State {
             let (a, b) = (&convs[a], &convs[b]);
             // A draft counts like a message from when it was started (the original sorts by
             // `max(messageTime, draftTime)`).
-            let key = |c: &Conversation| c.last_activity.max(drafts_at.sort_time(&c.id));
+            let key = |c: &Conversation| {
+                let reacted = lines.get(&c.id).map(|l| l.bumped).unwrap_or_default();
+                c.last_activity
+                    .max(drafts_at.sort_time(&c.id))
+                    .max(reacted)
+            };
             b.pin_ts
                 .cmp(&a.pin_ts)
                 .then(key(b).cmp(&key(a)))
