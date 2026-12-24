@@ -48,6 +48,7 @@ impl<'a> Switch<'a> {
     /// right. The whole line is the target.
     pub fn show_row(mut self, ui: &mut Ui, label: &'a str, hint: Option<&str>) -> Response {
         self.label = label;
+        let id = self.id;
         let p = theme::palette(ui);
         let width = ui.available_width();
         let room = (width - TRACK.x - space::L).max(20.0);
@@ -61,6 +62,7 @@ impl<'a> Switch<'a> {
                 .layout(value.to_owned(), theme::regular(size), color, room)
         };
         let title = galley(label, text::BODY, color);
+        let said = hint;
         let hint = hint.map(|h| galley(h, text::CAPTION, p.text_secondary));
         let text_height = title.size().y + hint.as_ref().map_or(0.0, |h| h.size().y + 2.0);
         let height = (text_height + 2.0 * space::S).max(input_mode::target(ui.ctx(), TRACK.y));
@@ -79,6 +81,10 @@ impl<'a> Switch<'a> {
             TRACK,
         );
         self.paint(ui, track);
+        if let Some(said) = said {
+            ui.ctx()
+                .accesskit_node_builder(id, |node| node.set_description(said));
+        }
         crate::components::focus_ring(ui, &response, rect, radius::SMALL, p.primary);
         response
     }

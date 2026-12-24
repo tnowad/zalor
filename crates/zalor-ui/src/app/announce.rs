@@ -291,4 +291,75 @@ mod tests {
         assert_eq!(announcer.look(&core, &mutes, None, 10_000), None);
         assert_ne!(announcer.message, said[0]);
     }
+
+    fn text(core: &mut ModelCore, n: i64, words: &str) {
+        core.apply(ClientEvent::MessageReceived {
+            conv: big_conv(),
+            message: zalor_model::IncomingMessage {
+                server_id: MsgId::new(format!("open{n}")),
+                local_id: None,
+                sender: UserId::new("u1"),
+                ts: Timestamp(1_800_000_000_000 + n),
+                body: MessageBody::Text(words.into()),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+    }
+
+    #[test]
+    fn the_chat_on_screen_reads_new_messages_without_a_flood() {
+        let (model, _commands) = model_with(20);
+        let mut core = model.lock();
+        core.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        let conv = big_conv();
+        let on = Some(&conv);
+        let mutes = MuteList::default();
+        let mut announcer = Announcer::default();
+        with_lang(Lang::En, || {
+            announcer.look(&core, &mutes, on, 0);
+            assert!(announcer.message.is_empty(), "opening a chat says nothing");
+            text(&mut core, 1, "xin chào");
+            announcer.look(&core, &mutes, on, 100);
+            assert!(
+                announcer.message.contains("xin chào"),
+                "{}",
+                announcer.message
+            );
+            let first = announcer.message.clone();
+            for n in 2..30 {
+                text(&mut core, n, "nữa");
+                announcer.look(&core, &mutes, on, 100 + n);
+            }
+            assert_eq!(announcer.message, first, "held back");
+            assert_eq!(announcer.look(&core, &mutes, on, 3_100), None);
+            assert!(announcer.message.contains("28"), "{}", announcer.message);
+            // Off the screen (another chat, a dialog, another page), off the tree.
+            announcer.look(&core, &mutes, None, 3_200);
+            assert!(announcer.message.is_empty());
+        });
+    }
+
+    #[test]
+    fn a_hidden_or_muted_chat_on_screen_stays_silent() {
+        let (model, _commands) = model_with(20);
+        let mut core = model.lock();
+        core.apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        let conv = big_conv();
+        let on = Some(&conv);
+        let mut muted = MuteList::default();
+        muted.mute(conv.as_str(), crate::mute::FOREVER);
+        let mut announcer = Announcer::default();
+        announcer.look(&core, &muted, on, 0);
+        text(&mut core, 1, "bí mật");
+        announcer.look(&core, &muted, on, 100);
+        assert!(announcer.message.is_empty());
+        let none = MuteList::default();
+        announcer.look(&core, &none, on, 200);
+        text(&mut core, 2, "bí mật");
+        announcer.look(&core, &none, on, 300);
+        assert!(announcer.message.contains("bí mật"));
+        core.apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv.clone()])));
+        announcer.look(&core, &none, on, 400);
+        assert!(announcer.message.is_empty(), "{}", announcer.message);
+    }
 }

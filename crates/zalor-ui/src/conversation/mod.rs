@@ -223,6 +223,25 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
             ui.painter().layout_job(job)
         }),
     };
+    let title_at = egui::Rect::from_min_size(
+        egui::pos2(text_left, rect.min.y),
+        egui::vec2(text_width.max(1.0), rect.height()),
+    );
+    crate::components::say(
+        ui,
+        ui.scope_id().with("chat-title"),
+        title_at,
+        || match &subtitle {
+            Some(subtitle) => {
+                let below = subtitle
+                    .text()
+                    .trim_start_matches(crate::icons::USER)
+                    .trim();
+                format!("{}, {below}", c.name)
+            }
+            None => c.name.clone(),
+        },
+    );
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
     let mut y = rect.center().y - total / 2.0 + 2.25;
     crate::emoji_art::paint_galley(ui.painter(), egui::pos2(text_left, y), &name, p.text);

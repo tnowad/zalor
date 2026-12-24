@@ -134,6 +134,12 @@ fn carousel(ui: &mut Ui, area: Rect) {
     let mut next = swiped(ui, &swipe, id).map(|step| (turn.page + step) % PAGES.len());
 
     // The title and the intro.
+    let (title_key, text_key) = PAGES[turn.page];
+    crate::components::say(ui, id.with("said"), area, || {
+        ["welcome.title", "welcome.intro", title_key, text_key]
+            .map(t)
+            .join(". ")
+    });
     let title = rich(ui, t("welcome.title"), 23.0, p.text, room.min(560.0));
     centered(ui, title, cx, cy + TITLE_Y - 14.0);
     let intro = rich(ui, t("welcome.intro"), text::BODY, p.text, room.min(420.0));
@@ -143,7 +149,6 @@ fn carousel(ui: &mut Ui, area: Rect) {
     if area.width() >= ART_WIDTH {
         paint_art(ui, p, Pos2::new(cx, cy + ART_TOP), turn.page);
     }
-    let (title_key, text_key) = PAGES[turn.page];
     let heading = p.primary;
     let galley = rich(ui, t(title_key), text::HEADLINE, heading, room);
     centered(ui, galley, cx, cy + CARD_TITLE_Y - 13.0);

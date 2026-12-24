@@ -120,6 +120,10 @@ pub(super) fn paint_row(
             PILL_MIN_WIDTH,
             p.day_pill,
         );
+        let at = Rect::from_min_size(Pos2::new(rect.min.x, y), vec2(rect.width(), SEPARATOR));
+        crate::components::say(ui, ui.scope_id().with(("day", m.uid)), at, || {
+            sep.text().to_owned()
+        });
         y += SEPARATOR;
     }
     if layout.divider {
@@ -130,6 +134,13 @@ pub(super) fn paint_row(
                 vec2(rect.width(), extras::DIVIDER_HEIGHT),
             ),
         );
+        let at = Rect::from_min_size(
+            Pos2::new(rect.min.x, y),
+            vec2(rect.width(), extras::DIVIDER_HEIGHT),
+        );
+        crate::components::say(ui, ui.scope_id().with(("unread", m.uid)), at, || {
+            crate::i18n::t("chat.new_messages").to_owned()
+        });
         y += extras::DIVIDER_HEIGHT;
     }
     if let Some(more) = &layout.more {
@@ -191,6 +202,9 @@ pub(super) fn paint_row(
                 }),
                 p.notice_bg,
             );
+            crate::components::say(ui, ui.scope_id().with(("notice", m.uid)), pill, || {
+                layout.body.text().to_owned()
+            });
             let mut center = pill.center();
             if notice_avatar(state, m) {
                 // The actor's avatar, with the text to its right.
