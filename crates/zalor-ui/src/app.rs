@@ -758,7 +758,7 @@ impl UiApp {
     fn conversation_request(&self, request: &ShellRequest) {
         // Normally already applied by `ShellSender::send` (no frame needed); this covers a sender
         // without a model attached.
-        crate::shell::apply_conversation_request(&self.model, request);
+        crate::shell::apply_conversation_request(&self.model, request, self.lock.is_locked());
     }
 
     /// A notification button for a call: answer or decline it, if it still rings. Behind the app
@@ -3850,6 +3850,37 @@ mod tests {
         h.frame(&mut rig, vec![]);
         let painted = h.painted(&mut rig);
         assert!(painted.keys().any(|text| text.contains("Quyên")));
+    }
+
+    /// Behind the lock, "Mark as read" and the reply of a notification do nothing.
+    #[test]
+    fn notification_reply_and_mark_read_are_refused_while_locked() {
+        use zalor_model::app_lock::{LockEntry, LockStore};
+        let mut store = LockStore::default();
+        store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.events.send(nothing_hidden());
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![conv("a", 2)]));
+        rig.pump();
+        rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+        assert!(rig.app.lock.lock_now("me", &store));
+        rig.commands.try_iter().for_each(drop);
+        let reply = ShellRequest::Reply {
+            conv: ConvId::new("a"),
+            text: "ok".into(),
+        };
+        for request in [ShellRequest::MarkRead(ConvId::new("a")), reply.clone()] {
+            rig.app.conversation_request(&request);
+        }
+        assert_eq!(rig.commands.try_iter().count(), 0);
+        assert_eq!(rig.app.model().lock().state().total_unread(), 2);
+        // The same request works unlocked.
+        rig.app.lock = crate::app_lock_ui::AppLock::new(&LockStore::default());
+        rig.app.conversation_request(&reply);
+        assert!(rig.commands.try_iter().count() > 0);
+        assert_eq!(rig.app.model().lock().state().total_unread(), 0);
     }
 
     /// A failed hidden-chat read can be overridden, with a warning; a hidden chat opened from

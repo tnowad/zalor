@@ -114,7 +114,20 @@ pub(crate) fn quit_acknowledged() {
 
 /// Applies the requests that only touch the model (notification "Mark as read" and the inline
 /// reply) to `model`. Returns whether `request` was one of them. Needs no window and no frame.
-pub(crate) fn apply_conversation_request(model: &SharedModel, request: &ShellRequest) -> bool {
+/// Behind the app lock (`locked`) they are refused, as Android refuses them: the button may be
+/// on a notification shown before the lock.
+pub(crate) fn apply_conversation_request(
+    model: &SharedModel,
+    request: &ShellRequest,
+    locked: bool,
+) -> bool {
+    if !matches!(request, ShellRequest::MarkRead(_) | ShellRequest::Reply { .. }) {
+        return false;
+    }
+    if locked {
+        log::info!("zalor is locked; ignoring a notification button");
+        return true;
+    }
     let mut core = model.lock();
     let commands = match request {
         ShellRequest::MarkRead(conv) => core.state_mut().mark_conversation_read(conv),
@@ -180,7 +193,7 @@ impl ShellSender {
     /// Returns `false` once the UI is gone.
     pub fn send(&self, request: ShellRequest) -> bool {
         if let Some(model) = self.model.get()
-            && apply_conversation_request(model, &request)
+            && apply_conversation_request(model, &request, crate::app_lock_ui::is_locked())
         {
             // The window shows the change on its next frame.
             self.waker.wake();
