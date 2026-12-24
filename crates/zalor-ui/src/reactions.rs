@@ -235,7 +235,8 @@ pub fn react_button(
     let over_palette = open_rect
         .zip(hover_at)
         .is_some_and(|(r, at)| r.expand(6.0).contains(at));
-    let open = button.hovered() || over_palette;
+    // With a finger there is no hover: the long-press menu holds the palette.
+    let open = (button.hovered() || over_palette) && !crate::msg_select::touch_input(ui.ctx());
     let expanded_id = id.with("expanded");
     if !open {
         ui.data_mut(|d| d.remove::<bool>(expanded_id));

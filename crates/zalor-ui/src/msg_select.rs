@@ -5,6 +5,9 @@
 //!
 //! The log paints its text itself (galleys), so the browser's native selection of the official
 //! client has no equivalent here: the selection is kept in the egui context's temp data.
+//!
+//! With a finger a drag scrolls the log, so dragging selects only in the bubble the message
+//! menu's "Select text" opened ([`text_mode`]), which a bar with Copy and Done ends.
 
 use std::ops::Range;
 use std::sync::Arc;
@@ -73,6 +76,102 @@ fn menu_id() -> Id {
 }
 fn multi_id() -> Id {
     Id::NULL.with("zalor-multi-select")
+}
+
+/// Whether the pointer in use is a finger: the last pointer input came with touch events (a
+/// mouse move or button without one switches back). The one place the message list decides.
+pub(crate) fn touch_input(ctx: &Context) -> bool {
+    let id = Id::NULL.with("zalor-touch-input");
+    let now = ctx.input(|i| {
+        let pointer = |e: &egui::Event| {
+            matches!(
+                e,
+                egui::Event::PointerMoved(_) | egui::Event::PointerButton { .. }
+            )
+        };
+        if i.any_touches()
+            || i.events
+                .iter()
+                .any(|e| matches!(e, egui::Event::Touch { .. }))
+        {
+            Some(true)
+        } else {
+            i.events.iter().any(pointer).then_some(false)
+        }
+    });
+    ctx.data_mut(|d| {
+        let touch = d.get_temp_mut_or_default::<bool>(id);
+        if let Some(now) = now {
+            *touch = now;
+        }
+        *touch
+    })
+}
+
+// ---- touch text selection ------------------------------------------------------------------
+
+fn text_mode_id() -> Id {
+    Id::NULL.with("zalor-text-mode")
+}
+
+/// The conversation and row id of the message "Select text" is on.
+pub(crate) fn text_mode(ctx: &Context) -> Option<(String, u64)> {
+    ctx.data(|d| d.get_temp::<(String, u64)>(text_mode_id()))
+}
+
+pub(crate) fn begin_text(ctx: &Context, conv: &str, uid: u64) {
+    ctx.data_mut(|d| {
+        d.remove::<Sel>(sel_id());
+        d.insert_temp(text_mode_id(), (conv.to_owned(), uid));
+    });
+}
+
+fn end_text(ctx: &Context) {
+    ctx.data_mut(|d| {
+        d.remove::<Sel>(sel_id());
+        d.remove::<(String, u64)>(text_mode_id());
+    });
+}
+
+/// The bar at the top of the log while "Select text" is on, plus Esc.
+pub(crate) fn text_bar(ctx: &Context, state: &State, area: Rect) {
+    let Some((conv, _)) = text_mode(ctx) else {
+        return;
+    };
+    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+        end_text(ctx);
+        return;
+    }
+    let blocked = state.sharing_blocked(&ConvId::new(&conv));
+    let selected = ctx
+        .data(|d| d.get_temp::<Sel>(sel_id()))
+        .map(|s| s.text)
+        .filter(|s| !s.is_empty() && !blocked);
+    egui::Area::new(text_mode_id().with("bar"))
+        .pivot(egui::Align2::CENTER_TOP)
+        .fixed_pos(Pos2::new(area.center().x, area.min.y + 8.0))
+        .order(egui::Order::Foreground)
+        .show(ctx, |ui| {
+            egui::Frame::popup(ui.style()).show(ui, |ui| {
+                ui.spacing_mut().interact_size.y = 36.0;
+                ui.horizontal(|ui| {
+                    ui.label(t("msg.select_text"));
+                    let copy =
+                        egui::Button::new(t("msg.select_text_copy")).min_size(vec2(64.0, 36.0));
+                    if ui.add_enabled(selected.is_some(), copy).clicked()
+                        && let Some(text) = selected
+                    {
+                        ui.ctx().copy_text(text);
+                        end_text(ui.ctx());
+                    }
+                    let done =
+                        egui::Button::new(t("msg.select_text_done")).min_size(vec2(64.0, 36.0));
+                    if ui.add(done).clicked() {
+                        end_text(ui.ctx());
+                    }
+                });
+            });
+        });
 }
 
 /// The source text of the characters of `galley` between `a` and `b` (either order): an emoji
@@ -169,7 +268,10 @@ pub(crate) fn text_gestures(
         text: String::new(),
         start: 0,
     };
-    if response.drag_started_by(egui::PointerButton::Primary)
+    // A finger selects by dragging only where "Select text" is on.
+    let drag_selects = !touch_input(ctx) || text_mode(ctx).is_some_and(|(_, m)| m == uid);
+    if drag_selects
+        && response.drag_started_by(egui::PointerButton::Primary)
         && let Some(o) = origin.filter(|o| area.contains(*o))
     {
         let i = index_at(o);
@@ -230,9 +332,12 @@ pub(crate) fn menu_ctx(ctx: &Context, uid: u64) -> MenuCtx {
         .unwrap_or_default()
 }
 
-/// A press anywhere clears the text selection (a new one starts on the drag).
+/// A press anywhere clears the text selection (a new one starts on the drag). "Select text"
+/// keeps it, for the bar's Copy.
 pub(crate) fn clear_on_press(ctx: &Context) {
-    if ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary)) {
+    if text_mode(ctx).is_none()
+        && ctx.input(|i| i.pointer.button_pressed(egui::PointerButton::Primary))
+    {
         ctx.data_mut(|d| d.remove::<Sel>(sel_id()));
     }
 }
@@ -254,7 +359,7 @@ fn multi_set(ctx: &Context, m: Option<Multi>) {
 
 /// Enters selection mode with `uid` ticked.
 pub(crate) fn begin(ctx: &Context, conv: &str, uid: u64) {
-    ctx.data_mut(|d| d.remove::<Sel>(sel_id()));
+    end_text(ctx);
     multi_set(
         ctx,
         Some(Multi {
@@ -273,6 +378,9 @@ pub(crate) fn cancel(ctx: &Context) {
 
 /// Leaves the mode when the log shows another conversation.
 pub(crate) fn sync_conv(ctx: &Context, conv: &str) {
+    if text_mode(ctx).is_some_and(|(c, _)| c != conv) {
+        end_text(ctx);
+    }
     if multi_get(ctx).is_some_and(|m| m.conv != conv) {
         cancel(ctx);
     }

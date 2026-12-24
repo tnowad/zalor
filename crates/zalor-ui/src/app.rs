@@ -2290,6 +2290,9 @@ impl UiApp {
         }
         let mut core = self.model.lock();
         if core.state().active().is_some() {
+            if crate::msg_select::text_mode(ctx).is_some() {
+                return Back::Escape;
+            }
             core.state_mut().close_conversation();
             return Back::Done;
         }
