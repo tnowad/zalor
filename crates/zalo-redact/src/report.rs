@@ -8,6 +8,22 @@
 use std::collections::hash_map::RandomState;
 use std::hash::BuildHasher;
 
+/// The folder of the diagnostics files, below the app's data folder.
+pub const FOLDER: &str = "diagnostics";
+
+/// The files there that sign-out removes, by whoever signs out. The others hold only marks
+/// that say nothing about an account (the welcome was seen, and the like).
+pub const ACCOUNT_FILES: &[&str] = &[
+    "log.txt",
+    "log.old.txt",
+    "crash.txt",
+    "last-crash.txt",
+    "crash-offer",
+    "live-checks.json",
+    "last-sync",
+    "zalor-report.txt",
+];
+
 /// Words that say what went wrong and identify nobody. Matched whole, in any case.
 const WORDS: &[&str] = &[
     "aborted",
