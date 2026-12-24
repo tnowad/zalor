@@ -155,6 +155,9 @@ fn run() -> anyhow::Result<()> {
     logger.init();
     zalo_client::install_crypto_provider();
     let cli = Cli::parse();
+    if cli.account.is_some() && matches!(cli.command, Command::Login(_)) {
+        anyhow::bail!("`login` signs in whoever scans the code: use `login --add`, not --account");
+    }
     account::select(cli.account);
     match cli.command {
         Command::Login(args) => runtime()?.block_on(login::run(&args))?,

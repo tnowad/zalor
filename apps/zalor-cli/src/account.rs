@@ -67,6 +67,10 @@ pub fn whoami() -> anyhow::Result<()> {
 
 pub fn logout() -> anyhow::Result<()> {
     let roster = Roster::new(data_dir()?);
+    // Whether this is the account `session.json` holds (or nobody else is).
+    let active = SELECTED
+        .get()
+        .is_none_or(|uid| roster.active_uid().as_ref().is_none_or(|a| a == uid));
     let (uid, had) = if let Some(uid) = SELECTED.get() {
         if roster.active_uid().as_ref() != Some(uid) && !roster.contains(uid) {
             anyhow::bail!("that account is not remembered on this computer");
@@ -83,7 +87,7 @@ pub fn logout() -> anyhow::Result<()> {
         let had = uid.is_some();
         (uid, had)
     };
-    remove_account_files(&data_dir()?, uid.as_deref())?;
+    remove_account_files(&data_dir()?, uid.as_deref(), active)?;
     if had {
         println!(
             "Stored session, queue cursors, sync key and synced history removed. The server-side \
@@ -98,7 +102,8 @@ pub fn logout() -> anyhow::Result<()> {
 
 /// What the CLI itself writes for account `uid` below the data directory `root`, and a note
 /// for the app, whose own sign-out code removes the rest. Other accounts keep their files.
-fn remove_account_files(root: &Path, uid: Option<&str>) -> anyhow::Result<()> {
+/// `active`: a sync key that names no account is taken to be this one's.
+fn remove_account_files(root: &Path, uid: Option<&str>, active: bool) -> anyhow::Result<()> {
     if let Some(uid) = uid {
         zalo_client::accounts::remember_accounts(root, [uid]).context("noting the account")?;
         note_signed_out(root, uid).context("noting what the app has to remove")?;
@@ -106,7 +111,8 @@ fn remove_account_files(root: &Path, uid: Option<&str>) -> anyhow::Result<()> {
     FileQueueStore::remove_account(root, uid).context("removing the realtime queue cursors")?;
     // The sync identity key and the history synced from the phone (`zalor sync`).
     let key = root.join(IDENTITY_FILE);
-    if SyncIdentity::owner(&key).is_none_or(|owner| Some(owner.as_str()) == uid) {
+    let owner = SyncIdentity::owner(&key);
+    if owner.as_deref().map_or(active, |owner| Some(owner) == uid) {
         SyncIdentity::remove(&key).context("removing the sync identity key")?;
     }
     if let Some(uid) = uid.filter(|uid| zalo_client::session::is_account_id(uid)) {
@@ -166,7 +172,7 @@ mod tests {
             )
             .unwrap();
         }
-        remove_account_files(&dir, Some("100")).unwrap();
+        remove_account_files(&dir, Some("100"), true).unwrap();
         for file in theirs {
             assert!(dir.join(file).exists(), "{file}");
         }
@@ -175,8 +181,13 @@ mod tests {
         }
         assert!(dir.join("signed-out/100").exists());
         // Nobody signed in: nothing that names an account goes.
-        remove_account_files(&dir, None).unwrap();
+        remove_account_files(&dir, None, true).unwrap();
         assert!(dir.join("queues/222.json").exists() && dir.join("sync2.json").exists());
+        // A key that does not say whose it is stays when another account than the active one
+        // is removed.
+        std::fs::write(dir.join("sync2.json"), b"{}").unwrap();
+        remove_account_files(&dir, Some("100"), false).unwrap();
+        assert!(dir.join("sync2.json").exists());
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
