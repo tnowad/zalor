@@ -168,6 +168,9 @@ impl<P: Platform> Runner<P> {
             ]
         });
         let fence = self.live.as_ref().map(|l| l.fence.clone());
+        if let Some(fence) = &fence {
+            fence.mute();
+        }
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();

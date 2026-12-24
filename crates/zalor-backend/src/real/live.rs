@@ -9,7 +9,7 @@ use super::{
 
 impl<T: Transport + 'static> Live<T> {
     pub(in crate::real) fn emit(&self, event: ClientEvent) {
-        emit_to(&self.events, event);
+        self.fence.send(|| emit_to(&self.events, event));
     }
 
     pub(in crate::real) fn list_cache(&self) -> MutexGuard<'_, zalo_client::list_cache::ListCache> {
