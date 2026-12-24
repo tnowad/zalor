@@ -54,6 +54,28 @@ pub fn mako_mode_is_dnd(output: &str) -> bool {
     output.lines().any(|l| l.trim() == "do-not-disturb")
 }
 
+/// Whether a signal comes from whoever owns `name` now. A match rule cannot promise that: a
+/// signal sent straight to our connection arrives whatever the rules say, from any user on the
+/// system bus and any program on the session bus.
+#[cfg(target_os = "linux")]
+pub fn sent_by_owner_of(
+    conn: &zbus::blocking::Connection,
+    header: &zbus::message::Header<'_>,
+    name: &str,
+) -> bool {
+    let owner = conn
+        .call_method(
+            Some("org.freedesktop.DBus"),
+            "/org/freedesktop/DBus",
+            Some("org.freedesktop.DBus"),
+            "GetNameOwner",
+            &(name,),
+        )
+        .ok()
+        .and_then(|r| r.body().deserialize::<String>().ok());
+    matches!((header.sender(), owner), (Some(sender), Some(owner)) if sender.as_str() == owner)
+}
+
 /// The portal's latest word on the look, shared with the window through the desktop hooks.
 #[derive(Clone, Debug, Default)]
 pub struct SystemWatch {

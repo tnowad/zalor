@@ -139,6 +139,7 @@ mod imp {
     use zbus::zvariant::Value;
 
     use super::{Caps, launcher_uri};
+    use crate::system::sent_by_owner_of;
 
     const NOTIFICATIONS: &str = "org.freedesktop.Notifications";
     const NOTIFICATIONS_PATH: &str = "/org/freedesktop/Notifications";
@@ -224,6 +225,10 @@ mod imp {
             .build();
         for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
             let message = message?;
+            if !sent_by_owner_of(conn, &message.header(), NOTIFICATIONS) {
+                log::debug!("ignoring a signal that is not the notification server's");
+                continue;
+            }
             match message.body().deserialize::<(u32, String)>() {
                 Ok((id, token)) => tokens.put(id, token),
                 Err(e) => log::debug!("odd ActivationToken signal: {e}"),
@@ -243,6 +248,10 @@ mod imp {
             .build();
         for message in zbus::blocking::MessageIterator::for_match_rule(rule, conn, None)? {
             let message = message?;
+            if !sent_by_owner_of(conn, &message.header(), NOTIFICATIONS) {
+                log::debug!("ignoring a signal that is not the notification server's");
+                continue;
+            }
             match message.body().deserialize::<(u32, String)>() {
                 Ok((id, text)) => on_reply(id, text),
                 Err(e) => log::debug!("odd NotificationReplied signal: {e}"),
@@ -291,6 +300,52 @@ mod imp {
 
         pub fn set(&self, count: u32) {
             let _ = self.tx.send(count);
+        }
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        use super::*;
+
+        /// Whoever can reach the session bus must not be able to make zalor send a message by
+        /// faking a reply typed into a notification.
+        #[test]
+        #[ignore = "needs a private session bus: dbus-run-session"]
+        fn only_the_notification_server_can_reply() {
+            // dbus-run-session makes its socket under /tmp; a user's own bus does not.
+            assert!(
+                std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
+                "refusing to run on a session bus that is not private"
+            );
+            let server = Connection::session().unwrap();
+            server.request_name(NOTIFICATIONS).unwrap();
+            let ours = Connection::session().unwrap();
+            let name = ours.unique_name().unwrap().to_owned();
+            let (tx, rx) = mpsc::channel();
+            Bus(ours).listen_replies(move |_, text| {
+                let _ = tx.send(text);
+            });
+            thread::sleep(Duration::from_millis(500));
+
+            let forger = Connection::session().unwrap();
+            let reply = |conn: &Connection, to: Option<&zbus::names::OwnedUniqueName>, text| {
+                conn.emit_signal(
+                    to,
+                    NOTIFICATIONS_PATH,
+                    NOTIFICATIONS,
+                    "NotificationReplied",
+                    &(1u32, text),
+                )
+                .unwrap();
+            };
+            reply(&forger, None, "forged, to everyone");
+            reply(&forger, Some(&name), "forged, to us");
+            thread::sleep(Duration::from_millis(200));
+            reply(&server, None, "typed");
+            assert_eq!(rx.recv_timeout(Duration::from_secs(5)).unwrap(), "typed");
         }
     }
 }
