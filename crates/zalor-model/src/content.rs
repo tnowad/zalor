@@ -24,6 +24,9 @@ pub struct LinkPreview {
     pub thumb_url: Option<String>,
     /// The site's name or host.
     pub site: String,
+    /// A card offering a sticker pack (`recommened.stickerset`): the pack's id.
+    #[serde(default)]
+    pub sticker_pack: Option<u64>,
 }
 
 /// A shared contact (business card).

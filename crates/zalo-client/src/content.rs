@@ -137,6 +137,8 @@ pub struct Link {
     pub thumb: String,
     /// Site name or host.
     pub site: String,
+    /// `recommened.stickerset`: the pack the card offers (`params.id`); 0 for a plain link.
+    pub sticker_pack: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -579,6 +581,7 @@ fn link(c: &Value, p: &Value) -> Link {
         thumb: pic(first(c, &["thumb"])),
         site,
         url,
+        sticker_pack: 0,
     }
 }
 
@@ -1129,6 +1132,12 @@ fn recommended(
         | "recommened.groupcall"
         | "recommened.calling"
         | "recommened.receivecall" => Content::Call(call_log(params, &action)),
+        "recommened.stickerset" if n_any(params, &["id", "catId"]).is_some() => {
+            Content::Link(Link {
+                sticker_pack: n_any(params, &["id", "catId"]).unwrap_or(0),
+                ..link(content, params)
+            })
+        }
         _ if is_custom_notice(params) => Content::Notice(notice_text(m, content, params, names)),
         _ if !first(content, &["href"]).is_empty() || !s(content, "title").is_empty() => {
             Content::Link(link(content, params))

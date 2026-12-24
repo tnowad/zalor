@@ -236,6 +236,7 @@ fn recommended_link_contact_and_calls() {
             description: "Mô tả".into(),
             thumb: "https://p.test/t.jpg".into(),
             site: "example.vn".into(),
+            sticker_pack: 0,
         })
     );
     let card = web(
@@ -851,4 +852,18 @@ fn a_system_line_names_highlighted_users_it_can_look_up() {
         panic!("a notice")
     };
     assert_eq!(after, "Ba was invited by Bảy");
+}
+
+#[test]
+fn a_sticker_set_card_names_its_pack_and_a_folder_is_marked() {
+    let set = web(
+        "chat.recommended",
+        json!({"action": "recommened.stickerset", "title": "Pack", "params": "{\"id\":10123}"}),
+    );
+    assert!(matches!(content(&set), Content::Link(l) if l.sticker_pack == 10123));
+    let folder = web(
+        "share.file",
+        json!({"title": "trip.zip", "params": {"fType": 2, "fileSize": "5"}}),
+    );
+    assert!(matches!(content(&folder), Content::File(f) if f.folder));
 }

@@ -49,6 +49,7 @@ impl OutLink {
             description: self.desc.clone(),
             thumb_url: (!self.thumb.is_empty()).then(|| self.thumb.clone()),
             site: self.src.clone(),
+            sticker_pack: None,
         }
     }
 }

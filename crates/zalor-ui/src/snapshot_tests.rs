@@ -985,6 +985,7 @@ mod shell {
                     description: desc.into(),
                     thumb_url: None,
                     site: host.into(),
+                    sticker_pack: None,
                 }),
             )
         };

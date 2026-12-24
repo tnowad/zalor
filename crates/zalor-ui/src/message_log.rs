@@ -2754,6 +2754,15 @@ fn paint_bubble_text(
                 actions.extend(paint_live_poll(ui, m, poll, rect, false));
             } else if let Some(card) = &layout.card {
                 parts::paint_card(ui, state, card, rect, response);
+                if let MessageBody::Link(l) = &m.body
+                    && let Some(pack) = l.sticker_pack
+                    && response.hovered()
+                {
+                    ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
+                    if response.clicked() {
+                        actions.push(LogAction::ShowStickerPack(pack));
+                    }
+                }
             }
             y += size.y;
         }
@@ -4027,6 +4036,7 @@ mod tests {
                 description: "Mô tả".into(),
                 thumb_url: Some("https://cdn.test/t.jpg".into()),
                 site: "example.vn".into(),
+                sticker_pack: None,
             }),
             MessageBody::Contact(ContactCard {
                 user_id: Some(UserId::new("77")),

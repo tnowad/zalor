@@ -465,7 +465,9 @@ pub(crate) fn card_layout(
     let (banner, lead, title, text, footer, target) = match body {
         MessageBody::Link(l) => {
             let banner = l.thumb_url.clone().map(|u| (u, (width * 0.52).round()));
-            let footer = if l.site.is_empty() {
+            let footer = if l.sticker_pack.is_some() {
+                t("parts.sticker_set").to_owned()
+            } else if l.site.is_empty() {
                 l.url.clone()
             } else {
                 l.site.clone()
@@ -475,7 +477,8 @@ pub(crate) fn card_layout(
             } else {
                 l.title.clone()
             };
-            let target = (!l.url.is_empty()).then(|| l.url.clone());
+            // A sticker set card opens the pack, not a page.
+            let target = (!l.url.is_empty() && l.sticker_pack.is_none()).then(|| l.url.clone());
             (banner, None, title, l.description.clone(), footer, target)
         }
         MessageBody::Contact(c) => (

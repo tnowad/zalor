@@ -108,7 +108,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 3. Message types (how they are shown)
 
 - [x] Text with links, emoji, line breaks — ✅ — text selection, link opening, copy — — msgType `webchat`
-- [ ] Emoji rendering inside messages (Zalo sprite emoji and unicode) — 🔄 — being reworked now — — `docs/re/emoji.md`; Modal EMOJI_SETTING @5709820
+- [x] Emoji rendering inside messages (Zalo sprite emoji and unicode) — ✅ — `emoji_art`, big emoji for emoji-only messages — — `docs/re/emoji.md`; Modal EMOJI_SETTING @5709820
 - [x] Text styles (bold, italic, underline, strike, colour, size, list, indent) — ✅ — `textProperties`; `docs/re/rich-text.md` — — STR_FORMAT_*
 - [x] Mentions (@user, @All) — ✅ — highlighted, click opens profile — — STR_MENTION_*
 - [x] Quote / reply card — ✅ — click jumps to the original — — msgType `webchat` + `quote`
@@ -124,8 +124,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
 - [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — ❌ — download fails with a generic error — M — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
 - [ ] Expired photo / video placeholder ("content unavailable on this device") — ❌ — — S — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
-- [ ] Stickers (static and animated) — 🔄 — rendering works; sticker work is in progress — — `chat.sticker`
-- [ ] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — 🔄 — part of the sticker rework — S — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
+- [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack — — `chat.sticker`; docs/re/sticker.md
+- [x] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — ✅ — a click on a received sticker or a sticker-set card opens the pack dialog — — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
 - [x] Link preview card (title, description, thumb, site) — ✅ — `recommened.link` — — `chat.recommended`
 - [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card — M — STR_SETTING_MSG_YOUTUBE @8642340
 - [x] Contact (name card) message — ✅ — add friend / chat buttons — — `recommened.user`; STR_CONTACT_CARD_*
