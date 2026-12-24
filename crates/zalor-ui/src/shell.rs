@@ -273,6 +273,9 @@ pub struct MessageNotice {
     /// The picture for the notification: the group's avatar, or the sender's in a 1-1 chat
     /// (a URL; the notifier looks it up in the local picture cache).
     pub avatar_url: Option<String>,
+    /// The chat is hidden behind the PIN: the notice carries no names, text or picture, and the
+    /// notification shows none and offers no reply.
+    pub private: bool,
 }
 
 /// A call event for a desktop notification.
@@ -414,7 +417,7 @@ impl PendingNotice {
             })
         }
         .filter(|u| !u.is_empty());
-        MessageNotice {
+        let notice = MessageNotice {
             conv_name: conversation.map_or_else(|| sender_name.clone(), |c| c.name.clone()),
             group,
             sender_name,
@@ -424,7 +427,23 @@ impl PendingNotice {
             request: false,
             mention: self.mention && group,
             avatar_url,
+            private: false,
+        };
+        notice.redacted_if_hidden(state)
+    }
+}
+
+impl MessageNotice {
+    /// Empties everything that tells who wrote what if the chat is hidden.
+    pub(crate) fn redacted_if_hidden(mut self, state: &State) -> Self {
+        if state.is_hidden(&self.conv) {
+            self.conv_name = String::new();
+            self.sender_name = String::new();
+            self.preview = String::new();
+            self.avatar_url = None;
+            self.private = true;
         }
+        self
     }
 }
 
@@ -527,6 +546,29 @@ mod tests {
         assert!(PendingNotice::check(&state, &conv, &message).is_none());
         // Our own messages (sent from another device) are not notified.
         assert!(PendingNotice::check(&state, &conv, &incoming("m2", "me")).is_none());
+    }
+
+    #[test]
+    fn a_hidden_chat_notice_tells_nothing() {
+        let mut state = state();
+        let conv = ConvId::new("g");
+        state.apply(zalor_model::ClientEvent::List(
+            zalor_model::ListEvent::HiddenSet(vec![conv.clone()]),
+        ));
+        let message = incoming("m1", "lan");
+        let pending = PendingNotice::check(&state, &conv, &message).expect("new incoming");
+        state.apply(zalor_model::ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message,
+        });
+        let notice = pending.finish(&state);
+        assert!(notice.private);
+        assert_eq!(notice.conv, conv);
+        assert_eq!(
+            (notice.conv_name, notice.sender_name, notice.preview),
+            (String::new(), String::new(), String::new())
+        );
+        assert_eq!(notice.avatar_url, None);
     }
 
     #[test]

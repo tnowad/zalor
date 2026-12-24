@@ -143,6 +143,11 @@ impl Toast {
         matches!(self, Self::Conversation { latest, .. } if latest.request)
     }
 
+    /// About a hidden chat: no picture, mark-as-read or inline reply.
+    pub fn is_private(&self) -> bool {
+        matches!(self, Self::Conversation { latest, .. } if latest.private)
+    }
+
     /// Who a reply goes to: the group, or the person.
     pub fn reply_target(&self) -> Option<&str> {
         match self {
@@ -155,6 +160,10 @@ impl Toast {
     pub fn content(&self, show_preview: bool) -> (String, String) {
         // Locked: the original replaces title and text (`STR_PASS_CODE_NOTIFY_MESSAGE`).
         if zalor_ui::app_lock_ui::is_locked() {
+            return ("Zalo".to_owned(), t("notify.locked").to_owned());
+        }
+        // A hidden chat: no sender, group or text, whatever the preview setting.
+        if matches!(self, Self::Conversation { latest, .. } if latest.private) {
             return ("Zalo".to_owned(), t("notify.locked").to_owned());
         }
         match self {
@@ -754,7 +763,7 @@ impl Toaster for SystemToaster {
                     "x-canonical-private-synchronous".into(),
                     conv.as_str().to_owned(),
                 ));
-                if !toast.is_request() && !locked {
+                if !toast.is_request() && !toast.is_private() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }
@@ -947,7 +956,26 @@ mod tests {
             request: false,
             mention: false,
             avatar_url: None,
+            private: false,
         }
+    }
+
+    #[test]
+    fn a_hidden_chat_is_announced_without_who_or_what() {
+        let toast = Toast::Conversation {
+            latest: MessageNotice {
+                private: true,
+                ..notice("d1", "mật khẩu là 1234")
+            },
+            count: 2,
+        };
+        for preview in [true, false] {
+            assert_eq!(
+                toast.content(preview),
+                ("Zalo".into(), "You have a new message".into())
+            );
+        }
+        assert!(toast.is_private());
     }
 
     fn limits() -> CoalesceLimits {

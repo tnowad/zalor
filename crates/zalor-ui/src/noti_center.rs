@@ -242,7 +242,12 @@ impl NotiCenter {
     }
 
     fn mention_tab(&mut self, ui: &mut Ui, state: &State, out: &mut Vec<NotiAction>) {
-        let items = state.mention_notices();
+        // Hidden chats stay behind their PIN here too.
+        let items: Vec<&MentionNotice> = state
+            .mention_notices()
+            .iter()
+            .filter(|n| !state.is_hidden(&n.conv))
+            .collect();
         if items.is_empty() {
             empty(ui, "noti.empty_mention", icons::CHAT_CIRCLE_TEXT);
             return;
@@ -281,7 +286,8 @@ impl NotiCenter {
         now: Timestamp,
         out: &mut Vec<NotiAction>,
     ) {
-        let items = state.reaction_notices(now);
+        let mut items = state.reaction_notices(now);
+        items.retain(|n| !state.is_hidden(&n.conv));
         if items.is_empty() {
             empty(ui, "noti.empty_emotion", icons::SMILEY);
             return;

@@ -664,8 +664,12 @@ impl UiApp {
         }
         if let Some(conv) = open {
             let mut core = self.model.lock();
-            let follow_ups = core.state_mut().open_conversation(&conv);
-            core.dispatch_all(follow_ups);
+            // A notification click only shows the window for a hidden chat: opening it would
+            // get past its PIN.
+            if !core.state().is_hidden(&conv) {
+                let follow_ups = core.state_mut().open_conversation(&conv);
+                core.dispatch_all(follow_ups);
+            }
         }
         // Also when only `open` changed: the next full root pass (un)declares the document.
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
@@ -2166,7 +2170,8 @@ fn counted_unread_with(
             continue;
         }
         total = total.saturating_add(c.unread);
-        if c.unread > 0 {
+        // The tray names no hidden chat.
+        if c.unread > 0 && !state.is_hidden(&c.id) {
             convs.push((
                 c.last_activity,
                 crate::UnreadConv {
@@ -2696,7 +2701,7 @@ mod tests {
         rig.pump();
         rig.app.shell_logic(&h.ctx);
         let model = rig.app.model.clone();
-        let core = model.lock();
+        let mut core = model.lock();
         let mut mutes = crate::mute::MuteList::default();
         mutes.mute("b", crate::mute::FOREVER);
         mutes.mute("g", crate::mute::FOREVER);
@@ -2710,6 +2715,13 @@ mod tests {
         let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
         assert_eq!(count, 28 - 2);
         assert_eq!(top[0].conv.as_str(), "g");
+        // A hidden chat still counts, but the tray does not name it.
+        core.state_mut().apply(zalor_model::ClientEvent::List(
+            zalor_model::ListEvent::HiddenSet(vec![ConvId::new("f")]),
+        ));
+        let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |_| false);
+        assert_eq!(count, 28 - 2 - 7);
+        assert!(top.iter().all(|u| u.conv.as_str() != "f"));
     }
 
     fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {
