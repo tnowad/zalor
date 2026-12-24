@@ -264,16 +264,16 @@ impl State {
             .filter(|l| rules.labels.contains(&l.id))
             .flat_map(|l| &l.conversations)
             .collect();
-        let ruled = !rules.labels.is_empty() || rules.kind != ChatKind::Any;
+        let by_any = !rules.labels.is_empty() || rules.kind != ChatKind::Any;
         self.conversations().filter(move |c| {
-            let matched = ruled
+            let by_rule = by_any
                 && (rules.labels.is_empty() || labelled.contains(&c.id))
                 && match rules.kind {
                     ChatKind::Any => true,
                     ChatKind::People => !c.is_group() && c.special == SpecialChat::None,
                     ChatKind::Groups => c.is_group(),
                 };
-            (matched || rules.chats.contains(&c.id))
+            (by_rule || rules.chats.contains(&c.id))
                 && !self.is_hidden(&c.id)
                 && !self.is_set_aside(&c.id)
         })

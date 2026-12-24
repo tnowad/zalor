@@ -52,6 +52,7 @@ fn snapshot(hidden: Option<Vec<ConvId>>) -> Snapshot {
         unencrypted: Vec::new(),
         unshown: Vec::new(),
         organizer: zalor_model::organizer::Organizer::default(),
+        arrangement: zalor_model::organizer::arrange::Arrangement::default(),
         segments: zalor_model::segments::SegmentLog::default(),
         starred: Vec::new(),
         notices: zalor_model::notices::Saved::default(),

@@ -62,11 +62,22 @@ impl Folder {
         match self {
             Self::Strangers => Box::new(state.strangers(tab)),
             Self::MediaBox => Box::new(state.media_box(tab)),
-            Self::Archive => Box::new(
-                state
-                    .conversations()
-                    .filter(|c| state.is_archived(&c.id) && !state.is_hidden(&c.id)),
-            ),
+            // From the archive's own entries, not a look at every chat on every frame.
+            Self::Archive => {
+                let mut archived: Vec<&Conversation> = state
+                    .arrangement()
+                    .archived
+                    .keys()
+                    .filter(|id| state.is_archived(id) && !state.is_hidden(id))
+                    .filter_map(|id| state.conversation(id))
+                    .collect();
+                archived.sort_by(|a, b| {
+                    b.last_activity
+                        .cmp(&a.last_activity)
+                        .then_with(|| a.id.cmp(&b.id))
+                });
+                Box::new(archived.into_iter())
+            }
             Self::Snoozed => Box::new(
                 state
                     .snoozes()

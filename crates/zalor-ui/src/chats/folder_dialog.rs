@@ -300,7 +300,9 @@ fn editor_body(ui: &mut Ui, state: &State, draft: &mut Draft) {
             }
         }
     }
-    let chosen = rules.chats.len().to_string();
+    // Hidden ones are kept, and never counted.
+    let chosen = rules.chats.iter().filter(|c| !state.is_hidden(c)).count();
+    let chosen = chosen.to_string();
     section::title(ui, &tf("folders.chats", &[("n", &chosen)]));
     TextField::search("zalor-folder-search", &mut draft.search)
         .hint(t("chats.search"))

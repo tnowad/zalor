@@ -29,6 +29,7 @@ pub(super) fn find_phone_row(ui: &mut Ui, phone: &str) -> bool {
 const MENTION_DAYS: [i64; 3] = [7, 1, 30];
 
 /// What the label filter dropdown or the "…" menu picked.
+#[derive(Clone, Copy)]
 pub(super) enum FilterPick {
     All,
     Unread,
@@ -344,6 +345,7 @@ fn is_call_line(text: &str) -> bool {
 
 #[allow(
     clippy::too_many_lines,
+    clippy::too_many_arguments,
     reason = "one row: its fill, text lines and badges"
 )]
 pub(super) fn row(

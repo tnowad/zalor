@@ -391,7 +391,7 @@ impl ChatList {
             .id_salt((
                 "chat-rows",
                 self.view_key(),
-                self.folder.map(|f| f.title_key()),
+                self.folder.map(Folder::title_key),
             ))
             .auto_shrink(false)
             .show_rows(ui, ROW_HEIGHT, rows.len(), |ui, range| {
@@ -958,6 +958,12 @@ impl ChatList {
         if core.state().changes() != changes {
             core.reschedule();
         }
+        self.forward(core);
+        self.out.jump.take()
+    }
+
+    /// Passes the rest of what the list asked for on to the model.
+    fn forward(&mut self, core: &mut ModelCore) {
         if let Some(pinned) = self.out.media_box_pin.take() {
             core.state_mut().organize(|o| {
                 o.media_box_pinned = pinned;
@@ -1006,7 +1012,6 @@ impl ChatList {
         {
             core.dispatch(c);
         }
-        self.out.jump.take()
     }
 
     /// Sends what an "Undo" held back once its time is up, also while the list is not on

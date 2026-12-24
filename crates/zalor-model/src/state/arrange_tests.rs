@@ -179,7 +179,7 @@ fn the_tabs_keep_the_users_order_and_it_goes_at_sign_out() {
         t.restore(snapshot);
         t.arrangement().clone()
     };
-    assert!(restored == *s.arrangement());
+    assert_eq!(&restored, s.arrangement());
     s.apply(ClientEvent::LoggedOut { reason: None });
     assert!(s.arrangement().is_empty());
 }

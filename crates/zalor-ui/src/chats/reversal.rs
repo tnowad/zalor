@@ -70,30 +70,7 @@ pub(crate) fn run(
             reversal.text = counted("undo.read", reversal.held.len());
             reversal.held.len()
         }
-        Bulk::Label(label) => {
-            let state = core.state();
-            let changed: Vec<(ConvId, Option<i64>)> = convs
-                .iter()
-                .map(|c| (c.clone(), state.label_of(c).map(|l| l.id)))
-                .filter(|(_, was)| *was != label)
-                .collect();
-            let ids: Vec<ConvId> = changed.iter().map(|(c, _)| c.clone()).collect();
-            let command = core.state_mut().assign_label_many(&ids, label);
-            core.dispatch_all(command);
-            reversal.text = counted("undo.label", ids.len());
-            let mut groups: Vec<(Option<i64>, Vec<ConvId>)> = Vec::new();
-            for (conv, was) in changed {
-                match groups.iter_mut().find(|(l, _)| *l == was) {
-                    Some((_, list)) => list.push(conv),
-                    None => groups.push((was, vec![conv])),
-                }
-            }
-            reversal.intents = groups
-                .into_iter()
-                .map(|(was, list)| ListIntent::AssignMany(list, was))
-                .collect();
-            ids.len()
-        }
+        Bulk::Label(label) => relabel(core, &convs, label, &mut reversal),
         Bulk::MoveTab(other) => {
             for conv in &convs {
                 if let Some(command) = core.state_mut().archive_conversation(conv, other) {
@@ -166,6 +143,37 @@ pub(crate) fn run(
         }
     };
     (count > 0).then_some(reversal)
+}
+
+/// Gives `convs` the label; taking it back returns each to the one it had.
+fn relabel(
+    core: &mut ModelCore,
+    convs: &[ConvId],
+    label: Option<i64>,
+    reversal: &mut Reversal,
+) -> usize {
+    let state = core.state();
+    let changed: Vec<(ConvId, Option<i64>)> = convs
+        .iter()
+        .map(|c| (c.clone(), state.label_of(c).map(|l| l.id)))
+        .filter(|(_, was)| *was != label)
+        .collect();
+    let ids: Vec<ConvId> = changed.iter().map(|(c, _)| c.clone()).collect();
+    let command = core.state_mut().assign_label_many(&ids, label);
+    core.dispatch_all(command);
+    reversal.text = counted("undo.label", ids.len());
+    let mut groups: Vec<(Option<i64>, Vec<ConvId>)> = Vec::new();
+    for (conv, was) in changed {
+        match groups.iter_mut().find(|(l, _)| *l == was) {
+            Some((_, list)) => list.push(conv),
+            None => groups.push((was, vec![conv])),
+        }
+    }
+    reversal.intents = groups
+        .into_iter()
+        .map(|(was, list)| ListIntent::AssignMany(list, was))
+        .collect();
+    ids.len()
 }
 
 /// The last action, while it can still be taken back.

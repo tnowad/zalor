@@ -174,31 +174,7 @@ impl Selection {
                         out.push(ListIntent::Bulk(Bulk::Archive(!archived), chosen.clone()));
                         done = true;
                     }
-                    ui.add_enabled_ui(any, |ui| {
-                        ui.menu_button(t("mute.mute"), |ui| {
-                            menu_body(ui, |ui| {
-                                if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
-                                    out.push(ListIntent::Bulk(Bulk::Mute(choice), chosen.clone()));
-                                    done = true;
-                                    ui.close();
-                                }
-                            });
-                        });
-                        if !state.arrangement().folders.is_empty() {
-                            ui.menu_button(t("folders.add_to"), |ui| {
-                                menu_body(ui, |ui| {
-                                    for f in &state.arrangement().folders {
-                                        if ui.button(&f.name).clicked() {
-                                            let bulk = Bulk::Folder(f.id, true);
-                                            out.push(ListIntent::Bulk(bulk, chosen.clone()));
-                                            done = true;
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                            });
-                        }
-                    });
+                    done |= mute_and_folder_menus(ui, state, &chosen, out);
                     if Button::danger(t("list.delete"))
                         .enabled(any)
                         .show(ui)
@@ -349,4 +325,40 @@ impl Selection {
             self.failed = None;
         }
     }
+}
+
+/// The mute and "add to folder" menus of the selection bar; whether one was used.
+fn mute_and_folder_menus(
+    ui: &mut Ui,
+    state: &State,
+    chosen: &[ConvId],
+    out: &mut Vec<ListIntent>,
+) -> bool {
+    let mut done = false;
+    ui.add_enabled_ui(!chosen.is_empty(), |ui| {
+        ui.menu_button(t("mute.mute"), |ui| {
+            menu_body(ui, |ui| {
+                if let Some(choice) = crate::chat_list_menu::mute_choices(ui) {
+                    out.push(ListIntent::Bulk(Bulk::Mute(choice), chosen.to_vec()));
+                    done = true;
+                    ui.close();
+                }
+            });
+        });
+        if !state.arrangement().folders.is_empty() {
+            ui.menu_button(t("folders.add_to"), |ui| {
+                menu_body(ui, |ui| {
+                    for f in &state.arrangement().folders {
+                        if ui.button(&f.name).clicked() {
+                            let bulk = Bulk::Folder(f.id, true);
+                            out.push(ListIntent::Bulk(bulk, chosen.to_vec()));
+                            done = true;
+                            ui.close();
+                        }
+                    }
+                });
+            });
+        }
+    });
+    done
 }
