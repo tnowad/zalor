@@ -393,7 +393,13 @@ fn the_row_menu_draws_its_items() {
     let mut menu = MenuOutput::default();
     let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
         let core = model.lock();
-        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("a"), false, &mut menu);
+        chat_list_menu::show_menu(
+            ui,
+            core.state(),
+            &ConvId::new("a"),
+            (false, false),
+            &mut menu,
+        );
     });
     out.textures_delta.clear();
     let all = texts(&out);
@@ -422,7 +428,13 @@ fn a_group_row_menu_has_no_person_entries_but_can_report() {
     let mut menu = MenuOutput::default();
     let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
         let core = model.lock();
-        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("g"), false, &mut menu);
+        chat_list_menu::show_menu(
+            ui,
+            core.state(),
+            &ConvId::new("g"),
+            (false, false),
+            &mut menu,
+        );
     });
     out.textures_delta.clear();
     let all = texts(&out);
@@ -617,4 +629,92 @@ fn several_picked_conversations_are_labelled_in_one_save_and_marked_read() {
         ),
         "{sent:?}"
     );
+}
+
+#[test]
+fn delete_all_strangers_asks_about_every_one() {
+    let mut rig = Rig::new();
+    load(&rig);
+    rig.list.select.ask_delete(vec![conv("a"), conv("b")]);
+    let ctx = rig.ctx.clone();
+    let mut texts_seen = Vec::new();
+    for _ in 0..2 {
+        let model = rig.model.clone();
+        let list = &mut rig.list;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            list.drive(ui.ctx(), &mut model.lock());
+        });
+        out.textures_delta.clear();
+        texts_seen = texts(&out);
+    }
+    assert!(texts_seen.iter().any(|t| t.contains('2')), "{texts_seen:?}");
+    assert!(rig.list.select.active());
+}
+
+#[test]
+fn only_phone_numbers_offer_the_phone_search() {
+    assert!(looks_like_phone("0912 345 678"));
+    assert!(looks_like_phone("+84 912-345-678"));
+    assert!(!looks_like_phone("2024"));
+    assert!(!looks_like_phone("0912345678 An"));
+}
+
+#[test]
+fn a_delete_waits_for_undo_when_the_setting_is_on() {
+    let mut rig = Rig::new();
+    load(&rig);
+    let ctx = rig.ctx.clone();
+    crate::chat_prefs::set(
+        &ctx,
+        crate::chat_prefs::ChatPrefs {
+            undo_delete: true,
+            ..Default::default()
+        },
+    );
+    let drive = |rig: &mut Rig, time: f64| {
+        let model = rig.model.clone();
+        let list = &mut rig.list;
+        let mut out = rig.ctx.run_ui(
+            egui::RawInput {
+                time: Some(time),
+                ..Default::default()
+            },
+            |ui| {
+                list.drive(ui.ctx(), &mut model.lock());
+            },
+        );
+        out.textures_delta.clear();
+    };
+    let has = |rig: &Rig, id: &str| rig.model.lock().state().conversation(&conv(id)).is_some();
+    rig.commands.try_iter().for_each(drop);
+
+    rig.list.out.intents.push(ListIntent::Delete(conv("a")));
+    drive(&mut rig, 1.0);
+    assert!(!has(&rig, "a"));
+    assert!(rig.commands.try_iter().next().is_none(), "not sent yet");
+    rig.list.undo.press_undo();
+    drive(&mut rig, 2.0);
+    assert!(has(&rig, "a"));
+
+    rig.list.out.intents.push(ListIntent::Delete(conv("b")));
+    drive(&mut rig, 3.0);
+    drive(&mut rig, 9.0);
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    assert!(
+        matches!(sent.as_slice(), [Command::List(ListCommand::Delete { .. })]),
+        "{sent:?}"
+    );
+}
+
+#[test]
+fn quick_contacts_show_above_the_rows_without_hidden_chats() {
+    let rig = Rig::new();
+    load(&rig);
+    let marked = ["b", "a", "gone"].map(String::from).into_iter().collect();
+    let core = rig.model.lock();
+    let names: Vec<&str> = crate::favorites::listed(core.state(), &marked)
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, ["Bình", "Trần Văn An"]);
 }

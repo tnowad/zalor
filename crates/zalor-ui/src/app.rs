@@ -1122,6 +1122,7 @@ impl UiApp {
             BannerAction::TurnOnNotifications => {
                 prefs.notify.enabled = true;
                 prefs.notify.calls = true;
+                prefs.notify.groups = true;
             }
             BannerAction::DismissSyncSuggestion => {
                 crate::sync_suggest::dismiss(core.state(), prefs);
@@ -1624,6 +1625,7 @@ impl UiApp {
         {
             Self::banner_action(core, &mut self.app_prefs, action);
         }
+        self.chat_list.favorites = self.app_prefs.favorites.clone();
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
@@ -1708,6 +1710,19 @@ impl UiApp {
 
     /// What the list header's buttons ask for: the add-friend page, and the new-group dialog.
     fn header_effects(&mut self, ui: &Ui, core: &mut ModelCore) {
+        if let Some(conv) = self.chat_list.take_favorite_toggle() {
+            let marked = std::sync::Arc::make_mut(&mut self.app_prefs.favorites);
+            if !marked.remove(conv.as_str()) {
+                marked.insert(conv.as_str().to_owned());
+            }
+        }
+        if let Some(page) = self.chat_list.take_open_settings() {
+            self.dialog = Some(Dialog::Settings(page));
+        }
+        if let Some(phone) = self.chat_list.take_find_phone() {
+            self.contacts.find_phone(core, &phone);
+            self.section = Section::Contacts;
+        }
         if self.chat_list.take_add_friend() {
             self.contacts.open_find();
             self.section = Section::Contacts;

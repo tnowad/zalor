@@ -13,6 +13,10 @@ const ROW: f32 = 52.0;
 pub enum Pick {
     Open(ConvId),
     Remove(ConvId),
+    /// Search this keyword again.
+    Search(String),
+    Pause(bool),
+    ClearAll,
 }
 
 /// The listed conversations the model knows, newest first.
@@ -30,6 +34,37 @@ pub fn show(ui: &mut Ui, state: &State) -> Option<Pick> {
         ui.add_space(16.0);
         ui.label(egui::RichText::new(t("search.recent")).font(theme::semibold(14.0)));
     });
+    let history = state.search_words();
+    ui.horizontal_wrapped(|ui| {
+        ui.add_space(16.0);
+        let pause = if history.paused {
+            "search.resume_history"
+        } else {
+            "search.pause_history"
+        };
+        if ui.small_button(t(pause)).clicked() {
+            pick = Some(Pick::Pause(!history.paused));
+        }
+        if ui.small_button(t("search.clear_history")).clicked() {
+            pick = Some(Pick::ClearAll);
+        }
+    });
+    if history.paused {
+        ui.horizontal(|ui| {
+            ui.add_space(16.0);
+            ui.weak(t("search.history_paused"));
+        });
+    }
+    if !history.words.is_empty() {
+        ui.horizontal_wrapped(|ui| {
+            ui.add_space(16.0);
+            for word in &history.words {
+                if ui.button(word).clicked() {
+                    pick = Some(Pick::Search(word.clone()));
+                }
+            }
+        });
+    }
     ui.add_space(6.0);
     ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
         for c in known(state) {

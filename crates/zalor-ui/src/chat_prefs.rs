@@ -21,6 +21,8 @@ pub struct ChatPrefs {
     pub open_at_last_seen: bool,
     /// Look for QR codes in the photo shown in the viewer, and offer what they say.
     pub detect_qr: bool,
+    /// A deleted conversation can be taken back for a few seconds ([`crate::undo_delete`]).
+    pub undo_delete: bool,
 }
 
 impl Default for ChatPrefs {
@@ -31,6 +33,7 @@ impl Default for ChatPrefs {
             auto_voice_text: false,
             open_at_last_seen: false,
             detect_qr: true,
+            undo_delete: false,
         }
     }
 }

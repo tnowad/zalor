@@ -44,6 +44,7 @@ mod emoji_data;
 mod emoji_picker;
 pub mod expired_ui;
 mod extra_notices;
+mod favorites;
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
 #[cfg(not(target_arch = "wasm32"))]
@@ -115,6 +116,7 @@ mod search_filter_ui;
 mod search_panel;
 mod seen_dialog;
 mod send_to;
+mod settings_search;
 mod settings_ui;
 mod shell;
 pub mod shortcuts;
@@ -140,6 +142,7 @@ mod tools_menu;
 mod transfer_tests;
 mod transfer_ui;
 mod translate_ui;
+mod undo_delete;
 mod urgency_ui;
 mod vanish_ui;
 #[cfg(test)]

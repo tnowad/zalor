@@ -352,4 +352,6 @@ pub(crate) struct ListMeta {
     pub hidden_pin: HiddenPin,
     pub pin_limits: Option<PinLimits>,
     pub report: Option<ReportState>,
+    /// "X reacted …" rows ([`crate::State::reaction_line`]).
+    pub reaction_lines: HashMap<ConvId, crate::state::ReactionLine>,
 }

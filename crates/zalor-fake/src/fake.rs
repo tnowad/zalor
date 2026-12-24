@@ -277,7 +277,9 @@ impl Backend for FakeBackend {
                 | Command::LoadQuickMessages
                 | Command::SaveQuickMessage { .. }
                 | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
-                Command::SaveDraft { .. } | Command::SaveRecentSearches(_) => {}
+                Command::SaveDraft { .. }
+                | Command::SaveRecentSearches(_)
+                | Command::SaveSearchWords(_) => {}
                 Command::MarkRead { conv, up_to } => {
                     log::info!("fake: read {conv} up to {up_to}");
                 }

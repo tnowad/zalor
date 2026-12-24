@@ -248,13 +248,18 @@ impl SearchBar {
         let own_chat = state.conversation(conv).is_some_and(|c| {
             matches!(&c.kind, zalor_model::ConversationKind::Direct { peer } if Some(peer) == me.as_ref())
         });
-        let senders = state.messages(conv).map_or_else(Vec::new, |w| {
+        let mut senders = state.messages(conv).map_or_else(Vec::new, |w| {
             crate::search_filter_ui::senders_of(w.iter().map(|m| &m.sender), me.as_ref(), |id| {
                 state.display_name(id).to_owned()
             })
         });
         if own_chat {
             self.filter.sender = None;
+            self.filter.mention = None;
+        } else if let Some(me) = &me
+            && !senders.iter().any(|(id, _)| id == me)
+        {
+            senders.insert(0, (me.clone(), t("search.you").to_owned()));
         }
         let chips = if own_chat { Chips::None } else { Chips::Sender };
         self.filter_row.show(ui, &mut self.filter, chips, &senders);

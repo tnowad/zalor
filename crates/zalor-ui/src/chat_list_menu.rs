@@ -171,13 +171,30 @@ pub struct MenuOutput {
     pub manage_labels: bool,
     /// "Select conversations", starting with this one.
     pub select: Option<ConvId>,
+    /// Mark or unmark as a quick contact.
+    pub favorite: Option<ConvId>,
     /// A dialog entry that was clicked, with its conversation.
     pub extra: Option<(Extra, ConvId)>,
 }
 
 /// Draws the row menu into the context-menu `ui`.
-pub fn show_menu(ui: &mut Ui, state: &State, conv: &ConvId, muted: bool, out: &mut MenuOutput) {
+pub fn show_menu(
+    ui: &mut Ui,
+    state: &State,
+    conv: &ConvId,
+    (muted, favorite): (bool, bool),
+    out: &mut MenuOutput,
+) {
     ui.set_min_width(190.0);
+    let label = if favorite {
+        t("list.favorite_remove")
+    } else {
+        t("list.favorite_add")
+    };
+    if ui.button(label).clicked() {
+        out.favorite = Some(conv.clone());
+        ui.close();
+    }
     if ui.button(t("select.menu")).clicked() {
         out.select = Some(conv.clone());
         ui.close();

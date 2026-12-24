@@ -399,7 +399,7 @@ impl State {
         };
         window
             .iter()
-            .filter(|m| filter.allows(&m.sender, m.ts))
+            .filter(|m| filter.allows(&m.sender, m.ts) && filter.allows_mentions(&m.body))
             .filter_map(|m| {
                 let text = search::searchable_text(&m.body)?;
                 let ranges = search::find_matches(&text, query);

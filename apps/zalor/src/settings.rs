@@ -94,6 +94,8 @@ pub struct Settings {
     pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
     /// Conversations allowed to be translated by Zalo AI.
     pub translate_allowed: std::collections::BTreeSet<String>,
+    /// Conversations in the quick contacts strip.
+    pub favorites: std::collections::BTreeSet<String>,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -169,6 +171,7 @@ impl Settings {
             avatar_background: self.avatar_background,
             screenshot_keys: self.screenshot_keys,
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
+            favorites: std::sync::Arc::new(self.favorites.clone()),
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mute_exceptions: std::sync::Arc::new(self.mute_exceptions.clone()),
             muted_callers: std::sync::Arc::new(self.muted_callers.clone()),
@@ -224,6 +227,7 @@ impl Settings {
         self.avatar_background = prefs.avatar_background;
         self.screenshot_keys = prefs.screenshot_keys;
         self.translate_allowed.clone_from(&prefs.translate_allowed);
+        self.favorites.clone_from(&prefs.favorites);
         self.mutes = (*prefs.mutes).clone();
         self.mute_exceptions.clone_from(&prefs.mute_exceptions);
         self.muted_callers.clone_from(&prefs.muted_callers);
@@ -314,6 +318,7 @@ impl Default for Settings {
             avatar_background: false,
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
             translate_allowed: std::collections::BTreeSet::new(),
+            favorites: std::collections::BTreeSet::new(),
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             sync_suggest: true,
@@ -525,6 +530,7 @@ mod tests {
                 keys
             },
             translate_allowed: std::collections::BTreeSet::new(),
+            favorites: std::collections::BTreeSet::new(),
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

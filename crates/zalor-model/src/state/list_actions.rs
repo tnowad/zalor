@@ -28,6 +28,31 @@ impl State {
         self.list.mentions.contains(conv)
     }
 
+    /// Whether a message of group `conv` sent at or after `since` mentions the account or
+    /// everyone, among the loaded messages (the chat list's "Mentions me" filter).
+    pub fn mentioned_since(&self, conv: &ConvId, since: Timestamp) -> bool {
+        if self.has_mention(conv) {
+            return true;
+        }
+        let Some(me) = self.my_id() else {
+            return false;
+        };
+        let group = self
+            .conversations
+            .get(conv)
+            .is_some_and(crate::domain::Conversation::is_group);
+        group
+            && self.windows.get(conv).is_some_and(|w| {
+                w.iter().any(|m| {
+                    m.ts >= since
+                        && !m.outgoing
+                        && matches!(&m.body, MessageBody::RichText(r) if r.mentions.iter().any(
+                            |x| x.kind == MentionKind::All || x.uid == me.as_str()
+                        ))
+                })
+            })
+    }
+
     /// Whether `conv` is hidden from the list.
     pub fn is_hidden(&self, conv: &ConvId) -> bool {
         self.list.hidden.contains(conv)
@@ -271,6 +296,14 @@ impl State {
             conv: conv.clone(),
             last,
         }))
+    }
+
+    /// Takes back a [`Self::delete_conversation`] whose command was not sent; `ticket` is the
+    /// command's.
+    pub fn undo_delete(&mut self, ticket: u64) {
+        if let Some(undo @ Undo::Delete { .. }) = self.list.undo.remove(&ticket) {
+            self.roll_back(undo);
+        }
     }
 
     fn bump(&mut self, conv: &ConvId) {

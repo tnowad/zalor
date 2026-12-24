@@ -7,7 +7,9 @@
 //! (`search_in_conv`, @11785000). A date with only one end uses "now" or the oldest message
 //! for the other (`onFilterDate` @13727267), which is what an open end means here.
 
-use crate::ids::{Timestamp, UserId};
+use crate::compose::MentionKind;
+use crate::domain::MessageBody;
+use crate::ids::{ConvId, Timestamp, UserId};
 
 /// Who sent it, when, and (for files) what type.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -18,6 +20,10 @@ pub struct Filter {
     /// Sent at or before this time.
     pub to: Option<Timestamp>,
     pub file_type: Option<FileType>,
+    /// Only messages that mention this person (or everyone).
+    pub mention: Option<UserId>,
+    /// Only messages of this conversation (picked under "Search in").
+    pub conv: Option<ConvId>,
 }
 
 impl Filter {
@@ -27,6 +33,17 @@ impl Filter {
             || self.from.is_some()
             || self.to.is_some()
             || self.file_type.is_some()
+            || self.mention.is_some()
+            || self.conv.is_some()
+    }
+
+    /// Whether `body` passes the mention filter.
+    pub fn allows_mentions(&self, body: &MessageBody) -> bool {
+        self.mention.as_ref().is_none_or(|who| {
+            matches!(body, MessageBody::RichText(r) if r.mentions.iter().any(
+                |m| m.kind == MentionKind::All || m.uid == who.as_str()
+            ))
+        })
     }
 
     /// Whether a message from `sender` sent at `ts` passes the sender and the date (the type
@@ -122,5 +139,31 @@ mod tests {
         assert!(FileType::Excel.matches("t.xls") && FileType::Excel.matches("t.xlsx"));
         assert!(!FileType::Excel.matches("t.csv"));
         assert!(Filter::default().allows_file("anything"));
+    }
+
+    #[test]
+    fn a_mention_filter_keeps_messages_naming_them_or_everyone() {
+        use crate::compose::{Mention, RichText};
+        let naming = |uid: &str, kind| {
+            MessageBody::RichText(RichText {
+                text: "@x".into(),
+                mentions: vec![Mention {
+                    uid: uid.into(),
+                    pos: 0,
+                    len: 2,
+                    kind,
+                }],
+                ..RichText::default()
+            })
+        };
+        let f = Filter {
+            mention: Some(u("a")),
+            ..Filter::default()
+        };
+        assert!(f.is_active());
+        assert!(f.allows_mentions(&naming("a", MentionKind::User)));
+        assert!(f.allows_mentions(&naming(Mention::ALL_UID, MentionKind::All)));
+        assert!(!f.allows_mentions(&naming("b", MentionKind::User)));
+        assert!(!f.allows_mentions(&MessageBody::Text("a".into())));
     }
 }

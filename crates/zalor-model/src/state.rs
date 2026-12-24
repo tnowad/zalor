@@ -19,6 +19,7 @@ mod notices;
 #[cfg(test)]
 mod notices_tests;
 mod privacy;
+mod reaction_line;
 mod recall;
 mod report;
 mod row_extras;
@@ -39,6 +40,7 @@ mod vanish;
 mod vanish_tests;
 mod voice_text;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
+pub use reaction_line::ReactionLine;
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -186,6 +188,7 @@ pub struct State {
     pub(crate) drafts: crate::drafts::Drafts,
     /// [`crate::recent_search`].
     pub(crate) recent_searches: Vec<crate::ids::ConvId>,
+    pub(crate) search_words: crate::recent_search::SearchWords,
     /// Quick-message manager bookkeeping ([`crate::quick`]).
     pub(crate) quick: crate::quick::QuickManage,
     /// What a retry of an own send needs that the message does not keep.
@@ -1094,6 +1097,7 @@ impl State {
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
             ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
+            ClientEvent::SearchWordsLoaded(words) => self.search_words_read(words),
             ClientEvent::ComposerLoadFailed { what, reason } => {
                 if what == crate::compose::ComposerLoad::PackEdit {
                     self.set_error(format!("Could not change the sticker packs: {reason}"));
@@ -1417,7 +1421,8 @@ impl State {
                 activity,
                 client_id,
                 at,
-            } => self.typing_started(&conv, user, activity, client_id, at),
+                on_pc,
+            } => self.typing_started(&conv, user, activity, client_id, at, on_pc),
             ClientEvent::TypingStopped {
                 conv,
                 user,
@@ -1472,6 +1477,7 @@ impl State {
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
             | ClientEvent::RecentSearchesLoaded(_)
+            | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::Link(event) => self.apply_link(event),
@@ -1985,6 +1991,7 @@ impl State {
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
+                | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
@@ -1999,6 +2006,7 @@ impl State {
         let convs = &self.conversations;
         let drafts_at = &self.drafts;
         let drafts = &self.contacts.drafts;
+        let lines = &self.list.reaction_lines;
         self.order = convs
             .iter()
             .filter(|(id, c)| !(c.last_message.is_none() && drafts.contains(*id)))
@@ -2008,7 +2016,10 @@ impl State {
             let (a, b) = (&convs[a], &convs[b]);
             // A draft counts like a message from when it was started (the original sorts by
             // `max(messageTime, draftTime)`).
-            let key = |c: &Conversation| c.last_activity.max(drafts_at.sort_time(&c.id));
+            let key = |c: &Conversation| {
+                let reacted = lines.get(&c.id).map(|l| l.bumped).unwrap_or_default();
+                c.last_activity.max(drafts_at.sort_time(&c.id)).max(reacted)
+            };
             b.pin_ts
                 .cmp(&a.pin_ts)
                 .then(key(b).cmp(&key(a)))
