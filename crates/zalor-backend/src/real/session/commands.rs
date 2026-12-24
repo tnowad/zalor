@@ -383,7 +383,7 @@ impl<P: Platform> Runner<P> {
         }
     }
 
-    /// Group calls and screen sharing ([`zalor_model::CallCommand`], `real/call_group.rs`).
+    /// Group calls and screen sharing ([`zalor_model::CallCommand`], `real/call/group/`).
     pub(in crate::real) fn group_call_command(&mut self, command: zalor_model::CallCommand) {
         use zalor_model::CallCommand;
         match command {

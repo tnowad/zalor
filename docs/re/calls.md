@@ -581,9 +581,9 @@ of the identical SRTP packet for each NACKed sequence still in a 512-packet hist
 | test pattern with a frame counter | `zalo_call_media::video::pattern::TestPattern` |
 | camera (feature `camera`) | `zalo_call_media::video::camera` (nokhwa) |
 | camera / decode threads, preview, fake peer | `crates/zalor-backend/src/video.rs` |
-| driver wiring | `crates/zalor-backend/src/real/call.rs` (`CallInput::{Dial{video}, Camera, ShareScreen}`) |
+| driver wiring | `crates/zalor-backend/src/real/call/mod.rs` (`CallInput::{Dial{video}, Camera, ShareScreen}`) |
 | send-side rate control on the ladder | `zalo_call::bwe::RateController` (in `RelaySession`, `RelayEvent::VideoRung`) |
-| camera preview while ringing (outgoing, and the incoming prompt); closed on decline | `crates/zalor-backend/src/real/call.rs` (`start_preview`), `zalor_ui::call_bar` |
+| camera preview while ringing (outgoing, and the incoming prompt); closed on decline | `crates/zalor-backend/src/real/call/camera.rs` (`start_preview`), `zalor_ui::call_bar` |
 | pictures to the UI | `zalor_model::VideoFeed` (latest RGBA per source) |
 | stage, picture-in-picture, controls, corner window, incoming prompt | `zalor_ui` `video_view.rs`, `call_bar.rs` |
 
@@ -591,7 +591,7 @@ Tests: `crates/zalo-call/tests/video.rs` (packetizer / assembler round trips wit
 reordering and loss; ladder; RTCP parsing; relay video both ways, pacing, PLI / FIR, NACK and
 retransmission, feedback timers), `crates/zalo-call-media/tests/video_loopback.rs` (H.264 round
 trip; a 3 s two-way call through a lossy fake relay with a lost first key frame, recovered by PLI,
-and lost packets recovered by NACK), `crates/zalor-backend/src/real/call_tests.rs` (a video call through
+and lost packets recovered by NACK), `crates/zalor-backend/src/real/call/tests/video.rs` (a video call through
 the driver, a localhost relay and the test-pattern camera), `apps/zalor/src/fake.rs` (the
 simulated video call), `crates/zalor-ui/src/video_tests.rs` (headless UI).
 
@@ -749,7 +749,7 @@ incoming: group_request -> 12439 -> ring
 - **Screen.** The helper shares the screen on a second peer (its own socket, `InitZRTP`
   (`[0, 0xff, 1, 0]`), `ZaviPing`, SSRC = the `shareScreenId` of 12044's answer).
   **[V-engine]** zalor does the same, in this order (`zalo_call::group_share::ShareSession`,
-  `crates/zalor-backend/src/real/call_group.rs`):
+  `crates/zalor-backend/src/real/call/group/`):
   1. 12044 `{userId (our media UID), callId, hostCall, status 1, audiostate, videostate, data
      {"shareScreenId":0}}`; `audiostate` / `videostate` as in 12098 (`videostate` 1 = camera
      off). The values 0 for `shareScreenId` in the ask, and `status` 1 / 0, are **[I]**.
@@ -784,14 +784,14 @@ incoming: group_request -> 12439 -> ring
 | the state machine: dialling, ringing, accept / decline, members, greeting, ping, alone, cancel / leave / finish, joinable calls, invites | `zalo_call::group_call::GroupCallEngine` |
 | the SFU session: group `InitZRTP` with layout fallback, `ZaviPing`, `VidQual`, room / left, per-member SRTP or plain audio and video, speaking, our audio and paced camera, PLI, transport-cc | `zalo_call::group_media::GroupSession` |
 | the screen share peer: share `InitZRTP`, `ZaviPing`, paced screen video under `shareScreenId`, `EndCall`, PLI / FIR; the engine's 12044 state (`set_sharing`, `GroupMediaCommand::{ShareStart, ShareStop}`, `GroupEvent::ShareFailed`) | `zalo_call::group_share::ShareSession`, `GroupCallEngine` |
-| driver: signals of both families on one worker, one jitter buffer and decoder per member mixed to the speaker, one decode thread per member's camera | `crates/zalor-backend/src/real/call_group.rs` |
+| driver: signals of both families on one worker, one jitter buffer and decoder per member mixed to the speaker, one decode thread per member's camera | `crates/zalor-backend/src/real/call/group/` |
 | model: `Call::group` (members, speaking), `OngoingGroupCall`, `CallCommand` / `CallUpdate` | `zalor_model::call`, `state/call_group.rs` |
 | UI: the header's call buttons start a group call in a group; the incoming group prompt (group, inviter, who is in it, our camera's preview); the grid (tiles, names, muted, ringing, a green ring while speaking); "group call in progress" banner with Join / Join with video | `zalor_ui` `call_bar.rs`, `video_view.rs` |
 
 Tests: `crates/zalo-call/tests/group_share.rs` (12044 in the engine: ask, answer, failure, stop
 before the answer, leaving; the share peer against a fake SFU: init bytes, token, ping, SSRC and
 PT of the screen's packets, pacing, EndCall, PLI / FIR, refusal, retries, plain RTP),
-`crates/zalor-backend/src/real/call_tests.rs` (`group_screen_share_*`: a group call through the driver
+`crates/zalor-backend/src/real/call/tests/group.rs` (`group_screen_share_*`: a group call through the driver
 against a localhost fake SFU: share peer opened, camera unaffected, stop, fallback without an id
 and on a refusal) and `crates/zalo-call/tests/group.rs` (request shapes byte for byte, answers and controls,
 the engine through outgoing / incoming / decline / join later / busy / cancel / ping errors /
@@ -829,7 +829,7 @@ Source: Zalo Android 26.12.01, static reading (`rd4.R0`, `wi2`, `tbl`, `l5c`, `c
   engine), `partnerInfo[]` (`userId, name, avatar, callState, audioState, videoState, ownerId`).
   `status` 3: the call is over, drop the banner. **[V-android]**
 - **zalor.** Lines up to 2 hours old (live ones and the newest history page) make the banner
-  (`real/group_cards.rs`, `zalo_client::group_call_card`); a line with another `type` removes it.
+  (`real/call/group_cards.rs`, `zalo_client::group_call_card`); a line with another `type` removes it.
   Join sends 12043 (`GroupCallEngine::join`), takes `userId` (else `receiverId`) as our media UID
   and `callSetting` as for 12433, then runs the SFU path of §10.5 without a 12436. A call that
   rang here keeps the 12436 path. **[I]** (that the answer's `userId` is the media UID)

@@ -333,10 +333,10 @@ Notes on these calls:
 - `ClientEvent::ReactionFailed` rolls the change back (one count off, or the removed reactions
   restored) and sets the error text to the server's error.
 
-**Backend** (`crates/zalor-backend/src/real/social.rs`).
+**Backend** (`crates/zalor-backend/src/real/chat/social.rs`).
 
 - `GroupReact` and `React` are sent with the target's `cliMsgId` and client `msgType`. Both come
-  from `known.rs`, a cache of the last 20,000 messages the backend handed to the model (history,
+  from `social.rs` (`KnownMessages`), a cache of the last 20,000 messages the backend handed to the model (history,
   realtime, synced).
 - A message missing from that cache cannot be reacted to; the attempt fails with a reason.
 - Incoming 612/610/611 items are de-duplicated by `uidFrom:msgId` and become `ReactionChanged`.

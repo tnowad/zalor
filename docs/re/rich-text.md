@@ -80,7 +80,7 @@ A formatted message arrives with `msgType` `"webchat"`, but `content` is an **ob
 
 - Mentions stay in the message's top-level `mentions` array, not in `params`.
 - Plain text keeps `content` as a string.
-- zalor maps `rtf` content to `MessageBody::RichText` (`crates/zalor-backend/src/real/composer.rs`, `rich_body`). Bad offsets are dropped (`RichText::sanitized`).
+- zalor maps `rtf` content to `MessageBody::RichText` (`crates/zalor-backend/src/real/composer/rich.rs`, `rich_body`). Bad offsets are dropped (`RichText::sanitized`).
 
 ### Rendering (PCUI `genStyle`)
 

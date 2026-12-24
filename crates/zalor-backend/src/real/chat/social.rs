@@ -14,6 +14,9 @@
 //! A group's `board/pin/list` also says which notes and polls are pinned. Opening a group asks
 //! for its pinned messages (`LoadPins`) and its group tools (`ToolCommand::Load`) together; both
 //! read one fetch ([`group_pinned_topics`]).
+//!
+//! [`KnownMessages`] is the messages the backend has handed to the model, kept by server id:
+//! reacting to a message and pinning it need more than the model keeps.
 
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::sync::Arc;

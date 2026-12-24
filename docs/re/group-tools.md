@@ -234,7 +234,7 @@ PC has no client-side timer (**B/I**: none was found). It relies on server pushe
 
 PC shows "Reminder: $0$" / "Nhắc hẹn: $0$".
 
-zalor does both. While the app runs, a timer in `crates/zalor-backend/src/real/group_tools.rs` checks
+zalor does both. While the app runs, a timer in `crates/zalor-backend/src/real/groups/group_tools/mod.rs` checks
 every 15 s and fires `ToolEvent::ReminderDue` for each occurrence of a loaded reminder. The
 server pushes fire it too. Each `(reminder, occurrence)` fires once (10-minute window). The
 event becomes:
@@ -277,7 +277,7 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
   for notes).
 - Opening a group loads both the pinned messages (`LoadPins`) and the group tools
   (`ToolCommand::Load`). The desktop backend makes one `board/pin/list` call for both
-  (`real/social.rs` `group_pinned_topics`, reused for 10 s); the pin banner shows message topics
+  (`real/chat/social.rs` `group_pinned_topics`, reused for 10 s); the pin banner shows message topics
   only, the notes get their pin flags from the same answer.
 - A `group.poll` message carries `params.pollId`; when the open group's board has that poll, the
   log draws the live `poll_widget` in the bubble (votes go through the group tools), otherwise
@@ -304,7 +304,7 @@ The pinned-messages board (`board/pin/*`, `MSG_TOPIC` 2, `boardType 2` in `board
 - **Model** (`crates/zalor-model/src/group/tools.rs`): `GroupTools` keeps a `Board` per
   conversation (polls, reminders, notes, reminder answers) and the due cards. Commands travel as
   `Command::GroupTools(ToolCommand)` and events as `ClientEvent::GroupTools(ToolEvent)`.
-- **Backend** (`crates/zalor-backend/src/real/group_tools.rs`): the command-to-call table is in the module
+- **Backend** (`crates/zalor-backend/src/real/groups/group_tools/mod.rs`): the command-to-call table is in the module
   docs.
 - **UI** (`crates/zalor-ui/src/group_tools/`):
   - Dialogs (`forms.rs`).

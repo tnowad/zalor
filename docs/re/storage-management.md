@@ -55,7 +55,7 @@ zalor [Z]:
 | on by default, per installation (`files.auto_download`) | `FilePrefs` |
 | at most 30 x 1024 x 1024 bytes; unknown size only for pictures and voice | `FilePrefs::should_auto_download` |
 | `.zip` is never fetched ahead | `AUTO_DOWNLOAD_SKIPPED` |
-| only files and voice messages that arrive live from someone else (not history, not own sends), two at a time, into `ZaloDownloads` and the download index | `crates/zalor-backend/src/real/autodl.rs`, hooked in `Live::message` |
+| only files and voice messages that arrive live from someone else (not history, not own sends), two at a time, into `ZaloDownloads` and the download index | `crates/zalor-backend/src/real/files/autodl.rs`, hooked in `Live::message` |
 | a later "open" reuses the copy (`files::known_file`); the 7-day shelf life of the index applies | `download_index.rs` |
 
 Differences: pictures are fetched anyway to be shown (the photo cache), so the switch has nothing
@@ -181,5 +181,5 @@ disk-full banner, no percentage while measuring (a spinner), no retry list of fa
 (a failure shows "Clearing failed" and the next scan shows what is left), the move-drive feature is
 not built (a Linux user can point `XDG_DATA_HOME` elsewhere; a data folder move inside the running
 app would need the whole client to stop and resume), and the avatar and picture cache is bounded on
-its own (1 GiB, `real/media_cache.rs`) so it is also cleared by Clear cache, unlike the PC where
+its own (1 GiB, `real/files/media_cache.rs`) so it is also cleared by Clear cache, unlike the PC where
 that is the Chromium cache.

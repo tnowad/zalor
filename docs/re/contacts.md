@@ -74,7 +74,7 @@ being full (B).
 PC `friend-worker` constants (B): `add`, `remove`, `block`, `unblock`, `add_closefr`, `rm_closefr`,
 `req` / `req_v2`, `reject`, `undo_req`, `refresh`. For `req_v2`, `reject` and `undo_req` the data is
 `{fromUid, toUid, ...}` (B: the PC picks the end that is not the account). Handling
-(`crates/zalor-backend/src/real/contacts.rs`):
+(`crates/zalor-backend/src/real/contacts/mod.rs`):
 
 | act | what zalor does |
 |---|---|
@@ -142,7 +142,7 @@ a server QR code, not a tool. §7 lists what was added after §1.
 
 ## 6. The "seen" state of requests, and group invitations
 
-Code: `crates/zalo-client/src/api/contact_tab.rs`, `crates/zalor-backend/src/real/contacts.rs`, model
+Code: `crates/zalo-client/src/api/contact_tab.rs`, `crates/zalor-backend/src/real/contacts/mod.rs`, model
 `Contacts::{unseen_count, invites}`. Marks as in §1. None of the writes was sent live.
 
 | Call | Id | Method, path | Params | Mark |

@@ -69,7 +69,7 @@ the old file call (`sharefile_full`) send no `ttl`.
 
 `zalor_model::vanish` (durations, humanize, expiry, event id, state), `state/chat/vanish.rs` (setting,
 line, ttl by message, sweep), `zalo_client::api::vanish` (the two calls, `WithTtl`, control
-parser), `crates/zalor-backend/src/real/vanish.rs` (calls, control, `ttl` of sends, synced-history prune),
+parser), `crates/zalor-backend/src/real/chat/vanish.rs` (calls, control, `ttl` of sends, synced-history prune),
 `zalor-ui/src/vanish_ui.rs` (row, picker, intro, line, countdown). Skipped: zBusiness (`Renew`,
 locked durations), community detection (the model has no community kind), the intro image, the
 "introduced" flag across restarts, `ttl` on E2EE sends (`zalo-e2ee` writes `ttl` 0), the

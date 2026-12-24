@@ -167,7 +167,7 @@ avatar fetches the small file, and the same user at several sizes shares one fet
   `admins` and `memberIds` are empty on live accounts. The official `topMember`
   (`{id, dName, avatar}`) is filled from `currentMems` when it has entries and otherwise from
   the member lookups below.
-- Zalor (`crates/zalor-backend/src/real/group_avatars.rs`): after the chat list loads, for every group
+- Zalor (`crates/zalor-backend/src/real/groups/group_avatars.rs`): after the chat list loads, for every group
   without a picture it takes the creator first, then the next `memVerList` entries (3 for groups of
   more than four, up to 4 for smaller; the account is skipped in big groups), asks
   `social/group/members` for them in batches of 100 and sends

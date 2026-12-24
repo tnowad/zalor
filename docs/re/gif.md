@@ -90,6 +90,6 @@ the file in 512000-byte chunks to `{file}/api/message/gif` (11292) or `{file}/ap
 (11194), query `type=1`, params `{clientId, fileName, totalSize, width, height, msg, type: 1,
 thumb: <upthumb url>, checksum, totalChunk, chunkId, toid | grid}` [B] [U].
 
-zalor still sends a local GIF through the photo upload unchanged (`real/photo.rs`, up to 3 MB, no
+zalor still sends a local GIF through the photo upload unchanged (`real/attach/photo.rs`, up to 3 MB, no
 album) and refuses a bigger one with a message. The `upthumb` + chunked `gif` path and the
 "send as file" fallback are not implemented [Z].

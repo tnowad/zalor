@@ -57,7 +57,7 @@ Nothing here was captured live: every request shape is read from the bundle (**u
 
 - `crates/zalor-model/src/message/link_preview.rs`: URL detection port, per-conversation state, the commands and events.
 - `crates/zalo-client/src/api/link.rs`: `ParseLink`, `SendUserLink`, `SendGroupLink` (unverified-api).
-- `crates/zalor-backend/src/real/link.rs`: the backend.
+- `crates/zalor-backend/src/real/composer/link.rs`: the backend.
 - `crates/zalor-ui/src/composer/link_preview.rs`: the card.
 - Receive side fix, `crates/zalo-client/src/content.rs` `link()`: the card title is `params.mediaTitle` and the site
   `params.src` (before, the content's `title` - the sender's text, often the URL itself - was the title and the media
