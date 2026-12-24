@@ -249,9 +249,7 @@ fn only_zalo_hosts_may_add_cookies() {
 /// hosts, no cookie or account header reaches them.
 #[tokio::test]
 async fn an_address_a_message_names_gets_no_cookie() {
-    let (url, requests) = serve(vec![
-        redirect("http://zalo.me.example.com:1/b"),
-    ]);
+    let (url, requests) = serve(vec![redirect("http://zalo.me.example.com:1/b")]);
     let port = url.port().unwrap();
     let (other, others) = serve(vec![ok("y")]);
     let jar = CookieJar::new();

@@ -156,7 +156,8 @@ pub fn is_zalo_address(url: &str) -> bool {
         "zadn.vn",
         "zapps.vn",
     ];
-    url.get(..8).is_some_and(|s| s.eq_ignore_ascii_case("https://"))
+    url.get(..8)
+        .is_some_and(|s| s.eq_ignore_ascii_case("https://"))
         && plain_host(url).is_some_and(|host| {
             DOMAINS.iter().any(|d| {
                 host.trim_end_matches('.')
@@ -218,7 +219,10 @@ mod address_tests {
         ] {
             assert!(!is_zalo_address(no), "{no}");
         }
-        assert_eq!(plain_host("http://a.Example.com:8/x").as_deref(), Some("a.example.com"));
+        assert_eq!(
+            plain_host("http://a.Example.com:8/x").as_deref(),
+            Some("a.example.com")
+        );
         assert_eq!(plain_host("https://a b/"), None);
     }
 }

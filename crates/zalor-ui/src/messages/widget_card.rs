@@ -328,7 +328,9 @@ pub fn paint(ui: &Ui, state: &State, laid: &Laid, origin: Pos2) {
 /// The place of a picture from outside Zalo: the host's name, loaded when pressed.
 fn held_picture(ui: &Ui, url: &str, rect: Rect) {
     crate::message_parts::placeholder(ui, rect, crate::icons::IMAGE, 8);
-    let id = ui.scope_id().with(("widget-held", url, rect.min.y.to_bits()));
+    let id = ui
+        .scope_id()
+        .with(("widget-held", url, rect.min.y.to_bits()));
     let response = ui.interact(rect, id, egui::Sense::click());
     let text = crate::i18n::tf("widget.picture_from", &[("host", &shown_host(url))]);
     let color = ui.visuals().text_color();
@@ -376,8 +378,7 @@ thread_local! {
 /// Whether what is at `url` may be fetched without the user asking: a message names the
 /// address, and fetching it tells that site who reads it, and when.
 pub fn may_load(url: &str) -> bool {
-    zalor_model::links::is_zalo_address(url)
-        || REGISTRY.with(|r| r.borrow().allowed.contains(url))
+    zalor_model::links::is_zalo_address(url) || REGISTRY.with(|r| r.borrow().allowed.contains(url))
 }
 
 /// The user pressed to load `url`.

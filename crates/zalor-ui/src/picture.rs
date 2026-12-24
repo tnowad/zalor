@@ -142,10 +142,7 @@ pub fn decoder(bytes: &[u8]) -> Result<impl ImageDecoder + '_, Error> {
 }
 
 /// A decoder of `bytes`, whose declared sizes are within `bounds`.
-pub fn decoder_within(
-    bytes: &[u8],
-    bounds: Bounds,
-) -> Result<impl ImageDecoder + '_, Error> {
+pub fn decoder_within(bytes: &[u8], bounds: Bounds) -> Result<impl ImageDecoder + '_, Error> {
     // The header alone, before any limit of the crate hides the size from the message.
     let (width, height) = reader(bytes)?.into_dimensions()?;
     bounds.check(width, height)?;
@@ -310,7 +307,12 @@ pub(crate) mod tests {
     /// Phone photos of 108 and 200 megapixels, panoramas and long screenshots the user picks.
     #[test]
     fn the_users_own_large_pictures_are_allowed() {
-        for (w, h) in [(12_000, 9_000), (16_320, 12_240), (30_000, 2_000), (1_440, 25_000)] {
+        for (w, h) in [
+            (12_000, 9_000),
+            (16_320, 12_240),
+            (30_000, 2_000),
+            (1_440, 25_000),
+        ] {
             assert!(OWN.check(w, h).is_ok(), "{w} x {h}");
             assert!(RECEIVED.check(w, h).is_err(), "{w} x {h}");
         }
@@ -333,7 +335,11 @@ pub(crate) mod tests {
         let frame = [0x10, 0, 0, 0x9d, 0x01, 0x2a, 0xff, 0x3f, 0xff, 0x3f];
         for animated in [false, true] {
             let mut body = b"WEBP".to_vec();
-            chunk(&mut body, b"VP8X", &[if animated { 2 } else { 0 }, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+            chunk(
+                &mut body,
+                b"VP8X",
+                &[if animated { 2 } else { 0 }, 0, 0, 0, 0, 0, 0, 0, 0, 0],
+            );
             if animated {
                 chunk(&mut body, b"ANIM", &[0; 6]);
                 let mut anmf = vec![0; 16];
@@ -344,7 +350,11 @@ pub(crate) mod tests {
             }
             let mut file = Vec::new();
             chunk(&mut file, b"RIFF", &body);
-            assert_eq!(webp_frames(&file), [(16_383, 16_383)], "animated: {animated}");
+            assert_eq!(
+                webp_frames(&file),
+                [(16_383, 16_383)],
+                "animated: {animated}"
+            );
             assert!(
                 matches!(decode(&file), Err(Error::TooLarge { .. })),
                 "animated: {animated}"

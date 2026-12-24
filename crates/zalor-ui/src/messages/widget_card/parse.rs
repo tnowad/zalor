@@ -213,11 +213,7 @@ impl Style {
                 "display" => self.hidden = v == "none",
                 "flex-grow" => self.grow = number(v).unwrap_or(0.0),
                 "flex" => {
-                    self.grow = v
-                        .split_whitespace()
-                        .next()
-                        .and_then(number)
-                        .unwrap_or(0.0);
+                    self.grow = v.split_whitespace().next().and_then(number).unwrap_or(0.0);
                 }
                 "gap" | "row-gap" | "column-gap" => self.gap = px(v),
                 "text-align" => self.center = v == "center",
