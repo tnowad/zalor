@@ -107,12 +107,18 @@ impl<R: Read + Seek> Walk<'_, R> {
             // Fixed fields the reader subtracts from the size without looking.
             b"hdlr" => need(24),
             b"data" => need(8),
-            b"emsg" => need(20),
+            b"ftyp" => need(8),
+            // Event messages belong to live streams; the reader sizes them without looking.
+            b"emsg" => Err("a fragmented file"),
             b"mvhd" | b"mdhd" => {
                 need(4)?;
                 let wide = self.bytes::<1>(at)?[0] == 1;
                 if self.u32(at + if wide { 20 } else { 12 })? == 0 {
                     return Err("a time scale of zero");
+                }
+                // The reader multiplies the length by a million.
+                if wide && u64::from_be_bytes(self.bytes(at + 24)?) > u64::MAX / 1_000_000 {
+                    return Err("a length out of range");
                 }
                 Ok(())
             }

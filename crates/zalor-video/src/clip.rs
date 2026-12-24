@@ -1,7 +1,7 @@
 //! An MP4 file opened for playback: what is in it and its encoded samples.
 
 use std::fs::File;
-use std::io::BufReader;
+use std::io::{BufReader, Seek};
 use std::path::Path;
 
 use mp4::{MediaType, Mp4Reader, Mp4Track, TrackType};
@@ -176,14 +176,21 @@ impl std::fmt::Debug for Clip {
 
 impl Clip {
     pub fn open(path: &Path) -> Result<Self, ClipError> {
-        let file = File::open(path).map_err(|e| ClipError::Open(e.to_string()))?;
+        let mut file = File::open(path).map_err(|e| ClipError::Open(e.to_string()))?;
         let size = file
             .metadata()
             .map_err(|e| ClipError::Open(e.to_string()))?
             .len();
-        let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
-            .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
-        Self::from_reader(reader)
+        // What the reader trusts is checked first; what it still trips over is caught.
+        zalor_audio::check_mp4(&mut BufReader::new(&mut file), size)
+            .map_err(ClipError::Damaged)?;
+        file.rewind().map_err(|e| ClipError::Open(e.to_string()))?;
+        std::panic::catch_unwind(move || {
+            let reader = Mp4Reader::read_header(BufReader::with_capacity(256 * 1024, file), size)
+                .map_err(|_| ClipError::Damaged("bad MP4 header"))?;
+            Self::from_reader(reader)
+        })
+        .unwrap_or(Err(ClipError::Damaged("bad MP4 file")))
     }
 
     fn from_reader(reader: Mp4Reader<BufReader<File>>) -> Result<Self, ClipError> {
@@ -269,14 +276,20 @@ impl Clip {
         })
     }
 
+    /// One sample of the file; `None` when it cannot be read. The reader panics on some
+    /// tables that contradict each other, which is caught here (it only reads).
+    fn read(&mut self, track: u32, id: u32) -> Option<Option<mp4::Mp4Sample>> {
+        let reader = std::panic::AssertUnwindSafe(&mut self.reader);
+        std::panic::catch_unwind(move || { reader }.0.read_sample(track, id).ok()).ok()?
+    }
+
     /// Video sample `index` (0-based, decode order) as Annex-B, with the parameter sets in front
     /// when `with_params` (the first sample a fresh decoder gets).
     pub fn video_sample(&mut self, index: usize, with_params: bool) -> Result<Vec<u8>, ClipError> {
         let id = u32::try_from(index + 1).map_err(|_| ClipError::Damaged("sample index"))?;
         let sample = self
-            .reader
-            .read_sample(self.video.track_id, id)
-            .map_err(|_| ClipError::Damaged("cannot read a video sample"))?
+            .read(self.video.track_id, id)
+            .ok_or(ClipError::Damaged("cannot read a video sample"))?
             .ok_or(ClipError::Damaged("missing video sample"))?;
         let mut out = Vec::with_capacity(sample.bytes.len() + 64);
         if with_params {
@@ -310,9 +323,8 @@ impl Clip {
             .track_id;
         let id = u32::try_from(index + 1).map_err(|_| ClipError::Damaged("sample index"))?;
         let sample = self
-            .reader
-            .read_sample(track, id)
-            .map_err(|_| ClipError::Damaged("cannot read an audio sample"))?
+            .read(track, id)
+            .ok_or(ClipError::Damaged("cannot read an audio sample"))?
             .ok_or(ClipError::Damaged("missing audio sample"))?;
         Ok(sample.bytes.to_vec())
     }
