@@ -305,6 +305,7 @@ impl State {
         self.save_marks.clear();
         self.recalled_early.clear();
         self.rejected.clear();
+        self.unshown = super::guard::Unshown::default();
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();

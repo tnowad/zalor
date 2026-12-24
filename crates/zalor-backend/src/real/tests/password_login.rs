@@ -24,8 +24,9 @@ fn token(h: &Harness) -> String {
     form.captcha.as_ref().unwrap().1.clone()
 }
 
-#[test]
-fn password_login_reaches_the_chat_list_after_a_wrong_password() {
+/// A client at the QR code whose password login answers with the session key `enk`, after it
+/// refused the first password.
+fn start(enk: &'static str) -> Harness {
     let device = device();
     let mut h = Harness::start(None, &device, |http| {
         let auth = |p: &str| format!("{AUTH}/api/login/{p}");
@@ -59,8 +60,8 @@ fn password_login_reaches_the_chat_list_after_a_wrong_password() {
                 ok(&json!({"uid": UID, "zpw_sek": "SEK"}))
             }))
         });
-        http.route(&auth("getLoginInfo"), |_| {
-            Ok(reply(ok(&json!({"uid": UID, "zpw_enk": ENK,
+        http.route(&auth("getLoginInfo"), move |_| {
+            Ok(reply(ok(&json!({"uid": UID, "zpw_enk": enk,
                 "zpw_service_map_v3": service_map(), "zpw_ws": [WS]}))))
         });
         me_reply(http);
@@ -69,18 +70,28 @@ fn password_login_reaches_the_chat_list_after_a_wrong_password() {
     h.run_until("the QR code", |s, _| {
         matches!(s.session(), ModelSession::QrLogin(_))
     });
+    h
+}
+
+fn submit(h: &mut Harness, password: &str) {
+    let t = token(h);
+    let command = h
+        .state
+        .submit_password(PasswordCommand::SignIn(Box::new(request(&t, password))))
+        .unwrap();
+    h.send(command);
+}
+
+#[test]
+fn password_login_reaches_the_chat_list_after_a_wrong_password() {
+    let mut h = start(ENK);
     for c in h.state.open_password_login() {
         h.send(c);
     }
     h.run_until("the captcha", |s, _| {
         s.password_form().is_some_and(|f| f.captcha.is_some())
     });
-    let t = token(&h);
-    let command = h
-        .state
-        .submit_password(PasswordCommand::SignIn(Box::new(request(&t, "wrong"))))
-        .unwrap();
-    h.send(command);
+    submit(&mut h, "wrong");
     h.run_until("a new captcha after the refusal", |s, _| {
         s.password_form()
             .is_some_and(|f| f.generation == 2 && !f.busy)
@@ -89,15 +100,40 @@ fn password_login_reaches_the_chat_list_after_a_wrong_password() {
         h.state.password_form().unwrap().error.as_deref(),
         Some("Invalid phone number or password")
     );
-    let t = token(&h);
-    let command = h
-        .state
-        .submit_password(PasswordCommand::SignIn(Box::new(request(&t, "right"))))
-        .unwrap();
-    h.send(command);
+    submit(&mut h, "right");
     h.run_until("the chat list", |s, _| s.conversations().len() == 2);
     assert!(h.state.password_form().is_none());
     let saved = h.store.lock().unwrap().clone().expect("session saved");
     assert_eq!(saved.uid, UID);
     assert!(saved.cookies.iter().any(|c| c.value == "SEK"));
+}
+
+/// Why a fresh sign-in failed is said in the app's language.
+#[test]
+fn an_unusable_session_key_is_reported_in_the_apps_words() {
+    let mut h = start("not a key");
+    for c in h.state.open_password_login() {
+        h.send(c);
+    }
+    h.run_until("the captcha", |s, _| {
+        s.password_form().is_some_and(|f| f.captcha.is_some())
+    });
+    submit(&mut h, "wrong");
+    h.run_until("a new captcha after the refusal", |s, _| {
+        s.password_form()
+            .is_some_and(|f| f.generation == 2 && !f.busy)
+    });
+    submit(&mut h, "right");
+    h.run_until("the failure", |_, seen| {
+        seen.iter()
+            .any(|e| matches!(e, ClientEvent::LoginFailed { .. }))
+    });
+    let said = zalor_ui::i18n::tf("err.session_key", &[("e", "")]);
+    assert!(
+        h.seen
+            .iter()
+            .any(|e| matches!(e, ClientEvent::LoginFailed { reason } if reason.starts_with(&said))),
+        "{:?}",
+        h.seen
+    );
 }
