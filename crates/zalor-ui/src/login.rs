@@ -1,6 +1,7 @@
 //! QR login screen (docs/ui-reference.md §2 S1, §5 step 13): the zalor icon and wordmark above
 //! a card with the QR code in a frame and the login state under it.
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{Lang, t, tf};
 use std::time::Duration;
 
@@ -120,7 +121,7 @@ impl LoginScreen {
     pub fn show(&mut self, ui: &mut Ui, state: &State, now: Timestamp) -> Option<LoginAction> {
         let mut action = None;
         let p = theme::palette(ui);
-        egui::ScrollArea::vertical()
+        let scrolled = egui::ScrollArea::vertical()
             .auto_shrink(false)
             .show(ui, |ui| {
                 ui.with_layout(Layout::top_down(Align::Center), |ui| {
@@ -198,6 +199,7 @@ impl LoginScreen {
                     self.content_height = ui.cursor().min.y - start - top;
                 });
             });
+        finger_scroll(ui, &scrolled);
         action
     }
 

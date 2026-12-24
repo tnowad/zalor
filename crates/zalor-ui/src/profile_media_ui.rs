@@ -4,6 +4,7 @@
 use egui::{Context, Rect, Response, Sense, Ui, vec2};
 use zalor_model::{OldAvatar, State, UserId};
 
+use crate::components::scroll::finger_scroll;
 use crate::contacts::ContactsAction;
 use crate::contacts::pages::button;
 use crate::i18n::t;
@@ -124,7 +125,7 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
     egui::Frame::new()
         .inner_margin(egui::Margin::same(16))
         .show(ui, |ui| {
-            egui::ScrollArea::vertical()
+            let scrolled = egui::ScrollArea::vertical()
                 .max_height(320.0)
                 .show(ui, |ui| {
                     ui.horizontal_wrapped(|ui| {
@@ -146,6 +147,7 @@ fn body(ui: &mut Ui, state: &State, selected: &mut Option<String>) -> Option<Pic
                         }
                     });
                 });
+            finger_scroll(ui, &scrolled);
             if history.loading {
                 ui.spinner();
             } else if history.failed {

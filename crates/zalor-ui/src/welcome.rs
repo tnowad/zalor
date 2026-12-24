@@ -10,6 +10,7 @@ use egui::{Align, Color32, CornerRadius, Pos2, Rect, Sense, Shape, Stroke, Ui, V
 
 use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
+use crate::components::scroll::finger_scroll;
 use crate::i18n::t;
 use crate::theme::{self, Palette};
 use crate::tokens::{space, text};
@@ -99,7 +100,7 @@ fn centered(ui: &Ui, galley: std::sync::Arc<egui::Galley>, cx: f32, top: f32) {
 
 /// Draws the carousel into the whole of `ui`.
 pub fn show(ui: &mut Ui) {
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-welcome")
         .auto_shrink(false)
         .show(ui, |ui| {
@@ -107,6 +108,7 @@ pub fn show(ui: &mut Ui) {
             let (area, _) = ui.allocate_exact_size(size, Sense::hover());
             carousel(ui, area);
         });
+    finger_scroll(ui, &scrolled);
 }
 
 fn carousel(ui: &mut Ui, area: Rect) {

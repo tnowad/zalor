@@ -5,6 +5,7 @@ use zalor_model::group_admin::Action;
 use zalor_model::{ConvId, ReceiptRoster, State, UserId};
 
 use crate::avatar::Avatar;
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::{modal, theme};
 
@@ -116,7 +117,7 @@ impl SeenDialog {
             });
         }
         let users = tab_users(&roster, self.tab);
-        ScrollArea::vertical()
+        let scrolled = ScrollArea::vertical()
             .id_salt("zalor-seen-list")
             .max_height(320.0)
             .auto_shrink([false, true])
@@ -144,6 +145,7 @@ impl SeenDialog {
                     );
                 }
             });
+        finger_scroll(ui, &scrolled);
         ui.add_space(8.0);
     }
 }

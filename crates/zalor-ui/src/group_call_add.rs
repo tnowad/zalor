@@ -4,6 +4,7 @@
 use egui::{Button, Context, ScrollArea, TextEdit};
 use zalor_model::{Call, MAX_GROUP_CALL_USERS, State, UserId, text::matches_search};
 
+use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
 use crate::{modal, theme};
 
@@ -53,7 +54,7 @@ impl AddPicker {
                 if candidates.is_empty() {
                     ui.label(t("group_call.add_nobody"));
                 }
-                ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+                let scrolled = ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
                     for user in &candidates {
                         let name = state.display_name(user);
                         if !self.search.trim().is_empty() && !matches_search(name, &self.search) {
@@ -73,6 +74,7 @@ impl AddPicker {
                         }
                     }
                 });
+                finger_scroll(ui, &scrolled);
                 if self.picked.len() >= free {
                     ui.colored_label(
                         p.text_secondary,
