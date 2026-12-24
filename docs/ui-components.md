@@ -1,0 +1,59 @@
+# UI components
+
+Screens are built from `crates/zalor-ui/src/components/`, sized by `tokens.rs`, coloured by
+`theme::Palette`. `group_admin/confirm.rs` is the worked example.
+
+## Which one
+
+| Need | Use |
+|---|---|
+| The one main action of a view | `Button::primary(label)` |
+| Any other text action | `Button::secondary(label)` |
+| Remove, block, delete | `Button::danger(label)` |
+| A minor action in a header or line of text | `Button::text(label)` |
+| An icon on its own | `IconButton::new(glyph, hint)`; `.round()`; `.overlay()` on pictures and video |
+| A clickable line: icon or avatar, title, subtitle, note, badge, buttons | `ListRow::new(id, title)`, `.show_with(ui, ..)` for trailing buttons |
+| "Are you sure?" and other one-action dialogs | `ConfirmDialog::new(id, title, confirm)`, `.danger()`, `.busy()` |
+| The Cancel / OK row of a longer modal | `Footer::new(confirm)` inside `modal::show` |
+| A titled group on a settings page | `section::card(ui, title, ..)` |
+| The card a page's list fills | `section::page_card` |
+| A title inside a card; a title with actions | `section::title`; `section::header` |
+| A search box | `TextField::search(id, &mut s)`; `.style(FieldStyle::Filled)` in lists and panels |
+| Other one-line input | `TextField::new(id, &mut s)` |
+| Switching between views of one screen | `tabs::show(ui, id, &tabs, &mut current)` |
+| Nothing to list | `EmptyState::new(message)`, `.detail()`, `.icon()` |
+| Content on its way | `loading::show` (a button's own work: `Footer::busy`) |
+| An unread count | `Badge::new(n)`; `.cap(badge::CAP_CHAT_LIST)` in the chat list only |
+| On / off | `Switch::new(id, on)` |
+| "Saved", "Failed" after an action | a `Toast` field in the screen's state: `say`, then `show` each frame |
+
+Multi-line editors, the composer and message bubbles have no component.
+
+## Touch and size
+
+- Touch is not width. Ask `input_mode::is_touch(ctx)` for input, `LayoutMode` for panes,
+  `layout::is_phone_dialog` for sheets, `HeightClass` for short windows.
+- The components enlarge their own targets. Hand-painted targets use
+  `input_mode::target(ctx, compact)`, which gives at least 44 pt under a finger.
+- Do not put a 44 pt control in a fixed 32 or 40 pt strip: take the strip's height from
+  `input_mode::target` too.
+- Hover must not be the only way to reach an action.
+- Modals go through `modal::show`; below 600 pt wide they are full-screen sheets.
+
+## Migrating a screen
+
+1. Replace literals with `tokens` (`text`, `space`, `radius`, `size`, `overlay`). Keep a literal
+   only when it is geometry of that one drawing.
+2. Replace hand-painted controls with components, then delete the local helper. The old public
+   helpers (`widgets::icon_button`, `contacts::pages::button`, both `search_field`s,
+   `dialogs::card`, `chat_list::paint_badge`) are wrappers: move their callers, then remove them.
+   `widgets::icon_button` keeps its size under a finger (tight toolbars would overflow); the
+   screen's migration to `IconButton` must make room for 44 pt and check it at 320 wide.
+3. In a modal body use `modal::max_width(ui, w)`, never `ui.set_max_width(w)`. Do not set widths
+   above the room there is (`w.min(ui.available_width())`).
+4. Give every component with an `id` one that is unique on screen, built from the item's own key
+   for lists.
+5. Colours come from the palette of the `ui`; only pictures and video use `tokens::overlay`.
+   Login stays light on purpose.
+6. Headless tests find buttons by the painted glyph or label: keep them. Look at every changed
+   snapshot before accepting it.
