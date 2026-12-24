@@ -1210,6 +1210,16 @@ fn toolbar(
                     {
                         actions.push(ComposerAction::SendFolder);
                     }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::FILE,
+                            t("docs.picker_title")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::MyDocuments);
+                    }
                     urgency::menu(ui, state, conv, out);
                 });
         },

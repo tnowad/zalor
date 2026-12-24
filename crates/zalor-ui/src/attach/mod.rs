@@ -17,6 +17,7 @@ pub mod pick;
 pub mod store;
 
 use crate::i18n::{t, tf};
+use crate::my_docs_picker::{MyDocsPicker, PickOutcome};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -49,6 +50,8 @@ pub enum AttachRequest {
     BankAccount,
     /// Pick a folder and send it zipped.
     SendFolder,
+    /// "Send from My Documents".
+    MyDocuments,
 }
 
 /// How long the window gets to disappear before the capture (Zalo PC waits 200 ms).
@@ -73,6 +76,7 @@ pub struct AttachUi {
     dialogs: Vec<(ConvId, PickKind, Receiver<Vec<PathBuf>>)>,
     shot: (Option<ConvId>, Shot),
     contacts: Option<(ConvId, ContactPicker)>,
+    docs: Option<(ConvId, MyDocsPicker)>,
     bank: Option<(ConvId, BankDialog)>,
     notice: Option<String>,
     /// Draw the built-in attach buttons (off once the composer toolbar drives [`Self::request`]).
@@ -96,6 +100,7 @@ impl AttachUi {
             dialogs: Vec::new(),
             shot: (None, Shot::Idle),
             contacts: None,
+            docs: None,
             bank: None,
             notice: None,
             show_toolbar: true,
@@ -114,6 +119,9 @@ impl AttachUi {
             AttachRequest::PickPhotos => self.open_dialog(conv, PickKind::Photos),
             AttachRequest::AttachFile => self.open_dialog(conv, PickKind::Files),
             AttachRequest::SendFolder => self.open_dialog(conv, PickKind::Folder),
+            AttachRequest::MyDocuments => {
+                self.docs = Some((conv.clone(), MyDocsPicker::default()));
+            }
             AttachRequest::ShareContact => {
                 self.contacts = Some((conv.clone(), ContactPicker::default()));
             }
@@ -440,6 +448,24 @@ impl AttachUi {
     }
 
     fn dialogs_ui(&mut self, ctx: &Context, core: &mut ModelCore) {
+        if let Some((conv, picker)) = &mut self.docs {
+            if let Some(cloud) = picker.wants_history(core.state())
+                && let Some(command) = core.state_mut().load_history_of(&cloud)
+            {
+                core.dispatch(command);
+            }
+            match picker.show(ctx, core.state()) {
+                PickOutcome::Open => {}
+                PickOutcome::Cancel => self.docs = None,
+                PickOutcome::Send(picks) => {
+                    let conv = conv.clone();
+                    self.docs = None;
+                    if let Some(command) = core.state_mut().send_from_my_docs(&conv, &picks) {
+                        core.dispatch(command);
+                    }
+                }
+            }
+        }
         if let Some((conv, picker)) = &mut self.contacts {
             match picker.show(ctx, core.state()) {
                 ContactOutcome::Open => {}

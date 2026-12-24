@@ -129,6 +129,8 @@ pub enum LogAction {
     Details(u64),
     /// Report this message.
     Report(u64),
+    /// Copy this message to My Documents.
+    SaveToMyDocs(u64),
     /// Open the reminder dialog filled in from this message.
     Remind(u64),
     /// Open the "Assign task" dialog filled in from this message (`selected`: the selected text).
@@ -3690,6 +3692,14 @@ fn menu_items(
             .clicked()
     {
         actions.push(LogAction::Forward(m.uid));
+        ui.close();
+    }
+    if reactable
+        && zalor_model::forwardable(&m.body)
+        && zalor_model::my_docs::cloud_conv(state).is_some_and(|c| c != *conv)
+        && ui.button(t("msg.save_to_my_docs")).clicked()
+    {
+        actions.push(LogAction::SaveToMyDocs(m.uid));
         ui.close();
     }
     if let Some(url) = &found.link {
