@@ -6,6 +6,10 @@
 //!
 //! The player lives on the UI thread ([`VIEWER`]); decoding runs on its own thread and only
 //! wakes the UI when a new picture is ready.
+//!
+//! On a touchscreen the picture fills the window and a tap shows or hides the controls; a double
+//! tap on the left or right third seeks, in the middle plays or pauses; a swipe down closes. A
+//! narrow window gives the seek bar its own row.
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -23,7 +27,8 @@ use zalor_video::VideoPlayer;
 
 use crate::i18n::{t, tf};
 use crate::image_viewer::{BUTTON, button, id};
-use crate::{icons, theme};
+use crate::swipe::{self, Direction, Swipe};
+use crate::{icons, input_mode, theme};
 
 /// What the overlay asks the app to do.
 #[derive(Clone, PartialEq)]
@@ -46,6 +51,8 @@ const SKIP_MS: u64 = 5_000;
 /// How much each volume key press changes the volume.
 const VOLUME_STEP: f32 = 0.1;
 const BAR_HEIGHT: f32 = 64.0;
+/// Below this width the seek bar gets a row of its own.
+const TWO_ROWS: f32 = 560.0;
 
 struct Session {
     url: String,
@@ -60,6 +67,20 @@ struct Session {
     muted: bool,
     /// Who sent it (the conversation's name), for the desktop's media controls.
     artist: String,
+    /// Touch: what the finger's gesture is doing.
+    touch: Gesture,
+}
+
+/// The state of the touch gestures; all idle with a mouse.
+#[derive(Clone, Copy, Debug, Default)]
+struct Gesture {
+    /// The controls are hidden (a tap brings them back).
+    hidden: bool,
+    /// A tap waiting to see that it is not the first half of a double tap.
+    tap: Option<f64>,
+    swipe: Option<Swipe>,
+    /// Two fingers touched: the rest of this touch is neither a swipe nor a tap.
+    pinched: bool,
 }
 
 struct Viewer {
@@ -118,6 +139,7 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             volume: 1.0,
             muted: false,
             artist: String::new(),
+            touch: Gesture::default(),
         });
     });
     state.request_video(url)
@@ -247,26 +269,64 @@ pub(crate) struct Layout {
     pub fullscreen: Rect,
 }
 
+/// The layout of a window `screen` with a mouse's button sizes.
+#[cfg(test)]
 pub(crate) fn layout(screen: Rect) -> Layout {
-    let bar = Rect::from_min_max(pos2(screen.min.x, screen.max.y - BAR_HEIGHT), screen.max);
-    let mid = bar.center().y;
-    let square = |x: f32| Rect::from_center_size(pos2(x, mid), Vec2::splat(BUTTON));
-    let play = square(bar.min.x + 16.0 + BUTTON / 2.0);
-    let time = pos2(play.max.x + 12.0, mid);
-    let fullscreen = square(bar.max.x - 16.0 - BUTTON / 2.0);
-    let volume =
-        Rect::from_center_size(pos2(fullscreen.min.x - 12.0 - 40.0, mid), vec2(80.0, 24.0));
-    let mute = square(volume.min.x - 8.0 - BUTTON / 2.0);
+    layout_for(screen, BUTTON, false)
+}
+
+/// The layout with buttons `size` wide; with a finger (`touch`) the controls lie over the
+/// picture, which gets the whole window.
+pub(crate) fn layout_for(screen: Rect, size: f32, touch: bool) -> Layout {
+    let two_rows = screen.width() < TWO_ROWS;
+    let height = if two_rows {
+        2.0 * size + 24.0
+    } else {
+        BAR_HEIGHT
+    };
+    let bar = Rect::from_min_max(pos2(screen.min.x, screen.max.y - height), screen.max);
+    let (seek_y, mid) = if two_rows {
+        (bar.min.y + 8.0 + size / 2.0, bar.max.y - 8.0 - size / 2.0)
+    } else {
+        (bar.center().y, bar.center().y)
+    };
+    let square = |x: f32| Rect::from_center_size(pos2(x, mid), Vec2::splat(size));
+    // A finger needs a taller track to hold.
+    let track = if size > BUTTON { size } else { 24.0 };
+    let play = square(bar.min.x + 16.0 + size / 2.0);
+    let fullscreen = square(bar.max.x - 16.0 - size / 2.0);
+    let (time, mute, volume, seek_end) = if two_rows {
+        let mute = square(play.max.x + 8.0 + size / 2.0);
+        let volume = Rect::from_center_size(pos2(mute.max.x + 8.0 + 40.0, mid), vec2(80.0, track));
+        let time = pos2(bar.min.x + 16.0, seek_y);
+        (time, mute, volume, bar.max.x - 16.0)
+    } else {
+        let volume =
+            Rect::from_center_size(pos2(fullscreen.min.x - 12.0 - 40.0, mid), vec2(80.0, track));
+        let mute = square(volume.min.x - 8.0 - size / 2.0);
+        let time = pos2(play.max.x + 12.0, mid);
+        (time, mute, volume, mute.min.x - 16.0)
+    };
     // The time text is about 90 points wide.
     let seek = Rect::from_min_max(
-        pos2(time.x + 100.0, mid - 12.0),
-        pos2(mute.min.x - 16.0, mid + 12.0),
+        pos2(time.x + 100.0, seek_y - track / 2.0),
+        pos2(seek_end, seek_y + track / 2.0),
     );
+    let area = if touch {
+        screen
+    } else {
+        let margin = if screen.width() < 600.0 || screen.height() < 500.0 {
+            0.0
+        } else {
+            24.0
+        };
+        Rect::from_min_max(
+            pos2(screen.min.x + margin, screen.min.y + 56.0),
+            pos2(screen.max.x - margin, bar.min.y - 8.0),
+        )
+    };
     Layout {
-        area: Rect::from_min_max(
-            pos2(screen.min.x + 24.0, screen.min.y + 56.0),
-            pos2(screen.max.x - 24.0, bar.min.y - 8.0),
-        ),
+        area,
         bar,
         play,
         time,
@@ -275,6 +335,76 @@ pub(crate) fn layout(screen: Rect) -> Layout {
         volume,
         fullscreen,
     }
+}
+
+/// A finger on the backdrop: taps and the swipe down. Returns whether to close.
+fn touch_input(ctx: &Context, s: &mut Session, backdrop: &egui::Response) -> bool {
+    let (multi, now, origin, at, down) = ctx.input(|i| {
+        (
+            i.multi_touch().is_some(),
+            i.time,
+            i.pointer.press_origin(),
+            i.pointer.interact_pos(),
+            i.any_touches(),
+        )
+    });
+    // The first finger of a pinch may lift as a click: it is not a tap.
+    let pinched = s.touch.pinched || multi;
+    s.touch.pinched = pinched;
+    if pinched {
+        s.touch.swipe = None;
+        s.touch.tap = None;
+    } else {
+        // Not `drag_started`: after a cancelled touch egui still counts the drag as running.
+        if s.touch.swipe.is_none()
+            && down
+            && backdrop.dragged()
+            && let Some(start) = origin.or(at)
+        {
+            s.touch.swipe = Some(Swipe::new(start, now));
+            s.touch.tap = None;
+        }
+        if let Some(swipe) = &mut s.touch.swipe
+            && let Some(pos) = at
+        {
+            swipe.update(pos);
+        }
+    }
+    let cancelled = swipe::cancelled(ctx);
+    if cancelled {
+        s.touch.swipe = None;
+    }
+    let mut close = false;
+    if !down && (cancelled || !backdrop.is_pointer_button_down_on()) {
+        s.touch.pinched = false;
+        if let Some(swipe) = s.touch.swipe.take() {
+            close = swipe.release(now) == Some(Direction::Down);
+        }
+    }
+
+    let Some(p) = &mut s.player else {
+        return close;
+    };
+    if pinched {
+        return close;
+    }
+    if backdrop.double_clicked() {
+        s.touch.tap = None;
+        let rect = backdrop.rect;
+        let x = at.map_or(rect.center().x, |pos| pos.x);
+        if x < rect.min.x + rect.width() / 3.0 {
+            p.seek_ms(p.position_ms().saturating_sub(SKIP_MS));
+        } else if x > rect.max.x - rect.width() / 3.0 {
+            p.seek_ms(p.position_ms().saturating_add(SKIP_MS));
+        } else {
+            p.toggle();
+        }
+    } else if backdrop.clicked() {
+        s.touch.tap = Some(now);
+    } else if swipe::single_tap_due(ctx, &mut s.touch.tap) {
+        s.touch.hidden = !s.touch.hidden;
+    }
+    close
 }
 
 /// `x` along `track` as 0.0..=1.0.
@@ -343,7 +473,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
     }
 
     let screen = ctx.content_rect();
-    let lay = layout(screen);
+    let touch = input_mode::is_touch(ctx);
+    let size = input_mode::target(ctx, BUTTON);
+    let lay = layout_for(screen, size, touch);
     // Upload the newest picture.
     if let Some(p) = &s.player
         && p.generation() != s.shown_generation
@@ -374,7 +506,12 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
         .fixed_pos(screen.min)
         .show(ctx, |ui| {
             ui.set_min_size(screen.size());
-            let backdrop = ui.interact(screen, id().with("video-backdrop"), Sense::click());
+            let sense = if touch {
+                Sense::click_and_drag()
+            } else {
+                Sense::click()
+            };
+            let backdrop = ui.interact(screen, id().with("video-backdrop"), sense);
             ui.painter()
                 .rect_filled(screen, CornerRadius::ZERO, Color32::BLACK);
 
@@ -424,6 +561,15 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 }
             }
 
+            if touch {
+                closed |= touch_input(ctx, &mut s, &backdrop);
+            } else {
+                s.touch = Gesture::default();
+            }
+            // Only a playing video may hide its controls: the other states need their buttons.
+            let chrome = s.player.is_none() || !s.touch.hidden;
+            let drag = s.touch.swipe.map_or(Vec2::ZERO, |d| d.offset()).y.max(0.0);
+
             // The picture or what stands in for it.
             let centre = lay.area.center();
             let message = match (&s.player, &s.error, state.video(&s.url)) {
@@ -435,17 +581,22 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             };
             let failed = message.is_some();
             if let Some(texture) = &s.texture {
-                let rect =
-                    Rect::from_center_size(centre, fit(texture.size_vec2(), lay.area.size()));
+                let rect = Rect::from_center_size(
+                    centre + vec2(0.0, drag),
+                    fit(texture.size_vec2(), lay.area.size()),
+                );
                 egui::Image::new(texture).paint_at(ui, rect);
-                let picture = ui.interact(rect, id().with("video-picture"), Sense::click());
-                if picture.double_clicked() {
-                    s.fullscreen = !s.fullscreen;
-                    ctx.send_viewport_cmd(ViewportCommand::Fullscreen(s.fullscreen));
-                } else if picture.clicked()
-                    && let Some(p) = &mut s.player
-                {
-                    p.toggle();
+                // A finger's taps are the backdrop's.
+                if !touch {
+                    let picture = ui.interact(rect, id().with("video-picture"), Sense::click());
+                    if picture.double_clicked() {
+                        s.fullscreen = !s.fullscreen;
+                        ctx.send_viewport_cmd(ViewportCommand::Fullscreen(s.fullscreen));
+                    } else if picture.clicked()
+                        && let Some(p) = &mut s.player
+                    {
+                        p.toggle();
+                    }
                 }
             } else if let Some(message) = message {
                 ui.painter().text(
@@ -455,7 +606,10 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     theme::regular(15.0),
                     Color32::WHITE,
                 );
-                let retry = Rect::from_center_size(centre + vec2(-96.0, 28.0), vec2(160.0, 32.0));
+                // Beside where it was, or centred where that would leave a narrow window.
+                let left = if screen.width() < 400.0 { 0.0 } else { -96.0 };
+                let height = input_mode::target(ctx, 32.0);
+                let retry = Rect::from_center_size(centre + vec2(left, 28.0), vec2(160.0, height));
                 if text_button(ui, retry, t("video.retry"), "retry")
                     && let Some(c) = state.request_video(&s.url)
                 {
@@ -490,7 +644,10 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     theme::regular(15.0),
                     Color32::WHITE,
                 );
-                let track = Rect::from_center_size(centre + vec2(0.0, 8.0), vec2(280.0, 6.0));
+                let track = Rect::from_center_size(
+                    centre + vec2(0.0, 8.0),
+                    vec2(280.0_f32.min(screen.width() - 40.0), 6.0),
+                );
                 ui.painter().rect_filled(
                     track,
                     CornerRadius::same(3),
@@ -510,46 +667,67 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     }
                 }
                 // The PC lets the user cancel a download; here it also closes the overlay.
-                let cancel = Rect::from_center_size(centre + vec2(0.0, 80.0), vec2(120.0, 32.0));
+                let height = input_mode::target(ctx, 32.0);
+                let cancel = Rect::from_center_size(centre + vec2(0.0, 80.0), vec2(120.0, height));
                 if text_button(ui, cancel, t("common.cancel"), "video-cancel") {
                     closed = true;
                 }
             }
 
             // Top bar: the name, open in the system player, close.
-            ui.painter().text(
-                screen.min + vec2(20.0, 28.0),
-                Align2::LEFT_CENTER,
-                &s.name,
-                theme::regular(14.0),
-                Color32::WHITE,
-            );
-            let mut x = screen.max.x - 16.0 - BUTTON;
-            let mut next_button = |icon: &str, hint: &str, salt: &str| {
-                let rect =
-                    Rect::from_min_size(Pos2::new(x, screen.min.y + 8.0), Vec2::splat(BUTTON));
-                x -= BUTTON + 8.0;
-                button(ui, rect, icon, hint, salt)
-            };
-            if next_button(icons::X, t("viewer.close"), "video-close") {
-                closed = true;
-            }
-            // Block sharing: no hand-over to another program, which could save it.
-            if !state.active().is_some_and(|c| state.sharing_blocked(c))
-                && next_button(
-                    icons::ARROW_SQUARE_OUT,
-                    t("video.open_system"),
-                    "video-external",
-                )
-            {
-                action = Some(VideoAction::OpenExternally {
-                    url: s.url.clone(),
-                    name: s.name.clone(),
-                });
+            if chrome {
+                if touch {
+                    ui.painter().rect_filled(
+                        Rect::from_min_size(screen.min, vec2(screen.width(), 56.0)),
+                        CornerRadius::ZERO,
+                        Color32::from_black_alpha(140),
+                    );
+                }
+                let buttons = 2.0 * (size + 8.0) + 16.0;
+                ui.painter()
+                    .with_clip_rect(Rect::from_min_max(
+                        screen.min,
+                        pos2(screen.max.x - buttons, screen.min.y + 56.0),
+                    ))
+                    .text(
+                        screen.min + vec2(20.0, 28.0),
+                        Align2::LEFT_CENTER,
+                        &s.name,
+                        theme::regular(14.0),
+                        Color32::WHITE,
+                    );
+                let mut x = screen.max.x - 16.0 - size;
+                let mut next_button = |icon: &str, hint: &str, salt: &str| {
+                    let rect =
+                        Rect::from_min_size(Pos2::new(x, screen.min.y + 8.0), Vec2::splat(size));
+                    x -= size + 8.0;
+                    button(ui, rect, icon, hint, salt)
+                };
+                if next_button(icons::X, t("viewer.close"), "video-close") {
+                    closed = true;
+                }
+                // Block sharing: no hand-over to another program, which could save it.
+                if !state.active().is_some_and(|c| state.sharing_blocked(c))
+                    && next_button(
+                        icons::ARROW_SQUARE_OUT,
+                        t("video.open_system"),
+                        "video-external",
+                    )
+                {
+                    action = Some(VideoAction::OpenExternally {
+                        url: s.url.clone(),
+                        name: s.name.clone(),
+                    });
+                }
             }
 
             // The controls.
             if let Some(p) = &mut s.player {
+                p.set_volume(if s.muted { 0.0 } else { s.volume });
+            }
+            if let Some(p) = &mut s.player
+                && chrome
+            {
                 ui.painter().rect_filled(
                     lay.bar,
                     CornerRadius::ZERO,
@@ -667,7 +845,6 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             } else if failed {
                 // The retry button above carries the page; nothing more to draw.
             }
-            let _ = backdrop;
         });
 
     if closed {

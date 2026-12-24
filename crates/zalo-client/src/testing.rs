@@ -31,6 +31,7 @@ pub struct ScriptedTransport {
     log: Mutex<Vec<HttpRequest>>,
     files: Mutex<HashMap<String, (u16, Vec<u8>)>>,
     downloads: Mutex<Vec<String>>,
+    held: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
     jar: CookieJar,
 }
 
@@ -128,6 +129,14 @@ impl ScriptedTransport {
             .insert(url.to_owned(), (status, body));
     }
 
+    /// Keeps the next [`Transport::get_bytes`] of `url` waiting (already listed in
+    /// [`Self::downloads`]) until the returned sender is used or dropped.
+    pub fn hold_bytes(&self, url: &str) -> tokio::sync::oneshot::Sender<()> {
+        let (release, held) = tokio::sync::oneshot::channel();
+        self.held.lock().unwrap().insert(url.to_owned(), held);
+        release
+    }
+
     /// The URLs fetched with [`Transport::get_bytes`], in order.
     pub fn downloads(&self) -> Vec<String> {
         self.downloads.lock().unwrap().clone()
@@ -169,6 +178,10 @@ impl Transport for ScriptedTransport {
         _timeout: std::time::Duration,
     ) -> Result<(u16, Vec<u8>), TransportError> {
         self.downloads.lock().unwrap().push(url.to_string());
+        let held = self.held.lock().unwrap().remove(url.as_str());
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         self.files
             .lock()
             .unwrap()
