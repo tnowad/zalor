@@ -829,6 +829,18 @@ mod hostile_tests {
         assert!(parse(&css).is_some());
     }
 
+    #[test]
+    fn a_long_property_name_is_not_copied_into_the_rules() {
+        let selectors: Vec<String> = (0..20_000).map(|i| format!(".c{i}")).collect();
+        let css = format!("{}{{{}:1}}", selectors.join(","), "p".repeat(370_000));
+        let started = std::time::Instant::now();
+        let rules = parse_css(&css);
+        let took = started.elapsed();
+        assert_eq!(rules.len(), 20_000);
+        assert!(rules.values().all(|decls| decls.is_empty()));
+        assert!(took.as_secs() < 8, "{took:?}");
+    }
+
     /// Half a megabyte of each character the parser looks for: none may take long (a search of
     /// the whole rest for every one of them took 13 s).
     #[test]

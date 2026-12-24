@@ -251,7 +251,8 @@ pub fn parse_css(css: &str) -> HashMap<String, Decls> {
                 let (p, v) = d.split_once(':')?;
                 let v = v.trim();
                 // `url(https://…)` has a colon of its own: split_once keeps it in the value.
-                (v.len() <= MAX_VALUE).then(|| (p.trim().to_ascii_lowercase(), v.to_owned()))
+                (v.len() <= MAX_VALUE && p.trim().len() <= 64)
+                    .then(|| (p.trim().to_ascii_lowercase(), v.to_owned()))
             })
             .take(MAX_DECLS)
             .collect();
