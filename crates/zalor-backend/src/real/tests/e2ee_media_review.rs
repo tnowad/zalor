@@ -496,7 +496,7 @@ fn a_refused_caption_is_retried_without_its_media() {
     drop((h, conn));
 
     let (mut h, mut conn) = ready_over(&mine, &others.stores[0].1, |dir| {
-        store::save_ok(dir, UID, &kept)
+        assert!(store::save(dir, UID, &kept))
     });
     h.run_until("the caption, back", |s, _| failed_caption(s).is_some());
     let retry = h.state.retry_send(&u3(), local_id).expect("a retry");
