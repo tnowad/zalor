@@ -132,12 +132,13 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     } else {
         0.0
     };
-    let tools = HeaderTools::fit(
-        ui.ctx(),
-        direct,
-        calls,
-        rect.max.x - text_left - space::M - lock_room - NAME_MIN_WIDTH,
-    );
+    let name_min = if chrome.compact {
+        NAME_MIN_WIDTH_COMPACT
+    } else {
+        NAME_MIN_WIDTH
+    };
+    let room = rect.max.x - text_left - space::M - lock_room - name_min;
+    let tools = HeaderTools::fit(ui.ctx(), direct, calls, room);
     let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
     let mut name = crate::emoji_art::single_line(&c.name, crate::theme::semibold(17.0), p.text);
     name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
@@ -265,8 +266,10 @@ fn has_calls(c: &Conversation) -> bool {
     c.special != zalor_model::SpecialChat::MyCloud
 }
 
-/// The room the name keeps before header buttons move into the "more" menu.
-const NAME_MIN_WIDTH: f32 = 80.0;
+/// The room the name keeps before header buttons move into the "more" menu: a Vietnamese full
+/// name ("Nguyễn Thị Minh Khai"), and less on a phone, which would have no call button left.
+const NAME_MIN_WIDTH: f32 = 180.0;
+const NAME_MIN_WIDTH_COMPACT: f32 = 110.0;
 /// Between two header buttons.
 const TOOL_GAP: f32 = 3.0;
 
