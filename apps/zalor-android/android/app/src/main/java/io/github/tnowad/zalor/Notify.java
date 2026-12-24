@@ -438,6 +438,20 @@ public final class Notify implements Application.ActivityLifecycleCallbacks {
         manager.notify(conv, ID_MESSAGE, failed);
     }
 
+    /** Messages that wait for the user, by number only; an empty line takes it down. */
+    void unsent(String line) {
+        if (line.isEmpty()) {
+            manager.cancel("unsent", ID_MESSAGE);
+            return;
+        }
+        manager.notify("unsent", ID_MESSAGE, base(CHANNEL_QUIET)
+                .setContentTitle("zalor")
+                .setContentText(line)
+                .setAutoCancel(true)
+                .setContentIntent(openIntent(null))
+                .build());
+    }
+
     /** A reply typed into a notification that outlived its process. */
     static void replyLost(Context context, NotificationManager manager) {
         Intent open = new Intent(context, ZalorActivity.class)

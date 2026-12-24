@@ -65,7 +65,7 @@ pub(in crate::real) fn spawn_load<P: Platform>(platform: &P, events: &EventSink)
 pub(in crate::real) fn decode(sheet: &Sheet) -> Result<EmojiSheet, String> {
     // `into_rgba8` consumes the decoded image: for the sheet (already RGBA8) it hands back the
     // buffer instead of cloning it as `to_rgba8` would. `into_raw` then moves that Vec on.
-    let image = image::load_from_memory_with_format(&sheet.png, image::ImageFormat::Png)
+    let image = zalor_ui::picture::decode(&sheet.png)
         .map_err(|e| e.to_string())?
         .into_rgba8();
     let (width, height) = image.dimensions();

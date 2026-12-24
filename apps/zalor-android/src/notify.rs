@@ -17,7 +17,7 @@ use zalor_ui::account_prefs;
 use zalor_ui::home_view::{self, Home, HomeChat};
 use zalor_ui::i18n::{self, t, tf};
 use zalor_ui::mobile_notify::{
-    self, Board, Channel, NetworkGate, Post, StoredPrefs, Watch, Withdrawn,
+    self, Board, Channel, NetworkGate, Post, StoredPrefs, Unsent, Watch, Withdrawn,
 };
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::stored;
@@ -567,6 +567,27 @@ impl NoticeSink for Sink {
             }
             CallNotice::Incoming { .. } => {}
         }
+    }
+
+    fn unsent(&mut self, count: usize, status: &ShellStatus) {
+        let Some(change) = hub(|h| h.board.unsent(count, status.visible)) else {
+            return;
+        };
+        // No name and no text, so it says the same on a locked screen.
+        let line = match change {
+            Unsent::Say(count) => i18n::tf("notify.unsent", &[("n", &count.to_string())]),
+            Unsent::TakeDown => String::new(),
+        };
+        call_java("unsent", |env, object| {
+            let line = env.new_string(&line)?;
+            env.call_method(
+                object,
+                jni_str!("unsent"),
+                jni_sig!("(Ljava/lang/String;)V"),
+                &[JValue::Object(&line)],
+            )?;
+            Ok(())
+        });
     }
 
     fn batch_applied(&mut self, status: &ShellStatus) {
