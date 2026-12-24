@@ -110,7 +110,10 @@ pub(crate) fn request_screen(ctx: &Context) {
 }
 
 /// Whether this build can capture the screen.
-pub(crate) const SCREEN: bool = cfg!(all(feature = "screenshot", not(target_arch = "wasm32")));
+pub(crate) const SCREEN: bool = cfg!(all(
+    feature = "screenshot",
+    not(any(target_arch = "wasm32", target_os = "android"))
+));
 
 fn openable(code: &str) -> bool {
     code.starts_with("https://") || code.starts_with("http://")

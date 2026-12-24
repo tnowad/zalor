@@ -1,0 +1,183 @@
+# Building zalor for Android: spike results
+
+Spike on branch `spike/android-build` (from `main` at `8a0e9b5`), target `aarch64-linux-android`,
+rustc 1.100.1. No Android SDK or NDK was installed, no licence was accepted, nothing was run on a
+device or emulator, and no Zalo server was contacted.
+
+## 1. Summary
+
+- **The Rust code is close to type-checking as is.** With three small gates (§3), every crate
+  except the web one passes `cargo check` for Android, including `apps/zalor`, the winit and egui
+  forks and `wgpu`.
+- **Nothing has been compiled to native code or linked.** `ring` and `openh264` need the NDK's C
+  and C++ compiler. Getting an APK needs the NDK, the Android SDK and a JDK, so someone has to
+  accept Google's SDK licences. That is the next step and it was not taken here.
+- **A passing check is not a working app.** Text input, login, session storage, data paths,
+  background delivery and most device integrations are missing or silently inert (§4).
+
+## 2. Crate by crate
+
+"Stub" means the check only passes when `ring`/`openh264` are given a stand-in C compiler that
+writes empty object files (§7). It proves the Rust type-checks, not that the C code builds.
+
+| Crate | Plain `cargo check` | With stub | Why it needed help |
+|---|---|---|---|
+| `zalo-proto`, `zalo-backup`, `zalo-call`, `zalo-sync`, `zalo-e2ee`, `zalor-model`, `zalor-audio` | passes | | |
+| `zalo-realtime`, `zalo-client`, `zalor-cli` | fails | passes | `ring` needs `aarch64-linux-android-clang` |
+| `zalo-call-media`, `zalor-video` | fails | passes | `openh264-sys2` needs `clang++` (C++ and NEON assembly) |
+| `zalor-ui`, `zalor-fake` | fails | passes after gating | `rfd` and `arboard` have no Android code; `android-activity` needs a backend feature |
+| `apps/zalor` | fails | passes after gating | the above, and one Linux-only import in `service.rs` |
+| `apps/zalor-web` | not checked | | wasm only |
+
+`apps/zalor` also passes with `zalor-ui/android-game-activity` and with its default features
+(`call-audio`, `call-camera`, `screen-share`).
+
+How the crates in question behave on Android:
+
+| Dependency | Compiles | At run time on Android |
+|---|---|---|
+| `keyring` 3 | yes | **Falls back to its in-memory mock store: the session is lost on every restart.** |
+| `cpal` 0.18 | yes | AAudio backend (API 26+). Needs the `RECORD_AUDIO` runtime permission. |
+| `openh264` | Rust side only | Unverified: needs the NDK build and `libc++` at link time. |
+| `nokhwa` 0.10 | yes | No Android backend: no camera. |
+| `xcap` 0.9 | yes | Android stub: no monitors, `NotSupported`. No screenshots or screen share. |
+| `rfd` 0.18 | no | No Android backend. Gated out of `zalor-ui`. |
+| `arboard` 3.7 | no | No Android backend. Gated out; `egui-winit` already leaves it out. |
+| `notify-rust` 4.18 | yes | Speaks D-Bus, which Android does not offer to apps: no notifications. |
+| `tray-icon`, `ksni`, `ashpd` | not in the tree | Already target-gated. |
+| `interprocess` | yes | Not needed: Android manages the single instance. |
+| `directories` 6 | yes | Derives paths from `HOME`, which is not the app's private directory. |
+| `winit` fork | yes, with a backend feature | No IME events (§4). `InsetsChanged` is a `TODO`. |
+| `egui`/`eframe` fork | yes | `accesskit` only with `game-activity`; clipboard is in-app only. |
+
+## 3. What this branch changes
+
+Desktop dependency features are unchanged. `Cargo.lock` gains one edge for `android-activity`.
+
+- `zalor-ui`: `rfd`, `arboard` and `xcap` are not dependencies on Android. Their call sites use
+  the no-op fallbacks the web build has (the save dialog got its own).
+- `zalor-ui`: features `android-native-activity` and `android-game-activity`, so the app crate
+  chooses the activity backend.
+- `apps/zalor/src/service.rs`: abstract sockets come from `std::os::android` on Android.
+
+An Android check of `zalor-ui` or above needs one of the two features, for example
+`cargo check -p zalor-ui --features android-native-activity --target aarch64-linux-android`.
+It reports unused-code warnings for what the gates leave behind. CI does not check Android, so
+these gates can rot until it does.
+
+Desktop verification: `cargo test --workspace --all-targets` passes (2288 passed, 6 ignored).
+`main` already fails `clippy -D warnings` on an unused import in `apps/zalor/src/launch.rs`; with
+`-A unused-imports` the workspace clippy passes. The wasm clippy, `--no-default-features` clippy
+and `-D warnings` rustdoc also fail identically with and without this branch.
+
+## 4. Blockers
+
+In the order they would bite.
+
+1. **Toolchain.** NDK, SDK platform and build tools, JDK. Needs a licence acceptance.
+2. **No `android_main`.** `apps/zalor` is a desktop binary. Android loads a `cdylib` whose entry
+   point receives an `AndroidApp`, which `eframe::NativeOptions::android_app` requires.
+3. **The live backend is locked inside that binary.** `apps/zalor/src/real/` (about 33,000 lines)
+   uses `zalor_ui` only for event sinks and i18n, but it also calls desktop modules in the same
+   crate (`service`, `session`, `video`, `call_media`, `backup`, `network`). A second app cannot
+   use it until it is a library.
+4. **Typing Vietnamese.** winit on Android only shows and hides the soft keyboard. It emits no
+   `Ime` events and ignores text-input events, so composing text (Telex, VNI, autocorrect,
+   swipe typing) should not work. The fork's Vietnamese IME patches are for desktop. This is read
+   from the source, not tried on a device.
+5. **Login on a single phone.** QR login needs the official Zalo app to scan a code, which is
+   awkward when both are on the same screen. Options: the phone-and-password login in
+   `zalo-client` (never seen on the wire, see `docs/re/api-verification.md`), or saving the QR
+   picture and scanning it from the gallery (not known to be allowed). The native Android
+   protocol (`~/zalo-android/docs/re/`) is a different, mostly unimplemented protocol.
+6. **One web/PC session.** zalor on a phone would log in as a web/PC client. Expect it to take
+   over the user's desktop zalor or Zalo Web session (`cmd 3000`), and the reverse.
+7. **Background messages.** A third-party client cannot receive Zalo's push messages. Delivery
+   while the app is closed means a foreground service holding the websocket, with the battery
+   cost and Android's limits on service types (check the current rules for `dataSync`).
+8. **Storage.** Sessions go to the mock keyring, data paths are wrong, and `std::env::temp_dir()`
+   is not a place an app can count on writing to. All three need explicit app-private paths
+   passed in from `android_main`.
+
+## 5. App shape
+
+Two options over the same Rust core:
+
+| | egui (`zalor-ui`) on Android | Native UI (Kotlin/Compose) over the core |
+|---|---|---|
+| Reuse | about 73,000 lines of UI, including a single-pane layout below 720 pt | protocol, model and backend only; the UI is written again (UniFFI or JNI bridge) |
+| Text input, IME | the main risk; needs work in the winit fork or a native input overlay | free |
+| Scrolling, selection, touch gestures | hand-tuned; the UI is built around hover and right-click | free |
+| Notifications, share sheet, pickers, permissions | JNI glue | free |
+| Feature parity with desktop | by construction | permanent second implementation |
+
+**Recommendation: start with egui, inside a thin Gradle/Kotlin shell using `GameActivity`, and
+decide on the text-input spike before investing further.** The reuse is very large and the
+single-pane layout exists. `GameActivity` is what offers `GameTextInput` and `accesskit`, and a
+Gradle project is needed anyway for the service, permissions and file pickers. winit does not
+surface `GameTextInput` today, so that is the fork work to size first.
+
+If Vietnamese typing cannot be made good in a reasonable spike, switch to Compose. Keep that door
+open by making the extracted backend depend on neither `egui` nor `zalor-ui`.
+
+## 6. Work items
+
+Sizes are relative: **S** one file or module, **M** one subsystem, **L** several subsystems or a
+new platform layer. None is estimated in days.
+
+| # | Item | Size | Needed for |
+|---|---|---|---|
+| 1 | Install NDK/SDK/JDK; build with `cargo-ndk` + Gradle; link `ring`, `openh264`, `libc++` | S | M1 |
+| 2 | `apps/zalor-android`: `cdylib`, `android_main`, Gradle shell; Android-only deps behind `cfg`, as `zalor-web` does for wasm | M | M1 |
+| 3 | Text-input spike: Telex and VNI with Gboard and Laban Key | M (L if winit needs `GameTextInput` support) | M1 |
+| 4 | Insets and keyboard height, back button, density, lifecycle (surface lost on pause) | M | M1 |
+| 5 | Extract `real/` into a `zalor-backend` library with a platform trait for paths, files, notifications | L | M2 |
+| 6 | App-private data, cache and temp paths; session in the sandbox or Android Keystore | M | M2 |
+| 7 | Settle login and session takeover (§4, 5 and 6) | M | M2 |
+| 8 | Touch: long-press for every right-click menu, no hover-only controls, hit sizes | L | M2 |
+| 9 | Foreground service and notifications (channels, reply, badges) | L | M3 |
+| 10 | Pickers and saving (Storage Access Framework), share sheet, open-with via `FileProvider`, clipboard | M | M3 |
+| 11 | Voice messages and call audio: permissions, audio focus, routing, echo | M | M3 |
+| 12 | Camera (CameraX) and screen share (MediaProjection); consider MediaCodec for H.264 | L | M4 |
+| 13 | Gate off desktop-only settings (tray, autostart, MPRIS, shortcuts, window options) | M | M3 |
+| 14 | CI job: Android check and build; APK signing and distribution | S | M1 (check), M3 |
+
+Distribution also needs a decision: an unofficial client that shows Zalo's name or art is likely
+to be refused by the Play Store. The desktop app's extracted-icon path is a data-directory read,
+so an Android build shows the built-in fallbacks unless that is solved.
+
+## 7. Reproducing the check
+
+```sh
+rustup target add aarch64-linux-android
+cargo check -p zalor-model --target aarch64-linux-android     # no NDK needed
+```
+
+For the crates that need a C compiler, and only for `cargo check`, this stand-in was used. Its
+output cannot be linked, so give it its own target directory.
+
+```sh
+cat > /tmp/stub-cc <<'EOF'
+#!/bin/sh
+o=
+while [ $# -gt 0 ]; do
+  case "$1" in -o) o=$2; shift ;; -Fo*) o=${1#-Fo} ;; -E) echo clang ;; esac
+  shift
+done
+[ -n "$o" ] && : > "$o"
+exit 0
+EOF
+chmod +x /tmp/stub-cc
+CC_aarch64_linux_android=/tmp/stub-cc CXX_aarch64_linux_android=/tmp/stub-cc \
+AR_aarch64_linux_android=ar RUSTC_WRAPPER= CARGO_TARGET_DIR=target/android-stub \
+  cargo check -p zalor --features zalor-ui/android-native-activity --target aarch64-linux-android
+```
+
+## 8. First milestone (M1)
+
+**An APK that installs on an arm64 phone and runs zalor with the fake backend (no Zalo traffic):
+the chat list and a conversation in the single-pane layout, scrolling by touch, back button
+working, composer visible above the keyboard, and a written verdict on Vietnamese typing.**
+
+Items 1 to 4 and the check half of 14. It needs no account and no backend refactor, and it
+answers the question that decides the app shape. It does require the SDK/NDK licence acceptance.
