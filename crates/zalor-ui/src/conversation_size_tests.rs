@@ -530,6 +530,27 @@ fn the_format_bar_formats_the_selection() {
     }
 }
 
+#[test]
+fn the_size_menu_previews_each_size() {
+    let mut screen = Screen::new((1280.0, 800.0), false, false);
+    let button = screen.on_screen(icons::TEXT_AA);
+    screen.press(button);
+    let size = screen.on_screen(crate::composer::icons::TEXT_T);
+    screen.press(size);
+    screen.frames(3);
+    let heights: Vec<f32> = ["xl", "l", "m", "s"]
+        .into_iter()
+        .map(|name| {
+            let key = format!("composer.fmt_{name}");
+            screen
+                .find(crate::i18n::t_dyn(&key))
+                .expect("a size")
+                .height()
+        })
+        .collect();
+    assert!(heights.windows(2).all(|w| w[0] > w[1]), "{heights:?}");
+}
+
 /// Opening the bar, and its colour menu, take the focus: the selection they act on must stay.
 #[test]
 fn a_selection_outlives_the_buttons_that_format_it() {

@@ -114,7 +114,8 @@ fn buttons(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
                     let now = current.size.unwrap_or(SIZE_DEFAULT);
                     for (px, name) in SIZES {
                         let id = egui::Id::unique(("zalor-format-size", px));
-                        if Radio::new(id, now == px, t(name)).show(ui).clicked() {
+                        let choice = Radio::new(id, now == px, t(name)).text_size(f32::from(px));
+                        if choice.show(ui).clicked() {
                             draft.set_size(sel.clone(), px);
                             changed = true;
                         }
