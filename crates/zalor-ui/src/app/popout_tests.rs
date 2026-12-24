@@ -362,5 +362,5 @@ fn a_link_still_asks_with_a_chat_in_its_own_window() {
         *model.lock().state().contacts().lookup(),
         zalor_model::Lookup::Idle
     );
-    assert!(bench.app.section != Section::Contacts);
+    assert!(!matches!(bench.app.section, Section::Contacts));
 }
