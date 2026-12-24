@@ -304,7 +304,9 @@ fn rows_draw_headless() {
             // The reacted row ends its block: time inside, room for its chip below.
             assert!(reacted.meta.is_some() && (reacted.below - REACT_SPACE).abs() < 0.01);
             // The newest own row carries the status pill instead.
-            assert!((last.below - (STATUS_GAP + STATUS_HEIGHT)).abs() < 0.01);
+            assert!(
+                (last.below - (REACT_SIZE / 2.0 + STATUS_GAP / 2.0 + STATUS_HEIGHT)).abs() < 0.01
+            );
             assert!((last.above() - SEPARATOR).abs() < 0.01);
         });
         out.textures_delta.clear();

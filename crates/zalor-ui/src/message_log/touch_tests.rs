@@ -831,27 +831,41 @@ fn a_tap_on_a_link_card_opens_it() {
     }
 }
 
+/// The pill of the newest own message clears the react button, with and without reactions.
 #[test]
-fn the_status_pill_is_under_the_reactions() {
-    for touch in [false, true] {
+fn the_status_pill_is_under_the_react_button() {
+    for (touch, reacted) in [(false, false), (false, true), (true, false), (true, true)] {
         let mut state = state_from("me", vec![text("hello there")]);
-        state.apply(ClientEvent::ReactionChanged {
-            conv: ConvId::new("a"),
-            msg: MsgId::new("m0"),
-            user: UserId::new("lan"),
-            emoji: Some("👍".into()),
-        });
+        if reacted {
+            state.apply(ClientEvent::ReactionChanged {
+                conv: ConvId::new("a"),
+                msg: MsgId::new("m0"),
+                user: UserId::new("lan"),
+                emoji: Some("👍".into()),
+            });
+        }
         let mut rig = Rig::new(Platform::Winit, state);
         if touch {
             rig.tap(Pos2::new(350.0, 100.0));
+            let bubble = rig.at("hello there");
+            if rig.react_buttons().is_empty() {
+                rig.tap(bubble);
+            }
+            rig.idle(3);
+        } else {
+            let bubble = rig.at("hello there");
+            rig.frame(vec![Event::PointerMoved(bubble)]);
             rig.idle(3);
         }
         let buttons = rig.react_buttons();
+        // Under the pointer the reply and "more" buttons are round too: the react button is
+        // the lowest one.
+        let react = buttons.last().expect("a react button");
         let pill = rig.at(crate::i18n::t("receipt.sent"));
-        let below = pill.y - super::metrics::STATUS_HEIGHT / 2.0 - buttons[0].y;
+        let below = pill.y - super::metrics::STATUS_HEIGHT / 2.0 - react.y;
         assert!(
             below >= super::metrics::REACT_SIZE / 2.0,
-            "touch={touch}: {below}"
+            "touch={touch} reacted={reacted}: {below}"
         );
     }
 }

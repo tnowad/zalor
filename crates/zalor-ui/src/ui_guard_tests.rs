@@ -33,6 +33,10 @@ const DELIBERATE: &[&str] = &[
     "attach/dialogs.rs",
     // Context and popup menu items, sized by `menu_body` or `touch_rows`.
     "attach/editor.rs",
+    "message_log/menu.rs",
+    "msg_menu.rs",
+    "pin_banner.rs",
+    "tools_menu.rs",
     "chat_list.rs",
     "chat_list_menu.rs",
     "chat_select.rs",
@@ -44,32 +48,20 @@ const DELIBERATE: &[&str] = &[
     "video_view.rs",
     // The row menu's entries, some in the error colour.
     "contacts/mod.rs",
-    // Removable chips of the picked people.
+    // Removable chips of the picked people, and a card's quick replies.
     "new_group.rs",
+    "card_actions.rs",
+    // The emoji of a reaction picker and the tabs of who reacted.
+    "reactions.rs",
     // A calendar's day cells.
     "group_tools/board.rs",
     // The coloured call pills, drawn over the accent strip and the video.
     "call_bar.rs",
 ];
 
-/// Screens that were in review on other branches when this check was added. Remove an entry once
-/// its file passes; do not add to this list.
-const PENDING: &[&str] = &[
-    "composer/",
-    "message_log",
-    "banners.rs",
-    "card_actions.rs",
-    "conversation.rs",
-    "e2ee.rs",
-    "emoji_picker",
-    "msg_dialogs.rs",
-    "msg_menu.rs",
-    "msg_select.rs",
-    "pin_banner.rs",
-    "pin_limit.rs",
-    "reactions.rs",
-    "tools_menu.rs",
-];
+/// Files that other branches were changing when this check was added. Remove an entry once its
+/// file passes; do not add to this list.
+const PENDING: &[&str] = &["composer/", "conversation.rs"];
 
 fn listed(list: &[&str], file: &str) -> bool {
     list.iter()
