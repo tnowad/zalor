@@ -815,8 +815,18 @@ pub(super) fn incoming<T: Transport + 'static>(
     if m.thread == ThreadKind::Group {
         return group::incoming(live, m);
     }
-    let sender_device = protocol::sender_device(&m.raw);
     learn_peer(live, &m.thread_id, None);
+    decrypt_direct(live, m)
+}
+
+/// The decryption of a 1-1 message, without what its arrival says about the chat: also run
+/// again when a key arrives later ([`pending`]), when the chat may have been turned off since.
+fn decrypt_direct<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    m: &mut ChatMessage,
+) -> Option<bool> {
+    let chat = map::conv_id(m.thread, &m.thread_id);
+    let sender_device = protocol::sender_device(&m.raw);
     if m.is_self && sender_device == Some(device::PC) {
         // Encrypted for the other devices: Zalo PC skips it too ("sender chain").
         return None;

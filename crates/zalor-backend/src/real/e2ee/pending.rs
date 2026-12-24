@@ -59,13 +59,23 @@ pub(super) fn retry<T: Transport + 'static>(
     });
     for mut m in waiting {
         let id = m.msg_id.clone();
-        if super::incoming(live, &mut m).is_none() || super::is_placeholder(&m) {
+        let decrypted = if m.thread == ThreadKind::Group {
+            super::group::incoming(live, &mut m)
+        } else {
+            super::decrypt_direct(live, &mut m)
+        };
+        let Some(clear) = decrypted.filter(|_| !super::is_placeholder(&m)) else {
             continue;
-        }
+        };
         let conv = map::conv_id(m.thread, &m.thread_id);
         let g = map::group_msg(&m);
         live.know(&conv, [&g]);
         let message = live.to_incoming(&g);
+        if clear {
+            live.emit(ClientEvent::Unencrypted {
+                msgs: vec![MsgId::new(id.as_str())],
+            });
+        }
         live.emit(ClientEvent::MessageRevealed {
             conv,
             msg: MsgId::new(id.as_str()),

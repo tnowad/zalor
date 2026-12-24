@@ -507,6 +507,44 @@ fn the_single_file_is_moved_into_the_folder() {
 /// A "Not encrypted" mark is kept over a restart, also one that arrives after its message was
 /// written (the mark does not change the window's stamp), and when the cache is written in one
 /// go.
+/// A message that opens after it was written as unreadable is written again, once, in its
+/// place; no unread count moves with it.
+#[test]
+fn a_revealed_message_replaces_the_placeholder_on_disk() {
+    let d = dir("revealed");
+    let model = populated();
+    let conv = ConvId::new("g:1");
+    let mut placeholder = message("late", 10_000);
+    placeholder.body = MessageBody::Text(zalor_model::e2ee::UNREADABLE_TEXT.into());
+    apply(
+        &model,
+        ClientEvent::MessageReceived {
+            conv: conv.clone(),
+            message: placeholder,
+        },
+    );
+    let mut writer = save_model(&model, d.path());
+    let before = loaded(d.path());
+    let unread = |s: &Snapshot| s.conversations.iter().map(|c| c.unread).collect::<Vec<_>>();
+    apply(
+        &model,
+        ClientEvent::MessageRevealed {
+            conv: conv.clone(),
+            msg: MsgId::new("late"),
+            body: MessageBody::Text("opened".into()),
+        },
+    );
+    writer.tick(&model, d.path());
+    let after = loaded(d.path());
+    assert_eq!(after, snapshot_of(&model));
+    assert_eq!(unread(&after), unread(&before));
+    assert_eq!(messages_in(&after, "g:1"), messages_in(&before, "g:1"));
+    let held = after.messages.iter().find(|m| m.conv == conv).unwrap();
+    let last = held.messages.last().unwrap();
+    assert_eq!(last.server_id, MsgId::new("late"), "in its place");
+    assert_eq!(last.body, MessageBody::Text("opened".into()));
+}
+
 #[test]
 fn the_not_encrypted_mark_survives_a_restart() {
     let d = dir("unencrypted");
