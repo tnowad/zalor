@@ -92,14 +92,6 @@ pub(super) fn call_int(method: &str) -> Result<i32, String> {
     })
 }
 
-/// Calls a method that takes and returns nothing.
-pub(super) fn call_void(method: &str) -> Result<(), String> {
-    with(|env, bridge| {
-        env.call_method(bridge, JNIString::new(method), jni_sig!(() -> void), &[])?
-            .v()
-    })
-}
-
 /// `MediaBridge.permissionAccess`.
 pub(super) fn call_permission(device: i32, ask: bool) -> Result<i32, String> {
     with(|env, bridge| {
