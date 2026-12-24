@@ -776,7 +776,8 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
         ] {
             ui.label(label);
             ui.horizontal_wrapped(|ui| {
-                let command = if cfg!(target_os = "macos") {
+                // The context's system, not the build's: tests draw the macOS names anywhere.
+                let command = if ui.ctx().os().is_mac() {
                     "⌘"
                 } else {
                     "Ctrl"
