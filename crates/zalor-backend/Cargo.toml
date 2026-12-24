@@ -53,7 +53,8 @@ qrcode.workspace = true
 # Photos are resized and re-encoded as JPEG before upload (src/real/attach/photo.rs).
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
 serde.workspace = true
-serde_json.workspace = true
+# `raw_value`: the chat cache writer keeps unchanged conversations serialized (src/cache.rs).
+serde_json = { workspace = true, features = ["raw_value"] }
 # Parses picture URLs for Command::FetchMedia (the transport takes a url::Url).
 url = "2"
 xcap = { version = "0.9", default-features = false, optional = true }

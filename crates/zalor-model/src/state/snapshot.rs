@@ -10,6 +10,7 @@ use crate::ids::ConvId;
 use crate::segments::SegmentLog;
 use crate::starred::StarredMessage;
 use crate::vanish::VanishSnapshot;
+use crate::window::MessageWindow;
 
 /// Bumped when the stored shape changes incompatibly; older files are ignored.
 pub const SNAPSHOT_VERSION: u32 = 1;
@@ -26,14 +27,52 @@ pub struct CachedMessages {
 
 zalo_redact::redacted_debug!(struct CachedMessages { conv });
 
+impl CachedMessages {
+    /// The newest `per_conversation` messages of `window` that the server has; `None` when it
+    /// holds none.
+    pub fn newest(conv: &ConvId, window: &MessageWindow, per_conversation: usize) -> Option<Self> {
+        let mut newest: Vec<IncomingMessage> = window
+            .iter()
+            .rev()
+            .filter(|m| {
+                !matches!(
+                    m.status,
+                    DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
+                )
+            })
+            .filter_map(|m| {
+                Some(IncomingMessage {
+                    server_id: m.server_id.clone()?,
+                    local_id: m.local_id,
+                    sender: m.sender.clone(),
+                    ts: m.ts,
+                    body: m.body.clone(),
+                    reactions: m.reactions.clone(),
+                })
+            })
+            .take(per_conversation)
+            .collect();
+        if newest.is_empty() {
+            return None;
+        }
+        newest.reverse();
+        Some(Self {
+            conv: conv.clone(),
+            messages: newest,
+        })
+    }
+}
+
+/// `M` is the messages part: what [`State::snapshot`] copies, or what a writer that keeps the
+/// unchanged conversations already serialized puts there ([`State::snapshot_with`]).
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Snapshot {
+pub struct Snapshot<M = Vec<CachedMessages>> {
     pub version: u32,
     pub account: Account,
     pub profiles: Vec<Profile>,
     /// In chat-list order.
     pub conversations: Vec<Conversation>,
-    pub messages: Vec<CachedMessages>,
+    pub messages: M,
     /// Groups with an unread message that mentions the account (the row's "@" marker). Absent
     /// in caches written before it was kept.
     #[serde(default)]
@@ -67,47 +106,27 @@ impl State {
     /// A copy of the chat list, names and the newest `per_conversation` messages of every
     /// conversation with a loaded window. `None` while nobody is signed in.
     pub fn snapshot(&self, per_conversation: usize) -> Option<Snapshot> {
+        let messages = self
+            .cached_windows()
+            .filter_map(|(id, window)| CachedMessages::newest(id, window, per_conversation))
+            .take(MAX_CACHED_CONVERSATIONS)
+            .collect();
+        self.snapshot_with(messages)
+    }
+
+    /// The loaded windows in chat-list order, which is the order a snapshot keeps them in.
+    pub fn cached_windows(&self) -> impl Iterator<Item = (&ConvId, &MessageWindow)> {
+        self.order
+            .iter()
+            .filter_map(|id| Some((id, self.windows.get(id)?)))
+    }
+
+    /// [`Self::snapshot`] with `messages` as its messages part.
+    pub fn snapshot_with<M>(&self, messages: M) -> Option<Snapshot<M>> {
         // An expired session's account counts until the next login: its chats stay cached.
         let account = self.account().or(self.kept_account.as_ref())?.clone();
         let mut profiles: Vec<Profile> = self.profiles.values().cloned().collect();
         profiles.sort_by(|a, b| a.user_id.cmp(&b.user_id));
-        let messages = self
-            .order
-            .iter()
-            .filter_map(|id| {
-                let window = self.windows.get(id)?;
-                let mut newest: Vec<IncomingMessage> = window
-                    .iter()
-                    .rev()
-                    .filter(|m| {
-                        !matches!(
-                            m.status,
-                            DeliveryStatus::Pending | DeliveryStatus::Failed { .. }
-                        )
-                    })
-                    .filter_map(|m| {
-                        Some(IncomingMessage {
-                            server_id: m.server_id.clone()?,
-                            local_id: m.local_id,
-                            sender: m.sender.clone(),
-                            ts: m.ts,
-                            body: m.body.clone(),
-                            reactions: m.reactions.clone(),
-                        })
-                    })
-                    .take(per_conversation)
-                    .collect();
-                if newest.is_empty() {
-                    return None;
-                }
-                newest.reverse();
-                Some(CachedMessages {
-                    conv: id.clone(),
-                    messages: newest,
-                })
-            })
-            .take(MAX_CACHED_CONVERSATIONS)
-            .collect();
         let mut mentions: Vec<ConvId> = self.list.mentions.iter().cloned().collect();
         mentions.sort();
         Some(Snapshot {

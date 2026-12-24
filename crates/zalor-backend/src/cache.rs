@@ -17,14 +17,18 @@
 //! (else the most recently written one) is restored at start-up. The single
 //! `<data dir>/chat-cache.json` of earlier versions is adopted once and removed.
 
+use std::collections::hash_map::DefaultHasher;
+use std::collections::{HashMap, HashSet};
 use std::fs;
+use std::hash::Hasher;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::Duration;
 
-use zalor_model::{ClientEvent, Snapshot};
+use serde_json::value::RawValue;
+use zalor_model::{CachedMessages, ClientEvent, ConvId, MAX_CACHED_CONVERSATIONS, Snapshot};
 use zalor_ui::SharedModel;
 
 /// Messages kept per conversation: `new_msgcache.msgs_per_conv` of the original (68), the depth
@@ -114,11 +118,15 @@ pub fn load(path: &Path) -> Option<Snapshot> {
 
 /// Writes the cache atomically, readable only by the owner.
 pub fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
+    let bytes = serde_json::to_vec(snapshot).map_err(io::Error::other)?;
+    write_file(path, &bytes)
+}
+
+fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
     if let Some(dir) = path.parent() {
         fs::create_dir_all(dir)?;
     }
-    let bytes = serde_json::to_vec(snapshot).map_err(io::Error::other)?;
-    zalo_client::session::write_private_with(path, &bytes, false).map_err(io::Error::other)
+    zalo_client::session::write_private_with(path, bytes, false).map_err(io::Error::other)
 }
 
 pub fn remove(path: &Path) {
@@ -148,6 +156,142 @@ pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
     Some(uid)
 }
 
+/// What the writer keeps of a conversation between writes.
+struct Kept {
+    /// [`zalor_model::MessageWindow::stamp`] of the messages `json` was made from.
+    stamp: u64,
+    /// Its [`CachedMessages`] as written; `None` when it has nothing to cache.
+    json: Option<Box<RawValue>>,
+}
+
+/// The state of the background writer. The file is one JSON document, rewritten whole; only the
+/// conversations whose messages changed are copied and serialized again, so the model lock is
+/// held briefly, and a document equal to the one on disk is not written.
+struct Writer {
+    /// The account whose file is there to remove on sign-out.
+    account: Option<String>,
+    /// [`zalor_model::State::changes`] that is on disk.
+    written: Option<u64>,
+    kept: HashMap<ConvId, Kept>,
+    /// The path, length and hash of the last document written.
+    last: Option<(PathBuf, usize, u64)>,
+}
+
+impl Writer {
+    fn new(account: Option<String>) -> Self {
+        Self {
+            account,
+            written: None,
+            kept: HashMap::new(),
+            last: None,
+        }
+    }
+
+    fn tick(&mut self, model: &SharedModel, data_dir: &Path) {
+        let mut order = Vec::new();
+        let mut fresh = Vec::new();
+        let (changes, head) = {
+            let core = model.lock();
+            let state = core.state();
+            if self.written == Some(state.changes()) {
+                return;
+            }
+            for (conv, window) in state.cached_windows() {
+                if order.len() == MAX_CACHED_CONVERSATIONS {
+                    break;
+                }
+                let stamp = window.stamp();
+                let cached = match self.kept.get(conv) {
+                    Some(kept) if kept.stamp == stamp => kept.json.is_some(),
+                    _ => {
+                        let messages =
+                            CachedMessages::newest(conv, window, MESSAGES_PER_CONVERSATION);
+                        let cached = messages.is_some();
+                        fresh.push((conv.clone(), stamp, messages));
+                        cached
+                    }
+                };
+                if cached {
+                    order.push(conv.clone());
+                }
+            }
+            (state.changes(), state.snapshot_with(()))
+        };
+        let Some(head) = head else {
+            // Nobody is signed in: forget the account's chats (other accounts keep theirs).
+            if let Some(path) = self.account.take().and_then(|uid| path_for(data_dir, &uid)) {
+                remove(&path);
+            }
+            self.kept.clear();
+            self.last = None;
+            self.written = Some(changes);
+            return;
+        };
+        let uid = head.account.user_id.as_str().to_owned();
+        let Some(path) = path_for(data_dir, &uid) else {
+            self.written = Some(changes);
+            return;
+        };
+        match self.write(&path, head, &order, fresh) {
+            Ok(()) => {
+                self.written = Some(changes);
+                self.account = Some(uid);
+            }
+            Err(e) => log::warn!("cannot save the chat cache: {e}"),
+        }
+    }
+
+    fn write(
+        &mut self,
+        path: &Path,
+        head: Snapshot<()>,
+        order: &[ConvId],
+        fresh: Vec<(ConvId, u64, Option<CachedMessages>)>,
+    ) -> io::Result<()> {
+        for (conv, stamp, messages) in fresh {
+            let json = messages
+                .map(|m| serde_json::value::to_raw_value(&m))
+                .transpose()
+                .map_err(io::Error::other)?;
+            self.kept.insert(conv, Kept { stamp, json });
+        }
+        // What is no longer cached is not kept in memory either.
+        let listed: HashSet<&ConvId> = order.iter().collect();
+        self.kept
+            .retain(|conv, kept| kept.json.is_none() || listed.contains(conv));
+        let messages: Vec<&RawValue> = order
+            .iter()
+            .filter_map(|conv| self.kept.get(conv)?.json.as_deref())
+            .collect();
+        let document = Snapshot {
+            version: head.version,
+            account: head.account,
+            profiles: head.profiles,
+            conversations: head.conversations,
+            messages,
+            mentions: head.mentions,
+            segments: head.segments,
+            starred: head.starred,
+            notices: head.notices,
+            vanish: head.vanish,
+            hidden: head.hidden,
+        };
+        let expected = self.last.as_ref().map_or(0, |(_, len, _)| len + len / 16);
+        let mut bytes = Vec::with_capacity(expected);
+        serde_json::to_writer(&mut bytes, &document).map_err(io::Error::other)?;
+        let mut hasher = DefaultHasher::new();
+        hasher.write(&bytes);
+        let written = (path.to_owned(), bytes.len(), hasher.finish());
+        let on_disk = self.last.as_ref() == Some(&written)
+            && fs::metadata(path).is_ok_and(|m| m.len() == written.1 as u64);
+        if !on_disk {
+            write_file(path, &bytes)?;
+            self.last = Some(written);
+        }
+        Ok(())
+    }
+}
+
 /// The background writer.
 pub struct CacheSaver {
     stop: Sender<()>,
@@ -165,56 +309,19 @@ impl CacheSaver {
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
-                let mut written = None;
-                let mut account = restored;
+                let mut writer = Writer::new(restored);
                 loop {
                     let done = !matches!(
                         rx.recv_timeout(SAVE_INTERVAL),
                         Err(RecvTimeoutError::Timeout)
                     );
-                    Self::tick(&model, &data_dir, &mut account, &mut written);
+                    writer.tick(&model, &data_dir);
                     if done {
                         break;
                     }
                 }
             })?;
         Ok(Self { stop, handle })
-    }
-
-    fn tick(
-        model: &SharedModel,
-        data_dir: &Path,
-        account: &mut Option<String>,
-        written: &mut Option<u64>,
-    ) {
-        let (changes, snapshot) = {
-            let core = model.lock();
-            let state = core.state();
-            if *written == Some(state.changes()) {
-                return;
-            }
-            (state.changes(), state.snapshot(MESSAGES_PER_CONVERSATION))
-        };
-        if let Some(snapshot) = snapshot {
-            let uid = snapshot.account.user_id.as_str().to_owned();
-            let Some(path) = path_for(data_dir, &uid) else {
-                *written = Some(changes);
-                return;
-            };
-            match save(&path, &snapshot) {
-                Ok(()) => {
-                    *written = Some(changes);
-                    *account = Some(uid);
-                }
-                Err(e) => log::warn!("cannot save the chat cache: {e}"),
-            }
-        } else {
-            // Nobody is signed in: forget the account's chats (other accounts keep theirs).
-            if let Some(path) = account.take().and_then(|uid| path_for(data_dir, &uid)) {
-                remove(&path);
-            }
-            *written = Some(changes);
-        }
     }
 
     /// Writes any last changes and stops.
@@ -355,13 +462,13 @@ mod tests {
         let d = dir("saver");
         let path = path_for(&d, "me").unwrap();
         let model = populated();
-        let (mut written, mut account) = (None, None);
-        CacheSaver::tick(&model, &d, &mut account, &mut written);
+        let mut writer = Writer::new(None);
+        writer.tick(&model, &d);
         assert!(load(&path).is_some());
-        assert_eq!(account.as_deref(), Some("me"));
+        assert_eq!(writer.account.as_deref(), Some("me"));
         // Nothing changed: nothing is written again.
         fs::remove_file(&path).unwrap();
-        CacheSaver::tick(&model, &d, &mut account, &mut written);
+        writer.tick(&model, &d);
         assert!(!path.exists());
         model
             .lock()
@@ -369,8 +476,75 @@ mod tests {
             .apply(ClientEvent::LoggedOut { reason: None });
         // Re-create to see the removal.
         save(&path, &populated().lock().state().snapshot(1).unwrap()).unwrap();
-        CacheSaver::tick(&model, &d, &mut account, &mut written);
+        writer.tick(&model, &d);
         assert!(!path.exists());
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    fn receive(model: &SharedModel, conv: &str, id: &str) {
+        model
+            .lock()
+            .state_mut()
+            .apply(ClientEvent::MessageReceived {
+                conv: ConvId::new(conv),
+                message: IncomingMessage {
+                    server_id: MsgId::new(id),
+                    local_id: None,
+                    sender: UserId::new("an"),
+                    ts: Timestamp(1_000),
+                    body: MessageBody::Text("hi".into()),
+                    reactions: zalor_model::Reactions::default(),
+                },
+            });
+    }
+
+    /// Only the conversation that changed is serialized again, and the file is the one a full
+    /// snapshot would give.
+    #[test]
+    fn a_new_message_serializes_one_conversation() {
+        let d = dir("kept");
+        let path = path_for(&d, "me").unwrap();
+        let model = populated();
+        receive(&model, "u:2", "a");
+        let full = || {
+            let snapshot = model.lock().state().snapshot(MESSAGES_PER_CONVERSATION);
+            serde_json::to_vec(&snapshot.unwrap()).unwrap()
+        };
+        let mut writer = Writer::new(None);
+        writer.tick(&model, &d);
+        assert_eq!(fs::read(&path).unwrap(), full());
+        let kept = |writer: &Writer, conv: &str| {
+            let json = writer.kept[&ConvId::new(conv)].json.as_ref().unwrap();
+            json.get().as_ptr()
+        };
+        let (team, other) = (kept(&writer, "g1"), kept(&writer, "u:2"));
+        receive(&model, "u:2", "b");
+        writer.tick(&model, &d);
+        assert_eq!(fs::read(&path).unwrap(), full());
+        assert_eq!(kept(&writer, "g1"), team, "unchanged: kept");
+        assert_ne!(kept(&writer, "u:2"), other, "changed: made again");
+        fs::remove_dir_all(d).unwrap();
+    }
+
+    /// A change that leaves the document as it is writes nothing.
+    #[test]
+    fn an_equal_document_is_not_written_again() {
+        let d = dir("equal");
+        let path = path_for(&d, "me").unwrap();
+        let model = populated();
+        let mut writer = Writer::new(None);
+        writer.tick(&model, &d);
+        let length = fs::read(&path).unwrap().len();
+        // Stands for "not touched": a write would replace it.
+        fs::write(&path, vec![b'x'; length]).unwrap();
+        writer.written = None;
+        writer.tick(&model, &d);
+        assert_eq!(fs::read(&path).unwrap(), vec![b'x'; length]);
+        // A file that is gone is written, equal or not.
+        fs::remove_file(&path).unwrap();
+        writer.written = None;
+        writer.tick(&model, &d);
+        assert!(load(&path).is_some());
         fs::remove_dir_all(d).unwrap();
     }
 
