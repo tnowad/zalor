@@ -75,8 +75,16 @@
             const viewport = window.visualViewport;
             if (viewport) {
                 const fit = () => {
-                    // Times the scale: a zoomed page is not a smaller one.
-                    const height = viewport.height * viewport.scale;
+                    // Zoomed in (desktop trackpad, accessibility settings): leave the page at full
+                    // size. A canvas that followed the visual viewport would move along with every
+                    // pan, and its lower part could never be brought into view.
+                    if (viewport.scale > 1.01) {
+                        for (const name of ["--viewport-height", "--viewport-top", "--safe-bottom"]) {
+                            root.removeProperty(name);
+                        }
+                        return;
+                    }
+                    const height = viewport.height;
                     root.setProperty("--viewport-height", `${height}px`);
                     root.setProperty("--viewport-top", `${viewport.offsetTop}px`);
                     // The keyboard covers the home indicator, so its inset is not wanted then.
