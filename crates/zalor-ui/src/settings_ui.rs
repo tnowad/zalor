@@ -300,6 +300,27 @@ pub(crate) fn general(
         zalo_lock_row(ui, prefs, state);
         lock_with_screen_row(ui, prefs);
     });
+    messages_card(ui, prefs, state, actions);
+    // Only Linux has a desktop search to join (KRunner, GNOME Shell).
+    if cfg!(target_os = "linux") {
+        card(ui, t("settings.desktop"), |ui| {
+            switch(
+                ui,
+                &mut prefs.desktop_search,
+                t("settings.desktop_search"),
+                Some(t("settings.desktop_search_hint")),
+                true,
+            );
+        });
+    }
+}
+
+fn messages_card(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
     card(ui, t("settings.messages"), |ui| {
         switch(
             ui,
@@ -343,18 +364,6 @@ pub(crate) fn general(
             note(ui, t("settings.separate_tabs_hint"));
         });
     });
-    // Only Linux has a desktop search to join (KRunner, GNOME Shell).
-    if cfg!(target_os = "linux") {
-        card(ui, t("settings.desktop"), |ui| {
-            switch(
-                ui,
-                &mut prefs.desktop_search,
-                t("settings.desktop_search"),
-                Some(t("settings.desktop_search_hint")),
-                true,
-            );
-        });
-    }
 }
 
 /// "Lock zalor with the screen": only Linux follows the desktop's lock (logind, the screen saver
