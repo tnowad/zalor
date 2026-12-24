@@ -25,6 +25,9 @@ final class ImeView extends View {
     private static final int KEY_BACKSPACE = 1;
     private static final int KEY_DELETE = 2;
 
+    // keyboard::Kind in Rust.
+    private static final int KIND_MESSAGE = 1;
+
     private static native void nativeState(int epoch, String text, int start, int end);
 
     private static native void nativeKey(int epoch, int key);
@@ -33,6 +36,7 @@ final class ImeView extends View {
     private final InputMethodManager imm;
     private int epoch;
     private boolean password;
+    private int kind;
     private Connection connection;
 
     ImeView(Context context) {
@@ -42,9 +46,10 @@ final class ImeView extends View {
         setFocusableInTouchMode(true);
     }
 
-    void start(int newEpoch, String text, int start, int end, boolean isPassword) {
+    void start(int newEpoch, String text, int start, int end, boolean isPassword, int newKind) {
         epoch = newEpoch;
         password = isPassword;
+        kind = newKind;
         connection = null;
         BaseInputConnection.removeComposingSpans(editable);
         editable.replace(0, editable.length(), text);
@@ -86,6 +91,10 @@ final class ImeView extends View {
                                 | InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
                                 | InputType.TYPE_TEXT_FLAG_MULTI_LINE);
         info.imeOptions = EditorInfo.IME_FLAG_NO_EXTRACT_UI | EditorInfo.IME_FLAG_NO_FULLSCREEN;
+        if (kind == KIND_MESSAGE) {
+            // A Return key, not a Send action: the composer has its own send button.
+            info.imeOptions |= EditorInfo.IME_FLAG_NO_ENTER_ACTION;
+        }
         info.initialSelStart = Selection.getSelectionStart(editable);
         info.initialSelEnd = Selection.getSelectionEnd(editable);
         connection = new Connection();
@@ -138,6 +147,17 @@ final class ImeView extends View {
                     Math.max(0, Selection.getSelectionEnd(editable)));
         }
 
+        // The soft keyboard's Return: a new line in the message composer, the Enter key (which
+        // submits) elsewhere. A hardware keyboard's Enter does not come this way.
+        private boolean enter() {
+            finishComposingText();
+            if (kind == KIND_MESSAGE) {
+                return changed(super.commitText("\n", 1));
+            }
+            key(KEY_ENTER);
+            return true;
+        }
+
         // A key must not overtake the edits made before it: inside a batch they have not been
         // reported yet, and Enter would send the message without them.
         private void key(int key) {
@@ -164,11 +184,9 @@ final class ImeView extends View {
             if (stale()) {
                 return false;
             }
-            // Enter arrives as a committed newline; the app decides whether it sends.
+            // Return arrives as a committed newline.
             if ("\n".contentEquals(text)) {
-                finishComposingText();
-                key(KEY_ENTER);
-                return true;
+                return enter();
             }
             return changed(super.commitText(text, newCursorPosition));
         }
@@ -246,9 +264,7 @@ final class ImeView extends View {
             if (stale()) {
                 return false;
             }
-            finishComposingText();
-            key(KEY_ENTER);
-            return true;
+            return enter();
         }
 
         // Keys would otherwise go to the activity's input queue, past the Editable.
@@ -264,9 +280,7 @@ final class ImeView extends View {
             switch (event.getKeyCode()) {
                 case KeyEvent.KEYCODE_ENTER:
                 case KeyEvent.KEYCODE_NUMPAD_ENTER:
-                    finishComposingText();
-                    key(KEY_ENTER);
-                    return true;
+                    return enter();
                 case KeyEvent.KEYCODE_DEL:
                     if (from == to) {
                         if (from == 0) {

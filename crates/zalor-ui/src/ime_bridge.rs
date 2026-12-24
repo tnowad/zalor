@@ -19,6 +19,8 @@ use egui::text::{CCursor, CCursorRange};
 use egui::text_edit::TextEditState;
 use egui::{Event, IMEPurpose, Id, ImeEvent, Key, Modifiers};
 
+use crate::keyboard::{self, Kind};
+
 /// A surrounding-text window at least this long may have been cut (a cut can be up to one
 /// character short of the limit on each side).
 const TRUNCATED: usize = MAX_IME_SURROUNDING_TEXT_BYTES - 8;
@@ -224,6 +226,7 @@ pub(crate) enum ToJava {
         epoch: u32,
         state: Snapshot,
         password: bool,
+        kind: Kind,
     },
     /// Only the selection moved.
     Select { epoch: u32, state: Snapshot },
@@ -235,6 +238,7 @@ struct Session {
     owner: Id,
     generation: u64,
     password: bool,
+    kind: Kind,
     /// What the `Editable` holds, as far as we know.
     java: Snapshot,
     /// A selection to set in egui once it has applied this frame's edit.
@@ -312,8 +316,12 @@ impl Bridge {
         };
         let password = ime.purpose == IMEPurpose::Password;
         let egui = ime.surrounding_text.available().map(Snapshot::from_egui);
+        let kind = keyboard::of(ctx, ime.owner);
         let same_field = self.session.as_ref().is_some_and(|s| {
-            s.owner == ime.owner && s.generation == ime.context_generation && s.password == password
+            s.owner == ime.owner
+                && s.generation == ime.context_generation
+                && s.password == password
+                && s.kind == kind
         });
         if !same_field {
             let java = egui.unwrap_or_default();
@@ -321,10 +329,11 @@ impl Bridge {
                 owner: ime.owner,
                 generation: ime.context_generation,
                 password,
+                kind,
                 java: java.clone(),
                 select: None,
             });
-            return Some(self.start(java, password));
+            return Some(self.start(java, password, kind));
         }
         let session = self.session.as_mut()?;
         if let Some((a, b)) = session.select.take() {
@@ -342,13 +351,13 @@ impl Bridge {
             let selected = selected_chars(ctx, session.owner);
             if !java.text.is_empty() && selected > 0 && selected != known {
                 session.java = Snapshot::default();
-                return Some(self.start(Snapshot::default(), password));
+                return Some(self.start(Snapshot::default(), password, kind));
             }
             return None;
         };
         if !same_text(&session.java, &egui) {
             session.java = egui.clone();
-            return Some(self.start(egui, password));
+            return Some(self.start(egui, password, kind));
         }
         if !same_selection(&session.java, &egui) {
             session.java = egui.clone();
@@ -361,12 +370,13 @@ impl Bridge {
         None
     }
 
-    fn start(&mut self, state: Snapshot, password: bool) -> ToJava {
+    fn start(&mut self, state: Snapshot, password: bool, kind: Kind) -> ToJava {
         self.epoch = self.epoch.wrapping_add(1);
         ToJava::Start {
             epoch: self.epoch,
             state,
             password,
+            kind,
         }
     }
 }

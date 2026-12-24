@@ -25,6 +25,7 @@ struct Keyboard {
     selection: (usize, usize),
     restarts: usize,
     shown: bool,
+    kind: Kind,
 }
 
 impl Keyboard {
@@ -33,6 +34,9 @@ impl Keyboard {
     }
 
     fn obey(&mut self, command: &ToJava) {
+        if let ToJava::Start { kind, .. } = command {
+            self.kind = *kind;
+        }
         match command {
             ToJava::Start { epoch, state, .. } | ToJava::Select { epoch, state } => {
                 self.restarts += usize::from(matches!(command, ToJava::Start { .. }));
@@ -380,4 +384,21 @@ fn a_selection_the_keyboard_made_in_a_password_does_not_restart_it() {
     field.keyboard.replace(0, "");
     field.settle();
     assert_eq!(field.text, "ab");
+}
+
+#[test]
+fn a_new_line_from_the_keyboard_stays_in_a_message_without_a_restart() {
+    let mut field = Field::new("", true, false);
+    let response = field.ctx.read_response(Id::unique("field")).unwrap();
+    keyboard::set(&response, Kind::Message);
+    field.frame();
+    assert_eq!(field.keyboard.kind, Kind::Message);
+    let restarts = field.keyboard.restarts;
+    // `ImeView` puts Return into a message's `Editable` as text.
+    field.type_step(0, "một");
+    field.type_step(0, "\n");
+    field.type_step(0, "hai");
+    assert_eq!(field.text, "một\nhai");
+    assert!(field.sent.is_empty());
+    assert_eq!(field.keyboard.restarts, restarts);
 }

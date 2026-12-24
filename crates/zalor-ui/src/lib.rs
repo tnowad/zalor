@@ -69,6 +69,7 @@ mod image_viewer;
 mod ime_bridge;
 mod info_panel;
 mod jump_buttons;
+mod keyboard;
 mod last_pos;
 mod layout;
 mod lifecycle;
