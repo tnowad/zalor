@@ -374,8 +374,8 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 - [ ] End-to-end encrypted 1-1 chats (text, photos, files, stickers, replies) — 🟡 — complete in code, shapes from the bundle only, needs `ZALOR_E2EE=register` — M — STR_E2EE_*; docs/re/e2ee.md
 - [ ] E2EE: voice, video, location, forward corner cases — 🟡 — "not done" list in e2ee.md — M — docs/re/e2ee.md
-- [ ] E2EE onboarding / "E2EE by default" intro, turn off E2EE session — ❌ — — S — Modal E2EE_ONBOARDING, E2EE_BY_DEFAULT_INTRO, STR_TURN_OFF_E2EE_SESSION
-- [ ] E2EE file size limit warnings, group-add warnings — ❌ — — S — Modal E2EE_LIMIT_FILE_SIZE, E2EE_GROUP_ADD_MEM_WARN
+- [x] E2EE "End to end encryption" intro and turning encryption off — 🧪 — the header lock opens the intro; a 550 (the contact's device cannot take encrypted messages) asks once, and accepting sends 580; shapes from the bundle only. The upgrade onboarding (E2EE_ONBOARDING/SETUP) belongs to the non-default rollout and is not built; `STR_TURN_OFF_E2EE_SESSION` is unused in PC — — Modal E2EE_BY_DEFAULT_INTRO, E2EE_DOWNGRADE; `real/e2ee/off.rs`, `zalor-ui/e2ee.rs`
+- [x] E2EE file size limit warnings, group-add warnings — 🧪 — adding people to an encrypted group of 10 or more is refused with "Create new group". The size warnings are Zalo Web's (no wasm); PC's limit for encrypted chats is the normal 1 GB, so there is nothing to add — — Modal E2EE_GROUP_ADD_MEM_WARN
 - [x] Sync messages from the phone (Sync V2) with progress and cancel — ✅ — — — STR_SETTING_MSG_SYNC; `/api/transfer-sync-v2/request-sync`
 - [ ] Sync suggestion banner and "sync automatically" option — 🟡 — manual start only — S — STR_SETTING_MSG_SYNC_PC_ASK, STR_SETTING_MSG_SYNC_PC_SHOW_BANNER
 - [ ] Import a Zalo PC backup (`ZDB4.0`) — 🟡 — text only; tested on a synthetic file — M — Modal IMPORT @5710288; STR_PROFILE_BACKUP_MESSAGES

@@ -1696,6 +1696,15 @@ impl UiApp {
                             self.conversation.toggle_search();
                             None
                         }
+                        ConversationAction::E2eeOffer(accept) => {
+                            let command = core.state_mut().answer_e2ee_offer(accept);
+                            core.dispatch_all(command);
+                            None
+                        }
+                        ConversationAction::NewGroup => {
+                            self.chat_list.open_new_group();
+                            None
+                        }
                         ConversationAction::AddMember => {
                             self.conversation.open_add_members(conv);
                             if let Some(c) = core.state_mut().request_group_members(conv) {

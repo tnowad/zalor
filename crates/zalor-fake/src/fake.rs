@@ -416,6 +416,9 @@ impl Backend for FakeBackend {
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
                 Command::Vanish(c) => crate::vanish::command(&shared, c, ME),
+                Command::DisableE2ee(conv) => {
+                    shared.emit(ClientEvent::E2eeStatus { conv, status: None });
+                }
                 Command::MyProfile(c) => {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {

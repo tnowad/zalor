@@ -2052,6 +2052,11 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::DisableE2ee(conv) => {
+                if let Some(live) = live {
+                    e2ee::off::command(live, conv);
+                }
+            }
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
                 None => self.emit(ClientEvent::Error {

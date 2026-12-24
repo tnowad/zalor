@@ -702,3 +702,24 @@ fn forwards_into_an_e2ee_chat_go_encrypted_with_their_note() {
         .collect();
     assert_eq!(texts, ["chuyển tiếp".as_bytes(), "xem nè".as_bytes()]);
 }
+
+#[test]
+fn an_unsupported_device_offers_to_turn_encryption_off() {
+    let (phone, mine) = devices();
+    let (mut h, mut conn) = ready(&mine, &phone);
+    conn.push(
+        550,
+        0,
+        &json!({"err": -1, "uid": PEER, "ts": 1, "unsupports": [{"uid": PEER, "deviceId": 0}]}),
+    );
+    h.run_until("the question", |s, _| s.e2ee_offer() == Some(&u3()));
+    let command = h.state.answer_e2ee_offer(true).unwrap();
+    h.send(command);
+    let sent = answer(&h, &mut conn, 580, &json!({"err": 0}));
+    assert_eq!(sent["destId"], PEER);
+    assert_eq!(sent["reason"], 2);
+    assert_eq!(sent["id"], reg(&mine));
+    assert_eq!(sent["deviceUids"], json!([{"uid": PEER, "deviceId": 0}]));
+    assert_eq!(sent["forward"], 0);
+    h.run_until("no lock", |s, _| s.e2ee(&u3()).is_none());
+}

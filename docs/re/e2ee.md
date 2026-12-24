@@ -461,6 +461,12 @@ resend requests (`err`/`retry_key` in delivered receipts, 553 handling) — a me
 read is not re-requested; turning E2EE on or off with a contact (PC can, §10); 559/546/562
 beyond what is described; E2EE history from the server.
 
+Turning encryption off (`off.rs`): after a 550 the user is asked once per contact and run
+(PC's `E2EE_DOWNGRADE`, shown because `default_11_allow_downgrade` is on). Accepting sends 580
+`{destId, subDevices: <our other devices>, id: <registration id>, reason: 2, deviceUids:
+[{uid, deviceId}], forward: 0|1}` (`sendDisableE2ee`; `forward` 1 when no device of the peer is
+known) and forgets the peer. **[V-bundle]**, not seen on the wire.
+
 ## 12. Live test plan (for the user)
 
 Nothing here was run live. Each step changes account state as noted. Keep

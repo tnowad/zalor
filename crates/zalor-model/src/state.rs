@@ -197,6 +197,8 @@ pub struct State {
     list: crate::list_actions::ListMeta,
     /// End-to-end encrypted 1-1 chats ([`crate::e2ee`]); not cached.
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
+    /// The chat whose "turn encryption off?" question is open.
+    pub(crate) e2ee_offer: Option<ConvId>,
     /// Which stretches of each group's history the cloud verified ([`crate::segments`]).
     pub(crate) segments: crate::segments::SegmentLog,
     /// The newest time any event carried; the clock of [`State::request_older`] (the model
@@ -1412,6 +1414,7 @@ impl State {
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
+            ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
             ClientEvent::E2eeStatus { conv, status } => match status {
                 Some(status) => {
                     self.e2ee.insert(conv, status);
@@ -1872,6 +1875,7 @@ impl State {
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
                 | ClientEvent::E2eeStatus { .. }
+                | ClientEvent::E2eeDowngradeOffer { .. }
                 | ClientEvent::CallUpdate(_)
         )
     }

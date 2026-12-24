@@ -4,6 +4,7 @@
 use egui::{Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, E2eeStatus, State};
 
+use crate::conversation::ConversationAction;
 use crate::i18n::{t, t_dyn};
 use crate::{icons, theme};
 
@@ -35,9 +36,131 @@ pub(crate) fn header_lock(
         E2eeStatus::Ready => t("e2ee.ready_hint"),
         E2eeStatus::NotReady(text) => t_dyn(text),
     };
-    ui.interact(rect, ui.scope_id().with("e2ee-lock"), Sense::hover())
+    let lock = ui
+        .interact(rect, ui.scope_id().with("e2ee-lock"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(hint);
+    if lock.clicked() {
+        ui.data_mut(|d| d.insert_temp(intro_id(), conv.clone()));
+    }
     rect.width() + 6.0
+}
+
+fn intro_id() -> egui::Id {
+    egui::Id::unique("zalor-e2ee-intro")
+}
+
+/// The encryption dialogs of the open chat: what end-to-end encryption means (from the lock),
+/// "turn it off?" when the contact cannot take encrypted messages, and the refusal to add
+/// people to a full encrypted group (which replaces the add-members dialog).
+pub(crate) fn dialogs(
+    ctx: &egui::Context,
+    state: &State,
+    conv: &ConvId,
+    add_members: &mut Option<crate::member_dialog::AddMemberDialog>,
+    actions: &mut Vec<ConversationAction>,
+) {
+    if ctx.data(|d| d.get_temp::<ConvId>(intro_id())).as_ref() == Some(conv) && intro(ctx) {
+        ctx.data_mut(|d| d.remove::<ConvId>(intro_id()));
+    }
+    if state.e2ee_offer() == Some(conv)
+        && let Some(accept) = offer(ctx)
+    {
+        actions.push(ConversationAction::E2eeOffer(accept));
+    }
+    if add_members.is_some() && state.e2ee_group_full(conv) {
+        let (create, closed) = group_full(ctx);
+        if create {
+            actions.push(ConversationAction::NewGroup);
+        }
+        if create || closed {
+            *add_members = None;
+        }
+    }
+}
+
+/// Zalo's "End to end encryption" introduction. Returns whether it was closed.
+fn intro(ctx: &egui::Context) -> bool {
+    let (done, closed) = crate::modal::show(
+        ctx,
+        "zalor-e2ee-intro",
+        t("e2ee.intro_title"),
+        400.0,
+        true,
+        |ui| {
+            egui::Frame::new().inner_margin(16.0).show(ui, |ui| {
+                for (title, text) in [
+                    ("e2ee.intro_encrypt", "e2ee.intro_encrypt_desc"),
+                    ("e2ee.intro_secure", "e2ee.intro_secure_desc"),
+                    ("e2ee.intro_always", "e2ee.intro_always_desc"),
+                ] {
+                    ui.strong(t(title));
+                    ui.label(t(text));
+                    ui.add_space(12.0);
+                }
+                ui.button(t("e2ee.got_it")).clicked()
+            })
+            .inner
+        },
+    );
+    done || closed
+}
+
+/// "Turn encryption off to keep sending?": `Some` when answered.
+fn offer(ctx: &egui::Context) -> Option<bool> {
+    let (answer, closed) = crate::modal::show(
+        ctx,
+        "zalor-e2ee-offer",
+        t("e2ee.failed_title"),
+        400.0,
+        true,
+        |ui| {
+            egui::Frame::new()
+                .inner_margin(16.0)
+                .show(ui, |ui| {
+                    ui.label(t("e2ee.failed_desc"));
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        if ui.button(t("common.cancel")).clicked() {
+                            return Some(false);
+                        }
+                        ui.button(t("e2ee.turn_off")).clicked().then_some(true)
+                    })
+                    .inner
+                })
+                .inner
+        },
+    );
+    answer.or(closed.then_some(false))
+}
+
+/// The full encrypted group. Returns (create a new group, closed).
+fn group_full(ctx: &egui::Context) -> (bool, bool) {
+    let ((create, close), closed) = crate::modal::show(
+        ctx,
+        "zalor-e2ee-group-full",
+        t("e2ee.group_full_title"),
+        480.0,
+        true,
+        |ui| {
+            egui::Frame::new()
+                .inner_margin(16.0)
+                .show(ui, |ui| {
+                    ui.label(crate::i18n::tf(
+                        "e2ee.group_full_desc",
+                        &[("max", &zalor_model::e2ee::GROUP_MAX_MEMBERS.to_string())],
+                    ));
+                    ui.add_space(12.0);
+                    ui.horizontal(|ui| {
+                        let close = ui.button(t("common.close")).clicked();
+                        (ui.button(t("e2ee.create_group")).clicked(), close)
+                    })
+                    .inner
+                })
+                .inner
+        },
+    );
+    (create, close || closed)
 }
 
 /// The notice strip for a chat this computer cannot take part in yet.
