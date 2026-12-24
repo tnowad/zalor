@@ -21,7 +21,7 @@ use zalor_model::{ClientEvent, ConvId, MsgId};
 use super::map;
 
 /// Whether `m` is a delete notice rather than a message to show.
-pub(super) fn is_delete(m: &ChatMessage) -> bool {
+pub(in crate::real) fn is_delete(m: &ChatMessage) -> bool {
     m.msg_type == "chat.delete"
 }
 
@@ -41,7 +41,7 @@ fn int(v: Option<&Value>) -> Option<i64> {
 }
 
 /// The model events of `m` for this device, its ids mapped through what `live` knows.
-pub(super) fn events_for<T: zalo_client::Transport + 'static>(
+pub(in crate::real) fn events_for<T: zalo_client::Transport + 'static>(
     live: &super::Live<T>,
     m: &ChatMessage,
 ) -> Vec<ClientEvent> {
@@ -55,7 +55,7 @@ pub(super) fn events_for<T: zalo_client::Transport + 'static>(
 /// names (`globalDelMsgId`, `clientDelMsgId`) to the one this device knows: the copies of an E2EE
 /// message have a `msgId` per device and share `realMsgId` and `cliMsgId` (PC deletes by
 /// `msgId`, then `cliMsgId`).
-pub(super) fn events(
+pub(in crate::real) fn events(
     m: &ChatMessage,
     self_uid: &str,
     local: impl Fn(&ConvId, &str, Option<&str>) -> Option<String>,

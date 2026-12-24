@@ -32,7 +32,7 @@ use super::{Live, map};
 
 /// The ttl of each conversation, in milliseconds (absent: none).
 #[derive(Default)]
-pub(super) struct Ttls(Mutex<HashMap<ConvId, i64>>);
+pub(in crate::real) struct Ttls(Mutex<HashMap<ConvId, i64>>);
 
 impl Ttls {
     fn set(&self, conv: &ConvId, ttl_ms: i64) {
@@ -61,12 +61,12 @@ impl Ttls {
 
 impl<T: Transport + 'static> Live<T> {
     /// The `ttl` to send with a message to `thread` (0 when the conversation has none).
-    pub(super) fn ttl_of(&self, kind: ThreadKind, thread: &str) -> i64 {
+    pub(in crate::real) fn ttl_of(&self, kind: ThreadKind, thread: &str) -> i64 {
         self.vanish.get(&map::conv_id(kind, thread))
     }
 
     /// [`Self::ttl_of`] for an upload's destination.
-    pub(super) fn ttl_of_dest(&self, dest: &zalo_client::api::upload::Dest) -> i64 {
+    pub(in crate::real) fn ttl_of_dest(&self, dest: &zalo_client::api::upload::Dest) -> i64 {
         let kind = if dest.group {
             ThreadKind::Group
         } else {
@@ -83,7 +83,7 @@ static NOTED: Mutex<Vec<(MsgId, i64)>> = Mutex::new(Vec::new());
 const NOTED_MAX: usize = 4096;
 
 /// Notes the ttl of a wire message (called by [`map::incoming_named`]).
-pub(super) fn note(m: &GroupMsg) {
+pub(in crate::real) fn note(m: &GroupMsg) {
     if m.ttl <= 0 {
         return;
     }
@@ -95,7 +95,7 @@ pub(super) fn note(m: &GroupMsg) {
 }
 
 /// The ttl event to send in front of `event`, when it carries messages with one.
-pub(super) fn announce(event: &ClientEvent) -> Option<ClientEvent> {
+pub(in crate::real) fn announce(event: &ClientEvent) -> Option<ClientEvent> {
     let ids: Vec<&MsgId> = match event {
         ClientEvent::MessageReceived { message, .. } => vec![&message.server_id],
         ClientEvent::HistoryLoaded { messages, .. } => {
@@ -120,7 +120,7 @@ pub(super) fn announce(event: &ClientEvent) -> Option<ClientEvent> {
 }
 
 /// Reads the conversations that have a ttl.
-pub(super) async fn load<T: Transport + 'static>(live: &Live<T>) {
+pub(in crate::real) async fn load<T: Transport + 'static>(live: &Live<T>) {
     match live.api.call_api(&GetAutoDeleteConvers, &live.codec).await {
         Ok(list) => {
             let list: Vec<(ConvId, i64)> = list
@@ -145,7 +145,7 @@ pub(super) async fn load<T: Transport + 'static>(live: &Live<T>) {
 }
 
 /// Runs one [`VanishCommand`] in its own task.
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: VanishCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: VanishCommand) {
     tokio::spawn(async move {
         match command {
             VanishCommand::Load => load(&live).await,
@@ -210,7 +210,7 @@ fn failure_text<T: Transport + 'static>(
 }
 
 /// A `conv_settings` control: `update_ttl` (another device, or the other side, changed it).
-pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
+pub(in crate::real) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
     if c.act == "update_block_sharing" {
         return super::conv_notices::block_sharing(live, c);
     }

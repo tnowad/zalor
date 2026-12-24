@@ -89,7 +89,10 @@ fn emit_line<T: Transport + 'static>(
 
 /// A `conv_settings` control with `act` `update_block_sharing`:
 /// `{threadId, isGroup, isEnabled, fromId, isMsgInfo}`.
-pub(super) fn block_sharing<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
+pub(in crate::real) fn block_sharing<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    c: &ControlEvent,
+) {
     let thread = text(&c.data, "threadId");
     if thread.is_empty() {
         return;
@@ -123,7 +126,7 @@ pub(super) fn block_sharing<T: Transport + 'static>(live: &Arc<Live<T>>, c: &Con
 
 /// After "Add members": one line for those now waiting for approval, one for those who already
 /// were. `errors` is the invite's `errorData` (`{code: [uid]}`).
-pub(super) fn pending_members<T: Transport + 'static>(
+pub(in crate::real) fn pending_members<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     errors: &Map<String, Value>,
@@ -156,7 +159,7 @@ pub(super) fn pending_members<T: Transport + 'static>(
 }
 
 /// Reads the conversations that have block sharing on.
-pub(super) async fn load_block_sharing<T: Transport + 'static>(live: &Live<T>) {
+pub(in crate::real) async fn load_block_sharing<T: Transport + 'static>(live: &Live<T>) {
     match live
         .api
         .call_api(&GetBlockSharingConvers, &live.codec)

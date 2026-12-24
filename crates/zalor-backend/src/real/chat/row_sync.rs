@@ -31,10 +31,10 @@ use zalor_ui::i18n::t;
 use super::{Live, map};
 
 /// The control `act_type`s of this module.
-pub(super) const CONTROLS: [&str; 2] = ["mute", "alias"];
+pub(in crate::real) const CONTROLS: [&str; 2] = ["mute", "alias"];
 
 /// The conversations of a `getmute` answer that are muted at `now_ms`.
-pub(super) fn mute_entries(list: &MuteList, now_ms: i64) -> Vec<MuteEntry> {
+pub(in crate::real) fn mute_entries(list: &MuteList, now_ms: i64) -> Vec<MuteEntry> {
     let side = |entries: &[zalo_client::api::Mute], kind: ThreadKind| {
         entries
             .iter()
@@ -53,7 +53,7 @@ pub(super) fn mute_entries(list: &MuteList, now_ms: i64) -> Vec<MuteEntry> {
 }
 
 /// Reads the account's mutes and hands them to the model (the settings apply them).
-pub(super) async fn load_mutes<T: Transport + 'static>(live: &Live<T>) {
+pub(in crate::real) async fn load_mutes<T: Transport + 'static>(live: &Live<T>) {
     // No server version exists for mutes (`getmute` has no version): always read, the stored
     // copy only serves a failed read.
     let list = match live.api.call_api(&GetMute, &live.codec).await {
@@ -75,7 +75,7 @@ pub(super) async fn load_mutes<T: Transport + 'static>(live: &Live<T>) {
 }
 
 /// Mirrors a mute decision on the server. `until_ms` is the end (`None`: unmute).
-pub(super) async fn set_mute<T: Transport + 'static>(
+pub(in crate::real) async fn set_mute<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     until_ms: Option<i64>,
@@ -105,7 +105,7 @@ pub(super) async fn set_mute<T: Transport + 'static>(
 }
 
 /// Reads the nicknames and hands them to the model.
-pub(super) async fn load_nicknames<T: Transport + 'static>(live: &Live<T>) {
+pub(in crate::real) async fn load_nicknames<T: Transport + 'static>(live: &Live<T>) {
     // Hook: the PC client skips this read when `extra_ver.alias` is not ahead of
     // `version_alias`, but only for the legacy `alias` flow; `alias/list/v2` (used here)
     // syncs by `updateTime` and periodically, and its request for "changes since" is not
@@ -137,7 +137,7 @@ pub(super) async fn load_nicknames<T: Transport + 'static>(live: &Live<T>) {
 
 /// Tells the model about the PIN the chat list's `hiddenconvers/get-all` answer carries: its hash,
 /// or none. Nothing when the call failed (`Null`), so the model keeps not knowing.
-pub(super) fn announce_pin<T: Transport + 'static>(live: &Live<T>, hidden: &Value) {
+pub(in crate::real) fn announce_pin<T: Transport + 'static>(live: &Live<T>, hidden: &Value) {
     if hidden.is_null() {
         return;
     }
@@ -150,7 +150,7 @@ pub(super) fn announce_pin<T: Transport + 'static>(live: &Live<T>, hidden: &Valu
 }
 
 /// Starts the reads that follow the chat list's load.
-pub(super) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>, hidden: &Value) {
+pub(in crate::real) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>, hidden: &Value) {
     announce_pin(live, hidden);
     let live = live.clone();
     tokio::spawn(async move {
@@ -164,7 +164,7 @@ pub(super) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>, hidden: &V
 }
 
 /// Gives a friend a nickname, or takes it away (empty).
-pub(super) async fn set_nickname<T: Transport + 'static>(
+pub(in crate::real) async fn set_nickname<T: Transport + 'static>(
     live: &Live<T>,
     user: &UserId,
     nickname: &str,
@@ -193,7 +193,7 @@ pub(super) async fn set_nickname<T: Transport + 'static>(
 }
 
 /// Sets the hidden-chat PIN (the MD5 hex `hash`); on success the model learns the new PIN.
-pub(super) async fn set_hidden_pin<T: Transport + 'static>(
+pub(in crate::real) async fn set_hidden_pin<T: Transport + 'static>(
     live: &Live<T>,
     hash: String,
 ) -> Result<(), String> {
@@ -211,7 +211,7 @@ pub(super) async fn set_hidden_pin<T: Transport + 'static>(
 }
 
 /// Reports the person or group of `conv`.
-pub(super) async fn report<T: Transport + 'static>(
+pub(in crate::real) async fn report<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     reason: i64,
@@ -234,7 +234,7 @@ pub(super) async fn report<T: Transport + 'static>(
 }
 
 /// The newer report form, with one message of the person attached.
-pub(super) async fn report_message<T: Transport + 'static>(
+pub(in crate::real) async fn report_message<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     msg: MsgId,
@@ -263,7 +263,7 @@ pub(super) async fn report_message<T: Transport + 'static>(
 }
 
 /// A `mute` or `alias` control from another device.
-pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
+pub(in crate::real) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
     match c.act_type.as_str() {
         "mute" => match mute_change(&c.act, &c.data, map::now().millis()) {
             Some(change) => {

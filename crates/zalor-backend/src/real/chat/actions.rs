@@ -8,7 +8,7 @@
 //!
 //! All three are unverified calls (not captured on the wire). Forwarding and deleting need the
 //! wire details of the message (`cliMsgId`, `msgType`, content), which come from
-//! [`super::known::KnownMessages`].
+//! [`super::social::KnownMessages`].
 
 use std::sync::Arc;
 
@@ -291,7 +291,7 @@ async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: 
 /// The wire calls of a recall for `msgs`: one message goes through `undo` / `undomsg`
 /// (`undoMessage`), several through `multi_undo` / `multi_undomsg` (`undoMultiMessage`). Each
 /// entry is `(msgId, cliMsgId)` of the original message.
-pub(super) enum RecallCall {
+pub(in crate::real) enum RecallCall {
     UserOne(Undo),
     GroupOne(GroupUndo),
     UserMany(MultiUndoUser),
@@ -300,7 +300,7 @@ pub(super) enum RecallCall {
 
 /// Builds the call for `targets` (`msgId`, `cliMsgId`) in `thread`/`id`; `base` seeds the fresh
 /// client ids (the original's `ClientId.next()`).
-pub(super) fn recall_call(
+pub(in crate::real) fn recall_call(
     thread: ThreadKind,
     id: &str,
     targets: &[(String, String)],
@@ -348,7 +348,7 @@ pub(super) fn recall_call(
 
 /// Sends a recall or delete: to the E2EE host when `conv` is encrypted (`e2ee_action`), else
 /// to the plain one.
-pub(super) async fn send_action<T: Transport + 'static, C: E2eeAction>(
+pub(in crate::real) async fn send_action<T: Transport + 'static, C: E2eeAction>(
     live: &Live<T>,
     conv: &ConvId,
     call: &C,

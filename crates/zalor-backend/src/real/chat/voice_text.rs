@@ -24,7 +24,7 @@ enum Waiting {
 
 /// The conversions in flight, by request id.
 #[derive(Default)]
-pub(super) struct Requests(Mutex<HashMap<String, Waiting>>);
+pub(in crate::real) struct Requests(Mutex<HashMap<String, Waiting>>);
 
 impl Requests {
     fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<String, Waiting>> {
@@ -73,7 +73,7 @@ fn emit<T: Transport + 'static>(live: &Live<T>, url: String, state: VoiceText) {
     live.emit(ClientEvent::VoiceText { url, state });
 }
 
-pub(super) fn request<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
+pub(in crate::real) fn request<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
     tokio::spawn(async move {
         // The server cannot read an end-to-end encrypted file.
         if !matches!(super::e2ee::media_target(&url), Ok((_, None))) {
@@ -101,7 +101,7 @@ pub(super) fn request<T: Transport + 'static>(live: Arc<Live<T>>, url: String) {
 }
 
 /// A control with `act_type` `voice2text`.
-pub(super) fn control<T: Transport + 'static>(live: &Live<T>, c: &ControlEvent) {
+pub(in crate::real) fn control<T: Transport + 'static>(live: &Live<T>, c: &ControlEvent) {
     if c.act != "convert_finish" {
         return;
     }

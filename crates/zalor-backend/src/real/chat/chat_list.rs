@@ -54,11 +54,11 @@ const CONTROLS: [&str; 5] = [
 const STORED_LIMIT: usize = 100;
 
 /// Whether `c` is one of this module's controls.
-pub(super) fn handles(c: &ControlEvent) -> bool {
+pub(in crate::real) fn handles(c: &ControlEvent) -> bool {
     CONTROLS.contains(&c.act_type.as_str()) || row_sync::CONTROLS.contains(&c.act_type.as_str())
 }
 
-pub(super) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, c: ListCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(live: &Arc<Live<T>>, c: ListCommand) {
     tokio::spawn(run(live.clone(), c));
 }
 
@@ -477,7 +477,7 @@ fn conv_label(conv: &ConvId) -> Option<String> {
     })
 }
 
-pub(super) fn label_from_wire(item: &LabelItem) -> Label {
+pub(in crate::real) fn label_from_wire(item: &LabelItem) -> Label {
     Label {
         id: item.id,
         text: item.text.clone(),
@@ -490,7 +490,7 @@ pub(super) fn label_from_wire(item: &LabelItem) -> Label {
     }
 }
 
-pub(super) fn label_to_wire(label: &Label) -> LabelItem {
+pub(in crate::real) fn label_to_wire(label: &Label) -> LabelItem {
     LabelItem {
         id: label.id,
         text: label.text.clone(),
@@ -504,7 +504,7 @@ pub(super) fn label_to_wire(label: &Label) -> LabelItem {
     }
 }
 
-pub(super) async fn load_labels<T: Transport + 'static>(live: &Live<T>) {
+pub(in crate::real) async fn load_labels<T: Transport + 'static>(live: &Live<T>) {
     // The server's `conv_label` version (login `extra_ver`) is not ahead of the stored labels:
     // no call (PC label manager `getAll`: "use cache").
     if let Some(l) = live.labels_to_reuse() {
@@ -667,7 +667,7 @@ fn stored_hits(
 
 // ---- other devices ------------------------------------------------------------------------------
 
-pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
+pub(in crate::real) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
     match c.act_type.as_str() {
         "pinned_convers" if c.act == "update" => match pin_change(&c.data) {
             Some(change) => live.emit(ClientEvent::List(ListEvent::PinsChanged {
@@ -781,7 +781,7 @@ async fn reload_unread_marks<T: Transport + 'static>(live: Arc<Live<T>>) {
 }
 
 /// What the chat-list load tells the model beyond the rows: the hidden chats, and the labels.
-pub(super) fn after_load<T: Transport + 'static>(
+pub(in crate::real) fn after_load<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     hidden: &std::collections::HashSet<(bool, String)>,
     hidden_raw: &serde_json::Value,

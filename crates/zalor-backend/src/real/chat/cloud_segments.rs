@@ -11,11 +11,11 @@ use super::map;
 
 /// The control that tells the client the server has older messages for some groups again
 /// (`processCtrlEvents`, `act` `reset_cloud_old`; `data.ids` are group ids).
-pub(super) const RESET_CLOUD_OLD: &str = "reset_cloud_old";
+pub(in crate::real) const RESET_CLOUD_OLD: &str = "reset_cloud_old";
 
 /// The event for a page `getrecentv2` answered for `conv` (`before` = the cursor it was
 /// requested with, `None` for the newest page). Sent before the page's `HistoryLoaded`.
-pub(super) fn page_event(
+pub(in crate::real) fn page_event(
     conv: &ConvId,
     before: Option<&MsgId>,
     msgs: &[GroupMsg],
@@ -35,12 +35,12 @@ pub(super) fn page_event(
     }
 }
 
-pub(super) fn handles(c: &ControlEvent) -> bool {
+pub(in crate::real) fn handles(c: &ControlEvent) -> bool {
     c.act == RESET_CLOUD_OLD
 }
 
 /// The groups named by a `reset_cloud_old` control's `data.ids` (numbers or strings).
-pub(super) fn reset_conversations(data: &Value) -> Vec<ConvId> {
+pub(in crate::real) fn reset_conversations(data: &Value) -> Vec<ConvId> {
     data.get("ids")
         .and_then(Value::as_array)
         .into_iter()

@@ -13,7 +13,10 @@ use super::Live;
 use super::map::parse_conv;
 
 /// Runs one [`TranslateCommand`] in its own task.
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: TranslateCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    command: TranslateCommand,
+) {
     tokio::spawn(run(live, command));
 }
 
