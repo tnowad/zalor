@@ -782,3 +782,49 @@ fn a_tap_on_to_text_converts_and_does_not_save() {
         assert!(rig.find(crate::icons::DOWNLOAD_SIMPLE).is_none());
     }
 }
+
+/// Rows with buttons inside the bubble are measured apart for a finger, and no taller than
+/// they estimate by much.
+#[test]
+fn template_card_buttons_are_a_target_tall_for_a_finger() {
+    for platform in PLATFORMS {
+        let state = state_of(vec![MessageBody::Template(Box::new(
+            zalor_model::Template {
+                buttons: vec![zalor_model::TemplateButton {
+                    label: "Open".into(),
+                    url: Some("https://example.com/open".into()),
+                    action: None,
+                }],
+                ..zalor_model::Template::default()
+            },
+        ))]);
+        let mut rig = Rig::new(platform, state);
+        let height = |rig: &Rig| rig.log.rows.as_ref().map_or(0.0, |r| r.heights[0]);
+        let mouse = height(&rig);
+        rig.tap(Pos2::new(350.0, 100.0));
+        rig.idle(3);
+        assert!(height(&rig) >= mouse + 11.0, "{mouse} {}", height(&rig));
+        let button = rig.at("Open");
+        rig.tap(button);
+        assert!(rig.opened("https://example.com/open"));
+    }
+}
+
+#[test]
+fn a_tap_on_a_link_card_opens_it() {
+    for platform in PLATFORMS {
+        let url = "https://example.com/card";
+        let card = MessageBody::Link(zalor_model::LinkPreview {
+            url: url.into(),
+            title: "A page".into(),
+            description: String::new(),
+            thumb_url: None,
+            site: String::new(),
+            sticker_pack: None,
+        });
+        let mut rig = Rig::new(platform, state_of(vec![card]));
+        let p = rig.at("A page");
+        rig.tap(p);
+        assert!(rig.opened(url), "{platform:?}");
+    }
+}

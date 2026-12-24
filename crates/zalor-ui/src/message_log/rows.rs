@@ -117,8 +117,8 @@ pub(super) struct RowSpec {
     /// The newest message of this poll: the poll's card is drawn under its notice
     /// ([`latest_poll_messages`]).
     pub(super) card: Option<PollId>,
-    /// Laid out for a finger ([`crate::input_mode::is_touch`]): rows with buttons under the
-    /// bubble keep room for their 44 pt targets.
+    /// Laid out for a finger ([`crate::input_mode::is_touch`]): rows with buttons in or under
+    /// the bubble keep room for their 44 pt targets ([`taller_under_a_finger`]).
     pub(super) touch: bool,
 }
 
@@ -205,8 +205,7 @@ impl Rows {
         let mut specs = row_specs_with(messages, group, divider, expanded);
         // Only rows that are taller under a finger take it, so the others keep their heights.
         for (spec, m) in specs.iter_mut().zip(messages) {
-            spec.touch = touch
-                && (!m.reactions.is_empty() || matches!(m.status, DeliveryStatus::Failed { .. }));
+            spec.touch = touch && taller_under_a_finger(m, spec);
         }
         let day_starts = specs
             .iter()
@@ -292,6 +291,19 @@ impl Rows {
     pub(super) fn all_measured(&self) -> bool {
         self.unscanned == 0
     }
+}
+
+/// Whether the row of `m` has something under or in it that needs more room for a finger: the
+/// reactions, the status pill of a failed message, a poll's buttons or a template card's.
+fn taller_under_a_finger(m: &Message, spec: &RowSpec) -> bool {
+    !m.reactions.is_empty()
+        || matches!(m.status, DeliveryStatus::Failed { .. })
+        || spec.card.is_some()
+        || match &m.body {
+            MessageBody::Poll(_) => true,
+            MessageBody::Template(t) => !t.buttons.is_empty(),
+            _ => false,
+        }
 }
 
 /// The widest a bubble gets in a log `width` wide: the room right of the avatar column, less
