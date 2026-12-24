@@ -6,6 +6,7 @@ mod chat;
 mod composer;
 mod conversations;
 mod group;
+mod guard;
 mod media;
 mod message;
 mod messaging;
@@ -23,6 +24,7 @@ mod snapshot;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
+pub use guard::Rejected;
 pub use message::msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use message::reaction_line::ReactionLine;
 pub use snapshot::{
@@ -262,6 +264,8 @@ pub struct State {
     changes: u64,
     /// See [`State::data_epoch`].
     data_epoch: u64,
+    /// See [`State::take_rejected`].
+    rejected: Vec<guard::Rejected>,
     /// See [`State::signed_out_by_user`].
     signed_out: Option<UserId>,
     /// See [`State::expired_in`].
