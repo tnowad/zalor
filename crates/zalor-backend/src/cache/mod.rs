@@ -233,15 +233,18 @@ pub fn save(folder: &Path, snapshot: &Snapshot) -> io::Result<()> {
     store::remove_path(&old);
     store::write_folder(&new, snapshot)?;
     // The stub first: the folder is never there without it.
-    store::write_file(
-        &single_path(folder),
-        &store::stub(snapshot.hidden.clone())?,
-        true,
-    )?;
+    store::write_file(&single_path(folder), &store::stub(snapshot.hidden.clone())?)?;
     if fs::symlink_metadata(folder).is_ok() {
         fs::rename(folder, &old)?;
     }
     fs::rename(&new, folder)?;
+    // Whoever calls removes the file this replaces: the folder has to be on the disk first.
+    if let Some(caches) = folder.parent() {
+        store::sync_dir(caches)?;
+        if let Some(data) = caches.parent() {
+            store::sync_dir(data)?;
+        }
+    }
     store::remove_path(&old);
     Ok(())
 }

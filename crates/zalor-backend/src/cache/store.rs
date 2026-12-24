@@ -220,9 +220,8 @@ pub(super) fn private_dir(dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Replaces `path` with `bytes` in one step, readable by the owner only. With `sync` the bytes
-/// are on the disk before they take the name.
-pub(super) fn write_file(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()> {
+/// Writes `bytes` beside `path`, readable by the owner only; [`fs::rename`] puts it in place.
+fn write_beside(path: &Path, bytes: &[u8]) -> io::Result<(PathBuf, fs::File)> {
     let tmp = beside(path, ".tmp");
     // What an interrupted write left, or a link somebody put there: never written through.
     match fs::remove_file(&tmp) {
@@ -235,16 +234,79 @@ pub(super) fn write_file(path: &Path, bytes: &[u8], sync: bool) -> io::Result<()
     std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
     let written = options.open(&tmp).and_then(|mut file| {
         file.write_all(bytes)?;
-        if sync {
-            file.sync_all()?;
-        }
-        Ok(())
+        Ok(file)
     });
-    let done = written.and_then(|()| fs::rename(&tmp, path));
+    match written {
+        Ok(file) => Ok((tmp, file)),
+        Err(e) => {
+            drop(fs::remove_file(&tmp));
+            Err(e)
+        }
+    }
+}
+
+/// Replaces `path` with `bytes` in one step, readable by the owner only. The bytes are on the
+/// disk before they take the name; the name itself is once [`sync_dir`] has run.
+pub(super) fn write_file(path: &Path, bytes: &[u8]) -> io::Result<()> {
+    let (tmp, file) = write_beside(path, bytes)?;
+    let done = file.sync_all().and_then(|()| fs::rename(&tmp, path));
     if done.is_err() {
         drop(fs::remove_file(&tmp));
     }
     done
+}
+
+/// The most files [`write_files`] holds open and syncs together.
+pub(super) const BATCH: usize = 64;
+
+/// [`write_file`] for up to [`BATCH`] files of `dir`: all are written, then synced at the same
+/// time (the file system commits them together), then renamed.
+pub(super) fn write_files(dir: &Path, files: &[(&str, &[u8])]) -> io::Result<()> {
+    let mut written = Vec::with_capacity(files.len());
+    let done = files
+        .iter()
+        .try_for_each(|(name, bytes)| {
+            let path = dir.join(name);
+            let (tmp, file) = write_beside(&path, bytes)?;
+            written.push((tmp, path, file));
+            Ok(())
+        })
+        .and_then(|()| {
+            thread::scope(|scope| {
+                let syncing: Vec<_> = written
+                    .chunks(written.len().div_ceil(READERS).max(1))
+                    .map(|part| {
+                        scope
+                            .spawn(move || part.iter().try_for_each(|(_, _, file)| file.sync_all()))
+                    })
+                    .collect();
+                syncing.into_iter().try_for_each(|sync| {
+                    sync.join()
+                        .unwrap_or_else(|_| Err(io::Error::other("a sync thread panicked")))
+                })
+            })
+        })
+        .and_then(|()| {
+            written
+                .iter()
+                .try_for_each(|(tmp, path, _)| fs::rename(tmp, path))
+        });
+    if done.is_err() {
+        for (tmp, _, _) in &written {
+            drop(fs::remove_file(tmp));
+        }
+    }
+    done
+}
+
+/// Makes what was renamed into or removed from `dir` survive a power cut. Windows has no such
+/// call for a folder; NTFS journals its names.
+pub(super) fn sync_dir(dir: &Path) -> io::Result<()> {
+    #[cfg(unix)]
+    fs::File::open(dir)?.sync_all()?;
+    #[cfg(not(unix))]
+    let _ = dir;
+    Ok(())
 }
 
 /// Removes a file, a link (not what it points at) or a folder with all in it.
@@ -467,6 +529,14 @@ pub(super) fn write_folder(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
     let messages: HashMap<&ConvId, &CachedMessages> =
         snapshot.messages.iter().map(|m| (&m.conv, m)).collect();
     let mut rows = Vec::new();
+    let mut batch: Vec<(String, Vec<u8>)> = Vec::new();
+    let flush = |batch: &mut Vec<(String, Vec<u8>)>| {
+        let files: Vec<(&str, &[u8])> = batch
+            .iter()
+            .map(|(name, bytes)| (name.as_str(), bytes.as_slice()))
+            .collect();
+        write_files(dir, &files).map(|()| batch.clear())
+    };
     for conversation in &snapshot.conversations {
         let mut row = Row {
             conversation: conversation.clone(),
@@ -488,11 +558,16 @@ pub(super) fn write_folder(dir: &Path, snapshot: &Snapshot) -> io::Result<()> {
                 .collect(),
         };
         let name = chat_name(&salt, &conversation.id);
-        write_file(&dir.join(name), &encode(&chat)?, false)?;
+        batch.push((name, encode(&chat)?));
+        if batch.len() == BATCH {
+            flush(&mut batch)?;
+        }
     }
+    flush(&mut batch)?;
     let mut head = Index::of(snapshot.clone(), &salt);
     head.vanish.messages.retain(|(id, _)| ttls.contains_key(id));
-    write_file(&dir.join(ROWS), &encode(&rows)?, true)?;
-    write_file(&dir.join(PEOPLE), &encode(&snapshot.profiles)?, true)?;
-    write_file(&dir.join(INDEX), &encode(&head)?, true)
+    write_file(&dir.join(ROWS), &encode(&rows)?)?;
+    write_file(&dir.join(PEOPLE), &encode(&snapshot.profiles)?)?;
+    write_file(&dir.join(INDEX), &encode(&head)?)?;
+    sync_dir(dir)
 }

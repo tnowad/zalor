@@ -13,7 +13,8 @@ use zalor_model::{
 use zalor_ui::SharedModel;
 
 use super::store::{
-    self, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, write_file,
+    self, BATCH, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, sync_dir,
+    write_file, write_files,
 };
 use super::{
     LEGACY_FILE, MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path,
@@ -29,6 +30,14 @@ struct Made {
     stamp: u64,
     /// The file without its messages.
     chat: Chat,
+}
+
+/// A conversation file that is about to be written.
+struct Pending {
+    conv: ConvId,
+    name: String,
+    bytes: Vec<u8>,
+    made: Made,
 }
 
 /// What the writer knows of one account's folder.
@@ -56,6 +65,8 @@ struct Disk {
     people_made: Option<HashMap<UserId, Profile>>,
     /// The hidden set of the stub; `None` while there is no stub.
     stub: Option<Stubbed>,
+    /// Something may have been renamed or removed since the folders were last synced.
+    unsynced: bool,
     /// `<uid>.json` still is a whole cache: the stub takes its place only once the folder is
     /// written and read back.
     moving: bool,
@@ -141,6 +152,7 @@ impl Disk {
             rows_made: None,
             people_made: None,
             stub,
+            unsynced: true,
             moving,
         })
     }
@@ -293,18 +305,61 @@ impl Disk {
 
     fn write_stub(&mut self, hidden: &Stubbed) -> io::Result<()> {
         if self.stub.as_ref() != Some(hidden) {
-            write_file(&self.single, &store::stub(hidden.0.clone())?, true)?;
+            write_file(&self.single, &store::stub(hidden.0.clone())?)?;
+            self.unsynced = true;
             self.stub = Some(Stubbed(hidden.0.clone()));
         }
         Ok(())
     }
 
-    fn part(dir: &Path, name: &str, on_disk: &mut Option<Digest>, bytes: &[u8]) -> io::Result<()> {
+    fn part(
+        dir: &Path,
+        name: &str,
+        on_disk: &mut Option<Digest>,
+        unsynced: &mut bool,
+        bytes: &[u8],
+    ) -> io::Result<()> {
         let digest = Digest::of(bytes);
         if *on_disk != Some(digest) {
-            write_file(&dir.join(name), bytes, true)?;
+            write_file(&dir.join(name), bytes)?;
             *on_disk = Some(digest);
+            *unsynced = true;
         }
+        Ok(())
+    }
+
+    /// Writes the conversation files in `batch`; only then are they remembered as written.
+    fn flush(&mut self, batch: &mut Vec<Pending>) -> io::Result<()> {
+        if batch.is_empty() {
+            return Ok(());
+        }
+        let files: Vec<(&str, &[u8])> = batch
+            .iter()
+            .map(|p| (p.name.as_str(), p.bytes.as_slice()))
+            .collect();
+        self.unsynced = true;
+        write_files(&self.dir, &files)?;
+        for pending in batch.drain(..) {
+            let digest = Some(Digest::of(&pending.bytes));
+            self.chats.insert(pending.name, digest);
+            self.made.insert(pending.conv, pending.made);
+        }
+        Ok(())
+    }
+
+    /// Puts the names of everything written on the disk too.
+    fn sync(&mut self) -> io::Result<()> {
+        if !self.unsynced {
+            return Ok(());
+        }
+        sync_dir(&self.dir)?;
+        if let Some(caches) = self.dir.parent() {
+            sync_dir(caches)?;
+            if let Some(data) = caches.parent() {
+                sync_dir(data)?;
+            }
+        }
+        self.unsynced = false;
         Ok(())
     }
 
@@ -312,6 +367,7 @@ impl Disk {
         match fs::remove_file(self.dir.join(name)) {
             Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
             _ => {
+                self.unsynced = true;
                 self.chats.remove(name);
                 Ok(())
             }
@@ -335,23 +391,45 @@ impl Disk {
             self.write_stub(&hidden)?;
         }
         let index = encode(&Index::of(head, &self.salt))?;
-        Self::part(&self.dir, INDEX, &mut self.index, &index)?;
+        Self::part(
+            &self.dir,
+            INDEX,
+            &mut self.index,
+            &mut self.unsynced,
+            &index,
+        )?;
         if let Some(people) = people {
             let bytes = encode(&people)?;
-            Self::part(&self.dir, PEOPLE, &mut self.people, &bytes)?;
+            Self::part(
+                &self.dir,
+                PEOPLE,
+                &mut self.people,
+                &mut self.unsynced,
+                &bytes,
+            )?;
             self.people_made = Some(people.into_iter().map(|p| (p.user_id.clone(), p)).collect());
         }
+        let mut batch = Vec::new();
         for (conv, stamp, mut chat) in fresh {
             let name = self.name(&conv);
             let bytes = encode(&chat)?;
-            let digest = Some(Digest::of(&bytes));
-            if self.chats.get(&name) != Some(&digest) {
-                write_file(&self.dir.join(&name), &bytes, false)?;
-                self.chats.insert(name, digest);
-            }
             chat.messages = Vec::new();
-            self.made.insert(conv, Made { stamp, chat });
+            let made = Made { stamp, chat };
+            if self.chats.get(&name) == Some(&Some(Digest::of(&bytes))) {
+                self.made.insert(conv, made);
+                continue;
+            }
+            batch.push(Pending {
+                conv,
+                name,
+                bytes,
+                made,
+            });
+            if batch.len() == BATCH {
+                self.flush(&mut batch)?;
+            }
         }
+        self.flush(&mut batch)?;
         self.made.retain(|conv, _| cached.contains(conv));
 
         let wanted: HashSet<String> = cached.iter().map(|c| self.name(c)).collect();
@@ -373,7 +451,7 @@ impl Disk {
         }
         if let Some(rows) = rows {
             let bytes = encode(&rows)?;
-            Self::part(&self.dir, ROWS, &mut self.rows, &bytes)?;
+            Self::part(&self.dir, ROWS, &mut self.rows, &mut self.unsynced, &bytes)?;
             self.rows_made = Some(
                 rows.into_iter()
                     .map(|r| (r.conversation.id.clone(), r))
@@ -388,10 +466,15 @@ impl Disk {
             self.forget_copies(&expired);
         }
 
+        // Before anything else counts on these files: the file they were moved from, and the
+        // queue cursors that pass their messages.
+        self.sync()?;
+
         if self.moving {
             match store::read_folder(&self.dir) {
                 Ok(folder) if folder.damaged.is_empty() => {
                     self.write_stub(&hidden)?;
+                    self.sync()?;
                     self.moving = false;
                 }
                 _ => return Err(io::Error::other("the moved chat cache does not read back")),
