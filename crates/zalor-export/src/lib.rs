@@ -32,7 +32,7 @@ mod tests;
 
 pub use media::{safe_name, wanted_download};
 #[cfg(not(target_arch = "wasm32"))]
-pub use run::run;
+pub use run::{run, write_json};
 pub use time::parse_date;
 
 /// Messages of one HTML page.

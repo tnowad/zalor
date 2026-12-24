@@ -4,32 +4,16 @@
 //! The install is untrusted data: nothing in it is run, sizes are capped and every offset of the
 //! binary font is bounds-checked.
 
+pub use crate::cli::IconsCmd;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use anyhow::{Context as _, bail};
-use clap::{Args, Subcommand};
 use resvg::{tiny_skia, usvg};
 use zalor_model::zalo_icons as set;
 
 /// Largest file read from the install.
 const MAX_FILE: u64 = 16 * 1024 * 1024;
-
-#[derive(Subcommand)]
-pub enum IconsCmd {
-    /// Copy the icons of a local Zalo PC install (or unpacked bundle) into zalor's data
-    /// directory. The app draws them on its next start; delete that directory to undo
-    Extract(ExtractArgs),
-}
-
-#[derive(Args)]
-pub struct ExtractArgs {
-    /// The install or bundle: the directory holding `pc-dist`, or `pc-dist` itself
-    source: PathBuf,
-    /// Write here instead of `<zalor data directory>/zalo-icons`
-    #[arg(long, value_name = "DIR")]
-    out: Option<PathBuf>,
-}
 
 pub fn run(cmd: &IconsCmd) -> anyhow::Result<()> {
     let IconsCmd::Extract(args) = cmd;

@@ -15,6 +15,49 @@ use crate::{
     Chat, Options, Progress, Source, Summary, Target, Watch, Words, json, safe_name, time,
 };
 
+/// Writes one chat's `zalor-chat-export` JSON document to `out`, with no media: what
+/// `zalor history --json` prints.
+pub fn write_json(
+    source: &dyn Source,
+    words: &dyn Words,
+    chat: &Chat,
+    options: &Options,
+    out: &mut dyn io::Write,
+) -> io::Result<()> {
+    let mut builder = Builder {
+        chat,
+        words,
+        options,
+        names: Names::default(),
+        media: Plan::default(),
+    };
+    let ids = !options.initials;
+    let title = if ids {
+        one_line(&chat.name)
+    } else {
+        initials(&chat.name)
+    };
+    let id = ids.then(|| chat.id.as_str());
+    let offset = options.offset;
+    json::head(out, id, &title, chat.group, options.now, offset)?;
+    let mut first = true;
+    source.messages(&chat.id, &mut |m| {
+        let ts = m.ts.millis();
+        if options.from.is_some_and(|f| ts < f) || options.to.is_some_and(|t| ts >= t) {
+            return Ok(());
+        }
+        let entry = builder.entry(source, m);
+        json::message(
+            out,
+            &entry,
+            std::mem::replace(&mut first, false),
+            ids,
+            offset,
+        )
+    })?;
+    json::foot(out)
+}
+
 /// Messages between two progress reports.
 const REPORT_EVERY: u64 = 500;
 

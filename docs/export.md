@@ -1,0 +1,81 @@
+# Exporting chats
+
+"Export chat" (chat details, or Settings > Data & storage) and `zalor export` write the same
+files. Code: `crates/zalor-export` (the files), `crates/zalor-ui/src/export_ui` (the dialog),
+`apps/zalor-cli/src/export.rs`.
+
+## What is exported
+
+Only what this device holds: the loaded messages (app) or the chat cache (CLI), joined with the
+history synced from the phone. Files are copied only when they are on the device: downloads and
+cached pictures. "Download the rest first" fetches the others one a second, up to the automatic
+download size limit; the CLI fetches voice messages and files only, because it cannot tell in
+which chats sharing is blocked.
+
+Left out: disappearing messages, messages that were not sent, and, in a chat with sharing
+blocked, photos and videos.
+
+## Privacy
+
+- A hidden chat needs its PIN. The CLI can check a PIN only with `--online`, and exports,
+  lists and searches nothing while it is not known which chats are hidden.
+- The files are not encrypted unless a zip password is set. The app asks for a tick before an
+  end-to-end encrypted chat is exported without one.
+- A zip password uses WinZip's AES-256 format (AE-2), which 7-Zip and WinZip open; the file
+  names inside the zip are not hidden.
+- Everything from a message is escaped. The pages carry a Content-Security-Policy that allows no
+  script and nothing from the network. A sender's web or script file gets `.txt` added to its
+  name, and a program `.bin`.
+
+## Layout
+
+```
+index.html, page-2.html, ...   2000 messages a page
+chat.txt
+chat.json
+media/00001.jpg, 00002-report.pdf, ...
+```
+
+Several chats: `index.html` lists them, and each has these files in `chats/001-<name>/`.
+A folder export is written only into a new or empty folder; a cancelled or failed export is
+removed.
+
+## `chat.json`: `zalor-chat-export`, version 1
+
+`zalor history --json` prints the same document. A change that breaks readers raises the
+version; new fields may appear without it.
+
+```
+{"format":"zalor-chat-export","version":1,"exported":"RFC 3339",
+ "chat":{"id":"u:123"|"g:456"|null,"name":"...","group":false},
+ "messages":[{
+   "id":"server id"|null, "time":"RFC 3339", "time_ms":0, "sender":"name", "mine":false,
+   "system":false, "kind":"text", "text":"...",
+   "reply_to":{"sender":"...","text":"..."},
+   "reactions":[{"icon":"...","count":1,"by":["name"]}],
+   "attachment":{"name":"...","size":0,"duration_ms":0,"path":"media/..."|null,
+                 "missing":false}
+ }]}
+```
+
+`kind` is one of `text`, `image`, `gif`, `video`, `voice`, `file`, `sticker`, `call`, `link`,
+`contact`, `location`, `poll`, `todo`, `notice`, `recalled`, `card`, `unsupported`.
+`reply_to`, `reactions` and `attachment` are absent when there is none. `system` marks lines of
+the app or the server. With initials, ids are `null`. No media address is included.
+
+## Other CLI documents
+
+`zalor chats --json` (`format` `zalor-chats`, version 1) has `source` (`device` or `zalo`) and
+`chats`: `id`, `kind` (`user`, `group`, `self`, `stranger`, `strangers`), `name`, `unread`,
+`marked_unread`, `pinned`, `other_tab`, `hidden`, `last_time_ms`, `last_time`, `last_message`.
+
+`zalor search --json` (`zalor-search`, version 1) has `hits`, newest first: `chat_id`, `group`,
+`chat`, `id`, `time_ms`, `time`, `sender_id`, `sender`, `mine`, `text`.
+
+## Not done
+
+- A message deleted "only for me" before it was loaded can still be in the synced history.
+- Initials replace names of senders, mentions, reactions and system lines, not names that a
+  person typed into a message.
+- A poll is exported as its question and events, without the options and votes.
+- The history of `feat/local-history` is not read yet: it would be another `Source`.

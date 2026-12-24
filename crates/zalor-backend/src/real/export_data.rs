@@ -4,6 +4,7 @@
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use zalo_client::api::GroupMsg;
 use zalo_client::sync2::{HistoryStore, to_group_msg};
 use zalor_model::{ConvId, IncomingMessage};
 use zalor_ui::export_ui::LocalData;
@@ -37,6 +38,11 @@ pub fn synced_messages(data_dir: &Path, uid: &str, conv: &ConvId) -> Vec<Incomin
         .collect();
     messages.sort_by_key(|m| m.ts);
     messages
+}
+
+/// A message of a group's cloud history as the app shows it.
+pub fn from_group_msg(message: &GroupMsg, self_uid: &str) -> IncomingMessage {
+    map::incoming(message, self_uid)
 }
 
 /// The file on this device that holds what is at `url`: a download, else a cached picture.

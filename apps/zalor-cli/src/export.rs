@@ -1,0 +1,273 @@
+//! `zalor export`: the app's chat export from the command line, from what is on this device.
+
+use std::io::{IsTerminal as _, Write as _};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+use anyhow::{Context as _, bail};
+use zalo_client::Transport as _;
+use zalor_export::{
+    Chat, Formats, Include, Options, Target, Watch, is_cancelled, run as write_export,
+    wanted_download,
+};
+use zalor_model::UserId;
+use zalor_model::storage::FilePrefs;
+use zalor_ui::export_ui::UiWords;
+
+use crate::chat::Ctx;
+use crate::cli::{ExportArgs, Format, Language};
+use crate::exit::{EXIT_CANCELLED, EXIT_NOT_FOUND, Failure};
+use crate::local::Local;
+use crate::read::{now_ms, range};
+
+/// Between two downloads.
+const DOWNLOAD_GAP: Duration = Duration::from_secs(1);
+const DOWNLOAD_TIMEOUT: Duration = Duration::from_mins(10);
+/// The hosts of Zalo's media (docs/re/message-types.md §3).
+const MEDIA_HOSTS: [&str; 4] = ["zdn.vn", "zadn.vn", "dlfl.vn", "dlmd.me"];
+
+fn formats(chosen: &[Format]) -> Formats {
+    if chosen.is_empty() {
+        return Formats::default();
+    }
+    Formats {
+        html: chosen.contains(&Format::Html),
+        text: chosen.contains(&Format::Text),
+        json: chosen.contains(&Format::Json),
+    }
+}
+
+fn target(args: &ExportArgs) -> anyhow::Result<Target> {
+    let zip = args
+        .output
+        .extension()
+        .is_some_and(|e| e.eq_ignore_ascii_case("zip"));
+    if !zip {
+        if args.password.is_some() {
+            bail!("only a zip file can have a password: name the output something.zip");
+        }
+        return Ok(Target::Folder(args.output.clone()));
+    }
+    if args.output.exists() {
+        bail!("{} exists already", args.output.display());
+    }
+    Ok(Target::Zip {
+        path: args.output.clone(),
+        password: args.password.clone(),
+    })
+}
+
+/// Whether `url` is a media address an export may fetch: Zalo's own, over HTTPS, not an
+/// encrypted chat's file (this tool cannot decrypt those).
+fn fetchable(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else {
+        return false;
+    };
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    if authority.contains('@') || url.contains("e2esession") {
+        return false;
+    }
+    let host = authority.split(':').next().unwrap_or_default();
+    MEDIA_HOSTS
+        .iter()
+        .any(|h| host.strip_suffix(h).is_some_and(|sub| sub.ends_with('.')))
+}
+
+/// Downloads the missing voice messages and files into `dir`, one at a time. Photos and videos
+/// are left to the app, which knows in which chats sharing is blocked.
+fn download(
+    local: &mut Local,
+    chats: &[Chat],
+    options: &Options,
+    dir: &std::path::Path,
+    cancel: &AtomicBool,
+) -> anyhow::Result<()> {
+    let include = Include {
+        pictures: false,
+        videos: false,
+        ..options.include
+    };
+    let prefs = FilePrefs::default();
+    let mut wanted = Vec::new();
+    for chat in chats {
+        for m in local.history(&chat.id).iter() {
+            let ts = m.ts.millis();
+            if options.from.is_some_and(|f| ts < f) || options.to.is_some_and(|t| ts >= t) {
+                continue;
+            }
+            if let Some((url, _)) = wanted_download(&m.body, include, &prefs, chat.protected)
+                && fetchable(&url)
+                && zalor_export::Source::local_file(local, &url).is_none()
+                && !wanted.contains(&url)
+            {
+                wanted.push(url);
+            }
+        }
+    }
+    if wanted.is_empty() {
+        return Ok(());
+    }
+    let ctx = Ctx::open()?;
+    let runtime = crate::runtime()?;
+    let limit = prefs.auto_download_max_bytes();
+    let total = wanted.len();
+    for (n, url) in wanted.into_iter().enumerate() {
+        if cancel.load(Ordering::Relaxed) {
+            break;
+        }
+        eprintln!("Downloading {} of {total}...", n + 1);
+        let parsed = url.parse().context("a media address")?;
+        let got = runtime.block_on(ctx.client.transport().get_bytes_progress(
+            parsed,
+            DOWNLOAD_TIMEOUT,
+            limit,
+            &|_, _| {},
+        ));
+        match got {
+            Ok((200..=299, bytes)) => {
+                let path = dir.join(n.to_string());
+                std::fs::write(&path, bytes).context("keeping a downloaded file")?;
+                local.fetched.insert(url, path);
+            }
+            // The address is left out of the message: it can open the file.
+            Ok((status, _)) => eprintln!("warning: a file is not available (HTTP {status})"),
+            Err(_) => eprintln!("warning: a file could not be downloaded"),
+        }
+        std::thread::sleep(DOWNLOAD_GAP);
+    }
+    Ok(())
+}
+
+/// Ctrl-C sets the flag instead of ending the process, so that a half export is removed.
+fn cancel_on_ctrl_c() -> Arc<AtomicBool> {
+    let cancel = Arc::new(AtomicBool::new(false));
+    let flag = cancel.clone();
+    std::thread::spawn(move || {
+        if let Ok(runtime) = crate::runtime()
+            && runtime.block_on(tokio::signal::ctrl_c()).is_ok()
+        {
+            flag.store(true, Ordering::Relaxed);
+        }
+    });
+    cancel
+}
+
+fn cancelled() -> anyhow::Error {
+    Failure::err(EXIT_CANCELLED, "Cancelled; nothing was written.")
+}
+
+pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
+    let target = target(args)?;
+    let (from, to) = range(&args.range)?;
+    let mut local = Local::open(&args.access)?;
+    let chats: Vec<Chat> = if args.all {
+        local
+            .chats()?
+            .into_iter()
+            .map(|c| {
+                let (group, id) = crate::local::parts(&c.conv);
+                local.chat(group, id)
+            })
+            .collect::<anyhow::Result<_>>()?
+    } else {
+        args.user
+            .iter()
+            .map(|id| local.chat(false, id))
+            .chain(args.group.iter().map(|id| local.chat(true, id)))
+            .collect::<anyhow::Result<_>>()?
+    };
+    if chats.iter().all(|c| local.history(&c.id).is_empty()) {
+        return Err(Failure::err(
+            EXIT_NOT_FOUND,
+            "No messages of those chats on this device.",
+        ));
+    }
+    let mut options = Options::new(UserId::new(local.uid.as_str()), now_ms());
+    options.formats = formats(&args.format);
+    options.include = Include {
+        pictures: !args.no_pictures,
+        videos: !args.no_videos,
+        voice: !args.no_voice,
+        files: !args.no_files,
+    };
+    options.initials = args.initials;
+    options.from = from;
+    options.to = to;
+    let lang = match args.lang {
+        Some(Language::En) => zalor_ui::Lang::En,
+        Some(Language::Vi) => zalor_ui::Lang::Vi,
+        None => zalor_ui::i18n::detect_system(),
+    };
+    if args.password.is_none() {
+        eprintln!(
+            "Note: the export is not encrypted, not even the messages of end-to-end encrypted \
+             chats."
+        );
+    }
+    let cancel = cancel_on_ctrl_c();
+    let downloads = tempfile::tempdir().context("making a folder for downloads")?;
+    if args.download {
+        download(&mut local, &chats, &options, downloads.path(), &cancel)?;
+        if cancel.load(Ordering::Relaxed) {
+            return Err(cancelled());
+        }
+    }
+    let show = std::io::stderr().is_terminal();
+    let summary = write_export(
+        &local,
+        &UiWords(lang),
+        &chats,
+        &options,
+        &target,
+        Watch {
+            cancel: &cancel,
+            progress: &mut |p| {
+                if show {
+                    eprint!("\r{} messages written", p.done);
+                    drop(std::io::stderr().flush());
+                }
+            },
+        },
+    );
+    if show {
+        eprintln!();
+    }
+    let summary = match summary {
+        Ok(summary) => summary,
+        Err(e) if is_cancelled(&e) => return Err(cancelled()),
+        Err(e) => return Err(e).context("writing the export"),
+    };
+    println!(
+        "{} message(s) of {} chat(s) and {} file(s) written to {}",
+        summary.messages,
+        chats.len(),
+        summary.media,
+        args.output.display()
+    );
+    if summary.missing > 0 {
+        println!("{} file(s) are not on this device.", summary.missing);
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_zalos_media_is_fetched() {
+        assert!(fetchable("https://f1.zdn.vn/a.jpg"));
+        assert!(fetchable("https://x.dlfl.vn:443/a?b=1"));
+        for no in [
+            "http://f1.zdn.vn/a",
+            "https://zdn.vn.evil.example/a",
+            "https://evilzdn.vn/a",
+            "https://evil.example/?u=.zdn.vn",
+            "https://f.zdn.vn@evil.example/a",
+            "https://f.zdn.vn/a?e2esession=k",
+        ] {
+            assert!(!fetchable(no), "{no}");
+        }
+    }
+}
