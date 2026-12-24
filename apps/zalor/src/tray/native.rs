@@ -121,6 +121,7 @@ pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box
     match build(actions) {
         Ok(tray) => {
             log::info!("tray icon created");
+            presence.set(true);
             Some(Box::new(tray))
         }
         Err(e) => {

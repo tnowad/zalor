@@ -160,7 +160,10 @@ impl ksni::Tray for Sni {
     }
 
     fn watcher_offline(&self, reason: OfflineReason) -> bool {
-        log::warn!("tray host went away ({reason:?}); close-to-tray is off until it returns");
+        log::warn!(
+            "no tray host ({reason:?}); close-to-tray is off until there is one (on GNOME, \
+             install the AppIndicator extension)"
+        );
         self.presence.set(false);
         true
     }
@@ -191,13 +194,14 @@ pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box
         actions,
         presence: presence.clone(),
     };
-    let handle = match sni.spawn() {
+    // Says so below if there turns out to be no host (`watcher_offline`, during `spawn`).
+    presence.set(true);
+    // Started at login, zalor can be up before the panel: stay registered for when it comes.
+    let handle = match sni.assume_sni_available(true).spawn() {
         Ok(handle) => handle,
         Err(e) => {
-            log::warn!(
-                "no system tray ({e}); on GNOME, install the AppIndicator extension. \
-                 Running without a tray icon."
-            );
+            log::warn!("no system tray ({e}); running without a tray icon");
+            presence.set(false);
             return None;
         }
     };
@@ -221,8 +225,9 @@ pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box
         });
     if let Err(e) = spawned {
         log::warn!("cannot start the tray update thread: {e}");
+        presence.set(false);
         return None;
     }
-    log::info!("tray icon registered (StatusNotifierItem)");
+    log::info!("tray icon set up (StatusNotifierItem)");
     Some(Box::new(KsniTray { tx }))
 }

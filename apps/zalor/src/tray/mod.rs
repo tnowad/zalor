@@ -2,8 +2,8 @@
 //!
 //! - Linux: `ksni` (`StatusNotifierItem` over zbus, no GTK). KDE, Xfce, Cinnamon, most tiling
 //!   bars and GNOME with the `AppIndicator` extension show it. Without a `StatusNotifierWatcher` (plain
-//!   GNOME), starting it fails and the app runs without a tray; close-to-tray is then off, so the
-//!   window cannot be lost.
+//!   GNOME, or a panel that is not up yet) the app runs without an icon until one appears;
+//!   close-to-tray is off meanwhile, so the window cannot be lost.
 //! - Windows and macOS: `tray-icon`, created on the main thread once the event loop runs (macOS
 //!   requires that), with menu events forwarded from its global handler.
 //!
@@ -224,11 +224,10 @@ impl TrayPresence {
     }
 }
 
-/// Starts the platform tray. Returns `None` (after logging why) when there is no tray host.
+/// Starts the platform tray. Returns `None` (after logging why) when there cannot be one.
+/// `presence` says whether a host shows the icon now: on Linux one may come later.
 pub fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
-    let tray = platform::start(actions, presence);
-    presence.set(tray.is_some());
-    tray
+    platform::start(actions, presence)
 }
 
 /// Zalo blue.
@@ -519,5 +518,50 @@ mod tests {
         // The badge sits in the top right.
         assert_eq!(pixel(&badged, size, 25, 6), RED);
         assert_ne!(pixel(&plain, size, 25, 6), RED);
+    }
+
+    /// zalor started at login can be up before the panel that hosts tray icons.
+    #[cfg(target_os = "linux")]
+    #[test]
+    #[ignore = "needs a private session bus: dbus-run-session"]
+    fn the_icon_appears_when_the_tray_host_starts_late() {
+        use std::time::Duration;
+
+        struct Watcher;
+        #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
+        impl Watcher {
+            #[expect(clippy::unused_self, reason = "a D-Bus method")]
+            fn register_status_notifier_item(&self, service: &str) {
+                log::debug!("{service} registered");
+            }
+        }
+
+        // dbus-run-session makes its socket under /tmp; a user's own bus does not.
+        assert!(
+            std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
+            "refusing to run on a session bus that is not private"
+        );
+        let (shell, _requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+        let actions = TrayActions {
+            shell,
+            settings: SharedSettings::new(crate::settings::Settings::default(), None),
+        };
+        let presence = TrayPresence::default();
+        let tray = start(actions, &presence);
+        assert!(tray.is_some(), "the icon waits for a host");
+        assert!(!presence.get(), "nothing shows it yet");
+
+        let _host = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.serve_at("/StatusNotifierWatcher", Watcher))
+            .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
+            .and_then(zbus::blocking::connection::Builder::build)
+            .unwrap();
+        for _ in 0..100 {
+            if presence.get() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(presence.get());
     }
 }

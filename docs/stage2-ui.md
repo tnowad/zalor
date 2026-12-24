@@ -497,7 +497,8 @@ What exists now, and where it departs from §4.
     `craft-settings`.
   - Tray (`tray/`): `ksni` (zbus, no GTK) on Linux, `tray-icon` on Windows and macOS. Show/Hide,
     unread count from `State::total_unread`, the three settings as checkmarks, Quit. Without a
-    tray host (GNOME without AppIndicator) the app logs it and close-to-tray turns itself off.
+    tray host (GNOME without AppIndicator) the app logs it and close-to-tray turns itself off; a host that
+    appears later (a panel still starting at login) gets the icon.
   - Notifications (`notify/`): `notify-rust` 4.18 (the last release on zbus 5, shared with
     accesskit and ksni) on a worker thread, only while the window is unfocused or hidden, with
     per-conversation coalescing and a burst limit. Clicking opens the conversation on Linux only.
