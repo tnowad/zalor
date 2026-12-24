@@ -100,9 +100,9 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Unread-only filter / "unread messages" quick view — ✅ — "Unread" in the Labels dropdown, combines with a label; the open chat stays listed — — STR_UNREAD_LABEL (FilterSrcType.UNREAD)
 - [ ] Open a conversation in its own window (child window) — ❌ — one window, one open chat — L — STR_ACTIVE_IN_NEW_WINDOW @16405292
 - [ ] Suggested / recent conversations (suggestconvers, recent search list) — 🟡 — recent searches done (section 8); `suggestconvers/list` (the PC's "night chat" suggestions, `getNightChat`) not built: no capture of its answer — S — `/api/suggestconvers/list`; STR_RECENT_SEARCH @13650869
-- [ ] Broadcast a message to many people or a label — ❌ — limits and per-recipient failure handling — M — STR_BROADCAST_*, Modal BROADCAST_COMPSE @4561614, BROADCAST_RESEND
+- [ ] Broadcast a message to many people or a label — ⛔ — a zBusiness package feature: off unless the server turns on `broadcast_msg` and `broadcast.isEnable` (off by default), with its recipient and frequency limits; not offered to a plain account — — STR_BROADCAST_*, Modal BROADCAST_COMPSE, `canBroadcast`
 - [x] Notification center tab (mentions, reactions) — ✅ — the "Mention" and "Emotion" chips under the focused search box open it (`noti_center.rs`); important / urgent messages are not listed — — STR_EMOTE_NOTIFICATION_TAB @13452179
-- [ ] Hide the "muted conversations" banner and other banner toggles — ❌ — — S — STR_HIDE_MUTE_BANNER
+- [ ] Hide the "muted conversations" banner and other banner toggles — ⛔ — 26.12.10 has only the string (lang files); no code uses it, and zalor shows no such banner — — STR_HIDE_MUTE_BANNER
 - [x] Connection banners (offline, reconnecting, cancel sync, client stopped) — ✅ — — — STR_ERR_* banners
 
 ## 3. Message types (how they are shown)
