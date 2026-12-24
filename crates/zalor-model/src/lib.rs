@@ -26,6 +26,29 @@ pub mod todo;
 mod window;
 
 // The modules live in feature folders; each keeps its path at the crate root.
+//
+// Some small modules were folded into a neighbour. Their old paths stay, with only what they
+// used to hold.
+/// Working-time statistics, from [`auto_reply`].
+pub mod busy {
+    pub use crate::chat::auto_reply::{BusyChat, BusyStats};
+}
+/// The buttons of an action card, from [`template`].
+pub mod card_action {
+    pub use crate::message::template::{CardAction, QuickReply};
+}
+/// What creating a group allows, from [`group_admin`].
+pub mod group_create {
+    pub use crate::group::admin::{INVALID_NAME_CHARS, MAX_NAME_CHARS, MIN_MEMBERS, NewGroup};
+}
+/// What disappearing messages keep from leaving a chat, from [`vanish`].
+pub mod sharing {
+    pub use crate::chat::vanish::{SharingEvent, protected};
+}
+/// The text of a voice message, from [`translate`].
+pub mod voice_text {
+    pub use crate::message::translate::VoiceText;
+}
 pub use account::app_lock;
 pub use account::catalog;
 pub use account::e2ee;
@@ -34,7 +57,6 @@ pub use account::my_profile;
 pub use account::password_login;
 pub use account::privacy;
 use account::security as account_security;
-pub use chat::auto_reply as busy;
 pub use chat::auto_reply;
 pub use chat::drafts;
 pub use chat::list_actions;
@@ -45,10 +67,8 @@ pub use chat::search;
 pub use chat::search_filter;
 pub use chat::segments;
 pub use chat::starred;
-pub use chat::vanish as sharing;
 pub use chat::vanish;
 pub use group::admin as group_admin;
-pub use group::admin as group_create;
 pub use group::invite as group_invite;
 pub use group::stats as group_stats;
 pub use group::tools as group_tools;
@@ -73,9 +93,7 @@ use message::pins;
 pub use message::quick;
 use message::reactions;
 pub use message::recall;
-pub use message::template as card_action;
 pub use message::template;
-pub use message::translate as voice_text;
 pub use message::translate;
 pub use message::urgency;
 
@@ -158,10 +176,10 @@ pub use urgency::{Urgency, UrgencyConfig, UrgencyRefused};
 pub use vanish::{TtlChange, Vanish, VanishCommand, VanishEvent};
 pub use video::{VideoFeed, VideoImage, VideoSource};
 pub use viewer::ViewerPicture;
+pub use voice_text::VoiceText;
 pub use window::MessageWindow;
 
 #[cfg(test)]
 mod redaction_tests;
 #[cfg(test)]
 mod tests;
-pub use voice_text::VoiceText;

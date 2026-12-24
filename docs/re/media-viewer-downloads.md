@@ -82,7 +82,7 @@ bundle shows no code that writes a rotated copy, but this was not traced to the 
 ### What zalor does
 
 - Model: `ClientEvent::FileProgress` / `MediaProgress` / `FileCancelled`, `Command::CancelDownload`
-  (`crates/zalor-model/src/event.rs`), `State::transfer(url)` for every kind (file, photo or
+  (`crates/zalor-model/src/event.rs`, `event/command.rs`), `State::transfer(url)` for every kind (file, photo or
   voice by `request_media`, video by `request_video`), `State::cancel_download`, `State::download_cancelled`
   (`state/media/transfer.rs`, `media/transfer.rs`).
 - Backend (`crates/zalor-backend/src/real/files.rs`, `mod.rs`): `Transport::get_bytes_progress` streams the

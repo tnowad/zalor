@@ -16,6 +16,7 @@ mod top_members_tests;
 mod call_group;
 pub(crate) mod contacts;
 mod my_profile;
+pub(crate) mod presence;
 mod snapshot;
 mod todo;
 #[cfg(test)]
@@ -41,7 +42,6 @@ pub use chat::list_actions::SendState;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;
 use message::msg_actions;
-pub(crate) mod presence;
 use presence::Presence;
 
 /// Messages requested per history page.
