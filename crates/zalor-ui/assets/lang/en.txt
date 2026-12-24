@@ -1490,3 +1490,4 @@ voice_text.convert = Convert to text
 voice_text.loading = Loading
 voice_text.retry = An error occurred. Try again.
 voice_text.failed = Can't convert voice message to text.
+parts.on_device = Available on device

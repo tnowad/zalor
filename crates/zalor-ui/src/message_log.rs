@@ -3191,7 +3191,16 @@ fn paint_file_card(
             .url
             .as_deref()
             .and_then(|u| crate::transfer_ui::status_line(state, u))
-            .unwrap_or_else(|| parts::file_detail(a));
+            .unwrap_or_else(|| {
+                let detail = parts::file_detail(a);
+                // PC `STR_FILE_DOWNLOAD_SUCCESS_STATUS`, for what was saved or opened.
+                match &a.url {
+                    Some(u) if state.downloaded_path(u).is_some() => {
+                        format!("{detail} · {}", t("parts.on_device"))
+                    }
+                    _ => detail,
+                }
+            });
         let detail = painter.text(
             Pos2::new(text_left, rect.max.y - 4.0),
             Align2::LEFT_BOTTOM,

@@ -117,18 +117,18 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Doodle — ✅ — shown as a photo — — `chat.doodle`
 - [x] GIF messages — ✅ — plays in the bubble at once and forever, over the still frame (`gif_anim`) — — `chat.gif`; docs/re/gif.md
 - [x] Video messages, in-app playback (H.264 + AAC, controls bar, full screen, seek, volume) — ✅ — `zalor-video` — — `chat.video.msg`; STR_VIDEO_INLINE_FULLSCREEN @2075410
-- [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player — S — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
+- [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player; autoplay means downloading every visible video unasked and keeping a decoder per visible row, which `zalor-video` (one player, in its own window) is not built for — M — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
 - [x] Voice messages (AAC, M4A, Ogg Opus playback, waveform-less bar) — ✅ — `zalor-audio` — — `chat.voice`
 - [ ] AMR voice messages — ⛔ — no permissive pure-Rust AMR decoder; falls back to "open in system player" — — docs/re/message-actions.md §7
 - [x] Voice-to-text on a voice message — ✅ — "Aa" button on the voice card, the text under it; `POST /api/aifeatures/voice2text` and the `voice2text`/`convert_finish` control, unverified live; an end-to-end encrypted recording cannot be converted, and there is no onboarding tip or re-upload of an expired recording — — STR_VOICE_TO_TEXT_* @19776153
 - [x] Files (icon, name, size, download, open, save as, show in folder, open with) — ✅ — `files/` — — `share.file`
 - [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
-- [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — 🟡 — a file or voice message whose download answers 404 shows "File is expired" / "Voice message expired" without a download button; no "available on device" or auto-downloaded label, zCloud states are paid-only — S — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
+- [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — 🟡 — "File is expired" / "Voice message expired" without a download button once a download answers 404; "Available on device" on a file saved or opened this session (not one fetched ahead or in an earlier run); no "Automatically downloading" label; zCloud states are paid-only — S — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
 - [x] Expired photo / video placeholder ("content unavailable on this device") — ✅ — once a fetch answers 404/410: "Photo unavailable" / "Video unavailable on device" with the explanation on hover; known only after the first try (`state/expired.rs`) — — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
 - [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack — — `chat.sticker`; docs/re/sticker.md
 - [x] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — ✅ — a click on a received sticker or a sticker-set card opens the pack dialog — — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
 - [x] Link preview card (title, description, thumb, site) — ✅ — `recommened.link` — — `chat.recommended`
-- [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card — M — STR_SETTING_MSG_YOUTUBE @8642340
+- [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card that opens the browser; these sites only play in their own web player (an iframe in the PC), and zalor embeds no browser engine — M — STR_SETTING_MSG_YOUTUBE @8642340
 - [x] Contact (name card) message — ✅ — add friend / chat buttons — — `recommened.user`; STR_CONTACT_CARD_*
 - [x] Location message (map link, static thumb) — ✅ — opens OpenStreetMap — — `chat.location.new`
 - [ ] Bank card message (from the web card) — 🟡 — shown as a card when it arrives as a web card, otherwise as a link — S — STR_BANK_ACCOUNT_*, `chat.webcontent`
