@@ -65,6 +65,7 @@ where
     let rate = cfg.sample_rate();
     let channels = usize::from(cfg.channels());
     let mut scratch: Vec<f32> = Vec::new();
+    let failed = Arc::clone(&feed);
     device
         .build_output_stream::<T, _, _>(
             cfg.config(),
@@ -75,7 +76,16 @@ where
                     *d = T::from_sample(*s);
                 }
             },
-            |e| log::warn!("voice playback: {e}"),
+            move |e| {
+                log::warn!("voice playback: {e}");
+                // The stream is dead (on Android, any headset plugged or unplugged).
+                if matches!(
+                    e.kind(),
+                    cpal::ErrorKind::DeviceNotAvailable | cpal::ErrorKind::StreamInvalidated
+                ) {
+                    failed.lose_output();
+                }
+            },
             Some(OPEN_TIMEOUT),
         )
         .map_err(dev_err)

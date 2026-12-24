@@ -155,6 +155,10 @@ impl VideoPlayer {
 
     /// Call every UI frame: stops the sound when the video ended.
     pub fn poll(&mut self) {
+        // The sound device went away: the picture stops with the sound, and play resumes both.
+        if self.feed.as_ref().is_some_and(|f| f.output_lost()) && self.is_playing() {
+            self.pause();
+        }
         if self.ended() || self.error().is_some() {
             self.audio.pause();
             self.shared.playing.store(false, Ordering::SeqCst);

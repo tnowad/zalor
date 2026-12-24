@@ -8,6 +8,8 @@
 
 mod gallery;
 mod live;
+mod media;
+mod platform;
 
 use std::time::Duration;
 
@@ -64,6 +66,11 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     }
     let gallery_app = app.clone();
     set_qr_saver(Box::new(move |png| gallery::save_png(&gallery_app, png)));
+    if let Err(e) = media::install(&app) {
+        log::error!("audio and camera are unavailable: {e}");
+    }
+
+    platform::install(&app);
 
     let waker = Waker::new();
     let video = VideoFeed::new();
