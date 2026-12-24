@@ -294,9 +294,8 @@ impl AppLock {
             }
             Who::Unknown => {
                 // Still restoring the session (wait a little), or signed out (nothing to hide).
-                if (self.awaiting && time - started > AWAIT_SECS) || (!self.awaiting && self.locked)
-                {
-                    self.awaiting = false;
+                // Still awaited after the wait: an account that turns up late is locked too.
+                if self.locked && (!self.awaiting || time - started > AWAIT_SECS) {
                     self.set_locked(false);
                 }
             }
@@ -832,6 +831,9 @@ mod tests {
         assert!(lock.is_locked());
         lock.sync(Who::Unknown, &store, 10.0 + AWAIT_SECS + 1.0);
         assert!(!lock.is_locked());
+        // A session that takes longer to restore than that still comes up locked.
+        lock.sync(Who::SignedIn("42"), &store, 100.0);
+        assert!(lock.is_locked());
     }
 
     #[test]
