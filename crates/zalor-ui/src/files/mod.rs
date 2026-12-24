@@ -205,6 +205,7 @@ fn read_image(path: &Path) -> Result<egui::ColorImage, String> {
 }
 
 /// The native save dialog on a thread (empty answer when cancelled), starting in the last folder.
+#[cfg(not(target_os = "android"))]
 fn spawn_save(name: &str) -> Receiver<SaveAnswer> {
     let (tx, rx) = mpsc::channel();
     let name = name.to_owned();
@@ -223,6 +224,12 @@ fn spawn_save(name: &str) -> Receiver<SaveAnswer> {
         log::warn!("cannot open the save dialog: {e}");
     }
     rx
+}
+
+/// No save dialog on Android yet: the receiver is disconnected, so the request is dropped.
+#[cfg(target_os = "android")]
+fn spawn_save(_name: &str) -> Receiver<SaveAnswer> {
+    mpsc::channel().1
 }
 
 #[cfg(test)]

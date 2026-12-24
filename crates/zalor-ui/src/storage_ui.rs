@@ -47,7 +47,7 @@ pub(crate) struct PageState {
 
 impl PageState {
     /// Opens the folder dialog on its own thread; the answer arrives in [`Self::poll_folder`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn pick_folder(&mut self, ctx: &egui::Context, start: Option<&str>) {
         if self.folder.is_some() {
             return;
@@ -70,8 +70,8 @@ impl PageState {
         }
     }
 
-    #[cfg(target_arch = "wasm32")]
-    #[expect(clippy::unused_self, reason = "the web has no folder dialog")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+    #[expect(clippy::unused_self, reason = "no folder dialog on the web or Android")]
     fn pick_folder(&mut self, _ctx: &egui::Context, _start: Option<&str>) {}
 
     fn poll_folder(&mut self) -> Option<PathBuf> {

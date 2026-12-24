@@ -63,7 +63,7 @@ pub const ARCHIVE_EXTENSION: &str = "zalorbak";
 
 impl SettingsState {
     /// Opens a native file dialog on its own thread; the answer arrives in [`Self::poll`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn pick(&mut self, ctx: &egui::Context, what: Pick) {
         if self.pending.is_some() {
             return;
@@ -99,10 +99,10 @@ impl SettingsState {
     }
 
     /// No native file dialog on the web: nothing to open.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     #[expect(
         clippy::unused_self,
-        reason = "matches the native signature; the web has no dialog"
+        reason = "matches the native signature; no dialog on the web or Android"
     )]
     fn pick(&mut self, _ctx: &egui::Context, _what: Pick) {}
 
