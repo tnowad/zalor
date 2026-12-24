@@ -17,6 +17,7 @@
 //! Realtime controls from the account's other devices: `pinned_convers`, `archived_chat`,
 //! `mark_unread`, `label_convers` and `hidden_chat`.
 
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use zalo_client::Transport;
@@ -637,35 +638,58 @@ fn stored_hits(
         }),
         None => run(&mut SearchIndex::new()).0,
     };
-    let mut hits = Vec::new();
+    hits_of(stored, &found, uid, now_ms)
+}
+
+/// The messages of `found` in the stored conversations, in the order found. Each conversation
+/// with a hit is converted and walked once, however many hits it has.
+fn hits_of(
+    stored: &[StoredConversation],
+    found: &[search_index::Found],
+    uid: &str,
+    now_ms: u64,
+) -> Vec<StoredHit> {
+    let mut wanted: HashMap<(bool, &str), HashSet<&str>> = HashMap::new();
     for f in found {
-        let Some(s) = stored
-            .iter()
-            .find(|s| s.group == f.group && s.thread_id == f.thread)
-        else {
-            continue;
-        };
-        // The index is only rebuilt when a stored conversation changes, so a message whose
-        // time ran out since is left out here (disappearing messages leave search too).
-        let Some(m) = s
-            .messages
-            .iter()
-            .find(|m| m.key() == f.key && !m.vanished(&[], now_ms))
-        else {
-            continue;
-        };
-        let kind = if s.group {
-            ThreadKind::Group
-        } else {
-            ThreadKind::User
-        };
-        let g = zalo_client::sync2::to_group_msg(&s.to_synced(), m, uid);
-        hits.push(StoredHit {
-            conv: map::conv_id(kind, &s.thread_id),
-            message: map::incoming(&g, uid),
-        });
+        wanted
+            .entry((f.group, f.thread.as_str()))
+            .or_default()
+            .insert(f.key.as_str());
     }
-    hits
+    let mut at = HashMap::new();
+    for s in stored {
+        let conv = (s.group, s.thread_id.as_str());
+        let Some(keys) = wanted.remove(&conv) else {
+            continue;
+        };
+        let synced = s.to_synced();
+        for m in &s.messages {
+            let Some(&key) = keys.get(m.key().as_str()) else {
+                continue;
+            };
+            // The index is only rebuilt when a stored conversation changes, so a message whose
+            // time ran out since is left out here (disappearing messages leave search too).
+            if !m.vanished(&[], now_ms) {
+                at.entry((conv, key))
+                    .or_insert_with(|| zalo_client::sync2::to_group_msg(&synced, m, uid));
+            }
+        }
+    }
+    found
+        .iter()
+        .filter_map(|f| {
+            let g = at.get(&((f.group, f.thread.as_str()), f.key.as_str()))?;
+            let kind = if f.group {
+                ThreadKind::Group
+            } else {
+                ThreadKind::User
+            };
+            Some(StoredHit {
+                conv: map::conv_id(kind, &f.thread),
+                message: map::incoming(g, uid),
+            })
+        })
+        .collect()
 }
 
 // ---- other devices ------------------------------------------------------------------------------
@@ -816,4 +840,54 @@ pub(in crate::real) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>) {
     row_sync::after_load(live);
     let live = live.clone();
     tokio::spawn(async move { load_labels(&live).await });
+}
+
+#[cfg(test)]
+mod stored_search_tests {
+    use super::*;
+    use zalo_client::sync2::SyncedMessage;
+
+    fn stored(thread: &str, texts: &[(u64, &str)]) -> StoredConversation {
+        StoredConversation {
+            version: 1,
+            group: false,
+            thread_id: thread.into(),
+            partition: String::new(),
+            global_id: String::new(),
+            last_ts: 100,
+            synced_at: 1,
+            responded_by_me: true,
+            messages: texts
+                .iter()
+                .map(|&(ts, text)| SyncedMessage {
+                    msg_id: ts.to_string(),
+                    cli_msg_id: ts.to_string(),
+                    uid_from: Some(thread.into()),
+                    sender_gid: String::new(),
+                    ts,
+                    msg_type: 1,
+                    status: 3,
+                    content: text.into(),
+                    meta: None,
+                })
+                .collect(),
+        }
+    }
+
+    /// Several hits in one conversation, between hits of another: newest first, each in its
+    /// own conversation.
+    #[test]
+    fn hits_of_several_conversations_keep_their_order() {
+        let stored = [
+            stored("1", &[(10, "báo cáo a"), (30, "báo cáo c"), (40, "khác")]),
+            stored("2", &[(20, "báo cáo b")]),
+        ];
+        let q = Query::new("bao cao").unwrap();
+        let hits: Vec<(String, u64)> = stored_hits(None, "me", &stored, &q)
+            .into_iter()
+            .map(|h| (h.conv.to_string(), h.message.ts.0.unsigned_abs()))
+            .collect();
+        let expected = [("u:1", 30), ("u:2", 20), ("u:1", 10)].map(|(c, t)| (c.to_owned(), t));
+        assert_eq!(hits, expected);
+    }
 }
