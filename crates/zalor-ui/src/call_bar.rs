@@ -10,7 +10,7 @@ use crate::i18n::{t, tf};
 use egui::{Button, Color32, RichText, TextureHandle, Ui, vec2};
 use zalor_model::{Call, CallLink, CallPhase, ScreenSource, State, Timestamp, format_duration};
 
-use crate::{avatar, icons, modal, theme, touch_mode};
+use crate::{avatar, icons, input_mode, modal, theme};
 
 /// What the user asked for in the call bar.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -120,7 +120,7 @@ pub(crate) fn filled(text: &str, fill: Color32) -> Button<'static> {
 
 /// [`filled`], tall enough for a finger on a touchscreen.
 fn call_button(ui: &Ui, text: &str, fill: Color32) -> Button<'static> {
-    filled(text, fill).min_size(vec2(96.0, touch_mode::target(ui.ctx(), 32.0)))
+    filled(text, fill).min_size(vec2(96.0, input_mode::target(ui.ctx(), 32.0)))
 }
 
 /// Draws the call UI for `call`: the incoming-call prompt as a modal, otherwise the in-call bar
@@ -276,7 +276,7 @@ fn strip(ui: &mut Ui, id: &'static str, body: impl FnOnce(&mut Ui, bool)) {
 fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui)) {
     if narrow {
         ui.horizontal_wrapped(text);
-        let row = egui::vec2(ui.available_width(), touch_mode::target(ui.ctx(), 30.0));
+        let row = egui::vec2(ui.available_width(), input_mode::target(ui.ctx(), 30.0));
         let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
         ui.allocate_ui_with_layout(row, layout, buttons);
     } else {
@@ -389,7 +389,7 @@ fn incoming(
                     let width = buttons * each + (buttons - 1.0) * gap;
                     ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
                     ui.spacing_mut().item_spacing.x = gap;
-                    let size = vec2(each, touch_mode::target(ui.ctx(), 32.0));
+                    let size = vec2(each, input_mode::target(ui.ctx(), 32.0));
                     let button = |text: &str, fill| filled(text, fill).min_size(size);
                     if ui.add(button(t("call.decline"), RED)).clicked() {
                         action = Some(CallAction::Decline);

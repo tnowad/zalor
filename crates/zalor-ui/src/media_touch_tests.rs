@@ -14,7 +14,7 @@ use zalor_video::testing::{TempClip, sample_clip};
 use crate::call_bar::{self, CallAction};
 use crate::image_viewer::{self, ViewerItem};
 use crate::video_view::VideoView;
-use crate::{icons, media, touch_mode, video_viewer};
+use crate::{icons, input_mode, media, video_viewer};
 
 const SIZES: [Vec2; 5] = [
     vec2(320.0, 568.0),
@@ -156,6 +156,9 @@ impl Photos {
             assert!(Instant::now() < end, "the pictures never decoded");
             std::thread::sleep(Duration::from_millis(5));
         }
+        // The finger that opens it, on the chat: the mode switches once it has lifted.
+        screen.run(down(pos2(5.0, 5.0)), &mut |_| {});
+        screen.run(up(pos2(5.0, 5.0)), &mut |_| {});
         image_viewer::open(&screen.ctx, items, 1);
         let photos = Self { screen, state };
         photos.idle(2);
@@ -402,6 +405,8 @@ fn a_mouse_drag_still_pans_and_keeps_its_sizes() {
     let photos = Photos::new(vec2(1280.0, 800.0));
     let from = pos2(640.0, 400.0);
     let by = vec2(-200.0, 0.0);
+    // A mouse is seen moving before it presses.
+    photos.run(vec![Event::PointerMoved(from)]);
     photos.run(vec![Event::PointerMoved(from), button(from, true)]);
     photos.run(vec![Event::PointerMoved(from + by / 2.0)]);
     photos.run(vec![Event::PointerMoved(from + by)]);
@@ -409,7 +414,7 @@ fn a_mouse_drag_still_pans_and_keeps_its_sizes() {
     let (index, _, pan, _) = photos.view();
     assert_eq!(index, 1);
     assert!((pan - by).length() < 1.0, "{pan:?}");
-    assert!(!touch_mode::active(&photos.screen.ctx));
+    assert!(!input_mode::is_touch(&photos.screen.ctx));
 }
 
 #[test]
@@ -418,18 +423,18 @@ fn a_finger_gets_44_points_and_a_mouse_takes_over_again() {
     let mut size = 0.0;
     let pos = pos2(10.0, 10.0);
     screen.run(down(pos), &mut |ui| {
-        size = touch_mode::target(ui.ctx(), 32.0);
+        size = input_mode::target(ui.ctx(), 32.0);
     });
-    assert_eq!(size, 44.0);
+    assert_eq!(size, 32.0, "nothing grows under a finger");
     screen.run(up(pos), &mut |ui| {
-        size = touch_mode::target(ui.ctx(), 32.0);
+        size = input_mode::target(ui.ctx(), 32.0);
     });
     screen.run(Vec::new(), &mut |ui| {
-        size = touch_mode::target(ui.ctx(), 32.0);
+        size = input_mode::target(ui.ctx(), 32.0);
     });
     assert_eq!(size, 44.0, "remembered between events");
     screen.run(vec![Event::PointerMoved(pos)], &mut |ui| {
-        size = touch_mode::target(ui.ctx(), 32.0);
+        size = input_mode::target(ui.ctx(), 32.0);
     });
     assert_eq!(size, 32.0);
 }
@@ -704,7 +709,11 @@ fn a_cancelled_touch_does_not_spoil_the_next_one() {
         photos.run(both);
         photos.idle(2);
         photos.drag(centre, vec2(-120.0, 0.0));
-        assert_eq!(photos.view().0, 0, "{size:?}: the swipe after a cancelled pinch");
+        assert_eq!(
+            photos.view().0,
+            0,
+            "{size:?}: the swipe after a cancelled pinch"
+        );
     }
 }
 

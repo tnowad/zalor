@@ -151,7 +151,6 @@ mod time_fmt;
 mod todo_ui;
 mod tokens;
 mod tools_menu;
-mod touch_mode;
 #[cfg(test)]
 mod transfer_tests;
 mod transfer_ui;

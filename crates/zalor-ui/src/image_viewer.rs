@@ -24,7 +24,7 @@ use zalor_model::{ConvId, MsgId, State};
 
 use crate::swipe::{self, Direction, Swipe};
 use crate::transfer_ui::icons as xicons;
-use crate::{icons, media, theme, touch_mode};
+use crate::{icons, input_mode, media, theme};
 
 /// Where a picture came from: the message, for forwarding, jumping to it and the sender line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -746,7 +746,7 @@ fn shares(salt: &str) -> bool {
 )]
 pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
     // Before anything else: it remembers what the last input was.
-    let touch = touch_mode::active(ctx);
+    let touch = input_mode::is_touch(ctx);
     let mut v = viewer(ctx)?;
     let mut action = None;
     let mut closed = false;
@@ -769,7 +769,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             let multi = v.items.len() > 1;
             let strip_h = if multi && strip_on { THUMB + 20.0 } else { 0.0 };
             let area = picture_area(screen, strip_h, touch);
-            let size = touch_mode::target(ctx, BUTTON);
+            let size = input_mode::target(ctx, BUTTON);
             let mut want = None::<&'static str>;
 
             // Input: keys, wheel zoom, drag to pan.
@@ -1019,7 +1019,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     item.origin.is_some(),
                 ));
                 entries.retain(|(_, _, salt)| !(blocked && shares(salt)));
-                let row_h = touch_mode::target(ctx, MENU_ROW);
+                let row_h = input_mode::target(ctx, MENU_ROW);
                 want = menu_panel(ui, screen, more, &entries, row_h).or(want);
             }
 
@@ -1044,7 +1044,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 let codes = crate::qr_scan::found(ctx, &item.url);
                 if !codes.is_empty() {
                     let above_footer = screen.max.y - FOOTER - strip_h;
-                    let height = touch_mode::target(ctx, 34.0);
+                    let height = input_mode::target(ctx, 34.0);
                     let at = Rect::from_center_size(
                         Pos2::new(area.center().x, area.max.y.min(above_footer) - 24.0),
                         vec2(220.0, height),

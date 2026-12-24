@@ -28,7 +28,7 @@ use zalor_video::VideoPlayer;
 use crate::i18n::{t, tf};
 use crate::image_viewer::{BUTTON, button, id};
 use crate::swipe::{self, Direction, Swipe};
-use crate::{icons, theme, touch_mode};
+use crate::{icons, input_mode, theme};
 
 /// What the overlay asks the app to do.
 #[derive(Clone, PartialEq)]
@@ -473,8 +473,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
     }
 
     let screen = ctx.content_rect();
-    let touch = touch_mode::active(ctx);
-    let size = touch_mode::target(ctx, BUTTON);
+    let touch = input_mode::is_touch(ctx);
+    let size = input_mode::target(ctx, BUTTON);
     let lay = layout_for(screen, size, touch);
     // Upload the newest picture.
     if let Some(p) = &s.player
@@ -608,7 +608,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 );
                 // Beside where it was, or centred where that would leave a narrow window.
                 let left = if screen.width() < 400.0 { 0.0 } else { -96.0 };
-                let height = touch_mode::target(ctx, 32.0);
+                let height = input_mode::target(ctx, 32.0);
                 let retry = Rect::from_center_size(centre + vec2(left, 28.0), vec2(160.0, height));
                 if text_button(ui, retry, t("video.retry"), "retry")
                     && let Some(c) = state.request_video(&s.url)
@@ -667,7 +667,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     }
                 }
                 // The PC lets the user cancel a download; here it also closes the overlay.
-                let height = touch_mode::target(ctx, 32.0);
+                let height = input_mode::target(ctx, 32.0);
                 let cancel = Rect::from_center_size(centre + vec2(0.0, 80.0), vec2(120.0, height));
                 if text_button(ui, cancel, t("common.cancel"), "video-cancel") {
                     closed = true;

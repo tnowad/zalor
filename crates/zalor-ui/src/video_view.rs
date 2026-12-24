@@ -23,7 +23,7 @@ use zalor_model::{
 };
 
 use crate::call_bar::{self, CallAction, RED, filled};
-use crate::{avatar, icons, modal, theme, touch_mode};
+use crate::{avatar, icons, input_mode, modal, theme};
 
 /// Height of the control row at the bottom of the stage.
 pub const CONTROLS_HEIGHT: f32 = 64.0;
@@ -669,7 +669,7 @@ impl VideoView {
             return None;
         }
         let (label, snapshot) = self.views(call)?;
-        let height = touch_mode::target(ui.ctx(), 26.0);
+        let height = input_mode::target(ui.ctx(), 26.0);
         let rect = Rect::from_min_max(
             pos2(stage.max.x - 300.0, stage.min.y + MARGIN),
             pos2(stage.max.x - MARGIN, stage.min.y + MARGIN + height + 2.0),
@@ -694,7 +694,7 @@ impl VideoView {
             || t("call.your_screen").to_owned(),
             |s| s.label().to_owned(),
         );
-        let height = touch_mode::target(ui.ctx(), 26.0);
+        let height = input_mode::target(ui.ctx(), 26.0);
         let pill = (height + 4.0).max(36.0);
         let rect = Rect::from_center_size(
             pos2(stage.center().x, stage.min.y + 8.0 + pill / 2.0),
@@ -796,8 +796,8 @@ impl VideoView {
     }
 
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
-        let touch = touch_mode::active(ui.ctx());
-        let height = touch_mode::target(ui.ctx(), 32.0);
+        let touch = input_mode::is_touch(ui.ctx());
+        let height = input_mode::target(ui.ctx(), 32.0);
         let narrow = rect.width() - 2.0 * MARGIN < NARROW;
         let margin = if narrow { 8.0 } else { MARGIN };
         let inner = rect.shrink2(vec2(margin, if touch { 8.0 } else { 12.0 }));
@@ -862,8 +862,7 @@ impl VideoView {
                             for (&(control, label, ..), _) in
                                 buttons.iter().zip(&kept).filter(|(_, k)| !**k)
                             {
-                                let entry =
-                                    egui::Button::new(label).min_size(vec2(160.0, height));
+                                let entry = egui::Button::new(label).min_size(vec2(160.0, height));
                                 if ui.add(entry).clicked() {
                                     clicked = Some(control);
                                 }
@@ -925,7 +924,7 @@ impl VideoView {
                             .color(p.text),
                     );
                     for s in items {
-                        let height = touch_mode::target(ui.ctx(), 30.0);
+                        let height = input_mode::target(ui.ctx(), 30.0);
                         if ui
                             .add(
                                 egui::Button::new(s.label())
