@@ -130,7 +130,8 @@ Limits to know before you rely on it:
   large to show is now a warning tile with its size.
 - A message with very many links or mentions could freeze zalor. This also covers very many text
   styles and emoticons.
-- A web card could crash or freeze zalor. A very long one is now shown shortened.
+- The known ways in which a web card could close or freeze zalor are fixed. A very long one is now
+  shown shortened.
 - Web cards load by themselves only from Zalo. One from elsewhere shows the host's name and loads
   when you press it. Photos, thumbnails and other cards still load from the address the message
   names, which tells that server your IP address.
