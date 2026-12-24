@@ -5,9 +5,12 @@
 use std::sync::Arc;
 
 use serde_json::{Map, Value};
+use zalo_client::api::block_sharing::GetBlockSharingConvers;
 use zalo_client::http::Transport;
 use zalo_realtime::{ControlEvent, ThreadKind};
-use zalor_model::{ClientEvent, ConvId, MessageBody, MsgId, Reactions, Timestamp, UserId};
+use zalor_model::{
+    ClientEvent, ConvId, MessageBody, MsgId, Reactions, SharingEvent, Timestamp, UserId,
+};
 use zalor_ui::i18n::{t, tf};
 
 use super::{Live, map};
@@ -88,7 +91,7 @@ fn emit_line<T: Transport + 'static>(
 /// `{threadId, isGroup, isEnabled, fromId, isMsgInfo}`.
 pub(super) fn block_sharing<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
     let thread = text(&c.data, "threadId");
-    if thread.is_empty() || text(&c.data, "isMsgInfo") == "0" {
+    if thread.is_empty() {
         return;
     }
     let kind = if flag(&c.data, "isGroup") {
@@ -97,6 +100,14 @@ pub(super) fn block_sharing<T: Transport + 'static>(live: &Arc<Live<T>>, c: &Con
         ThreadKind::User
     };
     let conv = map::conv_id(kind, &thread);
+    // The setting changes whether or not a line is shown for it.
+    live.emit(ClientEvent::Sharing(SharingEvent::Changed {
+        conv: conv.clone(),
+        blocked: flag(&c.data, "isEnabled"),
+    }));
+    if text(&c.data, "isMsgInfo") == "0" {
+        return;
+    }
     let from = text(&c.data, "fromId");
     let actor = if from.is_empty() { thread } else { from };
     let name = (actor != live.uid).then(|| {
@@ -141,6 +152,32 @@ pub(super) fn pending_members<T: Transport + 'static>(
             ts,
             pending_line(&names, listed),
         );
+    }
+}
+
+/// Reads the conversations that have block sharing on.
+pub(super) async fn load_block_sharing<T: Transport + 'static>(live: &Live<T>) {
+    match live
+        .api
+        .call_api(&GetBlockSharingConvers, &live.codec)
+        .await
+    {
+        Ok(list) => {
+            let list = list
+                .convers
+                .iter()
+                .map(|c| {
+                    let kind = if c.is_group {
+                        ThreadKind::Group
+                    } else {
+                        ThreadKind::User
+                    };
+                    map::conv_id(kind, c.dest_id.as_str())
+                })
+                .collect();
+            live.emit(ClientEvent::Sharing(SharingEvent::Loaded(list)));
+        }
+        Err(e) => log::warn!("cannot read where block sharing is on: {e}"),
     }
 }
 

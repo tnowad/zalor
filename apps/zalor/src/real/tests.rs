@@ -291,6 +291,10 @@ impl Harness {
             &url::<zalo_client::api::vanish::GetAutoDeleteConvers>(),
             |_| Ok(reply(encrypted(&json!({"convers": []})))),
         );
+        http.route(
+            &url::<zalo_client::api::block_sharing::GetBlockSharingConvers>(),
+            |_| Ok(reply(encrypted(&json!({"convers": []})))),
+        );
         let (connector, server) = fake_connector();
         let store = Arc::new(Mutex::new(stored));
         let dir = TempDir::new("zalor-desktop");

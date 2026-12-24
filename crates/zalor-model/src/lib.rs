@@ -51,6 +51,7 @@ pub mod retention;
 pub mod search;
 pub mod search_filter;
 pub mod segments;
+pub mod sharing;
 pub mod starred;
 mod state;
 pub mod sticker;
@@ -141,6 +142,7 @@ pub mod catalog;
 pub mod links;
 pub use card_action::{CardAction, QuickReply};
 pub use catalog::{Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product};
+pub use sharing::SharingEvent;
 pub use todo::{
     Assignee, LineKind, NewTask, NewTaskProblem, Schedule, Task, TaskCard, TaskDraft, TaskRepeat,
     TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, line_kind,

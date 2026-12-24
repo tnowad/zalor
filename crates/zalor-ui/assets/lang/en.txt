@@ -2014,3 +2014,6 @@ search.settings = Settings
 typing.on_pc = on computer
 list.favorite_add = Add to quick contacts
 list.favorite_remove = Remove from quick contacts
+sharing.title = Block sharing
+sharing.on = Block sharing is on in this conversation
+sharing.tip = No one in this conversation can forward or copy messages, or save photos and videos. Files can still be downloaded.

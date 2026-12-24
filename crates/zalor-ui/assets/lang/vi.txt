@@ -2014,3 +2014,6 @@ search.settings = Cài đặt
 typing.on_pc = trên máy tính
 list.favorite_add = Thêm vào liên hệ nhanh
 list.favorite_remove = Bỏ khỏi liên hệ nhanh
+sharing.title = Chặn chia sẻ
+sharing.on = Trò chuyện này đã bật Chặn chia sẻ
+sharing.tip = Không ai trong trò chuyện này có thể chuyển tiếp, sao chép tin nhắn hay lưu ảnh, video. File vẫn tải về được.

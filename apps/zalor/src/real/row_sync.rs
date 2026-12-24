@@ -157,7 +157,8 @@ pub(super) fn after_load<T: Transport + 'static>(live: &Arc<Live<T>>, hidden: &V
         tokio::join!(
             load_mutes(&live),
             load_nicknames(&live),
-            super::vanish::load(&live)
+            super::vanish::load(&live),
+            super::conv_notices::load_block_sharing(&live)
         );
     });
 }

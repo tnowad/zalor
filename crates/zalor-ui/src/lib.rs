@@ -118,6 +118,7 @@ mod seen_dialog;
 mod send_to;
 mod settings_search;
 mod settings_ui;
+mod sharing_ui;
 mod shell;
 pub mod shortcuts;
 #[cfg(test)]

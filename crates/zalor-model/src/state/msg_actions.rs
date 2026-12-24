@@ -135,7 +135,7 @@ impl State {
         self.account()?;
         let m = self.windows.get(conv)?.by_uid(uid)?;
         let msg = m.server_id.clone()?;
-        if !forwardable(&m.body) {
+        if !forwardable(&m.body) || self.sharing_blocked(conv) {
             return None;
         }
         let mut seen = Vec::new();
