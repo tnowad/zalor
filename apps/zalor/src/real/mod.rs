@@ -2363,6 +2363,12 @@ impl<P: Platform> Runner<P> {
                     video,
                 }));
             }
+            CallCommand::SilenceMember { uid, on } => {
+                self.call_input(call::CallInput::Group(call::GroupInput::Silence {
+                    uid,
+                    on,
+                }));
+            }
             CallCommand::Hold { on } => {
                 self.call_input(call::CallInput::Hold(on));
             }

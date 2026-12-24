@@ -102,6 +102,8 @@ pub enum GroupInput {
     },
     /// Join a group call that rang here earlier, or one known from its chat card.
     Join { call_id: u32, video: bool },
+    /// Stop (or resume) playing one member.
+    Silence { uid: u32, on: bool },
     /// A group's chat says a call is going on.
     Card(GroupCard),
     /// A group's chat says a call is over.
@@ -116,14 +118,19 @@ pub(super) struct GroupAudio {
     /// One jitter buffer and decoder per member (by SSRC = UID).
     members: HashMap<u32, AudioReceiver>,
     jitter: JitterConfig,
+    /// Members not played here.
+    silenced: Vec<u32>,
 }
 
 impl GroupAudio {
     /// Mixes one 20 ms frame of every member.
     fn mix(&mut self) -> Frame {
         let mut acc = [0i32; FRAME_SAMPLES];
-        for r in self.members.values_mut() {
+        for (uid, r) in &mut self.members {
             let f = r.pull();
+            if self.silenced.contains(uid) {
+                continue;
+            }
             for (a, s) in acc.iter_mut().zip(f.iter()) {
                 *a += i32::from(*s);
             }
@@ -244,10 +251,22 @@ fn outcome(reason: &GroupEndReason, outgoing: bool, connected: bool) -> CallOutc
 }
 
 impl<A: AudioIo> CallDriver<A> {
+    /// Stops (or resumes) playing one member here; the others still hear them.
+    fn silence_member(&mut self, uid: u32, on: bool) {
+        let Some(audio) = self.group_state.as_mut().and_then(|g| g.audio.as_mut()) else {
+            return;
+        };
+        audio.silenced.retain(|u| *u != uid);
+        if on {
+            audio.silenced.push(uid);
+        }
+    }
+
     pub(super) fn group_input(&mut self, input: GroupInput, now: Instant) {
         match input {
             GroupInput::Card(card) => return self.group.offer_card(card, now),
             GroupInput::CardEnded { call_id } => return self.group.end_card(call_id),
+            GroupInput::Silence { uid, on } => return self.silence_member(uid, on),
             _ => {}
         }
         if let GroupInput::Invite { invitees } = input {
@@ -272,7 +291,10 @@ impl<A: AudioIo> CallDriver<A> {
             return;
         }
         match input {
-            GroupInput::Invite { .. } | GroupInput::Card(_) | GroupInput::CardEnded { .. } => {}
+            GroupInput::Invite { .. }
+            | GroupInput::Silence { .. }
+            | GroupInput::Card(_)
+            | GroupInput::CardEnded { .. } => {}
             GroupInput::Dial {
                 conv,
                 info,
@@ -556,6 +578,7 @@ impl<A: AudioIo> CallDriver<A> {
                         audio,
                         members: HashMap::new(),
                         jitter,
+                        silenced: Vec::new(),
                     });
                     let mut ticker = tokio::time::interval(Duration::from_millis(20));
                     ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);

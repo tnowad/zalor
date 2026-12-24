@@ -77,6 +77,7 @@ impl State {
                 title,
                 inviter: String::new(),
                 members,
+                silenced: Vec::new(),
             },
         ));
         Some(Command::Call(CallCommand::StartGroupCall {
@@ -109,6 +110,7 @@ impl State {
                 title,
                 inviter: String::new(),
                 members: Vec::new(),
+                silenced: Vec::new(),
             },
         ));
         if let Some(c) = &mut self.call {
@@ -199,6 +201,20 @@ impl State {
         }
     }
 
+    /// Mutes (or unmutes) member `uid` of the group call on this computer only.
+    pub fn silence_member(&mut self, uid: u32, on: bool) -> Option<Command> {
+        let group = self.call.as_mut()?.group.as_mut()?;
+        if uid == 0 || group.silenced.contains(&uid) == on {
+            return None;
+        }
+        if on {
+            group.silenced.push(uid);
+        } else {
+            group.silenced.retain(|u| *u != uid);
+        }
+        Some(Command::Call(CallCommand::SilenceMember { uid, on }))
+    }
+
     /// Holds or resumes the connected 1-1 call.
     pub fn set_call_held(&mut self, on: bool) -> Option<Command> {
         let call = self
@@ -274,6 +290,7 @@ impl State {
                         title,
                         inviter,
                         members,
+                        silenced: Vec::new(),
                     },
                 ));
             }

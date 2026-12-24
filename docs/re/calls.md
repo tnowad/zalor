@@ -859,6 +859,27 @@ above 10 % is "your connection is unstable"; each clears below half its limit. A
 ends in "Call ended: weak network" with "Call again"; an unanswered or busy outgoing call
 offers "Call again" and "Voice message" (the chat's voice recorder).
 
+### 10.11 Voice to video, and other Android in-call signals
+
+Recovered from Android (static reading) but **not implemented**: they are socket commands of the
+Android transport, and nothing shows what the PC session sends or receives for them.
+
+- **Voice to video.** Request 412: `i32 peerId, i32 callId, i32 0`. Reply and peer push, same
+  cmd: `data:{id, config, status, needACK, msg}` (`status` != 0: refused; `config` is opaque,
+  handed to the media engine). `needACK` 1: the peer sends 423 `i32 0, i32 callId, i32 412`,
+  then asks the user. Accept, decline and camera state are 421: `i32 peerId, i32 callId,
+  i32 type (1 on, 0 off), u16 len + string, i32 reason` (10 accepted, 11 rejected, 13 camera
+  toggle, 15 blocked). Gate `enableA2V` (401 reply and incoming request). The PC's table has
+  12056 `requestaudio2video` with no wrapper, so its params are unknown.
+- **New relay mid-call:** 440 / 441 `{id, extraData}`; group ZRTP change 418 / 419
+  `{sessId, servers[]}`; 447 updates `zrtcConfig`.
+- **Partner device trouble:** 448 `{id, err_type, err_code}`.
+- **Sticker in a call:** 444 `{id, type, data:{Sticker_id, Cate_id, sticker_type}}`.
+- **Group add member** 456: `i32, u16 len + session, i32, i32 hostCall, u8 callType 1,
+  u16 len + data, u16 len + partners`; `data` = `{rtpAddress, rtcpAddress, rtpAddressIPv6,
+  rtcpAddressIPv6, data:"{hostCall, maxUsers, groupName, groupAvatar, groupId}"}` (the shape
+  zalor's 12435 already sends).
+
 ## 11. Parts not implemented
 
 - **Call history.** The bundle has no call history page. Calls are chat messages.

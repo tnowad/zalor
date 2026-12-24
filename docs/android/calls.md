@@ -9,21 +9,21 @@ An Android build of zalor additionally needs the permissions noted per line.
 
 - [x] Audible ringtone for incoming calls — ✅ — zalor's own synthesized tone, looped while a call rings (follows the call-notification and sound switches; `apps/zalor/src/ringer.rs`). No ringtone chooser.
 - [x] Ringback tone while the callee rings — ✅ — 425 Hz, 1 s on / 3 s off, while our call rings (`ringer.rs`).
-- [ ] Voice call to video upgrade (ask, peer accepts or declines) — ❌ — button, confirm dialog, 30 s wait for the answer, 60 s for the peer's prompt, refusal and "version unsupported" notices; gated by server flag `enableA2V`. zalor greys the camera button (`call.no_video_switch`). Wire in section H — M — yes — str_call_switch_vi_*, q8t.D1/f/j2, igj case 15, cmd 412 + 421
+- [ ] Voice call to video upgrade (ask, peer accepts or declines) — ❌ — button, confirm dialog, 30 s wait for the answer, 60 s for the peer's prompt, refusal and "version unsupported" notices; gated by server flag `enableA2V`. zalor greys the camera button (`call.no_video_switch`). Wire in section H — M — yes — str_call_switch_vi_*, q8t.D1/f/j2, igj case 15, cmd 412 + 421 — left: Android uses socket cmd 412/421; the PC session's 12056 has no known params and the incoming control's name is unknown, so it cannot work here without a capture (docs/re/calls.md §10.11).
 - [x] Hold / resume — ✅ — Hold button in 1-1 calls (not on a narrow video window); `docs/re/calls.md` §10.9. The incoming control's name is assumed; never exercised live.
 - [x] Connection quality and reconnect notices — ✅ — unstable (theirs / yours), reconnecting, and a weak-network bar with Call again (`docs/re/calls.md` §10.10). No always-on excellent/poor meter and no 'switching network' line.
-- [ ] Mid-call relay change — ❌ — either side asks for new servers and the session re-keys without dropping — M — yes — cmd 440/441 (`{id, extraData}`), 418/419 change ZRTP (`sessId, servers[]`), 447 `zrtcConfig` update; setting `changeZRTP.enable`
+- [ ] Mid-call relay change — ❌ — either side asks for new servers and the session re-keys without dropping — M — yes — cmd 440/441 (`{id, extraData}`), 418/419 change ZRTP (`sessId, servers[]`), 447 `zrtcConfig` update; setting `changeZRTP.enable` — left: socket cmds 440/441, 418/419, 447; no PC request or control known.
 - [x] No-answer actions: call again, leave a voice message — ✅ — bar with Call again and Voice message after an unanswered or busy call; no automatic countdown into recording.
-- [ ] Partner device status — 🟡 — zalor shows peer mic muted and camera off; Android also shows camera/mic/speaker failure and "camera paused" — S — yes — str_call_*_error_partner, str_call_other_pause_cam_status, cmd 448 `{id, err_type, err_code}`
-- [ ] Low-data mode (synced to the peer) — ❌ — M — yes — str_call_low_data_*, `zrtc_peer_enable_low_data_mode`
-- [ ] Stickers / reactions during a call — ❌ — M — yes — str_call_sticker, cmd 444 `{id, type, data:{Sticker_id, Cate_id, sticker_type}}`
-- [ ] Snapshot the peer's video and send it to the chat — ❌ — S — yes — str_call_snap_button_text, incall_info_snapshot
-- [ ] Full-view / split-screen video layout — ❌ — S — yes — str_call_top_menu_full_view, str_call_split_view_mode
+- [ ] Partner device status — 🟡 — zalor shows peer mic muted and camera off; Android also shows camera/mic/speaker failure and "camera paused" — S — yes — str_call_*_error_partner, str_call_other_pause_cam_status, cmd 448 `{id, err_type, err_code}` — left: socket cmd 448; no PC control known.
+- [ ] Low-data mode (synced to the peer) — ❌ — M — yes — str_call_low_data_*, `zrtc_peer_enable_low_data_mode` — left: syncs through the Android media engine; wire not visible.
+- [ ] Stickers / reactions during a call — ❌ — M — yes — str_call_sticker, cmd 444 `{id, type, data:{Sticker_id, Cate_id, sticker_type}}` — left: socket cmd 444 only; no PC counterpart.
+- [x] Snapshot the peer's video and send it to the chat — ✅ — 'Send snapshot' sends the peer's current picture to the chat as a photo.
+- [x] Full-view / split-screen video layout — ✅ — 1-1 video switch between full view and side by side.
 - [ ] Live AI captions in calls (and share them with the peer) — ⛔ — Zalo AI service; consent setting — L — yes — str_call_transcript*, str_setting_consent_caption
-- [ ] Video beauty filter (skin smoothing) — ❌ — local video processing — M — adapted — str_call_filter_btn_tip, ZVideoFilterManager
-- [ ] "Turn up the volume?" prompt in noisy places — ❌ — minor — S — adapted — str_call_boost_*
-- [ ] Official Account calls (in and out, DTMF keypad, "OA does not take calls") — ❌ — M — yes — str_call_calloa_*, KeyboardDTMFView, `zrtc_peer_play_dtmf`, fields `withOA`/`showDtmf`
-- [ ] Minimised call over other apps (PiP / bubble) — 🟡 — zalor has a small in-window call view only; no always-on-top window — M — adapted (Android: SYSTEM_ALERT_WINDOW or PiP) — str_setting_call_mini_mode, FloatingVideoCallView
+- [ ] Video beauty filter (skin smoothing) — ❌ — local video processing — M — adapted — str_call_filter_btn_tip, ZVideoFilterManager — left: not done: needs a video processing stage; lower priority.
+- [ ] "Turn up the volume?" prompt in noisy places — ❌ — minor — S — adapted — str_call_boost_* — left: not done: minor.
+- [ ] Official Account calls (in and out, DTMF keypad, "OA does not take calls") — ❌ — M — yes — str_call_calloa_*, KeyboardDTMFView, `zrtc_peer_play_dtmf`, fields `withOA`/`showDtmf` — left: no PC signalling known for OA calls.
+- [ ] Minimised call over other apps (PiP / bubble) — 🟡 — zalor has a small in-window call view only; no always-on-top window — M — adapted (Android: SYSTEM_ALERT_WINDOW or PiP) — str_setting_call_mini_mode, FloatingVideoCallView — left: not done: needs a second always-on-top window; not portable to Wayland.
 - [ ] Custom ringtones, waiting background, ringback from a song library — ⛔ — Zing MP3 VIP / zStyle paid — L — yes — str_call_rbt_*, str_call_ringtone_setting_zing_mp3. FLAG money
 - [ ] Phone integration: system call screen, full-screen incoming, hardware/headset buttons, Bluetooth/speaker routing — ❌ — L — android-only (MANAGE_OWN_CALLS, USE_FULL_SCREEN_INTENT, BLUETOOTH_CONNECT, FOREGROUND_SERVICE_PHONE_CALL) — CallConnectionService (s03), zm.voip.service.CallService
 - [ ] Call shortcut on the home screen, `tel:` handling, "call with Zalo" from phone contacts — ❌ — M — android-only (READ/WRITE_CONTACTS) — str_shortcut_call_*, CallIntentHandlerActivityAlias
@@ -34,12 +34,12 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 ## B. Group calls
 
 - [x] Join an ongoing group call that never rang this device — ✅ — the group's call line now offers Join and sends 12043 (`docs/re/calls.md` §10.8); never exercised live. Fake backend does not simulate group calls.
-- [ ] Start a group call with chosen friends, without a group — ❌ — from the Messages "+" menu; zalor starts only from a group — M — yes — CreateGroupCallZView from MainTabView (`extra_source_call`), str_call_groupcall_select_list_title
-- [ ] Speaker view vs grid view — 🟡 — zalor grid only — S — yes — str_gcall_view_mode_single/multi
-- [ ] Mute one participant locally; remove a participant (host) — ❌ — native calls exist; a visible menu item was not confirmed — S — yes — `group_call_peer_mute_partner_audio`, `group_call_peer_kick_partner`
-- [ ] Per-member outcome notices (busy, declined, no answer, unreachable, unsupported, blocked, lost connection) — 🟡 — zalor shows ringing / in call — S — yes — str_call_partner_*_incall_noti_text
-- [ ] "Turn camera on when joining?" preview — 🟡 — zalor previews on the incoming prompt, not on join from the banner — S — yes — str_gc_preview_camera_*
-- [ ] Communities: may call only owner / deputies — ❌ — same as parity — S — yes — str_hide_members_group_call_for_other
+- [ ] Start a group call with chosen friends, without a group — ❌ — from the Messages "+" menu; zalor starts only from a group — M — yes — CreateGroupCallZView from MainTabView (`extra_source_call`), str_call_groupcall_select_list_title — left: 12433 needs a group id; how a group-less call is asked for is unknown.
+- [x] Speaker view vs grid view — ✅ — switch at the top of a connected group call (window at least 560 wide).
+- [ ] Mute one participant locally; remove a participant (host) — ❌ — native calls exist; a visible menu item was not confirmed — S — yes — `group_call_peer_mute_partner_audio`, `group_call_peer_kick_partner` — left: local mute done (right-click a tile); removing a member has no known request.
+- [ ] Per-member outcome notices (busy, declined, no answer, unreachable, unsupported, blocked, lost connection) — 🟡 — zalor shows ringing / in call — S — yes — str_call_partner_*_incall_noti_text — left: which field of the group controls says busy / declined / no answer is unknown.
+- [ ] "Turn camera on when joining?" preview — 🟡 — zalor previews on the incoming prompt, not on join from the banner — S — yes — str_gc_preview_camera_* — left: the banner has 'Join' and 'Join with video'; no preview before joining.
+- [ ] Communities: may call only owner / deputies — ❌ — same as parity — S — yes — str_hide_members_group_call_for_other — left: not done: belongs with the community settings, which zalor does not read yet.
 
 ## C. Notifications
 

@@ -39,6 +39,13 @@ pub enum CallAction {
     /// Close the "call again" bar and record a voice message instead.
     LeaveVoiceMessage,
     DismissCallAgain,
+    /// Mute a group member here, or stop.
+    Silence {
+        uid: u32,
+        on: bool,
+    },
+    /// Send a picture of the peer's video to the chat.
+    Snapshot,
 }
 
 pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);

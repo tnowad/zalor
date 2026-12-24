@@ -41,6 +41,8 @@ pub struct GroupCall {
     /// Who invited us (incoming calls).
     pub inviter: String,
     pub members: Vec<CallMember>,
+    /// Members (media UIDs) muted on this computer only.
+    pub silenced: Vec<u32>,
 }
 
 impl GroupCall {
@@ -104,6 +106,8 @@ pub enum CallCommand {
     ShareScreen { source: Option<ScreenSource> },
     /// Ring more members of the group into the running group call.
     InviteToGroupCall { invitees: Vec<UserId> },
+    /// Stop (or resume) playing one member of the group call here.
+    SilenceMember { uid: u32, on: bool },
     /// Hold or resume the running 1-1 call.
     Hold { on: bool },
 }
