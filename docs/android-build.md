@@ -203,7 +203,7 @@ DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backen
 ```
 
 The APK is signed with the local debug key, so an install over one built on another machine fails
-until the old one is removed (which also removes the login). Its only permission is `INTERNET`.
+until the old one is removed (which also removes the login). Besides `INTERNET` it declares the permissions for calls and recording (`android-media.md`).
 
 Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
 (read from the content rect, polled because winit does not report changes), the Back key, and a
@@ -242,8 +242,8 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - No notifications and no foreground service: nothing arrives once Android stops the process
   (§4 item 7).
 - Logging in may end the account's desktop or web session (§4 item 6).
-- Calls, camera and screen share are not built; recording a voice message fails without the
-  microphone permission, which is not asked for.
+- Calls, the camera and voice recording are described in `android-media.md`; screen sharing is
+  not built.
 - No file, photo or folder pickers, no share sheet; opening a received file reports an error and
   "Save to Downloads" writes inside the app's private directory, where no other app sees it.
 - Settings (theme, language, app lock) are not saved between runs.
