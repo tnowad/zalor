@@ -47,7 +47,7 @@ fn windows_device(name: &str) -> bool {
 /// stay one path component and mean the same to the file system as to [`extension_of`]:
 /// separators, reserved and bidirectional-override characters are replaced, leading and
 /// trailing dots and spaces dropped (Windows drops trailing ones, turning `a.exe.` into
-/// `a.exe`), and the length capped ([`capped`]).
+/// `a.exe`), and the length capped, keeping the extension.
 pub fn disk_name(name: &str) -> String {
     let edge = |c: char| c == '.' || c.is_whitespace();
     let cleaned: String = name
