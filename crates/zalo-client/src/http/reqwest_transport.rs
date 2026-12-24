@@ -78,7 +78,7 @@ impl ReqwestTransport {
             if let Some(cookie) = self.jar.cookie_header(&url) {
                 rb = rb.header(COOKIE, cookie);
             }
-            let resp = rb.send().await.map_err(|e| map_err(&e))?;
+            let resp = rb.send().await.map_err(|e| download_error(&e))?;
             if !matches!(resp.status().as_u16(), 301 | 302 | 303 | 307 | 308) {
                 return Ok(resp);
             }
@@ -140,7 +140,7 @@ impl Transport for ReqwestTransport {
     ) -> Result<(u16, Vec<u8>), TransportError> {
         let resp = self.fetch(url, timeout).await?;
         let status = resp.status().as_u16();
-        let body = resp.bytes().await.map_err(|e| map_err(&e))?;
+        let body = resp.bytes().await.map_err(|e| download_error(&e))?;
         Ok((status, body.to_vec()))
     }
 
@@ -162,7 +162,7 @@ impl Transport for ReqwestTransport {
         let mut body = Vec::with_capacity(
             usize::try_from(total.unwrap_or(0).min(max_bytes).min(1 << 24)).unwrap_or(0),
         );
-        while let Some(chunk) = resp.chunk().await.map_err(|e| map_err(&e))? {
+        while let Some(chunk) = resp.chunk().await.map_err(|e| download_error(&e))? {
             body.extend_from_slice(&chunk);
             if resp.status().is_success() {
                 if body.len() as u64 > max_bytes {
@@ -198,7 +198,7 @@ impl Transport for ReqwestTransport {
         let mut file = std::fs::File::create(dest).map_err(io)?;
         let mut done = 0u64;
         let result = async {
-            while let Some(chunk) = resp.chunk().await.map_err(|e| map_err(&e))? {
+            while let Some(chunk) = resp.chunk().await.map_err(|e| download_error(&e))? {
                 done += chunk.len() as u64;
                 if done > max_bytes {
                     return Err(TransportError::Other(format!(
@@ -226,6 +226,30 @@ fn map_err(e: &reqwest::Error) -> TransportError {
         TransportError::Connect(message_without_query(e))
     } else {
         TransportError::Other(message_without_query(e))
+    }
+}
+
+/// [`map_err`] for downloads, whose URL path is as good as the file itself: the message
+/// names the scheme and host only.
+fn download_error(e: &reqwest::Error) -> TransportError {
+    match map_err(e) {
+        TransportError::Connect(msg) => TransportError::Connect(without_path(msg, e)),
+        TransportError::Other(msg) => TransportError::Other(without_path(msg, e)),
+        TransportError::Timeout => TransportError::Timeout,
+    }
+}
+
+/// `msg` with the path of the URL it names cut off (its query is gone already).
+fn without_path(msg: String, e: &reqwest::Error) -> String {
+    match e.url() {
+        Some(url) => {
+            let mut bare = url.clone();
+            bare.set_query(None);
+            let full = bare.as_str().to_owned();
+            bare.set_path("/");
+            msg.replace(&full, bare.as_str())
+        }
+        None => msg,
     }
 }
 

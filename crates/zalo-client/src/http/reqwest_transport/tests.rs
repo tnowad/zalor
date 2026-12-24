@@ -91,7 +91,11 @@ async fn a_download_follows_redirects_it_may_follow() {
 
 #[tokio::test]
 async fn a_redirect_to_a_local_network_or_another_scheme_is_refused() {
-    for target in ["http://10.0.0.1/", "ftp://example.com/", "file:///etc/passwd"] {
+    for target in [
+        "http://10.0.0.1/",
+        "ftp://example.com/",
+        "file:///etc/passwd",
+    ] {
         let (url, _requests) = serve(vec![redirect(target)]);
         let err = local().get_bytes(url, TIMEOUT).await.unwrap_err();
         assert!(err.to_string().contains("refused"), "{target}: {err}");
@@ -108,4 +112,14 @@ async fn a_download_cannot_set_cookies() {
     let t = local();
     t.get_bytes(url, TIMEOUT).await.unwrap();
     assert!(t.cookie_jar().snapshot().is_empty());
+}
+
+/// File links work for whoever holds them: errors end up in logs and must not repeat them.
+#[tokio::test]
+async fn a_download_error_names_the_host_only() {
+    // Nothing listens on port 1.
+    let url = Url::parse("http://127.0.0.1:1/secret-token/file.jpg?sig=1").unwrap();
+    let err = local().get_bytes(url, TIMEOUT).await.unwrap_err();
+    assert!(!err.to_string().contains("secret-token"), "{err}");
+    assert!(!err.to_string().contains("sig=1"), "{err}");
 }
