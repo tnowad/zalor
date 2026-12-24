@@ -46,6 +46,10 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.page_storage", Page::Storage),
     ("settings.page_sync", Page::Sync),
     ("settings.page_about", Page::About),
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    ("desktop.check_updates", Page::About),
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    ("desktop.shortcuts", Page::General),
 ];
 
 /// The settings whose label has every word of `raw` (accents and case ignored), best first.

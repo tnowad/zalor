@@ -231,7 +231,8 @@ impl Lifecycle {
             | ShellRequest::DeclineCall { .. }
             | ShellRequest::MarkRead(_)
             | ShellRequest::Reply { .. }
-            | ShellRequest::LockApp => (Vec::new(), None),
+            | ShellRequest::LockApp
+            | ShellRequest::ToggleCallMute => (Vec::new(), None),
         }
     }
 

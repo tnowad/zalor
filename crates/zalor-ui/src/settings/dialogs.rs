@@ -65,6 +65,8 @@ pub enum DialogAction {
     PrivacySet(zalor_model::PrivacyKey, i64),
     /// Keep Official Accounts in the Media Box folder, or list them as ordinary chats.
     MediaBox(bool),
+    /// "Check for updates" was pressed.
+    CheckUpdates,
     /// Take someone off the block list.
     PrivacyUnblock(zalor_model::UserId),
     /// Put someone on the block list.
@@ -92,6 +94,8 @@ pub struct DialogContext<'a> {
     pub(crate) page: &'a mut SettingsState,
     /// The camera check's picture.
     pub video: &'a zalor_model::VideoFeed,
+    /// Global shortcuts and new versions, where the platform has them.
+    pub desktop: &'a crate::desktop_prefs::DesktopInfo,
 }
 
 /// Shows `dialog`, if any. Closing it sets `dialog` to `None`.
@@ -484,9 +488,14 @@ fn settings(
         .show(&mut body, |body| match page {
             Page::General => {
                 crate::settings_ui::general(body, extra.prefs, state, actions);
+                crate::desktop_ui::shortcuts(body, extra.prefs, extra.desktop);
             }
             Page::Notifications => {
                 crate::settings_ui::notifications(body, extra.prefs, state, extra.page);
+                // Sounds are the desktop app's own.
+                if extra.desktop.update.is_some() {
+                    crate::desktop_ui::sounds(body, extra.prefs);
+                }
             }
             Page::Privacy => {
                 crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
@@ -513,7 +522,12 @@ fn settings(
                 sync(body, state, extra.prefs, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);
             }
-            Page::About => about(body),
+            Page::About => {
+                about(body);
+                if crate::desktop_ui::updates(body, extra.prefs, extra.desktop) {
+                    actions.push(DialogAction::CheckUpdates);
+                }
+            }
         });
     finger_scroll(&body, &scrolled);
 }

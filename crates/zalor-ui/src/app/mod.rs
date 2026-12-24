@@ -213,6 +213,8 @@ pub struct UiApp {
     backup_status: BackupStatus,
     /// The Data & storage page's job and last scan, as the app last reported them.
     storage_status: crate::StorageStatus,
+    /// Global shortcuts and new versions, as the app last reported them.
+    desktop_info: crate::desktop_prefs::DesktopInfo,
     /// The "open this file?" question for unusual extensions.
     open_gate: crate::storage_ui::OpenGate,
     stats: FrameStats,
@@ -224,6 +226,12 @@ pub struct UiApp {
     /// Hands focus to the window with an activation token (Wayland).
     activator: Box<dyn crate::activation::Activator>,
     window: WindowSpec,
+    /// The unread count the window's title shows.
+    titled_unread: u32,
+    /// The screens' places in physical pixels, to keep a saved window on one of them.
+    monitors: Vec<window_state::Monitor>,
+    /// The saved placement was checked against the screens.
+    placement_checked: bool,
     /// The builder of the open document window, kept unchanged while it is open so egui does not
     /// resize it every pass. `None` while closed.
     document: Option<ViewportBuilder>,
@@ -357,6 +365,7 @@ impl UiApp {
             settings_page: SettingsState::default(),
             backup_status: BackupStatus::default(),
             storage_status: crate::StorageStatus::default(),
+            desktop_info: crate::desktop_prefs::DesktopInfo::default(),
             expired_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
@@ -376,6 +385,9 @@ impl UiApp {
             activator: Box::<crate::activation::NativeActivator>::default(),
             window,
             document: None,
+            titled_unread: 0,
+            monitors: Vec::new(),
+            placement_checked: false,
             window_state: WindowState::default(),
             reported_window_state: WindowState::default(),
             drawn_since_open: 0,
@@ -462,6 +474,44 @@ impl UiApp {
     /// Whether quitting was requested.
     pub fn quitting(&self) -> bool {
         self.lifecycle.is_quitting()
+    }
+
+    /// Notes where the screens are while no window is open (before the first one, and while in
+    /// the tray). A windowed root that starts where no screen is any more is moved onto one.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    fn watch_screens(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        if self.placement_checked && self.lifecycle.is_open() {
+            return;
+        }
+        let Some(window) = frame.winit_window() else {
+            return;
+        };
+        self.monitors = window
+            .available_monitors()
+            .map(|m| window_state::Monitor {
+                position: [m.position().x, m.position().y],
+                size: [m.size().width, m.size().height],
+            })
+            .collect();
+        if std::mem::replace(&mut self.placement_checked, true) {
+            return;
+        }
+        if let Surface::Root { .. } = self.lifecycle.surface()
+            && let Ok(at) = window.outer_position()
+        {
+            let mut state = self.window_state;
+            state.position = Some([at.x, at.y]);
+            let size = window.outer_size();
+            state.size = [size.width, size.height];
+            if !state.keep_on_screen(&self.monitors)
+                && let Some(to) = state.centred_on(&self.monitors)
+            {
+                let scale = ctx.pixels_per_point().max(0.1);
+                #[expect(clippy::cast_precision_loss, reason = "screen coordinates")]
+                let to = egui::pos2(to[0] as f32, to[1] as f32) / scale;
+                ctx.send_viewport_cmd(ViewportCommand::OuterPosition(to));
+            }
+        }
     }
 
     fn close_to_tray(desktop: &mut Option<Desktop>) -> bool {
@@ -590,14 +640,17 @@ impl UiApp {
             }
             return;
         }
-        let builder = self
-            .document
-            .get_or_insert_with(|| {
-                // The saved placement (if any) and the zoom it was saved under.
-                self.window
-                    .builder(Some(&self.window_state), self.prefs.zoom)
-            })
-            .clone();
+        if self.document.is_none() {
+            // The saved placement (if any) and the zoom it was saved under. A screen that is
+            // gone takes the position with it.
+            let mut state = self.window_state;
+            state.keep_on_screen(&self.monitors);
+            let builder = self.window.builder(Some(&state), self.prefs.zoom);
+            self.document = Some(builder.with_title(self.title()));
+        }
+        let Some(builder) = self.document.clone() else {
+            return;
+        };
         // `None` while eframe has blocked a failed open; `on_viewport_open_failed` handles it.
         let _ = ctx.try_show_viewport_immediate(document_id(), builder, |ui, _class| {
             self.document_ui(ui);
@@ -982,7 +1035,11 @@ impl UiApp {
 }
 
 impl eframe::App for UiApp {
-    fn logic(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+        self.watch_screens(ctx, frame);
+        #[cfg(any(target_arch = "wasm32", target_os = "android"))]
+        let _ = frame;
         self.shell_logic(ctx);
     }
 

@@ -254,7 +254,36 @@ impl UiApp {
         }
         self.release_unseen_mic();
         self.sync();
+        self.sync_title(ctx);
         self.sync_app_prefs(ctx);
+    }
+
+    /// Puts the unread count in the window's title, which taskbars and docks show.
+    fn sync_title(&mut self, ctx: &egui::Context) {
+        let unread = self
+            .last_status
+            .as_ref()
+            .filter(|s| s.signed_in)
+            .map_or(0, |s| s.unread);
+        if unread == self.titled_unread {
+            return;
+        }
+        self.titled_unread = unread;
+        if self.lifecycle.is_open() {
+            let target = match self.lifecycle.surface() {
+                Surface::Document => document_id(),
+                Surface::Root { .. } => ViewportId::ROOT,
+            };
+            ctx.send_viewport_cmd_to(target, ViewportCommand::Title(self.title()));
+        }
+    }
+
+    /// The window's title now.
+    pub(super) fn title(&self) -> String {
+        match self.titled_unread {
+            0 => self.window.title.clone(),
+            n => format!("({n}) {}", self.window.title),
+        }
     }
 
     /// Opens the conversation a notification asked for, once the chat list has it and the hidden
@@ -380,7 +409,9 @@ impl UiApp {
                 }
                 LaunchIntent::FindPhone(phone) => {
                     self.section = Section::Contacts;
-                    self.contacts.find_phone(core, &phone);
+                    // From outside zalor: filled in only. Looking it up tells Zalo, so the user
+                    // presses Search.
+                    self.contacts.prefill_phone(&phone);
                 }
                 LaunchIntent::JoinGroup(link) => {
                     crate::group_admin::request(
