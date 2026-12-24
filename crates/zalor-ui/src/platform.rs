@@ -87,6 +87,8 @@ pub enum Notice {
     Refused,
     /// No app can open the file or link.
     NoApp,
+    /// The files shared or picked are too large together.
+    TooLarge,
 }
 
 impl Notice {
@@ -97,6 +99,7 @@ impl Notice {
             Self::SaveFailed => "platform.save_failed",
             Self::Refused => "platform.refused",
             Self::NoApp => "platform.no_app",
+            Self::TooLarge => "platform.too_large",
         })
     }
 }

@@ -233,6 +233,7 @@ extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeNotice<'local>(
         0 => Notice::Saved,
         1 => Notice::SaveFailed,
         2 => Notice::Refused,
+        4 => Notice::TooLarge,
         _ => Notice::NoApp,
     }));
 }

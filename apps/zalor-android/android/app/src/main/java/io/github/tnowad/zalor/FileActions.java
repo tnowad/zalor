@@ -57,9 +57,12 @@ public final class FileActions {
     private static final int NOTICE_SAVE_FAILED = 1;
     private static final int NOTICE_REFUSED = 2;
     private static final int NOTICE_NO_APP = 3;
+    private static final int NOTICE_TOO_LARGE = 4;
 
     private static final int MAX_FILES = 50;
     private static final long MAX_FILE_BYTES = 1024L * 1024 * 1024;
+    /** All the files of one share or pick together (the message of NOTICE_TOO_LARGE). */
+    private static final long MAX_TOTAL_BYTES = 2L * 1024 * 1024 * 1024;
     private static final long FREE_MARGIN_BYTES = 200L * 1024 * 1024;
     private static final int MAX_IMAGE_BYTES = 25 * 1024 * 1024;
     private static final int MAX_TEXT_CHARS = 20000;
@@ -152,7 +155,9 @@ public final class FileActions {
             int request = requestCode - PICK_BASE;
             List<Uri> uris = ok ? uris(data) : new ArrayList<>();
             worker.execute(() -> {
-                String[] paths = copyAll(uris);
+                String[] copies = copyAll(uris);
+                // Too much was picked: the request is still answered.
+                String[] paths = copies == null ? new String[0] : copies;
                 // A result for an earlier process: nobody will send these.
                 if (!nativePicked(request, paths)) {
                     for (String path : paths) {
@@ -206,7 +211,8 @@ public final class FileActions {
         String shared = text;
         worker.execute(() -> {
             String[] paths = copyAll(uris);
-            if (paths.length > 0 || shared != null) {
+            // A share that is too large is dropped whole: its text alone would mislead.
+            if (paths != null && (paths.length > 0 || shared != null)) {
                 nativeShared(paths, shared);
             }
         });
@@ -268,14 +274,26 @@ public final class FileActions {
         return file;
     }
 
+    /** The private copies; null when together they are too large, and then none is left. */
     private String[] copyAll(List<Uri> uris) {
         List<String> paths = new ArrayList<>();
         boolean refused = false;
+        long room = MAX_TOTAL_BYTES;
         for (Uri uri : uris) {
-            File copy = copy(uri);
+            File copy;
+            try {
+                copy = copy(uri, room);
+            } catch (TooLarge e) {
+                for (String path : paths) {
+                    discard(path);
+                }
+                nativeNotice(NOTICE_TOO_LARGE);
+                return null;
+            }
             if (copy == null) {
                 refused = true;
             } else {
+                room -= copy.length();
                 paths.add(copy.getAbsolutePath());
             }
         }
@@ -285,8 +303,14 @@ public final class FileActions {
         return paths.toArray(new String[0]);
     }
 
-    /** A private copy in a directory of its own, so that it keeps its name. */
-    private File copy(Uri uri) {
+    /** The files together go past {@link #MAX_TOTAL_BYTES}. */
+    private static final class TooLarge extends Exception {}
+
+    /**
+     * A private copy in a directory of its own, so that it keeps its name. Null when it cannot
+     * be taken; {@code room} is what the share may still take.
+     */
+    private File copy(Uri uri, long room) throws TooLarge {
         File directory = null;
         try (AssetFileDescriptor source = open(uri);
                 InputStream in = source.createInputStream()) {
@@ -307,7 +331,11 @@ public final class FileActions {
                 // The declared size is not trusted: the copy itself is capped.
                 long limit = Math.min(MAX_FILE_BYTES,
                         activity.getCacheDir().getUsableSpace() - FREE_MARGIN_BYTES);
-                if (!pump(in, out, limit)) {
+                if (!pump(in, out, Math.min(limit, room))) {
+                    if (room < limit) {
+                        delete(directory);
+                        throw new TooLarge();
+                    }
                     throw new IOException("too large");
                 }
             }
