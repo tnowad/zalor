@@ -90,6 +90,8 @@ pub(in crate::real) enum Saved {
     Sending,
     Unconfirmed,
     Held,
+    /// The user says whether it goes with this disappearing time or with none.
+    AskTime(i64),
     Failed(String),
 }
 
@@ -181,6 +183,9 @@ pub(in crate::real) struct Item {
     /// It had to wait, so it goes in turn and at a measured pace.
     pub backlog: bool,
     pub state: Saved,
+    /// The disappearing time the user chose for it, when asked.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub chosen: Option<i64>,
     pub payload: Payload,
 }
 
@@ -296,6 +301,7 @@ mod tests {
             waiting_since: 5,
             encrypted: false,
             backlog: false,
+            chosen: None,
             state: Saved::Waiting,
             payload: Payload::Text("xin chào".into()),
         }

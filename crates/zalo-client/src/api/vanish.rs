@@ -45,19 +45,19 @@ impl ApiCall for GetAutoDeleteConvers {
     }
 }
 
-/// The answer of [`GetAutoDeleteConvers`].
+/// The answer of [`GetAutoDeleteConvers`]. An answer of another shape is an error, never an
+/// empty list: the shape is **unverified**, and "no chat has a time" must not be read into it.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default)]
 pub struct AutoDeleteConvers {
     pub convers: Vec<AutoDeleteConv>,
 }
 
 /// One conversation of the answer: `dest_id` is the bare user or group id.
 #[derive(Debug, Clone, Default, PartialEq, Deserialize)]
-#[serde(default, rename_all = "camelCase")]
+#[serde(rename_all = "camelCase")]
 pub struct AutoDeleteConv {
     pub dest_id: NumStr,
-    #[serde(deserialize_with = "flag")]
+    #[serde(default, deserialize_with = "flag")]
     pub is_group: bool,
     pub ttl: i64,
 }

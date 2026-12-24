@@ -37,6 +37,18 @@ checks below on the desktop first.
       keys. Does Zalo PC read new encrypted messages again?
 - [ ] What did contacts see, if anything, when this device was set up?
 
+## First: the disappearing-message times
+
+Every send asks for these, and the call (`autodelete/getConvers`) has never been answered to
+zalor by the real server (`docs/re/vanish.md` §6). Before anything else:
+
+- [ ] Start zalor with the log on: no "cannot read the disappearing-message times" line.
+- [ ] A chat with a time set on the phone shows it in zalor, and a message sent from zalor
+      disappears on the phone.
+- [ ] An ordinary chat gets no "could not be checked" line, and its first message after start
+      goes without a delay.
+- [ ] With no chat using a time: does the answer still read (an empty `convers` list)?
+
 ## Encrypted chats: nothing may be marked
 
 A message marked "Not encrypted" (Vietnamese: "Không mã hóa") means zalor believes it came in
