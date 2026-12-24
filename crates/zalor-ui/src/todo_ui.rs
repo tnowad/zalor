@@ -16,16 +16,24 @@
 //! in the past (`onConfirm`, `generateError`).
 
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
-use egui::{Context, RichText, ScrollArea, Sense, Ui};
+use egui::{Context, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use zalor_model::todo::{Section, Tab};
 use zalor_model::{
     ConvId, MsgId, NewTaskProblem, Schedule, State, Task, TaskDraft, TaskRepeat, TodoNotice,
     TodoStatus, UserId,
 };
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::dialog::{self, Choice, ConfirmDialog, Footer};
+use crate::components::dropdown::Dropdown;
+use crate::components::empty_state::EmptyState;
+use crate::components::text_field::{FieldStyle, TextField};
+use crate::components::{focus_ring, loading, menu_body, radio, section, tabs, touch_rows};
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
-use crate::{modal, theme, time_fmt};
+use crate::tokens::{radius, size, space};
+use crate::{input_mode, modal, theme, time_fmt};
 
 /// What the user asked the board to open.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -325,20 +333,11 @@ impl TodoUi {
         let now = time_fmt::now().millis();
         let mut open = None;
         ui.add_space(2.0);
-        ui.horizontal(|ui| {
-            ui.label(
-                RichText::new(t("todo.title"))
-                    .font(theme::semibold(16.0))
-                    .color(p.text),
-            );
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                let assign = egui::Button::new(RichText::new(t("todo.assign")).color(p.on_primary))
-                    .fill(p.primary);
-                if ui.add(assign).clicked() {
-                    let conv = core.state().active().cloned();
-                    self.open_editor(conv);
-                }
-            });
+        section::header(ui, t("todo.title"), |ui| {
+            if Button::primary(t("todo.assign")).show(ui).clicked() {
+                let conv = core.state().active().cloned();
+                self.open_editor(conv);
+            }
         });
         if let Some((text, until)) = &self.flash {
             if ui.input(|i| i.time) < *until {
@@ -349,14 +348,14 @@ impl TodoUi {
                 self.flash = None;
             }
         }
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         self.tabs(ui, core.state(), now);
-        ui.add(
-            egui::TextEdit::singleline(&mut self.search)
-                .hint_text(t("todo.search"))
-                .desired_width(f32::INFINITY),
-        );
-        ui.add_space(6.0);
+        ui.add_space(space::S);
+        TextField::search("todo-search", &mut self.search)
+            .hint(t("todo.search"))
+            .style(FieldStyle::Filled)
+            .show(ui);
+        ui.add_space(space::S);
         open = self.list(ui, core, now).or(open);
         open
     }
@@ -374,51 +373,62 @@ impl TodoUi {
         let Some(me) = state.account().map(|a| a.user_id.clone()) else {
             return;
         };
-        ui.horizontal(|ui| {
-            for (tab, label) in [
-                (Tab::Assigned, t("todo.tab.assigned")),
-                (Tab::Received, t("todo.tab.received")),
-                (Tab::Follow, t("todo.tab.follow")),
-            ] {
-                if ui.selectable_label(self.tab == tab, label).clicked() {
-                    self.tab = tab;
-                    self.section = Section::Doing;
-                    self.selected = None;
-                }
-            }
-        });
+        let all = [
+            (Tab::Assigned, t("todo.tab.assigned")),
+            (Tab::Received, t("todo.tab.received")),
+            (Tab::Follow, t("todo.tab.follow")),
+        ];
+        if tabs::show(ui, "todo-tabs", &all, &mut self.tab) {
+            self.section = Section::Doing;
+            self.selected = None;
+        }
         let counts = state.todo().counts(self.tab, &me, now);
+        let doing = format!("{}: {}", t("todo.sub.doing"), counts.open());
+        let done = format!("{}: {}", t("todo.sub.done"), counts.done);
+        let subs = [
+            (Section::Doing, doing.as_str()),
+            (Section::Done, done.as_str()),
+        ];
+        let height = input_mode::target(ui.ctx(), size::TABS);
         ui.horizontal(|ui| {
-            let doing = matches!(self.section, Section::Doing);
-            let label = format!("{}: {}", t("todo.sub.doing"), counts.open());
-            if ui.selectable_label(doing, label).clicked() {
-                self.section = Section::Doing;
-            }
-            let label = format!("{}: {}", t("todo.sub.done"), counts.done);
-            if ui
-                .selectable_label(self.section == Section::Done, label)
-                .clicked()
-            {
-                self.section = Section::Done;
-            }
+            // The menu of the filters at the right, the two sections in what is left.
+            let width = ui.available_width() - size::TOUCH_TARGET - ui.spacing().item_spacing.x;
+            ui.allocate_ui(egui::vec2(width, height), |ui| {
+                tabs::show(ui, "todo-sections", &subs, &mut self.section);
+            });
+            touch_rows(ui);
             ui.menu_button(crate::icons::CARET_DOWN, |ui| {
-                for (section, key, n) in [
-                    (Section::Overdue, "todo.more.overdue", counts.overdue),
-                    (Section::NotReceived, "todo.more.open", counts.not_received),
-                    (Section::Accepted, "todo.more.accepted", counts.accepted),
-                ] {
-                    let text = match key {
-                        "todo.more.overdue" => tf("todo.more.overdue", &[("n", &n.to_string())]),
-                        "todo.more.open" => tf("todo.more.open", &[("n", &n.to_string())]),
-                        _ => tf("todo.more.accepted", &[("n", &n.to_string())]),
-                    };
-                    if ui.selectable_label(self.section == section, text).clicked() {
-                        self.section = section;
-                        ui.close();
-                    }
-                }
+                menu_body(ui, |ui| {
+                    self.filter_entries(ui, counts.overdue, counts.not_received, counts.accepted);
+                });
             });
         });
+    }
+
+    /// The filters behind the sub-tabs' caret.
+    fn filter_entries(&mut self, ui: &mut Ui, overdue: usize, open: usize, accepted: usize) {
+        for (section, label) in [
+            (
+                Section::Overdue,
+                tf("todo.more.overdue", &[("n", &overdue.to_string())]),
+            ),
+            (
+                Section::NotReceived,
+                tf("todo.more.open", &[("n", &open.to_string())]),
+            ),
+            (
+                Section::Accepted,
+                tf("todo.more.accepted", &[("n", &accepted.to_string())]),
+            ),
+        ] {
+            if ui
+                .selectable_label(self.section == section, label)
+                .clicked()
+            {
+                self.section = section;
+                ui.close();
+            }
+        }
     }
 
     fn list(&mut self, ui: &mut Ui, core: &mut ModelCore, now: i64) -> Option<OpenChat> {
@@ -427,7 +437,7 @@ impl TodoUi {
         let todo = core.state().todo();
         if todo.failed() {
             ui.label(RichText::new(t("todo.load_failed")).color(p.error));
-            if ui.button(t("common.retry")).clicked()
+            if Button::secondary(t("common.retry")).show(ui).clicked()
                 && let Some(c) = core.state_mut().request_todos(true)
             {
                 core.dispatch(c);
@@ -435,7 +445,7 @@ impl TodoUi {
             return None;
         }
         if !todo.is_loaded() {
-            ui.label(RichText::new(t("todo.loading")).color(p.text_secondary));
+            loading::show(ui, Some(t("todo.loading")));
             return None;
         }
         let tasks: Vec<Task> = todo
@@ -479,16 +489,11 @@ impl TodoUi {
         open
     }
 
-    fn empty(&mut self, ui: &mut Ui) {
-        let p = theme::palette(ui);
-        ui.add_space(24.0);
-        ui.vertical_centered(|ui| {
-            if let Some(text) = empty_text(self.tab, self.section) {
-                ui.label(RichText::new(text).small().color(p.text_secondary));
-                ui.add_space(8.0);
-            }
-            ui.label(RichText::new(t("todo.empty")).color(p.text_secondary));
-        });
+    fn empty(&self, ui: &mut Ui) {
+        match empty_text(self.tab, self.section) {
+            Some(text) => EmptyState::new(text).detail(t("todo.empty")).show(ui),
+            None => EmptyState::new(t("todo.empty")).show(ui),
+        }
     }
 
     #[expect(clippy::too_many_arguments, reason = "one row and what it reports")]
@@ -505,10 +510,47 @@ impl TodoUi {
         let p = theme::palette(ui);
         let class = task.class(me, now);
         let selected = self.selected.as_deref() == Some(task.id.as_str());
-        let title = RichText::new(&task.content)
-            .font(theme::semibold(13.5))
-            .color(p.text);
-        let head = ui.add(egui::Label::new(title).sense(Sense::click()).wrap());
+        // The whole summary opens and closes the task.
+        let summary = ui.scope(|ui| {
+            ui.style_mut().interaction.selectable_labels = false;
+            ui.set_width(ui.available_width());
+            ui.set_min_height(input_mode::target(ui.ctx(), 0.0));
+            let title = RichText::new(&task.content)
+                .font(theme::semibold(13.5))
+                .color(p.text);
+            ui.add(egui::Label::new(title).wrap());
+            ui.horizontal_wrapped(|ui| {
+                let status = task.status_for(me);
+                let color = match status {
+                    TodoStatus::Done => p.primary,
+                    _ => p.text_secondary,
+                };
+                ui.label(RichText::new(status_text(status)).small().color(color));
+                if let Some(due) = task.due {
+                    let late = class.expired && !class.completed;
+                    let text = tf("todo.row.due", &[("when", &clock(due))]);
+                    let color = if late { p.error } else { p.text_secondary };
+                    ui.label(RichText::new(text).small().color(color));
+                }
+            });
+            let who = if class.creator {
+                let list = names(state, task.assignees.iter().map(|a| a.user.clone()));
+                tf("todo.row.assignees", &[("names", &list)])
+            } else {
+                tf(
+                    "todo.row.from",
+                    &[("name", state.display_name(&task.creator))],
+                )
+            };
+            ui.label(RichText::new(who).small().color(p.text_secondary));
+        });
+        let rect = summary.response.rect;
+        let id = ui.scope_id().with(("todo-row", &task.id));
+        let head = ui
+            .interact(rect, id, Sense::click())
+            .on_hover_cursor(egui::CursorIcon::PointingHand);
+        head.widget_info(|| WidgetInfo::selected(Role::Button, true, selected, &task.content));
+        focus_ring(ui, &head, rect, radius::SMALL, p.primary);
         if head.clicked() {
             self.selected = if selected {
                 None
@@ -516,30 +558,6 @@ impl TodoUi {
                 Some(task.id.clone())
             };
         }
-        ui.horizontal_wrapped(|ui| {
-            let status = task.status_for(me);
-            let color = match status {
-                TodoStatus::Done => p.primary,
-                _ => p.text_secondary,
-            };
-            ui.label(RichText::new(status_text(status)).small().color(color));
-            if let Some(due) = task.due {
-                let late = class.expired && !class.completed;
-                let text = tf("todo.row.due", &[("when", &clock(due))]);
-                let color = if late { p.error } else { p.text_secondary };
-                ui.label(RichText::new(text).small().color(color));
-            }
-        });
-        let who = if class.creator {
-            let list = names(state, task.assignees.iter().map(|a| a.user.clone()));
-            tf("todo.row.assignees", &[("names", &list)])
-        } else {
-            tf(
-                "todo.row.from",
-                &[("name", state.display_name(&task.creator))],
-            )
-        };
-        ui.label(RichText::new(who).small().color(p.text_secondary));
         if !selected {
             return;
         }
@@ -548,36 +566,40 @@ impl TodoUi {
         }
         let mine = task.status_for(me);
         ui.horizontal_wrapped(|ui| {
+            touch_rows(ui);
             let acts = self.tab != Tab::Follow && (class.assignee || class.creator);
-            if acts && class.assignee && mine == TodoStatus::Waiting {
-                let b = egui::Button::new(RichText::new(t("todo.btn.accept")).color(p.on_primary))
-                    .fill(p.primary);
-                if ui.add(b).clicked() {
-                    commands.push(Act::Status(task.id.clone(), TodoStatus::InProcess));
-                }
-            }
-            if acts && mine != TodoStatus::Done {
-                if ui.button(t("todo.btn.complete")).clicked() {
-                    commands.push(Act::Status(task.id.clone(), TodoStatus::Done));
-                }
-            } else if acts && ui.button(t("todo.btn.reopen")).clicked() {
+            if acts
+                && class.assignee
+                && mine == TodoStatus::Waiting
+                && Button::primary(t("todo.btn.accept")).show(ui).clicked()
+            {
                 commands.push(Act::Status(task.id.clone(), TodoStatus::InProcess));
             }
-            if class.creator && task.is_open() && ui.button(t("todo.btn.remind")).clicked() {
+            if acts && mine != TodoStatus::Done {
+                if Button::secondary(t("todo.btn.complete")).show(ui).clicked() {
+                    commands.push(Act::Status(task.id.clone(), TodoStatus::Done));
+                }
+            } else if acts && Button::secondary(t("todo.btn.reopen")).show(ui).clicked() {
+                commands.push(Act::Status(task.id.clone(), TodoStatus::InProcess));
+            }
+            if class.creator
+                && task.is_open()
+                && Button::secondary(t("todo.btn.remind")).show(ui).clicked()
+            {
                 commands.push(Act::Remind(task.id.clone()));
             }
             if let Some(conv) = &task.conv
-                && ui.button(t("todo.btn.jump")).clicked()
+                && Button::secondary(t("todo.btn.jump")).show(ui).clicked()
             {
                 *open = Some(OpenChat {
                     conv: conv.clone(),
                     msg: task.msg_id.clone().map(MsgId::new),
                 });
             }
-            if class.creator && ui.button(t("todo.btn.edit")).clicked() {
+            if class.creator && Button::secondary(t("todo.btn.edit")).show(ui).clicked() {
                 commands.push(Act::Edit(task.id.clone()));
             }
-            if class.creator && ui.button(t("todo.btn.delete")).clicked() {
+            if class.creator && Button::danger(t("todo.btn.delete")).show(ui).clicked() {
                 commands.push(Act::Delete(task.id.clone()));
             }
         });
@@ -594,35 +616,21 @@ impl TodoUi {
         let Some(id) = self.confirm_delete.clone() else {
             return;
         };
-        let mut choice = None;
-        let ((), closed) = modal::show(
-            ctx,
+        let (choice, ()) = ConfirmDialog::new(
             "zalor-todo-delete",
             t("todo.btn.delete"),
-            380.0,
-            true,
-            |ui| {
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        ui.label(t("todo.delete.confirm"));
-                        ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            if ui.button(t("todo.btn.delete")).clicked() {
-                                choice = Some(true);
-                            }
-                            if ui.button(t("common.cancel")).clicked() {
-                                choice = Some(false);
-                            }
-                        });
-                    });
-            },
-        );
-        if choice == Some(true) {
+            t("todo.btn.delete"),
+        )
+        .danger()
+        .width(380.0)
+        .show(ctx, |ui| {
+            ui.label(t("todo.delete.confirm"));
+        });
+        if choice == Some(Choice::Confirm) {
             let c = core.state_mut().delete_task(&id);
             core.dispatch_all(c);
         }
-        if closed || choice.is_some() {
+        if choice.is_some() {
             self.confirm_delete = None;
         }
     }
@@ -674,12 +682,6 @@ impl TodoUi {
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();
         let state = core.state();
-        let name_of = |id: &ConvId| {
-            convs
-                .iter()
-                .find(|(c, _)| c == id)
-                .map_or_else(String::new, |(_, n)| n.clone())
-        };
         let mut submit = false;
         let mut cancel = false;
         let ((), closed) = modal::show(
@@ -693,114 +695,95 @@ impl TodoUi {
             460.0,
             true,
             |ui| {
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        let p = theme::palette(ui);
-                        // An existing task stays in its chat.
-                        ui.add_enabled_ui(ed.editing.is_none(), |ui| {
-                            ui.label(RichText::new(t("todo.editor.chat")).small());
-                            let shown = ed.conv.as_ref().map(&name_of).unwrap_or_default();
-                            egui::ComboBox::from_id_salt("todo-conv")
-                                .selected_text(shown)
-                                .width(ui.available_width())
-                                .show_ui(ui, |ui| {
-                                    for (id, name) in &convs {
-                                        let on = ed.conv.as_ref() == Some(id);
-                                        if ui.selectable_label(on, name).clicked() {
-                                            ed.conv = Some(id.clone());
-                                        }
-                                    }
-                                });
+                dialog::body(ui, |ui| {
+                    let p = theme::palette(ui);
+                    // An existing task stays in its chat.
+                    ui.label(RichText::new(t("todo.editor.chat")).small());
+                    let options: Vec<(Option<ConvId>, &str)> = convs
+                        .iter()
+                        .map(|(id, name)| (Some(id.clone()), name.as_str()))
+                        .collect();
+                    Dropdown::new("todo-conv", t("todo.editor.chat"))
+                        .full_width()
+                        .enabled(ed.editing.is_none())
+                        .show(ui, &options, &mut ed.conv);
+                    ui.add_space(space::M);
+                    ui.add(
+                        egui::TextEdit::multiline(&mut ed.text)
+                            .hint_text(t("todo.editor.text_hint"))
+                            .desired_rows(3)
+                            .desired_width(f32::INFINITY),
+                    );
+                    ui.add_space(space::XS);
+                    TextField::new("todo-description", &mut ed.description)
+                        .hint(t("todo.editor.desc_hint"))
+                        .char_limit(zalor_model::todo::MAX_DESCRIPTION)
+                        .show(ui);
+                    ui.add_space(space::M);
+                    people_picker(
+                        ui,
+                        state,
+                        t("todo.field.assignee"),
+                        &people,
+                        &mut ed.assignees,
+                    );
+                    people_picker(
+                        ui,
+                        state,
+                        t("todo.field.followers"),
+                        &people,
+                        &mut ed.followers,
+                    );
+                    ui.add_space(space::XS);
+                    ui.label(RichText::new(t("todo.field.due")).small());
+                    let choices = [
+                        (DueChoice::None, t("todo.due.none")),
+                        (DueChoice::Today, t("todo.due.today")),
+                        (DueChoice::Tomorrow, t("todo.due.tomorrow")),
+                        (DueChoice::NextWeek, t("todo.due.next_week")),
+                        (DueChoice::Custom, t("todo.due.custom")),
+                    ];
+                    radio::show(ui, "todo-due", &choices, &mut ed.due);
+                    if ed.due == DueChoice::Custom {
+                        TextField::new("todo-due-custom", &mut ed.custom)
+                            .hint(t("todo.due.format"))
+                            .show(ui);
+                    }
+                    if state.todo().can_repeat() || !ed.remind.is_empty() {
+                        ui.add_space(space::XS);
+                        ui.label(RichText::new(t("todo.field.remind")).small());
+                        TextField::new("todo-remind", &mut ed.remind)
+                            .hint(t("todo.remind.hint"))
+                            .show(ui);
+                        ui.add_enabled_ui(!ed.remind.trim().is_empty(), |ui| {
+                            let repeats = [
+                                (TaskRepeat::None, t("todo.repeat.none")),
+                                (TaskRepeat::Daily, t("todo.repeat.daily")),
+                                (TaskRepeat::Weekly, t("todo.repeat.weekly")),
+                                (TaskRepeat::Monthly, t("todo.repeat.monthly")),
+                            ];
+                            radio::show(ui, "todo-repeat", &repeats, &mut ed.repeat);
                         });
-                        ui.add_space(8.0);
-                        ui.add(
-                            egui::TextEdit::multiline(&mut ed.text)
-                                .hint_text(t("todo.editor.text_hint"))
-                                .desired_rows(3)
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.add(
-                            egui::TextEdit::singleline(&mut ed.description)
-                                .hint_text(t("todo.editor.desc_hint"))
-                                .char_limit(zalor_model::todo::MAX_DESCRIPTION)
-                                .desired_width(f32::INFINITY),
-                        );
-                        ui.add_space(8.0);
-                        people_picker(
-                            ui,
-                            state,
-                            t("todo.field.assignee"),
-                            &people,
-                            &mut ed.assignees,
-                        );
-                        people_picker(
-                            ui,
-                            state,
-                            t("todo.field.followers"),
-                            &people,
-                            &mut ed.followers,
-                        );
-                        ui.add_space(4.0);
-                        ui.label(RichText::new(t("todo.field.due")).small());
-                        ui.horizontal_wrapped(|ui| {
-                            for (choice, label) in [
-                                (DueChoice::None, t("todo.due.none")),
-                                (DueChoice::Today, t("todo.due.today")),
-                                (DueChoice::Tomorrow, t("todo.due.tomorrow")),
-                                (DueChoice::NextWeek, t("todo.due.next_week")),
-                                (DueChoice::Custom, t("todo.due.custom")),
-                            ] {
-                                ui.selectable_value(&mut ed.due, choice, label);
-                            }
-                        });
-                        if ed.due == DueChoice::Custom {
-                            ui.add(
-                                egui::TextEdit::singleline(&mut ed.custom)
-                                    .hint_text(t("todo.due.format")),
-                            );
-                        }
-                        if state.todo().can_repeat() || !ed.remind.is_empty() {
-                            ui.add_space(4.0);
-                            ui.label(RichText::new(t("todo.field.remind")).small());
-                            ui.add(
-                                egui::TextEdit::singleline(&mut ed.remind)
-                                    .hint_text(t("todo.remind.hint")),
-                            );
-                            ui.add_enabled_ui(!ed.remind.trim().is_empty(), |ui| {
-                                ui.horizontal_wrapped(|ui| {
-                                    for (repeat, label) in [
-                                        (TaskRepeat::None, t("todo.repeat.none")),
-                                        (TaskRepeat::Daily, t("todo.repeat.daily")),
-                                        (TaskRepeat::Weekly, t("todo.repeat.weekly")),
-                                        (TaskRepeat::Monthly, t("todo.repeat.monthly")),
-                                    ] {
-                                        ui.selectable_value(&mut ed.repeat, repeat, label);
-                                    }
-                                });
-                            });
-                        }
-                        if let Some(problem) = ed.problem {
-                            ui.add_space(4.0);
-                            ui.label(RichText::new(problem_text(problem)).small().color(p.error));
-                        }
-                        ui.add_space(12.0);
-                        ui.horizontal(|ui| {
-                            let label = if ed.editing.is_some() {
-                                t("common.save")
-                            } else {
-                                t("todo.assign")
-                            };
-                            let go = egui::Button::new(RichText::new(label).color(p.on_primary))
-                                .fill(p.primary);
-                            if ui.add_enabled(!state.todo().is_creating(), go).clicked() {
-                                submit = true;
-                            }
-                            if ui.button(t("common.cancel")).clicked() {
-                                cancel = true;
-                            }
-                        });
-                    });
+                    }
+                    if let Some(problem) = ed.problem {
+                        ui.add_space(space::XS);
+                        ui.label(RichText::new(problem_text(problem)).small().color(p.error));
+                    }
+                });
+                let label = if ed.editing.is_some() {
+                    t("common.save")
+                } else {
+                    t("todo.assign")
+                };
+                let choice = Footer::new(label)
+                    .enabled(!state.todo().is_creating())
+                    .show(ui);
+                match choice {
+                    Some(Choice::Confirm) => submit = true,
+                    Some(Choice::Cancel) => cancel = true,
+                    None => {}
+                }
+                ui.add_space(space::L);
             },
         );
         if closed || cancel {
@@ -865,6 +848,7 @@ fn people_picker(
     chosen: &mut Vec<UserId>,
 ) {
     let summary = tf("todo.editor.people", &[("n", &chosen.len().to_string())]);
+    touch_rows(ui);
     egui::CollapsingHeader::new(format!("{title} ({summary})"))
         .id_salt(title)
         .default_open(true)
@@ -874,12 +858,16 @@ fn people_picker(
                 .max_height(120.0)
                 .show(ui, |ui| {
                     for user in people {
-                        let mut on = chosen.contains(user);
-                        if ui.checkbox(&mut on, state.display_name(user)).changed() {
+                        let on = chosen.contains(user);
+                        let id = ui.scope_id().with((title, user));
+                        if Checkbox::new(id, on, state.display_name(user))
+                            .show_row(ui, None)
+                            .clicked()
+                        {
                             if on {
-                                chosen.push(user.clone());
-                            } else {
                                 chosen.retain(|u| u != user);
+                            } else {
+                                chosen.push(user.clone());
                             }
                         }
                     }
