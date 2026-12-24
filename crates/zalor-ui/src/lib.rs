@@ -14,6 +14,8 @@ mod account_security_ui;
 mod activation;
 #[cfg(target_os = "android")]
 mod android;
+#[cfg(target_os = "android")]
+mod android_ime;
 mod app;
 pub mod app_lock_ui;
 pub mod app_prefs;
@@ -63,6 +65,8 @@ mod hidden_chats;
 pub mod i18n;
 pub mod icons;
 mod image_viewer;
+#[cfg(any(target_os = "android", test))]
+mod ime_bridge;
 mod info_panel;
 mod jump_buttons;
 mod last_pos;

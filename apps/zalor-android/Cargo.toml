@@ -1,6 +1,6 @@
 [package]
 name = "zalor-android"
-description = "zalor Android demo: the egui app running on the scripted fake backend, loaded by NativeActivity"
+description = "zalor Android demo: the egui app running on the scripted fake backend, loaded by a NativeActivity subclass"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

@@ -204,8 +204,23 @@ The APK is signed with the local debug key, so an install over one built on anot
 until the old one is removed. It asks for no permission.
 
 Handled in `crates/zalor-ui/src/android.rs`: the status bar, navigation bar and keyboard insets
-(read from the content rect, polled because winit does not report changes) and the Back key.
+(read from the content rect, polled because winit does not report changes), the Back key, and a
+0.5 s long-press as right-click (egui's long touch).
 
-Not done: it has not been run on a device or emulator; the Vietnamese typing spike (item 3);
-long-press for right-click menus (item 8); app-private paths (item 6), so settings are not kept
+### Text input
+
+winit still reports no IME events (§4 item 4), so the activity is now `ZalorActivity`, a
+`NativeActivity` subclass with one invisible view (`ImeView`) that the keyboard types into. No
+winit or egui change, no GameActivity, no androidx.
+
+- `ImeView` holds a real `Editable` copy of the focused field, so composing (Telex, VNI),
+  autocorrect and swipe typing have what they need. After each change it sends the whole text and
+  selection over JNI.
+- `crates/zalor-ui/src/ime_bridge.rs` applies the difference to the `TextEdit`, and pushes the
+  app's own changes (text sent, suggestion accepted, cursor tapped) back to the keyboard. It is
+  tested on the desktop against a real `TextEdit` (`ime_bridge_tests.rs`).
+- The composing underline is not drawn in the field; the text itself appears as it is typed.
+
+Not done: none of it has been run on a device or emulator, so no keyboard has been tried
+(item 3 stays open until one has); app-private paths (item 6), so settings are not kept
 and features that write files may fail; the CI check (item 14).

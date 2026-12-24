@@ -1,7 +1,8 @@
 //! The Android entry point of the UI (docs/android-build.md).
 //!
-//! Two things winit does not do on Android are done here: it reports neither content-rect changes
-//! (status bar, navigation bar, soft keyboard) nor gives the app a way to act on the Back key.
+//! What winit does not do on Android is done here: it reports no content-rect changes (status
+//! bar, navigation bar, soft keyboard), gives the app no way to act on the Back key, and has no
+//! input method support (`ime_bridge`, which needs the activity in `apps/zalor-android`).
 
 use std::time::Duration;
 
@@ -9,10 +10,20 @@ use eframe::egui;
 pub use winit::platform::android::activity::AndroidApp;
 
 use crate::app::Back;
-use crate::{LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec};
+use crate::ime_bridge::{Bridge, ToJava};
+use crate::{
+    LaunchError, LaunchOptions, SharedModel, Surface, UiApp, Waker, WindowSpec, android_ime,
+};
 
 /// How often the content rect is read again while nothing else repaints the window.
 const INSETS_POLL: Duration = Duration::from_millis(250);
+
+/// How long a finger rests before it counts as a right-click, in seconds (egui's own long
+/// touch, which every context menu answers to; its default is 0.8).
+const LONG_PRESS: f64 = 0.5;
+
+/// How often a resting finger is looked at again: nothing else repaints while it is still.
+const TOUCH_POLL: Duration = Duration::from_millis(50);
 
 /// Runs the UI in the activity's window until it quits (Back on the chat list).
 ///
@@ -48,15 +59,23 @@ pub fn launch_android(
                 prefs,
                 None,
             );
-            Ok(Box::new(AndroidShell { inner, android_app }))
+            cc.egui_ctx
+                .options_mut(|o| o.input_options.max_click_duration = LONG_PRESS);
+            android_ime::set_context(cc.egui_ctx.clone());
+            Ok(Box::new(AndroidShell {
+                inner,
+                android_app,
+                ime: Bridge::default(),
+            }))
         }),
     )
 }
 
-/// [`UiApp`] plus the insets and the Back key.
+/// [`UiApp`] plus the insets, the Back key and the soft keyboard.
 struct AndroidShell {
     inner: UiApp,
     android_app: AndroidApp,
+    ime: Bridge,
 }
 
 impl AndroidShell {
@@ -81,7 +100,11 @@ impl AndroidShell {
 
 impl eframe::App for AndroidShell {
     fn logic(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
-        ctx.request_repaint_after(INSETS_POLL);
+        ctx.request_repaint_after(if ctx.input(egui::InputState::any_touches) {
+            TOUCH_POLL
+        } else {
+            INSETS_POLL
+        });
         eframe::App::logic(&mut self.inner, ctx, frame);
     }
 
@@ -95,6 +118,31 @@ impl eframe::App for AndroidShell {
             ui.shrink_clip_rect(safe);
             eframe::App::ui(&mut self.inner, ui, frame);
         });
+
+        let ctx = ui.ctx();
+        // Taken, not read: `egui-winit` would otherwise hide and show the keyboard through
+        // winit, which shows it for the window and not for `ImeView`, where it is ignored.
+        let ime = ctx.output_mut(|o| o.ime.take());
+        let command = self.ime.after_frame(ctx, ime.as_ref());
+        if let Some(command) = &command {
+            android_ime::send(&self.android_app, command);
+        }
+        // The keyboard can be dismissed with the field still focused: a tap brings it back.
+        // (`Start` shows it anyway.)
+        if let Some(ime) = &ime
+            && !matches!(command, Some(ToJava::Start { .. }))
+            && ctx.input(|i| {
+                i.pointer.primary_clicked()
+                    && i.pointer
+                        .interact_pos()
+                        .is_some_and(|p| ime.rect.contains(p))
+            })
+        {
+            android_ime::show(&self.android_app);
+        }
+        if self.ime.has_pending() {
+            ctx.request_repaint();
+        }
     }
 
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw_input: &mut egui::RawInput) {
@@ -122,6 +170,10 @@ impl eframe::App for AndroidShell {
             }
             events.push(event);
         }
+        for message in android_ime::take_messages() {
+            self.ime.receive(message);
+        }
+        self.ime.before_frame(&mut events);
         raw_input.events = events;
     }
 
