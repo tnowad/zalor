@@ -44,9 +44,9 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 ## C. Notifications
 
 - [x] Separate switches and previews for 1-1 and group messages — ✅ — under the master and preview switches in Settings > Notifications, kept on this device — S — yes — setting_chat_11_title, setting_noti_group_title, setting_preview_chat_11_title
-- [ ] Mute a conversation but keep exceptions (@me, @all, reminders) — 🟡 — zalor has one global "mentions in muted groups" switch. Whether exceptions are server-side was not traced — M — yes — str_mute_chat_advance_except_* — Left: whether the exceptions are server-side is not traced
+- [x] Mute a conversation but keep exceptions (@me, @all, reminders) — ✅ — already built: chosen per chat in the chat row's menu, kept on this device (Android's storage not traced) — M — yes — str_mute_chat_advance_except_*
 - [x] Reaction notifications ("X reacted to your photo") — ✅ — switch in Settings > Notifications; only for messages loaded in this run (the event names just the message id) — S — yes — str_noti_reaction_content*
-- [ ] Mute call notifications from chosen friends — ❌ — list in settings, plus a suggestion banner to mute a caller; zalor has the global switch only — S — yes — str_call_setting_notif_except*, SettingMutedCallersView — Left: needs a friend picker; not built
+- [x] Mute call notifications from chosen friends — ✅ — Settings > Notifications list (at most 100): no ringtone or notification, the call bar still shows. Kept on this device (Android syncs setting 44 over its socket). No suggestion banner — S — yes — str_call_setting_notif_except*, SettingMutedCallersView
 - [x] Friends' birthday reminders as notifications — ✅ — once per run and day, when the friends list loads; switch in Settings > Notifications — S — yes — setting_noti_birthday_title, str_setting_notify_me_about_friend_birthday
 - [x] Banner "message / call notifications are off" with one-click re-enable — ✅ — strip above the chat list with Turn on; closing it hides it until the next start — yes — str_tab_msg_banner_notify_message_call_muted, str_banner_notify_cta_unmute
 - [ ] In-app message banner while another chat is open — ❌ — S — yes — setting_noti_in_app, InAppNotificationView — Left: on desktop the system notification already shows for chats other than the open one
@@ -57,12 +57,12 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 ## D. Settings
 
 - [ ] Chat and list font size — 🟡 — zalor has whole-UI zoom only — S — yes — str_setting_font_size_* — Left: whole-UI zoom covers most of it
-- [ ] Open a chat at the last-read or newest message (setting) — ❌ — S — yes — str_setting_display_msg_*, server setting id 40 — Left: needs a first-unread anchor in the message log
+- [x] Open a chat at the last-read or newest message (setting) — ✅ — switch in Settings > General, off by default (newest); on, a chat with unread messages opens at the first of them. Kept on this device (Android's is server setting 40) — S — yes — str_setting_display_msg_*
 - [x] Auto-convert voice messages to text — ✅ — switch in Settings > General; received voice messages are converted as they are shown (Zalo AI endpoint, unverified) — S — yes — str_convert_voice_to_text_automatically
 - [x] Auto-play voice messages in sequence — ✅ — switch in Settings > General, off by default, kept on this device — yes — str_setting6, server setting id 1 (AutoReceiveVoice)
 - [x] Enter sends vs newline toggle — ✅ — switch in Settings > General; off, Ctrl+Enter or the send button sends — yes — setting_enter_send_msg_title
 - [x] Send photos in HD by default — ✅ — switch in Settings > General — S — yes — setting_photo_hd_title
-- [ ] Detect QR codes in photos (with a switch) — ❌ — S/M — yes — setting_privacy_auto_qr_photo — Left: needs a QR decoder, not built
+- [x] Detect QR codes in photos (with a switch) — ✅ — a photo opened in the viewer is searched on this device and a 'QR code in this photo' button shows what it says (desktop only); switch in Settings > General, on by default — S/M — yes — setting_privacy_auto_qr_photo
 - [ ] Settings synced with the account — 🟡 — zalor syncs privacy keys and mutes; Android writes generic numeric settings (stickers suggest 19, suggestions 20, theme 31, labels 38, font 54, 2FA 43, ...) — M — yes — `j820.s(id, value)`, gfv.s3 cmd 271 — Left: the numeric settings go over Android's own socket
 - [ ] Bank-card / payment-card suggestions when typing account or invoice info — ❌ — S — yes — str_setting_opt_in_out_bank_card_csc, setting_privacy_parse_invoice_card. FLAG money — Needs user decision (money)
 - [ ] AI data consent page (voice-to-text, captions) — ❌ — S — yes — str_hint_setting_consent, SettingConsentView — Left: the consent is recorded by the server and its wire is not traced

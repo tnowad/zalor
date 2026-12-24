@@ -701,6 +701,24 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 }
             }
 
+            // A code read in this photo: one click shows what it says.
+            #[cfg(not(target_arch = "wasm32"))]
+            if crate::chat_prefs::get(ctx).detect_qr {
+                let codes = crate::qr_scan::found(ctx, &item.url);
+                if !codes.is_empty() {
+                    let at = Rect::from_center_size(
+                        Pos2::new(area.center().x, area.max.y - 24.0),
+                        vec2(220.0, 34.0),
+                    );
+                    let label = t("viewer.qr_found");
+                    if ui.put(at, egui::Button::new(label)).clicked() {
+                        crate::qr_scan::report(ctx, crate::qr_scan::ScanResult::Codes(codes));
+                        // The result dialog is drawn under the viewer.
+                        closed = true;
+                    }
+                }
+            }
+
             // What was asked for.
             let origin = item.origin.clone();
             match want {

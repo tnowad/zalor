@@ -46,6 +46,8 @@ pub struct Settings {
     pub notify_muted_mentions: bool,
     /// What still notifies from muted conversations, where the user chose.
     pub mute_exceptions: zalor_ui::ExceptionList,
+    /// People whose calls make no ringtone and no notification (conversation ids).
+    pub muted_callers: std::collections::BTreeSet<String>,
     /// No notifications during these hours.
     pub dnd: zalor_ui::DoNotDisturb,
     /// No message notifications while the desktop's own Do Not Disturb is on.
@@ -169,6 +171,7 @@ impl Settings {
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mute_exceptions: std::sync::Arc::new(self.mute_exceptions.clone()),
+            muted_callers: std::sync::Arc::new(self.muted_callers.clone()),
             mutes_synced: self.mutes_synced,
             sync_suggest: self.sync_suggest,
             sync_handled: std::sync::Arc::new(self.sync_handled.clone()),
@@ -223,6 +226,7 @@ impl Settings {
         self.translate_allowed.clone_from(&prefs.translate_allowed);
         self.mutes = (*prefs.mutes).clone();
         self.mute_exceptions.clone_from(&prefs.mute_exceptions);
+        self.muted_callers.clone_from(&prefs.muted_callers);
         self.mutes_synced = prefs.mutes_synced;
         self.sync_suggest = prefs.sync_suggest;
         self.sync_handled.clone_from(&prefs.sync_handled);
@@ -291,6 +295,7 @@ impl Default for Settings {
             notify_calls: true,
             notify_muted_mentions: true,
             mute_exceptions: zalor_ui::ExceptionList::new(),
+            muted_callers: std::collections::BTreeSet::new(),
             dnd: zalor_ui::DoNotDisturb::default(),
             follow_system_dnd: true,
             dnd_until_ms: 0,
@@ -493,6 +498,7 @@ mod tests {
             notify_sound: false,
             notify_calls: false,
             notify_muted_mentions: false,
+            muted_callers: std::collections::BTreeSet::from(["u:7".to_owned()]),
             mute_exceptions: [(
                 "u:1".to_owned(),
                 zalor_ui::MuteExceptions {

@@ -87,6 +87,8 @@ fn texture_bytes(texture: &TextureHandle) -> usize {
 struct Job {
     key: Key,
     bytes: Arc<[u8]>,
+    /// Also look for QR codes (the viewer's pictures, when the preference is on).
+    qr: bool,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -167,7 +169,7 @@ fn spawn_decoders(ctx: &Context, done: &Done) -> Sender<Job> {
 fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
     loop {
         let job = rx.lock().unwrap_or_else(PoisonError::into_inner).recv();
-        let Ok(Job { key, bytes }) = job else {
+        let Ok(Job { key, bytes, qr }) = job else {
             return;
         };
         let result = decode_max(&bytes, key.1.max_side());
@@ -175,10 +177,15 @@ fn decoder(rx: &Mutex<Receiver<Job>>, done: &Done, ctx: &Context) {
             // An animated GIF also keeps all its frames for the chat log.
             crate::gif_anim::decode_into(ctx, &key.0, &bytes);
         }
+        let url = qr.then(|| key.0.clone());
         done.lock()
             .unwrap_or_else(PoisonError::into_inner)
             .push((key, result));
         ctx.request_repaint();
+        // After the picture is handed over, so the search does not delay it.
+        if let Some(url) = url {
+            crate::qr_scan::detect(ctx, &url, &bytes);
+        }
     }
 }
 
@@ -277,6 +284,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
                     .send(Job {
                         key: key.clone(),
                         bytes,
+                        qr: size == Size::Full && crate::chat_prefs::get(ctx).detect_qr,
                     })
                     .is_err()
                 {
@@ -506,6 +514,30 @@ mod tests {
 
     /// A URL goes from wanted, to a fetch command, to a decoder thread, to a texture, and its
     /// bytes leave the model.
+    #[test]
+    fn a_code_in_a_viewed_photo_is_noticed() {
+        let code = qrcode::QrCode::new("https://zalo.me/x").unwrap();
+        let width = code.width();
+        let colors = code.to_colors();
+        let side = u32::try_from((width + 8) * 6).unwrap();
+        let picture = image::GrayImage::from_fn(side, side, |x, y| {
+            let cell = |v: u32| (v as usize / 6).checked_sub(4).filter(|c| *c < width);
+            let dark = cell(x)
+                .zip(cell(y))
+                .is_some_and(|(x, y)| colors[y * width + x] == qrcode::Color::Dark);
+            image::Luma([if dark { 0 } else { 255 }])
+        });
+        let mut bytes = std::io::Cursor::new(Vec::new());
+        picture
+            .write_to(&mut bytes, image::ImageFormat::Png)
+            .unwrap();
+        let ctx = Context::default();
+        crate::qr_scan::detect(&ctx, "u", bytes.get_ref());
+        crate::qr_scan::detect(&ctx, "v", &png(16, 16));
+        assert_eq!(crate::qr_scan::found(&ctx, "u"), ["https://zalo.me/x"]);
+        assert!(crate::qr_scan::found(&ctx, "v").is_empty());
+    }
+
     #[test]
     fn fetch_decode_and_release() {
         let mut state = signed_in();

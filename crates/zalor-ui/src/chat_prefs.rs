@@ -1,6 +1,7 @@
 //! The chat switches that live on this device (Enter sends, voice messages in sequence, voice to
-//! text without asking), handed to the widgets every frame along with the floating react button;
-//! and the sticker suggestion strip's "turn off" on its way back to the preferences.
+//! text without asking, where an unread chat opens, QR detection in viewed photos), handed to
+//! the widgets every frame along with the floating react button; and the sticker suggestion
+//! strip's "turn off" on its way back to the preferences.
 
 use egui::{Context, Id};
 use serde::{Deserialize, Serialize};
@@ -15,6 +16,10 @@ pub struct ChatPrefs {
     pub play_voices_in_sequence: bool,
     /// Received voice messages are converted to text as they are shown.
     pub auto_voice_text: bool,
+    /// A chat with unread messages opens at the first of them, not at the newest one.
+    pub open_at_last_seen: bool,
+    /// Look for QR codes in the photo shown in the viewer, and offer what they say.
+    pub detect_qr: bool,
 }
 
 impl Default for ChatPrefs {
@@ -23,6 +28,8 @@ impl Default for ChatPrefs {
             enter_sends: true,
             play_voices_in_sequence: false,
             auto_voice_text: false,
+            open_at_last_seen: false,
+            detect_qr: true,
         }
     }
 }

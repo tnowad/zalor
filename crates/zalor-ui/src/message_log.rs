@@ -727,6 +727,9 @@ pub struct MessageLog {
     /// conversation shown last.
     last_pos: crate::last_pos::LastPos,
     shown: Option<ConvId>,
+    /// The conversation just switched to still has to be placed at its first unread message
+    /// ([`crate::chat_prefs::ChatPrefs::open_at_last_seen`]).
+    to_unread: Option<ConvId>,
     /// What the last frame painted, for tests.
     #[cfg(test)]
     pub(crate) frame: FrameInfo,
@@ -843,6 +846,9 @@ impl MessageLog {
         };
         let viewport_height = ui.available_height();
         if self.shown.as_ref() != Some(conv) {
+            self.to_unread = crate::chat_prefs::get(ui.ctx())
+                .open_at_last_seen
+                .then(|| conv.clone());
             // The conversation being left opens at its newest message next time, and offers
             // the place it was at.
             if let Some(old) = self.shown.replace(conv.clone())
@@ -884,6 +890,11 @@ impl MessageLog {
             // Keep measuring in the following frames.
             ui.ctx().request_repaint();
         }
+        // Once, on the first frame that has rows.
+        let unread_row = (self.to_unread.as_ref() == Some(conv) && !rows.uids.is_empty())
+            .then(|| self.to_unread.take())
+            .and(divider)
+            .and_then(|uid| rows.uids.iter().position(|u| *u == uid));
         let geometry = &rows.geometry;
         let content_height = geometry.total_height() + BOTTOM_PAD;
         let bottom = (content_height - viewport_height).max(0.0);
@@ -916,6 +927,10 @@ impl MessageLog {
         } else if let Some(offset) = restore {
             area = area
                 .vertical_scroll_offset(offset.min(bottom))
+                .stick_to_bottom(false);
+        } else if let Some(row) = unread_row.filter(|_| !sent) {
+            area = area
+                .vertical_scroll_offset(geometry.top(row).min(bottom))
                 .stick_to_bottom(false);
         } else if sent || (!geometry.is_empty() && (!view.placed || view.at_bottom)) {
             area = area.vertical_scroll_offset(bottom);
@@ -5485,6 +5500,26 @@ mod tests {
         for _ in 0..60 {
             frame(ctx, log, state, "a");
         }
+    }
+
+    #[test]
+    fn a_chat_can_open_at_its_first_unread_message() {
+        let ctx = harness();
+        crate::chat_prefs::set(
+            &ctx,
+            crate::chat_prefs::ChatPrefs {
+                open_at_last_seen: true,
+                ..Default::default()
+            },
+        );
+        let state = unread_state(0..60, 30);
+        let first = state.first_unread(&ConvId::new("a")).unwrap();
+        let mut log = MessageLog::default();
+        for _ in 0..11 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert!(log.frame.offset < log.frame.max_offset - 1.0);
+        assert_eq!(log.frame.painted.first(), Some(&first));
     }
 
     #[test]
