@@ -168,6 +168,30 @@ fn cancelled() -> anyhow::Error {
     Failure::err(EXIT_CANCELLED, "Cancelled; nothing was written.")
 }
 
+/// What `args` ask for, within what may leave this device.
+fn options(args: &ExportArgs, local: &Local, range: (Option<i64>, Option<i64>)) -> Options {
+    let mut options = Options::new(UserId::new(local.uid.as_str()), now_ms());
+    options.formats = formats(&args.format);
+    options.include = Include {
+        pictures: !args.no_pictures,
+        videos: !args.no_videos,
+        voice: !args.no_voice,
+        files: !args.no_files,
+    };
+    // A chat that blocks sharing keeps its photos and videos; unknown, they all stay.
+    if !local.blocking_known() && (options.include.pictures || options.include.videos) {
+        options.include.pictures = false;
+        options.include.videos = false;
+        eprintln!(
+            "Note: in which chats sharing is blocked is not known on this device, so photos, \
+             stickers and videos are left out. Add --online to include them."
+        );
+    }
+    options.initials = args.initials;
+    (options.from, options.to) = range;
+    options
+}
+
 pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
     let target = target(args)?;
     let (from, to) = range(&args.range)?;
@@ -197,26 +221,7 @@ pub fn run(args: &ExportArgs) -> anyhow::Result<()> {
             "No messages of those chats on this device.",
         ));
     }
-    let mut options = Options::new(UserId::new(local.uid.as_str()), now_ms());
-    options.formats = formats(&args.format);
-    options.include = Include {
-        pictures: !args.no_pictures,
-        videos: !args.no_videos,
-        voice: !args.no_voice,
-        files: !args.no_files,
-    };
-    // A chat that blocks sharing keeps its photos and videos; unknown, they all stay.
-    if !local.blocking_known() && (options.include.pictures || options.include.videos) {
-        options.include.pictures = false;
-        options.include.videos = false;
-        eprintln!(
-            "Note: in which chats sharing is blocked is not known on this device, so photos, \
-             stickers and videos are left out. Add --online to include them."
-        );
-    }
-    options.initials = args.initials;
-    options.from = from;
-    options.to = to;
+    let options = options(args, &local, (from, to));
     let lang = match args.lang {
         Some(Language::En) => zalor_ui::Lang::En,
         Some(Language::Vi) => zalor_ui::Lang::Vi,

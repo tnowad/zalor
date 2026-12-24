@@ -43,7 +43,7 @@ impl<P: Platform> Runner<P> {
     /// A chat message off the socket: decrypted, parsed and shown. A panic on the way would
     /// stop the backend, and again at every start when the queue sends the message again: it is
     /// caught, and a message that was not shown yet is set aside as it came.
-    fn chat_message(&self, live: &Arc<Live<P::Transport>>, mut m: Box<ChatMessage>) {
+    fn chat_message(live: &Arc<Live<P::Transport>>, mut m: Box<ChatMessage>) {
         let shown = Cell::new(false);
         let handled = catch_unwind(AssertUnwindSafe(|| {
             if remote_delete::is_delete(&m) {
@@ -88,7 +88,7 @@ impl<P: Platform> Runner<P> {
         }
         match event {
             RealtimeEvent::Checkpoint(checkpoint) => delivery::mark(&live, checkpoint),
-            RealtimeEvent::Message(m) => self.chat_message(&live, m),
+            RealtimeEvent::Message(m) => Self::chat_message(&live, m),
             e @ (RealtimeEvent::Delivered(_)
             | RealtimeEvent::Seen(_)
             | RealtimeEvent::Typing(_)
