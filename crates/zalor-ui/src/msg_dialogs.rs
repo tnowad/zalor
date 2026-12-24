@@ -5,7 +5,9 @@
 use egui::{Context, RichText, ScrollArea, Ui};
 use zalor_model::{ConvId, Message, ReportReason, State, UserId};
 
+use crate::components::loading;
 use crate::i18n::{t, tf};
+use crate::tokens::{size, space};
 use crate::{modal, theme, time_fmt};
 
 /// What a dialog asks of the app.
@@ -92,9 +94,9 @@ impl MsgDialog {
                     420.0,
                     true,
                     |ui| {
-                        ui.add_space(8.0);
+                        ui.add_space(space::M);
                         ui.horizontal(|ui| {
-                            ui.add_space(16.0);
+                            ui.add_space(space::XL);
                             ui.vertical(|ui| {
                                 crate::modal::max_width(ui, 380.0);
                                 ui.weak(t("report.attached"));
@@ -133,10 +135,10 @@ fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
     let when = time_fmt::local_naive(m.ts)
         .map(|t| t.format("%H:%M - %d/%m/%Y").to_string())
         .unwrap_or_default();
-    ui.add_space(8.0);
+    ui.add_space(space::M);
     ScrollArea::vertical()
         .id_salt("zalor-msg-detail")
-        .max_height(420.0)
+        .max_height(420.0_f32.min(ui.ctx().content_rect().height() - size::HEADER - space::XXL))
         .auto_shrink([false, true])
         .show(ui, |ui| {
             egui::Frame::new()
@@ -151,7 +153,7 @@ fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
                     }
                     let roster = state.receipt_roster(conv, m);
                     let list = |ui: &mut Ui, name: &str, users: &[UserId]| {
-                        ui.add_space(8.0);
+                        ui.add_space(space::M);
                         ui.label(
                             RichText::new(tf(
                                 "chat.tab_count",
@@ -167,9 +169,9 @@ fn details_body(ui: &mut Ui, state: &State, conv: &ConvId, m: &Message) {
                     if roster.members_known {
                         list(ui, t("receipt.received"), &roster.received);
                     } else {
-                        ui.weak(t("chat.receipts_loading"));
+                        loading::show(ui, Some(t("chat.receipts_loading")));
                     }
                 });
         });
-    ui.add_space(8.0);
+    ui.add_space(space::M);
 }

@@ -35,6 +35,7 @@ pub fn popup(tile: &Response) -> Option<Tool> {
     let mut picked = None;
     egui::Popup::menu(tile).show(|ui| {
         ui.set_min_width(200.0);
+        crate::components::menu_targets(ui);
         for tool in Tool::ALL {
             if ui.button(t(tool.label_key())).clicked() {
                 picked = Some(tool);

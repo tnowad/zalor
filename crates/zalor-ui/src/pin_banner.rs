@@ -11,7 +11,10 @@ use crate::i18n::{t, tf};
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, MsgId, PinnedMessage, State};
 
-use crate::{icons, theme, widgets};
+use crate::components::button::Button;
+use crate::components::icon_button::IconButton;
+use crate::tokens::{size, space};
+use crate::{icons, input_mode, theme};
 
 /// What the user asked for in the banner.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -27,6 +30,8 @@ pub enum PinAction {
 pub const ROW_HEIGHT: f32 = 50.0;
 /// The card's corner radius.
 const CARD_RADIUS: u8 = 6;
+/// Room for the "+N" toggle.
+const TOGGLE_ROOM: f32 = 52.0;
 /// The expanded list's height before it scrolls (five rows).
 const MAX_LIST_HEIGHT: f32 = ROW_HEIGHT * 5.0;
 
@@ -87,27 +92,25 @@ impl PinBanner {
         let mut rows = Vec::new();
         if expanded {
             ui.horizontal(|ui| {
-                ui.set_height(32.0);
-                ui.add_space(12.0);
+                ui.set_height(input_mode::target(ui.ctx(), size::CONTROL));
+                ui.add_space(space::L);
                 ui.label(
                     egui::RichText::new(tf("pin.pinned_n", &[("n", &pins.len().to_string())]))
                         .font(theme::semibold(14.0))
                         .color(p.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                    ui.add_space(12.0);
-                    if ui
-                        .link(t("pin.collapse"))
-                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                        .clicked()
-                    {
+                    ui.add_space(space::L);
+                    if Button::text(t("pin.collapse")).show(ui).clicked() {
                         self.expanded = None;
                     }
                 });
             });
+            // In a short window the list leaves the log most of the room.
+            let height = ui.ctx().content_rect().height();
             egui::ScrollArea::vertical()
                 .id_salt(("zalor-pins", conv.as_str()))
-                .max_height(MAX_LIST_HEIGHT)
+                .max_height(MAX_LIST_HEIGHT.min((height / 3.0).max(ROW_HEIGHT * 1.5)))
                 .auto_shrink([false, true])
                 .show(ui, |ui| {
                     for pin in pins {
@@ -162,11 +165,14 @@ fn pin_row(
         );
     }
 
-    let buttons = if more.is_some_and(|n| n > 0) {
-        96.0
-    } else {
-        44.0
-    };
+    let side = input_mode::target(ui.ctx(), size::CONTROL);
+    let buttons = side
+        + space::L
+        + if more.is_some_and(|n| n > 0) {
+            TOGGLE_ROOM
+        } else {
+            0.0
+        };
     paint_pin_text(&painter, p, state, pin, rect, buttons);
 
     // The buttons on the right, right to left: the menu, then the "+N" toggle.
@@ -184,18 +190,12 @@ fn pin_row(
     if busy {
         child.add(egui::Spinner::new().size(16.0));
     } else {
-        let menu = widgets::icon_button(
-            &mut child,
-            icons::DOTS_THREE,
-            32.0,
-            t("common.more"),
-            true,
-            false,
-        );
+        let menu = IconButton::new(icons::DOTS_THREE, t("common.more")).show(&mut child);
         over_buttons |= menu.hovered();
         egui::Popup::menu(&menu)
             .align(egui::RectAlign::BOTTOM_END)
             .show(|ui| {
+                crate::components::menu_targets(ui);
                 to_top_item(ui, state, conv, pin, &mut actions);
                 // A group may reserve pinning to its owner and admins (`setTopicOnly`).
                 if ui
@@ -212,16 +212,8 @@ fn pin_row(
             });
     }
     if let Some(n) = more.filter(|n| *n > 0) {
-        let toggle = child
-            .add(
-                egui::Button::new(
-                    egui::RichText::new(format!("+{n} {}", icons::CARET_DOWN))
-                        .font(theme::regular(13.0))
-                        .color(p.primary),
-                )
-                .frame_when_inactive(false),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
+        let toggle = Button::text(&format!("+{n} {}", icons::CARET_DOWN))
+            .show(&mut child)
             .on_hover_text(t("pin.show_all"));
         over_buttons |= toggle.hovered();
         if toggle.clicked() {

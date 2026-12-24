@@ -13,10 +13,13 @@ use zalor_model::contacts::Lookup;
 use zalor_model::links::{Link, parse_link};
 use zalor_model::{CardAction, ConvId, ConversationKind, QuickReply, SpecialChat, State};
 
-use crate::contacts::{ContactsView, button};
+use crate::components::button::Button;
+use crate::components::dialog::{Choice, ConfirmDialog};
+use crate::contacts::ContactsView;
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
-use crate::{modal, theme, time_fmt};
+use crate::tokens::space;
+use crate::{input_mode, modal, theme, time_fmt};
 
 const BUS: &str = "zalor-card-actions";
 
@@ -103,6 +106,7 @@ pub(crate) fn quick_reply_bar(ui: &mut Ui, state: &State, conv: &ConvId) {
                 for reply in replies {
                     let label = egui::RichText::new(&reply.title).color(p.primary);
                     let chip = egui::Button::new(label)
+                        .min_size(egui::vec2(0.0, input_mode::target(ui.ctx(), 0.0)))
                         .corner_radius(14)
                         .fill(p.input_bg)
                         .truncate();
@@ -266,30 +270,38 @@ impl CardActions {
             Confirm::Phone { number, .. } => (t("card.phone_title"), number.clone()),
         };
         let mut done = false;
-        let ((), closed) = modal::show(ctx, "card-action", title, 360.0, true, |ui| {
-            egui::Frame::new().inner_margin(16).show(ui, |ui| {
-                ui.label(&body);
-                ui.add_space(12.0);
-                ui.horizontal(|ui| match confirm {
-                    Confirm::Send { conv, texts } => {
-                        if button(ui, t("card.send"), true, true).clicked() {
-                            send(core, conv, texts);
-                            done = true;
-                        }
-                    }
-                    Confirm::Phone { number, url } => {
-                        if button(ui, t("card.open"), true, true).clicked() {
-                            ui.ctx().open_url(egui::OpenUrl::new_tab(url));
-                            done = true;
-                        }
-                        if button(ui, t("card.copy_number"), false, true).clicked() {
-                            ui.ctx().copy_text(number.clone());
-                            done = true;
-                        }
-                    }
+        let closed = match confirm {
+            Confirm::Send { conv, texts } => {
+                let (choice, ()) = ConfirmDialog::new("card-action", title, t("card.send"))
+                    .width(360.0)
+                    .show(ctx, |ui| {
+                        ui.label(&body);
+                    });
+                if choice == Some(Choice::Confirm) {
+                    send(core, conv, texts);
+                }
+                choice.is_some()
+            }
+            Confirm::Phone { number, url } => {
+                let ((), closed) = modal::show(ctx, "card-action", title, 360.0, true, |ui| {
+                    egui::Frame::new().inner_margin(16).show(ui, |ui| {
+                        ui.label(&body);
+                        ui.add_space(space::L);
+                        ui.horizontal_wrapped(|ui| {
+                            if Button::primary(t("card.open")).show(ui).clicked() {
+                                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+                                done = true;
+                            }
+                            if Button::secondary(t("card.copy_number")).show(ui).clicked() {
+                                ui.ctx().copy_text(number.clone());
+                                done = true;
+                            }
+                        });
+                    });
                 });
-            });
-        });
+                closed
+            }
+        };
         if done || closed {
             self.confirm = None;
         }
