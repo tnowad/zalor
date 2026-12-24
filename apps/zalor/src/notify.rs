@@ -611,10 +611,9 @@ impl SystemToaster {
                     let conv = lock(&shown).by_id.get(&id).cloned();
                     if let Some(conv) = conv
                         && !text.is_empty()
+                        && !shell.reply(conv, text)
                     {
-                        if !shell.reply(conv, text) {
-                            tell_reply_refused();
-                        }
+                        tell_reply_refused();
                     }
                 });
             }
