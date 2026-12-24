@@ -526,7 +526,7 @@ impl State {
             self.note_mention(conv, &message.body);
         }
         if unread && let Some(c) = self.conversations.get_mut(conv) {
-            c.unread += 1;
+            c.unread = c.unread.saturating_add(1);
             c.rev += 1;
         }
         self.windows

@@ -48,7 +48,8 @@ impl LocalClock {
         {
             return offset;
         }
-        let offset = local(Timestamp(bucket * Self::BUCKET_MS)).map(|t| t.offset().fix());
+        let offset =
+            local(Timestamp(bucket.saturating_mul(Self::BUCKET_MS))).map(|t| t.offset().fix());
         self.last = Some((bucket, offset));
         offset
     }
