@@ -4567,6 +4567,79 @@ mod tests {
         assert!(set_commands(&rig).is_empty());
     }
 
+    fn account_prefs(mutes: &[&str]) -> crate::AccountPrefs {
+        let mut prefs = crate::AccountPrefs::default();
+        for conv in mutes {
+            prefs.mutes.mute(conv, crate::mute::FOREVER);
+        }
+        prefs
+    }
+
+    /// A session that expired and is signed in again by somebody else: nothing of the first
+    /// account is sent, before, during or after.
+    #[test]
+    fn another_account_after_an_expired_session_is_sent_none_of_the_mutes() {
+        let mut rig = mute_rig(&[("u:mine", crate::mute::FOREVER)], false);
+        rig.app.sync();
+        rig.events.send(ClientEvent::SessionExpired);
+        rig.pump();
+        rig.app.sync();
+        assert!(rig.app.model().lock().state_mut().log_in_again().is_some());
+        rig.app.sync();
+        assert!(rig.app.app_prefs.mutes.is_empty(), "nobody is signed in");
+        rig.events.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("other"),
+            display_name: "Khác".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        rig.pump();
+        rig.app.sync();
+        server_mutes(&rig, &[("g:theirs", crate::mute::FOREVER)]);
+        rig.app.sync();
+        assert!(set_commands(&rig).is_empty());
+        assert_eq!(rig.app.app_prefs.mutes.len(), 1);
+        assert!(rig.app.app_prefs.accounts["me"].mutes.is_muted("u:mine", 0));
+    }
+
+    /// At start, before and after the cached account is known and until the server's list is
+    /// read, however late: only that account's own mutes are ever held, and nothing is sent
+    /// while offline.
+    #[test]
+    fn a_slow_or_offline_start_sends_nothing_of_another_account() {
+        let mut rig = Rig::new();
+        let accounts = [
+            ("me".to_owned(), account_prefs(&["u:mine"])),
+            ("other".to_owned(), account_prefs(&["u:theirs"])),
+        ];
+        let model = rig.app.model().clone();
+        rig.app = UiApp::new(model).with_app_prefs(AppPrefs {
+            accounts: Arc::new(accounts.into()),
+            ..AppPrefs::default()
+        });
+        for _ in 0..3 {
+            rig.app.sync();
+        }
+        assert!(rig.app.app_prefs.mutes.is_empty() && set_commands(&rig).is_empty());
+        rig.events.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("other"),
+            display_name: "Khác".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        rig.pump();
+        for _ in 0..3 {
+            rig.app.sync();
+        }
+        assert!(rig.app.app_prefs.mutes.is_muted("u:theirs", 0));
+        assert!(!rig.app.app_prefs.mutes.is_muted("u:mine", 0));
+        assert!(set_commands(&rig).is_empty(), "no list from the server yet");
+        server_mutes(&rig, &[]);
+        rig.app.sync();
+        let sent: Vec<String> = set_commands(&rig).into_iter().map(|c| c.0).collect();
+        assert_eq!(sent, ["u:theirs"]);
+    }
+
     /// Text typed and not sent, and a search, stay with the account that typed them, also for
     /// a conversation both accounts have.
     #[test]
