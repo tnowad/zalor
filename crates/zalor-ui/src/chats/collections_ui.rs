@@ -15,7 +15,7 @@ use crate::components::list_row::ListRow;
 use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
-use crate::tokens::space;
+use crate::tokens::{pad, space};
 use crate::{icons, modal, theme};
 
 const WIDTH: f32 = 420.0;
@@ -115,7 +115,10 @@ impl CollectionsUi {
         }
         .to_owned();
         let (act, closed) = modal::show(ctx, "zalor-collections", &title, WIDTH, true, |ui| {
-            self.body(ui, core.state())
+            egui::Frame::new()
+                .inner_margin(pad::XL)
+                .show(ui, |ui| self.body(ui, core.state()))
+                .inner
         });
         if closed {
             self.view = None;
@@ -208,7 +211,6 @@ impl CollectionsUi {
     }
 
     fn body(&mut self, ui: &mut Ui, state: &State) -> Option<Act> {
-        ui.add_space(space::S);
         match &self.view {
             Some(View::One(id)) => {
                 let id = *id;

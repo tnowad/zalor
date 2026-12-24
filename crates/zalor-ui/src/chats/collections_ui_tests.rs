@@ -59,3 +59,35 @@ fn search_finds_by_text_and_every_view_draws() {
         }
     }
 }
+
+#[test]
+fn the_dialog_keeps_its_text_off_the_edges() {
+    let (model, _commands) = crate::responsive_tests::signed_in_model();
+    let mut core = model.lock();
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    let mut dialog = CollectionsUi::default();
+    dialog.open();
+    let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(320.0, 568.0));
+    let mut left = None;
+    for frame in 0..6 {
+        let input = egui::RawInput {
+            screen_rect: Some(screen),
+            time: Some(f64::from(frame)),
+            ..Default::default()
+        };
+        let mut out = ctx.run_ui(input, |ui| {
+            dialog.show(ui.ctx(), &mut core);
+        });
+        out.textures_delta.clear();
+        left = out.shapes.iter().find_map(|s| match &s.shape {
+            egui::Shape::Text(text) if text.galley.text() == t("collections.local") => {
+                Some(text.pos.x + text.galley.rect.left())
+            }
+            _ => None,
+        });
+    }
+    let left = left.expect("the note is drawn");
+    assert!(left >= crate::tokens::space::M, "text starts at {left}");
+}

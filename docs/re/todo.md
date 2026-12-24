@@ -111,3 +111,8 @@ and `STR_TODO_OVERDUE` are only language-file entries in 26.12.10: no code uses 
 Not done (see the parity list): creating from a message's menu, the weekday picker of a weekly
 reminder, the widget under the original message, "Update" / "Comment", the Follow tab's unfollow,
 advanced search, the per-task detail view.
+
+Reminders for due tasks are local. At sign-in zalor reads the stored board (`todo/<uid>.json`) and
+asks Zalo nothing: the board is read only when it is opened. Creating, editing, finishing and
+deleting a task here updates that file. A change made elsewhere is learnt at the next read (or from
+a live `chat.todo` line while zalor runs), so a reminder can be out of date until then.
