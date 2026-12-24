@@ -86,6 +86,13 @@ public final class FileActions {
 
     private static boolean purged;
 
+    /**
+     * The picture this process last put on the clipboard: its URI there, and the file behind it.
+     * Written and read on the worker thread.
+     */
+    private static volatile Uri copiedUri;
+    private static volatile File copiedImage;
+
     private final Activity activity;
     private final ExecutorService worker = Executors.newSingleThreadExecutor();
     private final SparseArray<File> saving = new SparseArray<>();
@@ -378,12 +385,33 @@ public final class FileActions {
         worker.execute(() -> {
             byte[] image = readImage(uri);
             done.run();
-            if (image == null) {
-                nativeNotice(NOTICE_REFUSED);
-            } else {
-                nativePastedImage(image);
-            }
+            deliver(image);
         });
+    }
+
+    /**
+     * Pastes the clipboard's picture. Our own provider stays refused: for the picture we copied
+     * ourselves, the file we wrote is read instead, and nothing is opened through the URI.
+     */
+    void pasteClipboardImage(Uri uri) {
+        worker.execute(() -> deliver(uri.equals(copiedUri) ? readCopied() : readImage(uri)));
+    }
+
+    private byte[] readCopied() {
+        try (InputStream in = new FileInputStream(copiedImage)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            return pump(in, out, MAX_IMAGE_BYTES) ? out.toByteArray() : null;
+        } catch (IOException | RuntimeException e) {
+            return null;
+        }
+    }
+
+    private static void deliver(byte[] image) {
+        if (image == null) {
+            nativeNotice(NOTICE_REFUSED);
+        } else {
+            nativePastedImage(image);
+        }
     }
 
     // ---- Out of the app ----
@@ -557,6 +585,8 @@ public final class FileActions {
                 }
                 Uri uri = FileProvider.getUriForFile(
                         activity, activity.getPackageName() + ".files", image);
+                copiedUri = uri;
+                copiedImage = image;
                 activity.runOnUiThread(() -> setClip(
                         ClipData.newUri(activity.getContentResolver(), "zalor", uri)));
             } catch (IOException | RuntimeException e) {
