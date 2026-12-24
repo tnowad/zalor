@@ -3,20 +3,24 @@
 ## Unreleased
 
 ### Accounts sharing a computer
-- Saved bank accounts belong to the account that saved them. Those saved by an earlier version go
-  to the only account ever used on this computer; with several, they wait in the bank account
-  dialog until one takes them.
+- Saved bank accounts belong to the account that saved them. Those saved by an earlier version,
+  with the quick contacts, muted callers and mute exceptions, are set aside; the signed-in account
+  is asked once whether they are its own, seeing only the bank and last digits. Settings > Data &
+  storage can take them back or delete them.
 - Export holds the signed-in account's data only. Restore takes only that account's part of a
   backup, also of one made by an earlier version, and says what it left out.
 - Mutes, muted callers, mute exceptions, quick contacts and the chats allowed to be translated
   are kept per account. One account's mutes are no longer shown to, or written to the server for,
-  another account. With one account on the computer they move to it; otherwise quick contacts and
-  call exceptions wait under Settings > Notifications to be claimed, and translation asks again.
+  another account. With one account on the computer the muted chats move to it. Translation asks
+  again in each chat.
 - The sign-in QR code carries a stored trusted-device link only when its account is the one
   signing in again. After signing out, the next QR code links the device anew.
 - Signing in with another account in a running zalor starts with fresh views: unsent text in the
   composer, recently used emoji, searches and open forms no longer carry over.
-- "Remove other accounts' data" also removes their recent searches.
+- "Remove other accounts' data" also removes their saved bank accounts, preferences, imported and
+  synced history and recent searches, and says so.
+- Restoring a backup no longer takes a chat cache or imported history that is named for the
+  signed-in account but holds another's.
 
 ## 0.1.1-nightly.20261224
 

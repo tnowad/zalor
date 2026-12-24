@@ -82,8 +82,8 @@ pub struct AttachUi {
     prefs: Prefs,
     /// Whose saved bank accounts `prefs` holds.
     account: Option<String>,
-    /// How many saved bank accounts of an earlier version wait for their owner.
-    unowned: usize,
+    /// The saved bank accounts of an earlier version that wait for their owner.
+    unowned: Vec<store::SavedAccount>,
     capture: Arc<dyn ScreenCapture>,
     /// The wait before the next capture.
     delay: Duration,
@@ -550,10 +550,8 @@ impl AttachUi {
             }
         }
         if let Some((conv, dialog)) = &mut self.bank {
-            let unowned = self.account.as_ref().map_or(0, |_| self.unowned);
-            match dialog.show(ctx, core.state(), &self.prefs.bank_accounts, unowned) {
+            match dialog.show(ctx, core.state(), &self.prefs.bank_accounts) {
                 BankOutcome::Open => {}
-                BankOutcome::Claim => self.claim_banks(),
                 BankOutcome::Cancel => self.bank = None,
                 BankOutcome::Send(card) => {
                     let conv = conv.clone();
@@ -613,8 +611,20 @@ impl AttachUi {
         }
     }
 
+    /// The saved bank accounts that wait for their owner.
+    pub(crate) fn unowned_banks(&self) -> &[store::SavedAccount] {
+        &self.unowned
+    }
+
+    pub(crate) fn delete_unowned_banks(&mut self) {
+        match self.store.delete_unowned() {
+            Ok(()) => self.unowned.clear(),
+            Err(e) => self.notice = Some(tf("attach.err_save", &[("e", e.as_str())])),
+        }
+    }
+
     /// The user says the bank accounts waiting for an owner are the signed-in account's.
-    fn claim_banks(&mut self) {
+    pub(crate) fn claim_banks(&mut self) {
         let Some(uid) = self.account.clone() else {
             return;
         };

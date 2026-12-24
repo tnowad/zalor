@@ -45,7 +45,6 @@ pub(crate) struct SettingsState {
     restore_path: Option<PathBuf>,
     /// "Add to this account" was pressed and is being asked about.
     claiming: bool,
-    claiming_prefs: bool,
     /// The password for the next export, typed twice; empty for none.
     export_password: String,
     export_again: String,
@@ -66,6 +65,8 @@ pub(crate) struct SettingsState {
     pub(crate) calls: crate::call_devices_ui::PageState,
     /// The Data & storage page: the clean-up list and the question being asked.
     pub(crate) storage: crate::storage_ui::PageState,
+    /// The Data & storage page's card for the data that names no owner.
+    pub(crate) ownerless: crate::ownerless::Card,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -611,20 +612,6 @@ pub(crate) fn notifications(
     card(ui, t("callmute.title"), |ui| {
         crate::muted_callers_ui::show(ui, prefs, state);
     });
-    if prefs.claimable()
-        && claim::card(
-            ui,
-            &mut page.claiming_prefs,
-            true,
-            claim::Words {
-                title: t("settings.unowned_title"),
-                hint: t("settings.unowned_hint"),
-                confirm: t("settings.unowned_confirm"),
-            },
-        )
-    {
-        prefs.claim_unowned();
-    }
 }
 
 /// "until 08:00 07/12" or "until turned on".
@@ -992,6 +979,7 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
             p.text,
         ),
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
+        BackupOutcome::Deleted => (t("backup.done_deleted").to_owned(), p.text),
         BackupOutcome::Restored(left_out) => {
             let mut said = t("backup.done_restored").to_owned();
             if left_out.other_accounts > 0 {

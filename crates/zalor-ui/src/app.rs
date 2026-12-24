@@ -6,6 +6,7 @@
 //! status to the desktop hooks on every pass, with or without a window.
 
 use crate::clock::Instant;
+use crate::ownerless::{self, Ownerless};
 use std::sync::Arc;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
@@ -218,6 +219,9 @@ pub struct UiApp {
     /// The latest account to be signed in, kept while nobody is: another one gets none of what
     /// this window holds for it ([`UiApp::forget_previous_account`]).
     last_account: Option<String>,
+    /// The question about data without an owner was closed unanswered: not asked again in this
+    /// run.
+    ownerless_later: bool,
     /// Since when files to send have waited with nobody signed in.
     send_files_since: Option<i64>,
     /// A conversation a notification asked for, held while it cannot be opened: the app lock is
@@ -308,6 +312,7 @@ impl UiApp {
             launches: Vec::new(),
             account: None,
             last_account: None,
+            ownerless_later: false,
             send_files_since: None,
             held_open: None,
             send_to: None,
@@ -952,6 +957,60 @@ impl UiApp {
         self.end_frame(ui, started, lock_wait);
     }
 
+    /// What waits for an owner; `history` is whether imported messages do.
+    fn ownerless(&self, history: bool) -> Ownerless {
+        Ownerless::of(
+            self.app_prefs.unowned.as_deref(),
+            self.attach.unowned_banks(),
+            history,
+        )
+    }
+
+    /// Asks the signed-in account, once, whether what an earlier version saved is its own.
+    fn ask_ownerless(&mut self, ctx: &egui::Context, state: &State) {
+        if self.dialog.is_some()
+            || self.ownerless_later
+            || state.session_expired()
+            // It would lie over the buttons of a call.
+            || state.call().is_some()
+            || self.account.is_none()
+            || self.app_prefs.account != self.account
+        {
+            return;
+        }
+        let found = self.ownerless(false);
+        if !found.askable() || self.app_prefs.unowned_declined == found.mark() {
+            return;
+        }
+        match ownerless::ask(ctx, &found) {
+            Some(ownerless::Answer::Mine) => self.claim_ownerless(),
+            Some(ownerless::Answer::NotMine) => self.app_prefs.unowned_declined = found.mark(),
+            Some(ownerless::Answer::Later) => self.ownerless_later = true,
+            None => return,
+        }
+        ctx.request_repaint();
+    }
+
+    fn claim_ownerless(&mut self) {
+        self.attach.claim_banks();
+        self.app_prefs.claim_unowned();
+    }
+
+    fn delete_ownerless(&mut self) {
+        self.attach.delete_unowned_banks();
+        // Written over with nothing: the settings never remove a file.
+        if self.app_prefs.unowned.is_some() {
+            self.app_prefs.unowned = Some(Arc::default());
+        }
+        if self.backup_status.unowned_history
+            && let Some(desktop) = &mut self.desktop
+        {
+            desktop
+                .hooks
+                .backup_request(crate::BackupRequest::DeleteUnownedHistory);
+        }
+    }
+
     /// Over everything once the server has ended the session: log in again, or log out, which
     /// removes the account's files.
     fn expired_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -1055,6 +1114,7 @@ impl UiApp {
         self.my_profile = crate::my_profile_ui::MyProfileUi::default();
         self.add_members = AddPicker::default();
         self.settings_page = SettingsState::default();
+        self.ownerless_later = false;
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
@@ -1760,6 +1820,9 @@ impl UiApp {
         if let Some(desktop) = &mut self.desktop {
             crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
         }
+        if matches!(self.dialog, Some(Dialog::Settings(_))) {
+            self.settings_page.ownerless.found = self.ownerless(self.backup_status.unowned_history);
+        }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
@@ -1795,6 +1858,12 @@ impl UiApp {
                 Self::dialog_action(core, &action);
             }
         }
+        match self.settings_page.ownerless.request.take() {
+            Some(ownerless::Request::Claim) => self.claim_ownerless(),
+            Some(ownerless::Request::Delete) => self.delete_ownerless(),
+            None => {}
+        }
+        self.ask_ownerless(ui.ctx(), core.state());
         if let Some((url, name)) = self.open_gate.show(ui.ctx(), &mut self.app_prefs.files) {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
@@ -4644,6 +4713,110 @@ mod tests {
         rig.app.sync();
         let sent: Vec<String> = set_commands(&rig).into_iter().map(|c| c.0).collect();
         assert_eq!(sent, ["u:theirs"]);
+    }
+
+    /// A window signed in as "me" with one quick contact and one bank account of an earlier
+    /// version waiting for an owner.
+    fn ownerless_rig(dir: &std::path::Path) -> (Rig, Headless) {
+        use crate::attach::store::PrefsStore;
+        let file = dir.join("attachments.json");
+        std::fs::write(
+            &file,
+            r#"{"bank_accounts":[{"bin":"970436","bank_name":"Vietcombank",
+                "account_number":"0123456789","holder":"NGUYEN VAN A","is_default":true}]}"#,
+        )
+        .unwrap();
+        PrefsStore::at(&file).migrate().unwrap();
+        let mut unowned = crate::AccountPrefs::default();
+        unowned.favorites.insert("u:c".into());
+        let mut rig = Rig::new();
+        let model = rig.app.model().clone();
+        rig.app = UiApp::new(model).with_app_prefs(AppPrefs {
+            unowned: Some(Arc::new(unowned)),
+            ..AppPrefs::default()
+        });
+        rig.app.attach = AttachUi::new(
+            PrefsStore::at(&file),
+            Box::new(crate::attach::capture::NoCapture),
+        );
+        rig.signed_in();
+        let mut ui = Headless::new();
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        (rig, ui)
+    }
+
+    fn press_text(rig: &mut Rig, ui: &mut Headless, text: &str) {
+        let shown = ui.painted(rig);
+        let pos = *shown
+            .get(text)
+            .unwrap_or_else(|| panic!("{text}: {:?}", shown.keys()));
+        ui.click(rig, pos);
+        ui.frame(rig, Vec::new());
+    }
+
+    #[test]
+    fn data_without_an_owner_is_asked_about_once_and_taken_only_on_a_yes() {
+        use crate::i18n::t;
+        for yes in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut rig, mut ui) = ownerless_rig(dir.path());
+            let shown = ui.painted(&mut rig);
+            let joined: String = shown.keys().cloned().collect();
+            assert!(joined.contains("\u{2022}\u{2022}6789"), "{joined}");
+            assert!(!joined.contains("0123456789") && !joined.contains("NGUYEN"));
+            assert!(rig.app.app_prefs.favorites.is_empty(), "not before a yes");
+            let answer = if yes {
+                t("ownerless.mine")
+            } else {
+                t("ownerless.not_mine")
+            };
+            press_text(&mut rig, &mut ui, answer);
+            assert!(!ui.painted(&mut rig).contains_key(t("ownerless.not_mine")));
+            assert_eq!(rig.app.app_prefs.favorites.contains("u:c"), yes);
+            assert_eq!(rig.app.attach.unowned_banks().is_empty(), yes);
+            let unowned = rig.app.app_prefs.unowned.clone().unwrap();
+            assert_eq!(unowned.favorites.is_empty(), yes, "kept aside on a no");
+            assert_eq!(rig.app.app_prefs.unowned_declined.is_empty(), yes);
+            // The settings card still reaches it, and only a confirmed delete removes it.
+            let found = rig.app.ownerless(false);
+            assert_eq!(found.any(), !yes);
+            if !yes {
+                rig.app.delete_ownerless();
+                assert!(!rig.app.ownerless(false).any());
+                assert!(!dir.path().join("attachments/unowned-data.json").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn closing_the_question_answers_nothing_and_another_account_is_asked_too() {
+        use crate::i18n::t;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut rig, mut ui) = ownerless_rig(dir.path());
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui.frame(&mut rig, vec![escape]);
+        assert!(!ui.painted(&mut rig).contains_key(t("ownerless.mine")));
+        assert!(rig.app.app_prefs.unowned_declined.is_empty());
+        assert_eq!(rig.app.attach.unowned_banks().len(), 1);
+        sign_in_as(&mut rig, "other");
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        press_text(&mut rig, &mut ui, t("ownerless.not_mine"));
+        // Back to the first account: it has not said no.
+        sign_in_as(&mut rig, "me");
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        assert!(ui.painted(&mut rig).contains_key(t("ownerless.mine")));
     }
 
     /// Text typed and not sent, and a search, stay with the account that typed them, also for

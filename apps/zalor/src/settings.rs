@@ -55,6 +55,9 @@ pub struct Settings {
     /// The signed-in account; `None` while nobody is.
     #[serde(skip)]
     pub account: Option<String>,
+    /// What [`Self::account`] said is not theirs.
+    #[serde(skip)]
+    pub unowned_declined: String,
     /// The other accounts' preferences.
     #[serde(skip)]
     pub accounts: std::collections::BTreeMap<String, zalor_ui::AccountPrefs>,
@@ -205,6 +208,7 @@ impl Settings {
             quick_reaction: self.quick_reaction.clone(),
             react_button: self.react_button,
             account: self.account.clone(),
+            unowned_declined: self.unowned_declined.clone(),
             accounts: std::sync::Arc::new(self.accounts.clone()),
             unowned: self.unowned.clone().map(std::sync::Arc::new),
         }
@@ -259,6 +263,7 @@ impl Settings {
         self.sync_handled.clone_from(&prefs.sync_handled);
         self.store_in_keyring = prefs.keyring;
         self.account.clone_from(&prefs.account);
+        self.unowned_declined.clone_from(&prefs.unowned_declined);
         self.accounts = (*prefs.accounts).clone();
         self.unowned = prefs.unowned.as_deref().cloned();
     }
@@ -357,6 +362,7 @@ impl Default for Settings {
             quick_reaction: String::new(),
             react_button: true,
             account: None,
+            unowned_declined: String::new(),
             accounts: std::collections::BTreeMap::new(),
             unowned: None,
             extra: serde_json::Map::new(),
@@ -447,11 +453,12 @@ fn load_app(dir: &Path) -> Settings {
 /// Writes the accounts' preferences that changed and `dir/settings.json`, each atomically
 /// (temporary file, then rename).
 pub fn save(dir: &Path, settings: &Settings) -> io::Result<()> {
-    zalor_ui::account_prefs::save(
+    // The app's own settings are written also when an account's file cannot be.
+    let accounts = zalor_ui::account_prefs::save(
         dir,
         &settings.app_prefs().all_accounts(),
         settings.unowned.as_ref(),
-    )?;
+    );
     fs::create_dir_all(dir)?;
     let path = dir.join(FILE_NAME);
     let tmp = path.with_extension("json.tmp");
@@ -464,7 +471,8 @@ pub fn save(dir: &Path, settings: &Settings) -> io::Result<()> {
         use std::os::unix::fs::PermissionsExt;
         fs::set_permissions(&tmp, fs::Permissions::from_mode(0o600))?;
     }
-    fs::rename(&tmp, &path)
+    fs::rename(&tmp, &path)?;
+    accounts
 }
 
 /// Settings shared between the UI thread, the tray and the notifier. Changes are saved at once;
@@ -624,6 +632,7 @@ mod tests {
             quick_reaction: "\u{2764}".into(),
             react_button: false,
             account: Some("7".into()),
+            unowned_declined: "1.0.0.0".into(),
             accounts: [(
                 "8".to_owned(),
                 zalor_ui::AccountPrefs {
@@ -846,17 +855,39 @@ mod tests {
         zalor_ui::account_prefs::migrate(dir, &dir.join(FILE_NAME), &accounts(known)).unwrap();
     }
 
+    /// Only the mutes move by themselves: an account that signed out of an earlier version may
+    /// have left no trace, and the server replaces them with each account's own list.
     #[test]
-    fn the_only_account_gets_the_old_mutes_and_consent() {
+    fn the_only_account_gets_the_old_mutes_and_is_asked_for_the_rest() {
         let dir = old_settings("sole");
         migrate(&dir, &["1"]);
         let mine = signed_in(&dir, "1");
         assert!(mine.mutes.is_muted("u:a", 0) && mine.mutes_synced);
-        assert!(mine.translate_allowed.contains("u:d") && mine.muted_callers.contains("u:b"));
-        assert_eq!(mine.unowned, None);
+        assert!(mine.favorites.is_empty() && mine.muted_callers.is_empty());
+        assert!(mine.translate_allowed.is_empty() && mine.mute_exceptions.is_empty());
+        // A muted chat stays quiet through the upgrade, before the user answers anything.
+        let clock = crate::notify::Clock {
+            now_ms: 1,
+            minute_of_day: 0,
+        };
+        let call = |conv: &str| zalor_ui::CallTone::Ringtone {
+            conv: zalor_model::ConvId::new(conv),
+            group: true,
+        };
+        assert_eq!(
+            crate::notify::tone_allowed(&mine, &call("u:a"), clock),
+            None
+        );
+        assert!(crate::notify::tone_allowed(&mine, &call("u:z"), clock).is_some());
+        let unowned = mine.unowned.clone().unwrap();
+        assert!(unowned.mutes.is_empty() && !unowned.mutes_synced);
+        assert!(unowned.favorites.contains("u:c") && unowned.translate_allowed.contains("u:d"));
+        let mut prefs = mine.app_prefs();
+        prefs.claim_unowned();
+        assert!(prefs.favorites.contains("u:c") && prefs.muted_callers.contains("u:b"));
+        assert!(prefs.translate_allowed.is_empty(), "asked again");
         let other = signed_in(&dir, "2");
-        assert!(other.mutes.is_empty() && other.favorites.is_empty());
-        assert!(other.translate_allowed.is_empty() && !other.mutes_synced);
+        assert!(other.mutes.is_empty() && other.favorites.is_empty() && !other.mutes_synced);
         assert_eq!(load(&dir).language, "vi");
         assert!(
             !fs::read_to_string(dir.join(FILE_NAME))
@@ -865,11 +896,36 @@ mod tests {
         );
         // An earlier version run again, then a second account before this one starts again:
         // what it wrote is nobody's, and the account's file stays.
-        fs::write(dir.join(FILE_NAME), r#"{"favorites":["u:new"]}"#).unwrap();
+        fs::write(dir.join(FILE_NAME), r#"{"mutes":{"u:new":5}}"#).unwrap();
         migrate(&dir, &["1", "2"]);
-        assert_eq!(signed_in(&dir, "1").favorites, accounts(&["u:c"]));
-        assert!(signed_in(&dir, "2").favorites.is_empty());
-        assert_eq!(load(&dir).unowned.unwrap().favorites, accounts(&["u:new"]));
+        assert_eq!(signed_in(&dir, "1").mutes.len(), 1);
+        assert!(signed_in(&dir, "2").mutes.is_empty());
+        assert!(load(&dir).unowned.unwrap().mutes.is_muted("u:new", 0));
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// Whatever stops the move, the old file keeps what has not arrived.
+    #[test]
+    fn a_move_that_cannot_be_written_or_read_loses_nothing() {
+        for (name, blocker) in [("full", "accounts"), ("damaged", "accounts/1.json")] {
+            let dir = old_settings(name);
+            fs::create_dir_all(dir.join(blocker).parent().unwrap()).unwrap();
+            fs::write(dir.join(blocker), "{half").unwrap();
+            let file = dir.join(FILE_NAME);
+            let moved = zalor_ui::account_prefs::migrate(&dir, &file, &accounts(&["1"]));
+            assert!(moved.is_err(), "{name}");
+            assert_eq!(fs::read_to_string(&file).unwrap(), OLD, "{name}");
+            // The app's own save keeps them too.
+            let shared = SharedSettings::new(load(&dir), Some(dir.clone()));
+            shared.update(|s| s.notify_sound = false);
+            assert!(fs::read_to_string(&file).unwrap().contains("u:a"), "{name}");
+            fs::remove_dir_all(&dir).unwrap();
+        }
+        let dir = temp_dir("half-written");
+        fs::create_dir_all(&dir).unwrap();
+        fs::write(dir.join(FILE_NAME), "{\"mutes\":").unwrap();
+        let moved = zalor_ui::account_prefs::migrate(&dir, &dir.join(FILE_NAME), &accounts(&["1"]));
+        assert!(moved.is_err() && !dir.join("accounts").exists());
         fs::remove_dir_all(&dir).unwrap();
     }
 
@@ -905,11 +961,13 @@ mod tests {
     #[test]
     fn a_move_cut_short_is_finished_and_an_unknown_owner_gets_nothing() {
         let dir = old_settings("cut");
-        // Written to the account's file, not yet taken out of the old one.
+        // Written to the new files, not yet taken out of the old one.
         migrate(&dir, &["1"]);
         fs::write(dir.join(FILE_NAME), OLD).unwrap();
         migrate(&dir, &["1"]);
-        assert_eq!(signed_in(&dir, "1").favorites, accounts(&["u:c"]));
+        let mine = signed_in(&dir, "1");
+        assert_eq!(mine.mutes.len(), 1);
+        assert_eq!(mine.unowned.unwrap().favorites, accounts(&["u:c"]));
         fs::remove_dir_all(&dir).unwrap();
 
         let dir = old_settings("nobody");

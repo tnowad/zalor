@@ -236,6 +236,8 @@ pub struct AppPrefs {
     /// `mutes_synced` above are: the signed-in account. `None`, with all of them empty, while
     /// nobody is signed in ([`Self::switch_account`]).
     pub account: Option<String>,
+    /// [`AccountPrefs::unowned_declined`] of [`Self::account`].
+    pub unowned_declined: String,
     /// The same for every other account (without [`Self::account`]).
     pub accounts: Arc<BTreeMap<String, AccountPrefs>>,
     /// What an earlier version kept without saying whose it is.
@@ -289,6 +291,7 @@ impl Default for AppPrefs {
             quick_reaction: String::new(),
             react_button: true,
             account: None,
+            unowned_declined: String::new(),
             accounts: Arc::default(),
             unowned: None,
             login_storage: LoginStorage::default(),
@@ -308,6 +311,7 @@ impl AppPrefs {
             favorites: (*self.favorites).clone(),
             translate_allowed: (*self.translate_allowed).clone(),
             mutes_synced: self.mutes_synced,
+            unowned_declined: self.unowned_declined.clone(),
         }
     }
 
@@ -318,6 +322,7 @@ impl AppPrefs {
         self.favorites = Arc::new(prefs.favorites);
         self.translate_allowed = Arc::new(prefs.translate_allowed);
         self.mutes_synced = prefs.mutes_synced;
+        self.unowned_declined = prefs.unowned_declined;
     }
 
     /// Puts the account's own preferences away and shows those of `account`, the one signed in

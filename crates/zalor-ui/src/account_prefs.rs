@@ -2,10 +2,13 @@
 //! the chats it let be translated. Kept in `accounts/<uid>.json` (0600) in the config directory,
 //! apart from the app's own settings, so that another account never sees or uploads them.
 //!
-//! What earlier versions kept for every account together moves to the only account ever used on
-//! this computer, else aside to `accounts/unowned-data.json`, where the signed-in account can
-//! claim its quick contacts and call exceptions ([`claim`]). Mutes are not claimed, as they are
-//! written to the account on the server, nor is the consent to translate, which is asked again.
+//! What earlier versions kept for every account together is moved by [`migrate`]. Only the mutes
+//! go to an account by themselves, to the only one ever used on this computer: the server keeps
+//! each account's own list and replaces them. Everything else waits in
+//! `accounts/unowned-data.json`, as an account that signed out of an earlier version may have left
+//! no trace: the user is asked about the quick contacts and call exceptions ([`claim`]). Mutes set
+//! aside are not claimed, as they are written to the account on the server, nor is the consent to
+//! translate, which is asked again.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -48,6 +51,9 @@ pub struct AccountPrefs {
     pub translate_allowed: BTreeSet<String>,
     /// The mutes were reconciled with the server's list once.
     pub mutes_synced: bool,
+    /// What waited for an owner when this account said it was not theirs: it is not asked
+    /// about it again.
+    pub unowned_declined: String,
 }
 
 /// Counts only: the keys are who the account talks to.
@@ -63,6 +69,11 @@ impl std::fmt::Debug for AccountPrefs {
 }
 
 impl AccountPrefs {
+    /// Whether there is nothing here worth keeping.
+    pub(crate) fn holds_nothing(&self) -> bool {
+        self.mutes.is_empty() && self.translate_allowed.is_empty() && !self.claimable()
+    }
+
     /// Whether there is something here its owner could take back.
     pub fn claimable(&self) -> bool {
         !self.favorites.is_empty()
@@ -199,8 +210,8 @@ pub fn accounts_named(dir: &Path, file: &Path) -> BTreeSet<String> {
 }
 
 /// Takes the account preferences out of `file` (`settings.json`, or Android's `notify.json`):
-/// into those of the only account `known` here, else aside. They are written there before they
-/// leave `file`, so a move cut short is done again.
+/// the mutes into those of the only account `known` here, the rest (all of it without one) aside.
+/// They are written there before they leave `file`, so a move cut short is done again.
 pub fn migrate(dir: &Path, file: &Path, known: &BTreeSet<String>) -> io::Result<()> {
     let Some(mut settings) = read::<Map<String, Value>>(file)? else {
         return Ok(());
@@ -212,21 +223,35 @@ pub fn migrate(dir: &Path, file: &Path, known: &BTreeSet<String>) -> io::Result<
     if old.is_empty() {
         return Ok(());
     }
-    let old: AccountPrefs = serde_json::from_value(Value::Object(old)).map_err(io::Error::other)?;
-    if old != AccountPrefs::default() {
-        let sole = (known.len() == 1).then(|| known.first()).flatten();
-        let name = sole
-            .filter(|uid| plain(uid))
-            .map_or_else(|| UNOWNED.to_owned(), |uid| format!("{uid}.json"));
-        let target = dir.join(DIR).join(name);
-        let new = match read::<AccountPrefs>(&target)? {
-            Some(mut there) => {
-                there.add(old);
-                there
-            }
-            None => old,
+    let mut rest: AccountPrefs =
+        serde_json::from_value(Value::Object(old)).map_err(io::Error::other)?;
+    let sole = (known.len() == 1).then(|| known.first()).flatten();
+    if let Some(uid) = sole.filter(|uid| plain(uid)) {
+        let mutes = AccountPrefs {
+            mutes: std::mem::take(&mut rest.mutes),
+            mutes_synced: std::mem::take(&mut rest.mutes_synced),
+            ..AccountPrefs::default()
         };
-        write(&target, &new)?;
+        merge_into(&dir.join(DIR).join(format!("{uid}.json")), mutes)?;
+    }
+    // A note that the mutes were synced is nothing to keep by itself.
+    if !rest.holds_nothing() {
+        merge_into(&dir.join(DIR).join(UNOWNED), rest)?;
     }
     write(file, &settings)
+}
+
+/// Adds `old` to the preferences in `target`; nothing to say makes no new file.
+fn merge_into(target: &Path, old: AccountPrefs) -> io::Result<()> {
+    if old == AccountPrefs::default() {
+        return Ok(());
+    }
+    let new = match read::<AccountPrefs>(target)? {
+        Some(mut there) => {
+            there.add(old);
+            there
+        }
+        None => old,
+    };
+    write(target, &new)
 }

@@ -242,6 +242,18 @@ fn adopt_unowned(data_dir: &Path, uid: &str) -> io::Result<()> {
     fs::remove_file(unowned)
 }
 
+/// Removes the history of earlier versions that names no account; one that does stays.
+fn delete_unowned_history(data_dir: &Path) -> io::Result<()> {
+    let path = history_path(data_dir);
+    if load_history(&path)?.owner().is_some() {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// The history to show to `uid`, and whether there is one that nothing assigns to anybody.
 fn history_of(data_dir: &Path, uid: &str) -> (History, bool) {
     let warn = |e: io::Error| {
@@ -618,6 +630,7 @@ impl BackupRunner {
         match request {
             BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
             BackupRequest::ClaimHistory => self.run_claim(),
+            BackupRequest::DeleteUnownedHistory => self.run_delete_unowned(),
             BackupRequest::Export { path, password } => {
                 self.run_export(&path, &password.0).map_or_else(
                     |e| BackupOutcome::Failed(e.to_string()),
@@ -682,6 +695,19 @@ impl BackupRunner {
             messages: history.message_count(),
             conversations: history.conversations.len(),
         }
+    }
+
+    /// Deletes the history that no account can be told to own.
+    fn run_delete_unowned(&self) -> BackupOutcome {
+        let Some(data_dir) = &self.dirs.data else {
+            return BackupOutcome::Failed("no data directory".into());
+        };
+        let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(e) = delete_unowned_history(data_dir) {
+            return BackupOutcome::Failed(e.to_string());
+        }
+        self.update(|s| s.unowned_history = false);
+        BackupOutcome::Deleted
     }
 
     fn run_export(&self, path: &Path, password: &str) -> io::Result<()> {
@@ -1664,5 +1690,19 @@ mod tests {
         ] {
             assert_eq!(place_of(name), None, "{name}");
         }
+    }
+
+    #[test]
+    fn only_a_history_nobody_can_be_told_to_own_is_deleted() {
+        let root = temp("delete-unowned");
+        let path = history_path(&root);
+        save_history(&path, &history(&[("1", &["1", "7"])])).unwrap();
+        delete_unowned_history(&root).unwrap();
+        assert!(path.exists(), "it has an owner");
+        save_history(&path, &history(&[("9", &["9"])])).unwrap();
+        delete_unowned_history(&root).unwrap();
+        delete_unowned_history(&root).unwrap();
+        assert!(!path.exists());
+        fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -74,7 +74,7 @@ fn migrate_account_data(files: Option<&std::path::Path>) {
         log::warn!("cannot note the accounts: {e}");
         return;
     }
-    if let Err(e) = zalor_ui::attach::store::PrefsStore::locate().migrate(&known) {
+    if let Err(e) = zalor_ui::attach::store::PrefsStore::locate().migrate() {
         log::warn!("cannot move the saved bank accounts: {e}");
     }
     if let Some(files) = files

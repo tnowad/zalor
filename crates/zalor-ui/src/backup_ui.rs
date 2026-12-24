@@ -19,6 +19,8 @@ pub enum BackupRequest {
     Restore { path: PathBuf, password: Password },
     /// The imported history that names no account is the signed-in one's.
     ClaimHistory,
+    /// Delete the imported history that names no account.
+    DeleteUnownedHistory,
 }
 
 /// The password of an archive; empty for none. Never printed.
@@ -41,6 +43,7 @@ zalo_redact::redacted_debug!(
         Export,
         Restore,
         ClaimHistory,
+        DeleteUnownedHistory,
     }
 );
 
@@ -54,6 +57,8 @@ pub enum BackupOutcome {
     },
     /// The archive was written.
     Exported,
+    /// The history without an owner was deleted.
+    Deleted,
     /// The archive was restored; zalor must restart to use it.
     Restored(LeftOut),
     /// The archive has a password and none or a wrong one was given.
@@ -82,6 +87,7 @@ zalo_redact::redacted_debug!(
         WrongPassword,
         Imported,
         Exported,
+        Deleted,
         Restored,
         WrongKeyOrFile,
         NothingFound,

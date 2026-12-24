@@ -132,8 +132,6 @@ pub struct BankDialog {
     editing: Option<usize>,
     /// This saved account's deletion waits for the confirmation.
     deleting: Option<usize>,
-    /// Taking the accounts without an owner waits for the confirmation.
-    claiming: bool,
 }
 
 pub enum BankOutcome {
@@ -144,8 +142,6 @@ pub enum BankOutcome {
     Delete(usize),
     Update(usize, SavedAccount),
     MakeDefault(usize),
-    /// The saved accounts without an owner are this account's.
-    Claim,
 }
 
 /// The official form's rules: number `[A-Za-z0-9]{1,19}`, holder 5-50 of `[A-Z0-9 ]`.
@@ -165,13 +161,7 @@ pub fn check_account(a: &SavedAccount) -> Result<(), &'static str> {
 }
 
 impl BankDialog {
-    pub fn show(
-        &mut self,
-        ctx: &Context,
-        state: &State,
-        saved: &[SavedAccount],
-        unowned: usize,
-    ) -> BankOutcome {
+    pub fn show(&mut self, ctx: &Context, state: &State, saved: &[SavedAccount]) -> BankOutcome {
         let mut outcome = None;
         if self.chosen.is_none() {
             self.chosen = saved.iter().position(|a| a.is_default);
@@ -192,23 +182,6 @@ impl BankDialog {
                             ui.label(t("attach.no_accounts"));
                         }
                         outcome = self.accounts(ui, saved);
-                        if unowned > 0
-                            && crate::components::claim::card(
-                                ui,
-                                &mut self.claiming,
-                                true,
-                                crate::components::claim::Words {
-                                    title: t("attach.unowned_title"),
-                                    hint: &tf(
-                                        "attach.unowned_hint",
-                                        &[("n", &unowned.to_string())],
-                                    ),
-                                    confirm: t("attach.unowned_confirm"),
-                                },
-                            )
-                        {
-                            outcome = Some(BankOutcome::Claim);
-                        }
                         ui.separator();
                         let title = if self.editing.is_some() {
                             t("attach.edit_account")

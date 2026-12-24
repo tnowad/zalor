@@ -188,7 +188,7 @@ fn migrate_account_data(config: Option<&std::path::Path>) {
         // Without the note an account could be forgotten: nothing is given away now.
         return;
     }
-    if let Err(e) = zalor_ui::attach::store::PrefsStore::locate().migrate(&known) {
+    if let Err(e) = zalor_ui::attach::store::PrefsStore::locate().migrate() {
         log::warn!("cannot move the saved bank accounts: {e}");
     }
     if let Some(config) = config

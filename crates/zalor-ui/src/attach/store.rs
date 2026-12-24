@@ -4,7 +4,7 @@
 //! Zalo PC keeps bank accounts on the server (`transfer/list`, `transfer/create`; see
 //! `docs/re/attachments.md` §6); zalor keeps them locally so nothing is written to the account.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -248,10 +248,11 @@ impl PrefsStore {
         Ok(())
     }
 
-    /// Moves the bank accounts an earlier version kept for every account together: to the only
-    /// account `known` here, else aside until somebody claims them ([`Self::claim`]). The new
-    /// file is written before the old one is changed, so a move cut short is done again.
-    pub fn migrate(&self, known: &BTreeSet<String>) -> io::Result<()> {
+    /// Sets aside the bank accounts an earlier version kept for every account together, until
+    /// somebody says they are theirs ([`Self::claim`]): that only one account ever left a trace
+    /// here does not show they are its. The new file is written before the old one is changed,
+    /// so a move cut short is done again.
+    pub fn migrate(&self) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
@@ -259,21 +260,35 @@ impl PrefsStore {
         if old.bank_accounts.is_empty() {
             return Ok(());
         }
-        let sole = (known.len() == 1).then(|| known.first()).flatten();
-        let target = sole
-            .and_then(|uid| Self::account_path(path, uid))
-            .unwrap_or_else(|| Self::unowned_path(path));
+        let target = Self::unowned_path(path);
         let mut accounts: Vec<SavedAccount> = read(&target)?;
         merge(&mut accounts, std::mem::take(&mut old.bank_accounts));
         write(&target, &accounts)?;
         write(path, &old)
     }
 
-    /// How many bank accounts wait for their owner.
-    pub fn unowned(&self) -> usize {
-        self.path.as_ref().map_or(0, |path| {
-            read_or_default::<Vec<SavedAccount>>(&Self::unowned_path(path)).len()
-        })
+    /// The bank accounts that wait for their owner.
+    pub fn unowned(&self) -> Vec<SavedAccount> {
+        self.path
+            .as_ref()
+            .map_or_else(Vec::new, |path| read_or_default(&Self::unowned_path(path)))
+    }
+
+    /// Deletes the bank accounts without an owner, also a damaged copy of their file.
+    pub fn delete_unowned(&self) -> Result<(), String> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let file = Self::unowned_path(path);
+        for suffix in ["", ".bad", ".tmp"] {
+            let mut name = file.clone().into_os_string();
+            name.push(suffix);
+            match fs::remove_file(PathBuf::from(name)) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => return Err(e.to_string()),
+                _ => {}
+            }
+        }
+        Ok(())
     }
 
     /// The user says the bank accounts without an owner are those of `uid`.
@@ -347,10 +362,6 @@ mod tests {
             .collect()
     }
 
-    fn set_of(uids: &[&str]) -> BTreeSet<String> {
-        uids.iter().map(|u| (*u).to_owned()).collect()
-    }
-
     /// The file of earlier versions, in `dir`.
     fn old_file(dir: &Path, banks: &[&str]) -> PrefsStore {
         let path = dir.join("attachments.json");
@@ -402,48 +413,70 @@ mod tests {
         );
     }
 
+    /// Also with one account known here: another may have left no trace.
     #[test]
-    fn the_only_account_gets_the_old_bank_accounts() {
+    fn old_bank_accounts_wait_to_be_claimed() {
         let dir = tempfile::tempdir().unwrap();
         let store = old_file(dir.path(), &["111"]);
         assert!(numbers(&store, "1").is_empty(), "not shown before the move");
-        store.migrate(&set_of(&["1"])).unwrap();
-        assert_eq!(numbers(&store, "1"), ["111"]);
-        assert!(numbers(&store, "2").is_empty());
-        assert_eq!(store.unowned(), 0);
+        store.migrate().unwrap();
+        assert!(numbers(&store, "1").is_empty() && numbers(&store, "2").is_empty());
+        assert_eq!(store.unowned().len(), 1);
         let device: Prefs = read(&dir.path().join("attachments.json")).unwrap();
         assert!(device.bank_accounts.is_empty() && device.hd_photos);
+        store.migrate().unwrap();
+        store.claim("1").unwrap();
+        assert_eq!(numbers(&store, "1"), ["111"]);
+        assert!(numbers(&store, "2").is_empty());
+        assert!(store.unowned().is_empty());
     }
 
     #[test]
-    fn with_two_accounts_or_none_they_wait_to_be_claimed() {
-        for known in [set_of(&["1", "2"]), set_of(&[])] {
-            let dir = tempfile::tempdir().unwrap();
-            let store = old_file(dir.path(), &["111"]);
-            store.migrate(&known).unwrap();
-            assert!(numbers(&store, "1").is_empty() && numbers(&store, "2").is_empty());
-            assert_eq!(store.unowned(), 1);
-            // A later start, however few accounts it sees, gives them to nobody.
-            store.migrate(&set_of(&["2"])).unwrap();
-            assert!(numbers(&store, "2").is_empty());
-            store.claim("1").unwrap();
-            assert_eq!(numbers(&store, "1"), ["111"]);
-            assert!(numbers(&store, "2").is_empty());
-            assert_eq!(store.unowned(), 0);
-        }
+    fn bank_accounts_without_an_owner_can_be_deleted() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = old_file(dir.path(), &["111"]);
+        store.migrate().unwrap();
+        store.save(Some("1"), &with(&["222"])).unwrap();
+        fs::write(dir.path().join("attachments/unowned-data.json.bad"), b"x").unwrap();
+        store.delete_unowned().unwrap();
+        store.delete_unowned().unwrap();
+        assert!(store.unowned().is_empty());
+        assert!(
+            !dir.path()
+                .join("attachments/unowned-data.json.bad")
+                .exists()
+        );
+        assert_eq!(numbers(&store, "1"), ["222"]);
     }
 
     #[test]
     fn a_move_cut_short_is_finished_without_doubling() {
         let dir = tempfile::tempdir().unwrap();
         let store = old_file(dir.path(), &["111", "222"]);
-        // The account's file was written, the old one not yet emptied.
-        write(&dir.path().join("attachments/1.json"), &vec![bank("111")]).unwrap();
-        store.migrate(&set_of(&["1"])).unwrap();
-        store.migrate(&set_of(&["1"])).unwrap();
+        // The new file was written, the old one not yet emptied.
+        write(
+            &dir.path().join("attachments/unowned-data.json"),
+            &vec![bank("111")],
+        )
+        .unwrap();
+        store.migrate().unwrap();
+        store.migrate().unwrap();
+        assert_eq!(store.unowned().len(), 2);
+        store.claim("1").unwrap();
         assert_eq!(numbers(&store, "1"), ["111", "222"]);
         let defaults = store.load(Some("1")).bank_accounts;
         assert_eq!(defaults.iter().filter(|a| a.is_default).count(), 1);
+    }
+
+    /// A damaged, or unwritable, new place leaves the old file as it was.
+    #[test]
+    fn a_move_that_cannot_be_made_changes_nothing() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = old_file(dir.path(), &["111"]);
+        let old = fs::read(dir.path().join("attachments.json")).unwrap();
+        fs::write(dir.path().join("attachments"), b"a file, not a folder").unwrap();
+        assert!(store.migrate().is_err());
+        assert_eq!(fs::read(dir.path().join("attachments.json")).unwrap(), old);
     }
 
     /// An earlier version run again writes its own file only, and what it writes moves too.
@@ -451,10 +484,11 @@ mod tests {
     fn going_back_and_forth_loses_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let store = old_file(dir.path(), &["111"]);
-        store.migrate(&set_of(&["1"])).unwrap();
+        store.migrate().unwrap();
+        store.claim("1").unwrap();
         old_file(dir.path(), &["333"]);
-        store.migrate(&set_of(&["1", "2"])).unwrap();
+        store.migrate().unwrap();
         assert_eq!(numbers(&store, "1"), ["111"]);
-        assert_eq!(store.unowned(), 1);
+        assert_eq!(store.unowned().len(), 1);
     }
 }

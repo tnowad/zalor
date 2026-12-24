@@ -225,6 +225,7 @@ pub fn restored_settings(kept: &Settings, mut restored: Settings, uid: &str) -> 
     let mine = kept.app_prefs();
     let mut theirs = restored.app_prefs();
     theirs.account = mine.account;
+    theirs.unowned_declined = mine.unowned_declined;
     theirs.accounts = mine.accounts;
     theirs.unowned = mine.unowned;
     theirs.mutes = mine.mutes;

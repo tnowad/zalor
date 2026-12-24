@@ -442,7 +442,11 @@ zalor differs in one point (`LinkingState::create`): without a `masterId` it tak
 link of the account known to be signing in only (its session expired, or is still stored), and
 makes a new state when no account is known, such as after a sign-out. `trust.json` is kept for
 every account of the computer, and a re-link QR names its link. What the server answers to a
-new-link QR for an account it still has a link for is not verified.
+new-link QR for an account it still has a link for is not verified: whether the old companion
+entry stays in the account's device list, is replaced, or counts towards a limit is unknown.
+zalor sends no call that removes a device. The switches that turn linking on were off in the
+captures, and a second QR whose answer names a `master_id` still re-links from the stored link.
+The device id (`device.json`) does not depend on any of this.
 
 ### Scan poll (`gr`, `PC@LS:2160`; `chk_wait_scan` + `&lang=`) **[B]**
 
