@@ -2,6 +2,7 @@
 
 pub mod app_prefs;
 pub(crate) mod autoreply_ui;
+pub(crate) mod backdrop_ui;
 pub(crate) mod backup_ui;
 pub(crate) mod chat_prefs;
 pub(crate) mod dialogs;

@@ -10,6 +10,7 @@
 //! 1-1 chat gets the text alone: PC's encrypted link message is not implemented.
 
 use std::sync::Arc;
+use std::time::Duration;
 
 use serde_json::Value;
 use zalo_client::Transport;
@@ -21,6 +22,7 @@ use zalor_model::link_preview::url_with_protocol;
 use zalor_model::{ClientEvent, ConvId, LinkCommand, LinkEvent, LocalId, OutLink, RichText};
 
 use super::composer::{ack, client_id, e2ee_ack, wire_mentions};
+use super::e2ee::trust::plain_refusal;
 use super::{Live, map};
 
 /// The card PC builds from a `parselink` answer (`LinkParser.parse` of the server parser plus
@@ -39,6 +41,44 @@ pub fn out_link(url: &str, data: &LinkData) -> OutLink {
         media,
         kind: data.media.get("type").and_then(Value::as_i64).unwrap_or(0),
     }
+}
+
+/// How long the size of a document is waited for.
+const HEAD_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// The URL of a `.pdf` link and the file's name, which PC shows as the card's title.
+fn pdf_target(url: &str) -> Option<(url::Url, String)> {
+    let parsed = url::Url::parse(&url_with_protocol(url)).ok()?;
+    let last = parsed.path_segments()?.next_back()?;
+    // Percent escapes decoded as a form value would be, a `+` kept.
+    let escaped = format!("n={}", last.replace('+', "%2B").replace('&', "%26"));
+    let name: String = url::form_urlencoded::parse(escaped.as_bytes())
+        .next()?
+        .1
+        .chars()
+        .filter(|c| !c.is_control())
+        .collect();
+    name.to_ascii_lowercase()
+        .ends_with(".pdf")
+        .then_some((parsed, name))
+}
+
+/// The card of a `.pdf` link: PC asks its size with a `HEAD` request and shows the file name and
+/// that size (docs/re/link-preview.md). `None` (no answer, no size) leaves it to `parselink`.
+async fn pdf_card<T: Transport + 'static>(live: &Live<T>, url: &str) -> Option<OutLink> {
+    let (parsed, name) = pdf_target(url)?;
+    let host = parsed.host_str().unwrap_or_default().to_owned();
+    let (status, length) = live.api.transport().head(parsed, HEAD_TIMEOUT).await.ok()?;
+    let size = length.filter(|n| *n > 0 && (200..300).contains(&status))?;
+    Some(OutLink {
+        href: url_with_protocol(url),
+        title: name,
+        desc: zalor_model::human_size(size),
+        thumb: String::new(),
+        src: host,
+        media: "{}".to_owned(),
+        kind: 0,
+    })
 }
 
 fn wire(link: &OutLink) -> LinkWire {
@@ -71,6 +111,14 @@ pub fn command<T: Transport + 'static>(
         }),
         (Some(live), LinkCommand::Load { conv, url }) => {
             tokio::spawn(async move {
+                // `HEAD` goes to the site itself. An encrypted chat was only told that Zalo
+                // gets the link, so there the site is not asked.
+                if plain_refusal(&live, &conv).is_none()
+                    && let Some(link) = pdf_card(&live, &url).await
+                {
+                    let link = Some(link);
+                    return live.emit(ClientEvent::Link(LinkEvent::Loaded { conv, url, link }));
+                }
                 let answer = live
                     .api
                     .call_api(&ParseLink::new(url.as_str()), &live.codec)
@@ -152,6 +200,19 @@ mod tests {
     use serde_json::json;
 
     use super::*;
+
+    #[test]
+    fn a_pdf_link_is_named_after_its_file() {
+        let name = |url| pdf_target(url).map(|(_, name)| name);
+        assert_eq!(
+            name("a.vn/docs/B%C3%A1o%20c%C3%A1o+1.PDF?x=1#p2").as_deref(),
+            Some("Báo cáo+1.PDF")
+        );
+        assert_eq!(name("https://a.vn/a&b.pdf").as_deref(), Some("a&b.pdf"));
+        assert_eq!(name("https://a.vn/page"), None);
+        assert_eq!(name("https://a.vn/?f=x.pdf"), None);
+        assert_eq!(name("https://a.pdf"), None);
+    }
 
     #[test]
     fn out_link_follows_the_server_parser() {

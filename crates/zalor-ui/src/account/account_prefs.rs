@@ -49,6 +49,8 @@ pub struct AccountPrefs {
     pub favorites: BTreeSet<String>,
     /// Conversations allowed to be translated by Zalo AI.
     pub translate_allowed: BTreeSet<String>,
+    /// Chats with a background of their own.
+    pub backdrops: crate::look::ChatBackdrops,
     /// The mutes were reconciled with the server's list once.
     pub mutes_synced: bool,
     /// What waited for an owner when this account said it was not theirs: it is not asked
@@ -64,6 +66,7 @@ impl std::fmt::Debug for AccountPrefs {
             .field("muted_callers", &self.muted_callers.len())
             .field("favorites", &self.favorites.len())
             .field("translate_allowed", &self.translate_allowed.len())
+            .field("backdrops", &self.backdrops.len())
             .finish_non_exhaustive()
     }
 }
@@ -71,7 +74,10 @@ impl std::fmt::Debug for AccountPrefs {
 impl AccountPrefs {
     /// Whether there is nothing here worth keeping.
     pub(crate) fn holds_nothing(&self) -> bool {
-        self.mutes.is_empty() && self.translate_allowed.is_empty() && !self.claimable()
+        self.mutes.is_empty()
+            && self.translate_allowed.is_empty()
+            && self.backdrops.is_empty()
+            && !self.claimable()
     }
 
     /// Whether there is something here its owner could take back.

@@ -274,7 +274,10 @@ impl LoginScreen {
                     _ => {
                         let (rect, _) =
                             ui.allocate_exact_size(vec2(QR_SIDE, QR_SIDE), egui::Sense::hover());
-                        ui.put(rect, egui::Spinner::new().color(theme::LIGHT.primary));
+                        ui.put(
+                            rect,
+                            egui::Spinner::new().color(theme::palette_in(ui.ctx(), false).primary),
+                        );
                     }
                 }
                 ui.add_space(space::XS);

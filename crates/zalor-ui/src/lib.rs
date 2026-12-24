@@ -56,6 +56,7 @@ pub use shell::mute;
 pub use shell::notify_rules;
 pub use style::fonts;
 pub use style::icons;
+pub use style::look;
 pub use style::theme;
 pub use style::zalo_icons;
 
@@ -96,8 +97,8 @@ use platform::web_back;
 use platform::{android, android_ime};
 use search::{recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
-    autoreply_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui, privacy_ui,
-    settings_search, settings_ui, storage_job, storage_ui,
+    autoreply_ui, backdrop_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui,
+    privacy_ui, settings_search, settings_ui, storage_job, storage_ui,
 };
 use shell::{activation, extra_notices, media_session};
 use stickers::{

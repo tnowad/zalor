@@ -53,6 +53,8 @@ const DATA: &[(&str, usize)] = &[
     // Rich-text colours, which a message carries.
     ("conversation/composer/format.rs", 2),
     ("conversation/composer/styled.rs", 1),
+    // The chat backgrounds one picks from: colours and gradient stops.
+    ("conversation/chat_bg.rs", 31),
     // Chart series.
     ("groups/group_admin/analyzer.rs", 3),
     // The avatar palette and the badges on an avatar.

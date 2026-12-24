@@ -293,6 +293,8 @@ pub struct MessageLog {
     /// count of changes so the rows are built again ([`fold_poll_events`]).
     expanded: HashSet<u64>,
     expanded_rev: u64,
+    /// A long message just folded or unfolded: the next frame stays where the reader is.
+    folded: Option<u64>,
     /// Polls whose details were asked for because their card was due and the board lacked them.
     asked_polls: HashSet<PollId>,
     /// The last frame drawn was laid out for a finger: the log took drags, its bubbles did not.
@@ -319,6 +321,12 @@ impl MessageLog {
     /// search is on.
     pub fn set_highlight(&mut self, highlight: Option<Highlight>) {
         if self.highlight.as_deref() != highlight.as_ref() {
+            // A match in a folded part of a message has to be seen.
+            if let Some(uid) = highlight.as_ref().and_then(|h| h.current)
+                && self.expanded.insert(uid)
+            {
+                self.expanded_rev += 1;
+            }
             self.highlight = highlight.map(Arc::new);
         }
     }

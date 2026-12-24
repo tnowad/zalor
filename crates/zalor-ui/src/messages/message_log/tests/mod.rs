@@ -23,6 +23,8 @@ use super::metrics::BODY_SIZE;
 use super::metrics::BOTTOM_PAD;
 use super::metrics::CAPTION_BOTTOM;
 use super::metrics::CAPTION_TOP;
+use super::metrics::COLLAPSE_OVER;
+use super::metrics::COLLAPSED_LINES;
 use super::metrics::FILE_CARD_WIDTH;
 use super::metrics::GAP_BLOCK;
 use super::metrics::GAP_OTHER_SENDER;
@@ -30,7 +32,6 @@ use super::metrics::GAP_SAME_SENDER;
 use super::metrics::HEADER;
 use super::metrics::NAME_GAP;
 use super::metrics::NAME_LINE;
-use super::metrics::PAD;
 use super::metrics::REACT_SIZE;
 use super::metrics::REACT_SPACE;
 use super::metrics::SEPARATOR;
@@ -202,6 +203,7 @@ fn every_body() -> Vec<Message> {
             thumb_url: Some("https://cdn.test/t.jpg".into()),
             site: "example.vn".into(),
             sticker_pack: None,
+            text: String::new(),
         }),
         MessageBody::Contact(ContactCard {
             user_id: Some(UserId::new("77")),

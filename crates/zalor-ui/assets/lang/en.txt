@@ -2012,7 +2012,10 @@ react.more = More reactions
 react.pick_hint = React (right-click: make it the default)
 
 # Message types only the phone sends
-msg.theme_changed = The chat theme was changed
+msg.theme_changed_by = {name} changed the chat theme
+msg.theme_changed_you = You changed the chat theme
+msg.show_more = Show more
+msg.show_less = Show less
 msg.video_memo = Video message: open it on your phone
 msg.live_video = Live video: open it on your phone
 msg.live_location = Live location: open it on your phone
@@ -2362,3 +2365,28 @@ system.saving_chats = Saving chats before shutting down
 system.autostart_reason = Start zalor when you log in to receive messages
 calls.camera_front = Front camera
 calls.camera_back = Back camera
+
+# How chats look.
+look.accent = Accent colour
+look.accent_blue = Blue
+look.accent_teal = Teal
+look.accent_green = Green
+look.accent_purple = Purple
+look.accent_rose = Rose
+look.accent_orange = Orange
+look.density = Message spacing
+look.density_compact = Compact
+look.density_comfortable = Comfortable
+look.background_all = Background for all chats
+look.background_chat = Chat background
+look.same_as_all = Same as all chats
+look.default = Theme default
+look.colour_n = Colour {n}
+look.gradient_n = Gradient {n}
+look.pattern_n = Pattern {n}
+look.choose_picture = Choose a picture…
+look.picture_unreadable = That picture cannot be opened.
+look.dim = Picture dimming
+look.done = Done
+look.only_here = Only you see this background.
+look.title = Chat appearance

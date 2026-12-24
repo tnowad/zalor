@@ -187,6 +187,15 @@ mod tests {
             },
             suggest_mentions: false,
             avatar_background: true,
+            look: zalor_ui::look::Look {
+                accent: zalor_ui::look::Accent::Teal,
+                density: zalor_ui::look::Density::Comfortable,
+                backdrop: zalor_ui::look::Backdrop::Picture {
+                    path: "/srv/pictures/a.jpg".into(),
+                    dim: 55,
+                },
+            },
+            chat_backdrops: [("u:9".to_owned(), zalor_ui::look::Backdrop::Pattern(1))].into(),
             screenshot_keys: {
                 let mut keys = zalor_ui::screenshot_keys::ShotKeys::default();
                 keys.capture.key = 'Q';

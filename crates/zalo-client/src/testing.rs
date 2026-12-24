@@ -31,6 +31,7 @@ pub struct ScriptedTransport {
     log: Mutex<Vec<HttpRequest>>,
     files: Mutex<HashMap<String, (u16, Vec<u8>)>>,
     downloads: Mutex<Vec<String>>,
+    heads: Mutex<Vec<String>>,
     held: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
     held_calls: Mutex<Vec<(String, tokio::sync::oneshot::Receiver<()>)>>,
     jar: CookieJar,
@@ -153,6 +154,11 @@ impl ScriptedTransport {
     pub fn downloads(&self) -> Vec<String> {
         self.downloads.lock().unwrap().clone()
     }
+
+    /// The URLs asked with [`Transport::head`], in order.
+    pub fn heads(&self) -> Vec<String> {
+        self.heads.lock().unwrap().clone()
+    }
 }
 
 impl Transport for ScriptedTransport {
@@ -190,6 +196,21 @@ impl Transport for ScriptedTransport {
 
     fn cookie_jar(&self) -> &CookieJar {
         &self.jar
+    }
+
+    /// Announces the length of what [`Self::serve_bytes`] serves at `url`.
+    async fn head(
+        &self,
+        url: url::Url,
+        _timeout: std::time::Duration,
+    ) -> Result<(u16, Option<u64>), TransportError> {
+        self.heads.lock().unwrap().push(url.to_string());
+        self.files
+            .lock()
+            .unwrap()
+            .get(url.as_str())
+            .map(|(status, body)| (*status, Some(body.len() as u64)))
+            .ok_or_else(|| TransportError::Other(format!("no file served at {url}")))
     }
 
     async fn get_bytes(

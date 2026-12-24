@@ -2012,7 +2012,10 @@ react.more = Thêm cảm xúc
 react.pick_hint = Thả cảm xúc (bấm chuột phải: đặt làm mặc định)
 
 # Loại tin nhắn chỉ điện thoại gửi
-msg.theme_changed = Hình nền trò chuyện đã được đổi
+msg.theme_changed_by = {name} đã đổi hình nền trò chuyện
+msg.theme_changed_you = Bạn đã đổi hình nền trò chuyện
+msg.show_more = Xem thêm
+msg.show_less = Thu gọn
 msg.video_memo = Tin nhắn video: mở trên điện thoại
 msg.live_video = Video trực tiếp: mở trên điện thoại
 msg.live_location = Vị trí trực tiếp: mở trên điện thoại
@@ -2362,3 +2365,28 @@ system.saving_chats = Đang lưu cuộc trò chuyện trước khi tắt máy
 system.autostart_reason = Khởi động zalor khi đăng nhập để nhận tin nhắn
 calls.camera_front = Camera trước
 calls.camera_back = Camera sau
+
+# How chats look.
+look.accent = Màu nhấn
+look.accent_blue = Xanh dương
+look.accent_teal = Xanh mòng két
+look.accent_green = Xanh lá
+look.accent_purple = Tím
+look.accent_rose = Hồng
+look.accent_orange = Cam
+look.density = Khoảng cách tin nhắn
+look.density_compact = Gọn
+look.density_comfortable = Thoáng
+look.background_all = Hình nền cho tất cả trò chuyện
+look.background_chat = Hình nền trò chuyện
+look.same_as_all = Giống tất cả trò chuyện
+look.default = Theo giao diện
+look.colour_n = Màu {n}
+look.gradient_n = Chuyển màu {n}
+look.pattern_n = Hoa văn {n}
+look.choose_picture = Chọn ảnh…
+look.picture_unreadable = Không mở được ảnh này.
+look.dim = Độ mờ ảnh
+look.done = Xong
+look.only_here = Chỉ bạn thấy hình nền này.
+look.title = Giao diện trò chuyện

@@ -317,7 +317,6 @@ impl Composer {
             let styles = draft.styles().to_vec();
             let lines = draft.line_styles().to_vec();
             let mentions = draft.mentions().to_vec();
-            let dark = ui.visuals().dark_mode;
             let conv_name = state.conversation(conv).map_or("", |c| c.name.as_str());
             // A conversation with disappearing messages says so (`STR_SEND_TTL_TO`).
             let hint = if state.conv_ttl(conv) > 0 {
@@ -347,7 +346,7 @@ impl Composer {
                             &mentions,
                             FONT,
                             p.text,
-                            dark,
+                            p.primary,
                             wrap,
                         );
                         ui.fonts_mut(|f| f.layout_job(job))

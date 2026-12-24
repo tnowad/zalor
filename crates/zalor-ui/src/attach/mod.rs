@@ -714,7 +714,7 @@ fn drop_overlay(ctx: &Context) {
         egui::Id::unique("zalor-drop-overlay"),
     ));
     let dark = ctx.style_of(ctx.theme()).visuals.dark_mode;
-    let p = theme::palette_of(dark);
+    let p = theme::palette_in(ctx, dark);
     painter.rect_filled(rect, 0.0, p.scrim);
     // The drop zone: a rounded outline inset from the window edge.
     painter.rect_stroke(

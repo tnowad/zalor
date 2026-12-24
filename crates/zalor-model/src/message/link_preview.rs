@@ -37,7 +37,8 @@ zalo_redact::redacted_debug!(struct OutLink { kind });
 impl OutLink {
     /// The card as the log shows it: the same fields the receive side maps from a
     /// `recommened.link` message, so a pending message and its echo look alike.
-    pub fn card(&self) -> LinkPreview {
+    /// `text` is the message's text, the whole draft as PC sends it.
+    pub fn card(&self, text: &str) -> LinkPreview {
         let title = if !self.title.is_empty() {
             self.title.clone()
         } else if !self.src.is_empty() {
@@ -52,6 +53,7 @@ impl OutLink {
             thumb_url: (!self.thumb.is_empty()).then(|| self.thumb.clone()),
             site: self.src.clone(),
             sticker_pack: None,
+            text: text.to_owned(),
         }
     }
 }

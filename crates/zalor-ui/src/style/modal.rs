@@ -140,7 +140,7 @@ fn card<T>(
     footer: Option<impl FnOnce(&mut Ui)>,
 ) -> (T, bool) {
     let style = ctx.style_of(ctx.theme());
-    let p = theme::palette_of(style.visuals.dark_mode);
+    let p = theme::palette_in(ctx, style.visuals.dark_mode);
     let mut close_button = false;
     // Small windows: the card shrinks to the window and its body scrolls. Phones: it is the
     // window.

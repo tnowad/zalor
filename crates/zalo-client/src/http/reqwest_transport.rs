@@ -96,6 +96,7 @@ impl ReqwestTransport {
     /// Cookies from the jar go to the hosts they belong to; answers cannot add to the jar.
     async fn fetch(
         &self,
+        method: reqwest::Method,
         mut url: Url,
         timeout: Duration,
     ) -> Result<reqwest::Response, TransportError> {
@@ -103,7 +104,10 @@ impl ReqwestTransport {
             guard::check(&url, self.loopback, self.behind_proxy)
                 .await
                 .map_err(|why| TransportError::Other(format!("refused: {why}")))?;
-            let mut rb = self.downloads.get(url.clone()).timeout(timeout);
+            let mut rb = self
+                .downloads
+                .request(method.clone(), url.clone())
+                .timeout(timeout);
             if let Some(cookie) = self.jar.cookie_header(&url) {
                 rb = rb.header(COOKIE, cookie);
             }
@@ -171,12 +175,27 @@ impl Transport for ReqwestTransport {
         &self.jar
     }
 
+    async fn head(
+        &self,
+        url: url::Url,
+        timeout: Duration,
+    ) -> Result<(u16, Option<u64>), TransportError> {
+        let resp = self.fetch(reqwest::Method::HEAD, url, timeout).await?;
+        // `content_length` is the body's, which a HEAD has none of: read what is announced.
+        let length = resp
+            .headers()
+            .get(reqwest::header::CONTENT_LENGTH)
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.parse().ok());
+        Ok((resp.status().as_u16(), length))
+    }
+
     async fn get_bytes(
         &self,
         url: url::Url,
         timeout: Duration,
     ) -> Result<(u16, Vec<u8>), TransportError> {
-        let resp = self.fetch(url, timeout).await?;
+        let resp = self.fetch(reqwest::Method::GET, url, timeout).await?;
         let status = resp.status().as_u16();
         let body = read_limited(resp, MAX_DOWNLOAD_BYTES).await?;
         Ok((status, body))
@@ -189,7 +208,7 @@ impl Transport for ReqwestTransport {
         max_bytes: u64,
         progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
     ) -> Result<(u16, Vec<u8>), TransportError> {
-        let mut resp = self.fetch(url, timeout).await?;
+        let mut resp = self.fetch(reqwest::Method::GET, url, timeout).await?;
         let status = resp.status().as_u16();
         let total = resp.content_length();
         if resp.status().is_success()
@@ -233,7 +252,7 @@ impl Transport for ReqwestTransport {
         progress: &(dyn Fn(u64, Option<u64>) + Send + Sync),
     ) -> Result<u16, TransportError> {
         use std::io::Write;
-        let mut resp = self.fetch(url, timeout).await?;
+        let mut resp = self.fetch(reqwest::Method::GET, url, timeout).await?;
         let status = resp.status().as_u16();
         if !resp.status().is_success() {
             return Ok(status);

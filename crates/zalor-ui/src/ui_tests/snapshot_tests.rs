@@ -178,7 +178,7 @@ fn me() -> UserId {
 /// account, a day separator, a long-pause separator, an image, a sticker, a file, a quote and
 /// reactions. All names and texts are made up.
 #[expect(clippy::too_many_lines, reason = "one literal per sample message")]
-fn sample_state() -> (State, ConvId) {
+pub(super) fn sample_state() -> (State, ConvId) {
     let mut state = State::new();
     state.apply(ClientEvent::LoggedIn(Account {
         user_id: me(),
@@ -301,11 +301,22 @@ fn sample_state() -> (State, ConvId) {
 
 /// Renders the conversation view `size` points large at 1 pixel per point.
 fn render(theme: egui::Theme, size: [usize; 2], pointer: Option<Pos2>) -> Canvas {
-    let (state, conv) = sample_state();
+    render_with(sample_state(), theme, size, pointer, |_| {})
+}
+
+/// [`render`] of `state`, after `setup` handed the context what the app would.
+pub(super) fn render_with(
+    (state, conv): (State, ConvId),
+    theme: egui::Theme,
+    size: [usize; 2],
+    pointer: Option<Pos2>,
+    setup: impl FnOnce(&egui::Context),
+) -> Canvas {
     let ctx = egui::Context::default();
     crate::fonts::install(&ctx);
     crate::theme::apply(&ctx);
     ctx.set_theme(theme);
+    setup(&ctx);
     let mut view = ConversationView::default();
     let mut textures = Textures::default();
     let screen = Rect::from_min_size(Pos2::ZERO, vec2(size[0] as f32, size[1] as f32));
@@ -380,6 +391,7 @@ fn snapshot_renders_both_themes() {
 //
 // All names and texts are made up; nothing comes from the reference screenshots.
 
+mod looks;
 mod shell;
 
 /// The screens added to the reference after the first eight: the message menu and hover, the

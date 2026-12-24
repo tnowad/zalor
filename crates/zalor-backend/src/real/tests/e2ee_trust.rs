@@ -798,3 +798,32 @@ fn agreeing_to_send_in_the_clear_is_for_one_chat_until_encryption_returns() {
         s.security_notice(&u3()).is_some_and(|n| n.off)
     });
 }
+
+// ---- link previews -----------------------------------------------------------------------
+
+/// The size of a `.pdf` link is asked of the site itself: not for an encrypted chat, whose
+/// notice only names Zalo.
+#[test]
+fn a_pdf_link_is_not_asked_of_its_site_from_an_encrypted_chat() {
+    let (mut h, _conn, _mine, _phone) = paired();
+    let url = "https://files.test/a.pdf";
+    h.http.serve_bytes(url, 200, vec![0; 2000]);
+    let ask = |h: &mut Harness, conv: ConvId| {
+        let before = h.seen.len();
+        h.send(Command::Link(
+            zalor_model::link_preview::LinkCommand::Load {
+                conv,
+                url: url.into(),
+            },
+        ));
+        h.run_until("the card", move |_, seen| {
+            seen[before..]
+                .iter()
+                .any(|e| matches!(e, ClientEvent::Link(_)))
+        });
+    };
+    ask(&mut h, u3());
+    assert!(h.http.heads().is_empty(), "{:?}", h.http.heads());
+    ask(&mut h, g1());
+    assert_eq!(h.http.heads(), [url]);
+}
