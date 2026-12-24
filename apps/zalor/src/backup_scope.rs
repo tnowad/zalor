@@ -66,7 +66,7 @@ pub struct Scoped {
 pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
     let mut scoped = Scoped::default();
     let own = account_files(uid);
-    let own_cache = &own[0];
+    let [own_cache, _, own_history] = &own;
     let mut legacy_cache = None;
     let mut legacy_history = History::default();
     let own_prefs = prefs_file(uid);
@@ -117,15 +117,28 @@ pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
                 Ok(prefs) => scoped.prefs = Some(prefs),
                 Err(_) => log::warn!("the backup's account settings cannot be read: left out"),
             },
-            n if own.iter().any(|file| file == n) => {
-                // The name says whose; a chat cache says it too, and both must.
-                match (n == own_cache).then(|| cache_owner(&data)).flatten() {
+            n if n == own_cache => match cache_owner(&data) {
+                // The name says whose; the chat cache says it too, and both must.
+                Some(owner) if owner == uid => scoped.files.push((name, data)),
+                Some(owner) => {
+                    scoped.others.insert(owner);
+                }
+                None => log::warn!("the backup's chat cache does not say whose it is: left out"),
+            },
+            n if n == own_history => {
+                let Ok(history) = serde_json::from_slice::<History>(&data) else {
+                    log::warn!("the backup's imported history cannot be read: left out");
+                    continue;
+                };
+                match history.owner() {
+                    // Named for this account, holding another's.
                     Some(owner) if owner != uid => {
                         scoped.others.insert(owner);
                     }
                     _ => scoped.files.push((name, data)),
                 }
             }
+            n if own.iter().any(|file| file == n) => scoped.files.push((name, data)),
             n => {
                 let owner = n
                     .split_once('/')

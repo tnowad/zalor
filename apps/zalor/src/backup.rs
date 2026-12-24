@@ -1630,4 +1630,39 @@ mod tests {
         assert!(mine.get().sync_handled.is_empty());
         fs::remove_dir_all(&root).unwrap();
     }
+
+    /// A file named for the signed-in account is not taken on its name alone, and no name
+    /// reaches outside the folders of the archive.
+    #[test]
+    fn a_hostile_archive_cannot_pass_as_this_accounts() {
+        let other = history(&[("1", &["1", "other"])]);
+        let scoped = crate::backup_scope::scope(
+            vec![
+                (
+                    "imported-history/me.json".to_owned(),
+                    serde_json::to_vec(&other).unwrap(),
+                ),
+                (
+                    "chat-cache/me.json".to_owned(),
+                    b"not a chat cache".to_vec(),
+                ),
+                ("accounts/me.json".to_owned(), b"{half".to_vec()),
+            ],
+            "me",
+        );
+        assert!(scoped.files.is_empty() && scoped.prefs.is_none());
+        assert_eq!(scoped.others.iter().collect::<Vec<_>>(), ["other"]);
+        for name in [
+            "accounts/../settings.json",
+            "accounts/unowned-data.json",
+            "drafts/..\\x.json",
+            "drafts//etc/passwd.json",
+            "/chat-cache/me.json",
+            "attachments/me.json",
+            "e2ee/me.json",
+            "accountsx/me.json",
+        ] {
+            assert_eq!(place_of(name), None, "{name}");
+        }
+    }
 }
