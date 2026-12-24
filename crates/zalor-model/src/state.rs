@@ -42,6 +42,7 @@ use crate::group_tools::GroupTools;
 use crate::ids::{ConvId, LocalId, Timestamp, UserId};
 use crate::window::MessageWindow;
 
+pub use calls::{CALL_LOG_LIMIT, CallLogEntry};
 pub use chat::list_actions::SendState;
 pub use media::attach::{PickedPhoto, PickedVideo};
 pub use message::jumps::JumpTargets;

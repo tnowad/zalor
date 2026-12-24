@@ -347,3 +347,95 @@ fn nobody_joined(call: &Call) -> Option<crate::call::MemberOutcomes> {
         members,
     })
 }
+
+/// The most entries [`State::call_log`] lists.
+pub const CALL_LOG_LIMIT: usize = 200;
+
+/// One call of the history: its chat, when, and what became of it.
+#[derive(Clone, PartialEq, Eq)]
+pub struct CallLogEntry {
+    pub conv: ConvId,
+    pub ts: Timestamp,
+    pub record: CallRecord,
+}
+
+zalo_redact::redacted_debug!(struct CallLogEntry { conv, ts });
+
+impl State {
+    /// The calls in the loaded chats, newest first: the call lines, so it is kept, cleared at
+    /// sign-out and covered by a chat's deletion as they are. Hidden chats are left out.
+    pub fn call_log(&self) -> Vec<CallLogEntry> {
+        let mut log: Vec<CallLogEntry> = self
+            .conversations()
+            .filter(|c| !self.is_hidden(&c.id))
+            .filter_map(|c| Some((&c.id, self.messages(&c.id)?)))
+            .flat_map(|(conv, window)| {
+                window.iter().filter_map(move |m| match &m.body {
+                    MessageBody::Call(record) => Some(CallLogEntry {
+                        conv: conv.clone(),
+                        ts: m.ts,
+                        record: record.clone(),
+                    }),
+                    _ => None,
+                })
+            })
+            .collect();
+        log.sort_by_key(|e| std::cmp::Reverse(e.ts.millis()));
+        log.truncate(CALL_LOG_LIMIT);
+        log
+    }
+}
+
+#[cfg(test)]
+mod log_tests {
+    use super::*;
+    use crate::domain::{Account, Conversation};
+
+    #[test]
+    fn the_history_is_newest_first_and_leaves_hidden_chats_out() {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        let direct = |id: &str| {
+            let kind = ConversationKind::Direct {
+                peer: UserId::new(id),
+            };
+            Conversation::new(ConvId::new(id), kind, id)
+        };
+        s.apply(ClientEvent::ConversationsLoaded(vec![
+            direct("lan"),
+            direct("an"),
+        ]));
+        for (conv, at, outcome) in [
+            ("lan", 1_000, CallOutcome::Missed),
+            ("an", 2_000_000, CallOutcome::Completed),
+        ] {
+            let record = CallRecord {
+                outgoing: outcome == CallOutcome::Completed,
+                video: false,
+                outcome,
+                duration_s: 0,
+            };
+            s.call_ended(
+                None,
+                &ConvId::new(conv),
+                UserId::new(conv),
+                record,
+                Timestamp(at),
+            );
+        }
+        let chats = |s: &State| -> Vec<String> {
+            s.call_log()
+                .iter()
+                .map(|e| e.conv.as_str().to_owned())
+                .collect()
+        };
+        assert_eq!(chats(&s), ["an", "lan"]);
+        let _ = s.hide_conversation(&ConvId::new("an"), true);
+        assert_eq!(chats(&s), ["lan"]);
+    }
+}

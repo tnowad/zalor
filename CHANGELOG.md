@@ -15,6 +15,8 @@
 - In a community that hides its member list, a member can now call the owner and deputies (and
   only them).
 - In a noisy place a call offers "turn up the volume".
+- Call history: all, missed or one chat's calls, with call back, from the Tools menu or
+  Settings > Calls.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

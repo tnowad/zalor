@@ -145,6 +145,7 @@ pub struct UiApp {
     auto_reply: crate::autoreply_ui::AutoReplyUi,
     /// The Tools menu's dialogs ([`crate::tools_menu`]).
     tools_ui: crate::rail::ToolsUi,
+    call_history: crate::calls::history::CallHistory,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
     /// Said once when a click copies text out of an encrypted chat.
@@ -300,6 +301,7 @@ impl UiApp {
             todo: crate::todo_ui::TodoUi::default(),
             auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
             tools_ui: crate::rail::ToolsUi::default(),
+            call_history: crate::calls::history::CallHistory::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
             copy_toast: crate::components::toast::Toast::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
@@ -809,6 +811,7 @@ impl UiApp {
     /// What is drawn without an account.
     fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         self.dialog = None;
+        self.call_history.close();
         // Its chats are the account that left.
         self.drop_send_to();
         // Not while the session is still being restored: that is when a tap on a notification
@@ -890,6 +893,7 @@ impl UiApp {
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
+        self.call_history.close();
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted

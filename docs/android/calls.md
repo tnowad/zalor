@@ -131,3 +131,11 @@ H5. Group join, cmd 457 (zalor 12043 "values unknown")
 H6. Group add member, cmd 456 (zalor 12435 `data` was inferred)
 - `i32 (hat.q, probably callId or calleeId), u16 len + session, i32 y, i32 hostCall, u8 callType=1, u16 len + data, u16 len + partners` (`["id"]`).
 - `data` = JSON `{rtpAddress, rtcpAddress, rtpAddressIPv6, rtcpAddressIPv6, data:"{hostCall, maxUsers, groupName, groupAvatar, groupId}"}`.
+
+## Additions of zalor's own
+
+- Call history as its own list (Tools menu, Settings > Calls): all, missed or one chat, with call
+  back. Built from the call lines of the loaded chats, so it goes as far back as they do.
+- Settings > Calls checks the microphone, speaker and camera before a call.
+- A broken or changed sound device is opened again without ending the call; a network change gets
+  the call a new socket (whether Zalo's relay follows it is unverified).

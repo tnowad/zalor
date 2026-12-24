@@ -199,6 +199,7 @@ impl UiApp {
             self.section = Section::Messages;
         }
         self.tools_ui.show(&ctx, core);
+        self.call_history_ui(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
         self.copy_toast.show(&ctx, "e2ee-copy");
         self.maintenance_ui
@@ -216,6 +217,7 @@ impl UiApp {
         match tool {
             crate::rail::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
             crate::rail::Tool::AutoReply => crate::autoreply_ui::request(ctx),
+            crate::rail::Tool::CallHistory => self.call_history.open(),
             crate::rail::Tool::Labels => {
                 // The label dialog is drawn with the chat list.
                 self.section = Section::Messages;
@@ -223,6 +225,27 @@ impl UiApp {
                 self.chat_list.open_labels();
             }
         }
+    }
+
+    fn call_history_ui(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        use crate::calls::history::HistoryAction;
+        let Some(action) = self.call_history.show(ctx, core.state()) else {
+            return;
+        };
+        let (conv, video) = match action {
+            HistoryAction::Open(conv) => (conv, None),
+            HistoryAction::CallBack { conv, video } => (conv, Some(video)),
+        };
+        self.dialog = None;
+        self.section = Section::Messages;
+        let commands = core.state_mut().open_conversation(&conv);
+        core.dispatch_all(commands);
+        let call = match video {
+            Some(true) => core.state_mut().start_video_call(&conv),
+            Some(false) => core.state_mut().start_call(&conv),
+            None => None,
+        };
+        core.dispatch_all(call);
     }
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).

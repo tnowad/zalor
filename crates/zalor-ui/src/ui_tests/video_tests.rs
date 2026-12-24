@@ -1001,3 +1001,51 @@ fn a_call_can_move_to_its_small_window_and_back() {
         "mute did nothing"
     );
 }
+
+#[test]
+fn an_ended_call_is_in_the_history_and_can_be_called_back() {
+    let (mut bench, commands, _feed) = setup(vec2(360.0, 800.0));
+    connected_video_call(&bench);
+    apply(
+        &bench,
+        ClientEvent::CallEnded {
+            call_id: Some(5),
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            outgoing: true,
+            video: true,
+            outcome: zalor_model::CallOutcome::Completed,
+            duration_s: 3,
+            ts: time_fmt::now(),
+        },
+    );
+    frames(&mut bench, 2);
+    sent_now(&commands);
+    crate::calls::history::request(&bench.ctx);
+    let out = frames(&mut bench, 3);
+    let t = texts(&out);
+    for label in ["Call history", "Lan"] {
+        assert!(t.iter().any(|x| x == label), "{label}: {t:?}");
+    }
+    // The row's button: the last such icon painted, over the header's.
+    let pos = out
+        .shapes
+        .iter()
+        .rev()
+        .find_map(|s| match &s.shape {
+            egui::Shape::Text(t) if t.galley.text() == icons::VIDEO_CAMERA => {
+                Some(t.pos + t.galley.rect.center().to_vec2())
+            }
+            _ => None,
+        })
+        .expect("a call back button");
+    click_at(&mut bench, pos);
+    let after = frames(&mut bench, 2);
+    let sent = sent_now(&commands);
+    assert!(
+        sent.iter()
+            .any(|c| matches!(c, Command::StartCall { video: true, .. })),
+        "not called back: {sent:?} {:?}",
+        texts(&after)
+    );
+}

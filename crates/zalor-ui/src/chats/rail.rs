@@ -512,16 +512,23 @@ pub enum Tool {
     QuickMessages,
     Labels,
     AutoReply,
+    CallHistory,
 }
 
 impl Tool {
-    pub const ALL: [Tool; 3] = [Tool::QuickMessages, Tool::Labels, Tool::AutoReply];
+    pub const ALL: [Tool; 4] = [
+        Tool::CallHistory,
+        Tool::QuickMessages,
+        Tool::Labels,
+        Tool::AutoReply,
+    ];
 
     pub fn label_key(self) -> &'static str {
         match self {
             Tool::QuickMessages => "tools.quick_messages",
             Tool::Labels => "list.manage_labels",
             Tool::AutoReply => "autoreply.title",
+            Tool::CallHistory => "calls.history",
         }
     }
 }

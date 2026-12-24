@@ -14,6 +14,7 @@
 //! ([`crate::calls::device_test`]). The device lists are re-read every few seconds
 //! while the page is open, so a plugged or unplugged device shows up without reopening it.
 
+use crate::components::button::Button;
 use crate::tokens::text;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -181,6 +182,10 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState, feed: &VideoFeed) {
     let before = d.clone();
     let lists = state.shown.clone();
 
+    // Phones have no rail with its Tools menu: the history is reached from here too.
+    if Button::secondary(t("calls.history")).show(ui).clicked() {
+        crate::calls::history::request(ui.ctx());
+    }
     card(ui, t("calls.microphone"), |ui| {
         if let Some(c) = picker(
             ui,
