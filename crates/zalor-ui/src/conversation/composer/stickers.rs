@@ -769,7 +769,11 @@ fn found<'a>(state: &'a State, text: &str) -> Found<'a> {
         .chain(composer.favorite_stickers())
         .filter(|s| holds(&s.text))
         .collect();
+    let hidden = composer.my_stickers().map(|k| &k.hidden_packs);
     for pack in composer.sticker_packs().unwrap_or_default() {
+        if hidden.is_some_and(|h| h.contains(&pack.id)) {
+            continue;
+        }
         let whole = holds(&pack.name);
         if let Some(list) = composer.pack_stickers(pack.id) {
             stickers.extend(list.filter(|s| whole || holds(&s.text)));
@@ -904,6 +908,7 @@ mod tests {
         });
         state.apply(ClientEvent::MyStickersLoaded(Box::new(my)));
         assert_eq!(tabs(&state), [Tab::Own, Tab::Pack(2)]);
+        assert!(ids(&state, "meo").is_empty(), "nor searched");
     }
 
     /// Types `text` into the panel's search box, then waits past the delay, then maybe

@@ -115,3 +115,73 @@ fn what_is_kept_is_asked_for_once_and_sets_the_pause() {
     crate::sticker_view::after_frame(&ctx, &mut state);
     assert!(!crate::gif_anim::paused(&ctx));
 }
+
+#[test]
+fn the_dialog_closes_when_the_account_changes() {
+    let ctx = egui::Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    let mut dialog = crate::sticker_store_dialog::StickerStoreDialog::default();
+    let mut closed = |state: &State| {
+        let mut closed = false;
+        let mut out = ctx.run_ui(egui::RawInput::default(), |ui| {
+            closed = dialog.show(ui.ctx(), state).closed;
+        });
+        out.textures_delta.clear();
+        closed
+    };
+    let mine = signed_in_state();
+    assert!(!closed(&mine));
+    let mut other = State::new();
+    other.apply(ClientEvent::LoggedIn(zalor_model::Account {
+        user_id: zalor_model::UserId::new("another"),
+        display_name: "B".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    assert!(closed(&other));
+}
+
+/// Sixty moving stickers ask for no further frames while paused or in a window not shown.
+#[test]
+fn still_stickers_redraw_nothing() {
+    let state = signed_in_state();
+    let sticker = StickerInfo {
+        id: 1,
+        sprite_url: Some("https://cdn.test/s.png".into()),
+        total_frames: 8,
+        interval_ms: 100,
+        ..StickerInfo::default()
+    };
+    let delay = |paused: bool, visible: bool| {
+        let ctx = egui::Context::default();
+        crate::gif_anim::set_pause(&ctx, Some(paused));
+        let mut delay = std::time::Duration::ZERO;
+        for _ in 0..3 {
+            let mut raw = egui::RawInput {
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(1000.0, 800.0),
+                )),
+                ..Default::default()
+            };
+            let viewport = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+            viewport.minimized = Some(!visible);
+            viewport.occluded = Some(!visible);
+            let mut out = ctx.run_ui(raw, |ui| {
+                for i in 0..60u16 {
+                    let at = egui::pos2(f32::from(i % 10) * 90.0, f32::from(i / 10) * 90.0);
+                    let rect = egui::Rect::from_min_size(at, egui::vec2(80.0, 80.0));
+                    let id = egui::Id::unique("sticker").with(i);
+                    let play = crate::sticker_view::Play::Auto;
+                    crate::sticker_view::paint(ui, &state, rect, &sticker, id, play, false);
+                }
+            });
+            out.textures_delta.clear();
+            delay = out.viewport_output[&egui::ViewportId::ROOT].repaint_delay;
+        }
+        delay
+    };
+    assert_eq!(delay(true, true), std::time::Duration::MAX);
+    assert_eq!(delay(false, false), std::time::Duration::MAX);
+}

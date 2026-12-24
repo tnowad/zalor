@@ -155,6 +155,11 @@ impl Composer {
         let sheet_mode = sheet_paste::mode(&ctx);
         let mut new_caret = self.sheet.show(&ctx, conv, draft, &mut self.next_image);
         let enter_sends = crate::chat_prefs::get(&ctx).enter_sends;
+        // A picture pasted on the sticker maker is for it.
+        #[cfg(not(target_arch = "wasm32"))]
+        let making_sticker = crate::sticker_maker::is_open(&ctx);
+        #[cfg(target_arch = "wasm32")]
+        let making_sticker = false;
         if focused && !composing {
             ui.input_mut(|i| {
                 if let Some(image) = self.sheet.intercept(i, sheet_mode, conv, &sel) {
@@ -238,7 +243,7 @@ impl Composer {
                         draft.indent(&sel, 1);
                     }
                 }
-                for e in &i.events {
+                for e in i.events.iter().filter(|_| !making_sticker) {
                     if let egui::Event::PasteImage(image) = e {
                         self.next_image += 1;
                         draft.attachments.push(PastedImage {

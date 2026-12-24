@@ -10,10 +10,12 @@ use crate::input_mode;
 use crate::tokens::{size, space};
 use egui::{Context, Id, RichText, ScrollArea, Sense, Ui, vec2};
 #[cfg(not(target_arch = "wasm32"))]
+use std::path::PathBuf;
+#[cfg(not(target_arch = "wasm32"))]
 use zalor_model::my_stickers::MAX_OWN;
 use zalor_model::my_stickers::{MyStickers, MyStickersEdit};
 use zalor_model::sticker::PackEdit;
-use zalor_model::{State, StickerPack};
+use zalor_model::{State, StickerPack, UserId};
 
 use crate::components::scroll::finger_scroll;
 use crate::composer::Request;
@@ -37,8 +39,24 @@ pub(crate) fn request_open(ctx: &Context) {
 /// The same, straight into making a sticker.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn request_make(ctx: &Context) {
-    ctx.data_mut(|d| d.insert_temp(make_id(), true));
+    ctx.data_mut(|d| d.insert_temp(make_id(), Make::Choose));
     request_open(ctx);
+}
+
+/// The same, from a downloaded picture of `account`'s chats.
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) fn request_make_from(ctx: &Context, account: UserId, path: PathBuf) {
+    ctx.data_mut(|d| d.insert_temp(make_id(), Make::From(account, path)));
+    request_open(ctx);
+}
+
+/// What was asked of the maker.
+#[cfg(not(target_arch = "wasm32"))]
+#[derive(Clone, Default)]
+enum Make {
+    #[default]
+    Choose,
+    From(UserId, PathBuf),
 }
 
 pub(crate) fn take_open(ctx: &Context) -> bool {
@@ -62,6 +80,8 @@ pub struct StickerStoreDialog {
     asking: Option<u64>,
     #[cfg(not(target_arch = "wasm32"))]
     maker: Option<crate::sticker_maker::Maker>,
+    /// Who the dialog was opened by.
+    account: Option<UserId>,
 }
 
 /// What the dialog wants this frame.
@@ -90,11 +110,22 @@ const OWN_CELL: f32 = 96.0;
 impl StickerStoreDialog {
     pub fn show(&mut self, ctx: &Context, state: &State) -> Output {
         let mut out = Output::default();
+        // What was being made of one account's picture is not saved into another.
+        let account = state.account().map(|a| &a.user_id);
+        if self.account.is_some() && self.account.as_ref() != account {
+            out.closed = true;
+            return out;
+        }
+        self.account = account.cloned();
         #[cfg(not(target_arch = "wasm32"))]
         {
-            if ctx.data_mut(|d| d.remove_temp::<bool>(make_id())) == Some(true) {
+            if let Some(make) = ctx.data_mut(|d| d.remove_temp::<Make>(make_id())) {
                 self.page = Page::Made;
-                self.maker = Some(crate::sticker_maker::Maker::default());
+                self.maker = match make {
+                    Make::Choose => Some(crate::sticker_maker::Maker::default()),
+                    Make::From(of, path) => (Some(&of) == account)
+                        .then(|| crate::sticker_maker::Maker::from_received(path)),
+                };
             }
             if let Some(maker) = &mut self.maker {
                 let shown = maker.show(ctx);

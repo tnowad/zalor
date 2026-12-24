@@ -1,4 +1,4 @@
-//! "Make a sticker": a picture from a file, cropped, its background removed by colour or by
+//! "Make a sticker": a picture from a file (chosen, dropped, pasted or received), cropped, its background removed by colour or by
 //! hand, with a white edge or without. What is made stays on this device ([`ops`] does the
 //! pixel work). Zalo documents no form for one's own stickers, so it is sent as a picture.
 
@@ -6,6 +6,7 @@
 
 mod ops;
 
+use std::io::Read as _;
 use std::path::PathBuf;
 use std::sync::mpsc::{Receiver, TryRecvError, channel};
 use std::time::Duration;
@@ -23,6 +24,7 @@ use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, Footer};
 use crate::components::{loading, tabs};
 use crate::i18n::t;
+use crate::picture::Bounds;
 use crate::tokens::{radius, space, text};
 use crate::{modal, theme};
 use ops::Crop;
@@ -168,6 +170,14 @@ impl Editing {
             self.preview_stale = true;
         }
         self.drag = None;
+        // A press that changed nothing is no step to undo.
+        if self
+            .undo
+            .last()
+            .is_some_and(|(image, crop)| *crop == self.crop && *image == self.image)
+        {
+            self.undo.pop();
+        }
     }
 }
 
@@ -175,6 +185,8 @@ impl Editing {
 enum Stage {
     #[default]
     Start,
+    /// A file to be read, and how large it may be.
+    Given(PathBuf, Bounds),
     Choosing(Receiver<Vec<PathBuf>>),
     Reading(Receiver<Option<RgbaImage>>),
     Failed,
@@ -195,27 +207,38 @@ pub(crate) struct Output {
 }
 
 /// The picture of a file, upright and at the working size.
-fn open(path: &std::path::Path) -> Option<RgbaImage> {
-    if std::fs::metadata(path).ok()?.len() > MAX_FILE {
+fn open(path: &std::path::Path, bounds: Bounds) -> Option<RgbaImage> {
+    // A device or a pipe has no length and never ends.
+    if !std::fs::metadata(path).ok()?.is_file() {
         return None;
     }
-    let bytes = std::fs::read(path).ok()?;
-    let mut decoder = crate::picture::decoder_within(&bytes, crate::picture::OWN).ok()?;
+    let mut bytes = Vec::new();
+    std::fs::File::open(path)
+        .ok()?
+        .take(MAX_FILE + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() as u64 > MAX_FILE {
+        return None;
+    }
+    let mut decoder = crate::picture::decoder_within(&bytes, bounds).ok()?;
     let orientation = decoder.orientation().ok();
-    let mut image = DynamicImage::from_decoder(decoder).ok()?;
+    let image = DynamicImage::from_decoder(decoder).ok()?;
+    // Turned once it is small: turning the full picture would take its memory a second time.
+    let mut image = DynamicImage::ImageRgba8(ops::working(&image));
     if let Some(o) = orientation {
         image.apply_orientation(o);
     }
-    Some(ops::working(&image))
+    Some(image.into_rgba8())
 }
 
-fn read(path: PathBuf, ctx: &Context) -> Receiver<Option<RgbaImage>> {
+fn read(path: PathBuf, bounds: Bounds, ctx: &Context) -> Receiver<Option<RgbaImage>> {
     let (tx, rx) = channel();
     let ctx = ctx.clone();
     let spawned = std::thread::Builder::new()
         .name("zalor-sticker-maker".into())
         .spawn(move || {
-            let _ = tx.send(open(&path));
+            let _ = tx.send(open(&path, bounds));
             ctx.request_repaint();
         });
     if let Err(e) = spawned {
@@ -232,14 +255,62 @@ impl Maker {
         }
     }
 
+    /// Starts with a received picture that was downloaded.
+    pub(crate) fn from_received(path: PathBuf) -> Self {
+        Self {
+            stage: Stage::Given(path, crate::picture::RECEIVED),
+        }
+    }
+
+    /// A file or picture dropped or pasted on the dialog, while it has none.
+    fn take_input(&mut self, ctx: &Context) {
+        let (files, pasted) = ctx.input_mut(|i| {
+            let mut files: Vec<PathBuf> = i
+                .raw
+                .dropped_files
+                .iter()
+                .map(|f| f.path().to_path_buf())
+                .collect();
+            let mut pasted = None;
+            i.events.retain(|e| match e {
+                egui::Event::PasteImage(image) => {
+                    pasted = Some(image.clone());
+                    false
+                }
+                egui::Event::Paste(text) => {
+                    let copied = crate::files::uri::paths_from_paste(text);
+                    let kept = copied.is_empty();
+                    files.extend(copied);
+                    kept
+                }
+                _ => true,
+            });
+            (files, pasted)
+        });
+        // Not over a picture being worked on.
+        if !matches!(self.stage, Stage::Start | Stage::Failed) {
+            return;
+        }
+        if let Some(path) = files.into_iter().next() {
+            self.stage = Stage::Given(path, crate::picture::OWN);
+        } else if let Some(pasted) = pasted {
+            self.stage = from_pasted(&pasted).map_or(Stage::Failed, |image| {
+                Stage::Editing(Box::new(Editing::new(image)))
+            });
+        }
+    }
+
     /// Takes what the file dialog and the reading thread have answered.
     fn poll(&mut self, ctx: &Context) {
         let wait = || ctx.request_repaint_after(Duration::from_millis(100));
         match &self.stage {
+            Stage::Given(path, bounds) => {
+                self.stage = Stage::Reading(read(path.clone(), *bounds, ctx));
+            }
             Stage::Choosing(rx) => match rx.try_recv() {
                 Ok(paths) => {
                     self.stage = match paths.into_iter().next() {
-                        Some(path) => Stage::Reading(read(path, ctx)),
+                        Some(path) => Stage::Given(path, crate::picture::OWN),
                         None => Stage::Start,
                     };
                 }
@@ -256,6 +327,8 @@ impl Maker {
     }
 
     pub fn show(&mut self, ctx: &Context) -> Output {
+        mark_open(ctx);
+        self.take_input(ctx);
         self.poll(ctx);
         let mut out = Output::default();
         let window = ctx.content_rect().size();
@@ -302,7 +375,9 @@ impl Maker {
                 ui.add_space(space::L);
                 match &mut self.stage {
                     Stage::Editing(e) => editor(ui, e, beside),
-                    Stage::Reading(_) => loading::show(ui, Some(t("maker.loading"))),
+                    Stage::Given(..) | Stage::Reading(_) => {
+                        loading::show(ui, Some(t("maker.loading")));
+                    }
                     stage => {
                         ui.vertical_centered(|ui| {
                             if matches!(stage, Stage::Failed) {
@@ -413,6 +488,37 @@ fn controls(ui: &mut Ui, e: &mut Editing) {
         }
     });
     preview(ui, e);
+}
+
+fn open_id() -> egui::Id {
+    egui::Id::unique("zalor-sticker-maker-open")
+}
+
+fn mark_open(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| d.insert_temp(open_id(), pass));
+}
+
+/// Whether the dialog is open: what is dropped or pasted then is for it, not for the chat.
+pub(crate) fn is_open(ctx: &Context) -> bool {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<u64>(open_id()))
+        .is_some_and(|seen| pass.saturating_sub(seen) <= 1)
+}
+
+fn from_pasted(image: &ColorImage) -> Option<RgbaImage> {
+    let [w, h] = image.size;
+    let (w, h) = (u32::try_from(w).ok()?, u32::try_from(h).ok()?);
+    if w == 0 || h == 0 || crate::picture::OWN.check(w, h).is_err() {
+        return None;
+    }
+    let raw = image
+        .pixels
+        .iter()
+        .flat_map(egui::Color32::to_srgba_unmultiplied)
+        .collect();
+    let image = DynamicImage::ImageRgba8(RgbaImage::from_raw(w, h, raw)?);
+    Some(ops::working(&image))
 }
 
 fn color_image(image: &RgbaImage) -> ColorImage {
@@ -534,8 +640,22 @@ fn preview(ui: &mut Ui, e: &mut Editing) {
             let size = texture.size_vec2();
             let size = size * (PREVIEW / size.x.max(size.y)).min(1.0);
             let (rect, _) = ui.allocate_exact_size(size, Sense::hover());
-            checks(ui, rect);
+            // On white, as it arrives: a photo has nothing clear.
+            let paper = rect.expand(space::XS);
+            ui.painter()
+                .rect_filled(paper, radius::HAIR, egui::Color32::WHITE);
+            ui.painter().rect_stroke(
+                paper,
+                CornerRadius::same(radius::HAIR),
+                Stroke::new(1.0, p.divider),
+                StrokeKind::Outside,
+            );
             egui::Image::new(texture).paint_at(ui, rect);
+            ui.add_space(space::S);
+            let note = RichText::new(t("maker.sent_note"))
+                .size(text::SMALL)
+                .color(p.text_secondary);
+            ui.add(egui::Label::new(note).wrap());
         });
     }
 }
@@ -587,5 +707,93 @@ mod tests {
         e.pointer((0.5, 0.5), true);
         e.released();
         assert_eq!(e.crop, Crop::default());
+    }
+
+    /// Runs the dialog until the picture it was given has been read.
+    fn run(maker: &mut Maker, ctx: &Context, mut events: Vec<egui::Event>) {
+        for _ in 0..500 {
+            let raw = egui::RawInput {
+                events: std::mem::take(&mut events),
+                ..Default::default()
+            };
+            let mut out = ctx.run_ui(raw, |ui| {
+                maker.show(ui.ctx());
+            });
+            out.textures_delta.clear();
+            if !matches!(maker.stage, Stage::Given(..) | Stage::Reading(_)) {
+                return;
+            }
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        panic!("the picture was not read");
+    }
+
+    fn temp(tag: &str) -> PathBuf {
+        let name = format!("zalor-maker-{tag}-{}", std::process::id());
+        let dir = std::env::temp_dir().join(name);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    fn context() -> Context {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        ctx
+    }
+
+    #[test]
+    fn a_pasted_picture_and_a_pasted_file_are_taken() {
+        let ctx = context();
+        let mut maker = Maker::default();
+        let image = ColorImage::filled([600, 300], egui::Color32::RED);
+        run(
+            &mut maker,
+            &ctx,
+            vec![egui::Event::PasteImage(image.into())],
+        );
+        assert!(matches!(&maker.stage, Stage::Editing(e) if e.image.dimensions() == (512, 256)));
+        assert!(is_open(&ctx));
+
+        let path = temp("file").join("a b.png");
+        RgbaImage::new(30, 20).save(&path).unwrap();
+        let mut maker = Maker {
+            stage: Stage::Given(path, crate::picture::OWN),
+        };
+        run(&mut maker, &ctx, Vec::new());
+        assert!(matches!(&maker.stage, Stage::Editing(e) if e.image.dimensions() == (30, 20)));
+    }
+
+    #[test]
+    fn what_is_no_picture_or_claims_to_be_huge_is_refused() {
+        let dir = temp("bad");
+        assert!(open(&dir, crate::picture::OWN).is_none(), "a folder");
+        for (name, bytes) in crate::picture::tests::bombs() {
+            let path = dir.join("bomb");
+            std::fs::write(&path, bytes).unwrap();
+            assert!(open(&path, crate::picture::RECEIVED).is_none(), "{name}");
+        }
+        let huge = dir.join("huge");
+        std::fs::File::create(&huge)
+            .unwrap()
+            .set_len(MAX_FILE + 1)
+            .unwrap();
+        assert!(open(&huge, crate::picture::OWN).is_none());
+        #[cfg(unix)]
+        assert!(open(std::path::Path::new("/dev/zero"), crate::picture::OWN).is_none());
+    }
+
+    #[test]
+    fn a_press_that_changes_nothing_is_no_undo_step() {
+        let mut e = editing();
+        e.pointer((0.5, 0.5), true);
+        e.released();
+        assert!(e.undo.is_empty());
+        e.tool = Tool::Colour;
+        for _ in 0..40 {
+            e.pointer((0.0, 0.0), true);
+            e.released();
+        }
+        assert_eq!(e.undo.len(), 1);
     }
 }

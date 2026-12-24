@@ -6,20 +6,40 @@ use egui::{ColorImage, Context, Id, Rect, Sense, TextureHandle, TextureOptions, 
 use zalor_model::my_stickers::OwnSticker;
 
 use crate::i18n::t;
+use crate::picture::Bounds;
 use crate::tokens::radius;
 
 /// By sticker: its texture, or that its bytes are no picture.
 #[derive(Clone, Default)]
 struct Textures(HashMap<(u64, usize), Option<TextureHandle>>);
 
+/// What the maker writes is at most 384 a side. A damaged file or someone's backup may hold
+/// anything, and this is decoded while drawing.
+const KEPT: Bounds = Bounds {
+    side: 512,
+    pixels: 512 * 512,
+    alloc: 4 * 1024 * 1024,
+};
+
+fn picture(png: &[u8]) -> Option<image::RgbaImage> {
+    let decoder = crate::picture::decoder_within(png, KEPT).ok()?;
+    Some(image::DynamicImage::from_decoder(decoder).ok()?.to_rgba8())
+}
+
 fn texture(ctx: &Context, s: &OwnSticker) -> Option<TextureHandle> {
     let key = (s.id, s.png.len());
     let id = Id::unique("zalor-own-stickers");
-    if let Some(known) = ctx.data(|d| d.get_temp::<Textures>(id)?.0.get(&key).cloned()) {
+    // Not `get_temp`, which would copy every picture's handle for each one drawn.
+    let known = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<Textures>(id)
+            .0
+            .get(&key)
+            .cloned()
+    });
+    if let Some(known) = known {
         return known;
     }
-    let texture = crate::picture::decode(&s.png).ok().and_then(|image| {
-        let rgba = image.to_rgba8();
+    let texture = picture(&s.png).and_then(|rgba| {
         let size = [rgba.width() as usize, rgba.height() as usize];
         crate::texture::load(
             ctx,
@@ -87,4 +107,26 @@ pub(crate) fn cell(
     );
     crate::components::focus_ring(ui, &r, cell.shrink(2.0), radius::CONTROL, p.primary);
     r
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn png(w: u32, h: u32) -> Vec<u8> {
+        let mut out = std::io::Cursor::new(Vec::new());
+        image::RgbaImage::new(w, h)
+            .write_to(&mut out, image::ImageFormat::Png)
+            .unwrap();
+        out.into_inner()
+    }
+
+    #[test]
+    fn only_a_sticker_sized_picture_is_decoded() {
+        assert!(picture(&png(384, 384)).is_some());
+        assert!(picture(&png(4000, 4000)).is_none());
+        assert!(picture(&png(513, 10)).is_none());
+        assert!(picture(b"not a picture").is_none());
+        assert!(picture(&crate::picture::tests::gif(u16::MAX, 1)).is_none());
+    }
 }
