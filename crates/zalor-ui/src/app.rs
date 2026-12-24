@@ -3018,7 +3018,7 @@ mod tests {
 
     #[test]
     fn todo_section_and_task_card_are_painted() {
-        use zalor_model::{Assignee, Task, TaskCard, TodoEvent, TodoStatus};
+        use zalor_model::{Assignee, Task, TaskCard, TodoStatus};
         let ctx = egui::Context::default();
         crate::fonts::install(&ctx);
         let mut rig = Rig::new();
