@@ -63,6 +63,24 @@ pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
     })
 }
 
+/// High contrast and reduced motion.
+fn access_switches(ui: &mut Ui, prefs: &mut AppPrefs) {
+    for (value, label, hint) in [
+        (
+            &mut prefs.access.high_contrast,
+            t("settings.high_contrast"),
+            t("settings.high_contrast_hint"),
+        ),
+        (
+            &mut prefs.access.reduce_motion,
+            t("settings.reduce_motion"),
+            t("settings.reduce_motion_hint"),
+        ),
+    ] {
+        switch::setting(ui, value, label, Some(hint), true);
+    }
+}
+
 pub(crate) fn general(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -163,6 +181,9 @@ pub(crate) fn general(
         });
     }
     sheet_paste_card(ui, prefs);
+    card(ui, t("settings.accessibility"), |ui| {
+        access_switches(ui, prefs);
+    });
 }
 
 #[expect(clippy::too_many_lines, reason = "one card: a flat list of switches")]

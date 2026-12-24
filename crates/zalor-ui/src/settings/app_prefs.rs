@@ -206,6 +206,8 @@ pub struct AppPrefs {
     pub look: crate::look::LookPrefs,
     /// The chats with a backdrop of their own; the signed-in account's, like [`Self::mutes`].
     pub chat_backdrops: Arc<crate::look::ChatBackdrops>,
+    /// Keys, contrast and motion ([`AccessPrefs`]).
+    pub access: AccessPrefs,
     /// The screenshot shortcuts.
     pub screenshot_keys: crate::screenshot_keys::ShotKeys,
     /// Conversations whose messages the user let Zalo AI translate.
@@ -248,6 +250,17 @@ pub struct AppPrefs {
     pub unowned: Option<Arc<AccountPrefs>>,
 }
 
+/// The keyboard shortcuts the user chose and what makes the window easier to see.
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct AccessPrefs {
+    pub keys: crate::keymap::Keys,
+    /// Stronger text and lines, also when the desktop does not ask for it.
+    pub high_contrast: bool,
+    /// Nothing moves on its own, also when the desktop does not ask for that.
+    pub reduce_motion: bool,
+}
+
 /// Where the login secrets are, for the Settings status line.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum LoginStorage {
@@ -281,6 +294,7 @@ impl Default for AppPrefs {
             avatar_background: false,
             look: crate::look::LookPrefs::default(),
             chat_backdrops: Arc::default(),
+            access: AccessPrefs::default(),
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
             status_on_taskbar: false,
             sheet_paste: SheetPaste::Ask,

@@ -124,7 +124,18 @@ pub struct ModelCore {
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
+    /// The conversation whose own window has the keyboard.
+    watched: Option<zalor_model::ConvId>,
+    /// Messages announced so far, and the chat of the newest.
+    arrivals: (u64, Option<zalor_model::ConvId>),
+    /// Events applied so far, part of [`Self::revision`].
+    applied: u64,
+    /// The unread figures of the status, for the revision they were counted at.
+    unread_cache: std::cell::RefCell<Option<UnreadCache>>,
 }
+
+/// The revision the unread total and conversations were counted at, and both.
+type UnreadCache = ((u64, u64), u32, Arc<[zalor_model::ConvId]>);
 
 impl ModelCore {
     /// The pictures of the running video call.
@@ -159,18 +170,52 @@ impl ModelCore {
         }
     }
 
+    /// Moves whenever an event was applied or an intent changed what is kept of the model:
+    /// while it stands, the chats, their unread counts and their names are as they were.
+    pub(crate) fn revision(&self) -> (u64, u64) {
+        (self.applied, self.state.changes())
+    }
+
+    /// The unread total and the unread conversations, counted again only after a change.
+    fn unread(&self) -> (u32, Arc<[zalor_model::ConvId]>) {
+        let key = self.revision();
+        let mut cache = self.unread_cache.borrow_mut();
+        match &*cache {
+            Some((at, total, convs)) if *at == key => (*total, convs.clone()),
+            _ => {
+                let total = self.state.total_unread();
+                let convs = self.state.unread_conversations();
+                *cache = Some((key, total, convs.clone()));
+                (total, convs)
+            }
+        }
+    }
+
     /// What the desktop side (tray, notifier) sees.
     pub fn status(&self) -> ShellStatus {
+        let (unread, unread_convs) = self.unread();
+        // A conversation's own window with the keyboard is where the user is.
+        let watched = self.watched.clone().filter(|_| !self.background);
         ShellStatus {
             signed_in: self.state.account().is_some(),
-            unread: self.state.total_unread(),
-            visible: self.visible,
-            focused: self.focused,
-            active: self.state.active().cloned(),
-            unread_convs: self.state.unread_conversations(),
+            unread,
+            visible: self.visible || watched.is_some(),
+            focused: self.focused || watched.is_some(),
+            active: watched.or_else(|| self.state.active().cloned()),
+            unread_convs,
             top_unread: std::sync::Arc::from([]),
             busy: self.state.user_mode().is_busy(),
             locked: crate::app_lock_ui::is_locked(),
+        }
+    }
+
+    /// The UI reports which conversation's own window has the keyboard: what arrives there is
+    /// read.
+    pub fn set_watched(&mut self, conv: Option<zalor_model::ConvId>) {
+        if self.watched != conv {
+            self.watched.clone_from(&conv);
+            let commands = self.state.set_watched(conv);
+            self.dispatch_all(commands);
         }
     }
 
@@ -198,6 +243,7 @@ impl ModelCore {
         self.background = background;
         if background {
             self.went_to_background = true;
+            self.set_watched(None);
             self.set_presence(false, false);
         }
         // No wake-ups for reminders while in the background.
@@ -207,6 +253,13 @@ impl ModelCore {
     /// Applies one event and dispatches its follow-ups. Returns a notice (with the status at the
     /// time) for a new message from someone else.
     pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
+        self.apply_event(event)
+            .map(|notice| (notice, self.status()))
+    }
+
+    /// [`Self::apply`] without the status: a batch builds one for all its notices.
+    fn apply_event(&mut self, event: ClientEvent) -> Option<MessageNotice> {
+        self.applied += 1;
         let pending = match &event {
             // A panic here costs the notification, not the message.
             ClientEvent::MessageReceived { conv, message } => {
@@ -236,7 +289,7 @@ impl ModelCore {
                 .reminder_notice(conv, title, emoji, *at)
                 .redacted_if_hidden(&self.state);
             self.state.apply(event);
-            return Some((notice, self.status()));
+            return Some(notice);
         }
         if let ClientEvent::Contacts(zalor_model::ContactsEvent::RequestReceived(request)) = &event
             && self.state.account().is_some()
@@ -251,7 +304,7 @@ impl ModelCore {
             let notice = Self::request_notice(request);
             let follow_ups = self.state.apply(event);
             self.dispatch_all(follow_ups);
-            return Some((notice, self.status()));
+            return Some(notice);
         }
         let extra = self.extra_notice(&event);
         let ringing = self.ringing_call_id();
@@ -273,10 +326,17 @@ impl ModelCore {
             );
         }
         self.dispatch_all(follow_ups);
-        pending
-            .and_then(|p| catch_unwind(AssertUnwindSafe(|| p.finish(&self.state))).ok())
-            .or(extra)
-            .map(|notice| (notice, self.status()))
+        let message =
+            pending.and_then(|p| catch_unwind(AssertUnwindSafe(|| p.finish(&self.state))).ok());
+        if let Some(notice) = &message {
+            self.arrivals = (self.arrivals.0 + 1, Some(notice.conv.clone()));
+        }
+        message.or(extra)
+    }
+
+    /// How many new messages from others there have been, and the chat of the newest.
+    pub(crate) fn arrivals(&self) -> (u64, Option<&zalor_model::ConvId>) {
+        (self.arrivals.0, self.arrivals.1.as_ref())
     }
 
     /// The notice of a reaction or of today's birthdays ([`crate::extra_notices`]). Birthdays
@@ -554,8 +614,8 @@ impl ModelCore {
     /// [`Self::apply`] for the queue of events: a panic costs that event, not the model. The
     /// model is locked and stays usable, and a message that panics is undone and set aside by
     /// the state itself ([`State::take_rejected`]).
-    fn apply_caught(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
-        catch_unwind(AssertUnwindSafe(|| self.apply(event))).unwrap_or_else(|_| {
+    fn apply_caught(&mut self, event: ClientEvent) -> Option<MessageNotice> {
+        catch_unwind(AssertUnwindSafe(|| self.apply_event(event))).unwrap_or_else(|_| {
             log::warn!("an event could not be applied");
             self.state.repair();
             None
@@ -575,28 +635,38 @@ impl ModelCore {
             disconnected: false,
         };
         let cap = self.max_events_per_batch.max(1);
+        let mut arrived = Vec::new();
         if let Some(event) = first {
             pump.applied += 1;
-            notices.extend(self.apply_caught(event));
+            arrived.extend(self.apply_caught(event));
         }
         // Also bounded in time: a burst of heavy events (history pages during a sync) must not
         // hold the lock the UI draws under for longer than a frame's slice.
         let started = Instant::now();
+        let mut drained = false;
         while pump.applied < cap && started.elapsed() < MAX_BATCH_TIME {
             match events.try_recv() {
                 Ok(event) => {
                     pump.applied += 1;
-                    notices.extend(self.apply_caught(event));
+                    arrived.extend(self.apply_caught(event));
                 }
-                Err(TryRecvError::Empty) => return pump,
+                Err(TryRecvError::Empty) => {
+                    drained = true;
+                    break;
+                }
                 Err(TryRecvError::Disconnected) => {
+                    drained = true;
                     pump.disconnected = true;
                     self.client_gone = true;
-                    return pump;
+                    break;
                 }
             }
         }
-        pump.more_pending = true;
+        pump.more_pending = !drained;
+        if !arrived.is_empty() {
+            let status = self.status();
+            notices.extend(arrived.into_iter().map(|notice| (notice, status.clone())));
+        }
         pump
     }
 }
@@ -623,6 +693,10 @@ impl SharedModel {
             went_to_background: false,
             call_notices: Vec::new(),
             video: options.video.clone(),
+            watched: None,
+            arrivals: (0, None),
+            applied: 0,
+            unread_cache: std::cell::RefCell::new(None),
         };
         // No window yet: nobody is reading.
         core.set_presence(false, false);
@@ -902,6 +976,31 @@ mod tests {
             body: MessageBody::Text("Ăn cơm chưa?".into()),
             reactions: zalor_model::Reactions::default(),
         }
+    }
+
+    /// The unread figures are counted once per change, not once per look.
+    #[test]
+    fn status_counts_again_only_after_a_change() {
+        let (model, _commands) = model(64);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("an", 2), ("binh", 1)]);
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        let first = core.status();
+        assert_eq!(first.unread, 3);
+        assert!(Arc::ptr_eq(
+            &first.unread_convs,
+            &core.status().unread_convs
+        ));
+        // An intent without an event.
+        let commands = core.state_mut().mark_conversation_read(&ConvId::new("an"));
+        core.dispatch_all(commands);
+        assert_eq!(core.status().unread, 1);
+        core.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("binh"),
+            message: message("1", "binh"),
+        });
+        assert_eq!(core.status().unread, 2);
     }
 
     /// A repeat (the queue is pulled again) is not announced: not a message already there, a

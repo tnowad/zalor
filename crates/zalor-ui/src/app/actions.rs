@@ -22,6 +22,10 @@ impl UiApp {
             return false;
         }
         self.dialog = None;
+        self.palette.close();
+        self.popouts.close_all(&mut self.conversation);
+        self.announcer.clear();
+        core.set_watched(None);
         self.lock_screen(ui, core);
         true
     }
@@ -81,6 +85,7 @@ impl UiApp {
         self.prefs.zoom = layout::user_zoom(ui.ctx());
         self.prefs.info_open = self.info_open;
         self.after_recording_bar(ui.ctx());
+        crate::modal::restore_focus(ui.ctx());
         let time = ui.input(|i| i.time);
         self.stats.record(time, started.elapsed(), lock_wait);
         self.stats.show(ui.ctx());
@@ -117,6 +122,16 @@ impl UiApp {
     #[cfg(test)]
     pub(crate) fn dialog(&self) -> Option<Dialog> {
         self.dialog
+    }
+
+    #[cfg(test)]
+    pub(crate) fn set_dialog(&mut self, dialog: Option<Dialog>) {
+        self.dialog = dialog;
+    }
+
+    #[cfg(test)]
+    pub(crate) fn toggle_palette(&mut self) {
+        self.palette.toggle();
     }
 
     /// Opens the "Create Poll" dialog for `conv`, as the composer's "more" menu does (snapshot
@@ -414,7 +429,9 @@ impl UiApp {
             return;
         };
         let expired = time_fmt::now().millis() - asked.millis() > 15_000;
-        if expired || state.active() != Some(conv) {
+        if !expired && self.popouts.has(conv) {
+            // Its own window makes the jump.
+        } else if expired || state.active() != Some(conv) {
             self.pending_jump = None;
         } else if self.conversation.jump_to_message(state, conv, msg) {
             self.pending_jump = None;
@@ -442,6 +459,32 @@ impl UiApp {
         }
     }
 
+    /// Draws the command palette and goes where it was told to.
+    pub(super) fn command_palette(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        use crate::palette::Pick;
+        let Some(pick) = self.palette.show(ctx, core.state()) else {
+            return;
+        };
+        ctx.request_repaint();
+        match pick {
+            Pick::Chat(conv) => {
+                self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
+            }
+            Pick::Person { user, name, avatar } => {
+                let opened = core
+                    .state_mut()
+                    .open_direct(&user, Some(&name), avatar.as_deref());
+                if let Some((conv, commands)) = opened {
+                    core.dispatch_all(commands);
+                    self.leave(core, Leave::chat(conv, None, Some(Section::Messages)));
+                }
+            }
+            Pick::Action(action) => self.run_shortcut(ctx, core, action),
+            Pick::Section(section) => self.leave(core, Leave::Section(section)),
+            Pick::Settings(page) => self.dialog = Some(Dialog::Settings(page)),
+        }
+    }
+
     /// Carries out a global keyboard shortcut ([`crate::shortcuts`]).
     pub(super) fn run_shortcut(
         &mut self,
@@ -453,7 +496,10 @@ impl UiApp {
         if self.dialog.is_some()
             && !matches!(
                 action,
-                Action::ShowShortcuts | Action::OpenSettings | Action::LockApp
+                Action::ShowShortcuts
+                    | Action::OpenSettings
+                    | Action::LockApp
+                    | Action::ToggleSidebar
             )
         {
             return;
@@ -467,6 +513,13 @@ impl UiApp {
             return;
         }
         match action {
+            Action::ToggleSidebar => self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed,
+            Action::CommandPalette => self.palette.toggle(),
+            Action::OpenWindow => {
+                if let Some(conv) = core.state().active().cloned() {
+                    self.pop_out(core, &conv);
+                }
+            }
             Action::ShowShortcuts => {
                 self.dialog = if self.dialog == Some(Dialog::Shortcuts) {
                     None

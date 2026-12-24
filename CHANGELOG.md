@@ -27,6 +27,21 @@
   reminders some days ahead and a whole-year birthday view.
 - To-do: a month calendar, a due-date filter and local reminders for due tasks, from the board as
   it was last opened on this computer.
+### Added
+- Command palette (Ctrl/Cmd+K): jump to chats, people, settings and actions, with or without
+  Vietnamese accents, recent first. Hidden chats are never listed.
+- Desktop: a conversation can have a window of its own (the chat's right-click menu, the palette
+  or Ctrl/Cmd+Shift+O). Locking the app, signing out or hiding the chat closes it.
+- Settings > Shortcuts: change the main shortcuts; a key already in use is refused and its owner
+  named. macOS has its own defaults for switching chats (Command+Tab is the system's).
+- Accessibility: high contrast and reduced motion (also following the desktop), new messages and
+  errors announced to screen readers (never the message text), and focus returns to where it was
+  when a dialog closes.
+
+### Speed
+- Far less work per frame with many unread chats; an open search no longer runs again for every
+  message that arrives, and looks through a large account a few milliseconds per frame; the first chat opened draws only the emoji it shows; a playing voice
+  message redraws 20 times a second instead of every frame.
 
 ### Reliability
 - A message is no longer lost when zalor stops right after receiving it: the server is told a

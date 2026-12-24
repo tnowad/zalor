@@ -146,6 +146,8 @@ pub struct State {
     /// Nobody is looking at the window (closed to the tray, minimized or unfocused), so the
     /// open conversation does not count as read. Stored inverted so `Default` means attended.
     away: bool,
+    /// See [`State::set_watched`].
+    watched: Option<ConvId>,
     last_error: Option<String>,
     terminated: Option<String>,
     /// The session expired ([`ClientEvent::SessionExpired`]) and the user has not yet asked to log
@@ -333,9 +335,9 @@ impl State {
         !self.away
     }
 
-    /// `conv` is open and the user is looking at it.
+    /// `conv` is on screen and the user is looking at it.
     fn reading(&self, conv: &ConvId) -> bool {
-        !self.away && self.active.as_ref() == Some(conv)
+        (!self.away && self.active.as_ref() == Some(conv)) || self.watched.as_ref() == Some(conv)
     }
 
     pub fn last_error(&self) -> Option<&str> {

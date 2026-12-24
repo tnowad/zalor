@@ -395,6 +395,22 @@ fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
 }
 
 impl Composer {
+    #[cfg(test)]
+    pub(crate) fn typed(&self, conv: &ConvId) -> &str {
+        self.drafts.get(conv).map_or("", |d| d.text.as_str())
+    }
+
+    /// Moves `conv`'s unsent input (text, reply, pictures) into `to`, the composer of the
+    /// window that shows the conversation from now on.
+    pub(crate) fn move_draft(&mut self, to: &mut Self, conv: &ConvId) {
+        if let Some(draft) = self.drafts.remove(conv) {
+            to.drafts.insert(conv.clone(), draft);
+        }
+        self.persist.move_to(&mut to.persist, conv);
+    }
+}
+
+impl Composer {
     /// Replies to `quote` from `conv`'s composer.
     pub fn set_quote(&mut self, ctx: &egui::Context, conv: &ConvId, quote: Quote) {
         self.drafts.entry(conv.clone()).or_default().quote = Some(quote);

@@ -31,7 +31,7 @@ use crate::dialogs::{DialogAction, zoom_row};
 use crate::i18n::{Lang, t, tf};
 use crate::look::Density;
 use crate::screenshot_keys::{self, ShotKeys};
-use crate::shortcuts::{self, Action, BINDINGS, Scope};
+use crate::shortcuts::{self, Action, Scope};
 use crate::theme;
 use crate::tokens::{space, text};
 
@@ -56,6 +56,8 @@ pub(crate) struct SettingsState {
     /// The do-not-disturb fields as typed.
     dnd_start: Option<String>,
     dnd_end: Option<String>,
+    /// The shortcuts being changed.
+    keys: crate::settings::keys_ui::KeysState,
     /// The last screenshot chord picked was in use.
     shortcut_taken: bool,
     /// The Privacy page: whether the block list is open.
@@ -390,7 +392,10 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
     ] {
         let mut rows: Vec<(String, String)> = Vec::new();
         let mut seen = Vec::new();
-        for binding in BINDINGS.iter().filter(|b| b.scope == scope) {
+        for binding in crate::keymap::live(&ctx)
+            .iter()
+            .filter(|b| b.scope == scope)
+        {
             let action = binding.action;
             if seen.contains(&action) {
                 continue;
@@ -440,6 +445,7 @@ pub(crate) fn shortcut_list(ui: &mut Ui) {
 }
 
 pub(crate) fn shortcuts_page(ui: &mut Ui, prefs: &mut AppPrefs, page: &mut SettingsState) {
+    page.keys.show(ui, prefs);
     screenshot_card(ui, prefs, &mut page.shortcut_taken);
     card(ui, t("settings.shortcuts"), |ui| {
         shortcut_list(ui);
@@ -486,8 +492,9 @@ fn screenshot_card(ui: &mut Ui, prefs: &mut AppPrefs, taken: &mut bool) {
             });
         }
         if next != now {
-            *taken = !(screenshot_keys::usable(next.capture, next.hidden)
-                && screenshot_keys::usable(next.hidden, next.capture));
+            let keys = &prefs.access.keys;
+            *taken = !(screenshot_keys::usable_with(next.capture, next.hidden, keys)
+                && screenshot_keys::usable_with(next.hidden, next.capture, keys));
             if !*taken {
                 prefs.screenshot_keys = next;
             }

@@ -24,6 +24,8 @@ const ENTRIES: &[(&str, Page)] = &[
     ("look.title", Page::General),
     ("look.accent", Page::General),
     ("look.background_all", Page::General),
+    ("settings.high_contrast", Page::General),
+    ("settings.reduce_motion", Page::General),
     ("settings.autostart", Page::General),
     ("settings.close_to_tray", Page::General),
     ("settings.enter_sends", Page::General),

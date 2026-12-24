@@ -173,6 +173,11 @@ pub fn set_access(ctx: &Context, high_contrast: bool, reduce_motion: bool) {
     });
 }
 
+/// Whether nothing should move on its own.
+pub(crate) fn reduced_motion(ctx: &Context) -> bool {
+    choices(ctx).reduce_motion
+}
+
 /// The look in force, in the light or the dark theme.
 pub fn of(ctx: &Context, dark: bool) -> Look {
     let c = choices(ctx);

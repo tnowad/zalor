@@ -6,6 +6,7 @@ pub(crate) mod backdrop_ui;
 pub(crate) mod backup_ui;
 pub(crate) mod chat_prefs;
 pub(crate) mod dialogs;
+pub mod keys_ui;
 pub(crate) mod maintenance_ui;
 pub(crate) mod muted_callers_ui;
 pub(crate) mod privacy_ui;

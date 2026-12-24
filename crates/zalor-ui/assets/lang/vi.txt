@@ -2485,3 +2485,31 @@ todo.month.next = Tháng sau
 todo.weekdays = T2 T3 T4 T5 T6 T7 CN
 todo.day = {date}, {n} công việc
 todo.day.empty = Không có công việc đến hạn ngày này
+shortcuts.palette = Bảng lệnh
+shortcuts.open_window = Mở hội thoại trong cửa sổ riêng
+settings.change_shortcuts = Đổi phím tắt
+settings.shortcut_change = Đổi
+settings.shortcut_default = Mặc định
+settings.shortcut_reset_all = Đặt lại tất cả phím tắt
+settings.shortcut_press = Nhấn tổ hợp phím mới, hoặc Esc để giữ phím cũ
+settings.shortcut_bare = Cần có Ctrl (Cmd trên macOS), Alt hoặc phím chức năng
+settings.shortcut_editing = Ô nhập văn bản đang dùng phím này. Hãy chọn phím khác.
+settings.shortcut_conflict = “{action}” đang dùng phím này
+
+palette.hint = Hội thoại, người, cài đặt, thao tác
+palette.chat = Trò chuyện
+palette.group = Nhóm
+palette.person = Người
+palette.settings = Cài đặt
+palette.go_to = Đi đến
+
+list.open_window = Mở trong cửa sổ mới
+
+settings.high_contrast = Độ tương phản cao
+settings.high_contrast_hint = Chữ và đường viền rõ hơn. Cũng bật khi hệ điều hành yêu cầu.
+settings.reduce_motion = Giảm chuyển động
+settings.reduce_motion_hint = Không trượt, mờ dần hay ảnh động. Cũng bật khi hệ điều hành yêu cầu.
+
+a11y.new_message = Tin nhắn mới từ {name}, {count} chưa đọc
+
+settings.accessibility = Trợ năng

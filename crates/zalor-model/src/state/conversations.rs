@@ -144,6 +144,7 @@ impl State {
         c.rev += 1;
         self.list.mentions.remove(conv);
         self.busy.remove(conv);
+        self.mark_changed();
         self.windows
             .get(conv)
             .and_then(MessageWindow::newest_server_id)
@@ -221,6 +222,20 @@ impl State {
     pub fn close_conversation(&mut self) {
         self.active = None;
         self.unread_marks.clear();
+    }
+
+    /// Makes `conv` the open conversation and returns the one that was, with none of what
+    /// [`State::open_conversation`] does: for drawing another window's conversation, which
+    /// asks what is open.
+    pub fn swap_active(&mut self, conv: Option<ConvId>) -> Option<ConvId> {
+        std::mem::replace(&mut self.active, conv)
+    }
+
+    /// The user looks at `conv` in a window beside the main one (`None`: at no such window).
+    /// What arrives there counts as read, as in the open conversation of the main window.
+    pub fn set_watched(&mut self, conv: Option<ConvId>) -> Vec<Command> {
+        self.watched.clone_from(&conv);
+        conv.map_or_else(Vec::new, |conv| self.mark_conversation_read(&conv))
     }
 
     /// The window became attended (shown and focused) or stopped being so. Coming back clears the

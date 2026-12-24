@@ -309,7 +309,7 @@ fn emoji_atlas_png() {
     std::fs::create_dir_all(dir).expect("create the folder");
     let cell = faces::CELL;
     let n = faces::KEYS.len();
-    let cols = OWN_COLUMNS;
+    let cols = 10;
     let rows = n.div_ceil(cols);
     let mut out = image::RgbaImage::from_pixel(
         (cell * cols) as u32,

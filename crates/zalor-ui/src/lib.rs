@@ -37,6 +37,7 @@ mod ui_tests;
 // Public modules keep their paths.
 pub use account::account_prefs;
 pub use account::app_lock_ui;
+pub use app::keymap;
 pub use app::shortcuts;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
@@ -96,7 +97,7 @@ pub use platform::stored;
 use platform::web_back;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};
-use search::{recent_panel, search_bar, search_filter_ui, search_panel};
+use search::{palette, recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
     autoreply_ui, backdrop_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui,
     privacy_ui, settings_search, settings_ui, storage_job, storage_ui,
@@ -116,7 +117,9 @@ pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
 pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
-pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
+pub use app_prefs::{
+    AccessPrefs, AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice,
+};
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
 pub use calls::{CallControls, call_controls, set_call_controls};
 pub use i18n::Lang;
