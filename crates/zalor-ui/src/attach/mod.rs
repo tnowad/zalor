@@ -280,6 +280,7 @@ impl AttachUi {
             || self.editing.is_some()
             || self.pasted.is_some()
             || matches!(self.shot.1, Shot::Cropping(_));
+        #[cfg_attr(target_arch = "wasm32", expect(unused_mut))]
         let mut copied: Vec<PathBuf> = Vec::new();
         let (dropped, pasted) = ctx.input_mut(|i| {
             let dropped: Vec<PathBuf> = i
