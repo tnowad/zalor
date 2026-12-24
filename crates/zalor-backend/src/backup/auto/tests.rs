@@ -3,6 +3,10 @@ use std::time::Instant;
 
 use zalor_ui::auto_backup::{AutoBackup as _, Every};
 
+use zalo_client::session::SecretBackend;
+use zalo_client::testing::MemorySecrets;
+
+use super::files::{finished, name_prefix};
 use super::*;
 
 #[derive(Default)]
@@ -11,6 +15,13 @@ struct TestHost {
     metered: AtomicBool,
     failures: AtomicUsize,
     corrupt: AtomicBool,
+    secrets: MemorySecrets,
+    /// The system has no secret store.
+    no_secrets: AtomicBool,
+    /// The folder cannot rename.
+    no_rename: AtomicBool,
+    /// Run when the job asks for the secret store.
+    on_secrets: Mutex<Option<Box<dyn FnMut() + Send>>>,
 }
 
 impl Host for Arc<TestHost> {
@@ -31,6 +42,18 @@ impl Host for Arc<TestHost> {
     }
     fn remove(&self, folder: &str, name: &str) -> io::Result<()> {
         self.fs.remove(folder, name)
+    }
+    fn rename(&self, folder: &str, from: &str, to: &str) -> io::Result<()> {
+        if self.no_rename.load(Ordering::SeqCst) {
+            return Err(io::ErrorKind::Unsupported.into());
+        }
+        self.fs.rename(folder, from, to)
+    }
+    fn secrets(&self) -> Option<Arc<dyn SecretBackend>> {
+        if let Some(run) = self.on_secrets.lock().unwrap().as_mut() {
+            run();
+        }
+        (!self.no_secrets.load(Ordering::SeqCst)).then(|| Arc::new(self.secrets.clone()) as _)
     }
     fn unmetered_wifi(&self) -> Option<bool> {
         Some(!self.metered.load(Ordering::SeqCst))
@@ -153,7 +176,7 @@ fn setup(enabled: bool, saved_ms: Option<i64>) -> Setup {
         },
         folder: Some("f".into()),
         salt: STANDARD.encode([1; 16]),
-        key: STANDARD.encode([2; 32]),
+        kept: true,
         saved_ms,
         ..Setup::default()
     }
@@ -174,13 +197,13 @@ fn a_backup_is_due_by_its_interval_and_retried_after_a_failure() {
     assert!(!failed.due(now));
     failed.last = Some((Outcome::Folder, now - RETRY_MS));
     assert!(failed.due(now));
-    let mut no_key = setup(true, None);
-    no_key.key.clear();
-    assert!(!no_key.due(now));
+    let mut never_set = setup(true, None);
+    never_set.salt.clear();
+    assert!(!never_set.due(now));
 }
 
 #[test]
-fn only_this_accounts_backups_are_counted() {
+fn only_this_accounts_whole_backups_are_counted() {
     let mine = name_prefix("42");
     let theirs = name_prefix("43");
     assert_ne!(mine, theirs);
@@ -194,10 +217,14 @@ fn only_this_accounts_backups_are_counted() {
         // Copies a sync tool or the user made.
         format!("{mine}20260101-000000000 (1).zalorbak"),
         format!("{mine}keep-this.zalorbak"),
+        // Interrupted, and one marked as finished where the folder cannot rename.
+        format!("{mine}20270101-000000000.zalorbak.part"),
+        format!("{mine}20240101-000000000.zalorbak.part"),
+        format!("{mine}20240101-000000000.zalorbak.part.ok"),
     ];
-    let found = backups_of(names, "42");
-    assert_eq!(found.len(), 2);
-    assert!(found[0].contains("2026"));
+    let found: Vec<String> = finished(&names, "42").into_iter().map(|f| f.file).collect();
+    assert_eq!(found.len(), 3, "{found:?}");
+    assert!(found[0].contains("2026") && found[2].ends_with(".zalorbak.part"));
 }
 
 #[test]
@@ -294,4 +321,180 @@ fn the_new_backup_stays_when_older_names_sort_after_it() {
     let files = rig.files();
     assert_eq!(files.len(), 3, "{files:?}");
     assert!(files.iter().any(|f| !future.contains(f)), "{files:?}");
+}
+
+const PASSPHRASE: &str = "correct horse";
+
+fn setup_file(rig: &Rig) -> String {
+    fs::read_to_string(rig.root.join("data/auto-backup/42.json")).unwrap()
+}
+
+fn test_request() -> Request {
+    Request::Test(Password(PASSPHRASE.into()))
+}
+
+#[test]
+fn the_key_is_in_the_secret_store_and_not_in_the_file() {
+    let rig = Rig::new("sealed-key");
+    rig.set_up(3);
+    assert!(!rig.host.secrets.is_empty());
+    let file = setup_file(&rig);
+    assert!(
+        !file.contains("\"key\"") && file.contains("\"kept\":true"),
+        "{file}"
+    );
+    assert!(rig.backups.view().unwrap().kept);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+}
+
+#[test]
+fn an_earlier_builds_plain_key_is_moved_out_of_every_setup() {
+    for no_secrets in [false, true] {
+        let rig = Rig::new(if no_secrets {
+            "upgrade-none"
+        } else {
+            "upgrade"
+        });
+        rig.host.no_secrets.store(no_secrets, Ordering::SeqCst);
+        let dir = rig.root.join("data/auto-backup");
+        fs::create_dir_all(&dir).unwrap();
+        let key = STANDARD.encode([9; 32]);
+        let old = format!(
+            "{{\"salt\":\"{}\",\"key\":\"{key}\",\"folder\":\"f\"}}",
+            STANDARD.encode([1; 16])
+        );
+        // Another account's too, and what an interrupted save left.
+        fs::write(dir.join("77.json"), &old).unwrap();
+        fs::write(dir.join("77.tmp"), &old).unwrap();
+        rig.backups.upgrade();
+        let now = fs::read_to_string(dir.join("77.json")).unwrap();
+        assert!(!now.contains(&key) && !dir.join("77.tmp").exists(), "{now}");
+        assert_eq!(rig.host.secrets.is_empty(), no_secrets);
+    }
+}
+
+#[test]
+fn without_a_secret_store_the_passphrase_is_asked_again_after_a_restart() {
+    let rig = Rig::new("no-store");
+    rig.host.no_secrets.store(true, Ordering::SeqCst);
+    rig.set_up(3);
+    assert!(!rig.backups.view().unwrap().kept);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    assert!(!setup_file(&rig).contains("\"kept\":true"));
+    // A new run of the app: the key that was in memory is gone.
+    *rig.account.lock().unwrap() = None;
+    rig.backups.follow_account();
+    *rig.account.lock().unwrap() = Some("42".into());
+    rig.backups.follow_account();
+    let view = rig.backups.view().unwrap();
+    assert!(!view.has_passphrase);
+    let now = chrono::Utc::now().timestamp_millis() + 2 * Every::Month.millis();
+    rig.backups.check(now);
+    rig.backups.check(now + 2 * RETRY_MS);
+    let view = rig.settle(|_| true);
+    assert_eq!(view.last.unwrap().0, Outcome::NeedPassphrase);
+    assert_eq!(rig.host.failures.load(Ordering::SeqCst), 1, "told once");
+}
+
+#[test]
+fn a_stored_key_that_is_gone_asks_for_the_passphrase() {
+    let rig = Rig::new("lost-key");
+    rig.set_up(3);
+    key::forget(&rig.host.secrets, "42").unwrap();
+    assert_eq!(rig.run(Request::Now), Outcome::NeedPassphrase);
+    assert!(!rig.backups.view().unwrap().has_passphrase);
+    assert!(rig.files().is_empty());
+}
+
+#[test]
+fn an_interrupted_backup_does_not_count() {
+    let rig = Rig::new("interrupted");
+    rig.set_up(3);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let whole = rig.files();
+    let partial = format!("{}29990101-000000000.zalorbak.part", name_prefix("42"));
+    let stale = format!("{}20000101-000000000.zalorbak.part", name_prefix("42"));
+    for name in [&partial, &stale] {
+        fs::write(rig.folder.join(name), b"half").unwrap();
+    }
+    assert_eq!(rig.run(test_request()), Outcome::Tested);
+    assert_eq!(rig.backups.view().unwrap().used.unwrap().skipped, 0);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let files = rig.files();
+    assert!(
+        files.contains(&whole[0]) && !files.contains(&stale),
+        "{files:?}"
+    );
+    assert!(files.contains(&partial), "a young one may still be writing");
+}
+
+#[test]
+fn a_folder_that_cannot_rename_gets_a_marker() {
+    let rig = Rig::new("marker");
+    rig.host.no_rename.store(true, Ordering::SeqCst);
+    rig.set_up(3);
+    for _ in 0..5 {
+        assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    }
+    let files = rig.files();
+    assert_eq!(files.len(), 6, "three backups and their markers: {files:?}");
+    assert_eq!(rig.run(test_request()), Outcome::Tested);
+}
+
+#[test]
+fn test_and_restore_fall_back_to_the_next_older_good_backup() {
+    let rig = Rig::new("fallback");
+    rig.set_up(3);
+    assert_eq!(rig.run(Request::Now), Outcome::Saved);
+    let good = rig.files()[0].clone();
+    let good_at = finished(&[good], "42")[0].at;
+    fs::write(
+        rig.folder
+            .join(format!("{}29990101-000000000.zalorbak", name_prefix("42"))),
+        b"cut off",
+    )
+    .unwrap();
+    for request in [
+        test_request(),
+        Request::Restore(Password(PASSPHRASE.into())),
+    ] {
+        assert!(!rig.run(request).failed());
+        let used = rig.backups.view().unwrap().used.unwrap();
+        assert_eq!((used.at, used.skipped), (good_at, 1));
+    }
+    let wrong = Request::Test(Password("wrong horse".into()));
+    assert!(rig.run(wrong).failed());
+    assert_eq!(rig.backups.view().unwrap().used, None);
+}
+
+/// The account changes while the job that sets the passphrase runs: nothing of the one that
+/// left is written or stored, and the new one's setup is untouched.
+#[test]
+fn a_passphrase_set_during_an_account_change_leaves_nothing() {
+    let rig = Rig::new("switch");
+    rig.backups.request(Request::Folder {
+        path: rig.folder.to_str().unwrap().to_owned(),
+        name: "out".into(),
+    });
+    rig.settle(|v| v.folder.is_some());
+    // The folder is written on a thread of its own.
+    let end = Instant::now() + Duration::from_secs(60);
+    while !rig.root.join("data/auto-backup/42.json").exists() {
+        assert!(Instant::now() < end);
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let before = setup_file(&rig);
+    let account = Arc::clone(&rig.account);
+    *rig.host.on_secrets.lock().unwrap() = Some(Box::new(move || {
+        *account.lock().unwrap() = Some("43".into());
+    }));
+    rig.backups
+        .request(Request::Passphrase(Password(PASSPHRASE.into())));
+    rig.settle(|_| true);
+    rig.backups.follow_account();
+    assert_eq!(setup_file(&rig), before);
+    assert!(rig.host.secrets.is_empty());
+    let view = rig.backups.view().unwrap();
+    assert!(!view.has_passphrase && view.folder.is_none());
+    assert!(!rig.root.join("data/auto-backup/43.json").exists());
 }

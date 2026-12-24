@@ -363,13 +363,21 @@ passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 d
 
 - The file is the archive described below, sealed, named `zalor-auto-<tag>-<time>.zalorbak`
   (`<tag>` is from a hash of the account id). The desktop's "Restore" opens it too.
-- The passphrase is not kept: the key derived from it is, with its salt, in
-  `<data>/auto-backup/<uid>.json`, which sign-out removes. That file is as readable as the chat
-  cache next to it.
-- After writing, the file is read back and opened; one that differs is removed. Only this
-  account's automatic backups beyond the number kept are deleted.
-- "Restore newest" adds back the chat cache and drafts of the signed-in account and keeps what is
-  newer here: a chat that has a draft now keeps it. "Test restore" changes nothing.
+- The passphrase is not kept. The key derived from it is, in the system's secret store: the
+  keyring the login uses on the desktop (none while "Store login in system keyring" is off), a file
+  sealed with the Android Keystore on a phone. `<data>/auto-backup/<uid>.json` holds only the salt
+  and the schedule. With no secret store, or a key that can no longer be read, the key stays in
+  memory only and the passphrase is asked for again at the next backup (with one notification).
+  Builds that wrote the key into that file have it moved out at the next start. Sign-out removes
+  the file and the stored key.
+- A backup is written as `….zalorbak.part`, read back and opened, and then renamed. Where an
+  Android folder cannot rename, an empty `….part.ok` beside it marks it as whole instead. An
+  interrupted one never counts as a backup, and goes after a day. One that reads back different is
+  removed. Only this account's automatic backups beyond the number kept are deleted.
+- "Restore" and "Test restore" use the newest backup that reads, opens and holds what it should,
+  passing over up to four that do not, and say which one was used.
+- "Restore" adds back the chat cache and drafts of the signed-in account and keeps what is newer
+  here: a chat that has a draft now keeps it. "Test restore" changes nothing.
 - It runs while zalor runs (on Android, while its process does, which background delivery keeps
   alive). A missed backup is made at the next start. A failure is notified once, then retried
   hourly.

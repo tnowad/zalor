@@ -6,6 +6,8 @@ use std::sync::{Arc, OnceLock};
 
 use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
 use jni::{Env, EnvUnowned, jni_sig, jni_str};
+use zalo_client::seal::SealedSecrets;
+use zalo_client::session::SecretBackend;
 use zalor_backend::backup::archive::Dirs;
 use zalor_backend::backup::auto::{App, AutoBackup, Host};
 use zalor_ui::auto_backup::{AutoBackup as _, Request, set_auto_backup};
@@ -118,6 +120,36 @@ impl Host for Folder {
             )?;
             Ok(())
         })
+    }
+
+    fn rename(&self, folder: &str, from: &str, to: &str) -> io::Result<()> {
+        self.call(|env, object| {
+            let folder = env.new_string(folder)?;
+            let from = env.new_string(from)?;
+            let to = env.new_string(to)?;
+            env.call_method(
+                object,
+                jni_str!("rename"),
+                jni_sig!((java.lang.String, java.lang.String, java.lang.String) -> void),
+                &[
+                    JValue::Object(&folder),
+                    JValue::Object(&from),
+                    JValue::Object(&to),
+                ],
+            )?;
+            Ok(())
+        })
+    }
+
+    /// The files sealed with the Android Keystore (vault.rs).
+    fn secrets(&self) -> Option<Arc<dyn SecretBackend>> {
+        match SealedSecrets::installed() {
+            Ok(sealed) => sealed.map(|s| Arc::new(s) as _),
+            Err(e) => {
+                log::warn!("no sealed storage: {e}");
+                None
+            }
+        }
     }
 
     fn choose_folder(&self) {

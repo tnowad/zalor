@@ -2386,7 +2386,7 @@ autobackup.when_running = A backup is made while zalor is running; a missed one 
 autobackup.working = Backing up…
 autobackup.last = {when}: {result}
 autobackup.saved = Backup saved and checked.
-autobackup.tested = The newest backup opens and can be restored.
+autobackup.tested = The backup opens and can be restored.
 autobackup.restored = Chats and drafts were restored.
 autobackup.err_folder = The folder cannot be used. Choose it again.
 autobackup.err_verify = The backup did not read back correctly and was removed.
@@ -2397,10 +2397,14 @@ autobackup.waiting_wifi = A backup is due and waits for Wi-Fi.
 autobackup.waiting_charging = A backup is due and waits for the charger.
 autobackup.now = Back up now
 autobackup.test = Test restore
-autobackup.restore = Restore newest
-autobackup.test_hint = Opens the newest backup with the passphrase and changes nothing.
-autobackup.restore_hint = Adds back the chats and drafts of the newest backup. Anything newer here is kept.
+autobackup.restore = Restore
+autobackup.test_hint = Opens the newest good backup with the passphrase and changes nothing.
+autobackup.restore_hint = Adds back the chats and drafts of the newest good backup. Anything newer here is kept.
 autobackup.notify_failed = Automatic backup failed. Open Settings, Sync & backup.
+autobackup.err_need_passphrase = Enter the passphrase again: the backup key cannot be read.
+autobackup.not_kept = No keyring is available, so zalor will ask for the passphrase again after a restart.
+autobackup.used = Used the backup made {when}.
+autobackup.used_older = Newer backups that could not be opened: {n}.
 
 # The phone's side of the app lock
 applock.biometric = Unlock with fingerprint or face

@@ -2386,7 +2386,7 @@ autobackup.when_running = zalor sao lưu khi đang chạy; lần bị lỡ sẽ 
 autobackup.working = Đang sao lưu…
 autobackup.last = {when}: {result}
 autobackup.saved = Đã sao lưu và kiểm tra.
-autobackup.tested = Bản sao lưu mới nhất mở được và khôi phục được.
+autobackup.tested = Bản sao lưu mở được và khôi phục được.
 autobackup.restored = Đã khôi phục trò chuyện và tin nhắn nháp.
 autobackup.err_folder = Không dùng được thư mục này. Hãy chọn lại.
 autobackup.err_verify = Bản sao lưu đọc lại không đúng nên đã bị xóa.
@@ -2397,10 +2397,14 @@ autobackup.waiting_wifi = Đã đến hạn sao lưu, đang chờ Wi-Fi.
 autobackup.waiting_charging = Đã đến hạn sao lưu, đang chờ cắm sạc.
 autobackup.now = Sao lưu ngay
 autobackup.test = Thử khôi phục
-autobackup.restore = Khôi phục bản mới nhất
-autobackup.test_hint = Mở bản sao lưu mới nhất bằng cụm mật khẩu và không thay đổi gì.
-autobackup.restore_hint = Thêm lại bộ nhớ đệm trò chuyện và tin nhắn nháp của bản sao lưu mới nhất. Những gì mới hơn trên máy này được giữ nguyên.
+autobackup.restore = Khôi phục
+autobackup.test_hint = Mở bản sao lưu tốt mới nhất bằng cụm mật khẩu và không thay đổi gì.
+autobackup.restore_hint = Thêm lại trò chuyện và tin nhắn nháp của bản sao lưu tốt mới nhất. Những gì mới hơn trên máy này được giữ nguyên.
 autobackup.notify_failed = Sao lưu tự động thất bại. Mở Cài đặt, Đồng bộ & sao lưu.
+autobackup.err_need_passphrase = Hãy nhập lại cụm mật khẩu: không đọc được khóa sao lưu.
+autobackup.not_kept = Không có kho khóa, nên zalor sẽ hỏi lại cụm mật khẩu sau khi khởi động lại.
+autobackup.used = Đã dùng bản sao lưu tạo lúc {when}.
+autobackup.used_older = Số bản sao lưu mới hơn không mở được: {n}.
 
 # Phần khóa ứng dụng trên điện thoại
 applock.biometric = Mở khóa bằng vân tay hoặc khuôn mặt

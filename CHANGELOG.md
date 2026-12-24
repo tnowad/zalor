@@ -4,8 +4,9 @@
 
 ### Added
 - Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
-  with your passphrase, read back to check, with the number kept, "Test restore" and "Restore
-  newest". Android can wait for unmetered Wi-Fi or the charger.
+  with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",
+  which use the newest backup that is whole. The key is kept in the keyring or Android's Keystore.
+  Android can wait for unmetered Wi-Fi or the charger.
 - Android: unlock the app lock with a fingerprint or face; hide the screen from screenshots and
   recent apps while app lock is on; keep message notifications off the lock screen.
 - Android: notification channels per kind, pictures and bubbles; recent chats as app shortcuts and

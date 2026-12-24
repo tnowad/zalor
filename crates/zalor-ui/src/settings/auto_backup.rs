@@ -97,6 +97,8 @@ pub enum Outcome {
     /// No backup of this account is in the folder.
     NoBackup,
     WrongPassphrase,
+    /// The key is not at hand: the passphrase is to be entered again.
+    NeedPassphrase,
 }
 
 impl Outcome {
@@ -114,6 +116,7 @@ impl Outcome {
             Self::Data => t("autobackup.err_data"),
             Self::NoBackup => t("autobackup.err_none"),
             Self::WrongPassphrase => t("autobackup.err_passphrase"),
+            Self::NeedPassphrase => t("autobackup.err_need_passphrase"),
         }
     }
 }
@@ -125,6 +128,15 @@ pub enum Waiting {
     Charging,
 }
 
+/// The backup a "Test" or "Restore" used.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct Used {
+    /// When it was made, in milliseconds.
+    pub at: i64,
+    /// How many newer ones could not be used.
+    pub skipped: u32,
+}
+
 /// What the card shows, for the signed-in account.
 #[derive(Clone, Debug, Default, PartialEq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent facts")]
@@ -133,6 +145,10 @@ pub struct View {
     /// The chosen folder's name, for people.
     pub folder: Option<String>,
     pub has_passphrase: bool,
+    /// The key is in the keyring or Keystore; else it goes when zalor ends.
+    pub kept: bool,
+    /// The backup the last "Test" or "Restore" used.
+    pub used: Option<Used>,
     pub busy: bool,
     /// The last job and when it ended, in milliseconds.
     pub last: Option<(Outcome, i64)>,
@@ -155,9 +171,9 @@ pub enum Request {
     },
     Passphrase(Password),
     Now,
-    /// Open the newest backup with this passphrase and change nothing.
+    /// Open the newest good backup with this passphrase and change nothing.
     Test(Password),
-    /// Bring back the chats and drafts of the newest backup.
+    /// Bring back the chats and drafts of the newest good backup.
     Restore(Password),
 }
 
@@ -308,6 +324,9 @@ fn passphrase_rows(ui: &mut Ui, view: &View, page: &mut Page, requests: &mut Vec
     ui.add_space(space::S);
     if view.has_passphrase && !page.changing {
         ui.label(t("autobackup.passphrase_set"));
+        if !view.kept {
+            hint(ui, t("autobackup.not_kept"));
+        }
         if Button::text(t("autobackup.change_passphrase"))
             .enabled(!view.busy)
             .show(ui)
@@ -399,6 +418,16 @@ fn schedule_rows(ui: &mut Ui, view: &View, requests: &mut Vec<Request>) {
     }
 }
 
+fn date_time(at: i64) -> String {
+    chrono::DateTime::from_timestamp_millis(at)
+        .map(|at| {
+            at.with_timezone(&chrono::Local)
+                .format("%d/%m/%Y %H:%M")
+                .to_string()
+        })
+        .unwrap_or_default()
+}
+
 fn status(ui: &mut Ui, view: &View) {
     let p = theme::palette(ui);
     if view.busy {
@@ -406,18 +435,19 @@ fn status(ui: &mut Ui, view: &View) {
         return;
     }
     if let Some((result, at)) = view.last {
-        let when = chrono::DateTime::from_timestamp_millis(at)
-            .map(|at| {
-                at.with_timezone(&chrono::Local)
-                    .format("%d/%m/%Y %H:%M")
-                    .to_string()
-            })
-            .unwrap_or_default();
+        let when = date_time(at);
         let line = tf(
             "autobackup.last",
             &[("when", &when), ("result", result.label())],
         );
         ui.colored_label(if result.failed() { p.error } else { p.text }, line);
+    }
+    if let Some(used) = view.used {
+        hint(ui, &tf("autobackup.used", &[("when", &date_time(used.at))]));
+        if used.skipped > 0 {
+            let n = used.skipped.to_string();
+            ui.colored_label(p.error, tf("autobackup.used_older", &[("n", &n)]));
+        }
     }
     match view.waiting.filter(|_| view.schedule.enabled) {
         Some(Waiting::Wifi) => hint(ui, t("autobackup.waiting_wifi")),

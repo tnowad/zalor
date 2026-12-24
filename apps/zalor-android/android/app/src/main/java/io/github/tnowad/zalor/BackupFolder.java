@@ -152,6 +152,14 @@ public final class BackupFolder {
         }
     }
 
+    /** Throws where the provider cannot rename: Rust then marks the file as finished. */
+    public void rename(String tree, String from, String to) throws IOException {
+        if (DocumentsContract.renameDocument(
+                context.getContentResolver(), file(tree, from), to) == null) {
+            throw new IOException("not renamed");
+        }
+    }
+
     public void remove(String tree, String name) throws IOException {
         DocumentsContract.deleteDocument(context.getContentResolver(), file(tree, name));
     }

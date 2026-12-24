@@ -1,16 +1,16 @@
 //! Backups made on a schedule into a folder the user chose, for the desktop and Android apps.
 //!
 //! Each account has its own setup in `<data>/auto-backup/<uid>.json`, which sign-out removes:
-//! the schedule, the folder, the key derived from the passphrase (never the passphrase itself)
-//! and how the last job went. A backup is the archive of [`super::archive`], sealed, so the
-//! desktop's "Restore" opens it too. After writing, it is read back and opened again; older
-//! automatic backups of the same account beyond the number kept are removed. Nothing else in the
-//! folder is touched.
+//! the schedule, the folder, the passphrase's salt and how the last job went. The key derived
+//! from the passphrase is in the system's secret store (`key`), never in that file. A backup is
+//! the archive of [`super::archive`], sealed, so the desktop's "Restore" opens it too. After
+//! writing, it is read back and opened again (`files`); older automatic backups of the same
+//! account beyond the number kept are removed. Nothing else in the folder is touched.
 //!
 //! The work runs while the app runs: a thread looks every few seconds at who is signed in and
 //! once a minute at what is due.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,45 +21,29 @@ use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
 use serde::{Deserialize, Serialize};
 use zalor_model::{ClientEvent, ConvId, Snapshot, StoredDraft};
-use zalor_ui::auto_backup::{Outcome, Request, Schedule, View, Waiting};
+use zalor_ui::auto_backup::{Outcome, Request, Schedule, Used, View, Waiting};
 use zalor_ui::{Password, SharedModel, Waker};
 
 use super::archive::{self, Dirs, Key};
 use super::{CACHE_DIR, DRAFTS_DIR};
 
+mod files;
+mod host;
+mod key;
+
+pub use host::{FsHost, Host};
+pub use key::forget as forget_key;
+
 /// The folder of the setups in the data directory.
 pub const DIR: &str = "auto-backup";
 /// A failed backup is tried again after this long.
 const RETRY_MS: i64 = 60 * 60 * 1000;
-const PREFIX: &str = "zalor-auto-";
-const SUFFIX: &str = ".zalorbak";
+/// The most backups "Test" and "Restore" try, newest first.
+const MAX_TRIES: usize = 5;
 /// How often the signed-in account is looked at, and every how many looks what is due. Seldom:
 /// on a phone the thread wakes for this as long as the app is delivering messages.
 const LOOK: Duration = Duration::from_secs(5);
 const LOOKS_PER_CHECK: u32 = 12;
-
-/// What the platform does for the backups. The folder is a path on the desktop and a document
-/// tree's address on Android. Every method may block: none is called on the UI thread but
-/// [`Self::choose_folder`].
-pub trait Host: Send + Sync {
-    /// The names of the files in `folder`.
-    fn list(&self, folder: &str) -> io::Result<Vec<String>>;
-    fn read(&self, folder: &str, name: &str) -> io::Result<Vec<u8>>;
-    /// Writes a new file.
-    fn write(&self, folder: &str, name: &str, bytes: &[u8]) -> io::Result<()>;
-    fn remove(&self, folder: &str, name: &str) -> io::Result<()>;
-    /// Opens the system's folder picker, which answers with [`Request::Folder`].
-    fn choose_folder(&self) {}
-    /// Whether the network is an unmetered Wi-Fi; `None` where that cannot be told.
-    fn unmetered_wifi(&self) -> Option<bool> {
-        None
-    }
-    fn charging(&self) -> Option<bool> {
-        None
-    }
-    /// A backup made by itself failed: tell the user.
-    fn failed(&self) {}
-}
 
 /// The drafts of an archive, by conversation.
 pub type Drafts = BTreeMap<String, StoredDraft>;
@@ -128,25 +112,25 @@ struct Setup {
     schedule: Schedule,
     folder: Option<String>,
     folder_name: String,
-    /// The passphrase's salt and the key derived with it, base64.
+    /// The passphrase's salt, base64; empty while no passphrase was set.
     salt: String,
+    /// The key derived with it is in the system's secret store.
+    kept: bool,
+    /// The key itself, as earlier builds wrote it: moved away when read, never written.
+    #[serde(skip_serializing)]
     key: String,
     last: Option<(Outcome, i64)>,
+    /// The backup the last "Test" or "Restore" used.
+    used: Option<Used>,
     /// When a backup was last saved.
     saved_ms: Option<i64>,
 }
 
 impl Setup {
-    fn key(&self) -> Option<Key> {
-        Some(Key {
-            salt: STANDARD.decode(&self.salt).ok()?.try_into().ok()?,
-            key: STANDARD.decode(&self.key).ok()?.try_into().ok()?,
-        })
-    }
-
-    /// Whether a backup is to be made at `now`, conditions aside.
+    /// Whether a backup is to be made at `now`, conditions aside. It is due without its key too:
+    /// the user is then asked for the passphrase.
     fn due(&self, now: i64) -> bool {
-        if !self.schedule.enabled || self.folder.is_none() || self.key().is_none() {
+        if !self.schedule.enabled || self.folder.is_none() || self.salt.is_empty() {
             return false;
         }
         // A clock set back must not stop the backups.
@@ -177,6 +161,8 @@ struct Shared {
     account: Option<String>,
     /// The signed-in account's setup, as last read or written.
     setup: Setup,
+    /// Keys the secret store does not hold, by account: gone when zalor ends.
+    held: HashMap<String, Key>,
     busy: bool,
     waiting: Option<Waiting>,
     knows_wifi: bool,
@@ -201,44 +187,10 @@ enum Job {
     Passphrase(Password),
 }
 
-fn setup_path(data: &Path, uid: &str) -> Option<PathBuf> {
+/// Where `uid`'s setup is below the data directory.
+pub(crate) fn setup_path(data: &Path, uid: &str) -> Option<PathBuf> {
     crate::cache::path_for(data, uid)?;
     Some(data.join(DIR).join(format!("{uid}.json")))
-}
-
-/// The start of the names of `uid`'s backups: it must not name the account.
-fn name_prefix(uid: &str) -> String {
-    use md5::{Digest, Md5};
-    let hash = Md5::digest(uid.as_bytes());
-    let tag = u32::from_be_bytes([hash[0], hash[1], hash[2], hash[3]]);
-    format!("{PREFIX}{tag:08x}-")
-}
-
-/// Whether `rest` is what follows the prefix in a name made here. A copy a sync tool or the
-/// user made of a backup is not one, and is never removed.
-fn made_here(rest: &str) -> bool {
-    rest.strip_suffix(SUFFIX).is_some_and(|time| {
-        time.len() == 18
-            && time.bytes().enumerate().all(|(i, b)| {
-                if i == 8 {
-                    b == b'-'
-                } else {
-                    b.is_ascii_digit()
-                }
-            })
-    })
-}
-
-/// The names among `names` that are `uid`'s backups, the newest first.
-fn backups_of(names: Vec<String>, uid: &str) -> Vec<String> {
-    let prefix = name_prefix(uid);
-    let mut names: Vec<String> = names
-        .into_iter()
-        .filter(|n| n.strip_prefix(&prefix).is_some_and(made_here))
-        .collect();
-    // The names end in the time they were made.
-    names.sort_unstable_by(|a, b| b.cmp(a));
-    names
 }
 
 impl AutoBackup {
@@ -257,6 +209,7 @@ impl AutoBackup {
         let spawned = std::thread::Builder::new()
             .name("zalor-autobackup".into())
             .spawn(move || {
+                backups.upgrade();
                 let mut looks = 0u32;
                 loop {
                     std::thread::sleep(LOOK);
@@ -278,16 +231,56 @@ impl AutoBackup {
         self.0.shared.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn path(&self, uid: &str) -> Option<PathBuf> {
+        setup_path(self.0.dirs.data.as_deref()?, uid)
+    }
+
     fn load(&self, uid: &str) -> Setup {
-        let Some(path) = self.0.dirs.data.as_deref().and_then(|d| setup_path(d, uid)) else {
+        let Some(path) = self.path(uid) else {
             return Setup::default();
         };
-        match fs::read(&path) {
+        let mut setup: Setup = match fs::read(&path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
                 log::warn!("the backup settings cannot be read: {e}");
                 Setup::default()
             }),
             Err(_) => Setup::default(),
+        };
+        if !setup.key.is_empty() {
+            // An earlier build's plain key: to the secret store, and out of the file.
+            let old = std::mem::take(&mut setup.key);
+            if let Some(old) = key::parse(&setup.salt, &old) {
+                setup.kept = key::keep(self.0.host.secrets().as_deref(), uid, &old);
+                if !setup.kept {
+                    self.shared().held.insert(uid.to_owned(), old);
+                }
+            }
+            write_setup(&path, &setup);
+        }
+        setup
+    }
+
+    /// Takes the plain keys of an earlier build out of every account's setup, signed in or not.
+    pub fn upgrade(&self) {
+        let Some(dir) = self.0.dirs.data.as_deref().map(|d| d.join(DIR)) else {
+            return;
+        };
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for path in entries.flatten().map(|e| e.path()) {
+            match path.extension().and_then(|e| e.to_str()) {
+                // What an interrupted save left, maybe with a key.
+                Some("tmp") => {
+                    let _ = fs::remove_file(path);
+                }
+                Some("json") => {
+                    if let Some(uid) = path.file_stem().and_then(|s| s.to_str()) {
+                        self.load(uid);
+                    }
+                }
+                _ => {}
+            }
         }
     }
 
@@ -301,18 +294,8 @@ impl AutoBackup {
             return;
         }
         change(&mut shared.setup);
-        let Some(path) = self.0.dirs.data.as_deref().and_then(|d| setup_path(d, uid)) else {
-            return;
-        };
-        let written = serde_json::to_vec(&shared.setup)
-            .map_err(io::Error::other)
-            .and_then(|bytes| {
-                fs::create_dir_all(path.parent().unwrap_or(&path))?;
-                zalo_client::session::write_private_with(&path, &bytes, true)
-                    .map_err(io::Error::other)
-            });
-        if let Err(e) = written {
-            log::warn!("the backup settings are not saved: {e}");
+        if let Some(path) = self.path(uid) {
+            write_setup(&path, &shared.setup);
         }
     }
 
@@ -328,6 +311,9 @@ impl AutoBackup {
             self.0.host.charging().is_some(),
         );
         let mut shared = self.shared();
+        if let Some(before) = shared.account.take() {
+            shared.held.remove(&before);
+        }
         shared.account = account;
         shared.setup = setup.unwrap_or_default();
         shared.waiting = None;
@@ -345,6 +331,10 @@ impl AutoBackup {
             shared.setup.clone()
         };
         let due = setup.due(now);
+        if due && !self.has_key(&setup) {
+            self.ask_passphrase(now, &setup);
+            return;
+        }
         let waiting = if due {
             setup.waits_for(self.0.host.as_ref())
         } else {
@@ -358,6 +348,71 @@ impl AutoBackup {
             return;
         }
         (self.0.app.wake)();
+    }
+
+    /// Whether a key is at hand or said to be stored.
+    fn has_key(&self, setup: &Setup) -> bool {
+        let shared = self.shared();
+        setup.kept
+            || shared
+                .account
+                .as_ref()
+                .is_some_and(|uid| shared.held.contains_key(uid))
+    }
+
+    /// The due backup has no key: says so, once.
+    fn ask_passphrase(&self, now: i64, setup: &Setup) {
+        let asked = setup
+            .last
+            .is_some_and(|(o, _)| o == Outcome::NeedPassphrase);
+        let Some(uid) = self.shared().account.clone().filter(|_| !asked) else {
+            return;
+        };
+        self.change(&uid, |s| s.last = Some((Outcome::NeedPassphrase, now)));
+        if !setup.last.is_some_and(|(o, _)| o.failed()) {
+            self.0.host.failed();
+        }
+        (self.0.app.wake)();
+    }
+
+    /// The key of `uid` for `setup`: the one in memory, else the stored one.
+    fn key_of(&self, uid: &str, setup: &Setup) -> Option<Key> {
+        let held = self.shared().held.get(uid).cloned();
+        held.filter(|k| STANDARD.encode(k.salt) == setup.salt)
+            .or_else(|| key::kept(self.0.host.secrets().as_deref(), uid, &setup.salt))
+    }
+
+    /// Derives the key of a new passphrase and keeps it.
+    fn set_passphrase(&self, uid: &str, password: &Password) {
+        let Some(new) = Key::new(&password.0) else {
+            log::warn!("cannot derive the backup key");
+            return;
+        };
+        // Signed out meanwhile: nothing of the account is stored.
+        if (self.0.app.account)().as_deref() != Some(uid) {
+            return;
+        }
+        let secrets = self.0.host.secrets();
+        let kept = key::keep(secrets.as_deref(), uid, &new);
+        let salt = STANDARD.encode(new.salt);
+        if !kept {
+            self.shared().held.insert(uid.to_owned(), new);
+        }
+        self.change(uid, |s| {
+            s.salt = salt;
+            s.kept = kept;
+            s.last = None;
+            // The next backup is made with the new passphrase.
+            s.saved_ms = None;
+        });
+        if (self.0.app.account)().as_deref() != Some(uid) {
+            self.shared().held.remove(uid);
+            if let Some(secrets) = secrets
+                && let Err(e) = key::forget(secrets.as_ref(), uid)
+            {
+                log::warn!("the backup key is not removed: {e}");
+            }
+        }
     }
 
     fn start(&self, job: Job) {
@@ -382,24 +437,19 @@ impl AutoBackup {
 
     fn run(&self, uid: &str, setup: &Setup, job: Job) {
         let now = chrono::Utc::now();
+        let at = now.timestamp_millis();
         match job {
-            Job::Passphrase(password) => match Key::new(&password.0) {
-                Some(key) => self.change(uid, |s| {
-                    s.salt = STANDARD.encode(key.salt);
-                    s.key = STANDARD.encode(key.key);
-                    s.last = None;
-                    // The next backup is made with the new passphrase.
-                    s.saved_ms = None;
-                }),
-                None => log::warn!("cannot derive the backup key"),
-            },
+            Job::Passphrase(password) => self.set_passphrase(uid, &password),
             Job::Backup { by_itself } => {
                 let outcome = self.back_up(uid, setup, now);
-                let at = now.timestamp_millis();
                 self.change(uid, |s| {
                     s.last = Some((outcome, at));
+                    s.used = None;
                     if outcome == Outcome::Saved {
                         s.saved_ms = Some(at);
+                    }
+                    if outcome == Outcome::NeedPassphrase {
+                        s.kept = false;
                     }
                 });
                 // Once, not at every retry of the same trouble.
@@ -409,18 +459,20 @@ impl AutoBackup {
                 log::info!("automatic backup: {outcome:?}");
             }
             Job::Test(password) => {
-                let outcome = match self.open_newest(uid, setup, &password) {
-                    Ok(_) => Outcome::Tested,
-                    Err(e) => e,
+                let (outcome, used) = match self.open_newest(uid, setup, &password) {
+                    Ok((_, used)) => (Outcome::Tested, Some(used)),
+                    Err(e) => (e, None),
                 };
                 self.change(uid, |s| {
-                    s.last = Some((outcome, now.timestamp_millis()));
+                    s.last = Some((outcome, at));
+                    s.used = used;
                 });
             }
             Job::Restore(password) => {
-                let outcome = self.restore(uid, setup, &password);
+                let (outcome, used) = self.restore(uid, setup, &password);
                 self.change(uid, |s| {
-                    s.last = Some((outcome, now.timestamp_millis()));
+                    s.last = Some((outcome, at));
+                    s.used = used;
                 });
             }
         }
@@ -429,10 +481,13 @@ impl AutoBackup {
     }
 
     fn back_up(&self, uid: &str, setup: &Setup, now: chrono::DateTime<chrono::Utc>) -> Outcome {
-        let (Some(folder), Some(key)) = (setup.folder.as_deref(), setup.key()) else {
+        let Some(folder) = setup.folder.as_deref() else {
             return Outcome::Folder;
         };
-        let files = match archive::collect_files(&self.0.dirs, uid) {
+        let Some(key) = self.key_of(uid, setup) else {
+            return Outcome::NeedPassphrase;
+        };
+        let collected = match archive::collect_files(&self.0.dirs, uid) {
             Ok(files) if !files.is_empty() => files,
             Ok(_) => return Outcome::Data,
             Err(e) => {
@@ -440,7 +495,7 @@ impl AutoBackup {
                 return Outcome::Data;
             }
         };
-        let Some(sealed) = archive::write_archive(&files, now.timestamp_millis())
+        let Some(sealed) = archive::write_archive(&collected, now.timestamp_millis())
             .ok()
             .and_then(|plain| key.seal(&plain))
         else {
@@ -450,90 +505,118 @@ impl AutoBackup {
         if (self.0.app.account)().as_deref() != Some(uid) {
             return Outcome::Data;
         }
-        let name = format!(
-            "{}{}{SUFFIX}",
-            name_prefix(uid),
-            now.format("%Y%m%d-%H%M%S%3f")
-        );
         let host = self.0.host.as_ref();
-        if let Err(e) = host.write(folder, &name, &sealed) {
-            log::warn!("cannot write the backup: {}", e.kind());
-            let _ = host.remove(folder, &name);
-            return Outcome::Folder;
-        }
-        // The restore test: what is in the folder opens and holds what was put in.
-        let back = host
-            .read(folder, &name)
-            .ok()
-            .and_then(|bytes| key.open(&bytes))
-            .and_then(|plain| archive::read_archive(&plain).ok());
-        if back.as_ref() != Some(&sorted(files)) {
-            let _ = host.remove(folder, &name);
-            return Outcome::Verify;
-        }
-        let keep = usize::from(setup.schedule.keep.max(1));
-        match host.list(folder) {
-            Ok(names) => {
-                // The new one counts among those kept and is never removed, even where a clock
-                // that was wrong left names that sort after it.
-                let older = backups_of(names, uid).into_iter().filter(|n| *n != name);
-                for old in older.skip(keep - 1) {
-                    if let Err(e) = host.remove(folder, &old) {
-                        log::warn!("an old backup is not removed: {}", e.kind());
-                    }
-                }
+        let collected = sorted(collected);
+        let written = files::write(host, folder, uid, now, &sealed, |back| {
+            key.open(back)
+                .and_then(|plain| archive::read_archive(&plain).ok())
+                .is_some_and(|back| back == collected)
+        });
+        match written {
+            Ok(file) => {
+                let keep = usize::from(setup.schedule.keep.max(1));
+                files::prune(host, folder, uid, &file, keep, now.timestamp_millis());
+                Outcome::Saved
             }
-            Err(e) => log::warn!("old backups are not removed: {}", e.kind()),
+            Err(files::Unwritten::Folder) => Outcome::Folder,
+            Err(files::Unwritten::Verify) => Outcome::Verify,
         }
-        Outcome::Saved
     }
 
-    /// The files of the newest backup of `uid`, opened with `password`.
+    /// What the newest backup of `uid` that opens with `password` holds, and which one it is.
+    /// One that does not read, open or hold what it should is passed over for the next older.
     fn open_newest(
         &self,
         uid: &str,
         setup: &Setup,
         password: &Password,
-    ) -> Result<Vec<(String, Vec<u8>)>, Outcome> {
+    ) -> Result<(Contents, Used), Outcome> {
         let folder = setup.folder.as_deref().ok_or(Outcome::Folder)?;
         let host = self.0.host.as_ref();
         let names = host.list(folder).map_err(|_| Outcome::Folder)?;
-        let name = backups_of(names, uid)
-            .into_iter()
-            .next()
-            .ok_or(Outcome::NoBackup)?;
-        let bytes = host.read(folder, &name).map_err(|_| Outcome::Folder)?;
-        let plain = archive::open(&bytes, &password.0).ok_or(Outcome::WrongPassphrase)?;
-        archive::read_archive(&plain).map_err(|_| Outcome::Verify)
+        let mut first = None;
+        for (skipped, found) in (0..).zip(files::finished(&names, uid).into_iter().take(MAX_TRIES))
+        {
+            let opened = host
+                .read(folder, &found.file)
+                .map_err(|_| Outcome::Folder)
+                .and_then(|bytes| {
+                    archive::open(&bytes, &password.0).ok_or(Outcome::WrongPassphrase)
+                })
+                .and_then(|plain| archive::read_archive(&plain).map_err(|_| Outcome::Verify))
+                .and_then(|files| contents(&files, uid));
+            match opened {
+                Ok(contents) => {
+                    return Ok((
+                        contents,
+                        Used {
+                            at: found.at,
+                            skipped,
+                        },
+                    ));
+                }
+                Err(e) => first = first.or(Some(e)),
+            }
+        }
+        Err(first.unwrap_or(Outcome::NoBackup))
     }
 
     /// Brings back the chats cache and the drafts: only this account's, and only those.
-    fn restore(&self, uid: &str, setup: &Setup, password: &Password) -> Outcome {
-        let files = match self.open_newest(uid, setup, password) {
-            Ok(files) => files,
-            Err(e) => return e,
+    fn restore(&self, uid: &str, setup: &Setup, password: &Password) -> (Outcome, Option<Used>) {
+        let ((snapshot, drafts), used) = match self.open_newest(uid, setup, password) {
+            Ok(opened) => opened,
+            Err(e) => return (e, None),
         };
         if (self.0.app.account)().as_deref() != Some(uid) {
-            return Outcome::Data;
+            return (Outcome::Data, None);
         }
-        let drafts = format!("{DRAFTS_DIR}/{uid}.json");
-        let cache = format!("{CACHE_DIR}/{uid}.json");
-        let find = |wanted: &str| files.iter().find(|(name, _)| name == wanted);
-        let drafts = match find(&drafts).map(|(_, data)| serde_json::from_slice::<Drafts>(data)) {
-            Some(Ok(drafts)) => drafts,
-            Some(Err(_)) => return Outcome::Verify,
-            None => Drafts::new(),
-        };
-        let snapshot = match find(&cache) {
-            Some((_, data)) => match serde_json::from_slice::<Snapshot>(data) {
-                // The name says whose; the cache says it too, and both must.
-                Ok(snapshot) if snapshot.account.user_id.as_str() == uid => Some(snapshot),
-                _ => return Outcome::Verify,
-            },
-            None => None,
-        };
         (self.0.app.restore)(uid, snapshot, drafts);
-        Outcome::Restored
+        (Outcome::Restored, Some(used))
+    }
+}
+
+/// What a restore brings back.
+type Contents = (Option<Snapshot>, Drafts);
+
+/// The chats cache and drafts of `uid` in an archive's files.
+fn contents(files: &[(String, Vec<u8>)], uid: &str) -> Result<Contents, Outcome> {
+    let drafts = format!("{DRAFTS_DIR}/{uid}.json");
+    let cache = format!("{CACHE_DIR}/{uid}.json");
+    let find = |wanted: &str| files.iter().find(|(name, _)| name == wanted);
+    let drafts = match find(&drafts).map(|(_, data)| serde_json::from_slice::<Drafts>(data)) {
+        Some(Ok(drafts)) => drafts,
+        Some(Err(_)) => return Err(Outcome::Verify),
+        None => Drafts::new(),
+    };
+    let snapshot = match find(&cache) {
+        Some((_, data)) => match serde_json::from_slice::<Snapshot>(data) {
+            // The name says whose; the cache says it too, and both must.
+            Ok(snapshot) if snapshot.account.user_id.as_str() == uid => Some(snapshot),
+            _ => return Err(Outcome::Verify),
+        },
+        None => None,
+    };
+    Ok((snapshot, drafts))
+}
+
+/// Whether the setup at `path` says its key is in the secret store.
+pub(crate) fn says_kept(path: &Path) -> bool {
+    fs::read(path)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Setup>(&bytes).ok())
+        .is_some_and(|setup| setup.kept)
+}
+
+/// Writes a setup: atomically and for its owner only.
+fn write_setup(path: &Path, setup: &Setup) {
+    let written = serde_json::to_vec(setup)
+        .map_err(io::Error::other)
+        .and_then(|bytes| {
+            fs::create_dir_all(path.parent().unwrap_or(path))?;
+            zalo_client::session::write_private_with(path, &bytes, true).map_err(io::Error::other)
+        });
+    if let Err(e) = written {
+        log::warn!("the backup settings are not saved: {e}");
     }
 }
 
@@ -551,7 +634,13 @@ impl zalor_ui::auto_backup::AutoBackup for AutoBackup {
         Some(View {
             schedule: setup.schedule,
             folder: setup.folder.as_ref().map(|_| setup.folder_name.clone()),
-            has_passphrase: !setup.key.is_empty(),
+            has_passphrase: setup.kept
+                || shared
+                    .account
+                    .as_ref()
+                    .is_some_and(|uid| shared.held.contains_key(uid)),
+            kept: setup.kept,
+            used: setup.used,
             busy: shared.busy,
             last: setup.last,
             waiting: shared.waiting,
@@ -600,66 +689,6 @@ impl AutoBackup {
             .spawn(move || backups.change(&uid, |_| {}));
         if let Err(e) = spawned {
             log::warn!("the backup settings are not saved: {e}");
-        }
-    }
-}
-
-/// The folder as a directory: the desktop.
-#[derive(Default)]
-pub struct FsHost {
-    /// Told when a scheduled backup fails.
-    pub on_failed: Option<Box<dyn Fn() + Send + Sync>>,
-}
-
-impl Host for FsHost {
-    fn list(&self, folder: &str) -> io::Result<Vec<String>> {
-        fs::read_dir(folder)?
-            .map(|e| Ok(e?.file_name().to_string_lossy().into_owned()))
-            .collect()
-    }
-
-    fn read(&self, folder: &str, name: &str) -> io::Result<Vec<u8>> {
-        fs::read(Path::new(folder).join(name))
-    }
-
-    fn write(&self, folder: &str, name: &str, bytes: &[u8]) -> io::Result<()> {
-        // A folder that went (an unplugged disk) is not made anew.
-        if !Path::new(folder).is_dir() {
-            return Err(io::ErrorKind::NotFound.into());
-        }
-        zalo_client::session::write_private_with(&Path::new(folder).join(name), bytes, true)
-            .map_err(io::Error::other)
-    }
-
-    fn remove(&self, folder: &str, name: &str) -> io::Result<()> {
-        fs::remove_file(Path::new(folder).join(name))
-    }
-
-    /// Linux: on mains power, or a machine without a battery.
-    fn charging(&self) -> Option<bool> {
-        if !cfg!(target_os = "linux") {
-            return None;
-        }
-        let supplies = fs::read_dir("/sys/class/power_supply").ok()?;
-        let mut battery = false;
-        for supply in supplies.flatten() {
-            let read = |file| fs::read_to_string(supply.path().join(file)).unwrap_or_default();
-            // A mouse's battery is not the computer's.
-            if read("scope").trim() == "Device" {
-                continue;
-            }
-            match read("type").trim() {
-                "Battery" => battery = true,
-                _ if read("online").trim() == "1" => return Some(true),
-                _ => {}
-            }
-        }
-        Some(!battery)
-    }
-
-    fn failed(&self) {
-        if let Some(on_failed) = &self.on_failed {
-            on_failed();
         }
     }
 }

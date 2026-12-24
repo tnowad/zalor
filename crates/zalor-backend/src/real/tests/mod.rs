@@ -131,7 +131,11 @@ const HOLD_FILE: &str = "hold-sign-out";
 /// keyring, a key store that does not answer).
 const BROKEN_SESSION_FILE: &str = "broken-session";
 
+/// While this file is in the data directory, there is a keyring.
+const KEYRING_FILE: &str = "has-keyring";
+
 struct TestPlatform {
+    keyring: zalo_client::testing::MemorySecrets,
     store: Arc<Mutex<Option<Session>>>,
     /// How often the stored session was cleared.
     cleared: Arc<std::sync::atomic::AtomicUsize>,
@@ -145,6 +149,11 @@ struct TestPlatform {
 impl Platform for TestPlatform {
     type Transport = Arc<ScriptedTransport>;
     type Connector = FakeConnector;
+
+    fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
+        let there = self.sync_root.join(KEYRING_FILE).exists();
+        there.then(|| Arc::new(self.keyring.clone()) as _)
+    }
 
     fn load_session(&self) -> zalo_client::Result<Option<Session>> {
         if self.sync_root.join(BROKEN_SESSION_FILE).exists() {
@@ -255,6 +264,7 @@ impl Platform for TestPlatform {
 }
 
 struct Harness {
+    keyring: zalo_client::testing::MemorySecrets,
     state: State,
     events: std::sync::mpsc::Receiver<ClientEvent>,
     seen: Vec<ClientEvent>,
@@ -361,7 +371,9 @@ impl Harness {
         let dir = TempDir::new("zalor-desktop");
         prepare(dir.path());
         let cleared = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+        let keyring = zalo_client::testing::MemorySecrets::default();
         let platform = TestPlatform {
+            keyring: keyring.clone(),
             store: store.clone(),
             cleared: cleared.clone(),
             device: device.clone(),
@@ -373,6 +385,7 @@ impl Harness {
         let (sink, events) = zalor_ui::event_channel();
         let (client, commands) = ClientThread::spawn(RealBackend::new(platform), sink).unwrap();
         Self {
+            keyring,
             state: State::new(),
             events,
             seen: Vec::new(),
