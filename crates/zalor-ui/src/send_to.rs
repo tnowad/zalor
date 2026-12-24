@@ -16,6 +16,9 @@ use crate::{modal, picker, theme};
 /// would otherwise queue as many uploads).
 pub const MAX_FILES: usize = 50;
 
+/// How many files the dialog names; the rest are counted.
+const NAMED_FILES: usize = 4;
+
 /// The dialog's state while it is open.
 pub struct SendToDialog {
     files: Vec<PathBuf>,
@@ -102,13 +105,23 @@ impl SendToDialog {
         }
     }
 
-    /// Everything that will be sent: the files and the shared text.
+    /// Everything that will be sent: the files by name and the shared text.
     fn summary(&self) -> String {
-        let files = match self.files.as_slice() {
-            [] => None,
-            [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()),
-            many => Some(tf("sendto.files", &[("n", &many.len().to_string())])),
-        };
+        let mut names: Vec<String> = self
+            .files
+            .iter()
+            .take(NAMED_FILES)
+            .filter_map(|f| f.file_name().map(|n| n.to_string_lossy().into_owned()))
+            .collect();
+        if self.files.len() > 1 {
+            let count = tf("sendto.files", &[("n", &self.files.len().to_string())]);
+            names.insert(0, count);
+        }
+        if let Some(more) = self.files.len().checked_sub(NAMED_FILES + 1) {
+            let more = (more + 1).to_string();
+            names.push(tf("sendto.more_files", &[("n", &more)]));
+        }
+        let files = (!names.is_empty()).then(|| names.join("\n"));
         let text = self.text.as_deref().map(|text| {
             let mut preview: String = text.chars().take(120).collect();
             if preview.len() < text.len() {
@@ -123,14 +136,14 @@ impl SendToDialog {
         let p = theme::palette(ui);
         let mut send = false;
         ui.add_space(12.0);
-        ui.horizontal(|ui| {
-            ui.add_space(16.0);
-            ui.label(
-                RichText::new(self.summary())
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| {
+                let summary = RichText::new(self.summary())
                     .color(p.text_secondary)
-                    .italics(),
-            );
-        });
+                    .italics();
+                ui.add(egui::Label::new(summary).wrap());
+            });
         ui.add_space(6.0);
         picker::search_field(ui, &mut self.search, t("chat.forward_search"));
         ui.add_space(6.0);
@@ -189,7 +202,12 @@ mod tests {
         std::fs::write(&other, b"y").unwrap();
         d.add_files(vec![file, other]);
         assert_eq!(d.files().len(), 2);
-        assert_eq!(d.summary(), "2 files");
+        assert_eq!(d.summary(), "2 files\na.txt\nb.txt");
+        d.files = (0..7).map(|n| dir.join(format!("{n}.txt"))).collect();
+        assert_eq!(
+            d.summary(),
+            "7 files\n0.txt\n1.txt\n2.txt\n3.txt\nand 3 more"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 

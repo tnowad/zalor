@@ -34,8 +34,8 @@ use tokio::sync::mpsc::UnboundedReceiver;
 #[cfg(not(feature = "calls"))]
 use zalor_model::CallOutcome;
 use zalor_model::{
-    Account, ClientEvent, Command, ConnectionState, ConvId, IncomingMessage, LocalId, MessageBody,
-    MsgId, QrImage, SyncPhase, SyncStatus, Timestamp, UserId,
+    Account, ClientEvent, Command, ConnectionState, ConvId, IncomingMessage, ListEvent, LocalId,
+    MessageBody, MsgId, QrImage, SyncPhase, SyncStatus, Timestamp, UserId,
 };
 use zalor_ui::EventSink;
 
@@ -238,6 +238,8 @@ impl Backend for FakeBackend {
                     shared.emit(ClientEvent::ConversationsLoaded(
                         catalog().iter().map(|c| c.summary(shared.epoch)).collect(),
                     ));
+                    // Nothing is hidden; a notification's chat waits to hear so.
+                    shared.emit(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
                     if pinger.is_none() {
                         pinger = Some(rt::spawn(ping_flow(shared.clone())));
                     }

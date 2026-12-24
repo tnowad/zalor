@@ -694,6 +694,48 @@ fn the_lock_screen_and_welcome_work_under_a_finger_at_every_size() {
         lock.screen(ui, &state, Some(&entry));
     });
     fits_a_finger("welcome", crate::welcome::show);
+    // The longest bar of a call behind the lock: a voice call with every button.
+    let call = zalor_model::Call {
+        call_id: Some(1),
+        conv: zalor_model::ConvId::new("u:1"),
+        peer: zalor_model::UserId::new("1"),
+        peer_name: "Lan".into(),
+        outgoing: true,
+        video: false,
+        phase: zalor_model::CallPhase::Connected,
+        connected_at: Some(Timestamp(0)),
+        muted: true,
+        peer_muted: false,
+        camera_on: false,
+        peer_camera_on: false,
+        held: false,
+        peer_held: false,
+        link: zalor_model::CallLink::default(),
+        sharing: false,
+        group: None,
+    };
+    fits_a_finger("lock call bar", |ui| {
+        crate::call_bar::locked(ui, &call, Timestamp(65_000));
+    });
+    for sharing in [false, true] {
+        let video = zalor_model::Call {
+            video: true,
+            camera_on: true,
+            sharing,
+            ..call.clone()
+        };
+        let entry = zalor_model::app_lock::LockEntry::with_iterations("1234", [3; 16], 20);
+        let mut store = zalor_model::app_lock::LockStore::default();
+        store.set("me", entry.clone());
+        // The bar and the passcode under it, as the lock screen stacks them.
+        let mut lock =
+            crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default());
+        assert!(lock.lock_now("me", &store));
+        fits_a_finger("lock screen in a video call", |ui| {
+            crate::call_bar::locked(ui, &video, Timestamp(65_000));
+            lock.screen(ui, &state, Some(&entry));
+        });
+    }
 }
 
 #[test]

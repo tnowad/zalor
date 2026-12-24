@@ -279,8 +279,8 @@ final class CallAudio {
     private void record() {
         if (!microphoneAllowed()) {
             if (running) {
-                nativeError(session, "the microphone is off for zalor, the other side hears "
-                        + "nothing. Allow it in Android Settings > Apps > zalor > Permissions.");
+                // zalor_backend::platform_media::MICROPHONE_DENIED: the app says it.
+                nativeError(session, "microphone permission denied");
             }
             return;
         }

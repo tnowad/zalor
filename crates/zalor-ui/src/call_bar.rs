@@ -181,16 +181,7 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 if ui.add(call_button(ui, t("call.hang_up"), RED)).clicked() {
                     action = Some(CallAction::HangUp);
                 }
-                let (label, fill) = if call.muted {
-                    (t("call.unmute"), Color32::from_black_alpha(90))
-                } else {
-                    (t("call.mute"), Color32::from_white_alpha(40))
-                };
-                if ui
-                    .add(call_button(ui, label, fill))
-                    .on_hover_text(t("call.mute_tip"))
-                    .clicked()
-                {
+                if mute_button(ui, call) {
                     action = Some(CallAction::Mute(!call.muted));
                 }
                 if !call.video && call.phase == CallPhase::Connected {
@@ -244,6 +235,117 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
         );
     });
     action
+}
+
+/// What of ours the other side sees in `call`, if anything: the shared screen (which takes the
+/// camera's place) or the camera.
+fn sending(call: &Call) -> Option<Sending> {
+    match call.phase {
+        CallPhase::Incoming | CallPhase::Ending => None,
+        _ if call.sharing => Some(Sending::Screen),
+        _ if call.video && call.camera_on => Some(Sending::Camera),
+        _ => None,
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Sending {
+    Camera,
+    Screen,
+}
+
+/// The red mark that our camera or screen is being sent.
+fn sending_mark(ui: &mut Ui, what: Sending) {
+    let (icon, key) = match what {
+        Sending::Camera => (icons::VIDEO_CAMERA, "call.lock_camera_on"),
+        Sending::Screen => (icons::SELECTION, "call.lock_sharing_on"),
+    };
+    egui::Frame::new()
+        .fill(RED)
+        .corner_radius(10)
+        .inner_margin(egui::Margin::symmetric(8, 2))
+        .show(ui, |ui| {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new(icon).color(Color32::WHITE));
+                ui.label(
+                    RichText::new(t(key))
+                        .font(theme::semibold(14.0))
+                        .color(Color32::WHITE),
+                );
+            });
+        });
+}
+
+/// The bar of a call on the lock screen: the state or duration, hang up (decline while it rings),
+/// mute and the loudspeaker. While our camera or screen is being sent it says so and can stop it;
+/// nothing here starts either again. It takes no [`State`] and draws neither a name nor a
+/// picture: what is locked stays hidden, and a call that rings is answered after unlocking.
+pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-lock-call-bar", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
+                let icon = if call.video {
+                    icons::VIDEO_CAMERA
+                } else {
+                    icons::PHONE
+                };
+                ui.label(RichText::new(icon).size(18.0).color(p.on_primary));
+                ui.label(RichText::new(status_text(call, now)).color(p.on_primary));
+                if let Some(what) = sending(call) {
+                    sending_mark(ui, what);
+                }
+            },
+            |ui| {
+                if call.phase == CallPhase::Ending {
+                    ui.spinner();
+                    return;
+                }
+                if call.phase == CallPhase::Incoming {
+                    if ui.add(call_button(ui, t("call.decline"), RED)).clicked() {
+                        action = Some(CallAction::Decline);
+                    }
+                    return;
+                }
+                if ui.add(call_button(ui, t("call.hang_up"), RED)).clicked() {
+                    action = Some(CallAction::HangUp);
+                }
+                if mute_button(ui, call) {
+                    action = Some(CallAction::Mute(!call.muted));
+                }
+                if let Some(what) = sending(call) {
+                    let (label, stop) = match what {
+                        Sending::Camera => ("call.camera_off", CallAction::Camera(false)),
+                        Sending::Screen => ("call.stop_sharing", CallAction::ShareScreen(None)),
+                    };
+                    if ui.add(call_button(ui, t(label), RED)).clicked() {
+                        action = Some(stop);
+                    }
+                }
+                if !call.video && call.phase == CallPhase::Connected {
+                    speaker_button(ui);
+                }
+            },
+        );
+    });
+    ui.ctx()
+        .request_repaint_after(std::time::Duration::from_millis(500));
+    action
+}
+
+/// Mute or unmute our microphone. Returns whether it was clicked.
+fn mute_button(ui: &mut Ui, call: &Call) -> bool {
+    let (label, fill) = if call.muted {
+        (t("call.unmute"), Color32::from_black_alpha(90))
+    } else {
+        (t("call.mute"), Color32::from_white_alpha(40))
+    };
+    ui.add(call_button(ui, label, fill))
+        .on_hover_text(t("call.mute_tip"))
+        .clicked()
 }
 
 /// The loudspeaker switch of a voice call, on platforms that have one.

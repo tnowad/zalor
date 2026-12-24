@@ -87,6 +87,8 @@ pub enum Notice {
     Refused,
     /// No app can open the file or link.
     NoApp,
+    /// The files shared or picked are too large together.
+    TooLarge,
 }
 
 impl Notice {
@@ -97,6 +99,7 @@ impl Notice {
             Self::SaveFailed => "platform.save_failed",
             Self::Refused => "platform.refused",
             Self::NoApp => "platform.no_app",
+            Self::TooLarge => "platform.too_large",
         })
     }
 }
@@ -109,15 +112,90 @@ pub enum Incoming {
     Notice(Notice),
 }
 
+/// How long a share waits for someone to sign in, in milliseconds. After that it is dropped: it
+/// was not meant for whoever signs in later.
+pub(crate) const SIGNED_OUT_SHARE_MS: i64 = 5 * 60 * 1000;
+
+/// Whether what has waited since `since` for a sign-in has waited too long. A clock set back
+/// must not keep it for longer.
+pub(crate) fn share_too_old(since: i64, now: i64) -> bool {
+    !(0..SIGNED_OUT_SHARE_MS).contains(&(now - since))
+}
+
+/// A share not looked at yet.
+struct Waiting {
+    share: Share,
+    /// When it arrived, in milliseconds (wall clock: it must count the time a phone sleeps).
+    at: i64,
+    /// It was seen waiting with nobody signed in, so it expires.
+    signed_out: bool,
+}
+
+impl Waiting {
+    fn expired(&self, now: i64) -> bool {
+        self.signed_out && share_too_old(self.at, now)
+    }
+}
+
+#[derive(Default)]
+struct Shares(Vec<Waiting>);
+
+impl Shares {
+    fn push(&mut self, share: Share, now: i64) {
+        self.0.push(Waiting {
+            share,
+            at: now,
+            signed_out: false,
+        });
+    }
+
+    /// Drops the expired ones and returns their files.
+    fn expire(&mut self, now: i64) -> Vec<PathBuf> {
+        let (gone, kept): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|w| w.expired(now));
+        self.0 = kept;
+        gone.into_iter().flat_map(|w| w.share.files).collect()
+    }
+
+    /// To call while nobody is signed in: the expired files, and how long until the next one
+    /// expires.
+    fn wait_signed_out(&mut self, now: i64) -> (Vec<PathBuf>, Option<i64>) {
+        self.0.iter_mut().for_each(|w| w.signed_out = true);
+        let gone = self.expire(now);
+        let next = self
+            .0
+            .iter()
+            .map(|w| w.at + SIGNED_OUT_SHARE_MS - now)
+            .min();
+        (gone, next)
+    }
+
+    /// The shares still wanted, and the files of those that are not.
+    fn take(&mut self, now: i64) -> (Vec<Share>, Vec<PathBuf>) {
+        let gone = self.expire(now);
+        let shares = std::mem::take(&mut self.0);
+        (shares.into_iter().map(|w| w.share).collect(), gone)
+    }
+
+    /// Forgets everything and returns the files.
+    fn clear(&mut self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.0)
+            .into_iter()
+            .flat_map(|w| w.share.files)
+            .collect()
+    }
+}
+
 #[derive(Default)]
 struct Inbox {
-    shares: Vec<Share>,
+    shares: Shares,
     images: Vec<Arc<egui::ColorImage>>,
     notices: Vec<Notice>,
 }
 
 static INBOX: Mutex<Inbox> = Mutex::new(Inbox {
-    shares: Vec::new(),
+    shares: Shares(Vec::new()),
     images: Vec::new(),
     notices: Vec::new(),
 });
@@ -171,7 +249,10 @@ pub fn wake() {
 /// not from the UI's.
 pub fn deliver(incoming: Incoming) {
     match incoming {
-        Incoming::Share(share) => inbox().shares.push(share),
+        Incoming::Share(share) => {
+            let now = crate::time_fmt::now().millis();
+            inbox().shares.push(share, now);
+        }
         Incoming::PastedImage(bytes) => match decode_pasted(&bytes) {
             Some(image) => inbox().images.push(Arc::new(image)),
             None => inbox().notices.push(Notice::Refused),
@@ -181,9 +262,20 @@ pub fn deliver(incoming: Incoming) {
     wake();
 }
 
-/// The shares not looked at yet (they wait here until the account is signed in).
-pub(crate) fn take_shares() -> Vec<Share> {
-    std::mem::take(&mut inbox().shares)
+/// The shares not looked at yet (they wait here until an account is signed in), and the files of
+/// those that waited too long ([`SIGNED_OUT_SHARE_MS`]).
+pub(crate) fn take_shares(now: i64) -> (Vec<Share>, Vec<PathBuf>) {
+    inbox().shares.take(now)
+}
+
+/// [`Shares::wait_signed_out`] on what arrived.
+pub(crate) fn shares_wait_signed_out(now: i64) -> (Vec<PathBuf>, Option<i64>) {
+    inbox().shares.wait_signed_out(now)
+}
+
+/// The account left: forgets what was shared to it and returns the files.
+pub(crate) fn drop_shares() -> Vec<PathBuf> {
+    inbox().shares.clear()
 }
 
 #[cfg(not(target_arch = "wasm32"))]

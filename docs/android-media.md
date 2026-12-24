@@ -52,7 +52,9 @@ and the Telecom API. The camera is closed while the activity is paused, so the s
 keep video going.
 
 "Accept" on the incoming-call notification opens the app and answers once it is in front. With
-the app lock on, it answers only after unlocking: the lock screen has no call controls.
+the app lock on, it answers only after unlocking: the lock screen can end, mute and switch the
+loudspeaker of a call, and decline one, but does not answer it. While our camera or screen is
+being sent it says so and can turn it off; turning it on again needs an unlock.
 
 ## Controls in the call views
 
@@ -64,8 +66,9 @@ Shown where `zalor_ui::call_controls()` is `Some`, which is Android:
 
 ## To confirm on a device
 
-None of the Java has run on a device or emulator. A permission question dismissed once may make
-zalor say to turn it on in Android Settings until it restarts. To check: a call left in the
+None of the Java has run on a device or emulator. A refused microphone or camera during a call
+shows a translated dialog.
+To check: a call left in the
 background; answering from the notification; both permission questions and their
 refusals; playback and recording; echo on a loudspeaker call; each route and plugging a headset
 in mid-call (Android 12 and older versions differ); the screen at the ear; music resuming after
