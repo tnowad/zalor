@@ -81,6 +81,41 @@ fn access_switches(ui: &mut Ui, prefs: &mut AppPrefs) {
     }
 }
 
+/// Autostart and what closing the window does.
+fn startup_card(ui: &mut Ui, prefs: &mut AppPrefs) {
+    card(ui, t("settings.startup"), |ui| {
+        switch::setting(
+            ui,
+            &mut prefs.autostart,
+            t("settings.autostart"),
+            Some(t("settings.autostart_hint")),
+            true,
+        );
+        let autostart = prefs.autostart;
+        switch::setting(
+            ui,
+            &mut prefs.start_minimized,
+            t("settings.start_minimized"),
+            None,
+            autostart,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.close_to_tray,
+            t("settings.close_to_tray"),
+            Some(t("settings.close_to_tray_hint")),
+            true,
+        );
+        switch::setting(
+            ui,
+            &mut prefs.status_on_taskbar,
+            t("settings.status_on_taskbar"),
+            None,
+            true,
+        );
+    });
+}
+
 pub(crate) fn general(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -119,37 +154,10 @@ pub(crate) fn general(
         );
     });
     sticker_card(ui, prefs);
-    card(ui, t("settings.startup"), |ui| {
-        switch::setting(
-            ui,
-            &mut prefs.autostart,
-            t("settings.autostart"),
-            Some(t("settings.autostart_hint")),
-            true,
-        );
-        let autostart = prefs.autostart;
-        switch::setting(
-            ui,
-            &mut prefs.start_minimized,
-            t("settings.start_minimized"),
-            None,
-            autostart,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.close_to_tray,
-            t("settings.close_to_tray"),
-            Some(t("settings.close_to_tray_hint")),
-            true,
-        );
-        switch::setting(
-            ui,
-            &mut prefs.status_on_taskbar,
-            t("settings.status_on_taskbar"),
-            None,
-            true,
-        );
-    });
+    // Autostart and the tray are a desktop's.
+    if !cfg!(any(target_os = "android", target_arch = "wasm32")) {
+        startup_card(ui, prefs);
+    }
     card(ui, t("settings.security"), |ui| {
         // A phone always seals the login: there is no keyring to choose or to name.
         let phone = cfg!(target_os = "android");
