@@ -43,10 +43,12 @@ pub enum ContactsTab {
     Birthdays,
     Blocked,
     Find,
+    /// The Official Accounts there are chats with.
+    Official,
 }
 
 impl ContactsTab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Friends,
         Self::Groups,
         Self::Requests,
@@ -54,6 +56,7 @@ impl ContactsTab {
         Self::Birthdays,
         Self::Blocked,
         Self::Find,
+        Self::Official,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -65,6 +68,7 @@ impl ContactsTab {
             Self::Birthdays => t("contacts.birthdays"),
             Self::Blocked => t("contacts.blocked"),
             Self::Find => t("contacts.find"),
+            Self::Official => t("contacts.official"),
         }
     }
 
@@ -77,6 +81,7 @@ impl ContactsTab {
             Self::Birthdays => icons::BELL,
             Self::Blocked => icons::PHONE_X,
             Self::Find => icons::MAGNIFYING_GLASS,
+            Self::Official => icons::CHECK,
         }
     }
 }
@@ -283,6 +288,7 @@ impl ContactsView {
             ContactsTab::Invitations => pages::invitations(ui, state, &mut actions),
             ContactsTab::Birthdays => pages::birthdays(ui, state, &mut actions),
             ContactsTab::Blocked => pages::blocked(ui, state, &mut actions),
+            ContactsTab::Official => pages::official(ui, state, &mut actions),
             ContactsTab::Find => {
                 pages::find(
                     ui,

@@ -1916,3 +1916,5 @@ backup.password_warning = Quên mật khẩu thì không thể khôi phục.
 backup.err_password = Sai mật khẩu.
 attach.drawing = Vẽ hình
 attach.draw_hint = Vẽ bằng bút, khung hoặc mũi tên rồi gửi.
+contacts.official = Official Account
+contacts.no_official = Chưa có trò chuyện với Official Account.

@@ -1916,3 +1916,5 @@ backup.password_warning = A forgotten password cannot be recovered.
 backup.err_password = Wrong password.
 attach.drawing = Draw a picture
 attach.draw_hint = Draw with the pen, box or arrow, then send.
+contacts.official = Official Accounts
+contacts.no_official = No chats with Official Accounts.

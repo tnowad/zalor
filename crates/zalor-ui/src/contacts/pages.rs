@@ -496,6 +496,46 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
     });
 }
 
+/// The Official Accounts with a chat, by name; hidden chats stay out.
+fn official_chats(state: &State) -> Vec<&zalor_model::Conversation> {
+    let mut list: Vec<_> = state
+        .conversations()
+        .filter(|c| matches!(c.special, zalor_model::SpecialChat::Official { .. }))
+        .filter(|c| !state.is_hidden(&c.id))
+        .collect();
+    list.sort_by_cached_key(|c| c.name.to_lowercase());
+    list
+}
+
+pub(super) fn official(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let title = t("contacts.official");
+    page(ui, icons::CHECK, title, |ui, _| {
+        let list = official_chats(state);
+        card(ui, |ui| {
+            if list.is_empty() {
+                empty(ui, t("contacts.no_official"));
+                return;
+            }
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for c in list {
+                    let event = Row {
+                        id: c.id.as_str(),
+                        name: &c.name,
+                        avatar_url: c.avatar_url.as_deref(),
+                        subtitle: None,
+                        menu: &[],
+                        buttons: &[Button::new(t("contacts.message"), false)],
+                    }
+                    .show(ui, state);
+                    if event != RowEvent::None {
+                        actions.push(ContactsAction::Open(c.id.clone()));
+                    }
+                }
+            });
+        });
+    });
+}
+
 pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     let title = t("contacts.blocked");
     page(ui, icons::PHONE_X, title, |ui, p| {
