@@ -2,7 +2,7 @@
 
 use egui::{Align, Context, Layout, RichText, Ui, vec2};
 use zalor_model::text::matches_search;
-use zalor_model::{ConvId, ConversationKind, State};
+use zalor_model::{ConvId, ConversationKind, MessageBody, State};
 
 use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
@@ -18,6 +18,20 @@ pub struct ForwardRequest {
     pub uids: Vec<u64>,
     pub targets: Vec<ConvId>,
     pub note: String,
+    /// "Show caption" was switched off.
+    pub drop_caption: bool,
+}
+
+/// Whether one of the messages `uids` of `conv` is a photo or video with a caption.
+fn has_caption(state: &State, conv: &ConvId, uids: &[u64]) -> bool {
+    let Some(window) = state.messages(conv) else {
+        return false;
+    };
+    uids.iter().any(|u| {
+        window
+            .by_uid(*u)
+            .is_some_and(|m| matches!(&m.body, MessageBody::Attachment(a) if a.caption().is_some()))
+    })
 }
 
 /// The dialog's state while it is open.
@@ -28,6 +42,7 @@ pub struct ForwardDialog {
     search: String,
     picked: Vec<String>,
     note: String,
+    drop_caption: bool,
 }
 
 /// The conversations the dialog offers, most recent first, narrowed by `search` (ignoring case
@@ -65,6 +80,7 @@ impl ForwardDialog {
             search: String::new(),
             picked: Vec::new(),
             note: String::new(),
+            drop_caption: false,
         }
     }
 
@@ -83,6 +99,7 @@ impl ForwardDialog {
             uids: self.uids.clone(),
             targets: self.picked.iter().map(ConvId::new).collect(),
             note: self.note.trim().to_owned(),
+            drop_caption: self.drop_caption,
         }
     }
 
@@ -131,6 +148,19 @@ impl ForwardDialog {
                         .color(p.text_secondary)
                         .italics(),
                 );
+            });
+            ui.add_space(6.0);
+        }
+        if has_caption(state, &self.conv, &self.uids) {
+            ui.horizontal(|ui| {
+                ui.add_space(16.0);
+                let mut keep = !self.drop_caption;
+                if ui
+                    .checkbox(&mut keep, t("chat.forward_keep_caption"))
+                    .changed()
+                {
+                    self.drop_caption = !keep;
+                }
             });
             ui.add_space(6.0);
         }
@@ -240,6 +270,7 @@ mod tests {
                 uids: vec![7],
                 targets: vec![ConvId::new("g:9"), ConvId::new("u:1")],
                 note: "hi".into(),
+                drop_caption: false,
             }
         );
     }

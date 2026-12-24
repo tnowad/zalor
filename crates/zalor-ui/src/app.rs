@@ -1967,13 +1967,12 @@ impl UiApp {
                         },
                         ConversationAction::Forward(request) if request.uids.len() > 1 => core
                             .state_mut()
-                            .forward_many(conv, &request.uids, &request.targets, &request.note),
-                        ConversationAction::Forward(request) => core.state_mut().forward(
-                            conv,
-                            request.uid,
-                            &request.targets,
-                            &request.note,
-                        ),
+                            .forward_many(conv, &request.uids, &request.targets, &request.note)
+                            .map(|c| c.drop_caption(request.drop_caption)),
+                        ConversationAction::Forward(request) => core
+                            .state_mut()
+                            .forward(conv, request.uid, &request.targets, &request.note)
+                            .map(|c| c.drop_caption(request.drop_caption)),
                         ConversationAction::Recall(uids) => {
                             let now = crate::time_fmt::now().millis();
                             match core.state_mut().recall(conv, &uids, now) {

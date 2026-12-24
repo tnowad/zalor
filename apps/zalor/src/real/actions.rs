@@ -34,16 +34,18 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
             msg,
             targets,
             note,
+            drop_caption,
         } => {
-            tokio::spawn(forward(live, conv, msg, targets, note));
+            tokio::spawn(forward(live, conv, msg, targets, note, drop_caption));
         }
         Command::ForwardMany {
             conv,
             msgs,
             targets,
             note,
+            drop_caption,
         } => {
-            tokio::spawn(forward_many(live, conv, msgs, targets, note));
+            tokio::spawn(forward_many(live, conv, msgs, targets, note, drop_caption));
         }
         Command::Recall { conv, msgs } => {
             tokio::spawn(recall(live, conv, msgs));
@@ -107,8 +109,9 @@ async fn forward<T: Transport + 'static>(
     msg: MsgId,
     targets: Vec<ConvId>,
     note: Option<String>,
+    drop_caption: bool,
 ) {
-    let (sent, failed) = forward_one(&live, &conv, &msg, targets).await;
+    let (sent, failed) = forward_one(&live, &conv, &msg, targets, drop_caption).await;
     if let Some(note) = note {
         for c in &sent {
             send_note(&live, c, &note).await;
@@ -126,11 +129,12 @@ async fn forward_many<T: Transport + 'static>(
     msgs: Vec<MsgId>,
     targets: Vec<ConvId>,
     note: Option<String>,
+    drop_caption: bool,
 ) {
     let mut sent: Vec<ConvId> = Vec::new();
     let mut failed: Vec<(ConvId, String)> = Vec::new();
     for msg in &msgs {
-        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone()).await;
+        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone(), drop_caption).await;
         for c in ok {
             if !sent.contains(&c) {
                 sent.push(c);
@@ -157,6 +161,7 @@ async fn forward_one<T: Transport + 'static>(
     conv: &ConvId,
     msg: &MsgId,
     targets: Vec<ConvId>,
+    drop_caption: bool,
 ) -> (Vec<ConvId>, Vec<(ConvId, String)>) {
     let source = live
         .known()
@@ -167,6 +172,7 @@ async fn forward_one<T: Transport + 'static>(
         });
     let item = source.as_ref().map_err(Clone::clone).and_then(item_of);
     let item = match item {
+        Ok(item) if drop_caption => item.without_caption(),
         Ok(item) => item,
         Err(reason) => {
             return (
