@@ -44,58 +44,58 @@ Adding a person to a 1-1 call: not found on Android 26.12.01. `ZmInCallActivity`
 ## C. Notifications
 
 - [x] Separate switches and previews for 1-1 and group messages — ✅ — under the master and preview switches in Settings > Notifications, kept on this device — S — yes — setting_chat_11_title, setting_noti_group_title, setting_preview_chat_11_title
-- [ ] Mute a conversation but keep exceptions (@me, @all, reminders) — 🟡 — zalor has one global "mentions in muted groups" switch. Whether exceptions are server-side was not traced — M — yes — str_mute_chat_advance_except_*
+- [ ] Mute a conversation but keep exceptions (@me, @all, reminders) — 🟡 — zalor has one global "mentions in muted groups" switch. Whether exceptions are server-side was not traced — M — yes — str_mute_chat_advance_except_* — Left: whether the exceptions are server-side is not traced
 - [x] Reaction notifications ("X reacted to your photo") — ✅ — switch in Settings > Notifications; only for messages loaded in this run (the event names just the message id) — S — yes — str_noti_reaction_content*
-- [ ] Mute call notifications from chosen friends — ❌ — list in settings, plus a suggestion banner to mute a caller; zalor has the global switch only — S — yes — str_call_setting_notif_except*, SettingMutedCallersView
+- [ ] Mute call notifications from chosen friends — ❌ — list in settings, plus a suggestion banner to mute a caller; zalor has the global switch only — S — yes — str_call_setting_notif_except*, SettingMutedCallersView — Left: needs a friend picker; not built
 - [x] Friends' birthday reminders as notifications — ✅ — once per run and day, when the friends list loads; switch in Settings > Notifications — S — yes — setting_noti_birthday_title, str_setting_notify_me_about_friend_birthday
-- [ ] Banner "message / call notifications are off" with one-click re-enable — ❌ — S — yes — str_tab_msg_banner_notify_message_call_muted, str_banner_notify_cta_unmute
+- [x] Banner "message / call notifications are off" with one-click re-enable — ✅ — strip above the chat list with Turn on; closing it hides it until the next start — yes — str_tab_msg_banner_notify_message_call_muted, str_banner_notify_cta_unmute
 - [ ] In-app message banner while another chat is open — ❌ — S — yes — setting_noti_in_app, InAppNotificationView — Left: on desktop the system notification already shows for chats other than the open one
-- [ ] Friends' new feed / story notifications, per friend exceptions — ❌ — depends on the timeline feature (other area) — M — yes — setting_noti_feed_*
+- [ ] Friends' new feed / story notifications, per friend exceptions — ❌ — depends on the timeline feature (other area) — M — yes — setting_noti_feed_* — Left: depends on the timeline, another area
 - [ ] Android notification stack: channels, direct reply, bubbles, full-screen call, background connection — ❌ — L — android-only (POST_NOTIFICATIONS, FOREGROUND_SERVICE_*, RECEIVE_BOOT_COMPLETED) — manifest, str_setting_message_bubble_chat
 - [ ] Zalo's push (wake a killed app) — ⛔ — FCM registration tied to Zalo's app; an unofficial client cannot use it — L — no — ZaloFirebaseMessagingService
 
 ## D. Settings
 
-- [ ] Chat and list font size — 🟡 — zalor has whole-UI zoom only — S — yes — str_setting_font_size_*
-- [ ] Open a chat at the last-read or newest message (setting) — ❌ — S — yes — str_setting_display_msg_*, server setting id 40
+- [ ] Chat and list font size — 🟡 — zalor has whole-UI zoom only — S — yes — str_setting_font_size_* — Left: whole-UI zoom covers most of it
+- [ ] Open a chat at the last-read or newest message (setting) — ❌ — S — yes — str_setting_display_msg_*, server setting id 40 — Left: needs a first-unread anchor in the message log
 - [x] Auto-convert voice messages to text — ✅ — switch in Settings > General; received voice messages are converted as they are shown (Zalo AI endpoint, unverified) — S — yes — str_convert_voice_to_text_automatically
 - [x] Auto-play voice messages in sequence — ✅ — switch in Settings > General, off by default, kept on this device — yes — str_setting6, server setting id 1 (AutoReceiveVoice)
 - [x] Enter sends vs newline toggle — ✅ — switch in Settings > General; off, Ctrl+Enter or the send button sends — yes — setting_enter_send_msg_title
 - [x] Send photos in HD by default — ✅ — switch in Settings > General — S — yes — setting_photo_hd_title
-- [ ] Detect QR codes in photos (with a switch) — ❌ — S/M — yes — setting_privacy_auto_qr_photo
-- [ ] Settings synced with the account — 🟡 — zalor syncs privacy keys and mutes; Android writes generic numeric settings (stickers suggest 19, suggestions 20, theme 31, labels 38, font 54, 2FA 43, ...) — M — yes — `j820.s(id, value)`, gfv.s3 cmd 271
-- [ ] Bank-card / payment-card suggestions when typing account or invoice info — ❌ — S — yes — str_setting_opt_in_out_bank_card_csc, setting_privacy_parse_invoice_card. FLAG money
-- [ ] AI data consent page (voice-to-text, captions) — ❌ — S — yes — str_hint_setting_consent, SettingConsentView
+- [ ] Detect QR codes in photos (with a switch) — ❌ — S/M — yes — setting_privacy_auto_qr_photo — Left: needs a QR decoder, not built
+- [ ] Settings synced with the account — 🟡 — zalor syncs privacy keys and mutes; Android writes generic numeric settings (stickers suggest 19, suggestions 20, theme 31, labels 38, font 54, 2FA 43, ...) — M — yes — `j820.s(id, value)`, gfv.s3 cmd 271 — Left: the numeric settings go over Android's own socket
+- [ ] Bank-card / payment-card suggestions when typing account or invoice info — ❌ — S — yes — str_setting_opt_in_out_bank_card_csc, setting_privacy_parse_invoice_card. FLAG money — Needs user decision (money)
+- [ ] AI data consent page (voice-to-text, captions) — ❌ — S — yes — str_hint_setting_consent, SettingConsentView — Left: the consent is recorded by the server and its wire is not traced
 
 ## E. Privacy
 
-- [ ] Block calls only (keep messages) — ❌ — separate blocked-callers list — S — yes — title_setting_block_call, setting_hint_block_call. Wire not traced
-- [ ] "Find me by username" friend-request source — ❌ — zalor has phone, QR, group, name card — S — yes — setting_friend_request_view.xml (str_username_tittle)
-- [ ] Tell friends about my birthday (switch) — ❌ — zalor has birthday visibility only — S — yes — str_setting_notify_friend_about_my_birthday
-- [ ] Email and profile-detail visibility — ❌ — S — yes — str_allowViewEmail, str_allowViewUserDetails
-- [ ] Stranger-scam warnings in chats from strangers — ❌ — S — yes — str_stranger_warning_prompt, str_scam_alert (trigger is server or client logic, not traced)
-- [ ] Timeline / story privacy: stranger comment and photo access, visible period, hide a friend's posts, block from my stories — 🟡 — zalor only has "block from my feed" — M — yes — setting_privacy_block_story, setting_privacy_hide_timeline, str_limit_feed_visible_*
+- [ ] Block calls only (keep messages) — ❌ — separate blocked-callers list — S — yes — title_setting_block_call, setting_hint_block_call. Wire not traced — Left: wire not traced
+- [ ] "Find me by username" friend-request source — ❌ — zalor has phone, QR, group, name card — S — yes — setting_friend_request_view.xml (str_username_tittle) — Left: not among the settings zalor's session can read or write (`setting/me` keys of PC); Android's wire not traced
+- [ ] Tell friends about my birthday (switch) — ❌ — zalor has birthday visibility only — S — yes — str_setting_notify_friend_about_my_birthday — Left: not among the settings zalor's session can read or write (`setting/me` keys of PC); Android's wire not traced
+- [ ] Email and profile-detail visibility — ❌ — S — yes — str_allowViewEmail, str_allowViewUserDetails — Left: not among the settings zalor's session can read or write (`setting/me` keys of PC); Android's wire not traced
+- [ ] Stranger-scam warnings in chats from strangers — ❌ — S — yes — str_stranger_warning_prompt, str_scam_alert (trigger is server or client logic, not traced) — Left: trigger not traced
+- [ ] Timeline / story privacy: stranger comment and photo access, visible period, hide a friend's posts, block from my stories — 🟡 — zalor only has "block from my feed" — M — yes — setting_privacy_block_story, setting_privacy_hide_timeline, str_limit_feed_visible_* — Left: depends on the timeline, another area; wire not traced
 - [ ] Auto-add friends from the phone book — ❌ — L — android-only (READ_CONTACTS) — str_setting_auto_add_friend. FLAG uploads contacts
-- [ ] Manage third-party apps that message you / have access — ❌ — S — yes — setting_privacy_app, game_center_manage_block_apps_activity_title
+- [ ] Manage third-party apps that message you / have access — ❌ — S — yes — setting_privacy_app, game_center_manage_block_apps_activity_title — Left: not among the settings zalor's session can read or write (`setting/me` keys of PC); Android's wire not traced
 
 ## F. Security
 
-- [ ] Logged-in devices list, log out one device, log out all others, recently logged-out list, "report this device" — ❌ — parity says PC has none; Android does, over the socket — M — yes — str_history_login, str_btn_logout_all, HistoryLoginView, cmd 1980 (list) / 1981 (log out). FLAG can sign you out everywhere
+- [ ] Logged-in devices list, log out one device, log out all others, recently logged-out list, "report this device" — ❌ — parity says PC has none; Android does, over the socket — M — yes — str_history_login, str_btn_logout_all, HistoryLoginView, cmd 1980 (list) / 1981 (log out). FLAG can sign you out everywhere — Left: cannot work on zalor's session. Android asks over its own TCP socket with its own session key, and neither PC nor web has any device-list request
 - [ ] Two-step verification on / off — ❌ — wire in H; turning off requires password or biometric — S — yes — str_2fa_login_*, cmd 271 (43, value). FLAG lockout
 - [ ] Change login password; set one if the account has none — ❌ — wire in H — S/M — yes — str_settingPassword, ChangePasswordView, SetPasswordView, `/api/login/setPassword`, `/api/login/isSetPassword`. FLAG lockout
-- [ ] Emergency account lock (optionally disabling the password) — ❌ — S — yes — str_btn_lock_account, `/api/register/lockAccount` params `phone_num, token, lock_account_token, disable_password`; token and password use the same cipher as H4. FLAG destructive
+- [ ] Emergency account lock (optionally disabling the password) — ❌ — S — yes — str_btn_lock_account, `/api/register/lockAccount` params `phone_num, token, lock_account_token, disable_password`; token and password use the same cipher as H4. FLAG destructive — Needs user decision (destructive); its token and password cipher is not recovered either
 - [ ] Security checkup (open and resolved issues) — ⛔ — rendered by the Zinstant runtime (embedded) — L — yes — SecurityHubZinstantView, str_des_security_checkub
-- [ ] Unlock app lock with fingerprint / face — ❌ — zalor: passcode only — M — adapted (Android USE_BIOMETRIC; Linux fprintd) — str_descheckBoxUseFingerprint
-- [ ] Confirm a PC / web QR login from this client and manage trusted devices (phone role) — ❌ — L — android-only for scanning (CAMERA) — PcLoginView, cmd 81, str_content_popup_limit_trusted_device. FLAG account takeover surface
+- [ ] Unlock app lock with fingerprint / face — ❌ — zalor: passcode only — M — adapted (Android USE_BIOMETRIC; Linux fprintd) — str_descheckBoxUseFingerprint — Left: adapted build (fprintd) not done
+- [ ] Confirm a PC / web QR login from this client and manage trusted devices (phone role) — ❌ — L — android-only for scanning (CAMERA) — PcLoginView, cmd 81, str_content_popup_limit_trusted_device. FLAG account takeover surface — Needs user decision (account takeover surface)
 
 ## G. Account management
 
-- [ ] Several accounts: add and switch — ❌ — as parity — L — yes — str_add_account, SwitchAccountView
-- [ ] Create a username (once, irreversible) — ❌ — 6-20 characters; zalor only searches by username — S — yes — str_create_username_*. Wire not traced
-- [ ] Change phone number (notify friends) — ❌ — OTP by SMS or call — L — adapted — str_change_phone*, `/api/register/allowChangePhoneNumber`, status cmd 515. FLAG account loss
-- [ ] Link / change / unlink email (OTP) — ❌ — M — yes — str_setting_email_*, str_email_otp_*. Wire not traced
-- [ ] Delete account (reason, password, grace period, cancel) — ❌ — M — yes — str_delete_account_*, `/api/update/deactivateAccount`. FLAG destructive
-- [ ] Request a copy of account information — ❌ — S — yes — str_account_security_item_account_info_title. Likely a web page; not traced
+- [ ] Several accounts: add and switch — ❌ — as parity — L — yes — str_add_account, SwitchAccountView — Left: large, not built
+- [ ] Create a username (once, irreversible) — ❌ — 6-20 characters; zalor only searches by username — S — yes — str_create_username_*. Wire not traced — Needs user decision (irreversible); wire not traced
+- [ ] Change phone number (notify friends) — ❌ — OTP by SMS or call — L — adapted — str_change_phone*, `/api/register/allowChangePhoneNumber`, status cmd 515. FLAG account loss — Needs user decision (account loss)
+- [ ] Link / change / unlink email (OTP) — ❌ — M — yes — str_setting_email_*, str_email_otp_*. Wire not traced — Left: wire not traced
+- [ ] Delete account (reason, password, grace period, cancel) — ❌ — M — yes — str_delete_account_*, `/api/update/deactivateAccount`. FLAG destructive — Needs user decision (destructive)
+- [ ] Request a copy of account information — ❌ — S — yes — str_account_security_item_account_info_title. Likely a web page; not traced — Left: wire not traced
 - [ ] Verify account identity — ⛔ — identity check flow (likely embedded or third-party; not traced) — L — adapted — setting_verify_account_title. FLAG government ID
 
 ## H. Wire shapes (the ones zalor's docs said need a capture)

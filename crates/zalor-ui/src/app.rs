@@ -1090,6 +1090,10 @@ impl UiApp {
                     core.dispatch(c);
                 }
             }
+            BannerAction::TurnOnNotifications => {
+                prefs.notify.enabled = true;
+                prefs.notify.calls = true;
+            }
             BannerAction::DismissSyncSuggestion => {
                 crate::sync_suggest::dismiss(core.state(), prefs);
             }
@@ -1526,6 +1530,7 @@ impl UiApp {
         }
         let gone = core.client_gone();
         if let Some(action) = banners::show(ui, core.state(), gone)
+            .or_else(|| banners::notifications_off(ui, &self.app_prefs.notify))
             .or_else(|| crate::sync_suggest::show(ui, core.state(), &self.app_prefs))
         {
             Self::banner_action(core, &mut self.app_prefs, action);
