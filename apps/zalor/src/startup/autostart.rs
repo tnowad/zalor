@@ -676,6 +676,24 @@ mod tests {
         assert_eq!(RUN_VALUE, "zalor");
     }
 
+    /// The uninstaller removes the entry only when it is exactly what this module writes for
+    /// the installed copy, and not while a newer installer is replacing it.
+    #[test]
+    fn the_uninstaller_removes_only_its_own_run_entry() {
+        let manifest = include_str!("../../Cargo.toml");
+        let installed = Path::new(r"$INSTDIR\zalor-desktop.exe");
+        for minimized in [false, true] {
+            // As written in a TOML string.
+            let compare =
+                format!("$R7 == '{}'", run_command(installed, minimized)).replace('\\', r"\\");
+            assert!(manifest.contains(&compare), "{compare}");
+        }
+        let (_, uninstall) = manifest.split_once("Section \"un.zalorLinks\"").unwrap();
+        let guard = uninstall.find("$PassiveMode != 1").unwrap();
+        let delete = uninstall.find("DeleteRegValue").unwrap();
+        assert!(guard < delete);
+    }
+
     #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn enabling_and_disabling_writes_and_removes_the_file() {
