@@ -262,6 +262,16 @@ impl<P: Platform> Runner<P> {
                     e2ee::trust::acknowledge(&live, &conv, off);
                 }
             }
+            Command::E2eeSetup(c) => match live {
+                Some(live) => e2ee::setup::command(live, c),
+                // Still signing in: nothing is sent, and the dialog that waits is told.
+                None => self.emit(ClientEvent::E2eeSetup(zalor_model::e2ee::E2eeSetup {
+                    keys: zalor_model::e2ee::SetupKeys::Unknown,
+                    step: zalor_model::e2ee::SetupStep::Failed(
+                        zalor_model::e2ee::SetupProblem::Offline,
+                    ),
+                })),
+            },
             Command::DisableE2ee(conv) => {
                 if let Some(live) = live {
                     e2ee::off::command(live, conv);

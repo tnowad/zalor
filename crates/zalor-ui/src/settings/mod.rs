@@ -9,6 +9,7 @@ pub(crate) mod chat_prefs;
 pub mod desktop_prefs;
 pub(crate) mod desktop_ui;
 pub(crate) mod dialogs;
+pub(crate) mod e2ee_setup_ui;
 pub mod keys_ui;
 pub(crate) mod maintenance_ui;
 pub(crate) mod muted_callers_ui;

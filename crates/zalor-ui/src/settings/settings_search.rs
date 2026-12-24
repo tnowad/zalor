@@ -101,6 +101,8 @@ const ENTRIES: &[(&str, Page)] = &[
     ("privacy.name_card", Page::Privacy),
     ("privacy.recommend", Page::Privacy),
     ("security.title", Page::Privacy),
+    ("e2ee.setup_card", Page::Privacy),
+    ("e2ee.setup_button", Page::Privacy),
     ("settings.page_shortcuts", Page::Shortcuts),
     ("settings.shortcuts", Page::Shortcuts),
     ("settings.change_shortcuts", Page::Shortcuts),

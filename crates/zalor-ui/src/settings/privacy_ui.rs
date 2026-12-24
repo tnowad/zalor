@@ -115,6 +115,7 @@ pub(crate) fn privacy(
         blocked(ui, state, view, actions);
         return;
     }
+    crate::e2ee_setup_ui::card(ui, state);
     let settings = state.privacy();
     ui.add_enabled_ui(settings.loaded(), |ui| {
         card(ui, t("privacy.personal"), |ui| {

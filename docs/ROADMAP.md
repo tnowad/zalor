@@ -88,8 +88,8 @@ Unverified (from zca-js and the endpoints table, not seen on the wire by zalor):
   by zalor.
 - Calls: there is no call capture. `zalo-call` and `zalo-call-media` follow zcall and the PC
   bundle, and no group call has been placed live.
-- E2EE: shapes come from the PC bundle, not a capture; registering this computer's keys
-  needs `ZALOR_E2EE=register`.
+- E2EE: shapes come from the PC bundle, not a capture; registering a device's keys (Settings >
+  Privacy) has never been tried live.
 - `zalo-realtime` events: 1-1 messages, recalls, seen receipts, typing, reactions.
 - Control `act`/`act_type` routing strings (taken from the official bundle).
 
