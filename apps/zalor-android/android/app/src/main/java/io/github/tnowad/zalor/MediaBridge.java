@@ -75,6 +75,10 @@ public final class MediaBridge {
         if (camera != null && camera.session == session) {
             camera.stop();
             camera = null;
+            // A call that ended before its audio started: the next one is not a video call.
+            if (call == null) {
+                video = false;
+            }
         }
     }
 

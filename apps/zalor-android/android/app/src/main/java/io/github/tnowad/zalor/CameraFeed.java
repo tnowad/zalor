@@ -11,6 +11,7 @@ import android.hardware.camera2.CameraCharacteristics;
 import android.hardware.camera2.CameraDevice;
 import android.hardware.camera2.CameraManager;
 import android.hardware.camera2.CaptureRequest;
+import android.hardware.camera2.params.StreamConfigurationMap;
 import android.media.Image;
 import android.media.ImageReader;
 import android.os.Bundle;
@@ -198,6 +199,9 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
 
                         @Override
                         public void onConfigureFailed(CameraCaptureSession capture) {
+                            if (opening != generation) {
+                                return; // closed meanwhile (paused or flipped)
+                            }
                             fail("cannot open the camera: it refused the picture size");
                         }
                     }, handler);
@@ -225,8 +229,13 @@ final class CameraFeed implements Application.ActivityLifecycleCallbacks {
     private static Size size(CameraCharacteristics about) {
         Size best = new Size(WIDTH, HEIGHT);
         long distance = Long.MAX_VALUE;
-        for (Size s : about.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP)
-                .getOutputSizes(ImageFormat.YUV_420_888)) {
+        StreamConfigurationMap map =
+                about.get(CameraCharacteristics.SCALER_STREAM_CONFIGURATION_MAP);
+        Size[] sizes = map == null ? null : map.getOutputSizes(ImageFormat.YUV_420_888);
+        if (sizes == null) {
+            return best; // opening it then says what is wrong
+        }
+        for (Size s : sizes) {
             long d = Math.abs((long) s.getWidth() * s.getHeight() - (long) WIDTH * HEIGHT);
             if (d < distance) {
                 distance = d;

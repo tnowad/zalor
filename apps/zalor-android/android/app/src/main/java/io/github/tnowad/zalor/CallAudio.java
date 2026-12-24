@@ -17,6 +17,7 @@ import android.os.Build;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.util.Log;
 
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
@@ -116,6 +117,9 @@ final class CallAudio {
     }
 
     private static void join(Thread thread) {
+        if (thread == null) {
+            return; // start() failed before making it
+        }
         try {
             thread.join(2000);
         } catch (InterruptedException e) {
@@ -174,7 +178,13 @@ final class CallAudio {
                 }
             }
             if (pick != null) {
-                audio.setCommunicationDevice(pick);
+                try {
+                    audio.setCommunicationDevice(pick);
+                } catch (IllegalArgumentException e) {
+                    // Unplugged since the list was read: its removal routes again. This runs on
+                    // the main thread too, where an exception would end the app.
+                    Log.w("zalor", "cannot route the call to a device of type " + pick.getType());
+                }
             }
         } else {
             bluetooth(!speaker && bluetooth);

@@ -133,7 +133,6 @@ pub struct CpalIo;
 
 #[cfg(not(feature = "call-audio"))]
 impl AudioIo for CpalIo {
-    /// Lean dev build (`cargo dev`): no audio devices are compiled in.
     /// Android builds without cpal and still has a side of a call to run (a foreground service).
     #[cfg(target_os = "android")]
     fn call_media(&mut self) -> Option<crate::call_media::CallMedia> {
@@ -142,6 +141,7 @@ impl AudioIo for CpalIo {
         ))
     }
 
+    /// Lean dev build (`cargo dev`): no cpal; only the platform's own audio, if it has one.
     fn start(
         &mut self,
         mic: PcmQueue,

@@ -55,8 +55,10 @@ final class Permissions {
     /** Calls {@code done} on the main thread with whether the permission is now held. */
     static void request(Activity activity, String permission, Consumer<Boolean> done) {
         MAIN.post(() -> {
-            if (granted(activity, permission)) {
-                done.accept(true);
+            boolean held = granted(activity, permission);
+            // A closing activity cannot ask.
+            if (held || activity.isFinishing() || activity.isDestroyed()) {
+                done.accept(held);
                 return;
             }
             QUEUE.add(new Ask(activity, permission, done));
