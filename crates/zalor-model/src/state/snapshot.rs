@@ -298,8 +298,8 @@ impl State {
         ttls
     }
 
-    /// The conversations in which messages have disappeared since the account's data was
-    /// loaded: no stored copy of those may stay.
+    /// The conversations in which messages have disappeared, been recalled or been deleted
+    /// since the account's data was loaded: no stored copy of what they held may stay.
     pub fn expired_in(&self) -> impl ExactSizeIterator<Item = &ConvId> {
         self.expired_in.iter()
     }

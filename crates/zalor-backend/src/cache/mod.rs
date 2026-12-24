@@ -242,6 +242,12 @@ fn accounts(data_dir: &Path) -> BTreeSet<(Option<SystemTime>, String)> {
 /// its sign-out, or when it could not use the session) is set aside: nothing of it is shown,
 /// and it is deleted with the account's other files.
 fn tidy(data_dir: &Path) {
+    // Beside the folders, and of the earliest file: text that nothing else would remove.
+    let caches = data_dir.join(DIR_NAME);
+    for name in store::temporary_files(&caches) {
+        store::remove_path(&caches.join(name));
+    }
+    store::remove_path(&beside(&data_dir.join(LEGACY_FILE), ".tmp"));
     for (_, uid) in accounts(data_dir) {
         let Some(folder) = path_for(data_dir, &uid) else {
             continue;

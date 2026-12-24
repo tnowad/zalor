@@ -15,7 +15,9 @@ use zalor_ui::SharedModel;
 use super::store::{
     self, Chat, Digest, INDEX, Index, PEOPLE, ROWS, Row, Single, encode, write_file,
 };
-use super::{MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path};
+use super::{
+    LEGACY_FILE, MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path,
+};
 
 /// The hidden set as the stub has it.
 #[derive(PartialEq, Eq)]
@@ -46,6 +48,9 @@ struct Disk {
     /// The windows that had nothing to cache, by their stamp.
     empty: HashMap<ConvId, u64>,
     names: HashMap<ConvId, String>,
+    /// The conversations whose set-aside copies are gone. A copy is only made when the folder
+    /// is opened, which starts a new `Disk`.
+    forgotten: HashSet<ConvId>,
     /// What `rows` and `people` hold, once this run has written or compared them.
     rows_made: Option<HashMap<ConvId, Row>>,
     people_made: Option<HashMap<UserId, Profile>>,
@@ -132,6 +137,7 @@ impl Disk {
             made: HashMap::new(),
             empty: HashMap::new(),
             names: HashMap::new(),
+            forgotten: HashSet::new(),
             rows_made: None,
             people_made: None,
             stub,
@@ -236,17 +242,46 @@ impl Disk {
                 .all(|(name, digest)| whole(self.dir.join(name), *digest))
     }
 
-    /// Removes every copy that was set aside and could hold a message that disappeared.
+    /// Removes every copy that was set aside and could hold a message that is gone from one of
+    /// `expired`: that conversation's own file, and any copy that names it. Other damaged
+    /// files stay.
     fn forget_copies(&mut self, expired: &[ConvId]) {
-        let mut names: Vec<String> = expired.iter().map(|conv| self.name(conv)).collect();
-        names.push(ROWS.to_owned());
-        let files = names.iter().map(|name| self.dir.join(name));
-        // And the copies of the whole cache, which hold every conversation.
-        for path in files.chain([self.dir.clone(), self.single.clone()]) {
+        let new: Vec<&ConvId> = expired
+            .iter()
+            .filter(|conv| !self.forgotten.contains(*conv))
+            .collect();
+        if new.is_empty() {
+            return;
+        }
+        // As the files write it, with its quotes: `u:1` is not in `"u:12"`.
+        let ids: Vec<Vec<u8>> = new.iter().filter_map(|c| encode(c).ok()).collect();
+        for conv in &new {
+            let name = self.name(conv);
+            let file = self.dir.join(name);
             for suffix in ASIDE_SUFFIXES {
-                store::remove_path(&store::beside(&path, suffix));
+                store::remove_path(&store::beside(&file, suffix));
             }
         }
+        let legacy = self.dir.parent().and_then(Path::parent);
+        let legacy = legacy.map(|data| data.join(LEGACY_FILE));
+        let files = [self.dir.join(ROWS), self.single.clone()];
+        for file in files.into_iter().chain(legacy) {
+            for suffix in ASIDE_SUFFIXES {
+                remove_naming(&store::beside(&file, suffix), &ids);
+            }
+        }
+        // The whole folders that were set aside.
+        for suffix in ASIDE_SUFFIXES {
+            let copy = store::beside(&self.dir, suffix);
+            if !store::is_real_dir(&copy) {
+                remove_naming(&copy, &ids);
+                continue;
+            }
+            for entry in fs::read_dir(&copy).into_iter().flatten().flatten() {
+                remove_naming(&entry.path(), &ids);
+            }
+        }
+        self.forgotten.extend(new.into_iter().cloned());
     }
 
     fn name(&mut self, conv: &ConvId) -> String {
@@ -363,6 +398,18 @@ impl Disk {
             }
         }
         Ok(())
+    }
+}
+
+/// Removes `path` if it holds one of `ids`, or if that cannot be told.
+fn remove_naming(path: &Path, ids: &[Vec<u8>]) {
+    match store::read_file(path) {
+        Ok(bytes)
+            if !ids
+                .iter()
+                .any(|id| bytes.windows(id.len()).any(|w| w == id)) => {}
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+        _ => store::remove_path(path),
     }
 }
 

@@ -760,11 +760,23 @@ fn a_disappeared_message_leaves_every_copy() {
         folder(d.path()).join("rows.unreadable"),
     ];
     let whole = beside(&folder(d.path()), ".unreadable");
+    // Cut off after the text, as a damaged file is.
+    let torn = r#"{"conversation":{"id":"g:2"},"messages":[{"Text":"hello 777"#;
+    let unrelated = r#"{"conversation":{"id":"g:22"},"messages":[{"Text":"other"#;
     fs::create_dir(&whole).unwrap();
-    fs::write(whole.join("x.chat"), "hello 777").unwrap();
+    fs::write(whole.join("x.chat"), torn).unwrap();
+    fs::write(whole.join("y.chat"), unrelated).unwrap();
+    let kept = [
+        whole.join("y.chat"),
+        beside(&d.path().join(LEGACY_FILE), ".unreadable"),
+        beside(&single_path(&folder(d.path())), ".unreadable.last"),
+    ];
+    for copy in &kept[1..] {
+        fs::write(copy, unrelated).unwrap();
+    }
     let single_copy = beside(&single_path(&folder(d.path())), ".unreadable");
     for copy in copies.iter().chain([&single_copy]) {
-        fs::write(copy, "hello 777").unwrap();
+        fs::write(copy, torn).unwrap();
     }
     // What an interrupted write left is gone with the next run.
     fs::write(beside(&chat, ".tmp"), "hello 777").unwrap();
@@ -782,6 +794,9 @@ fn a_disappeared_message_leaves_every_copy() {
     let left: Vec<u8> = files(d.path()).into_values().flatten().collect();
     assert!(!String::from_utf8_lossy(&left).contains("hello 777"));
     assert_eq!(loaded(d.path()), snapshot_of(&model));
+    for copy in &kept {
+        assert_eq!(fs::read_to_string(copy).unwrap(), unrelated, "{copy:?}");
+    }
 }
 
 /// Deleting, pinning, marking and reading are saved without waiting for the server's answer.
@@ -1095,4 +1110,45 @@ fn the_earliest_file_does_not_replace_a_damaged_folder() {
     assert!(load(&folder(d.path())).is_some());
     let aside = beside(&folder(d.path()), ".unreadable");
     assert_eq!(fs::read(aside.join("index")).unwrap(), b"torn");
+}
+
+/// A recalled or deleted message leaves the folder and the copies that could hold it.
+#[test]
+fn a_recalled_message_leaves_every_copy() {
+    for recalled in [true, false] {
+        let d = dir("recall");
+        let model = populated();
+        receive(&model, "g:2", "777");
+        save_model(&model, d.path());
+        let copy = beside(&single_path(&folder(d.path())), ".unreadable");
+        fs::write(&copy, serde_json::to_vec(&snapshot_of(&model)).unwrap()).unwrap();
+        let (conv, msg) = (ConvId::new("g:2"), MsgId::new("777"));
+        apply(
+            &model,
+            if recalled {
+                ClientEvent::MessageRecalled { conv, msg }
+            } else {
+                ClientEvent::MessageDeleted { conv, msg }
+            },
+        );
+        save_model(&model, d.path());
+        let left: Vec<u8> = files(d.path()).into_values().flatten().collect();
+        assert!(!String::from_utf8_lossy(&left).contains("hello 777"));
+    }
+}
+
+/// What an interrupted write left beside the folders goes at the next start.
+#[test]
+fn temporary_files_beside_the_folders_go_at_start() {
+    let d = dir("tmp");
+    save_model(&populated(), d.path());
+    let left = [
+        beside(&single_path(&folder(d.path())), ".tmp"),
+        beside(&d.path().join(LEGACY_FILE), ".tmp"),
+    ];
+    for file in &left {
+        fs::write(file, "hello 777").unwrap();
+    }
+    restore(&quiet_model().0, d.path()).unwrap();
+    assert!(left.iter().all(|file| !file.exists()));
 }

@@ -95,6 +95,7 @@ impl State {
             ClientEvent::MessageDeleted { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_deleted(&conv, &msg);
+                self.expired_in.insert(conv);
             }
             ClientEvent::Forwarded { sent, failed } => self.forwarded(&sent, &failed),
             ClientEvent::DeleteFailed { reason, .. } => self.set_error(reason),
@@ -181,6 +182,7 @@ impl State {
             ClientEvent::MessageRecalled { conv, msg } => {
                 self.drop_star(&conv, &msg);
                 self.message_recalled(&conv, &msg);
+                self.expired_in.insert(conv);
             }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
