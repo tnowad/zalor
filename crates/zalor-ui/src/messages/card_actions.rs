@@ -38,10 +38,16 @@ fn take(ctx: &Context) -> Vec<CardAction> {
     })
 }
 
-/// Whether a link may be handed to the system. Links come from other people (link cards,
+/// Whether a link may be handed to the system (web, mail, phone, a place on the map). Links come from other people (link cards,
 /// attachments, Official Account cards): anything but these would open local files or start
 /// whatever program claims the scheme.
 pub(crate) fn may_open(url: &str) -> bool {
+    // A map app: only the shape zalor itself writes, two points and nothing else.
+    if let Some(geo) = url.strip_prefix("geo:") {
+        return geo
+            .chars()
+            .all(|c| c.is_ascii_digit() || ".,-?q=".contains(c));
+    }
     url.split_once(':').is_some_and(|(scheme, _)| {
         ["http", "https", "mailto", "tel", "sms"]
             .iter()

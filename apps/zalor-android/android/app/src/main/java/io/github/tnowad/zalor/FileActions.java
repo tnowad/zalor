@@ -612,10 +612,13 @@ public final class FileActions {
                 || (network != null && network.isActiveNetworkMetered());
     }
 
-    /** Rust has checked the scheme (web, mail, phone). */
+    /** Rust has checked the scheme (web, mail, phone, a place on the map). */
     public void openUrl(String url) {
         Intent intent = new Intent(Intent.ACTION_VIEW, Uri.parse(url).normalizeScheme());
-        intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        // Not every map app says it takes places from web pages.
+        if (!"geo".equals(intent.getScheme())) {
+            intent.addCategory(Intent.CATEGORY_BROWSABLE);
+        }
         start(intent);
     }
 

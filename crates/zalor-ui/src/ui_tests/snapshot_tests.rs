@@ -463,6 +463,7 @@ fn snapshot_renders_both_themes() {
 // All names and texts are made up; nothing comes from the reference screenshots.
 
 mod looks;
+mod places;
 mod shell;
 
 /// The screens added to the reference after the first eight: the message menu and hover, the

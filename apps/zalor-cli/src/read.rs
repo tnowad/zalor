@@ -251,10 +251,13 @@ fn cloud_page(
 
 /// `msgs` as messages, without the disappearing ones: what is printed outlives them.
 fn lasting(msgs: &[GroupMsg], uid: &str) -> Vec<IncomingMessage> {
-    msgs.iter()
+    let mut out: Vec<_> = msgs
+        .iter()
         .filter(|m| m.ttl <= 0)
         .map(|m| zalor_backend::real::from_group_msg(m, uid))
-        .collect()
+        .collect();
+    zalor_model::fold_live_updates(&mut out);
+    out
 }
 
 /// The messages `history` shows: in the range, matching, the newest `--limit` of them.

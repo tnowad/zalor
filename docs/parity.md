@@ -131,7 +131,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Link preview card (title, description, thumb, site) — ✅ — `recommened.link` — — `chat.recommended`
 - [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card that opens the browser; these sites only play in their own web player (an iframe in the PC), and zalor embeds no browser engine — M — STR_SETTING_MSG_YOUTUBE @8642340
 - [x] Contact (name card) message — ✅ — add friend / chat buttons — — `recommened.user`; STR_CONTACT_CARD_*
-- [x] Location message (map link, static thumb) — ✅ — opens OpenStreetMap — — `chat.location.new`
+- [x] Location message (map link, static thumb) — ✅ — a card (name, address, coordinates) and a dialog that copies them or, on press, opens a map (geo: on Android, OpenStreetMap or Google Maps elsewhere); no third-party map picture, no distance (zalor never reads the position); live locations as a card, ended in place; a chat's places are listed and searched — — `chat.location.new`, `chat.livelocation`, `chat.msg.update`
 - [ ] Bank card message (from the web card) — 🟡 — shown as a card when it arrives as a web card, otherwise as a link — S — STR_BANK_ACCOUNT_*, `chat.webcontent`
 - [x] Call lines (missed, declined, outgoing, incoming, group call) — ✅ — merged with the client's own line — — `recommened.calltime/misscall/calling/receivecall/groupcall`
 - [x] Poll card, vote and change-vote lines, close line — ✅ — — — `group.poll`

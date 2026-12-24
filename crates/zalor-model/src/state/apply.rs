@@ -343,6 +343,7 @@ impl State {
         self.clear_history_log();
         self.history_queries = super::history_query::HistoryQueries::default();
         self.recalled_early.clear();
+        self.live_ends.clear();
         self.rejected.clear();
         self.unshown = super::guard::Unshown::default();
         self.pins.clear();

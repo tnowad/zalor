@@ -520,6 +520,7 @@ pub struct ConversationView {
     seen: Option<SeenDialog>,
     /// "Message detail" or the report of a message.
     msg_dialog: Option<MsgDialog>,
+    place: Option<crate::place_ui::PlaceDialog>,
     /// The sticker pack of a clicked sticker.
     sticker_pack: Option<StickerPackDialog>,
     sticker_store: Option<crate::sticker_store_dialog::StickerStoreDialog>,
@@ -949,6 +950,14 @@ impl ConversationView {
             if done {
                 self.msg_dialog = None;
             }
+        }
+        if let Some(wanted) = crate::place_ui::PlaceDialog::wanted(ctx, state, conv) {
+            self.place = Some(wanted);
+        }
+        if let Some(dialog) = &mut self.place
+            && dialog.show(ctx, state, conv)
+        {
+            self.place = None;
         }
         self.sticker_dialogs(ctx, state, &mut actions);
         if let Some(confirm) = self.confirm.take() {

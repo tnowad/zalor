@@ -416,7 +416,16 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
         .iter()
         .map(|r| r.start + shift..r.end + shift)
         .collect();
-    let line = format!("{prefix}{}", hit.snippet);
+    let mut line = format!("{prefix}{}", hit.snippet);
+    // A place is told from words that happen to name one.
+    let mut ranges = ranges;
+    if hit.place {
+        let pin = format!("{} ", crate::icons::MAP_PIN);
+        line.insert_str(prefix.len(), &pin);
+        for r in &mut ranges {
+            *r = r.start + pin.len()..r.end + pin.len();
+        }
+    }
     let snippet = elide(
         ui,
         highlighted(&line, &ranges, p, p.text_secondary, 14.0),

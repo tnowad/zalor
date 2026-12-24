@@ -92,8 +92,8 @@ use media::video_viewer;
 use media::{avatar, image_viewer, qr, qr_scan, voice, voice_rec, voice_text_ui};
 use messages::{
     card_actions, forward_dialog, log_extras, log_geometry, message_log, message_parts,
-    msg_dialogs, msg_menu, msg_select, multi_actions, picker, reactions, seen_dialog, send_to,
-    speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
+    msg_dialogs, msg_menu, msg_select, multi_actions, picker, place_ui, reactions, seen_dialog,
+    send_to, speech_ui, template_card, transfer_ui, translate_ui, urgency_ui, widget_card,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use platform::files;

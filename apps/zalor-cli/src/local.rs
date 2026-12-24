@@ -282,6 +282,7 @@ impl Local {
             all.retain(|m| !timed.contains(&m.server_id));
         }
         all.sort_by_key(|m| m.ts);
+        zalor_model::fold_live_updates(&mut all);
         let all = Rc::new(all);
         *self.last.borrow_mut() = Some((id.clone(), all.clone()));
         all

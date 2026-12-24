@@ -2,6 +2,7 @@
 
 pub(super) mod jumps;
 mod link;
+pub(super) mod live_location;
 pub(super) mod msg_actions;
 #[cfg(test)]
 mod msg_actions_tests;

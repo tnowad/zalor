@@ -131,7 +131,7 @@ pub use contacts::{
     FriendRequest, Gender, GroupInvitation, Lookup, OfficialInfo, PersonCard, Relation,
     RequestSource, Resolution, Suggestion,
 };
-pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
+pub use content::{Album, ContactCard, LinkPreview, Live, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
     ConnectionState, Conversation, ConversationKind, DeliveryStatus, IncomingMessage, ListEntry,
@@ -179,7 +179,7 @@ pub use state::{
     CACHED_MESSAGES, CALL_LOG_LIMIT, CachedMessages, CallLogEntry, HISTORY_PAGE, HistoryOp,
     HistoryTarget, JumpTargets, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media, PickedPhoto,
     PickedVideo, QrLogin, QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION, SearchHit, SendState,
-    Session, Snapshot, State, VideoLoad, forwardable,
+    Session, Snapshot, State, VideoLoad, fold_live_updates, forwardable,
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
