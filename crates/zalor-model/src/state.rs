@@ -141,6 +141,8 @@ pub struct State {
     call: Option<Call>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
+    /// The call device problem being shown ([`State::call_problem`]).
+    pub(crate) call_problem: Option<crate::call::CallProblem>,
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,
@@ -1262,6 +1264,7 @@ impl State {
                 self.clear_account_data();
                 self.sync = None;
                 self.call = None;
+                self.call_problem = None;
                 self.session = Session::SignedOut;
                 self.connection = ConnectionState::Offline;
                 self.terminated = None;

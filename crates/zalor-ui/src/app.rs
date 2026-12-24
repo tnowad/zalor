@@ -16,6 +16,7 @@ use crate::attach::AttachUi;
 use crate::backup_ui::BackupStatus;
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
+use crate::call_problem;
 use crate::chat_list::ChatList;
 use crate::contacts::ContactsView;
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
@@ -1295,6 +1296,11 @@ impl UiApp {
             None => {}
         }
         self.call_bar(ui, core);
+        if let Some(problem) = core.state().call_problem()
+            && call_problem::show(ui.ctx(), problem)
+        {
+            core.state_mut().dismiss_call_problem();
+        }
         if !self.video_stage(ui, core) {
             match self.section {
                 Section::Messages | Section::Starred | Section::Todo => {

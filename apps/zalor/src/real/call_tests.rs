@@ -21,9 +21,15 @@ use zalo_call::signal::{
 use zalo_call::zrtp::{self, ControlHeader, Packet, command, msg_type};
 use zalo_call_media::device::FakeDevice;
 use zalo_call_media::{ApmConfig, PcmQueue};
-use zalor_model::{CallOutcome, CallPhase, ClientEvent, ConvId, UserId, VideoFeed, VideoSource};
+use zalor_model::{
+    CallOutcome, CallPhase, CallProblem, CallUpdate, ClientEvent, ConvId, UserId, VideoFeed,
+    VideoSource,
+};
 
-use super::{AudioGuard, AudioIo, CallDriver, CallInput, GroupInput, SignalTransport};
+use super::{
+    AUDIO_OPEN_FAILED, AudioGuard, AudioIo, CallDriver, CallInput, GroupInput, SignalTransport,
+    audio_problem, missing_devices,
+};
 use crate::video::PatternCamera;
 
 const SESS: &str = "0123456789abcdefghijklmnopqrstuvwxyzABCD";
@@ -1160,4 +1166,78 @@ async fn group_screen_share_falls_back_when_the_sfu_refuses_the_share_peer() {
     assert_eq!(rig.shares().len(), 2, "no second stop");
     rig.inputs.send(CallInput::HangUp).unwrap();
     rig.until(is_ended).await;
+}
+
+/// A computer without a microphone.
+struct NoMicAudio;
+
+impl AudioIo for NoMicAudio {
+    fn start(
+        &mut self,
+        _mic: PcmQueue,
+        _speaker: PcmQueue,
+        _errors: UnboundedSender<String>,
+    ) -> Box<dyn AudioGuard> {
+        Box::new(())
+    }
+
+    fn missing(&self) -> Option<CallProblem> {
+        missing_devices(false, true)
+    }
+}
+
+#[tokio::test]
+async fn a_call_without_a_microphone_is_not_placed() {
+    let (sink, events) = zalor_ui::event_channel();
+    let (inputs, rx) = mpsc::unbounded_channel();
+    let relay = SocketAddr::from(([127, 0, 0, 1], 9));
+    let signals = Arc::new(FakeSignals {
+        relay,
+        sfu: relay,
+        share_answer: Mutex::new(json!({})),
+        inputs: inputs.clone(),
+        sent: Mutex::new(Vec::new()),
+    });
+    let driver = CallDriver::new("imei-1".into(), sink, conv_for, NoMicAudio);
+    let task = tokio::spawn(driver.run(signals.clone(), rx));
+    inputs
+        .send(CallInput::Dial {
+            conv: conv_for("42"),
+            peer: UserId::new("42"),
+            video: false,
+        })
+        .unwrap();
+    let mut seen = None;
+    for _ in 0..100 {
+        if let Ok(e) = events.try_recv() {
+            seen = Some(e);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        matches!(
+            seen,
+            Some(ClientEvent::CallUpdate(CallUpdate::Problem {
+                problem: CallProblem::NoMicrophone,
+                refused: true,
+            }))
+        ),
+        "{seen:?}"
+    );
+    assert!(signals.ids().is_empty(), "{:?}", signals.ids());
+    task.abort();
+}
+
+#[test]
+fn only_a_device_that_does_not_open_gets_a_dialog() {
+    let open = |why: &str| audio_problem(&format!("{AUDIO_OPEN_FAILED}: {why}"));
+    assert_eq!(open("no input device"), Some(CallProblem::NoMicrophone));
+    assert_eq!(open("no output device"), Some(CallProblem::NoSpeaker));
+    assert_eq!(open("audio device: busy"), Some(CallProblem::DeviceFailed));
+    assert_eq!(audio_problem("audio device: xrun"), None);
+    assert_eq!(
+        missing_devices(false, false),
+        Some(CallProblem::NoMicrophoneNorSpeaker)
+    );
 }

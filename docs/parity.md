@@ -292,12 +292,12 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Call lines in the chat (missed, declined, duration) and call-back — ✅ — — — STR_VIDEO_CALL_CALL_BACK
 - [x] Echo cancellation, noise suppression, gain control — ✅ — — — STR_CALL_*
 - [x] Call notifications, ring in DND, pause media during calls, MPRIS, sleep inhibit — ✅ — plus for zalor — — docs/settings.md
-- [ ] Audio and video device pickers (microphone, speaker, camera, test sound) — ❌ — system default only — M — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_VIDEO_DEVICE
+- [x] Audio and video device pickers (microphone, speaker, camera) — ✅ — Settings > Calls, with the PC's "do not receive calls without a microphone / speaker" boxes; the PC page has no test sound — — STR_VIDEO_CALL_MICROPHONE, STR_VIDEO_CALL_SPEAKER_HEADER, STR_VIDEO_CALL_CAMERA
 - [ ] Hold / resume — ❌ — — S — `/api/voicecall/holdreq`, `unholdreq`
 - [ ] Voice call to video upgrade — ❌ — zalor says a voice call cannot switch to video; the wire call `requestaudio2video` is in the endpoint table — S — `/api/voicecall/requestaudio2video`; STR_CALL_NO_VALID
 - [ ] Call history page (all calls with filters and redial) — ❌ — calls only appear in their chat — M — STR_CALL_CONTENT_*; Modal VIDEO_CALL_SUGGEST
 - [ ] Peer-to-peer media — ⛔ — relay and SFU only; needs ICE-like negotiation not captured — — docs/re/calls.md
-- [ ] Call error dialogs (no microphone, no speaker, camera in use) — 🟡 — generic failure — S — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_CRASH
+- [x] Call error dialogs (no microphone, no speaker, no camera, device in use) — ✅ — a call without a microphone or speaker is not placed; a device that does not open shows a dialog — — STR_CALL_NO_MIC, STR_CALL_NO_SPEAKER, STR_CALL_NO_CAMERA, STR_CALL_CRASH
 - [ ] Meetings (Zalo Meeting / Zavi: meeting id, password, list, invitations) — ⛔ — a separate product with its own service — — STR_MEETING_*, STR_ZAVI_*
 - [ ] Add members to an ongoing 1-1 call (turns into group) — ❌ — — M — `/api/voicecall/group/adduser`
 

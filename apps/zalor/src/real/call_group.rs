@@ -243,6 +243,9 @@ impl<A: AudioIo> CallDriver<A> {
             log::info!("call: group call asked for while in a call; ignored");
             return;
         }
+        if self.refuse_for_missing_device() {
+            return;
+        }
         match input {
             GroupInput::Dial {
                 conv,

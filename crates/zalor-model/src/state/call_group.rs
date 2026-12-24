@@ -1,7 +1,9 @@
 //! Group calls, joinable calls and screen sharing in the [`State`] (`crate::call`).
 
 use super::State;
-use crate::call::{CallCommand, CallMember, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource};
+use crate::call::{
+    CallCommand, CallMember, CallProblem, CallUpdate, GroupCall, OngoingGroupCall, ScreenSource,
+};
 use crate::domain::{Call, CallPhase, ConversationKind};
 use crate::event::Command;
 use crate::ids::{ConvId, UserId};
@@ -10,6 +12,16 @@ impl State {
     /// A group call that can be joined from conversation `conv`.
     pub fn ongoing_group_call(&self, conv: &ConvId) -> Option<&OngoingGroupCall> {
         self.ongoing_calls.iter().find(|o| &o.conv == conv)
+    }
+
+    /// The call device problem to show, until [`Self::dismiss_call_problem`].
+    pub fn call_problem(&self) -> Option<CallProblem> {
+        self.call_problem
+    }
+
+    /// The user closed the device problem dialog.
+    pub fn dismiss_call_problem(&mut self) {
+        self.call_problem = None;
     }
 
     /// All joinable group calls.
@@ -212,6 +224,12 @@ impl State {
                     c.sharing = on;
                 }
             }
+            CallUpdate::Problem { problem, refused } => {
+                self.call_problem = Some(problem);
+                if refused {
+                    self.call = None;
+                }
+            }
         }
     }
 
@@ -385,6 +403,27 @@ mod tests {
             ts: Timestamp(2),
         });
         assert!(s.call().is_none());
+    }
+
+    #[test]
+    fn a_refused_call_is_dropped_and_its_problem_shown_until_dismissed() {
+        let mut s = signed_in();
+        assert!(s.start_call(&ConvId::new("u:1")).is_some());
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Problem {
+            problem: CallProblem::NoMicrophone,
+            refused: true,
+        }));
+        assert!(s.call().is_none());
+        assert_eq!(s.call_problem(), Some(CallProblem::NoMicrophone));
+        s.dismiss_call_problem();
+        assert_eq!(s.call_problem(), None);
+        // A problem during a call leaves the call running.
+        assert!(s.start_call(&ConvId::new("u:1")).is_some());
+        s.apply(ClientEvent::CallUpdate(CallUpdate::Problem {
+            problem: CallProblem::DeviceFailed,
+            refused: false,
+        }));
+        assert!(s.call().is_some());
     }
 
     #[test]

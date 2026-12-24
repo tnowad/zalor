@@ -21,6 +21,7 @@ mod banners;
 mod brand;
 mod call_bar;
 pub mod call_devices_ui;
+mod call_problem;
 mod call_text;
 mod chat_list;
 mod chat_list_menu;
