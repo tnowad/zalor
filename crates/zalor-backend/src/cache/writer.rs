@@ -398,27 +398,14 @@ impl Disk {
         }
     }
 
-    /// Puts away what the model could not apply: a message is written to the folder's
-    /// set-aside files, a conversation's cached file is renamed. Each leaves `rejected` once
-    /// that is done.
+    /// Puts away what the model could not apply, into the folder's set-aside files. Each
+    /// leaves `rejected` once it is written.
     fn set_aside_rejected(&mut self, rejected: &mut Vec<Rejected>) -> io::Result<()> {
-        while let Some(next) = rejected.first() {
+        while let Some(Rejected::Live { conv, message }) = rejected.first() {
             store::private_dir(&self.dir)?;
-            match next {
-                Rejected::Live { conv, message } => {
-                    store::keep_aside(&self.dir, conv, message)?;
-                    // A copy that a recall or a deletion has to take away again.
-                    self.forgotten.remove(conv);
-                }
-                Rejected::Cached { conv } => {
-                    let name = self.name(conv);
-                    let file = self.dir.join(&name);
-                    if fs::symlink_metadata(&file).is_ok() && !store::set_aside(&file) {
-                        return Err(io::Error::other("a chat cache file is in the way"));
-                    }
-                    self.chats.remove(&name);
-                }
-            }
+            store::keep_aside(&self.dir, conv, message)?;
+            // A copy that a recall or a deletion has to take away again.
+            self.forgotten.remove(conv);
             self.unsynced = true;
             rejected.remove(0);
         }

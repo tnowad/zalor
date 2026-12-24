@@ -209,25 +209,23 @@ impl State {
             let floor = (cached.messages.len() >= CACHED_MESSAGES)
                 .then(|| cached.messages.first().map(|m| m.ts))
                 .flatten();
-            let conv = cached.conv.clone();
-            let Some(first) = cached.messages.first() else {
-                continue;
-            };
-            let before = self.before(&conv, first);
-            let added = self.caught(&conv, &before, |s| {
-                for message in cached.messages {
-                    let id = message.server_id.clone();
-                    s.ingest(&conv, message, false);
-                    super::messaging::panic_seam(s.windows.get(&conv), &id);
+            for message in cached.messages {
+                let conv = &cached.conv;
+                let before = self.before(conv, &message);
+                let kept = message.clone();
+                let added = self.caught(conv, &before, |s| {
+                    s.ingest(conv, message, false);
+                    super::messaging::panic_seam(s.windows.get(conv), &kept.server_id);
+                });
+                if added.is_none() {
+                    self.drop_half_added(conv, &kept.server_id, before);
+                    self.reject(Rejected::Live {
+                        conv: conv.clone(),
+                        message: Box::new(kept),
+                    });
                 }
-                s.prune_window(&conv);
-            });
-            if added.is_none() {
-                // Its file is set aside whole; the server is asked for it again.
-                self.windows.remove(&cached.conv);
-                self.reject(Rejected::Cached { conv: cached.conv });
-                continue;
             }
+            self.prune_window(&cached.conv);
             // More history may exist. The first open fetches the fresh page and its cursor,
             // unless the server's chat list turns out to end at the cached newest message
             // (`restored_tip`, see `State::verify_restored_windows`).

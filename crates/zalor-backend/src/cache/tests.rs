@@ -1481,27 +1481,32 @@ fn a_message_that_panics_is_kept_aside_and_does_not_hold_the_queue_back() {
     assert!(account_paths(d.path(), "me").contains(&folder(d.path())));
 }
 
-/// A cached conversation that panics while it is restored: its file is set aside, and the next
+/// A cached message that panics while it is restored: it alone is set aside, and the next
 /// start is an ordinary one.
 #[test]
-fn a_cached_chat_that_panics_is_set_aside() {
+fn a_cached_message_that_panics_is_set_aside() {
     let d = dir("cached-panic");
     let mut snapshot = snapshot_of(&populated());
+    let mut held = 0;
     for cached in &mut snapshot.messages {
         if cached.conv == ConvId::new("g:2") {
-            cached.messages[0].body = MessageBody::Text(zalor_model::PANIC_SEAM.into());
+            let mut bad = cached.messages[0].clone();
+            bad.server_id = MsgId::new("bad");
+            bad.body = MessageBody::Text(zalor_model::PANIC_SEAM.into());
+            cached.messages.push(bad);
+            held = cached.messages.len() - 1;
         }
     }
     save(&folder(d.path()), &snapshot).unwrap();
-    let file = chat_file(d.path(), "g:2");
     let (model, _) = quiet_model();
     restore(&model, d.path()).unwrap();
     save_model(&model, d.path());
-    assert!(beside(&file, ".unreadable").exists() && !file.exists());
+    let aside = folder(d.path()).join("set-aside");
+    assert_eq!(fs::read_dir(aside).unwrap().count(), 1);
+    assert_eq!(messages_in(&loaded(d.path()), "g:2"), held);
     let (next, _) = quiet_model();
     restore(&next, d.path()).unwrap();
     assert!(next.lock().state_mut().take_rejected().is_empty());
-    assert_eq!(messages_in(&loaded(d.path()), "g:1"), 68);
 }
 
 /// A part whose parser panics counts as damaged.

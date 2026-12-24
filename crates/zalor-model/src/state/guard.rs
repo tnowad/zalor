@@ -17,19 +17,16 @@ const MAX_REJECTED: usize = 32;
 /// What could not be applied.
 #[derive(Clone, PartialEq, Eq)]
 pub enum Rejected {
-    /// A message that arrived.
+    /// A message that arrived, or one of the cache.
     Live {
         conv: ConvId,
         message: Box<IncomingMessage>,
     },
-    /// The cached messages of a conversation.
-    Cached { conv: ConvId },
 }
 
 zalo_redact::redacted_debug!(
     enum Rejected {
         Live,
-        Cached,
     }
 );
 
@@ -222,17 +219,21 @@ mod tests {
     }
 
     #[test]
-    fn a_cached_conversation_that_panics_is_left_out_and_named() {
+    fn a_cached_message_that_panics_is_the_only_one_set_aside() {
         let mut saved = signed_in();
         receive(&mut saved, incoming("1", "alice", 100, "hi"));
         let mut snapshot = saved.snapshot(10).expect("signed in");
-        snapshot.messages[0]
-            .messages
-            .push(incoming("2", "alice", 200, PANIC_SEAM));
+        snapshot.messages[0].messages.extend([
+            incoming("2", "alice", 200, PANIC_SEAM),
+            incoming("3", "alice", 300, "there"),
+        ]);
         let mut s = State::new();
         s.apply(ClientEvent::Restored(Box::new(snapshot)));
         assert!(s.conversations.contains_key(&conv("a")), "the row stays");
-        assert!(!s.windows.contains_key(&conv("a")));
-        assert!(matches!(&s.take_rejected()[..], [Rejected::Cached { .. }]));
+        assert_eq!(state_of_a(&s).1.len(), 2);
+        assert!(
+            matches!(&s.take_rejected()[..], [Rejected::Live { message, .. }]
+                if message.server_id.as_str() == "2")
+        );
     }
 }
