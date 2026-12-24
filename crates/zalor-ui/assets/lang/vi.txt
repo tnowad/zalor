@@ -2987,7 +2987,3 @@ export.video = Video
 export.voice = Tin nhắn thoại
 export.file = File
 export.sticker = Sticker
-widget.load_from = Tải thẻ từ {host}
-widget.picture_from = Ảnh từ {host}, nhấn để tải
-editor.too_large = Ảnh quá lớn nên không sửa được: {size}
-widget.shortened = Thẻ này đã được rút ngắn
