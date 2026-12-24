@@ -846,7 +846,7 @@ pub fn mode_picker(ui: &mut Ui, state: &State) -> Option<UserMode> {
             ),
             (UserMode::Busy, "myprofile.mode_busy", p.error),
         ] {
-            let text = RichText::new(format!("\u{25CF} {}", t(key)));
+            let text = RichText::new(format!("\u{2022} {}", t(key)));
             let text = if current == mode {
                 text.color(colour)
             } else {

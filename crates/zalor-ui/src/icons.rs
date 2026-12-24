@@ -74,6 +74,7 @@ pub const LIST_CHECKS: &str = "\u{EADC}";
 pub const MAGNIFYING_GLASS_PLUS: &str = "\u{E310}";
 pub const MAGNIFYING_GLASS_MINUS: &str = "\u{E30E}";
 pub const ARROW_SQUARE_OUT: &str = "\u{E5DE}";
+pub const SQUARES_FOUR: &str = "\u{E464}";
 pub const FLOPPY_DISK: &str = "\u{E248}";
 pub const WAVEFORM: &str = "\u{E802}";
 pub const ARROW_BEND_UP_LEFT: &str = "\u{E024}";
@@ -162,6 +163,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("MAGNIFYING_GLASS_PLUS", MAGNIFYING_GLASS_PLUS),
     ("MAGNIFYING_GLASS_MINUS", MAGNIFYING_GLASS_MINUS),
     ("ARROW_SQUARE_OUT", ARROW_SQUARE_OUT),
+    ("SQUARES_FOUR", SQUARES_FOUR),
     ("FLOPPY_DISK", FLOPPY_DISK),
     ("WAVEFORM", WAVEFORM),
     ("ARROW_BEND_UP_LEFT", ARROW_BEND_UP_LEFT),

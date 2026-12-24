@@ -78,7 +78,7 @@ impl FilterRow {
         };
         let mut clear = false;
         ui.horizontal(|ui| {
-            let response = ui.menu_button(format!("{label}  \u{25be}"), |ui| {
+            let response = ui.menu_button(format!("{label}  {}", crate::icons::CARET_DOWN), |ui| {
                 ui.set_min_width(220.0);
                 ui.label(t("search.from_date"));
                 ui.text_edit_singleline(&mut self.from_text);
@@ -121,7 +121,7 @@ impl FilterRow {
             }
             if active
                 && ui
-                    .small_button("\u{2715}")
+                    .small_button(crate::icons::X)
                     .on_hover_text(t("search.clear"))
                     .clicked()
             {

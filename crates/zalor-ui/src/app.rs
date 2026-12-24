@@ -2207,8 +2207,15 @@ impl UiApp {
     }
 
     fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
-        // The nav column has one working entry so far; narrow windows go straight to it.
-        if !mode.single_pane() && !self.prefs.sidebar_collapsed {
+        // Without the nav column (narrow windows, a folded sidebar) its entries sit above the page.
+        let column = !mode.single_pane() && !self.prefs.sidebar_collapsed;
+        if !column {
+            let fill = crate::theme::palette(ui).surface;
+            egui::Panel::top("zalor-contacts-tabs")
+                .frame(egui::Frame::new().fill(fill).inner_margin(6))
+                .show(ui, |ui| self.contacts.tabs(ui, core.state()));
+        }
+        if column {
             let panel = self.left_column(ui, "zalor-left-column", mode);
             let width = panel
                 .show(ui, |ui| {

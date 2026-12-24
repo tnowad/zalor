@@ -115,6 +115,11 @@ impl ProfileDialog {
         }
         ui.add_space(12.0);
 
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| {
+                // The cover above spans the card; what follows keeps a gutter.
+                ui.set_width(ui.available_width());
         // What the person shares.
         let birthday = contacts
             .birthday(&user)
@@ -190,7 +195,8 @@ impl ProfileDialog {
             .map(|c| c.special);
         let official = details.and_then(|d| d.official.as_ref());
         if official.is_some() || matches!(special, Some(SpecialChat::Official { .. })) {
-            let verified = matches!(special, Some(SpecialChat::Official { verified: true }));
+                    let verified =
+                        matches!(special, Some(SpecialChat::Official { verified: true }));
             return official_body(
                 ui, state, &user, &name, avatar_url, official, verified, actions,
             );
@@ -321,6 +327,8 @@ impl ProfileDialog {
         }
         ui.add_space(12.0);
         close
+            })
+            .inner
     }
 }
 

@@ -3333,20 +3333,37 @@ fn paint_file_card(
                     }
                     Some(_) if !cloud && !a.folder => {
                         match parts::expiry_note(m.ts, a.size, crate::time_fmt::now()) {
-                            Some(note) => format!("{detail} · {note}"),
+                            // A narrow card keeps the date and drops the size.
+                            Some(note) => {
+                                let both = format!("{detail} · {note}");
+                                let font = theme::regular(13.0);
+                                let wide = painter
+                                    .layout_no_wrap(both.clone(), font, p.text_secondary)
+                                    .size()
+                                    .x;
+                                if wide > text_width { note } else { both }
+                            }
                             None => detail,
                         }
                     }
                     _ => detail,
                 }
             });
-        let detail = painter.text(
-            Pos2::new(text_left, rect.max.y - 4.0),
-            Align2::LEFT_BOTTOM,
-            line,
-            theme::regular(13.0),
+        let job = |size: f32| {
+            egui::text::LayoutJob::simple_singleline(
+                line.clone(),
+                theme::regular(size),
             p.text_secondary,
-        );
+            )
+        };
+        // A line a little too long for a narrow card is set smaller before it is cut.
+        let fits = painter.layout_job(job(13.0)).size().x <= text_width;
+        let mut job = job(if fits { 13.0 } else { 11.0 });
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+        let line = painter.layout_job(job);
+        let detail =
+            Align2::LEFT_BOTTOM.anchor_size(Pos2::new(text_left, rect.max.y - 4.0), line.size());
+        painter.galley(detail.min, line, p.text_secondary);
         if cloud {
             paint_in_cloud(painter, detail, text_left + text_width, p.text_secondary);
         } else if a

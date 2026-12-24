@@ -1111,8 +1111,10 @@ fn toolbar(
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_size(egui::vec2(width, TOOLBAR_HEIGHT));
-            ui.spacing_mut().item_spacing.x = 44.0 - B;
-            ui.add_space(8.0 - (44.0 - B) / 2.0);
+            // Closer together when a narrow window cannot hold all ten at that pitch.
+            let gap = ((width - 16.0 - 10.0 * B) / 9.0).clamp(0.0, 44.0 - B);
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_space((8.0 - gap / 2.0).max(0.0));
             let button = thin(ui, crate::icons::STICKER, t("composer.stickers"), false);
             if button.clicked() {
                 picker.tab = crate::emoji_picker::Tab::Sticker;

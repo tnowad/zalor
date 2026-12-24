@@ -117,8 +117,11 @@ impl Selection {
                 done = true;
             }
         });
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(12, 0))
+            .show(ui, |ui| {
+                ui.spacing_mut().item_spacing.y = 4.0;
         ui.horizontal_wrapped(|ui| {
-            ui.add_space(12.0);
             if ui
                 .add_enabled(any, egui::Button::new(t("list.mark_read")))
                 .clicked()
@@ -179,6 +182,7 @@ impl Selection {
                 self.silent = false;
             }
         });
+            });
         ui.add_space(4.0);
         if done {
             self.cancel();
@@ -238,7 +242,9 @@ impl Selection {
             modal::show(ctx, "zalor-select-confirm", t(title), 380.0, true, |ui| {
                 let p = theme::palette(ui);
                 let mut answer = None;
-                ui.add_space(12.0);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| {
                 ui.add(egui::Label::new(message).wrap());
                 if confirm == Confirm::Leave {
                     ui.checkbox(silent, t("select.leave_silent"));
@@ -246,7 +252,8 @@ impl Selection {
                 ui.add_space(8.0);
                 ui.horizontal(|ui| {
                     let button =
-                        egui::Button::new(RichText::new(t(ok)).color(p.on_primary)).fill(p.badge);
+                                egui::Button::new(RichText::new(t(ok)).color(p.on_primary))
+                                    .fill(p.badge);
                     if ui.add(button).clicked() {
                         answer = Some(true);
                     }
@@ -254,7 +261,7 @@ impl Selection {
                         answer = Some(false);
                     }
                 });
-                ui.add_space(8.0);
+                    });
                 answer
             });
         match answer {
@@ -314,9 +321,9 @@ impl Selection {
             380.0,
             true,
             |ui| {
-                ui.add_space(12.0);
-                ui.add(egui::Label::new(text).wrap());
-                ui.add_space(12.0);
+                egui::Frame::new()
+                    .inner_margin(egui::Margin::same(16))
+                    .show(ui, |ui| ui.add(egui::Label::new(text).wrap()));
             },
         );
         if closed {

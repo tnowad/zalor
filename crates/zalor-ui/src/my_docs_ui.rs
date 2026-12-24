@@ -209,9 +209,15 @@ impl MyDocs {
         );
         ui.add_space(6.0);
         let gap = 12.0;
-        let width = ((ui.available_width() - 3.0 * gap) / 4.0).max(80.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
+        // Four in a row, two rows of two when narrow.
+        let per_row = if ui.available_width() < 520.0 {
+            2.0
+        } else {
+            4.0
+        };
+        let width = ((ui.available_width() - (per_row - 1.0) * gap) / per_row).floor();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
             for kind in DocKind::MEDIA {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
@@ -317,7 +323,7 @@ impl MyDocs {
     fn view_buttons(&mut self, ui: &mut Ui) {
         // Right to left: the grid button first.
         for (view, key, glyph) in [
-            (DocView::Grid, "docs.view_grid", "\u{25A6}"),
+            (DocView::Grid, "docs.view_grid", crate::icons::SQUARES_FOUR),
             (DocView::List, "docs.view_list", "\u{2630}"),
         ] {
             let active = self.view == view;
@@ -394,7 +400,12 @@ impl MyDocs {
         let p = theme::palette(ui);
         let width = ui.available_width();
         // Columns: check + thumb 56, name flexible, size 110, conversation 160, date 140.
-        let (size_w, conv_w, date_w) = (110.0, 160.0, 140.0);
+        // Narrow windows drop the conversation and the date, so the name keeps its room.
+        let (size_w, conv_w, date_w) = if width < 620.0 {
+            (90.0, 0.0, 0.0)
+        } else {
+            (110.0, 160.0, 140.0)
+        };
         let name_w = (width - 56.0 - size_w - conv_w - date_w).max(80.0);
         let (head, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
         let mut x = head.min.x + 56.0;
@@ -404,6 +415,9 @@ impl MyDocs {
             ("docs.col_conv", conv_w, false),
             ("docs.col_date", date_w, true),
         ] {
+            if w <= 0.0 {
+                continue;
+            }
             let (pos, align) = if right {
                 (
                     egui::pos2(x + w - 12.0, head.center().y),
@@ -443,18 +457,15 @@ impl MyDocs {
             paint_thumb(ui, state, item, thumb, 4.0);
             let mut x = rect.min.x + 56.0;
             let cy = rect.center().y;
-            let name = file_name(item);
-            let shown = ui.painter().layout(
-                name,
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                file_name(item),
                 egui::FontId::proportional(13.0),
                 p.text,
-                name_w - 12.0,
             );
-            ui.painter().galley(
-                egui::pos2(x, cy - shown.size().y.min(16.0) / 2.0),
-                shown,
-                p.text,
-            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 12.0);
+            let shown = ui.painter().layout_job(job);
+            ui.painter()
+                .galley(egui::pos2(x, cy - shown.size().y / 2.0), shown, p.text);
             x += name_w;
             ui.painter().text(
                 egui::pos2(x + size_w - 12.0, cy),
@@ -468,25 +479,27 @@ impl MyDocs {
                 p.text,
             );
             x += size_w;
-            let conv = ui.painter().layout(
-                conv_name.to_owned(),
-                egui::FontId::proportional(13.0),
-                p.text_secondary,
-                conv_w - 12.0,
-            );
-            ui.painter().galley(
-                egui::pos2(x, cy - conv.size().y.min(16.0) / 2.0),
-                conv,
-                p.text_secondary,
-            );
-            x += conv_w;
-            ui.painter().text(
-                egui::pos2(x + date_w - 12.0, cy),
-                Align2::RIGHT_CENTER,
-                date_text(item),
-                egui::FontId::proportional(13.0),
-                p.text_secondary,
-            );
+            if conv_w > 0.0 {
+                let conv = ui.painter().layout(
+                    conv_name.to_owned(),
+                    egui::FontId::proportional(13.0),
+                    p.text_secondary,
+                    conv_w - 12.0,
+                );
+                ui.painter().galley(
+                    egui::pos2(x, cy - conv.size().y.min(16.0) / 2.0),
+                    conv,
+                    p.text_secondary,
+                );
+                x += conv_w;
+                ui.painter().text(
+                    egui::pos2(x + date_w - 12.0, cy),
+                    Align2::RIGHT_CENTER,
+                    date_text(item),
+                    egui::FontId::proportional(13.0),
+                    p.text_secondary,
+                );
+            }
             if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
