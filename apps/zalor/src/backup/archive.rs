@@ -17,7 +17,10 @@ use base64::engine::general_purpose::STANDARD;
 use rand_core::{OsRng, RngCore};
 use serde::{Deserialize, Serialize};
 
-use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR};
+use super::{
+    CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR, MY_STICKERS_DIR,
+    OWN_STICKERS_DIR,
+};
 
 const ARCHIVE_FORMAT: &str = "zalor-backup";
 const ARCHIVE_VERSION: u32 = 1;
@@ -53,6 +56,8 @@ pub fn place_of(name: &str) -> Option<Place> {
         .or_else(|| name.strip_prefix(PREFS_DIR))
         .or_else(|| name.strip_prefix(DRAFTS_DIR))
         .or_else(|| name.strip_prefix(HISTORY_DIR))
+        .or_else(|| name.strip_prefix(MY_STICKERS_DIR))
+        .or_else(|| name.strip_prefix(OWN_STICKERS_DIR))
         .or_else(|| name.strip_prefix(MESSAGES_DIR))?
         .strip_prefix('/')?
         .strip_suffix(".json")?;

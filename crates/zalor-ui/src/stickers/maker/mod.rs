@@ -35,6 +35,13 @@ const PREVIEW: f32 = 96.0;
 const CHECK: f32 = 12.0;
 /// What of the window's height is not the canvas's.
 const CHROME: f32 = 300.0;
+/// The same with the picture beside its tools: the title, the buttons and the margins.
+const CHROME_BESIDE: f32 = 170.0;
+/// The dialog's width, and with the picture beside its tools.
+const WIDTH: f32 = 420.0;
+const WIDE: f32 = 660.0;
+/// A window lower than this and wide enough for [`WIDE`] shows the two side by side.
+const LOW: f32 = 480.0;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 enum Tool {
@@ -249,14 +256,16 @@ impl Maker {
     pub fn show(&mut self, ctx: &Context) -> Output {
         self.poll(ctx);
         let mut out = Output::default();
+        let window = ctx.content_rect().size();
+        let beside = window.y < LOW && window.x >= WIDE;
         let (choice, closed) = modal::show_form(
             ctx,
             "zalor-sticker-maker",
             t("maker.title"),
-            420.0,
+            if beside { WIDE } else { WIDTH },
             true,
             self,
-            |ui, me| me.body(ui),
+            |ui, me| me.body(ui, beside),
             |ui, me| {
                 let ready = matches!(&me.stage, Stage::Editing(e) if !e.empty);
                 Footer::new(t("maker.save")).enabled(ready).show(ui)
@@ -283,14 +292,14 @@ impl Maker {
         out
     }
 
-    fn body(&mut self, ui: &mut Ui) {
+    fn body(&mut self, ui: &mut Ui, beside: bool) {
         let p = theme::palette(ui);
         egui::Frame::new()
             .inner_margin(egui::Margin::symmetric(crate::tokens::pad::XL, 0))
             .show(ui, |ui| {
                 ui.add_space(space::L);
                 match &mut self.stage {
-                    Stage::Editing(e) => editor(ui, e),
+                    Stage::Editing(e) => editor(ui, e, beside),
                     Stage::Reading(_) => loading::show(ui, Some(t("maker.loading"))),
                     stage => {
                         ui.vertical_centered(|ui| {
@@ -315,7 +324,29 @@ impl Maker {
     }
 }
 
-fn editor(ui: &mut Ui, e: &mut Editing) {
+fn editor(ui: &mut Ui, e: &mut Editing, beside: bool) {
+    if beside {
+        ui.horizontal_top(|ui| {
+            let half = (ui.available_width() - space::XL) / 2.0;
+            ui.allocate_ui(vec2(half, 0.0), |ui| {
+                ui.set_width(half);
+                canvas(ui, e, CHROME_BESIDE);
+            });
+            ui.add_space(space::XL);
+            ui.vertical(|ui| {
+                chooser(ui, e);
+                controls(ui, e);
+            });
+        });
+    } else {
+        chooser(ui, e);
+        canvas(ui, e, CHROME);
+        controls(ui, e);
+    }
+}
+
+/// The tool, and what to do with it.
+fn chooser(ui: &mut Ui, e: &mut Editing) {
     let p = theme::palette(ui);
     let tools = [
         (Tool::Crop, t("maker.crop")),
@@ -331,7 +362,9 @@ fn editor(ui: &mut Ui, e: &mut Editing) {
     });
     ui.add(egui::Label::new(RichText::new(hint).size(text::SMALL).color(p.text_secondary)).wrap());
     ui.add_space(space::S);
-    canvas(ui, e);
+}
+
+fn controls(ui: &mut Ui, e: &mut Editing) {
     ui.add_space(space::M);
     match e.tool {
         Tool::Crop => {}
@@ -409,12 +442,12 @@ fn checks(ui: &Ui, rect: Rect) {
     }
 }
 
-fn canvas(ui: &mut Ui, e: &mut Editing) {
+fn canvas(ui: &mut Ui, e: &mut Editing, chrome: f32) {
     if std::mem::take(&mut e.canvas_stale) {
         upload(ui.ctx(), &mut e.canvas, "sticker-maker", &e.image);
     }
     let (w, h) = (e.image.width() as f32, e.image.height() as f32);
-    let room = (ui.ctx().content_rect().height() - CHROME).max(140.0);
+    let room = (ui.ctx().content_rect().height() - chrome).max(140.0);
     let scale = (ui.available_width() / w).min(room / h);
     let size = vec2(w * scale, h * scale);
     let (row, _) = ui.allocate_exact_size(vec2(ui.available_width(), size.y), Sense::hover());

@@ -80,7 +80,7 @@ fn matching<'a>(packs: &'a [StickerPack], filter: &str) -> Vec<&'a StickerPack> 
 }
 
 /// Below this width the own packs' buttons go under the name.
-const NARROW: f32 = 420.0;
+const NARROW: f32 = 480.0;
 /// One of the person's own stickers in the grid.
 const OWN_CELL: f32 = 96.0;
 

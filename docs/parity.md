@@ -125,7 +125,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
 - [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — 🟡 — "File is expired" / "Voice message expired" without a download button once a download answers 404; "Available on device" on a file saved, opened or fetched ahead, kept across runs; no "Automatically downloading" label; zCloud states are paid-only — S — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
 - [x] Expired photo / video placeholder ("content unavailable on this device") — ✅ — once a fetch answers 404/410: "Photo unavailable" / "Video unavailable on device" with the explanation on hover; known only after the first try (`zalor-model/src/state/media/files.rs`) — — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
-- [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack — — `chat.sticker`; docs/re/sticker.md
+- [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack; paused with "reduce motion" or the pause button — — `chat.sticker`; docs/re/sticker.md
 - [x] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — ✅ — a click on a received sticker or a sticker-set card opens the pack dialog — — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
 - [x] Link preview card (title, description, thumb, site) — ✅ — `recommened.link` — — `chat.recommended`
 - [ ] YouTube / Zing MP3 / SoundCloud inline preview player — ❌ — shown as a plain card that opens the browser; these sites only play in their own web player (an iframe in the PC), and zalor embeds no browser engine — M — STR_SETTING_MSG_YOUTUBE @8642340
@@ -169,7 +169,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Bank account management (edit, delete, default account) — ✅ — on the locally saved accounts (zalor writes none to the server); the default one is preselected and cannot be deleted while there are others — — STR_BANK_ACCOUNT_DELETE_CONFIRM
 - [x] Stickers and sticker suggestions while typing — ✅ — `conversation/composer/sticker_suggest.rs` — — — STR_SETTINGS_STICKER_SUGGEST @8664169; `/api/message/sticker/suggest/*`
 - [x] Emoji picker and emoticon shortcuts (`:)`, `/-heart`) — ✅ — `composer/emoji_picker.rs` — — — STR_EMOTICON_TT; Modal EMOJI_SETTING
-- [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor — — `/api/message/giphy/*`; STR_GIF_RECENT
+- [x] GIF picker (Giphy trending and search) — ✅ — unverified on the wire (docs/re/gif.md); the PC tab uses neither Guggy nor Tenor; favourites and recents kept on this device — — `/api/message/giphy/*`; STR_GIF_RECENT
+- [x] Own stickers from a picture — ✅ — zalor's own: made, kept and backed up on this device, sent as a picture (no documented sticker form) — — docs/re/sticker.md
 - [ ] AI stickers and personalized sticker pack — 🟡 — the personalized pack list is read and saved by "My stickers"; the AI sticker panel is not built — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
 - [ ] Send a location — ⛔ — Zalo PC cannot share a location either: it only receives and forwards `chat.location.new` — — STR_LOCATION_OF; msgType `chat.location.new`
 - [x] Send a voice message (record) — ✅ — PC has no recorder, the flow is zalor's own; unverified on the wire — — STR_VOICE_MESSAGE; `/api/message/voice/upload`

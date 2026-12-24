@@ -10,7 +10,10 @@ use zalor_ui::AccountPrefs;
 use zalor_ui::account_prefs::{DIR as PREFS_DIR, FIELDS};
 
 use super::history::History;
-use super::{CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR};
+use super::{
+    CACHE_DIR, CACHE_FILE, DRAFTS_DIR, HISTORY_DIR, HISTORY_FILE, MESSAGES_DIR, MY_STICKERS_DIR,
+    OWN_STICKERS_DIR,
+};
 use crate::settings::Settings;
 
 const SETTINGS_FILE: &str = "settings.json";
@@ -18,8 +21,15 @@ const SETTINGS_FILE: &str = "settings.json";
 const MAX_REACTION_CHARS: usize = 8;
 
 /// The per-account folders an archive holds, and where each keeps the file of `uid`.
-pub fn account_files(uid: &str) -> [String; 3] {
-    [CACHE_DIR, DRAFTS_DIR, HISTORY_DIR].map(|dir| format!("{dir}/{uid}.json"))
+pub fn account_files(uid: &str) -> [String; 5] {
+    [
+        CACHE_DIR,
+        DRAFTS_DIR,
+        HISTORY_DIR,
+        MY_STICKERS_DIR,
+        OWN_STICKERS_DIR,
+    ]
+    .map(|dir| format!("{dir}/{uid}.json"))
 }
 
 fn cache_owner(bytes: &[u8]) -> Option<String> {
@@ -72,7 +82,7 @@ pub struct Scoped {
 pub fn scope(files: Vec<(String, Vec<u8>)>, uid: &str) -> Scoped {
     let mut scoped = Scoped::default();
     let own = account_files(uid);
-    let [own_cache, _, own_history] = &own;
+    let [own_cache, _, own_history, ..] = &own;
     let mut legacy_cache = None;
     let mut legacy_history = History::default();
     let own_prefs = prefs_file(uid);

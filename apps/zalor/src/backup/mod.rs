@@ -13,7 +13,8 @@
 //!    claims it in Settings. It is never deleted unless its messages are first saved elsewhere.
 //! 2. **Export and restore zalor's own data**, of the signed-in account only
 //!    ([`scope`]): its chat cache (`chat-cache/<uid>.json`), imported history,
-//!    composer drafts (`drafts/<uid>.json`), when asked the message history
+//!    composer drafts (`drafts/<uid>.json`), own stickers and what is kept with them
+//!    (`own-stickers/<uid>.json`, `my-stickers/<uid>.json`), when asked the message history
 //!    (`message-history/<uid>.json`, the newest [`HISTORY_BUDGET`] bytes), its mutes and the like (`accounts/<uid>.json`) and
 //!    `settings.json` without other accounts' parts,
 //!    in one gzip-compressed JSON file ([`write_archive`](archive::write_archive), [`read_archive`](archive::read_archive)). An archive of an
@@ -47,6 +48,10 @@ pub(crate) const CACHE_DIR: &str = "chat-cache";
 /// The per-account composer drafts ([`crate::real`]'s `draft_store`): unlike the derived caches
 /// they cannot be rebuilt, so the archive holds them.
 pub(crate) const DRAFTS_DIR: &str = "drafts";
+/// The person's GIF favourites, hidden sticker sets and the like ([`crate::real`]'s
+/// `my_stickers`), and the pictures of the stickers they made: neither can be rebuilt.
+pub(crate) const MY_STICKERS_DIR: &str = "my-stickers";
+pub(crate) const OWN_STICKERS_DIR: &str = "own-stickers";
 /// The message history's name in an archive (`message-history/<uid>.json`). On disk it is a
 /// folder of its own, so this entry is read and restored through [`crate::cache::history`].
 pub(crate) const MESSAGES_DIR: &str = "message-history";

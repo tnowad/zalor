@@ -2,6 +2,18 @@
 
 ## Unreleased
 
+### Stickers and GIFs
+- Make a sticker from a picture: crop, remove a background by colour or by hand, add a white
+  outline. It is kept on this device per account, is in the backup, and is sent as a picture.
+- Hide sticker sets on this device.
+- The sticker search also finds stickers already loaded, with or without Vietnamese marks. In
+  an encrypted chat, typed words go to Zalo only on Enter or "Search Zalo".
+- GIF favourites and recently sent GIFs, a note that a GIF search goes to Zalo, and a button to
+  pause animations (follows "reduce motion" until pressed).
+- Favourite stickers are no longer lost by "clear cache".
+- Sticker animations are not restarted after the window was idle, and are not redrawn while the
+  window is hidden.
+
 ### Media
 - Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
   to save, forward or delete for you, and lists the chat's largest files.
