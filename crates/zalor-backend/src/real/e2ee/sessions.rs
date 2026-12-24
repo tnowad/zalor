@@ -31,6 +31,18 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
             }
         }
         SessionControl::Enable if !item.ignore => learn_peer(live, &item.data, None),
+        // A group's sender key or downgrade says which way the group is, also to a computer
+        // that has no keys of its own.
+        SessionControl::GroupInit => {
+            if let Some(g) = &item.group_id {
+                group::learn(live, g);
+            }
+        }
+        SessionControl::Other if item.cmd == i64::from(cmd::DOWNGRADE_E2EE_GROUP) => {
+            if let Some(g) = &item.thread_id {
+                group::downgraded(live, g);
+            }
+        }
         SessionControl::Init | SessionControl::Ack if item.uid_from != live.uid => {
             learn_peer(live, &item.uid_from, Some(item.device));
         }
@@ -73,12 +85,6 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
                 group::on_sender_key(&live, &item).await;
                 done(&live, &item).await;
             }));
-        }
-        SessionControl::Other if item.cmd == i64::from(cmd::DOWNGRADE_E2EE_GROUP) => {
-            if let Some(g) = &item.thread_id {
-                group::downgraded(&live, g);
-            }
-            spawn(Box::pin(async move { done(&live, &item).await }));
         }
         SessionControl::Disable | SessionControl::Enable | SessionControl::Other => {
             if control == SessionControl::Other {
