@@ -129,9 +129,13 @@ type OwnArt = Arc<std::sync::Mutex<HashMap<char, Option<TextureHandle>>>>;
 
 /// The texture of zalor's own picture of `c`.
 fn own(ctx: &Context, c: char) -> Option<TextureHandle> {
-    let cache: OwnArt =
-        ctx.data_mut(|d| d.get_temp_mut_or_default::<OwnArt>(Id::unique("zalor-emoji-own-art")).clone());
-    let mut cache = cache.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let cache: OwnArt = ctx.data_mut(|d| {
+        d.get_temp_mut_or_default::<OwnArt>(Id::unique("zalor-emoji-own-art"))
+            .clone()
+    });
+    let mut cache = cache
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     cache
         .entry(c)
         .or_insert_with(|| {

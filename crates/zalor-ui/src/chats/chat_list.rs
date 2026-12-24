@@ -115,6 +115,8 @@ pub struct ChatList {
     pub(crate) favorites: Arc<std::collections::BTreeSet<String>>,
     /// The conversation to mark or unmark, until the window takes it.
     favorite_toggle: Option<ConvId>,
+    /// The conversation to give a window of its own, until the window takes it.
+    window_wanted: Option<ConvId>,
     /// The settings page picked from the search, until the window takes it.
     open_settings: Option<crate::dialogs::Page>,
     /// The number "Find friend via phone number" was clicked for, until the window takes it.
@@ -425,6 +427,9 @@ impl ChatList {
                             if menu.favorite.is_some() {
                                 self.favorite_toggle = menu.favorite.take();
                             }
+                            if menu.window.is_some() {
+                                self.window_wanted = menu.window.take();
+                            }
                             if let Some(first) = menu.select.take() {
                                 self.select.start(first);
                             }
@@ -512,6 +517,10 @@ impl ChatList {
 
     pub(crate) fn take_favorite_toggle(&mut self) -> Option<ConvId> {
         self.favorite_toggle.take()
+    }
+
+    pub(crate) fn take_window_wanted(&mut self) -> Option<ConvId> {
+        self.window_wanted.take()
     }
 
     pub(crate) fn take_open_settings(&mut self) -> Option<crate::dialogs::Page> {

@@ -187,6 +187,23 @@ mod tests {
             },
             suggest_mentions: false,
             avatar_background: true,
+            access: zalor_ui::AccessPrefs {
+                keys: zalor_ui::keymap::Keys(
+                    [(
+                        "palette".to_owned(),
+                        zalor_ui::keymap::KeyChord {
+                            command: true,
+                            mac_ctrl: false,
+                            alt: false,
+                            shift: false,
+                            key: "J".to_owned(),
+                        },
+                    )]
+                    .into(),
+                ),
+                high_contrast: true,
+                reduce_motion: true,
+            },
             screenshot_keys: {
                 let mut keys = zalor_ui::screenshot_keys::ShotKeys::default();
                 keys.capture.key = 'Q';

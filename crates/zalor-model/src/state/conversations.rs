@@ -186,6 +186,13 @@ impl State {
         self.unread_marks.clear();
     }
 
+    /// The user looks at `conv` in a window beside the main one (`None`: at no such window).
+    /// What arrives there counts as read, as in the open conversation of the main window.
+    pub fn set_watched(&mut self, conv: Option<ConvId>) -> Vec<Command> {
+        self.watched.clone_from(&conv);
+        conv.map_or_else(Vec::new, |conv| self.mark_conversation_read(&conv))
+    }
+
     /// The window became attended (shown and focused) or stopped being so. Coming back clears the
     /// open conversation's unread count and returns the read receipt for it, if one is due.
     pub fn set_attended(&mut self, attended: bool) -> Vec<Command> {

@@ -10,7 +10,9 @@ mod desktop;
 use desktop::{counted_unread, counted_unread_with, left_out};
 use desktop::{discard_copies, send_snapshot};
 mod actions;
+mod announce;
 pub(crate) mod frame_stats;
+pub mod keymap;
 pub(crate) mod lifecycle;
 pub(crate) mod model;
 mod screens;
@@ -51,7 +53,7 @@ use crate::noti_center::{NotiAction, NotiCenter};
 use crate::rail::{self, RailAction, Section};
 use crate::send_to::{SendToDialog, SendToOutcome};
 use crate::settings_ui::SettingsState;
-use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus, SystemAppearance};
+use crate::shell::{Desktop, LaunchIntent, ShellRequest, ShellStatus};
 use crate::shortcuts::Action;
 use crate::starred_list::{StarAction, StarredList};
 use crate::video_view::VideoView;
@@ -114,6 +116,7 @@ impl WindowSpec {
 
 mod back;
 mod leave;
+mod popout;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
 pub(crate) use back::plain_escape;
@@ -197,8 +200,8 @@ pub struct UiApp {
     mutes_known: crate::mute::MuteList,
     /// What of the preferences the egui context shows now, so a change is applied once.
     applied_theme: Option<(ThemeChoice, Option<bool>)>,
-    /// The accent colour the visuals carry now (`None` accent: the default one).
-    applied_accent: Option<SystemAppearance>,
+    /// The accent colour, contrast and motion the visuals carry now.
+    applied_look: Option<(Option<[u8; 3]>, bool, bool)>,
     /// The app supplied preferences (or the user changed them): apply them to the process.
     prefs_live: bool,
     applied_language: Option<Lang>,
@@ -233,6 +236,12 @@ pub struct UiApp {
     /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
     desktop: Option<Desktop>,
     started: bool,
+    /// What screen readers are told.
+    announcer: announce::Announcer,
+    /// Conversations in windows of their own.
+    popouts: popout::Popouts,
+    /// The command palette (Ctrl+K).
+    palette: crate::palette::Palette,
     last_status: Option<ShellStatus>,
     /// The tray's unread figures, kept until the model or the mutes change.
     counted: Option<desktop::Counted>,
@@ -337,7 +346,7 @@ impl UiApp {
             reported_app_prefs: AppPrefs::default(),
             mutes_known: crate::mute::MuteList::default(),
             applied_theme: None,
-            applied_accent: None,
+            applied_look: None,
             prefs_live: false,
             applied_language: None,
             settings_page: SettingsState::default(),
@@ -369,6 +378,9 @@ impl UiApp {
             settings_asked: false,
             desktop: None,
             started: false,
+            announcer: announce::Announcer::default(),
+            popouts: popout::Popouts::default(),
+            palette: crate::palette::Palette::default(),
             last_status: None,
             counted: None,
             pending: Vec::new(),
@@ -522,9 +534,15 @@ impl UiApp {
             self.applied_theme = Some(theme);
             ctx.set_theme(theme.0.preference_with(theme.1));
         }
-        if self.applied_accent.map(|a| a.accent) != Some(system.accent) {
-            self.applied_accent = Some(system);
-            crate::theme::apply_accent(ctx, system.accent);
+        let access = &self.app_prefs.access;
+        let look = (
+            system.accent,
+            access.high_contrast || system.high_contrast == Some(true),
+            access.reduce_motion || system.reduced_motion == Some(true),
+        );
+        if self.applied_look != Some(look) {
+            self.applied_look = Some(look);
+            crate::look::apply(ctx, look.0, look.1, look.2);
         }
         let lang = self.app_prefs.effective_language();
         if self.applied_language != Some(lang) {
@@ -651,8 +669,15 @@ impl UiApp {
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.open_held(&mut core);
+            self.keep_popouts_apart(&mut core);
             self.main_screen(ui, &mut core);
+            let now = time_fmt::now().millis();
+            self.announcer.show(ui, &core, &self.app_prefs.mutes, now);
+            self.show_popouts(ui.ctx(), &mut core);
         } else {
+            self.popouts.close_all();
+            self.announcer.clear();
+            core.set_watched(None);
             self.signed_out_screen(ui, &mut core);
         }
         self.expired_prompt(ui.ctx(), &mut core);
@@ -697,6 +722,7 @@ impl UiApp {
         crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
         crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
+        crate::keymap::set(ui.ctx(), &self.app_prefs.access.keys);
         crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
             self.app_prefs.sheet_paste = mode;
@@ -864,6 +890,8 @@ impl UiApp {
     fn forget_previous_account(&mut self) {
         self.conversation = ConversationView::default();
         self.chat_list = ChatList::default();
+        self.palette = crate::palette::Palette::default();
+        self.popouts.close_all();
         self.contacts = ContactsView::default();
         self.info = InfoPanel::default();
         self.starred = StarredList::default();

@@ -14,9 +14,7 @@ impl UiApp {
         for action in crate::shortcuts::poll(ui.ctx()) {
             self.run_shortcut(&ui.ctx().clone(), core, action);
         }
-        if ui.input_mut(|i| i.consume_shortcut(&layout::SIDEBAR_SHORTCUT)) {
-            self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
-        }
+        self.command_palette(ui.ctx(), core);
         let in_conversation = matches!(self.section, Section::Messages | Section::Starred)
             && core.state().active().is_some();
         let rail_action = if !mode.single_pane() {
@@ -335,6 +333,9 @@ impl UiApp {
                 marked.insert(conv.as_str().to_owned());
             }
         }
+        if let Some(conv) = self.chat_list.take_window_wanted() {
+            self.pop_out(core, &conv);
+        }
         if let Some(page) = self.chat_list.take_open_settings() {
             self.dialog = Some(Dialog::Settings(page));
         }
@@ -389,7 +390,7 @@ impl UiApp {
                         .frame(Self::list_frame(ui))
                         .show(ui, |ui| self.chat_list_pane(ui, core));
                 }
-                Some(conv) => self.conversation_pane(ui, core, &conv, mode),
+                Some(conv) => self.conversation_pane(ui, core, &conv, mode, false),
             }
         } else {
             if self.prefs.sidebar_collapsed {
@@ -426,7 +427,7 @@ impl UiApp {
                         .frame(egui::Frame::new().fill(theme::palette(ui).surface))
                         .show(ui, crate::welcome::show);
                 }
-                Some(conv) => self.conversation_pane(ui, core, &conv, mode),
+                Some(conv) => self.conversation_pane(ui, core, &conv, mode, false),
             }
         }
         if mode.info_docked() || core.state().active().is_none() {
@@ -457,14 +458,16 @@ impl UiApp {
 
     /// The open conversation, with the docked info panel in the wide layout.
     #[expect(clippy::too_many_lines, reason = "one arm per conversation action")]
-    fn conversation_pane(
+    pub(super) fn conversation_pane(
         &mut self,
         ui: &mut Ui,
         core: &mut ModelCore,
         conv: &ConvId,
         mode: LayoutMode,
+        popout: bool,
     ) {
-        let docked = mode.info_docked() && self.info_open;
+        // A window of its own has the conversation alone: no info panel, nowhere to go back to.
+        let docked = !popout && mode.info_docked() && self.info_open;
         if docked {
             let intents = egui::Panel::right("zalor-info")
                 .exact_size(info_panel::WIDTH)
@@ -482,12 +485,12 @@ impl UiApp {
             } else {
                 self.info_drawer
             },
-            back: mode.single_pane(),
+            back: !popout && mode.single_pane(),
             compact: mode.single_pane(),
             search_open: false,
         };
         egui::CentralPanel::default()
-            .frame(egui::Frame::new())
+            .frame(egui::Frame::new().fill(theme::palette(ui).surface))
             .show(ui, |ui| {
                 self.attach.show(ui, core, conv);
                 for action in self.conversation.show(ui, core.state(), conv, chrome) {

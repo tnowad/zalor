@@ -140,7 +140,7 @@ fn card<T>(
     footer: Option<impl FnOnce(&mut Ui)>,
 ) -> (T, bool) {
     let style = ctx.style_of(ctx.theme());
-    let p = theme::palette_of(style.visuals.dark_mode);
+    let p = crate::look::palette_for(&style.visuals);
     let mut close_button = false;
     // Small windows: the card shrinks to the window and its body scrolls. Phones: it is the
     // window.
@@ -169,6 +169,7 @@ fn card<T>(
     };
     let max_body = (screen.height() - 2.0 * margin - header_height - footer_height).max(120.0);
     note_drawn(ctx, Id::unique(id));
+    note_opener(ctx, Id::unique(id));
     let response = egui::Modal::new(Id::unique(id))
         .backdrop_color(p.scrim)
         .frame(frame)
@@ -271,6 +272,49 @@ pub(crate) fn drawn(ctx: &Context) -> Vec<Id> {
         .unwrap_or_default()
 }
 
+/// An open modal and what had the keyboard focus when it opened.
+#[derive(Clone)]
+struct Opened {
+    modal: Id,
+    focus: Option<Id>,
+    pass: u64,
+}
+
+fn opened_id(ctx: &Context) -> Id {
+    Id::unique(("zalor-modals-opened", ctx.viewport_id()))
+}
+
+fn note_opener(ctx: &Context, modal: Id) {
+    let pass = ctx.cumulative_pass_nr();
+    let focus = ctx.memory(egui::Memory::focused);
+    let key = opened_id(ctx);
+    ctx.data_mut(|d| {
+        let open = d.get_temp_mut_or_default::<Vec<Opened>>(key);
+        match open.iter_mut().find(|o| o.modal == modal) {
+            Some(o) => o.pass = pass,
+            None => open.push(Opened { modal, focus, pass }),
+        }
+    });
+}
+
+/// Call at the end of each pass: a modal that was not drawn in it has closed, and the focus
+/// goes back to what had it before the modal opened.
+pub fn restore_focus(ctx: &Context) {
+    let pass = ctx.cumulative_pass_nr();
+    let key = opened_id(ctx);
+    let closed = ctx.data_mut(|d| {
+        let open = d.get_temp_mut_or_default::<Vec<Opened>>(key);
+        // The one opened first of those that closed: under it lies where the user was.
+        let closed = open.iter().find(|o| o.pass != pass).and_then(|o| o.focus);
+        open.retain(|o| o.pass == pass);
+        closed
+    });
+    if let Some(focus) = closed {
+        ctx.memory_mut(|m| m.request_focus(focus));
+        ctx.request_repaint();
+    }
+}
+
 /// Distance of the × button's centre from the card's top and right edges.
 const CLOSE_INSET: f32 = 24.0;
 
@@ -330,5 +374,44 @@ mod tests {
         // Sheets: the whole window, whatever the card wanted.
         assert_eq!(fit_width(720.0, 480.0), 480.0);
         assert_eq!(fit_width(400.0, 599.0), 599.0);
+    }
+}
+
+#[cfg(test)]
+mod focus_tests {
+    use super::*;
+
+    #[test]
+    fn focus_returns_to_the_opener_when_a_modal_closes() {
+        let ctx = Context::default();
+        crate::fonts::install(&ctx);
+        crate::theme::apply(&ctx);
+        let mut text = String::new();
+        let mut inside = String::new();
+        let opener = std::cell::Cell::new(None);
+        let mut frame = |open: bool| {
+            ctx.run_ui(egui::RawInput::default(), |ui| {
+                let response = ui.text_edit_singleline(&mut text);
+                if opener.get().is_none() {
+                    response.request_focus();
+                }
+                opener.set(Some(response.id));
+                if open {
+                    show(ui.ctx(), "t", "Title", 300.0, true, |ui| {
+                        ui.text_edit_singleline(&mut inside).request_focus();
+                    });
+                }
+                restore_focus(ui.ctx());
+            })
+            .textures_delta
+            .clear();
+        };
+        frame(false);
+        frame(true);
+        frame(true);
+        assert_ne!(ctx.memory(egui::Memory::focused), opener.get());
+        frame(false);
+        frame(false);
+        assert_eq!(ctx.memory(egui::Memory::focused), opener.get());
     }
 }

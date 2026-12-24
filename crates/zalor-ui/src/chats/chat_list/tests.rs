@@ -222,7 +222,11 @@ fn an_open_search_is_not_repeated_for_every_message() {
                 reactions: Reactions::default(),
             },
         });
-        frame(&mut list, &state, 1.0 + 0.01 * f64::from(u8::try_from(n).unwrap()));
+        frame(
+            &mut list,
+            &state,
+            1.0 + 0.01 * f64::from(u8::try_from(n).unwrap()),
+        );
     }
     assert_eq!(list.searches, 1);
     frame(&mut list, &state, 2.5);

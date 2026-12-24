@@ -274,17 +274,21 @@ fn tiles(
     {
         action = Some(RailAction::Cloud);
     }
-    // Ctrl+Shift+B with a pointer; lit while the list is hidden.
+    // Its key with a pointer; lit while the list is hidden. The words name the default.
     let hint = if sidebar_collapsed {
         t("rail.show_sidebar")
     } else {
         t("rail.hide_sidebar")
-    };
+    }
+    .replace(
+        "Ctrl+Shift+B",
+        &crate::shortcuts::keys_text(ui.ctx(), crate::shortcuts::Action::ToggleSidebar),
+    );
     if tile(
         ui,
         cloud_tile.translate(step),
         Icon::Glyph(icons::SIDEBAR_SIMPLE),
-        hint,
+        &hint,
         sidebar_collapsed,
         0,
     ) {

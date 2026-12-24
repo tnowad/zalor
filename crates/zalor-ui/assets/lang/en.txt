@@ -2357,3 +2357,29 @@ system.saving_chats = Saving chats before shutting down
 system.autostart_reason = Start zalor when you log in to receive messages
 calls.camera_front = Front camera
 calls.camera_back = Back camera
+
+shortcuts.palette = Command palette
+shortcuts.open_window = Open the conversation in its own window
+settings.change_shortcuts = Change shortcuts
+settings.shortcut_change = Change
+settings.shortcut_default = Default
+settings.shortcut_reset_all = Reset all shortcuts
+settings.shortcut_press = Press the new keys, or Esc to keep the old ones
+settings.shortcut_bare = Use Ctrl (Cmd on macOS), Alt or a function key
+settings.shortcut_conflict = Already used by “{action}”
+
+palette.hint = Chats, people, settings, actions
+palette.chat = Chat
+palette.group = Group
+palette.person = Person
+palette.settings = Settings
+palette.go_to = Go to
+
+list.open_window = Open in a new window
+
+settings.high_contrast = High contrast
+settings.high_contrast_hint = Stronger text and outlines. Also on when the desktop asks for it.
+settings.reduce_motion = Reduce motion
+settings.reduce_motion_hint = No sliding, fading or moving pictures. Also on when the desktop asks for it.
+
+a11y.new_message = New message from {name}, {count} unread

@@ -118,6 +118,10 @@ pub struct ModelCore {
     /// Call notices from applied events, for the model thread to hand out.
     call_notices: Vec<CallNotice>,
     video: VideoFeed,
+    /// The conversation whose own window has the keyboard.
+    watched: Option<zalor_model::ConvId>,
+    /// Messages announced so far, and the chat of the newest.
+    arrivals: (u64, Option<zalor_model::ConvId>),
     /// Events applied so far, part of [`Self::revision`].
     applied: u64,
     /// The unread figures of the status, for the revision they were counted at.
@@ -184,16 +188,28 @@ impl ModelCore {
     /// What the desktop side (tray, notifier) sees.
     pub fn status(&self) -> ShellStatus {
         let (unread, unread_convs) = self.unread();
+        // A conversation's own window with the keyboard is where the user is.
+        let watched = self.watched.clone().filter(|_| !self.background);
         ShellStatus {
             signed_in: self.state.account().is_some(),
             unread,
-            visible: self.visible,
-            focused: self.focused,
-            active: self.state.active().cloned(),
+            visible: self.visible || watched.is_some(),
+            focused: self.focused || watched.is_some(),
+            active: watched.or_else(|| self.state.active().cloned()),
             unread_convs,
             top_unread: std::sync::Arc::from([]),
             busy: self.state.user_mode().is_busy(),
             locked: crate::app_lock_ui::is_locked(),
+        }
+    }
+
+    /// The UI reports which conversation's own window has the keyboard: what arrives there is
+    /// read.
+    pub fn set_watched(&mut self, conv: Option<zalor_model::ConvId>) {
+        if self.watched != conv {
+            self.watched.clone_from(&conv);
+            let commands = self.state.set_watched(conv);
+            self.dispatch_all(commands);
         }
     }
 
@@ -221,6 +237,7 @@ impl ModelCore {
         self.background = background;
         if background {
             self.went_to_background = true;
+            self.set_watched(None);
             self.set_presence(false, false);
         }
     }
@@ -291,7 +308,16 @@ impl ModelCore {
             );
         }
         self.dispatch_all(follow_ups);
-        pending.map(|p| p.finish(&self.state)).or(extra)
+        let message = pending.map(|p| p.finish(&self.state));
+        if let Some(notice) = &message {
+            self.arrivals = (self.arrivals.0 + 1, Some(notice.conv.clone()));
+        }
+        message.or(extra)
+    }
+
+    /// How many new messages from others there have been, and the chat of the newest.
+    pub(crate) fn arrivals(&self) -> (u64, Option<&zalor_model::ConvId>) {
+        (self.arrivals.0, self.arrivals.1.as_ref())
     }
 
     /// The notice of a reaction or of today's birthdays ([`crate::extra_notices`]). Birthdays
@@ -561,6 +587,8 @@ impl SharedModel {
             went_to_background: false,
             call_notices: Vec::new(),
             video: options.video.clone(),
+            watched: None,
+            arrivals: (0, None),
             applied: 0,
             unread_cache: std::cell::RefCell::new(None),
         };

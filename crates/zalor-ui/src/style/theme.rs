@@ -213,7 +213,7 @@ pub fn palette_of(dark: bool) -> &'static Palette {
 
 /// The palette of the theme `ui` is drawn in.
 pub fn palette(ui: &Ui) -> &'static Palette {
-    palette_of(ui.visuals().dark_mode)
+    crate::look::palette_for(ui.visuals())
 }
 
 /// Inter Regular at `size`.
