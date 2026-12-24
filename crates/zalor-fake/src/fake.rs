@@ -416,6 +416,7 @@ impl Backend for FakeBackend {
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
+                Command::Security(c) => crate::account_security::command(&shared, c),
                 Command::Translate(c) => crate::translate::command(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
                 Command::AutoReply(c) => crate::auto_reply::command(&shared, c),

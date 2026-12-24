@@ -339,10 +339,7 @@ impl Deck {
     /// The voice message that played to its end since the last call, if one did (the player
     /// stops there and goes back to the start).
     fn take_ended(&mut self) -> Option<String> {
-        let now = self
-            .active
-            .clone()
-            .filter(|url| self.is_playing(url));
+        let now = self.active.clone().filter(|url| self.is_playing(url));
         let before = std::mem::replace(&mut self.was_playing, now);
         before.filter(|url| {
             self.was_playing.is_none()
@@ -384,9 +381,7 @@ pub fn with_deck<T>(ctx: &egui::Context, f: impl FnOnce(&mut Deck) -> T) -> T {
 fn next_voice(state: &zalor_model::State, url: &str) -> Option<String> {
     let log = state.messages(state.active()?)?;
     let mut voices = log.iter().filter_map(|m| match &m.body {
-        zalor_model::MessageBody::Attachment(a)
-            if a.kind == zalor_model::AttachmentKind::Voice =>
-        {
+        zalor_model::MessageBody::Attachment(a) if a.kind == zalor_model::AttachmentKind::Voice => {
             a.url.as_deref()
         }
         _ => None,

@@ -9,6 +9,7 @@
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
 //! (`apps/zalor/src/real`).
 
+mod account_security;
 pub mod app_lock;
 pub mod attach;
 pub mod auto_reply;
@@ -82,6 +83,7 @@ pub use contacts::{
     RequestSource, Resolution, Suggestion,
 };
 pub mod partial_quote;
+pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,

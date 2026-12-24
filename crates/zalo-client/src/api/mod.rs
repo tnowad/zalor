@@ -13,6 +13,9 @@
 //!
 //! `imei` is filled from [`ClientInfo`], never by callers.
 
+// Login password and two-step verification; unverified (shapes from the PC bundle).
+#[cfg(feature = "unverified-api")]
+pub mod account_security;
 #[cfg(feature = "unverified-api")]
 pub mod autoreply;
 pub mod chat_actions;

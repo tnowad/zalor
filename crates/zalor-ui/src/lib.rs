@@ -10,6 +10,7 @@
 //! (`[patch.crates-io]`), for its Vietnamese IME patches and its windowless root, which is what
 //! lets the window close to the tray on Wayland.
 
+mod account_security_ui;
 mod activation;
 mod app;
 pub mod app_lock_ui;
@@ -72,8 +73,8 @@ mod model;
 mod msg_dialogs;
 mod msg_menu;
 mod msg_select;
-pub use msg_menu::set_double_click_reply;
 pub use chat_prefs::ChatPrefs;
+pub use msg_menu::set_double_click_reply;
 mod multi_actions;
 pub mod mute;
 mod my_docs_ui;
@@ -154,8 +155,8 @@ pub use lifecycle::Surface;
 pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{MuteChoice, MuteList};
 pub use shell::{
-    CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest, ShellSender,
-    ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
+    CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
+    ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
 pub use template_card::GREET_URL;

@@ -55,9 +55,7 @@ pub(crate) fn birthdays(
     let first = *who.first()?;
     let names: Vec<&str> = who.iter().map(|u| state.display_name(u)).collect();
     let conv = zalor_model::direct_conv_id(first);
-    let avatar_url = state
-        .conversation(&conv)
-        .and_then(|c| c.avatar_url.clone());
+    let avatar_url = state.conversation(&conv).and_then(|c| c.avatar_url.clone());
     let title = t("notify.birthday_title").to_owned();
     Some(MessageNotice {
         conv,

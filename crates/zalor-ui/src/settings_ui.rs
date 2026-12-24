@@ -42,6 +42,8 @@ pub(crate) struct SettingsState {
     shortcut_taken: bool,
     /// The Privacy page: whether the block list is open.
     pub(crate) privacy: crate::privacy_ui::PrivacyView,
+    /// The Privacy page's "Account security" card.
+    pub(crate) security: crate::account_security_ui::SecurityView,
     /// The Calls page: the device lists.
     pub(crate) calls: crate::call_devices_ui::PageState,
     /// The Data & storage page: the clean-up list and the question being asked.
@@ -480,6 +482,109 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
 
 // ---- notifications ---------------------------------------------------------------------------
 
+/// The first card of the Notifications page.
+fn notification_switches(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    page: &mut SettingsState,
+) {
+    if state.user_mode().is_busy() {
+        // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
+        ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
+    }
+    if ui.button(t("autoreply.manage")).clicked() {
+        crate::autoreply_ui::request(ui.ctx());
+    }
+    let NotifyPrefs {
+        enabled,
+        sound,
+        preview,
+        calls,
+        muted_mentions,
+        dnd,
+        follow_system_dnd,
+        direct,
+        groups,
+        preview_direct,
+        preview_groups,
+        reactions,
+        birthdays,
+    } = &mut prefs.notify;
+    switch(
+        ui,
+        enabled,
+        t("settings.notify_enabled"),
+        Some(t("settings.notify_enabled_hint")),
+        true,
+    );
+    let on = *enabled;
+    switch(ui, direct, t("settings.notify_direct"), None, on);
+    switch(ui, groups, t("settings.notify_groups"), None, on);
+    switch(ui, sound, t("settings.notify_sound"), None, on);
+    switch(
+        ui,
+        preview,
+        t("settings.notify_preview"),
+        Some(t("settings.notify_preview_hint")),
+        on,
+    );
+    let previews = on && *preview;
+    switch(
+        ui,
+        preview_direct,
+        t("settings.notify_preview_direct"),
+        None,
+        previews && *direct,
+    );
+    switch(
+        ui,
+        preview_groups,
+        t("settings.notify_preview_groups"),
+        None,
+        previews && *groups,
+    );
+    switch(ui, reactions, t("settings.notify_reactions"), None, on);
+    switch(ui, birthdays, t("settings.notify_birthdays"), None, on);
+    switch(
+        ui,
+        muted_mentions,
+        t("settings.notify_muted_mentions"),
+        Some(t("settings.notify_muted_mentions_hint")),
+        on,
+    );
+    switch(
+        ui,
+        calls,
+        t("settings.notify_calls"),
+        Some(t("settings.notify_calls_hint")),
+        true,
+    );
+    ui.separator();
+    switch(
+        ui,
+        &mut dnd.enabled,
+        t("settings.dnd"),
+        Some(t("settings.dnd_hint")),
+        on,
+    );
+    ui.add_enabled_ui(on && dnd.enabled, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(t("settings.dnd_from"));
+            time_field(ui, &mut page.dnd_start, &mut dnd.start_minute);
+            ui.label(t("settings.dnd_to"));
+            time_field(ui, &mut page.dnd_end, &mut dnd.end_minute);
+        });
+    });
+    switch(
+        ui,
+        follow_system_dnd,
+        t("settings.follow_system_dnd"),
+        Some(t("settings.follow_system_dnd_hint")),
+        on,
+    );
+}
+
 pub(crate) fn notifications(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -487,100 +592,7 @@ pub(crate) fn notifications(
     page: &mut SettingsState,
 ) {
     card(ui, t("settings.notifications"), |ui| {
-        if state.user_mode().is_busy() {
-            // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
-            ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
-        }
-        if ui.button(t("autoreply.manage")).clicked() {
-            crate::autoreply_ui::request(ui.ctx());
-        }
-        let NotifyPrefs {
-            enabled,
-            sound,
-            preview,
-            calls,
-            muted_mentions,
-            dnd,
-            follow_system_dnd,
-            direct,
-            groups,
-            preview_direct,
-            preview_groups,
-            reactions,
-            birthdays,
-        } = &mut prefs.notify;
-        switch(
-            ui,
-            enabled,
-            t("settings.notify_enabled"),
-            Some(t("settings.notify_enabled_hint")),
-            true,
-        );
-        let on = *enabled;
-        switch(ui, direct, t("settings.notify_direct"), None, on);
-        switch(ui, groups, t("settings.notify_groups"), None, on);
-        switch(ui, sound, t("settings.notify_sound"), None, on);
-        switch(
-            ui,
-            preview,
-            t("settings.notify_preview"),
-            Some(t("settings.notify_preview_hint")),
-            on,
-        );
-        let previews = on && *preview;
-        switch(
-            ui,
-            preview_direct,
-            t("settings.notify_preview_direct"),
-            None,
-            previews && *direct,
-        );
-        switch(
-            ui,
-            preview_groups,
-            t("settings.notify_preview_groups"),
-            None,
-            previews && *groups,
-        );
-        switch(ui, reactions, t("settings.notify_reactions"), None, on);
-        switch(ui, birthdays, t("settings.notify_birthdays"), None, on);
-        switch(
-            ui,
-            muted_mentions,
-            t("settings.notify_muted_mentions"),
-            Some(t("settings.notify_muted_mentions_hint")),
-            on,
-        );
-        switch(
-            ui,
-            calls,
-            t("settings.notify_calls"),
-            Some(t("settings.notify_calls_hint")),
-            true,
-        );
-        ui.separator();
-        switch(
-            ui,
-            &mut dnd.enabled,
-            t("settings.dnd"),
-            Some(t("settings.dnd_hint")),
-            on,
-        );
-        ui.add_enabled_ui(on && dnd.enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(t("settings.dnd_from"));
-                time_field(ui, &mut page.dnd_start, &mut dnd.start_minute);
-                ui.label(t("settings.dnd_to"));
-                time_field(ui, &mut page.dnd_end, &mut dnd.end_minute);
-            });
-        });
-        switch(
-            ui,
-            follow_system_dnd,
-            t("settings.follow_system_dnd"),
-            Some(t("settings.follow_system_dnd_hint")),
-            on,
-        );
+        notification_switches(ui, prefs, state, page);
     });
     card(ui, t("settings.muted"), |ui| {
         let now = crate::time_fmt::now().millis();
