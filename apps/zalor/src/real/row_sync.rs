@@ -23,7 +23,9 @@ use zalo_client::api::row_actions::{
 };
 use zalo_client::api::{GetMute, ListAliases, MuteList};
 use zalo_realtime::{ControlEvent, ThreadKind};
-use zalor_model::{ClientEvent, ConvId, ListEvent, MUTE_FOREVER as FOREVER_MS, MuteEntry, UserId};
+use zalor_model::{
+    ClientEvent, ConvId, ListEvent, MUTE_FOREVER as FOREVER_MS, MsgId, MuteEntry, UserId,
+};
 use zalor_ui::i18n::t;
 
 use super::{Live, map};
@@ -225,6 +227,35 @@ pub(super) async fn report<T: Transport + 'static>(
             },
             &live.codec,
         )
+        .await
+        .map(drop)
+        .map_err(|e| e.to_string())
+}
+
+/// The newer report form, with one message of the person attached.
+pub(super) async fn report_message<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    msg: MsgId,
+    quoted: String,
+    reason: i64,
+    text: String,
+) -> Result<(), String> {
+    let (kind, id) = map::parse_conv(conv).ok_or_else(|| format!("{conv:?} cannot be reported"))?;
+    if kind != ThreadKind::User {
+        return Err("only a person's message can be reported".to_owned());
+    }
+    let request = zalo_client::api::report::ReportMessage {
+        to_id: id.to_owned(),
+        reason,
+        content: text,
+        msg_id: msg.as_str().to_owned(),
+        message: quoted,
+    }
+    .request(&live.codec)
+    .map_err(|e| e.to_string())?;
+    live.api
+        .call(&request, &live.codec)
         .await
         .map(drop)
         .map_err(|e| e.to_string())

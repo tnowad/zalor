@@ -456,10 +456,17 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
 
 Not done: E2EE in groups beyond plain text (photos, stickers, mentions, replies in groups go
 plain or fail); 1-1 mentions (PC has none); thumbnails for E2EE photos (zalor uses the photo
-itself as its thumbnail, PC uploads a separate encrypted thumbnail); video and voice sends;
+itself as its thumbnail, PC uploads a separate encrypted thumbnail); voice, GIF, contact-card and bank-card sends (refused, never sent in the
+clear); video sends (a video goes as an encrypted file);
 resend requests (`err`/`retry_key` in delivered receipts, 553 handling) — a message zalor cannot
-read is not re-requested; turning E2EE on or off with a contact (PC can, §10); 559/546/562
+read is not re-requested; turning E2EE on with a contact (PC can, §10; turning it off is offered after a 550); 559/546/562
 beyond what is described; E2EE history from the server.
+
+Turning encryption off (`off.rs`): after a 550 the user is asked once per contact and run
+(PC's `E2EE_DOWNGRADE`, shown because `default_11_allow_downgrade` is on). Accepting sends 580
+`{destId, subDevices: <our other devices>, id: <registration id>, reason: 2, deviceUids:
+[{uid, deviceId}], forward: 0|1}` (`sendDisableE2ee`; `forward` 1 when no device of the peer is
+known) and forgets the peer. **[V-bundle]**, not seen on the wire.
 
 ## 12. Live test plan (for the user)
 

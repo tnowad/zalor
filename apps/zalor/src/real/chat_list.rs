@@ -142,6 +142,17 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, c: ListCommand) {
             let r = row_sync::set_hidden_pin(&live, hash).await;
             settle(&live, ticket, r);
         }
+        ListCommand::ReportMessage {
+            ticket,
+            conv,
+            msg,
+            quoted,
+            reason,
+            text,
+        } => match row_sync::report_message(&live, &conv, msg, quoted, reason, text).await {
+            Ok(()) => live.emit(ClientEvent::List(ListEvent::Reported { ticket })),
+            Err(e) => settle(&live, ticket, Err(e)),
+        },
         ListCommand::Report {
             ticket,
             conv,

@@ -224,6 +224,7 @@ impl Backend for FakeBackend {
                     login = Some(rt::spawn(login_flow(shared.clone())));
                 }
                 Command::CancelQrLogin => abort(&mut login),
+                Command::Password(c) => crate::password::command(&shared, c),
                 Command::Logout => {
                     abort(&mut pinger);
                     shared.emit(ClientEvent::LoggedOut { reason: None });
@@ -260,6 +261,7 @@ impl Backend for FakeBackend {
                     rt::spawn(send_flow(shared.clone(), conv, local_id, text));
                 }
                 c @ (Command::SendRich { .. }
+                | Command::SendUrgent { .. }
                 | Command::SendSticker { .. }
                 | Command::LoadGroupMembers { .. }
                 | Command::LoadStickerPacks
@@ -272,7 +274,7 @@ impl Backend for FakeBackend {
                 | Command::LoadQuickMessages
                 | Command::SaveQuickMessage { .. }
                 | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
-                Command::SaveDraft { .. } => {}
+                Command::SaveDraft { .. } | Command::SaveRecentSearches(_) => {}
                 Command::MarkRead { conv, up_to } => {
                     log::info!("fake: read {conv} up to {up_to}");
                 }
@@ -414,8 +416,20 @@ impl Backend for FakeBackend {
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
+                Command::Translate(c) => crate::translate::command(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
+                Command::AutoReply(c) => crate::auto_reply::command(&shared, c),
                 Command::Vanish(c) => crate::vanish::command(&shared, c, ME),
+                Command::DisableE2ee(conv) => {
+                    shared.emit(ClientEvent::E2eeStatus { conv, status: None });
+                }
+                Command::VoiceToText { url } => shared.emit(ClientEvent::VoiceText {
+                    url,
+                    state: zalor_model::VoiceText::Done {
+                        text: "This is what the voice message says.".into(),
+                        truncated: false,
+                    },
+                }),
                 Command::MyProfile(c) => {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {
@@ -471,8 +485,9 @@ impl Backend for FakeBackend {
                 Command::AddMembers { conv, users } => shared.emit(ClientEvent::MembersAdded {
                     conv,
                     added: users,
-                    refused: 0,
+                    refused: Vec::new(),
                 }),
+                Command::Invite(c) => crate::group_invite::command(&shared, c),
                 Command::Shutdown => break,
             }
         }
@@ -505,9 +520,16 @@ fn demo_sticker(cate_id: u64, id: u64) -> zalor_model::StickerInfo {
     }
 }
 
+#[allow(clippy::too_many_lines)] // one arm per command
 fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
     match command {
         Command::SendRich {
+            conv,
+            local_id,
+            text,
+            ..
+        }
+        | Command::SendUrgent {
             conv,
             local_id,
             text,
@@ -686,12 +708,21 @@ async fn login_flow(shared: Arc<Shared>) {
         avatar_url: None,
     });
     rt::sleep(shared.script.confirm_after).await;
+    signed_in(shared).await;
+}
+
+pub(crate) async fn signed_in(shared: Arc<Shared>) {
     shared.emit(ClientEvent::Connection(ConnectionState::Connecting));
     shared.emit(ClientEvent::LoggedIn(Account {
         user_id: UserId::new(ME),
         display_name: "Bạn Demo".into(),
         phone: None,
         avatar_url: None,
+    }));
+    // The demo account has important and urgent marks turned on.
+    shared.emit(ClientEvent::UrgencyConfig(zalor_model::UrgencyConfig {
+        enabled: true,
+        ..zalor_model::UrgencyConfig::default()
     }));
     shared.emit(ClientEvent::ProfilesLoaded(profiles()));
     rt::sleep(Duration::from_millis(300)).await;
@@ -1244,6 +1275,14 @@ fn history_page(conv: &ConvId, before: Option<&MsgId>, limit: u32, epoch: i64) -
 /// has two labels to show.
 fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
     use zalor_model::{Label, ListCommand, ListEvent};
+    if matches!(c, ListCommand::LoadLabels) {
+        shared.emit(ClientEvent::List(ListEvent::PinLimits(
+            zalor_model::list_actions::PinLimits {
+                focused: 5,
+                other: 5,
+            },
+        )));
+    }
     let event = match c {
         ListCommand::LoadLabels => ListEvent::LabelsLoaded {
             labels: vec![
@@ -1291,7 +1330,9 @@ fn fake_list_command(shared: &Shared, c: zalor_model::ListCommand) {
                 error: None,
             }
         }
-        ListCommand::Report { ticket, .. } => ListEvent::Reported { ticket },
+        ListCommand::Report { ticket, .. } | ListCommand::ReportMessage { ticket, .. } => {
+            ListEvent::Reported { ticket }
+        }
     };
     shared.emit(ClientEvent::List(event));
 }

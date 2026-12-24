@@ -8,6 +8,7 @@ use crate::i18n::t;
 use std::ops::Range;
 
 use egui::{Sense, Ui, vec2};
+use zalor_model::group_admin::Action;
 use zalor_model::text::fold_vietnamese;
 use zalor_model::{ConvId, Mention, MentionKind, State};
 
@@ -54,7 +55,11 @@ pub fn trigger(text: &str, caret: usize, mentions: &[MentionSpan], group: bool) 
         }
         let query: String = chars[at + 1..caret].iter().collect();
         return match c {
-            '@' if group && query.split(' ').count() <= 3 && !query.starts_with(' ') => {
+            // At the start of a message `@` also offers the commands, in 1-1 chats too.
+            '@' if (group || (at == 0 && super::command::matches(&query)))
+                && query.split(' ').count() <= 3
+                && !query.starts_with(' ') =>
+            {
                 Some(Trigger {
                     kind: TriggerKind::Mention,
                     range: at..caret,
@@ -91,7 +96,8 @@ pub struct Candidate {
 pub const MAX_MEMBERS_MENTION_ALL: usize = 99;
 
 /// Whether the account may mention `@All` in `conv`: the owner and admins always, others in
-/// groups of at most [`MAX_MEMBERS_MENTION_ALL`] members (docs/re/rich-text.md §3).
+/// groups of at most [`MAX_MEMBERS_MENTION_ALL`] members that are not communities
+/// (docs/re/rich-text.md §3).
 pub fn may_mention_all(state: &State, conv: &ConvId) -> bool {
     let Some(me) = state.account().map(|a| &a.user_id) else {
         return false;
@@ -101,7 +107,7 @@ pub fn may_mention_all(state: &State, conv: &ConvId) -> bool {
     };
     m.owner.as_ref() == Some(me)
         || m.admins.contains(me)
-        || m.members.len() <= MAX_MEMBERS_MENTION_ALL
+        || (!state.is_community(conv) && m.members.len() <= MAX_MEMBERS_MENTION_ALL)
 }
 
 /// Members of `conv` matching `query`, names that start with it first; `@All` first when it
@@ -128,6 +134,8 @@ pub fn mention_candidates(state: &State, conv: &ConvId, query: &str) -> Vec<Cand
         .members
         .iter()
         .filter(|u| Some(*u) != me.as_ref())
+        // With the member list hidden, only the owner and deputies can be notified.
+        .filter(|u| state.may(conv, Action::ViewMembers) || state.role_of(conv, u).is_admin())
         .filter_map(|u| {
             let name = state.display_name(u).to_owned();
             let folded = fold_vietnamese(&name);
@@ -251,7 +259,9 @@ pub fn popup(
                                 );
                             }
                             let x = rect.min.x + 46.0;
-                            let label = if c.detail.is_empty() {
+                            let label = if c.id.starts_with("cmd_") {
+                                format!("@{}", c.name)
+                            } else if c.detail.is_empty() {
                                 c.name.clone()
                             } else {
                                 format!("/{}", c.name)
@@ -296,6 +306,8 @@ pub fn popup(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use zalor_model::AdminEvent;
+    use zalor_model::group_admin::GroupSettings;
     use zalor_model::{
         Account, ClientEvent, Conversation, ConversationKind, GroupMembers, Profile, UserId,
     };
@@ -390,5 +402,27 @@ mod tests {
         assert!(!may_mention_all(&big, &conv));
         let (big_admin, conv) = group_state(150, true);
         assert!(may_mention_all(&big_admin, &conv));
+    }
+
+    #[test]
+    fn communities_and_hidden_member_lists_limit_mentions() {
+        let (mut s, conv) = group_state(3, false);
+        s.apply(ClientEvent::GroupAdmin(AdminEvent::Community {
+            conv: conv.clone(),
+            community: true,
+        }));
+        assert!(!may_mention_all(&s, &conv), "no @All in a community");
+        s.apply(ClientEvent::GroupAdmin(AdminEvent::SettingsChanged {
+            conv: conv.clone(),
+            settings: GroupSettings {
+                lock_view_member: true,
+                ..GroupSettings::default()
+            },
+        }));
+        let ids: Vec<String> = mention_candidates(&s, &conv, "")
+            .into_iter()
+            .map(|c| c.id)
+            .collect();
+        assert_eq!(ids, ["u0"], "only the owner and deputies");
     }
 }

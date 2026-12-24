@@ -35,6 +35,7 @@
 
 mod actions;
 mod attach;
+mod auto_reply;
 mod autodl;
 mod avatar_renew;
 mod call;
@@ -43,6 +44,7 @@ mod cloud_segments;
 mod composer;
 mod connection;
 mod contacts;
+mod conv_notices;
 pub(crate) mod download_index;
 mod draft_store;
 mod e2ee;
@@ -54,19 +56,23 @@ mod group_admin;
 mod group_avatars;
 mod group_cache;
 mod group_create;
+mod group_invite;
 mod group_tools;
 mod known;
 mod link;
 mod list_store;
+mod maintenance;
 mod map;
 mod media_cache;
 mod my_profile;
+mod password_login;
 mod photo;
 mod phrases;
 mod platform;
 mod presence;
 mod privacy;
 mod quick_manage;
+mod recent_store;
 mod remote_delete;
 mod resp_cache;
 mod row_sync;
@@ -77,9 +83,11 @@ mod sticker_store;
 mod tests;
 mod todo;
 mod todo_store;
+mod translate;
 mod vanish;
 mod versions_live;
 mod versions_store;
+mod voice_text;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
@@ -98,7 +106,7 @@ use zalo_client::compose::{
     ListContext, Names, fetch_chat_list_cached, fetch_group_history, fetch_names, is_self,
 };
 use zalo_client::imei::DeviceId;
-use zalo_client::login::qr::{QrEvent, QrLogin, QrOutcome};
+use zalo_client::login::qr::{LoginResult, QrEvent, QrLogin, QrOutcome};
 use zalo_client::realtime::config_from_session;
 use zalo_client::sync2::{
     self, HistoryStore, IDENTITY_FILE, LiveSyncIo, StoredConversation, SyncEvent, SyncIdentity,
@@ -213,6 +221,7 @@ struct Live<T> {
     /// The daily group version check ([`group_cache`]).
     group_timer: group_cache::Timer,
     recent: Mutex<VecDeque<GroupMsg>>,
+    voice_text: voice_text::Requests,
     receipts: UnboundedSender<(ThreadKind, GroupMsg)>,
     /// Per 1-1 peer: the newest message id a read receipt already covered.
     seen_sent: Mutex<std::collections::HashMap<String, u64>>,
@@ -228,6 +237,8 @@ struct Live<T> {
     tools: group_tools::Tools,
     /// End-to-end encrypted chats ([`e2ee`]).
     e2ee: e2ee::E2ee,
+    /// People found by phone number ([`group_invite`]): invitations say so.
+    phone_found: Mutex<std::collections::HashSet<String>>,
     /// The disappearing-message time of each conversation ([`vanish`]).
     vanish: vanish::Ttls,
 }
@@ -711,6 +722,12 @@ async fn load_conversations<T: Transport + 'static>(live: Arc<Live<T>>) {
     ));
     live.emit(ClientEvent::Contacts(
         zalor_model::ContactsEvent::BirthdaysLoaded(contacts::birthdays(&list.friends)),
+    ));
+    live.emit(ClientEvent::Contacts(
+        zalor_model::ContactsEvent::BusinessFriends(contacts::business(&list.friends)),
+    ));
+    live.emit(ClientEvent::Contacts(
+        zalor_model::ContactsEvent::OwnedGroups(contacts::owned_groups(&list.groups, &live.uid)),
     ));
     live.emit(ClientEvent::LastOnline {
         users: presence::friend_activity(&list.friends),
@@ -1351,7 +1368,7 @@ async fn qr_flow<P: Platform>(
 ) {
     let fail = |reason: String| emit_to(&events, ClientEvent::LoginFailed { reason });
     let p = platform.clone();
-    let mut device = match blocking(move || p.login_device()).await {
+    let device = match blocking(move || p.login_device()).await {
         Ok(d) => d,
         Err(e) => return fail(format!("Cannot prepare the device id: {e}")),
     };
@@ -1374,6 +1391,18 @@ async fn qr_flow<P: Platform>(
         Ok(QrOutcome::Expired | QrOutcome::Declined) => return,
         Err(e) => return fail(format!("QR login failed: {e}")),
     };
+    signed_in(platform, &events, device, *result, &done).await;
+}
+
+/// The end of every login: stores what the server said about this device and the session, and
+/// hands the session to the runner.
+async fn signed_in<P: Platform>(
+    platform: Arc<P>,
+    events: &EventSink,
+    mut device: DeviceId,
+    result: LoginResult,
+    done: &UnboundedSender<LoggedIn>,
+) {
     if let Some(hints) = result.server_hints.filter(|h| *h != device.server_hints) {
         device.server_hints = hints;
         let (p, d) = (platform.clone(), device.clone());
@@ -1385,7 +1414,7 @@ async fn qr_flow<P: Platform>(
     let (p, s) = (platform.clone(), session.clone());
     if let Err(e) = blocking(move || p.save_session(&s)).await {
         emit_to(
-            &events,
+            events,
             ClientEvent::Error {
                 message: format!(
                     "Signed in, but the session could not be saved ({e}); the next start will \
@@ -1414,6 +1443,8 @@ struct Runner<P: Platform> {
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
+    /// Feeds the password login task (held in `login_task`), while its form is open.
+    password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,
     realtime: Option<RealtimeHandle>,
     realtime_events: Option<UnboundedReceiver<RealtimeEvent>>,
     connection: ConnectionState,
@@ -1453,6 +1484,7 @@ impl<P: Platform> Runner<P> {
             live: None,
             receipts_task: None,
             login_task: None,
+            password_login: None,
             realtime: None,
             realtime_events: None,
             connection: ConnectionState::Offline,
@@ -1547,7 +1579,31 @@ impl<P: Platform> Runner<P> {
         self.emit(ClientEvent::LoggedOut { reason: None });
     }
 
+    fn password(&mut self, command: zalor_model::PasswordCommand) {
+        if self
+            .password_login
+            .as_ref()
+            .is_none_or(UnboundedSender::is_closed)
+        {
+            if let Some(task) = self.login_task.take() {
+                task.abort();
+            }
+            let (tx, rx) = mpsc::unbounded_channel();
+            self.password_login = Some(tx);
+            self.login_task = Some(tokio::spawn(password_login::flow(
+                self.platform.clone(),
+                self.events.clone(),
+                rx,
+                self.logged_in_tx.clone(),
+            )));
+        }
+        if let Some(tx) = &self.password_login {
+            let _ = tx.send(command);
+        }
+    }
+
     fn start_qr(&mut self) {
+        self.password_login = None;
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
@@ -1664,6 +1720,7 @@ impl<P: Platform> Runner<P> {
             codec,
             events: self.events.clone(),
             names: Mutex::new(Names::new()),
+            phone_found: Mutex::default(),
             list_cache: Mutex::new(list_cache),
             versions: Mutex::new(versions),
             versions_writer: list_store::Writer::default(),
@@ -1672,6 +1729,7 @@ impl<P: Platform> Runner<P> {
             list_writer: list_store::Writer::default(),
             group_timer: group_cache::Timer::default(),
             recent: Mutex::new(VecDeque::new()),
+            voice_text: voice_text::Requests::default(),
             receipts,
             seen_sent: Mutex::default(),
             known: Mutex::default(),
@@ -1689,8 +1747,18 @@ impl<P: Platform> Runner<P> {
         self.start_calls(&live);
         self.live = Some(live);
         self.emit(ClientEvent::LoggedIn(account));
+        self.emit(ClientEvent::UrgencyConfig(composer::urgency_config(
+            session.important_msg_config.as_ref(),
+        )));
         if let Some(live) = &self.live {
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+            if let Some(root) = live.sync_root.clone() {
+                let uid = live.uid.clone();
+                let stored = tokio::task::spawn_blocking(move || recent_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_default();
+                self.emit(ClientEvent::RecentSearchesLoaded(stored));
+            }
         }
         if let Some(me) = &me {
             self.emit(ClientEvent::MyProfile(zalor_model::MyProfileEvent::Loaded(
@@ -1699,6 +1767,17 @@ impl<P: Platform> Runner<P> {
         }
         if let Some(live) = &self.live {
             todo::start(live, self.platform.clone(), &session, device.server_hints);
+            if let Some(l) = session.pin_limits {
+                live.emit(ClientEvent::List(zalor_model::ListEvent::PinLimits(
+                    zalor_model::list_actions::PinLimits {
+                        focused: l.focused,
+                        other: l.other,
+                    },
+                )));
+            }
+        }
+        if let Some(live) = &self.live {
+            maintenance::start(live, device.server_hints);
         }
         self.connect_realtime(&session, &device);
     }
@@ -1865,6 +1944,7 @@ impl<P: Platform> Runner<P> {
                 download_index::remove(&root, &uid);
                 versions_store::remove(&root, &uid);
                 draft_store::remove(&root, &uid);
+                recent_store::remove(&root, &uid);
                 todo_store::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
@@ -1893,7 +1973,13 @@ impl<P: Platform> Runner<P> {
                 log::info!("already signed in; not starting a QR login");
             }
             Command::StartQrLogin => self.start_qr(),
+            Command::Password(c) => {
+                if live.is_none() {
+                    self.password(c);
+                }
+            }
             Command::CancelQrLogin => {
+                self.password_login = None;
                 if let Some(task) = self.login_task.take() {
                     task.abort();
                 }
@@ -2032,6 +2118,12 @@ impl<P: Platform> Runner<P> {
                     message: t("sync.not_signed_in").into(),
                 }),
             },
+            Command::Invite(c) => match live {
+                Some(live) => group_invite::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: t("sync.not_signed_in").into(),
+                }),
+            },
             Command::Link(c) => link::command(live, |e| emit_to(&self.events, e), c),
             Command::Gif(c) => gif::command(live, |e| emit_to(&self.events, e), c),
             Command::MyProfile(c) => match live {
@@ -2052,8 +2144,31 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::AutoReply(c) => match live {
+                Some(live) => auto_reply::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::VoiceToText { url } => match live {
+                Some(live) => voice_text::request(live, url),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::DisableE2ee(conv) => {
+                if let Some(live) = live {
+                    e2ee::off::command(live, conv);
+                }
+            }
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
+            Command::Translate(c) => match live {
+                Some(live) => translate::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: "Not signed in.".into(),
                 }),
@@ -2086,6 +2201,21 @@ impl<P: Platform> Runner<P> {
                         .set(live.sync_root.clone(), &live.uid, &conv, draft);
                 }
             }
+            Command::SaveRecentSearches(list) => {
+                if let Some(live) = live
+                    && let Some(root) = live.sync_root.clone()
+                {
+                    // One small write, awaited so that they land in order.
+                    let uid = live.uid.clone();
+                    let written = tokio::task::spawn_blocking(move || {
+                        recent_store::save(&root, &uid, &list);
+                    })
+                    .await;
+                    if let Err(e) = written {
+                        log::warn!("the recent searches were not written: {e}");
+                    }
+                }
+            }
             Command::Shutdown => {}
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
@@ -2096,6 +2226,7 @@ impl<P: Platform> Runner<P> {
                 None => self.emit(actions::signed_out(c)),
             },
             c @ (Command::SendRich { .. }
+            | Command::SendUrgent { .. }
             | Command::SendSticker { .. }
             | Command::LoadGroupMembers { .. }
             | Command::LoadStickerPacks
@@ -2214,6 +2345,11 @@ impl<P: Platform> Runner<P> {
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));
             }
+            CallCommand::InviteToGroupCall { invitees } => {
+                self.call_input(call::CallInput::Group(call::GroupInput::Invite {
+                    invitees,
+                }));
+            }
         }
     }
 
@@ -2318,6 +2454,9 @@ impl<P: Platform> Runner<P> {
                 ));
             }
             RealtimeEvent::Control(c) if chat_list::handles(&c) => chat_list::control(&live, &c),
+            RealtimeEvent::Control(c) if c.act_type == "voice2text" => {
+                voice_text::control(&live, &c);
+            }
             RealtimeEvent::Control(c) if c.act_type == "conv_settings" => {
                 vanish::control(&live, &c);
             }

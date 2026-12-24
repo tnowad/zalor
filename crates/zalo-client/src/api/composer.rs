@@ -22,6 +22,36 @@ use crate::codec::Params;
 use crate::hosts::DomainType;
 use crate::http::{ClientInfo, Method};
 
+// ---- important / urgent marks ------------------------------------------------------------------
+
+/// A text send marked important (1) or urgent (2): PC adds `metaData: {urgency}` to the send's
+/// params (`transformMessageParams`, `transformQuoteMessage`). `None` changes nothing.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WithUrgency<C>(pub C, pub Option<i64>);
+
+impl<C: ApiCall> ApiCall for WithUrgency<C> {
+    const COMMAND_ID: u32 = C::COMMAND_ID;
+    const DOMAIN: DomainType = C::DOMAIN;
+    const PATH: &'static str = C::PATH;
+    const METHOD: Method = C::METHOD;
+    const EXTRA_QUERY: &'static [(&'static str, &'static str)] = C::EXTRA_QUERY;
+    type Response = C::Response;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        let mut params = self.0.params(info)?;
+        if let Some(urgency) = self.1 {
+            params.set("metaData", serde_json::json!({ "urgency": urgency }));
+        }
+        Some(params)
+    }
+
+    fn request(&self, info: &ClientInfo) -> crate::http::ApiRequest {
+        let mut req = self.0.request(info);
+        req.params = self.params(info);
+        req
+    }
+}
+
 // ---- wire pieces -------------------------------------------------------------------------------
 
 /// One `mentionInfo[]` entry, in PC's key order (`getRealListMention`).
@@ -138,6 +168,8 @@ pub struct QuoteWire {
     /// `qmsgAttach`: JSON text of the quoted attachment. PC sends it for groups when it has
     /// one and always for non-text quotes.
     pub attach: Option<String>,
+    /// `qmsgPartialQuote`: `(pos, len)` in UTF-16 units of the selected part of `text`.
+    pub partial: Option<(u32, u32)>,
 }
 
 /// What every formatted send can carry on top of its base params.
@@ -288,6 +320,12 @@ fn quote_tail(p: &mut Params, quote: &QuoteWire, extras: &RichExtras, group: boo
     }
     if group && !extras.mentions.is_empty() {
         p.set("mentionInfo", mention_info_json(&extras.mentions));
+    }
+    if let Some((pos, len)) = quote.partial {
+        p.set(
+            "qmsgPartialQuote",
+            format!(r#"{{"pos":{pos},"len":{len}}}"#),
+        );
     }
     p.set("ttl", 0);
 }

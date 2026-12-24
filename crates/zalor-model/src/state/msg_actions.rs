@@ -6,6 +6,7 @@ use std::ops::Range;
 use super::State;
 use crate::domain::{Conversation, MessageBody, Preview};
 use crate::event::Command;
+use crate::group_invite::{InviteReport, Refusal};
 use crate::ids::{ConvId, MsgId, UserId};
 use crate::search;
 use crate::window::MessageWindow;
@@ -229,25 +230,27 @@ impl State {
         }
     }
 
-    pub(super) fn members_added(&mut self, conv: &ConvId, added: &[UserId], refused: usize) {
-        if !added.is_empty() {
-            self.composer.add_members(conv, added);
-            if let Some(c) = self.conversations.get_mut(conv)
-                && let crate::domain::ConversationKind::Group { member_count } = &mut c.kind
-            {
-                *member_count += u32::try_from(added.len()).unwrap_or(u32::MAX);
-                c.rev += 1;
-            }
+    /// `users` are now in group `conv`: its roster and member count follow.
+    pub(super) fn members_joined(&mut self, conv: &ConvId, users: &[UserId]) {
+        if users.is_empty() {
+            return;
         }
+        self.composer.add_members(conv, users);
+        if let Some(c) = self.conversations.get_mut(conv)
+            && let crate::domain::ConversationKind::Group { member_count } = &mut c.kind
+        {
+            *member_count += u32::try_from(users.len()).unwrap_or(u32::MAX);
+            c.rev += 1;
+        }
+    }
+
+    pub(super) fn members_added(&mut self, conv: &ConvId, added: &[UserId], refused: &[Refusal]) {
+        self.members_joined(conv, added);
         let n = added.len();
-        let mut line = format!("Added {n} member{}", if n == 1 { "" } else { "s" });
-        if refused > 0 {
-            line = format!("{line} ({refused} could not be added)");
-        }
-        if n == 0 && refused > 0 {
-            self.set_error(format!("{refused} could not be added to the group"));
+        if refused.is_empty() {
+            self.info = Some(format!("Added {n} member{}", if n == 1 { "" } else { "s" }));
         } else {
-            self.info = Some(line);
+            self.invites.report = Some(InviteReport::of_people(conv.clone(), n, refused));
         }
     }
 

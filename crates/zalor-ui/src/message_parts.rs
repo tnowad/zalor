@@ -327,6 +327,11 @@ pub(crate) fn paint_video(
     let MessageBody::Attachment(a) = &m.body else {
         return Vec::new();
     };
+    // A video whose own download said it is gone; a lost poster alone does not.
+    if a.url.as_deref().is_some_and(|u| state.is_expired(u)) {
+        crate::expired_ui::video(ui, rect, response);
+        return Vec::new();
+    }
     match a.preview_url().and_then(|u| media::texture(ui, state, u)) {
         Some(texture) => paint_cover(ui, &texture, rect, 6.0),
         None => {
@@ -378,6 +383,10 @@ pub(crate) fn file_detail(a: &Attachment) -> String {
         ),
         AttachmentKind::Voice => t("parts.voice_message").to_owned(),
         AttachmentKind::Video { .. } => tf("parts.video_size", &[("size", &human_size(a.size))]),
+        _ if a.folder && a.size > 0 => {
+            format!("{} · {}", t("parts.folder"), human_size(a.size))
+        }
+        _ if a.folder => t("parts.folder").to_owned(),
         _ if a.size > 0 => human_size(a.size),
         _ => t("parts.file").to_owned(),
     }
@@ -461,7 +470,9 @@ pub(crate) fn card_layout(
     let (banner, lead, title, text, footer, target) = match body {
         MessageBody::Link(l) => {
             let banner = l.thumb_url.clone().map(|u| (u, (width * 0.52).round()));
-            let footer = if l.site.is_empty() {
+            let footer = if l.sticker_pack.is_some() {
+                t("parts.sticker_set").to_owned()
+            } else if l.site.is_empty() {
                 l.url.clone()
             } else {
                 l.site.clone()
@@ -471,7 +482,8 @@ pub(crate) fn card_layout(
             } else {
                 l.title.clone()
             };
-            let target = (!l.url.is_empty()).then(|| l.url.clone());
+            // A sticker set card opens the pack, not a page.
+            let target = (!l.url.is_empty() && l.sticker_pack.is_none()).then(|| l.url.clone());
             (banner, None, title, l.description.clone(), footer, target)
         }
         MessageBody::Contact(c) => (

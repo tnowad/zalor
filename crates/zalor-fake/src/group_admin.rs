@@ -6,7 +6,8 @@ use std::sync::Arc;
 use zalor_model::group_admin::{GroupLink, GroupSettings, JoinOutcome, JoinRequest, LinkPreview};
 use zalor_model::{AdminCommand, AdminEvent, ClientEvent, UserId};
 
-use crate::fake::Shared;
+use crate::fake::{Shared, now};
+use zalor_model::group_stats::DayStats;
 
 const DEMO_LINK: &str = "https://zalo.me/g/demo0001";
 
@@ -31,6 +32,20 @@ pub(super) fn command(shared: &Arc<Shared>, command: AdminCommand) {
             }],
             blocked: Vec::new(),
             profiles: Vec::new(),
+        },
+        AdminCommand::Analyze { conv } => AdminEvent::Analyzed {
+            conv,
+            days: (0..14)
+                .map(|n: u32| DayStats {
+                    time: now().millis() - i64::from(13 - n) * 86_400_000,
+                    total: u64::from(40 + n * 3),
+                    text: u64::from(30 + n * 2),
+                    photo: u64::from(n),
+                    active_users: u64::from(8 + n % 4),
+                    new_users: u64::from(n % 3),
+                    ..DayStats::default()
+                })
+                .collect(),
         },
         AdminCommand::Rename { conv, name } => AdminEvent::Renamed { conv, name },
         AdminCommand::SetDescription { conv, description } => {

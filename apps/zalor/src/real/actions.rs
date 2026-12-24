@@ -20,6 +20,7 @@ use zalo_client::api::message_actions::{
 use zalo_client::api::unverified::{GroupUndo, SendText, Undo};
 use zalo_client::api::{GroupMsg, SendGroupText};
 use zalo_realtime::ThreadKind;
+use zalor_model::group_invite::Refusal;
 use zalor_model::{ClientEvent, Command, ConvId, MsgId, UserId};
 
 use super::{Live, map};
@@ -452,33 +453,41 @@ async fn add_members<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, u
         });
         return;
     };
+    let members: Vec<String> = users.iter().map(|u| u.as_str().to_owned()).collect();
     let call = InviteMembers {
         grid: group.to_owned(),
-        members: users.iter().map(|u| u.as_str().to_owned()).collect(),
+        by_phone: members
+            .iter()
+            .filter(|m| live.found_by_phone(m))
+            .cloned()
+            .collect(),
+        members,
     };
     match live.api.call_api(&call, &live.codec).await {
         Ok(result) => {
-            let refused_ids: Vec<&str> = result
-                .error_data
-                .values()
-                .filter_map(serde_json::Value::as_array)
-                .flatten()
-                .filter_map(serde_json::Value::as_str)
-                .collect();
+            let refused = super::group_invite::refusals(&result.error_data);
             let added = users
                 .iter()
-                .filter(|u| !refused_ids.contains(&u.as_str()))
+                .filter(|u| !refused.iter().any(|r| r.users.contains(u)))
                 .cloned()
                 .collect();
             live.emit(ClientEvent::MembersAdded {
-                conv,
+                conv: conv.clone(),
                 added,
-                refused: result.refused(),
+                refused,
             });
+            super::conv_notices::pending_members(&live, &conv, &result.error_data);
         }
-        Err(e) => live.emit(ClientEvent::Error {
-            message: format!("Could not add the members: {e}"),
-        }),
+        Err(e) => match super::group_invite::problem_of(&e) {
+            Some(problem) => live.emit(ClientEvent::MembersAdded {
+                conv,
+                added: Vec::new(),
+                refused: vec![Refusal { problem, users }],
+            }),
+            None => live.emit(ClientEvent::Error {
+                message: format!("Could not add the members: {e}"),
+            }),
+        },
     }
 }
 

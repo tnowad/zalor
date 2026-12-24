@@ -8,8 +8,11 @@ use std::sync::Arc;
 use serde_json::Value;
 use zalo_client::Transport;
 use zalo_client::api::GetGroupInfo;
-use zalo_client::api::group_create::{CreateGroup, CreateGroupResp, UploadGroupAvatar};
+use zalo_client::api::group_create::{
+    CreateGroup, CreateGroupResp, MEMBER_FROM_PHONE, UploadGroupAvatar,
+};
 use zalo_client::compose::{ChatRow, empty_row};
+use zalor_model::group_invite::InviteEvent;
 use zalor_model::{ClientEvent, IncomingMessage, MessageBody, MsgId, NewGroup, Reactions, UserId};
 
 use zalo_realtime::ThreadKind;
@@ -60,7 +63,12 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
         .iter()
         .map(|u| u.as_str().to_owned())
         .collect();
-    let call = CreateGroup::new(&group.name, members, &names);
+    let mut call = CreateGroup::new(&group.name, members, &names);
+    for (member, kind) in call.members.iter().zip(&mut call.member_types) {
+        if live.found_by_phone(member) {
+            *kind = MEMBER_FROM_PHONE;
+        }
+    }
     let resp: CreateGroupResp = match live.api.call_api(&call, &live.codec).await {
         Ok(r) => r,
         Err(e) => {
@@ -110,6 +118,13 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
         .filter_map(Value::as_array)
         .map(Vec::len)
         .sum();
+    let refused = super::group_invite::refusals(&resp.error_data);
+    if !refused.is_empty() {
+        live.emit(ClientEvent::Invite(InviteEvent::Refused {
+            conv: map::conv_id(ThreadKind::Group, &id),
+            refused,
+        }));
+    }
     if failed > 0 {
         notice(
             &live,

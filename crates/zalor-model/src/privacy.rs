@@ -34,10 +34,12 @@ pub enum PrivacyKey {
     AddFriendViaContact,
     /// `display_on_recommend_friend` ("People you may know"): 0 / 1.
     DisplayOnRecommendFriend,
+    /// `archived_chat_status` ("Separate Focused and Other tabs"): 0 / 1.
+    ArchivedChatStatus,
 }
 
 impl PrivacyKey {
-    pub const ALL: [PrivacyKey; 10] = [
+    pub const ALL: [PrivacyKey; 11] = [
         Self::ShowOnlineStatus,
         Self::ViewBirthday,
         Self::DisplaySeenStatus,
@@ -48,6 +50,7 @@ impl PrivacyKey {
         Self::AddFriendViaGroup,
         Self::AddFriendViaContact,
         Self::DisplayOnRecommendFriend,
+        Self::ArchivedChatStatus,
     ];
 
     /// The name on the wire.
@@ -63,6 +66,7 @@ impl PrivacyKey {
             Self::AddFriendViaGroup => "add_friend_via_group",
             Self::AddFriendViaContact => "add_friend_via_contact",
             Self::DisplayOnRecommendFriend => "display_on_recommend_friend",
+            Self::ArchivedChatStatus => "archived_chat_status",
         }
     }
 
@@ -122,6 +126,12 @@ impl Privacy {
     /// The value to show. Like the PC (`La`: `getSetting(key) || 0`), an unknown value is 0.
     pub fn get(&self, key: PrivacyKey) -> i64 {
         self.shown.get(&key).copied().unwrap_or(0)
+    }
+
+    /// Whether the chat list has the "Focused" and "Other" tabs. On until the server says
+    /// otherwise, unlike the other switches: a list that loads late must not lose its tabs.
+    pub fn separate_tabs(&self) -> bool {
+        self.shown.get(&PrivacyKey::ArchivedChatStatus) != Some(&0)
     }
 
     pub fn flag(&self, key: PrivacyKey) -> bool {

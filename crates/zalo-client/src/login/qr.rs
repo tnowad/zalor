@@ -51,8 +51,8 @@ use tokio::time::{Instant, sleep};
 use crate::codec::{EncodedParams, LoginCodecs, Params, RequestCodec};
 use crate::error::{ApiCode, Error, Result};
 use crate::hosts::DomainType;
-use crate::http::{ApiClient, ApiRequest, Transport, TransportError, parse_envelope};
-use crate::session::Session;
+use crate::http::{ApiClient, ApiRequest, Method, Transport, TransportError, parse_envelope};
+use crate::session::{PinLimits, Session};
 
 use super::trust::{ConfirmProof, LinkingState, TrustConfig, TrustStore};
 
@@ -357,7 +357,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
         params
     }
 
-    async fn server_info(&mut self) -> Result<Step> {
+    pub(super) async fn server_info(&mut self) -> Result<Step> {
         let data = fetch_server_info(
             self.client,
             self.codecs.signed_plain,
@@ -383,11 +383,25 @@ impl<'a, T: Transport> QrLogin<'a, T> {
         params: Params,
         query: &[(&str, &str)],
     ) -> Result<Value> {
+        self.login_request(Method::Get, path, api, params, query)
+            .await
+    }
+
+    /// [`Self::login_call`] with a choice of method (password login POSTs).
+    pub(super) async fn login_request(
+        &mut self,
+        method: Method,
+        path: &str,
+        api: &str,
+        params: Params,
+        query: &[(&str, &str)],
+    ) -> Result<Value> {
         let build = |params: Params, plain: bool| {
-            let mut req = ApiRequest::get(DomainType::Auth, path)
-                .api(api)
-                .params(params)
-                .without_common_query();
+            let mut req = match method {
+                Method::Get => ApiRequest::get(DomainType::Auth, path),
+                Method::Post => ApiRequest::post(DomainType::Auth, path),
+            };
+            req = req.api(api).params(params).without_common_query();
             for (k, v) in query {
                 req = req.query(*k, *v);
             }
@@ -745,6 +759,18 @@ impl<'a, T: Transport> QrLogin<'a, T> {
         self.retry_or_give_up(failure).await
     }
 
+    /// The step after a sign-in that answered `confirm` (`zpw_sek` already in the cookie jar):
+    /// `getLoginInfo` and the session.
+    #[cfg(feature = "unverified-api")]
+    pub(super) async fn finish_sign_in(&mut self, confirm: Value) -> Result<LoginResult> {
+        self.confirm = confirm;
+        self.state = QrState::LoginInfo;
+        match self.login_info().await? {
+            Step::Done(QrOutcome::LoggedIn(result)) => Ok(*result),
+            _ => Err(Error::Login("sign-in did not finish".into())),
+        }
+    }
+
     async fn login_info(&mut self) -> Result<Step> {
         let info = self.client.info();
         let params = Params::new()
@@ -792,6 +818,12 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             send2me_id: send2me_id(&data),
             extra_ver: data.get("extra_ver").filter(|v| v.is_object()).cloned(),
             task_setting: feature_settings("task_setting", &data, &self.server_info),
+            important_msg_config: feature_settings(
+                "important_msg_config",
+                &data,
+                &self.server_info,
+            ),
+            pin_limits: pin_limits(&data, &self.server_info),
         };
         let result = LoginResult {
             session,
@@ -861,6 +893,37 @@ fn feature_settings(name: &str, login_info: &Value, server_info: &Value) -> Opti
     .find_map(|(v, k)| v.get(k)?.get("features")?.get(name))
     .filter(|v| v.is_object())
     .cloned()
+}
+
+/// The pinned-conversation limits of the sign-in answers; `None` when neither carries settings.
+fn pin_limits(login_info: &Value, server_info: &Value) -> Option<PinLimits> {
+    let settings: Vec<&Value> = [
+        (login_info, "settings"),
+        (server_info, "setttings"),
+        (server_info, "settings"),
+    ]
+    .into_iter()
+    .filter_map(|(v, k)| v.get(k).filter(|s| s.is_object()))
+    .collect();
+    if settings.is_empty() {
+        return None;
+    }
+    let limit = |path: [&str; 3]| {
+        settings
+            .iter()
+            .find_map(|s| {
+                let v = path
+                    .iter()
+                    .filter(|k| !k.is_empty())
+                    .try_fold(*s, |v, k| v.get(k))?;
+                u32::try_from(v.as_u64()?).ok().filter(|n| *n > 0)
+            })
+            .unwrap_or(5)
+    };
+    Some(PinLimits {
+        focused: limit(["common", "limit_pin_messages", ""]),
+        other: limit(["features", "pin_setting", "maxPinOther"]),
+    })
 }
 
 /// `send2me_id` of the `getLoginInfo` answer (a number or a string), if set.
@@ -1418,5 +1481,28 @@ mod tests {
         assert_eq!(t.code.image_base64.as_deref(), Some("abc"));
         assert_eq!(t.code.expires_in, Duration::from_mins(3));
         assert_eq!(t.qr_retry, 3);
+    }
+
+    #[test]
+    fn pin_limits_read_the_settings_and_default_to_five() {
+        use serde_json::json;
+        let none = json!({});
+        assert_eq!(pin_limits(&none, &none), None);
+        let login = json!({"settings": {"common": {"limit_pin_messages": 100}}});
+        let server = json!({"setttings": {"features": {"pin_setting": {"maxPinOther": 7}}}});
+        assert_eq!(
+            pin_limits(&login, &server),
+            Some(PinLimits {
+                focused: 100,
+                other: 7
+            })
+        );
+        assert_eq!(
+            pin_limits(&json!({"settings": {}}), &none),
+            Some(PinLimits {
+                focused: 5,
+                other: 5
+            })
+        );
     }
 }

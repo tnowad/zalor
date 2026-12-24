@@ -38,6 +38,8 @@ pub enum ComposerAction {
     /// "Screenshot" (toolbar 5). `hide_window` is the official option to capture with the
     /// Zalo window hidden.
     Screenshot { hide_window: bool },
+    /// "Screenshot" after a delay, from the button's menu.
+    ScreenshotDelayed { secs: u8 },
     /// "Send bank account" (toolbar 8).
     BankAccount,
     /// More menu: "Create poll" (groups).
@@ -48,6 +50,8 @@ pub enum ComposerAction {
     CreateNote,
     /// The draft was sent with these pasted images queued: send them after the text.
     SendImages(Vec<PastedImage>),
+    /// More menu: "Send folder".
+    SendFolder,
 }
 
 impl ComposerAction {
@@ -55,9 +59,9 @@ impl ComposerAction {
     pub fn label(&self) -> &'static str {
         match self {
             Self::PickPhotos => t("composer.sending_photos"),
-            Self::AttachFile => t("composer.sending_files"),
+            Self::AttachFile | Self::SendFolder => t("composer.sending_files"),
             Self::ShareContact => t("composer.sharing_card"),
-            Self::Screenshot { .. } => t("composer.screenshots"),
+            Self::Screenshot { .. } | Self::ScreenshotDelayed { .. } => t("composer.screenshots"),
             Self::BankAccount => t("composer.sending_bank"),
             Self::CreatePoll => t("composer.polls"),
             Self::CreateReminder => t("composer.reminders"),
@@ -86,9 +90,11 @@ pub fn handle(
     let request = match action {
         ComposerAction::PickPhotos => AttachRequest::PickPhotos,
         ComposerAction::AttachFile => AttachRequest::AttachFile,
+        ComposerAction::SendFolder => AttachRequest::SendFolder,
         ComposerAction::ShareContact => AttachRequest::ShareContact,
         ComposerAction::Screenshot { hide_window: false } => AttachRequest::Screenshot,
         ComposerAction::Screenshot { hide_window: true } => AttachRequest::ScreenshotHidden,
+        ComposerAction::ScreenshotDelayed { secs } => AttachRequest::ScreenshotDelayed(secs),
         ComposerAction::BankAccount => AttachRequest::BankAccount,
         ComposerAction::SendImages(images) => return send_images(core, conv, &images),
         ComposerAction::CreatePoll

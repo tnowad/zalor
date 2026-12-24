@@ -135,6 +135,16 @@ impl Default for NotifyPrefs {
     }
 }
 
+/// What to paste when copied spreadsheet cells come with a picture of themselves.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum SheetPaste {
+    #[default]
+    Ask,
+    Photo,
+    Text,
+}
+
 /// Everything the Settings dialog edits besides the layout ([`crate::UiPrefs`]).
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[expect(clippy::struct_excessive_bools, reason = "independent preferences")]
@@ -156,12 +166,32 @@ pub struct AppPrefs {
     pub pause_media_in_calls: bool,
     /// Engage the app lock when the desktop's screen locks (only with a passcode set).
     pub lock_with_screen: bool,
+    /// "Display Excel file contents": what pasting copied spreadsheet cells does.
+    pub sheet_paste: SheetPaste,
+    /// "Allow my online/busy status to be shown on taskbar" (the tray icon's dot).
+    pub status_on_taskbar: bool,
     /// Offer stickers matching the typed text (PC's "Sticker suggestions").
     pub sticker_suggest: bool,
+    /// Show that friends are typing (PC's "Typing indicator from your friends").
+    pub show_typing: bool,
+    /// Double-clicking a message replies to it (PC's `STR_DOUBLE_CLICK_REPLY`).
+    pub double_click_reply: bool,
+    /// Typing `@` in a group offers its members (PC's "Suggest mentions").
+    pub suggest_mentions: bool,
+    /// The conversation's picture behind its messages (light theme).
+    pub avatar_background: bool,
+    /// The screenshot shortcuts.
+    pub screenshot_keys: crate::screenshot_keys::ShotKeys,
+    /// Conversations whose messages the user let Zalo AI translate.
+    pub translate_allowed: std::sync::Arc<std::collections::BTreeSet<String>>,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
     pub mutes_synced: bool,
+    /// PC's "Sync suggestion": offer to sync from the phone when this computer never has.
+    pub sync_suggest: bool,
+    /// Accounts that need no suggestion: they synced here, or closed it.
+    pub sync_handled: Arc<std::collections::BTreeSet<String>>,
     /// "Store login in system keyring".
     pub keyring: bool,
     /// Where the login is stored right now (a status line; the app fills it in).
@@ -198,9 +228,19 @@ impl Default for AppPrefs {
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            show_typing: true,
+            double_click_reply: true,
+            suggest_mentions: true,
+            avatar_background: false,
+            screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
+            status_on_taskbar: false,
+            sheet_paste: SheetPaste::Ask,
+            translate_allowed: std::sync::Arc::default(),
             desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,
+            sync_suggest: true,
+            sync_handled: Arc::default(),
             keyring: false,
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),

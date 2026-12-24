@@ -160,6 +160,9 @@ pub struct RichText {
     /// The message this one replies to, as the log shows it. Sending a reply takes a [`Quote`]
     /// instead; this field is for display only.
     pub quote: Option<crate::content::ReplyQuote>,
+    /// The sender marked the message important or urgent.
+    #[serde(default)]
+    pub urgency: Option<crate::urgency::Urgency>,
 }
 
 impl RichText {
@@ -205,6 +208,10 @@ pub struct Quote {
     pub text: String,
     /// What the chip above the input shows (`"[Sticker]"`, the text, ...).
     pub preview: String,
+    /// The selected part of `text` this reply quotes ("quote selected content"); `preview` is
+    /// then that part.
+    #[serde(default)]
+    pub partial: Option<crate::partial_quote::PartialQuote>,
 }
 
 // ---- stickers and quick messages ---------------------------------------------------------------
@@ -583,6 +590,7 @@ mod tests {
             msg_type: 1,
             text: "gốc".into(),
             preview: "gốc".into(),
+            partial: None,
         }
     }
 
@@ -610,6 +618,7 @@ mod tests {
                 kind: MentionKind::User,
             }],
             quote: None,
+            urgency: None,
         };
         let Some(Command::SendRich {
             local_id,
@@ -894,6 +903,7 @@ mod tests {
                 kind: MentionKind::User,
             }],
             quote: None,
+            urgency: None,
         }
         .sanitized();
         assert_eq!(r.styles.len(), 1);

@@ -55,6 +55,10 @@ pub struct Settings {
     pub autostart: bool,
     /// ... with the window closed to the tray.
     pub start_minimized: bool,
+    /// What pasting copied spreadsheet cells does.
+    pub sheet_paste: zalor_ui::SheetPaste,
+    /// The tray icon shows the account's online or busy status.
+    pub status_on_taskbar: bool,
     /// Contacts and conversations are found by the desktop's search (KDE `KRunner`, GNOME Shell).
     pub desktop_search: bool,
     /// Pause other media players while a call is connected, and resume them after it.
@@ -63,10 +67,26 @@ pub struct Settings {
     pub lock_with_screen: bool,
     /// Stickers are suggested for the typed text.
     pub sticker_suggest: bool,
+    /// Friends' typing indicators are shown.
+    pub show_typing: bool,
+    /// Double-clicking a message replies to it.
+    pub double_click_reply: bool,
+    /// `@` offers group members.
+    pub suggest_mentions: bool,
+    /// The conversation's picture behind its messages.
+    pub avatar_background: bool,
+    /// The screenshot shortcuts.
+    pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
+    /// Conversations allowed to be translated by Zalo AI.
+    pub translate_allowed: std::collections::BTreeSet<String>,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
     pub mutes_synced: bool,
+    /// The "sync recent messages" suggestion is on.
+    pub sync_suggest: bool,
+    /// Accounts that synced here or closed the suggestion.
+    pub sync_handled: std::collections::BTreeSet<String>,
     /// Message notifications are silenced until this time (Unix milliseconds), set by the
     /// "Mute notifications for 1 hour" desktop action. Zero or in the past: not muted.
     pub muted_until_ms: i64,
@@ -112,12 +132,22 @@ impl Settings {
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
             start_minimized: self.start_minimized,
+            status_on_taskbar: self.status_on_taskbar,
+            sheet_paste: self.sheet_paste,
             desktop_search: self.desktop_search,
             pause_media_in_calls: self.pause_media_in_calls,
             lock_with_screen: self.lock_with_screen,
             sticker_suggest: self.sticker_suggest,
+            show_typing: self.show_typing,
+            double_click_reply: self.double_click_reply,
+            suggest_mentions: self.suggest_mentions,
+            avatar_background: self.avatar_background,
+            screenshot_keys: self.screenshot_keys,
+            translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
+            sync_suggest: self.sync_suggest,
+            sync_handled: std::sync::Arc::new(self.sync_handled.clone()),
             keyring: self.store_in_keyring,
             login_storage: login_storage(),
             app_lock: std::sync::Arc::new(self.app_lock.clone()),
@@ -142,14 +172,24 @@ impl Settings {
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
+        self.status_on_taskbar = prefs.status_on_taskbar;
+        self.sheet_paste = prefs.sheet_paste;
         self.desktop_search = prefs.desktop_search;
         self.pause_media_in_calls = prefs.pause_media_in_calls;
         self.lock_with_screen = prefs.lock_with_screen;
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
         self.sticker_suggest = prefs.sticker_suggest;
+        self.show_typing = prefs.show_typing;
+        self.double_click_reply = prefs.double_click_reply;
+        self.suggest_mentions = prefs.suggest_mentions;
+        self.avatar_background = prefs.avatar_background;
+        self.screenshot_keys = prefs.screenshot_keys;
+        self.translate_allowed.clone_from(&prefs.translate_allowed);
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
+        self.sync_suggest = prefs.sync_suggest;
+        self.sync_handled.clone_from(&prefs.sync_handled);
         self.store_in_keyring = prefs.keyring;
     }
 
@@ -213,12 +253,22 @@ impl Default for Settings {
             dnd_until_ms: 0,
             autostart: false,
             start_minimized: false,
+            status_on_taskbar: false,
+            sheet_paste: zalor_ui::SheetPaste::Ask,
             desktop_search: true,
             pause_media_in_calls: true,
             lock_with_screen: true,
             sticker_suggest: true,
+            show_typing: true,
+            double_click_reply: true,
+            suggest_mentions: true,
+            avatar_background: false,
+            screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
+            translate_allowed: std::collections::BTreeSet::new(),
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
+            sync_suggest: true,
+            sync_handled: std::collections::BTreeSet::new(),
             muted_until_ms: 0,
             window: zalor_ui::WindowState::default(),
             store_in_keyring: true,
@@ -393,6 +443,16 @@ mod tests {
             pause_media_in_calls: false,
             lock_with_screen: false,
             sticker_suggest: false,
+            show_typing: false,
+            double_click_reply: false,
+            suggest_mentions: false,
+            avatar_background: true,
+            screenshot_keys: {
+                let mut keys = zalor_ui::screenshot_keys::ShotKeys::default();
+                keys.capture.key = 'Q';
+                keys
+            },
+            translate_allowed: std::collections::BTreeSet::new(),
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,
@@ -402,6 +462,8 @@ mod tests {
             dnd_until_ms: 1_900_000_000_000,
             autostart: true,
             start_minimized: true,
+            status_on_taskbar: true,
+            sheet_paste: zalor_ui::SheetPaste::Text,
             desktop_search: false,
             mutes: {
                 let mut mutes = zalor_ui::MuteList::default();
@@ -410,6 +472,8 @@ mod tests {
                 mutes
             },
             mutes_synced: true,
+            sync_suggest: false,
+            sync_handled: std::iter::once("u1".to_owned()).collect(),
             store_in_keyring: false,
             muted_until_ms: 1_900_000_000_000,
             window: zalor_ui::WindowState {

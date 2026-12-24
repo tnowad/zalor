@@ -35,6 +35,11 @@ impl State {
             .unwrap_or_default()
     }
 
+    /// Whether `conv` is a community.
+    pub fn is_community(&self, conv: &ConvId) -> bool {
+        self.group_admin.info(conv).is_some_and(|i| i.community)
+    }
+
     /// Whether the account may `action` in `conv` under its settings.
     pub fn may(&self, conv: &ConvId, action: Action) -> bool {
         self.my_role(conv).may(action, &self.group_settings(conv))
@@ -101,6 +106,7 @@ impl State {
             | AdminCommand::EnableLink { .. }
             | AdminCommand::DisableLink { .. } => me.may(Action::Manage, &settings),
             AdminCommand::Disband { .. } => me.may(Action::Disband, &settings),
+            AdminCommand::Analyze { conv } => me.is_admin() && self.is_community(conv),
         }
     }
 
@@ -122,6 +128,12 @@ impl State {
     #[allow(clippy::too_many_lines)] // one arm per event
     pub(super) fn apply_group_admin(&mut self, event: AdminEvent) {
         match event {
+            AdminEvent::Community { conv, community } => {
+                self.group_admin.entry(&conv).community = community;
+            }
+            AdminEvent::Analyzed { conv, days } => {
+                self.group_admin.entry(&conv).stats = Some(days);
+            }
             AdminEvent::Loaded {
                 conv,
                 description,

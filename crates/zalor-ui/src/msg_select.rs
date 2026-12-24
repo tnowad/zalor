@@ -25,6 +25,8 @@ struct Sel {
     cursor: usize,
     /// The selected characters, kept for Ctrl+C and the context menu.
     text: String,
+    /// Where `text` starts in the message's text, in UTF-16 units.
+    start: u32,
 }
 
 /// What a right-click on a bubble found under the pointer, for its menu.
@@ -33,6 +35,8 @@ pub(crate) struct MenuCtx {
     uid: u64,
     pub link: Option<String>,
     pub selected: Option<String>,
+    /// Where `selected` starts, in UTF-16 units.
+    pub selected_at: u32,
 }
 
 /// Multi-message selection state.
@@ -161,6 +165,7 @@ pub(crate) fn text_gestures(
         anchor,
         cursor,
         text: String::new(),
+        start: 0,
     };
     if response.drag_started_by(egui::PointerButton::Primary)
         && let Some(o) = origin.filter(|o| area.contains(*o))
@@ -182,6 +187,8 @@ pub(crate) fn text_gestures(
     }
     if let Some(s) = sel.as_mut().filter(|s| s.uid == uid) {
         s.text = slice(galley, s.anchor, s.cursor);
+        let before = slice(galley, 0, s.anchor.min(s.cursor));
+        s.start = u32::try_from(before.encode_utf16().count()).unwrap_or(u32::MAX);
         paint_selection(ui, galley, pos, (s.anchor, s.cursor));
     }
     if response.secondary_clicked() {
@@ -190,10 +197,9 @@ pub(crate) fn text_gestures(
             .map(index_at)
             .and_then(|i| links.iter().find(|(r, _)| r.contains(&i)))
             .map(|(_, url)| url.clone());
-        let selected = sel
-            .as_ref()
-            .filter(|s| s.uid == uid && !s.text.is_empty())
-            .map(|s| s.text.clone());
+        let picked = sel.as_ref().filter(|s| s.uid == uid && !s.text.is_empty());
+        let selected = picked.map(|s| s.text.clone());
+        let selected_at = picked.map_or(0, |s| s.start);
         ctx.data_mut(|d| {
             d.insert_temp(
                 menu_id(),
@@ -201,6 +207,7 @@ pub(crate) fn text_gestures(
                     uid,
                     link,
                     selected,
+                    selected_at,
                 },
             )
         });

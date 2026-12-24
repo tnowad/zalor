@@ -334,3 +334,40 @@ card works before the server's copy exists. The microphone is the default input 
 cpal (ALSA, served by PipeWire), with no picker (`zalor_audio::input_devices` is there for one).
 No device, a refused or busy device and a stream that dies are reported in the bar or under the
 composer.
+
+## 12. Reminder and task from a message
+
+Menu entries `CreateReminder` and `AssignTask` (`STR_CREATE_REMINDER`, `STR_CREATE_TODO`). The PC
+offers the reminder on text messages (not in a group whose members may not create posts) and fills
+the content with the message; it also reads a time out of the text, which zalor does not. The task
+editor gets the selected text, else the message, with the mentioned members as assignees. zalor
+offers both on messages with text; the PC also needs the person of a 1-1 chat to be a friend before
+it offers a task.
+
+## 13. Quoting a selected part, double-click to reply
+
+PC: with text selected, `QuoteSelectedContent` replaces Reply. The reply is an ordinary quote
+(`qmsg` = the whole quoted text) plus `qmsgPartialQuote` = JSON `{"pos","len"}`, UTF-16 units in
+that text, widened to whole mentions. At most 3000 bytes may be selected
+(`max_quote_size_bytes`, `STR_QUOTE_TOO_LARGE_TO_SEND`). Received quotes carry `partialQuote` (or
+`attach.partialQuote`). The PC ships the feature off and turns it on by remote config. zalor does
+not offer it in end-to-end encrypted chats, and has no floating "Quote" button.
+
+Double-click (`double_click_reply`, on by default): replies when the double click is beside the
+message or off its text.
+
+## 14. Reporting a message
+
+The PC has no "report" entry on a message: its v2 report form about a person (`submitReport`)
+lets the reporter attach up to 10 of their messages (`report_v2.max_msg_attach`) and 5 photos.
+zalor adds a "Report" menu entry on the other person's messages in a 1-1 chat that opens the
+report with that message attached. `POST {profile}/api/report/abuse-v2` (15295), multipart, one
+field `params` = URL-encoded AES of `{idTo, objId:"person.profile", reason, content, msgList}`,
+`msgList` a JSON string of `{gmi, msg}`; `msg` is the text, a link's title, or the address of a
+picture, video or voice (`getContentMessageToReport`). The reason ids are those of the older
+form (`reason_obj.person` = 1, 2, 3, 0). Never sent live.
+
+## 15. Message detail
+
+`STR_VIEW_MSG_INFO` ("View details"): sender, time, the message, and for an own message the seen
+and received lists (the same roster as section 6).

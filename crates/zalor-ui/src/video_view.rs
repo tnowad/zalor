@@ -524,7 +524,9 @@ impl VideoView {
         let grey = Color32::from_white_alpha(40);
         let button = |label: &str, fill| filled(label, fill).min_size(vec2(min_width, 32.0));
         let share = call.video && call.phase == CallPhase::Connected && !narrow;
+        let add = call.group.is_some() && call.phase == CallPhase::Connected && !narrow;
         let count = 3.0
+            + f32::from(u8::from(add))
             + f32::from(u8::from(call.video))
             + f32::from(u8::from(!narrow))
             + f32::from(u8::from(share));
@@ -568,6 +570,9 @@ impl VideoView {
             {
                 self.picker = Some((self.sources)());
             }
+        }
+        if add && ui.add(button(t("group_call.add"), grey)).clicked() {
+            action = Some(CallAction::OpenAddMembers);
         }
         let leave = if call.group.is_some() {
             t("group_call.leave")

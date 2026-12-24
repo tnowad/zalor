@@ -252,6 +252,29 @@ fn the_label_filter_limits_the_rows() {
 }
 
 #[test]
+fn the_unread_filter_keeps_unread_and_open_conversations() {
+    let mut rig = Rig::new();
+    load(&rig);
+    let names = |rig: &mut Rig| texts(&rig.frame(vec![]).0);
+    rig.list.unread_only = true;
+    assert!(
+        names(&mut rig)
+            .iter()
+            .any(|t| t == "No unread conversations")
+    );
+
+    rig.model.lock().state_mut().mark_unread(&conv("a"), true);
+    let shown = names(&mut rig);
+    assert!(shown.iter().any(|t| t == "Trần Văn An"), "{shown:?}");
+    assert!(!shown.iter().any(|t| t == "Bình"), "{shown:?}");
+
+    // Opening it reads it; the row stays while it is open.
+    rig.model.lock().state_mut().open_conversation(&conv("a"));
+    assert!(names(&mut rig).iter().any(|t| t == "Trần Văn An"));
+    assert_eq!(rig.list.nth(rig.model.lock().state(), 2), None);
+}
+
+#[test]
 fn search_groups_results_and_a_click_jumps_to_the_message() {
     let mut rig = Rig::new();
     load(&rig);
@@ -481,4 +504,71 @@ fn hiding_with_a_pin_goes_straight_through() {
         Some(Command::List(ListCommand::Hide { hide: true, .. }))
     ));
     assert!(!rig.list.dialogs.is_open());
+}
+
+#[test]
+fn pinning_past_the_limit_opens_the_dialog() {
+    let mut rig = Rig::new();
+    load(&rig);
+    rig.apply(ClientEvent::List(ListEvent::PinLimits(
+        zalor_model::list_actions::PinLimits {
+            focused: 1,
+            other: 1,
+        },
+    )));
+    let ctx = rig.ctx.clone();
+    for name in ["a", "b"] {
+        rig.list.out.intents.push(ListIntent::Pin(conv(name), true));
+        let mut core = rig.model.lock();
+        rig.list.drive(&ctx, &mut core);
+    }
+    let core = rig.model.lock();
+    assert!(core.state().conversation(&conv("a")).unwrap().is_pinned());
+    assert!(!core.state().conversation(&conv("b")).unwrap().is_pinned());
+    assert_eq!(
+        core.state().pin_blocked(&conv("b")),
+        Some((1, vec![conv("a")]))
+    );
+    drop(core);
+    // The first frame of a window only measures it.
+    let mut shown = Vec::new();
+    for _ in 0..2 {
+        let model = rig.model.clone();
+        let list = &mut rig.list;
+        let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
+            list.drive(ui.ctx(), &mut model.lock());
+        });
+        shown = texts(&out);
+        out.textures_delta.clear();
+    }
+    assert!(
+        shown.iter().any(|t| t.contains("at the same time")),
+        "{shown:?}"
+    );
+}
+
+#[test]
+fn a_search_result_is_remembered_and_listed_under_the_empty_search_box() {
+    let mut rig = Rig::new();
+    load(&rig);
+    let ctx = rig.ctx.clone();
+    rig.list.out.searched = Some(conv("b"));
+    rig.list.drive(&ctx, &mut rig.model.lock());
+    assert_eq!(rig.model.lock().state().recent_searches(), [conv("b")]);
+    assert!(
+        rig.commands
+            .try_iter()
+            .any(|c| matches!(c, Command::SaveRecentSearches(l) if l == [conv("b")]))
+    );
+
+    rig.list.focus_search();
+    rig.frame(vec![]);
+    let (out, _) = rig.frame(vec![]);
+    let shown = texts(&out);
+    assert!(shown.iter().any(|t| t == "Recent searches"), "{shown:?}");
+    assert!(!shown.iter().any(|t| t == "Trần Văn An"), "{shown:?}");
+
+    rig.list.out.forget = Some(conv("b"));
+    rig.list.drive(&ctx, &mut rig.model.lock());
+    assert!(rig.model.lock().state().recent_searches().is_empty());
 }

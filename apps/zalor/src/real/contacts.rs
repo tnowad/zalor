@@ -23,15 +23,17 @@ use zalo_client::api::contact_tab::{
     DeleteGroupInvites, JoinFromInvites, ListGroupInvites, ReadContactTab, ReadRequests,
 };
 use zalo_client::api::contacts::{
-    AcceptFriend, BlockFeed, BlockUser, FindUser, FoundUser, GetRequestStatus, ListBlocked,
-    ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend,
-    SRC_GLOBAL_PHONE, SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
+    AcceptFriend, BlockFeed, BlockOa, BlockUser, DismissRecommendation, FindByUsername, FindUser,
+    FoundUser, GetQrCodes, GetRequestStatus, ListBlocked, ListOnlineFriends, ListRecommendations,
+    ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend, SendFriendRequest, UnblockOa,
+    UnblockUser, UndoFriendRequest, normalize_phone,
 };
-use zalo_client::api::{GetFriends, Profile as ApiProfile};
+use zalo_client::api::{GetFriends, GroupInfo, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
-    Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    Gender, GroupInvitation, PersonCard, Relation, Resolution, Timestamp, UserId,
+    Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, ConvId, Details,
+    FriendRequest, Gender, GroupInvitation, OfficialInfo, PersonCard, Relation, RequestSource,
+    Resolution, Suggestion, Timestamp, UserId,
 };
 
 use super::{Live, map};
@@ -52,6 +54,29 @@ pub(super) fn birthdays(friends: &[ApiProfile]) -> Vec<(UserId, Birthday)> {
             let b = Birthday::parse(&p.sdob, p.dob.as_i64().unwrap_or(0))?;
             Some((UserId::new(p.user_id.as_str()), b))
         })
+        .collect()
+}
+
+/// The friends that are business accounts (a business package or an enterprise account).
+pub(super) fn business(friends: &[ApiProfile]) -> Vec<UserId> {
+    friends
+        .iter()
+        .filter(|p| {
+            p.is_enterprise_account == 1 || p.biz_pkg.as_ref().is_some_and(|b| b.pkg_id > 0)
+        })
+        .map(|p| UserId::new(p.user_id.as_str()))
+        .collect()
+}
+
+/// The groups `me` created.
+pub(super) fn owned_groups(
+    groups: &std::collections::BTreeMap<String, GroupInfo>,
+    me: &str,
+) -> Vec<ConvId> {
+    groups
+        .iter()
+        .filter(|(_, g)| g.creator_id.as_str() == me)
+        .map(|(id, _)| map::conv_id(ThreadKind::Group, id))
         .collect()
 }
 
@@ -85,6 +110,32 @@ fn card_of_profile(p: &ApiProfile) -> PersonCard {
         gender: gender(p.gender),
         status: p.status.clone(),
     }
+}
+
+/// One `oaInfo` entry: `{label, value}` or a plain string.
+fn oa_text(v: &Value) -> String {
+    v.get("value")
+        .unwrap_or(v)
+        .as_str()
+        .unwrap_or_default()
+        .trim()
+        .to_owned()
+}
+
+/// The Official Account half of a profile (`type >= 1`), and whether it is blocked.
+fn official(p: &ApiProfile) -> Option<OfficialInfo> {
+    let info = p.oa_info.as_ref();
+    if p.kind < 1 && info.is_none() {
+        return None;
+    }
+    Some(info.map_or_else(OfficialInfo::default, |i| OfficialInfo {
+        description: oa_text(&i.description),
+        category: oa_text(&i.category),
+        website: oa_text(&i.website),
+        hotline: oa_text(&i.hotline),
+        address: oa_text(&i.address),
+        open_time: oa_text(&i.open_time),
+    }))
 }
 
 /// The group ids in a `group/related` answer. The shape is not known: the ids under the
@@ -151,6 +202,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
         ContactsCommand::Load => {
             load_requests(&live, None).await;
             load_blocked(&live).await;
+            load_onlines(&live).await;
             reload_friends(&live).await;
             load_invites(&live).await;
         }
@@ -198,11 +250,62 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
         }
         ContactsCommand::LoadBlocked => load_blocked(&live).await,
         ContactsCommand::FindByPhone { phone } => find(&live, phone).await,
-        ContactsCommand::SendRequest { user, message } => {
+        ContactsCommand::LoadMyQr => {
+            let me = live.uid.clone();
+            let call = GetQrCodes {
+                uids: vec![me.clone()],
+            };
+            match live.api.call_api(&call, &live.codec).await {
+                Ok(codes) => match codes.get(&me).and_then(Value::as_str) {
+                    Some(url) => live.contact(ContactsEvent::MyQr(url.to_owned())),
+                    None => log::warn!("no QR code in the answer"),
+                },
+                Err(e) => live.emit(ClientEvent::Error {
+                    message: format!("Could not load your QR code: {e}"),
+                }),
+            }
+        }
+        ContactsCommand::SetOaBlocked { user, blocked } => {
+            let oaid = user.to_string();
+            let answer = if blocked {
+                let call = BlockOa { oaid };
+                live.api.call_api_raw(&call, &live.codec).await
+            } else {
+                let call = UnblockOa { oaid };
+                live.api.call_api_raw(&call, &live.codec).await
+            };
+            match answer {
+                Ok(_) => live.contact(ContactsEvent::OaBlockChanged { user, blocked }),
+                Err(e) => call_err(user.as_str(), "block this Official Account", &e),
+            }
+        }
+        ContactsCommand::FindByUsername { username } => {
+            let call = FindByUsername {
+                username: username.clone(),
+            };
+            let found = live.api.call_api(&call, &live.codec).await;
+            found_person(&live, username, "", found).await;
+        }
+        ContactsCommand::DismissSuggestion { user, src, kind } => {
+            let call = DismissRecommendation {
+                uid: user.to_string(),
+                src,
+                kind,
+            };
+            match live.api.call_api_raw(&call, &live.codec).await {
+                Ok(_) => live.contact(ContactsEvent::SuggestionDismissed { user }),
+                Err(e) => call_err(user.as_str(), "dismiss this suggestion", &e),
+            }
+        }
+        ContactsCommand::SendRequest {
+            user,
+            message,
+            source,
+        } => {
             let call = SendFriendRequest {
                 to: user.to_string(),
                 message,
-                req_src: SRC_GLOBAL_PHONE,
+                req_src: source.code(),
             };
             match live.api.call_api_raw(&call, &live.codec).await {
                 Ok(_) => {
@@ -215,11 +318,12 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
                             avatar_url: None,
                             message: call.message.clone(),
                             at: Some(map::now()),
+                            source: Some(source),
                         }),
                     });
                     load_requests(&live, None).await;
                 }
-                Err(e) => call_err(user.as_str(), "send the friend request", &e),
+                Err(e) => request_failed(&live, &user, "send the friend request", &e),
             }
         }
         ContactsCommand::Accept { user } => {
@@ -235,7 +339,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
                     });
                     reload_friends(&live).await;
                 }
-                Err(e) => call_err(user.as_str(), "accept the friend request", &e),
+                Err(e) => request_failed(&live, &user, "accept the friend request", &e),
             }
         }
         ContactsCommand::Decline { user } => {
@@ -311,6 +415,25 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
     }
 }
 
+/// A refused friend request: the server's code is what the UI explains.
+fn request_failed<T: Transport + 'static>(
+    live: &Live<T>,
+    user: &UserId,
+    what: &str,
+    e: &zalo_client::Error,
+) {
+    match e {
+        zalo_client::Error::Api { code, .. } => {
+            log::warn!("could not {what}: {e}");
+            live.contact(ContactsEvent::RequestFailed {
+                user: user.clone(),
+                code: code.code(),
+            });
+        }
+        _ => live.contact_failed(user.as_str(), what, e),
+    }
+}
+
 /// The name the account has for `user`, for rows made before the lists arrive.
 fn sent_name<T: Transport + 'static>(live: &Live<T>, user: &UserId) -> String {
     live.names()
@@ -319,6 +442,7 @@ fn sent_name<T: Transport + 'static>(live: &Live<T>, user: &UserId) -> String {
 }
 
 /// Loads both request lists. `announce`: a person whose request just arrived, shown as news.
+#[allow(clippy::too_many_lines)] // both lists, one mapping each
 async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Option<&str>) {
     let (recs, sent) = tokio::join!(
         live.api.call_api(&ListRecommendations, &live.codec),
@@ -360,6 +484,11 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
                         .map(|i| i.message.clone())
                         .unwrap_or_default(),
                     at: seconds(d.recomm_time.as_i64().unwrap_or(0)),
+                    source: d
+                        .recomm_info
+                        .as_ref()
+                        .and_then(|i| i.source.as_i64())
+                        .and_then(RequestSource::from_code),
                 })
                 .collect()
         })
@@ -382,6 +511,11 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
                         .map(|i| i.message.clone())
                         .unwrap_or_default(),
                     at: s.f_req_info.as_ref().and_then(|i| seconds(i.time)),
+                    source: s
+                        .f_req_info
+                        .as_ref()
+                        .and_then(|i| i.src.as_i64())
+                        .and_then(RequestSource::from_code),
                 })
                 .collect();
             v.sort_by_key(|r| std::cmp::Reverse(r.at));
@@ -403,6 +537,9 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
         .filter(|r| new.as_ref().is_none_or(|n| n.user != r.user))
         .cloned()
         .collect();
+    if let Some(recs) = &recs {
+        live.contact(ContactsEvent::SuggestionsLoaded(suggestions(recs)));
+    }
     live.contact(ContactsEvent::RequestsLoaded {
         received: received_for_list,
         sent,
@@ -413,6 +550,23 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
     if let Some(request) = new {
         live.contact(ContactsEvent::RequestReceived(request));
     }
+}
+
+/// The "people you may know" entries.
+fn suggestions(recs: &zalo_client::api::contacts::Recommendations) -> Vec<Suggestion> {
+    recs.suggested()
+        .map(|d| Suggestion {
+            user: UserId::new(d.user_id.as_str()),
+            name: [&d.display_name, &d.zalo_name]
+                .into_iter()
+                .find(|s| !s.is_empty())
+                .cloned()
+                .unwrap_or_else(|| d.user_id.to_string()),
+            avatar_url: non_empty(&d.avatar),
+            src: d.recomm_src,
+            kind: d.recomm_type,
+        })
+        .collect()
 }
 
 /// The people whose request received the server still counts as not looked at.
@@ -518,6 +672,20 @@ async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
     }
 }
 
+async fn load_onlines<T: Transport + 'static>(live: &Arc<Live<T>>) {
+    match live.api.call_api(&ListOnlineFriends, &live.codec).await {
+        Ok(answer) => live.contact(ContactsEvent::OnlineFriends(
+            answer
+                .onlines
+                .iter()
+                .filter(|f| !f.user_id.as_str().is_empty())
+                .map(|f| UserId::new(f.user_id.as_str()))
+                .collect(),
+        )),
+        Err(e) => log::warn!("cannot load the friends online: {e}"),
+    }
+}
+
 /// Fetches the friend list again (after one was added) and emits profiles and birthdays.
 async fn reload_friends<T: Transport + 'static>(live: &Arc<Live<T>>) {
     match live.api.call_api(&GetFriends::default(), &live.codec).await {
@@ -527,6 +695,7 @@ async fn reload_friends<T: Transport + 'static>(live: &Arc<Live<T>>) {
                 friends.iter().map(map::profile).collect(),
             ));
             live.contact(ContactsEvent::BirthdaysLoaded(birthdays(&friends)));
+            live.contact(ContactsEvent::BusinessFriends(business(&friends)));
         }
         Err(e) => log::warn!("cannot reload friends: {e}"),
     }
@@ -539,10 +708,23 @@ async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
             reason: "Enter a valid phone number.".into(),
         });
     };
-    let found = match live.api.call_api(&FindUser::new(phone), &live.codec).await {
+    let found = live.api.call_api(&FindUser::new(phone), &live.codec).await;
+    let number = typed.clone();
+    found_person(live, typed, &number, found).await;
+}
+
+/// Turns a lookup's answer into the card. `typed` names the lookup; `phone` is shown when the
+/// profile has no number of its own (empty for a username).
+async fn found_person<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    typed: String,
+    phone: &str,
+    found: Result<FoundUser, zalo_client::Error>,
+) {
+    let found = match found {
         Ok(f) => f,
         Err(e) => {
-            log::warn!("phone lookup failed: {e}");
+            log::warn!("lookup failed: {e}");
             return live.contact(ContactsEvent::LookupFailed {
                 phone: typed,
                 reason: e.to_string(),
@@ -556,7 +738,7 @@ async fn find<T: Transport + 'static>(live: &Arc<Live<T>>, typed: String) {
             relation: Relation::Stranger,
         });
     }
-    let card = card_of_found(&found, &typed);
+    let card = card_of_found(&found, phone);
     let relation = if found.is_fr == 1 {
         Relation::Friend
     } else {
@@ -605,6 +787,13 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
         }
     };
     let card = profile.as_ref().map(card_of_profile);
+    let official = profile.as_ref().and_then(official);
+    if official.is_some() && profile.as_ref().is_some_and(|p| p.is_blocked == 1) {
+        live.contact(ContactsEvent::OaBlockChanged {
+            user: user.clone(),
+            blocked: true,
+        });
+    }
     let relation = if profile.is_some_and(|p| p.is_fr == 1) {
         Relation::Friend
     } else {
@@ -627,6 +816,7 @@ async fn details<T: Transport + 'static>(live: &Arc<Live<T>>, user: UserId) {
             mutual_groups,
             relation,
             loaded: true,
+            official,
         },
     });
 }
@@ -726,6 +916,35 @@ mod tests {
         let wrapped = json!({"data": {"7": {"groups": ["5", "5"]}}});
         assert_eq!(related_group_ids(&wrapped, "7"), ["5"]);
         assert!(related_group_ids(&json!({}), "7").is_empty());
+    }
+
+    #[test]
+    fn suggestions_are_the_type_one_items() {
+        let recs = serde_json::from_value(json!({"recommItems": [
+            {"recommItemType": 1, "dataInfo": {"userId": "5", "zaloName": "An", "recommType": 1, "recommSrc": 7}},
+            {"recommItemType": 1, "dataInfo": {"userId": "6", "recommType": 2}}
+        ]}))
+        .unwrap();
+        let list = suggestions(&recs);
+        assert_eq!(list.len(), 1);
+        assert_eq!(
+            (list[0].name.as_str(), list[0].src, list[0].kind),
+            ("An", 7, 1)
+        );
+    }
+
+    #[test]
+    fn official_accounts_are_told_by_type_and_info() {
+        let oa: ApiProfile = serde_json::from_value(json!({
+            "userId": "9", "type": 1,
+            "oaInfo": {"description": {"label": "D", "value": " News "}, "website": "https://x.test"}
+        }))
+        .unwrap();
+        let info = official(&oa).unwrap();
+        assert_eq!(info.description, "News");
+        assert_eq!(info.website, "https://x.test");
+        let person: ApiProfile = serde_json::from_value(json!({"userId": "1", "type": 0})).unwrap();
+        assert_eq!(official(&person), None);
     }
 
     #[test]

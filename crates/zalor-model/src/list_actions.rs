@@ -131,6 +131,15 @@ pub enum ListCommand {
         reason: i64,
         text: String,
     },
+    /// Report a person with one of their messages attached (`quoted`: its text or address).
+    ReportMessage {
+        ticket: u64,
+        conv: ConvId,
+        msg: crate::ids::MsgId,
+        quoted: String,
+        reason: i64,
+        text: String,
+    },
 }
 
 /// `until_ms` of a mute that has no end.
@@ -228,9 +237,18 @@ pub fn is_valid_pin(pin: &str) -> bool {
     pin.len() == 4 && pin.bytes().all(|b| b.is_ascii_digit())
 }
 
+/// How many conversations each tab may have pinned.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PinLimits {
+    pub focused: u32,
+    pub other: u32,
+}
+
 /// The client's news for the chat list.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ListEvent {
+    /// The account's pin limits (at sign-in).
+    PinLimits(PinLimits),
     /// The labels, as the server has them (answer to [`ListCommand::LoadLabels`], or another
     /// device changed them).
     LabelsLoaded { labels: Vec<Label>, version: i64 },
@@ -332,5 +350,6 @@ pub(crate) struct ListMeta {
     pub nicknames: HashMap<UserId, String>,
     pub real_names: HashMap<UserId, String>,
     pub hidden_pin: HiddenPin,
+    pub pin_limits: Option<PinLimits>,
     pub report: Option<ReportState>,
 }

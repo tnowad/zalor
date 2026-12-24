@@ -575,15 +575,28 @@ impl GroupCallEngine {
             .as_mut()
             .filter(|c| c.state == State::Connected)
             .ok_or(GroupCallError::NoCall)?;
+        // Someone who declined or left can be rung again; the others are there already.
         let ids: Vec<String> = invitees
             .iter()
             .map(|i| i.zalo_id.clone())
-            .filter(|id| !c.invitees.contains(id))
+            .filter(|id| {
+                !c.members
+                    .iter()
+                    .any(|m| m.state != MemberState::Left && m.zalo_id.as_ref() == Some(id))
+            })
             .collect();
         if ids.is_empty() {
             return Ok(());
         }
         for i in invitees.into_iter().filter(|i| ids.contains(&i.zalo_id)) {
+            if let Some(m) = c
+                .members
+                .iter_mut()
+                .find(|m| m.zalo_id.as_ref() == Some(&i.zalo_id))
+            {
+                m.state = MemberState::Calling;
+                continue;
+            }
             c.members.push(Member {
                 uid: None,
                 zalo_id: Some(i.zalo_id.clone()),
@@ -595,7 +608,11 @@ impl GroupCallEngine {
             });
             c.invitee_info.push(i);
         }
-        c.invitees.extend(ids.iter().cloned());
+        for id in &ids {
+            if !c.invitees.contains(id) {
+                c.invitees.push(id.clone());
+            }
+        }
         let sig = GroupSignal::AddUser {
             call_id: c.call_id,
             kind: c.kind,
@@ -707,7 +724,8 @@ impl GroupCallEngine {
     pub fn on_response(&mut self, command: GroupCommand, data: &Value, now: Instant) {
         match command {
             GroupCommand::RequestCall => self.on_request_answered(data, now),
-            GroupCommand::Request => {
+            // 12435's answer is taken to name the UIDs rung as 12434's does (inferred).
+            GroupCommand::Request | GroupCommand::AddUser => {
                 let r = GroupRequestCallResponse::parse(data);
                 if !r.to_ids.is_empty() {
                     self.bind_invitees(&r.to_ids, &r);

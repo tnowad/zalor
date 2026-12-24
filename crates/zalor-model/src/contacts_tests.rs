@@ -20,6 +20,7 @@ fn request(id: &str, name: &str) -> FriendRequest {
         avatar_url: None,
         message: "hi".into(),
         at: None,
+        source: None,
     }
 }
 
@@ -360,8 +361,110 @@ fn details_are_asked_once() {
                 mutual_groups: vec![ConvId::new("g:1")],
                 relation: Relation::Friend,
                 loaded: true,
+                official: None,
             },
         },
     );
     assert_eq!(s.contacts().details(&u).unwrap().mutual_groups.len(), 1);
+}
+
+#[test]
+fn a_refused_request_keeps_the_code_and_222_makes_friends() {
+    let mut s = signed_in();
+    let user = UserId::new("7");
+    assert!(s.send_friend_request(&user, "Hi").is_some());
+    s.apply(ClientEvent::Contacts(ContactsEvent::RequestFailed {
+        user: user.clone(),
+        code: 221,
+    }));
+    assert_eq!(s.contacts().request_error(&user), Some(221));
+    assert!(!s.contacts().is_busy(&user));
+    // A new try clears the line.
+    assert!(s.send_friend_request(&user, "Hi").is_some());
+    assert_eq!(s.contacts().request_error(&user), None);
+    s.apply(ClientEvent::Contacts(ContactsEvent::RequestFailed {
+        user: user.clone(),
+        code: crate::contacts::NOW_FRIENDS,
+    }));
+    assert_eq!(s.contacts().request_error(&user), Some(222));
+}
+
+#[test]
+fn text_with_letters_is_a_username_and_the_request_says_so() {
+    let mut s = signed_in();
+    let found = s.find_by_phone("minh.chau");
+    assert!(matches!(
+        found,
+        Some(Command::Contacts(ContactsCommand::FindByUsername { .. }))
+    ));
+    s.apply(ClientEvent::Contacts(ContactsEvent::LookupDone {
+        phone: "minh.chau".into(),
+        card: Some(PersonCard {
+            user: UserId::new("9"),
+            name: "Châu".into(),
+            avatar_url: None,
+            phone: None,
+            birthday: None,
+            gender: None,
+            status: String::new(),
+        }),
+        relation: Relation::Stranger,
+    }));
+    assert!(matches!(
+        s.send_friend_request(&UserId::new("9"), "Hi"),
+        Some(Command::Contacts(ContactsCommand::SendRequest {
+            source: RequestSource::Username,
+            ..
+        }))
+    ));
+}
+
+#[test]
+fn a_dismissed_suggestion_goes() {
+    let mut s = signed_in();
+    let user = UserId::new("5");
+    s.apply(ClientEvent::Contacts(ContactsEvent::SuggestionsLoaded(
+        vec![Suggestion {
+            user: user.clone(),
+            name: "An".into(),
+            avatar_url: None,
+            src: 3,
+            kind: 1,
+        }],
+    )));
+    assert!(matches!(
+        s.dismiss_suggestion(&user),
+        Some(Command::Contacts(ContactsCommand::DismissSuggestion {
+            src: 3,
+            kind: 1,
+            ..
+        }))
+    ));
+    s.apply(ClientEvent::Contacts(ContactsEvent::SuggestionDismissed {
+        user,
+    }));
+    assert!(s.contacts().suggestions().is_empty());
+}
+
+#[test]
+fn a_friend_without_a_chat_can_be_labelled() {
+    let mut s = signed_in();
+    s.apply(ClientEvent::List(
+        crate::list_actions::ListEvent::LabelsLoaded {
+            labels: vec![crate::Label {
+                id: 1,
+                text: "Work".into(),
+                text_key: String::new(),
+                color: "#ff0000".into(),
+                offset: 0,
+                conversations: Vec::new(),
+                emoji: String::new(),
+                create_time: 0,
+            }],
+            version: 1,
+        },
+    ));
+    let conv = direct_conv_id(&UserId::new("7"));
+    assert!(s.assign_label(&conv, Some(1)).is_some());
+    assert_eq!(s.label_of(&conv).map(|l| l.id), Some(1));
 }

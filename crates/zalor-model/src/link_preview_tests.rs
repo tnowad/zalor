@@ -336,6 +336,7 @@ fn a_reply_never_carries_a_card() {
         ts: Timestamp(1),
         text: "hello".into(),
         preview: "hello".into(),
+        partial: None,
     };
     let cmds = s.send_with_link(
         &conv(),

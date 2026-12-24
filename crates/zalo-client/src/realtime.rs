@@ -295,6 +295,8 @@ mod tests {
             send2me_id: None,
             extra_ver: None,
             task_setting: None,
+            important_msg_config: None,
+            pin_limits: None,
         }
     }
 

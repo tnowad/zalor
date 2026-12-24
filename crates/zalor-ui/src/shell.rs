@@ -391,7 +391,8 @@ impl PendingNotice {
         Some(Self {
             conv: conv.clone(),
             sender: message.sender.clone(),
-            preview: crate::call_text::localize(&message.body.preview_text()),
+            preview: task_preview(state, &message.sender, &message.body)
+                .unwrap_or_else(|| crate::call_text::localize(&message.body.preview_text())),
             ts: message.ts,
             mention: me.is_some_and(|me| mentions_me(me, &message.body)),
         })
@@ -425,6 +426,28 @@ impl PendingNotice {
             avatar_url,
         }
     }
+}
+
+/// What a `chat.todo` line says in a notification: who did what to which task. `state` is from
+/// before the line, so the board still holds the task's old statuses.
+fn task_preview(state: &State, sender: &UserId, body: &zalor_model::MessageBody) -> Option<String> {
+    use zalor_model::LineKind;
+    let zalor_model::MessageBody::Task(card) = body else {
+        return None;
+    };
+    let key = match zalor_model::line_kind(card, sender, state.todo().task(&card.task.id)) {
+        LineKind::Assigned => "todo.notify.assigned",
+        LineKind::AskedUpdate => "todo.notify.ding",
+        LineKind::Due => "todo.notify.due",
+        LineKind::Repeat => "todo.notify.repeat",
+        LineKind::Accepted => "todo.notify.accepted",
+        LineKind::Completed => "todo.notify.done",
+        LineKind::Reopened => "todo.notify.reopened",
+        LineKind::Deleted => "todo.notify.deleted",
+        LineKind::Updated => "todo.notify.updated",
+    };
+    let text = crate::i18n::tf(key, &[("name", state.display_name(sender))]);
+    Some(format!("{text}: {}", card.task.content))
 }
 
 /// Whether `body` mentions `me` or everyone.

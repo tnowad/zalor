@@ -391,6 +391,7 @@ mod tests {
                 kind: MentionKind::User,
             }],
             quote: None,
+            urgency: None,
         }
     }
 

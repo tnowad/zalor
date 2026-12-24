@@ -25,6 +25,7 @@
 
 pub(super) mod attach;
 pub(super) mod group;
+pub(super) mod off;
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
@@ -149,6 +150,8 @@ pub(super) struct E2ee {
     work: tokio::sync::Mutex<()>,
     /// Global user ids already mapped to this account's ids (`/api/gid/decrypt`).
     global_ids: Mutex<std::collections::HashMap<String, String>>,
+    /// Contacts already asked about turning encryption off ([`off`]).
+    offered: Mutex<std::collections::HashSet<String>>,
 }
 
 impl E2ee {
@@ -195,6 +198,7 @@ impl E2ee {
             blocked: Mutex::new(locked.then_some(STORE_LOCKED)),
             work: tokio::sync::Mutex::new(()),
             global_ids: Mutex::new(std::collections::HashMap::new()),
+            offered: Mutex::default(),
         }
     }
 
@@ -934,6 +938,8 @@ pub(super) fn unsupported<T: Transport + 'static>(live: &Live<T>, json: &Value) 
         );
     }
     live.e2ee.save(&store);
+    drop(store);
+    off::offer(live, &owner);
 }
 
 async fn process_session_item<T: Transport + 'static>(live: Arc<Live<T>>, item: SessionItem) {

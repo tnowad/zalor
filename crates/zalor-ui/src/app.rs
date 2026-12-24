@@ -16,12 +16,15 @@ use crate::attach::AttachUi;
 use crate::backup_ui::BackupStatus;
 use crate::banners::{self, BannerAction};
 use crate::call_bar::{self, CallAction};
+use crate::call_problem;
 use crate::chat_list::ChatList;
-use crate::contacts::ContactsView;
+use crate::contacts::{ContactsAction, ContactsView};
 use crate::conversation::{Chrome, ConversationAction, ConversationView};
 use crate::dialogs::{self, Dialog, DialogAction, DialogContext, Page};
 use crate::frame_stats::FrameStats;
 use crate::group_admin::GroupAdminUi;
+use crate::group_call_add::AddPicker;
+use crate::group_invite::GroupInviteUi;
 use crate::group_tools::GroupToolsUi;
 use crate::i18n::Lang;
 use crate::info_panel::{self, InfoPanel};
@@ -112,6 +115,14 @@ pub struct UiApp {
     noti_open: bool,
     /// The To-do board ([`Section::Todo`]).
     todo: crate::todo_ui::TodoUi,
+    /// The "Auto reply" dialog.
+    auto_reply: crate::autoreply_ui::AutoReplyUi,
+    /// The Tools menu's dialogs ([`crate::tools_menu`]).
+    tools_ui: crate::tools_menu::ToolsUi,
+    /// The translation dialog ([`crate::translate_ui`]).
+    translate_ui: crate::translate_ui::TranslateUi,
+    /// The maintenance popup ([`crate::maintenance_ui`]).
+    maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -123,6 +134,7 @@ pub struct UiApp {
     /// Poll, reminder and note dialogs.
     tools: GroupToolsUi,
     admin: GroupAdminUi,
+    invite: GroupInviteUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -178,6 +190,8 @@ pub struct UiApp {
     /// window is ready (after the first few frames; see [`UiApp::note_window_frame`]).
     drawn_since_open: u8,
     window_ready_sent: bool,
+    /// The account settings were asked for since this sign-in.
+    settings_asked: bool,
     /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
     desktop: Option<Desktop>,
     started: bool,
@@ -186,6 +200,8 @@ pub struct UiApp {
     pending: Vec<Effect>,
     /// The pictures of a video call.
     video: VideoView,
+    /// The "add members" picker of a running group call.
+    add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
     /// The "Send to..." picker for files from "Open with".
@@ -225,6 +241,10 @@ impl UiApp {
             noti: NotiCenter::default(),
             noti_open: false,
             todo: crate::todo_ui::TodoUi::default(),
+            auto_reply: crate::autoreply_ui::AutoReplyUi::default(),
+            tools_ui: crate::tools_menu::ToolsUi::default(),
+            translate_ui: crate::translate_ui::TranslateUi::default(),
+            maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -238,6 +258,7 @@ impl UiApp {
             file_jobs: crate::files::FileJobs::default(),
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
+            invite: GroupInviteUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -271,11 +292,13 @@ impl UiApp {
             reported_window_state: WindowState::default(),
             drawn_since_open: 0,
             window_ready_sent: false,
+            settings_asked: false,
             desktop: None,
             started: false,
             last_status: None,
             pending: Vec::new(),
             video: VideoView::default(),
+            add_members: AddPicker::default(),
         }
     }
 
@@ -400,6 +423,18 @@ impl UiApp {
         ctx.request_repaint_of(ViewportId::ROOT);
     }
 
+    /// The chat list needs one of the account's settings (the Focused / Other split), so they
+    /// are asked for once per sign-in; the Settings pages ask again after a failure.
+    fn load_account_settings(&mut self, core: &mut ModelCore) {
+        if !matches!(core.state().session(), Session::SignedIn(_)) {
+            self.settings_asked = false;
+        } else if !self.settings_asked {
+            self.settings_asked = true;
+            let load = core.state_mut().request_privacy();
+            core.dispatch_all(load);
+        }
+    }
+
     /// Puts the app preferences into effect: the theme and the language of the whole process.
     fn apply_app_prefs(&mut self, ctx: &egui::Context) {
         let system = self
@@ -456,6 +491,7 @@ impl UiApp {
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
             let now = time_fmt::now().millis();
             self.sync_mutes(&mut core, now);
+            crate::sync_suggest::record(core.state(), &mut self.app_prefs);
             let mut status = core.status();
             let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
             status.unread = unread;
@@ -768,19 +804,7 @@ impl UiApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(fill))
                 .show(ui, |ui| {
-                    match self.login.show(ui, core.state(), time_fmt::now()) {
-                        Some(LoginAction::StartQr) => {
-                            let command = core.state_mut().start_qr_login();
-                            core.dispatch(command);
-                        }
-                        Some(LoginAction::SetLanguage(lang)) => {
-                            // Stored like the Settings switch; shown now even where nothing is
-                            // stored.
-                            self.app_prefs.language = Some(lang);
-                            crate::i18n::set_language(lang);
-                        }
-                        None => {}
-                    }
+                    self.login_screen(ui, &mut core);
                 });
         }
         if core.state().session_expired()
@@ -812,6 +836,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
@@ -819,6 +844,16 @@ impl UiApp {
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
+        core.state_mut()
+            .set_typing_shown(self.app_prefs.show_typing);
+        crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
+        crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
+        crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
+        crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
+        if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
+            self.app_prefs.sheet_paste = mode;
+        }
+        crate::composer::set_sheet_paste(ui.ctx(), self.app_prefs.sheet_paste);
         let keys = self.media.frame(
             ui.ctx(),
             core.state_mut(),
@@ -964,6 +999,16 @@ impl UiApp {
     }
 
     #[cfg(test)]
+    pub(crate) fn settings_prefs(&self) -> &AppPrefs {
+        &self.app_prefs
+    }
+
+    #[cfg(test)]
+    pub(crate) fn translate_ui(&mut self) -> &mut crate::translate_ui::TranslateUi {
+        &mut self.translate_ui
+    }
+
+    #[cfg(test)]
     pub(crate) fn dialog(&self) -> Option<Dialog> {
         self.dialog
     }
@@ -1005,8 +1050,46 @@ impl UiApp {
             });
     }
 
-    fn banner_action(core: &mut ModelCore, action: BannerAction) {
+    fn login_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        match self.login.show(ui, core.state(), time_fmt::now()) {
+            Some(LoginAction::StartQr) => {
+                let command = core.state_mut().start_qr_login();
+                core.dispatch(command);
+            }
+            Some(LoginAction::OpenPassword) => {
+                let commands = core.state_mut().open_password_login();
+                core.dispatch_all(commands);
+            }
+            Some(LoginAction::Password(action)) => {
+                use crate::password_ui::PasswordAction;
+                let command = match action {
+                    PasswordAction::Back => Some(core.state_mut().close_password_login()),
+                    PasswordAction::ReloadCaptcha => core.state_mut().reload_captcha(),
+                    PasswordAction::Forgot => core.state_mut().open_password_reset(),
+                    PasswordAction::Submit(command) => core.state_mut().submit_password(*command),
+                };
+                core.dispatch_all(command);
+            }
+            Some(LoginAction::SetLanguage(lang)) => {
+                // Stored like the Settings switch; shown now even where nothing is stored.
+                self.app_prefs.language = Some(lang);
+                crate::i18n::set_language(lang);
+            }
+            None => {}
+        }
+    }
+
+    fn banner_action(core: &mut ModelCore, prefs: &mut AppPrefs, action: BannerAction) {
         match action {
+            BannerAction::SyncNow => {
+                crate::sync_suggest::dismiss(core.state(), prefs);
+                if let Some(c) = core.state_mut().start_sync() {
+                    core.dispatch(c);
+                }
+            }
+            BannerAction::DismissSyncSuggestion => {
+                crate::sync_suggest::dismiss(core.state(), prefs);
+            }
             BannerAction::Reconnect => core.dispatch(Command::Reconnect),
             BannerAction::DismissError => core.state_mut().dismiss_error(),
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
@@ -1035,6 +1118,8 @@ impl UiApp {
             }
             DialogAction::PrivacySet(key, value) => core.state_mut().set_privacy(*key, *value),
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
+            DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
+            DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)
@@ -1047,7 +1132,7 @@ impl UiApp {
 
     /// The incoming-call prompt or the in-call bar, while there is a call; without one, the
     /// "group call in progress" banner of the open group.
-    fn call_bar(&self, ui: &mut Ui, core: &mut ModelCore) {
+    fn call_bar(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let action = match core.state().call().cloned() {
             Some(call) => call_bar::show(
                 ui,
@@ -1059,12 +1144,19 @@ impl UiApp {
             None => call_bar::ongoing(ui, core.state()),
         };
         if let Some(action) = action {
-            Self::call_action(core, action);
+            self.call_action(core, action);
         }
     }
 
-    fn call_action(core: &mut ModelCore, action: CallAction) {
+    fn call_action(&mut self, core: &mut ModelCore, action: CallAction) {
         log::info!("call: {action:?}");
+        if action == CallAction::OpenAddMembers {
+            if let Some(call) = core.state().call().cloned() {
+                self.add_members.open(call.call_id);
+                core.call_intent(|state| state.request_group_members(&call.conv));
+            }
+            return;
+        }
         if action == CallAction::AnswerVoiceOnly {
             core.call_intent(|state| state.set_call_camera(false));
         }
@@ -1076,6 +1168,7 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
+            CallAction::OpenAddMembers => None,
         });
     }
 
@@ -1093,7 +1186,7 @@ impl UiApp {
             })
             .inner;
         if let Some(action) = action {
-            Self::call_action(core, action);
+            self.call_action(core, action);
         }
         true
     }
@@ -1292,9 +1385,18 @@ impl UiApp {
             Some(RailAction::ToggleSidebar) => {
                 self.prefs.sidebar_collapsed = !self.prefs.sidebar_collapsed;
             }
+            Some(RailAction::Tool(tool)) => self.open_tool(ui.ctx(), core, tool),
             None => {}
         }
         self.call_bar(ui, core);
+        if let Some(problem) = core.state().call_problem()
+            && call_problem::show(ui.ctx(), problem)
+        {
+            core.state_mut().dismiss_call_problem();
+        }
+        if let Some(users) = self.add_members.show(ui.ctx(), core.state()) {
+            core.call_intent(|state| state.invite_to_group_call(&users));
+        }
         if !self.video_stage(ui, core) {
             match self.section {
                 Section::Messages | Section::Starred | Section::Todo => {
@@ -1354,6 +1456,10 @@ impl UiApp {
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
         self.admin.show(&ctx, core);
+        self.invite.show(&ctx, core);
+        if let Some(conv) = self.invite.take_copy() {
+            self.chat_list.open_copy_group(conv);
+        }
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core
@@ -1364,6 +1470,16 @@ impl UiApp {
         self.lock
             .show_dialogs(&ctx, user.as_deref(), &mut self.app_prefs.app_lock, time);
         self.todo.dialogs(&ctx, core);
+        self.auto_reply.show(&ctx, core);
+        if let Some(conv) = crate::busy_ui::show(&ctx, core) {
+            let commands = core.state_mut().open_conversation(&conv);
+            core.dispatch_all(commands);
+            self.section = Section::Messages;
+        }
+        self.tools_ui.show(&ctx, core);
+        self.translate_ui.show(&ctx, core, &mut self.app_prefs);
+        self.maintenance_ui
+            .show(&ctx, core.state(), time_fmt::now());
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.
@@ -1371,6 +1487,24 @@ impl UiApp {
         egui::Frame::new()
             .fill(theme::palette(ui).list_bg)
             .inner_margin(egui::Margin::symmetric(8, 12))
+    }
+
+    fn open_tool(
+        &mut self,
+        ctx: &egui::Context,
+        core: &mut ModelCore,
+        tool: crate::tools_menu::Tool,
+    ) {
+        match tool {
+            crate::tools_menu::Tool::QuickMessages => self.tools_ui.open_quick_messages(core),
+            crate::tools_menu::Tool::AutoReply => crate::autoreply_ui::request(ctx),
+            crate::tools_menu::Tool::Labels => {
+                // The label dialog is drawn with the chat list.
+                self.section = Section::Messages;
+                self.noti_open = false;
+                self.chat_list.open_labels();
+            }
+        }
     }
 
     /// Banners and the chat list (the left column, or the whole window in narrow mode).
@@ -1388,8 +1522,10 @@ impl UiApp {
             return;
         }
         let gone = core.client_gone();
-        if let Some(action) = banners::show(ui, core.state(), gone) {
-            Self::banner_action(core, action);
+        if let Some(action) = banners::show(ui, core.state(), gone)
+            .or_else(|| crate::sync_suggest::show(ui, core.state(), &self.app_prefs))
+        {
+            Self::banner_action(core, &mut self.app_prefs, action);
         }
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
             let commands = core.state_mut().open_conversation(&conv);
@@ -1479,7 +1615,12 @@ impl UiApp {
             self.contacts.open_find();
             self.section = Section::Contacts;
         }
-        if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
+        let group = self.chat_list.new_group_dialog(ui.ctx(), core.state());
+        if let Some(phones) = self.chat_list.take_phone_lookup() {
+            let find = core.state_mut().find_phones(phones);
+            core.dispatch_all(find);
+        }
+        if let Some(group) = group {
             match core.state_mut().create_group(group) {
                 Ok(command) => core.dispatch(command),
                 Err(problem) => log::warn!("group not created: {problem}"),
@@ -1523,13 +1664,19 @@ impl UiApp {
             if self.prefs.sidebar_collapsed {
                 // The banners live in the sidebar; without it they go above the conversation.
                 let gone = core.client_gone();
-                if banners::any(core.state(), gone) {
+                if banners::any(core.state(), gone)
+                    || crate::sync_suggest::due(core.state(), &self.app_prefs)
+                {
                     egui::Panel::top("zalor-collapsed-banners")
                         .show_separator_line(false)
                         .frame(Self::list_frame(ui))
                         .show(ui, |ui| {
-                            if let Some(action) = banners::show(ui, core.state(), gone) {
-                                Self::banner_action(core, action);
+                            if let Some(action) =
+                                banners::show(ui, core.state(), gone).or_else(|| {
+                                    crate::sync_suggest::show(ui, core.state(), &self.app_prefs)
+                                })
+                            {
+                                Self::banner_action(core, &mut self.app_prefs, action);
                             }
                         });
                 }
@@ -1647,11 +1794,21 @@ impl UiApp {
                                 .set_starred(conv, uid, star, time_fmt::now());
                             None
                         }
+                        ConversationAction::Log(LogAction::VoiceToText(url)) => {
+                            core.state_mut().request_voice_text(&url)
+                        }
+                        ConversationAction::Log(LogAction::Translate(uid)) => {
+                            self.translate_ui.open(core, conv, uid, &self.app_prefs);
+                            None
+                        }
                         // The conversation view handles these itself (the "who reacted"
                         // dialog, the composer's reply chip).
                         ConversationAction::Log(
                             LogAction::ShowReactions(_)
                             | LogAction::Reply(_)
+                            | LogAction::ReplyToSelection { .. }
+                            | LogAction::Details(_)
+                            | LogAction::Report(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
                             | LogAction::Recall(_)
@@ -1661,6 +1818,34 @@ impl UiApp {
                             | LogAction::ShowSeen(_)
                             | LogAction::ShowStickerPack(_),
                         ) => None,
+                        ConversationAction::Log(LogAction::Remind(uid)) => {
+                            if let Some(intent) =
+                                crate::msg_menu::reminder_intent(core.state(), conv, uid)
+                            {
+                                self.tools.handle(core, intent);
+                            }
+                            None
+                        }
+                        ConversationAction::Log(LogAction::AssignTask { uid, selected }) => {
+                            let message = core.state().messages(conv).and_then(|w| w.by_uid(uid));
+                            if let Some(m) = message
+                                && let Some(text) =
+                                    selected.or_else(|| m.body.text().map(str::to_owned))
+                            {
+                                let people = crate::msg_menu::mentioned(m);
+                                self.todo.open_editor_with(conv.clone(), text, people);
+                            }
+                            None
+                        }
+                        ConversationAction::Message(request) => match request {
+                            crate::msg_dialogs::MsgRequest::Report { uid, reason, text } => {
+                                core.state_mut().report_message(conv, uid, reason, &text)
+                            }
+                            crate::msg_dialogs::MsgRequest::ReportClosed => {
+                                core.state_mut().clear_report();
+                                None
+                            }
+                        },
                         ConversationAction::Forward(request) if request.uids.len() > 1 => core
                             .state_mut()
                             .forward_many(conv, &request.uids, &request.targets, &request.note),
@@ -1686,6 +1871,9 @@ impl UiApp {
                         ConversationAction::DeleteForMe(uid) => {
                             core.state_mut().delete_for_me(conv, uid)
                         }
+                        ConversationAction::FindPhones(phones) => {
+                            core.state_mut().find_phones(phones)
+                        }
                         ConversationAction::AddMembers(users) => {
                             core.state_mut().add_members(conv, &users)
                         }
@@ -1694,6 +1882,15 @@ impl UiApp {
                         }
                         ConversationAction::ToggleSearch => {
                             self.conversation.toggle_search();
+                            None
+                        }
+                        ConversationAction::E2eeOffer(accept) => {
+                            let command = core.state_mut().answer_e2ee_offer(accept);
+                            core.dispatch_all(command);
+                            None
+                        }
+                        ConversationAction::NewGroup => {
+                            self.chat_list.open_new_group();
                             None
                         }
                         ConversationAction::AddMember => {
@@ -1750,6 +1947,14 @@ impl UiApp {
                         }
                         ConversationAction::Log(LogAction::CancelDownload { url }) => {
                             core.state_mut().cancel_download(&url)
+                        }
+                        ConversationAction::Contacts(ContactsAction::Report(chat)) => {
+                            self.chat_list.ask_report(&chat, core.state());
+                            None
+                        }
+                        ConversationAction::Contacts(ContactsAction::DeleteChat(chat)) => {
+                            self.chat_list.ask_delete(chat);
+                            None
                         }
                         ConversationAction::Contacts(action) => {
                             if self.contacts.handle(core, [action]).is_some() {
@@ -2109,8 +2314,12 @@ mod tests {
         rig.signed_in();
         h.frame(&mut rig, Vec::new());
         assert!(rig.app.model().lock().state().account().is_some());
+        // The account settings are asked for after the chat list.
         assert_eq!(
-            rig.commands.try_iter().last(),
+            rig.commands
+                .try_iter()
+                .filter(|c| !matches!(c, Command::Privacy(_)))
+                .last(),
             Some(Command::LoadConversations)
         );
     }
@@ -2880,7 +3089,14 @@ mod tests {
             // The open chat's board loads too (group tools).
             rig.commands
                 .try_iter()
-                .filter(|c| !matches!(c, Command::GroupTools(_) | Command::LoadLastOnline { .. }))
+                .filter(|c| {
+                    !matches!(
+                        c,
+                        Command::GroupTools(_)
+                            | Command::LoadLastOnline { .. }
+                            | Command::Privacy(_)
+                    )
+                })
                 .collect::<Vec<_>>(),
             [Command::StartCall {
                 conv: lan.clone(),
@@ -3194,6 +3410,7 @@ mod tests {
             avatar_url: None,
             message: "Chào bạn".into(),
             at: Some(Timestamp(5)),
+            source: None,
         };
         let mut core = rig.app.model().lock();
         let notice = core

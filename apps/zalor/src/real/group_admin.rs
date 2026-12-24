@@ -23,19 +23,20 @@ use std::sync::Arc;
 
 use serde_json::Value;
 use zalo_client::api::group_admin::{
-    self as api, AddDeputies, BlockMembers, ChangeGroupOwner, DisableGroupLink, DisperseGroup,
-    GetGroupLink, GetLinkGroupInfo, JoinGroupLink, KickMembers, LeaveGroup, LinkDetail,
-    ListBlockedMembers, ListPendingMembers, NewGroupLink, RemoveDeputies, ReviewPendingMembers,
-    UnblockMembers, UpdateGroupInfo, UpdateGroupSettings,
+    self as api, AddDeputies, AnalyzeGroup, BlockMembers, ChangeGroupOwner, DisableGroupLink,
+    DisperseGroup, GetGroupLink, GetLinkGroupInfo, JoinGroupLink, KickMembers, LeaveGroup,
+    LinkDetail, ListBlockedMembers, ListPendingMembers, NewGroupLink, RemoveDeputies,
+    ReviewPendingMembers, UnblockMembers, UpdateGroupInfo, UpdateGroupSettings,
 };
 use zalo_client::api::group_create::{clean_name, name_is_valid};
-use zalo_client::api::{GetGroupInfo, GroupInfo, GroupSetting, from_value_lenient};
+use zalo_client::api::{GetGroupInfo, GroupInfo, GroupSetting, IntOrStr, from_value_lenient};
 use zalo_client::{Error, Transport};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::group_admin::{
     AdminFailure, AdminWhat, BlockedMember, GroupLink, GroupSettings, JoinOutcome, JoinRequest,
     LinkPreview, NOT_ALLOWED,
 };
+use zalor_model::group_stats::DayStats;
 use zalor_model::{AdminCommand, AdminEvent, ClientEvent, ConvId, Profile, Timestamp, UserId};
 use zalor_ui::i18n::{t, tf};
 
@@ -134,6 +135,29 @@ async fn group_command<T: Transport + 'static>(
     let grid = group.to_owned();
     let event = match command {
         AdminCommand::Load { .. } => return load(live, conv, group).await,
+        AdminCommand::Analyze { .. } => {
+            let answer = api_.call_api(&AnalyzeGroup { grid }, codec).await?;
+            let days = api::analyze_days(&answer)
+                .ok_or_else(|| Failure("no statistics in the answer".into()))?;
+            let count = |v: &IntOrStr| v.as_i64().and_then(|n| u64::try_from(n).ok()).unwrap_or(0);
+            AdminEvent::Analyzed {
+                conv: conv.clone(),
+                days: days
+                    .iter()
+                    .map(|d| DayStats {
+                        time: d.time.as_i64().unwrap_or(0),
+                        text: count(&d.txtmsg),
+                        photo: count(&d.photomsg),
+                        sticker: count(&d.stickermsg),
+                        file: count(&d.filemsg),
+                        total: count(&d.totalmsg),
+                        active_users: count(&d.useractive),
+                        new_users: count(&d.usernew),
+                        left_users: count(&d.userleft),
+                    })
+                    .collect(),
+            }
+        }
         AdminCommand::Rename { name, .. } => {
             let name = clean_name(&name);
             if !name_is_valid(&name) {

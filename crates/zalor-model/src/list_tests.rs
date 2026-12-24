@@ -203,6 +203,18 @@ fn archive_moves_between_tabs() {
 }
 
 #[test]
+fn without_the_split_focused_is_the_whole_list() {
+    let mut s = state();
+    s.archive_conversation(&conv("b"), true);
+    s.apply(ClientEvent::Privacy(crate::PrivacyEvent::Loaded(vec![(
+        crate::PrivacyKey::ArchivedChatStatus,
+        0,
+    )])));
+    assert_eq!(ids(&s, ChatTab::Focused), ["g", "b", "a"]);
+    assert!(ids(&s, ChatTab::Other).is_empty());
+}
+
+#[test]
 fn hide_removes_from_the_list_and_search() {
     let mut s = state();
     s.open_conversation(&conv("b"));

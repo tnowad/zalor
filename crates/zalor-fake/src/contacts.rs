@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    GroupInvitation, PersonCard, Relation, Resolution, UserId,
+    GroupInvitation, PersonCard, Relation, RequestSource, Resolution, Suggestion, UserId,
 };
 
 use crate::fake::{Shared, now};
@@ -17,6 +17,7 @@ fn request(id: &str, name: &str, message: &str) -> FriendRequest {
         avatar_url: None,
         message: message.into(),
         at: Some(now()),
+        source: Some(RequestSource::Phone),
     }
 }
 
@@ -32,6 +33,14 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
                 ],
                 sent: vec![request("sent-1", "Thu Hà", "Kết bạn nhé!")],
             });
+            emit(ContactsEvent::SuggestionsLoaded(vec![Suggestion {
+                user: UserId::new("sug-1"),
+                name: "Gia Hân".into(),
+                avatar_url: None,
+                src: 1,
+                kind: 1,
+            }]));
+            emit(ContactsEvent::OnlineFriends(vec![UserId::new("demo")]));
             emit(ContactsEvent::UnseenRequests(vec![UserId::new("req-2")]));
             emit(ContactsEvent::BlockedLoaded(Vec::new()));
             emit(ContactsEvent::BirthdaysLoaded(
@@ -55,7 +64,28 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
             phone,
             relation: Relation::Stranger,
         }),
-        ContactsCommand::SendRequest { user, message } => {
+        // The demo has no QR code to draw.
+        ContactsCommand::LoadMyQr => emit(ContactsEvent::MyQr(String::new())),
+        ContactsCommand::SetOaBlocked { user, blocked } => {
+            emit(ContactsEvent::OaBlockChanged { user, blocked });
+        }
+        ContactsCommand::FindByUsername { username } => emit(ContactsEvent::LookupDone {
+            card: Some(PersonCard {
+                user: UserId::new("found-2"),
+                name: username.clone(),
+                avatar_url: None,
+                phone: None,
+                birthday: None,
+                gender: None,
+                status: String::new(),
+            }),
+            phone: username,
+            relation: Relation::Stranger,
+        }),
+        ContactsCommand::DismissSuggestion { user, .. } => {
+            emit(ContactsEvent::SuggestionDismissed { user });
+        }
+        ContactsCommand::SendRequest { user, message, .. } => {
             emit(ContactsEvent::RequestResolved {
                 request: Some(FriendRequest {
                     message,
@@ -126,6 +156,7 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
                 mutual_groups: Vec::new(),
                 relation: Relation::Stranger,
                 loaded: true,
+                official: None,
             },
         }),
     }

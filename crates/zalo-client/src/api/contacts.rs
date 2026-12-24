@@ -26,9 +26,9 @@ use crate::http::{ClientInfo, Method};
 /// `avatar_size` the PC asks for in a phone lookup.
 pub const LOOKUP_AVATAR_SIZE: u32 = 240;
 
-/// `reqsrc` of a request sent from a phone-number search (zca-js; the PC's
-/// `FRIEND_REQUEST_SRC_GLOBAL_PHONE`). Inferred.
-pub const SRC_GLOBAL_PHONE: i64 = 30;
+/// `reqsrc` of a request sent from a phone-number search (the PC's
+/// `FRIEND_REQUEST_SRC_GLOBAL_PHONE`, read from the bundle).
+pub const SRC_GLOBAL_PHONE: i64 = 85;
 /// `reqsrc` when there is none (the PC default).
 pub const SRC_NONE: i64 = -1;
 
@@ -127,6 +127,146 @@ impl FoundUser {
     }
 }
 
+/// `GET {friend}/api/friend/search/by-user-name` (10004): the profile behind a Zalo
+/// username. Params (PC `getUserByUsername`): `{user_name, avatar_size}`. The data is read
+/// as `profile/get`'s (the PC takes `data.uid`). Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct FindByUsername {
+    pub username: String,
+}
+
+impl ApiCall for FindByUsername {
+    const COMMAND_ID: u32 = 10004;
+    const DOMAIN: DomainType = DomainType::Friend;
+    const PATH: &'static str = "/api/friend/search/by-user-name";
+    const METHOD: Method = Method::Get;
+    type Response = FoundUser;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("user_name", self.username.as_str())
+                .with("avatar_size", LOOKUP_AVATAR_SIZE),
+        )
+    }
+}
+
+/// `POST {friend}/api/friend/recommendsv2/remove` (11438): dismisses a suggestion.
+/// Params (PC `removeRecommendedFriendV2`): `{uid, src, type}`. Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct DismissRecommendation {
+    pub uid: String,
+    pub src: i64,
+    pub kind: i64,
+}
+
+impl ApiCall for DismissRecommendation {
+    const COMMAND_ID: u32 = 11438;
+    const DOMAIN: DomainType = DomainType::Friend;
+    const PATH: &'static str = "/api/friend/recommendsv2/remove";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("uid", self.uid.as_str())
+                .with("src", self.src)
+                .with("type", self.kind),
+        )
+    }
+}
+
+/// `GET {profile}/api/social/friend/onlines` (11290): the friends online now. Params
+/// `{imei}`; the PC reads `{onlines: [{userId, ...}]}`. Unverified.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct ListOnlineFriends;
+
+impl ApiCall for ListOnlineFriends {
+    const COMMAND_ID: u32 = 11290;
+    const DOMAIN: DomainType = DomainType::Profile;
+    const PATH: &'static str = "/api/social/friend/onlines";
+    const METHOD: Method = Method::Get;
+    type Response = OnlineFriends;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("imei", info.imei.as_str()))
+    }
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct OnlineFriends {
+    pub onlines: Vec<OnlineFriend>,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct OnlineFriend {
+    pub user_id: NumStr,
+    #[serde(flatten)]
+    pub extra: Map<String, Value>,
+}
+
+/// `POST {friend}/api/friend/mget-qr` (12128): QR code pictures of users. Params
+/// `{fids: [uid]}`; data is a map `uid -> picture URL` (as the PC keeps it). Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct GetQrCodes {
+    pub uids: Vec<String>,
+}
+
+impl ApiCall for GetQrCodes {
+    const COMMAND_ID: u32 = 12128;
+    const DOMAIN: DomainType = DomainType::Friend;
+    const PATH: &'static str = "/api/friend/mget-qr";
+    const METHOD: Method = Method::Post;
+    type Response = BTreeMap<String, Value>;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        let fids = self.uids.clone();
+        Some(Params::new().with("fids", Value::from(fids)))
+    }
+}
+
+/// `POST {profile}/api/social/oa/block` (12681) or `unblock` (12682): messages and
+/// notifications of an Official Account. Params `{oaid}` (PC `setBlockOA`). Unverified.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BlockOa {
+    pub oaid: String,
+}
+
+impl ApiCall for BlockOa {
+    const COMMAND_ID: u32 = 12681;
+    const DOMAIN: DomainType = DomainType::Profile;
+    const PATH: &'static str = "/api/social/oa/block";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("oaid", self.oaid.as_str()))
+    }
+}
+
+/// See [`BlockOa`]; same params.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct UnblockOa {
+    pub oaid: String,
+}
+
+impl ApiCall for UnblockOa {
+    const COMMAND_ID: u32 = 12682;
+    const DOMAIN: DomainType = DomainType::Profile;
+    const PATH: &'static str = "/api/social/oa/unblock";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new().with("oaid", self.oaid.as_str()))
+    }
+}
+
 /// `GET {friend}/api/friend/requested/list` (12203): the friend requests the
 /// account sent. Params `{imei}`; data is a map `userId -> SentRequest`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -164,6 +304,8 @@ pub struct SentRequest {
 pub struct RequestInfo {
     pub message: String,
     pub time: i64,
+    /// Where it was sent from (`FRIEND_REQUEST_SRC_*`).
+    pub src: IntOrStr,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
@@ -195,10 +337,21 @@ pub struct Recommendations {
     pub extra: Map<String, Value>,
 }
 
+/// `dataInfo.recommType` of a "people you may know" suggestion.
+pub const RECOMM_SUGGESTION: i64 = 1;
+
 /// `dataInfo.recommType` of a request received.
 pub const RECOMM_REQUEST: i64 = 2;
 
 impl Recommendations {
+    /// The "people you may know" entries, in the server's order.
+    pub fn suggested(&self) -> impl Iterator<Item = &RecommInfoData> {
+        self.recomm_items
+            .iter()
+            .map(|i| &i.data_info)
+            .filter(|d| d.recomm_type == RECOMM_SUGGESTION && !d.user_id.as_str().is_empty())
+    }
+
     /// The requests received, newest first.
     pub fn received(&self) -> Vec<&RecommInfoData> {
         let mut list: Vec<&RecommInfoData> = self
