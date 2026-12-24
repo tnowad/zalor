@@ -1,0 +1,337 @@
+//! Signing in, and what starts with it.
+
+use crate::real::{
+    ApiClient, Arc, ClientEvent, CookieJar, DeviceId, GetMe, Live, Mutex, Names, Platform, Runner,
+    Session, SessionCodec, SyncPhase, SyncStatus, ThreadKind, UnboundedSender, VecDeque, attach,
+    blocking, call, composer, config_from_session, connection, draft_store, e2ee, emoji, files,
+    group_cache, group_cards, group_tools, list_store, maintenance, map, mpsc, my_profile,
+    password_login, phone_sync, qr_flow, receipts_loop, recent_store, t, todo, vanish,
+    versions_live, voice_text, watch,
+};
+
+impl<P: Platform> Runner<P> {
+    pub(in crate::real) async fn startup(&mut self) {
+        emoji::spawn_load(&*self.platform, &self.events);
+        let p = self.platform.clone();
+        match blocking(move || p.load_session()).await {
+            Ok(Some(session)) => {
+                let (p, s) = (self.platform.clone(), session.clone());
+                let device = tokio::task::spawn_blocking(move || p.session_device(&s))
+                    .await
+                    .unwrap_or_else(|_| DeviceId::for_session(None, &session));
+                self.sign_in(session, device, true).await;
+            }
+            Ok(None) => {
+                self.forget_restored();
+                self.start_qr();
+            }
+            Err(e) => {
+                self.forget_restored();
+                self.emit(ClientEvent::Error {
+                    message: format!("Cannot read the stored session: {e}"),
+                });
+                self.start_qr();
+            }
+        }
+    }
+
+    /// The chat list restored from the local cache belongs to a session that is not there (any
+    /// more): drop it before the QR login.
+    pub(in crate::real) fn forget_restored(&self) {
+        self.emit(ClientEvent::LoggedOut { reason: None });
+    }
+
+    pub(in crate::real) fn password(&mut self, command: zalor_model::PasswordCommand) {
+        if self
+            .password_login
+            .as_ref()
+            .is_none_or(UnboundedSender::is_closed)
+        {
+            if let Some(task) = self.login_task.take() {
+                task.abort();
+            }
+            let (tx, rx) = mpsc::unbounded_channel();
+            self.password_login = Some(tx);
+            self.login_task = Some(tokio::spawn(password_login::flow(
+                self.platform.clone(),
+                self.events.clone(),
+                rx,
+                self.logged_in_tx.clone(),
+            )));
+        }
+        if let Some(tx) = &self.password_login {
+            let _ = tx.send(command);
+        }
+    }
+
+    pub(in crate::real) fn start_qr(&mut self) {
+        self.password_login = None;
+        if let Some(task) = self.login_task.take() {
+            task.abort();
+        }
+        self.login_task = Some(tokio::spawn(qr_flow(
+            self.platform.clone(),
+            self.events.clone(),
+            self.logged_in_tx.clone(),
+        )));
+    }
+
+    /// A stored session (`restored`) could not be used: say so and fall back to the QR login.
+    /// A fresh login that cannot be used fails the QR screen.
+    pub(in crate::real) fn sign_in_failed(&mut self, restored: bool, reason: String) {
+        if restored {
+            self.forget_restored();
+            self.emit(ClientEvent::Error {
+                message: format!("{reason}. Sign in again."),
+            });
+            self.start_qr();
+        } else {
+            self.emit(ClientEvent::LoginFailed { reason });
+        }
+    }
+
+    #[allow(clippy::too_many_lines)] // one flow, step by step
+    pub(in crate::real) async fn sign_in(
+        &mut self,
+        session: Session,
+        device: DeviceId,
+        restored: bool,
+    ) {
+        self.end_session();
+        let jar = CookieJar::from_cookies(session.cookies.iter().cloned());
+        let transport = match self.platform.transport(&device.user_agent, jar) {
+            Ok(t) => t,
+            Err(e) => {
+                return self.sign_in_failed(restored, format!("Cannot build the HTTP client: {e}"));
+            }
+        };
+        let codec = match SessionCodec::from_session(&session) {
+            Ok(c) => c,
+            Err(e) => {
+                return self.sign_in_failed(restored, format!("The session key is unusable: {e}"));
+            }
+        };
+        self.session_gen += 1;
+        let (expired_tx, generation) = (self.expired_tx.clone(), self.session_gen);
+        let api = ApiClient::new(transport, device.client_info(), session.hosts.clone())
+            .with_session_expired_hook(move || {
+                let _ = expired_tx.send(generation);
+            });
+        let me = match api.call_api(&GetMe::default(), &codec).await {
+            Ok(me) => Some(me),
+            // The server refused the stored session. A fresh login's session cannot be
+            // expired; if it is, the login fails like any other.
+            Err(e) if restored && e.is_session_expired() => {
+                log::warn!("the stored session has expired: {e}");
+                return self.session_expired();
+            }
+            Err(e) if restored && e.api_code().is_some() => {
+                return self
+                    .sign_in_failed(restored, format!("The stored session was rejected ({e})"));
+            }
+            Err(e) => {
+                log::warn!("me-v2 failed, signing in with the uid only: {e}");
+                None
+            }
+        };
+        let account = map::account(&session.uid, me.as_ref());
+        let (receipts, receipts_rx) = mpsc::unbounded_channel();
+        let p = self.platform.clone();
+        let sync_root = match blocking(move || p.sync_root()).await {
+            Ok(root) => Some(root),
+            Err(e) => {
+                log::warn!("no data directory for synced history: {e}");
+                None
+            }
+        };
+        let keyring = self.platform.e2ee_keyring();
+        let uid = session.uid.clone();
+        let root = sync_root.clone();
+        // The keyring and the store file block.
+        let e2ee = tokio::task::spawn_blocking(move || {
+            e2ee::E2ee::open(root.as_deref(), &uid, keyring.as_deref())
+        })
+        .await
+        .unwrap_or_else(|_| e2ee::E2ee::open(None, &session.uid, None));
+        let list_cache = match sync_root.clone() {
+            Some(root) => {
+                let uid = session.uid.clone();
+                tokio::task::spawn_blocking(move || list_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_else(|_| zalo_client::list_cache::ListCache::new())
+            }
+            None => zalo_client::list_cache::ListCache::new(),
+        };
+        let (versions, server_versions) = versions_live::open(sync_root.clone(), &session).await;
+        let drafts = match sync_root.clone() {
+            Some(root) => {
+                let uid = session.uid.clone();
+                tokio::task::spawn_blocking(move || draft_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_default()
+            }
+            None => std::collections::BTreeMap::default(),
+        };
+        let live = Arc::new(Live {
+            uid: session.uid.clone(),
+            imei: device.imei.clone(),
+            device_name: if device.computer_name.is_empty() {
+                "zalor".to_owned()
+            } else {
+                device.computer_name.clone()
+            },
+            sync_root,
+            send2me_id: session.send2me_id.clone(),
+            task_setting: Mutex::new(session.task_setting.clone()),
+            api,
+            codec,
+            events: self.events.clone(),
+            names: Mutex::new(Names::new()),
+            phone_found: Mutex::default(),
+            list_cache: Mutex::new(list_cache),
+            versions: Mutex::new(versions),
+            versions_writer: list_store::Writer::default(),
+            drafts: draft_store::Store::with(drafts),
+            server_versions,
+            list_writer: list_store::Writer::default(),
+            group_timer: group_cache::Timer::default(),
+            recent: Mutex::new(VecDeque::new()),
+            voice_text: voice_text::Requests::default(),
+            receipts,
+            seen_sent: Mutex::default(),
+            known: Mutex::default(),
+            social: Mutex::default(),
+            pin_fetch: tokio::sync::Mutex::default(),
+            in_flight: files::InFlight::default(),
+            downloads: files::Fence::default(),
+            attachments: attach::Attachments::default(),
+            tools: group_tools::Tools::default(),
+            e2ee,
+            vanish: vanish::Ttls::default(),
+            call_task: group_cards::CallTask::default(),
+        });
+        group_tools::spawn_timer(&live);
+        live.names()
+            .insert_user(&session.uid, &account.display_name);
+        self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));
+        self.start_calls(&live);
+        self.live = Some(live);
+        self.emit(ClientEvent::LoggedIn(account));
+        self.emit(ClientEvent::UrgencyConfig(composer::urgency_config(
+            session.important_msg_config.as_ref(),
+        )));
+        if let Some(live) = &self.live {
+            self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+            if let Some(root) = live.sync_root.clone() {
+                let uid = live.uid.clone();
+                let stored = tokio::task::spawn_blocking(move || recent_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_default();
+                self.emit(ClientEvent::RecentSearchesLoaded(stored));
+                let root = live.sync_root.clone().unwrap_or_default();
+                let uid = live.uid.clone();
+                let words =
+                    tokio::task::spawn_blocking(move || recent_store::load_words(&root, &uid))
+                        .await
+                        .unwrap_or_default();
+                self.emit(ClientEvent::SearchWordsLoaded(words));
+            }
+        }
+        if let Some(me) = &me {
+            self.emit(ClientEvent::MyProfile(zalor_model::MyProfileEvent::Loaded(
+                my_profile::loaded(me),
+            )));
+        }
+        if let Some(live) = &self.live {
+            todo::start(live, self.platform.clone(), &session, device.server_hints);
+            if let Some(l) = session.pin_limits {
+                live.emit(ClientEvent::List(zalor_model::ListEvent::PinLimits(
+                    zalor_model::list_actions::PinLimits {
+                        focused: l.focused,
+                        other: l.other,
+                    },
+                )));
+            }
+        }
+        if let Some(root) = self.live.as_ref().and_then(|l| l.sync_root.clone()) {
+            drop(tokio::task::spawn_blocking(move || {
+                files::sweep_partial(&root);
+            }));
+        }
+        if let Some(live) = &self.live {
+            maintenance::start(live, device.server_hints);
+        }
+        self.connect_realtime(&session, &device);
+    }
+
+    pub(in crate::real) fn connect_realtime(&mut self, session: &Session, device: &DeviceId) {
+        let mut cfg = match config_from_session(session, device, None) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                self.emit(ClientEvent::Error {
+                    message: format!("Realtime updates are unavailable: {e}"),
+                });
+                return;
+            }
+        };
+        cfg.queue_store = self.platform.queue_store(&session.uid);
+        if let Some(live) = &self.live {
+            cfg.session_check = Some(Arc::new(connection::LiveCheck {
+                live: Arc::downgrade(live),
+            }));
+        }
+        self.platform.tune_realtime(&mut cfg);
+        self.start_realtime(cfg);
+    }
+
+    /// Starts the account's call task. It ends (hanging up a running call) when its input
+    /// channel closes in [`Self::end_session`].
+    pub(in crate::real) fn start_calls(&mut self, live: &Arc<Live<P::Transport>>) {
+        let (tx, rx) = mpsc::unbounded_channel();
+        let driver = call::CallDriver::new(
+            live.imei.clone(),
+            self.events.clone(),
+            |id| map::conv_id(ThreadKind::User, id),
+            call::CpalIo,
+        )
+        .with_video(self.video.clone(), crate::video::SystemCamera);
+        let signals = Arc::new(call::LiveSignals { live: live.clone() });
+        tokio::spawn(driver.run(signals, rx));
+        let _ = live.call_task.set(tx.downgrade());
+        self.calls = Some(tx);
+    }
+
+    /// Hands `input` to the call task. Returns `false` when there is none.
+    pub(in crate::real) fn call_input(&self, input: call::CallInput) -> bool {
+        self.calls.as_ref().is_some_and(|tx| tx.send(input).is_ok())
+    }
+
+    pub(in crate::real) fn start_sync(&mut self) {
+        if self.sync_task.as_ref().is_some_and(|t| !t.is_finished()) {
+            log::info!("a sync is already running");
+            return;
+        }
+        let (Some(live), Some(realtime)) = (self.live.clone(), self.realtime.clone()) else {
+            self.emit(ClientEvent::SyncProgress(SyncStatus {
+                phase: SyncPhase::Failed,
+                text: t("sync.offline").into(),
+            }));
+            return;
+        };
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (cancel_tx, cancel_rx) = watch::channel(false);
+        self.sync_controls = Some(tx);
+        self.sync_cancel = Some(cancel_tx);
+        log::info!(
+            "sync from phone: starting (one-time key from login: {})",
+            self.temp_key.is_some()
+        );
+        self.sync_task = Some(tokio::spawn(phone_sync(
+            live,
+            realtime,
+            rx,
+            cancel_rx,
+            self.temp_key.take(),
+        )));
+    }
+}

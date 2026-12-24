@@ -48,7 +48,7 @@ fn read(
 }
 
 /// Runs until the session's [`Live`] is dropped.
-pub(super) fn start<T: Transport + 'static>(live: &Arc<Live<T>>, hints: ServerHints) {
+pub(in crate::real) fn start<T: Transport + 'static>(live: &Arc<Live<T>>, hints: ServerHints) {
     let live = Arc::downgrade(live);
     tokio::spawn(async move {
         let mut wait = FIRST;

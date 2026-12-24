@@ -12,6 +12,7 @@
 //! else arrives as a `chat.todo` message line and reaches the board through the model
 //! (`State::todo_line`); nothing here opens the realtime channel.
 
+pub(super) mod todo_store;
 use std::sync::Arc;
 
 use rand_core::RngCore as _;
@@ -29,8 +30,8 @@ use zalor_model::{
     TodoStatus, UserId,
 };
 
-use super::todo_store::{self, Block, Plan, Setting, Stored, plan};
 use super::{Live, composer, map};
+use todo_store::{Block, Plan, Setting, Stored, plan};
 
 /// A safety stop for the paged read (`__verifyTodoInternal` has none: it asks until empty).
 const MAX_PAGES: usize = 200;

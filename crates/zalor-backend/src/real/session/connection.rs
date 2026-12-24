@@ -27,12 +27,12 @@ use zalor_model::{ClientEvent, ConnectionState, Timestamp};
 use super::{Live, Platform, Runner, map};
 
 /// How often the resume check runs.
-pub(super) const RESUME_CHECK: Duration = Duration::from_secs(5);
+pub(in crate::real) const RESUME_CHECK: Duration = Duration::from_secs(5);
 /// Wall-clock gap (beyond the monotonic time) that counts as a suspend.
 const RESUME_GAP: Duration = Duration::from_secs(20);
 
 /// What the runner keeps to restart the realtime client and to notice a resume.
-pub(super) struct Link {
+pub(in crate::real) struct Link {
     config: RealtimeConfig,
     resume: ResumeDetector,
 }
@@ -40,8 +40,8 @@ pub(super) struct Link {
 /// What the realtime client asks after repeated authentication rejections: one authenticated
 /// call (`me-v2`, the one the sign-in makes) on the account's own HTTP client. Holds the account
 /// weakly, so a stopped session is not kept alive by a client that is still winding down.
-pub(super) struct LiveCheck<T> {
-    pub(super) live: Weak<Live<T>>,
+pub(in crate::real) struct LiveCheck<T> {
+    pub(in crate::real) live: Weak<Live<T>>,
 }
 
 impl<T: Transport + 'static> SessionCheck for LiveCheck<T> {
@@ -56,14 +56,14 @@ impl<T: Transport + 'static> SessionCheck for LiveCheck<T> {
 }
 
 /// The resume check's timer.
-pub(super) fn resume_timer() -> Interval {
+pub(in crate::real) fn resume_timer() -> Interval {
     let mut i = tokio::time::interval(RESUME_CHECK);
     i.set_missed_tick_behavior(MissedTickBehavior::Delay);
     i
 }
 
 /// The model state for a realtime status; `now` dates a retry.
-pub(super) fn model_state(status: &ConnectionStatus, now: Timestamp) -> ConnectionState {
+pub(in crate::real) fn model_state(status: &ConnectionStatus, now: Timestamp) -> ConnectionState {
     match status {
         ConnectionStatus::Connected => ConnectionState::Online,
         ConnectionStatus::Reconnecting {
@@ -87,7 +87,7 @@ pub(super) fn model_state(status: &ConnectionStatus, now: Timestamp) -> Connecti
 
 impl<P: Platform> Runner<P> {
     /// Starts the realtime client on `config` (kept for [`Self::reconnect_now`]).
-    pub(super) fn start_realtime(&mut self, config: RealtimeConfig) {
+    pub(in crate::real) fn start_realtime(&mut self, config: RealtimeConfig) {
         match RealtimeClient::with_connector(config.clone(), self.platform.connector()) {
             Ok(client) => {
                 let (handle, events) = client.into_parts();
@@ -107,7 +107,7 @@ impl<P: Platform> Runner<P> {
 
     /// [`zalor_model::Command::Reconnect`]: skip the wait, or start a new client when the last
     /// one stopped (taking the connection back from another session).
-    pub(super) fn reconnect_now(&mut self) {
+    pub(in crate::real) fn reconnect_now(&mut self) {
         if let Some(handle) = self.realtime.as_ref().filter(|h| !h.is_closed()) {
             log::info!("reconnecting now");
             handle.reconnect_now();
@@ -122,7 +122,7 @@ impl<P: Platform> Runner<P> {
     }
 
     /// The resume check: reconnect at once when the system slept since the last check.
-    pub(super) fn check_resume(&mut self) {
+    pub(in crate::real) fn check_resume(&mut self) {
         let Some(link) = self.link.as_mut() else {
             return;
         };
@@ -137,7 +137,7 @@ impl<P: Platform> Runner<P> {
     /// network came back (logind, the network portal or `NetworkManager`; see
     /// `crate::session` and `crate::network`). Sooner than the clock check above, and also
     /// covers a network that returns without a suspend.
-    pub(super) fn network_changed(&mut self) {
+    pub(in crate::real) fn network_changed(&mut self) {
         if self.link.is_none() {
             return;
         }
@@ -160,7 +160,7 @@ impl<P: Platform> Runner<P> {
 
     /// Handles the lifecycle events (connecting, connected, disconnected, terminated). Returns
     /// `false` for every other event.
-    pub(super) fn connection_event(&mut self, event: &RealtimeEvent) -> bool {
+    pub(in crate::real) fn connection_event(&mut self, event: &RealtimeEvent) -> bool {
         let Some(status) = event.connection_status() else {
             return false;
         };

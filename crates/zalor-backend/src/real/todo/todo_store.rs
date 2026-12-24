@@ -26,9 +26,9 @@ use zalor_model::Task;
 pub(crate) const DIR: &str = "todo";
 
 /// `verify_time` of the PC client's default `task_setting`: one day.
-pub(super) const VERIFY_TIME_MS: i64 = 86_400_000;
+pub(in crate::real) const VERIFY_TIME_MS: i64 = 86_400_000;
 /// `reset_time` of the default: 36 hours.
-pub(super) const RESET_TIME_MS: i64 = 129_600_000;
+pub(in crate::real) const RESET_TIME_MS: i64 = 129_600_000;
 /// `rank_time_block_69` of the default `network_policy`: the lock times in milliseconds.
 const BLOCK_STEPS_MS: [i64; 5] = [120_000, 240_000, 480_000, 960_000, 1_920_000];
 /// `percent_random_time`: the lock time grows by up to this share, at random.
@@ -42,7 +42,7 @@ fn path(root: &Path, uid: &str) -> Option<PathBuf> {
 
 /// The -69 lock of the verify call.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
-pub(super) struct Block {
+pub(in crate::real) struct Block {
     /// How many times it was hit again after the first (`countErr`).
     pub count: u32,
     /// Unix milliseconds the call may be made again.
@@ -52,7 +52,7 @@ pub(super) struct Block {
 impl Block {
     /// The lock after another -69 at `now`; `previous` is the lock the last -69 left, expired or
     /// not (`addItemBlock` keeps counting until a success removes it). `random` is in `[0, 1)`.
-    pub(super) fn hit(previous: Option<Self>, now: i64, random: f64) -> Self {
+    pub(in crate::real) fn hit(previous: Option<Self>, now: i64, random: f64) -> Self {
         let count = previous.map_or(0, |b| b.count.saturating_add(1));
         let step = BLOCK_STEPS_MS[(count as usize).min(BLOCK_STEPS_MS.len() - 1)];
         #[expect(clippy::cast_precision_loss, reason = "minutes in milliseconds")]
@@ -64,14 +64,14 @@ impl Block {
         }
     }
 
-    pub(super) fn is_active(&self, now: i64) -> bool {
+    pub(in crate::real) fn is_active(&self, now: i64) -> bool {
         now < self.until
     }
 }
 
 /// `task_setting` as far as the board needs it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(super) struct Setting {
+pub(in crate::real) struct Setting {
     pub enabled: bool,
     pub verify_time: i64,
     pub reset_time: i64,
@@ -80,7 +80,7 @@ pub(super) struct Setting {
 impl Setting {
     /// `None` (nothing known yet) reads as on with the default times; a setting that says
     /// anything but `enable_feature: 1` (the PC test is `1 !== enable_feature`) reads as off.
-    pub(super) fn of(task_setting: Option<&Value>) -> Self {
+    pub(in crate::real) fn of(task_setting: Option<&Value>) -> Self {
         let Some(s) = task_setting else {
             return Self {
                 enabled: true,
@@ -104,7 +104,7 @@ impl Setting {
 
 /// The stored state of one account's board.
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
-pub(super) struct Stored {
+pub(in crate::real) struct Stored {
     /// `scrollId` of the last answer.
     pub scroll_id: String,
     /// `lastUpdatedTime`: the server time of the last read, less the skew; 0 = never.
@@ -117,7 +117,7 @@ pub(super) struct Stored {
 
 /// What `getAllTodos` does with the stored state.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub(super) enum Plan {
+pub(in crate::real) enum Plan {
     /// Show the stored tasks: the last read is younger than `verify_time`.
     Cached,
     /// Ask the server from `scroll_id` and `last_updated`; with `reset` the stored tasks are
@@ -131,7 +131,7 @@ pub(super) enum Plan {
 
 /// `u - l > reset_time` starts over; then it asks if `u - o > verify_time` (`u` now, `o` the
 /// stored `lastUpdatedTime`, `l` the stored `lastUpdatedTime36`).
-pub(super) fn plan(stored: &Stored, setting: &Setting, now: i64) -> Plan {
+pub(in crate::real) fn plan(stored: &Stored, setting: &Setting, now: i64) -> Plan {
     let mut last_updated = stored.last_updated;
     let reset = now - stored.last_updated36 > setting.reset_time;
     if reset {
@@ -149,7 +149,7 @@ pub(super) fn plan(stored: &Stored, setting: &Setting, now: i64) -> Plan {
 }
 
 /// `60 * (uid % 120) * 1000`: 0 to 119 minutes by account (`parseInt(userId) % 120`).
-pub(super) fn skew_ms(uid: &str) -> i64 {
+pub(in crate::real) fn skew_ms(uid: &str) -> i64 {
     uid.parse::<i64>().map_or(0, |u| 60 * (u % 120) * 1000)
 }
 
@@ -158,7 +158,7 @@ impl Stored {
     /// `sent` is the `lastUpdatedTime` the call carried, `ts` the answer's `timestamp` (or now).
     /// The anchor is `ts` after a read from 0, else the stored one (and, as in the PC client,
     /// moved back by the skew on every answer).
-    pub(super) fn record(&mut self, sent: i64, scroll_id: &str, ts: i64, uid: &str) {
+    pub(in crate::real) fn record(&mut self, sent: i64, scroll_id: &str, ts: i64, uid: &str) {
         let skew = skew_ms(uid);
         let anchor = if sent <= 0 { ts } else { self.last_updated36 };
         if !scroll_id.is_empty() {
@@ -170,7 +170,7 @@ impl Stored {
 }
 
 /// The stored state; empty when the file is missing or unreadable.
-pub(super) fn load(root: &Path, uid: &str) -> Stored {
+pub(in crate::real) fn load(root: &Path, uid: &str) -> Stored {
     let Some(path) = path(root, uid) else {
         return Stored::default();
     };
@@ -191,7 +191,7 @@ pub(super) fn load(root: &Path, uid: &str) -> Stored {
     }
 }
 
-pub(super) fn save(root: &Path, uid: &str, stored: &Stored) {
+pub(in crate::real) fn save(root: &Path, uid: &str, stored: &Stored) {
     let Some(path) = path(root, uid) else {
         return;
     };
@@ -206,7 +206,7 @@ pub(super) fn save(root: &Path, uid: &str, stored: &Stored) {
     }
 }
 
-pub(super) fn remove(root: &Path, uid: &str) {
+pub(in crate::real) fn remove(root: &Path, uid: &str) {
     if let Some(path) = path(root, uid)
         && let Err(e) = fs::remove_file(&path)
         && e.kind() != io::ErrorKind::NotFound

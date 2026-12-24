@@ -1,0 +1,205 @@
+//! "Sync messages from phone".
+
+use crate::real::*;
+
+/// The model's sync status for a progress event.
+pub(in crate::real) fn sync_status_for(event: &SyncEvent) -> (SyncPhase, String) {
+    let phase = match event {
+        SyncEvent::ApprovalNeeded | SyncEvent::WakeUpSent => SyncPhase::NeedsPhone,
+        _ => SyncPhase::Running,
+    };
+    let text = match event {
+        SyncEvent::Requested { .. } => t("sync.waiting").to_owned(),
+        other => phrases::sync_event_text(other),
+    };
+    (phase, text)
+}
+
+/// "Sync messages from phone": runs Sync V2 on the live realtime connection, saves the result
+/// and hands it to the model.
+pub(in crate::real) async fn phone_sync<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    realtime: RealtimeHandle,
+    mut controls: UnboundedReceiver<Sync2Control>,
+    cancel: watch::Receiver<bool>,
+    temp_key: Option<String>,
+) {
+    let Some(root) = live.sync_root.clone() else {
+        live.sync_progress(SyncPhase::Failed, t("sync.no_data_dir"));
+        return;
+    };
+    let (path, uid) = (root.join(IDENTITY_FILE), live.uid.clone());
+    let mut identity = match blocking(move || SyncIdentity::load_or_create(path, &uid)).await {
+        Ok(i) => i,
+        Err(e) => {
+            live.sync_progress(
+                SyncPhase::Failed,
+                tf("sync.key_failed", &[("error", &e.clone())]),
+            );
+            return;
+        }
+    };
+    let options = SyncOptions {
+        device_name: live.device_name.clone(),
+        temp_key,
+        ..SyncOptions::last_days(SYNC_DAYS, u64::try_from(map::now().millis()).unwrap_or(0))
+    };
+    let io = LiveSyncIo {
+        realtime: &realtime,
+        api: &live.api,
+        codec: &live.codec,
+    };
+    let events = live.events.clone();
+    let result = SyncRun {
+        io: &io,
+        controls: &mut controls,
+        identity: &mut identity,
+        options: &options,
+        cancel: Some(cancel),
+    }
+    .run(move |event| {
+        let (phase, text) = sync_status_for(&event);
+        emit_to(
+            &events,
+            ClientEvent::SyncProgress(SyncStatus { phase, text }),
+        );
+    })
+    .await;
+    let result = match result {
+        Ok(r) => r,
+        Err(sync2::SyncError::Cancelled) => {
+            live.sync_progress(SyncPhase::Failed, t("sync.cancelled"));
+            return;
+        }
+        Err(e) => {
+            log::warn!("sync from phone failed: {e}");
+            live.sync_progress(
+                SyncPhase::Failed,
+                tf("sync.failed", &[("error", &e.to_string())]),
+            );
+            return;
+        }
+    };
+    live.sync_progress(SyncPhase::Running, t("sync.saving"));
+    let saved = match live.history_store() {
+        Some(store) => {
+            let r = result.clone();
+            let now = u64::try_from(map::now().millis()).unwrap_or(0);
+            blocking(move || store.save(&r, now)).await
+        }
+        None => Err("no data directory".to_owned()),
+    };
+    if let Err(e) = &saved {
+        log::warn!("cannot save the synced history: {e}");
+    }
+    apply_synced(&live, &result).await;
+    let mut text = tf(
+        "sync.done",
+        &[
+            ("messages", &result.message_count().to_string()),
+            (
+                "conversations",
+                &(result.conversations.len() - result.unresolved()).to_string(),
+            ),
+        ],
+    );
+    if !result.failures.is_empty() {
+        let n = result.failures.len().to_string();
+        let _ = write!(text, " {}", tf("sync.part_failed", &[("n", &n)]));
+    }
+    if let Some(why) = &result.incomplete {
+        let _ = write!(
+            text,
+            " {}",
+            tf("sync.stopped_early", &[("why", &why.clone())])
+        );
+    }
+    if let Err(e) = saved {
+        let _ = write!(text, " {}", tf("sync.not_saved", &[("error", &e)]));
+    }
+    live.sync_progress(SyncPhase::Done, text);
+}
+
+/// Hands a sync result to the model: new conversations first (named where possible), then each
+/// conversation's messages as history.
+pub(in crate::real) async fn apply_synced<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    result: &SyncResult,
+) {
+    let resolved: Vec<_> = result
+        .conversations
+        .iter()
+        .filter_map(|c| c.thread_id.as_deref().map(|id| (c, id)))
+        .collect();
+    let users: Vec<String> = resolved
+        .iter()
+        .filter(|(c, _)| !c.group)
+        .map(|(_, id)| (*id).to_owned())
+        .collect();
+    resolve_users(live.clone(), users).await;
+    let mut discovered = Vec::new();
+    let mut histories = Vec::new();
+    for (c, id) in resolved {
+        // A 1-1 chat synced without messages is not a chat-list row (the official list only has
+        // conversations with a last message).
+        if !c.group && c.messages.is_empty() {
+            continue;
+        }
+        let thread = if c.group {
+            ThreadKind::Group
+        } else {
+            ThreadKind::User
+        };
+        let conv = map::conv_id(thread, id);
+        let msgs: Vec<GroupMsg> = c
+            .messages
+            .iter()
+            .map(|m| to_group_msg(c, m, &live.uid))
+            .collect();
+        live.know(&conv, &msgs);
+        let messages: Vec<_> = msgs.iter().map(|g| map::incoming(g, &live.uid)).collect();
+        let (kind, name) = {
+            let names = live.names();
+            if c.group {
+                (
+                    ConversationKind::Group { member_count: 0 },
+                    names.group(id).unwrap_or(id).to_owned(),
+                )
+            } else {
+                (
+                    ConversationKind::Direct {
+                        peer: UserId::new(id),
+                    },
+                    names.user(id).unwrap_or(id).to_owned(),
+                )
+            }
+        };
+        let mut conversation = Conversation::new(conv.clone(), kind, name);
+        conversation.last_activity = Timestamp(i64::try_from(c.last_ts).unwrap_or(0));
+        if let Some(last) = messages.last() {
+            conversation.last_activity = conversation.last_activity.max(last.ts);
+            conversation.last_message = Some(Preview {
+                sender: last.sender.clone(),
+                text: last.body.preview_text(),
+                ts: last.ts,
+            });
+        }
+        discovered.push(conversation);
+        if !messages.is_empty() {
+            histories.push((conv, messages));
+        }
+    }
+    log::debug!(
+        "synced: {} conversation(s), {} with messages",
+        discovered.len(),
+        histories.len()
+    );
+    live.emit(ClientEvent::ConversationsDiscovered(discovered));
+    for (conv, messages) in histories {
+        live.emit(ClientEvent::HistoryLoaded {
+            conv,
+            messages,
+            has_older: false,
+        });
+    }
+}

@@ -14,7 +14,7 @@ use zalor_model::{ClientEvent, PasswordCommand, PasswordEvent, SecurityQuestion}
 
 use super::{EventSink, LoggedIn, Platform, blocking, emit_to, signed_in};
 
-pub(super) async fn flow<P: Platform>(
+pub(in crate::real) async fn flow<P: Platform>(
     platform: Arc<P>,
     events: EventSink,
     mut commands: UnboundedReceiver<PasswordCommand>,
