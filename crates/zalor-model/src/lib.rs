@@ -37,6 +37,7 @@ pub mod media_hub;
 pub mod my_docs;
 pub mod my_profile;
 pub mod notices;
+pub mod password_login;
 mod pins;
 pub mod privacy;
 pub mod quick;
@@ -103,6 +104,9 @@ pub use list_actions::{
 pub use my_profile::{
     AvatarProblem, Crop, EditFailure, EditProblem, MyProfile, MyProfileCommand, MyProfileEvent,
     MyProfileState, ProfileEdit, UserMode,
+};
+pub use password_login::{
+    PasswordCommand, PasswordEvent, PasswordForm, ResetStep, Secret, SecurityQuestion, SignIn,
 };
 pub use pins::{PinBoard, PinnedMessage};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};

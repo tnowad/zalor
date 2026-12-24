@@ -54,6 +54,10 @@ pub enum ConversationAction {
     ToggleSearch,
     /// The header's add-member button (groups).
     AddMember,
+    /// The answer to "turn end-to-end encryption off?".
+    E2eeOffer(bool),
+    /// Start a new group (the full encrypted group's dialog).
+    NewGroup,
 }
 
 /// How the conversation fits the window's layout.
@@ -598,6 +602,7 @@ impl ConversationView {
         conv: &ConvId,
     ) -> Vec<ConversationAction> {
         let mut actions = Vec::new();
+        crate::e2ee::dialogs(ctx, state, conv, &mut self.add_members, &mut actions);
         if let Some(dialog) = &mut self.forward {
             if dialog.is_for(conv) {
                 let (request, closed) = dialog.show(ctx, state);

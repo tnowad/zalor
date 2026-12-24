@@ -19,6 +19,9 @@ pub enum BannerAction {
     CancelSync,
     DismissSync,
     DismissInfo,
+    /// The sync suggestion's "Sync now" and close ([`crate::sync_suggest`]).
+    SyncNow,
+    DismissSyncSuggestion,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -171,6 +174,21 @@ pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerActio
         }
         ui.add_space(6.0);
     }
+    action
+}
+
+/// The "Sync recent messages" strip.
+pub(crate) fn sync_suggestion(ui: &mut Ui) -> Option<BannerAction> {
+    let banner = Banner {
+        icon: Some(icons::WARNING_CIRCLE),
+        text: t("banners.sync_suggest").into(),
+        hover: Some(t("banners.sync_suggest_hint").into()),
+        tone: Tone::Normal,
+        button: Some((BannerAction::SyncNow, t("banners.sync_now"))),
+        close: Some((BannerAction::DismissSyncSuggestion, t("common.dismiss"))),
+    };
+    let action = draw(ui, &banner);
+    ui.add_space(6.0);
     action
 }
 

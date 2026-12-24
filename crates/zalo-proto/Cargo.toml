@@ -15,6 +15,7 @@ base64.workspace = true
 cbc.workspace = true
 flate2.workspace = true
 md-5.workspace = true
+sha2 = "0.10.9"
 serde.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true

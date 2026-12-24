@@ -514,7 +514,7 @@ fn settings(
                 actions,
             ),
             Page::Sync => {
-                sync(body, state, actions);
+                sync(body, state, extra.prefs, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);
             }
             Page::About => about(body),
@@ -570,10 +570,23 @@ pub(crate) fn zoom_row(ui: &mut Ui) {
     });
 }
 
-fn sync(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
+fn sync(
+    ui: &mut Ui,
+    state: &State,
+    prefs: &mut crate::app_prefs::AppPrefs,
+    actions: &mut Vec<DialogAction>,
+) {
     let p = theme::palette(ui);
     card(ui, t("conv.sync_phone"), |ui| {
         ui.label(RichText::new(t("sync.desc")).color(p.text_secondary));
+        ui.add_space(6.0);
+        crate::settings_ui::switch(
+            ui,
+            &mut prefs.sync_suggest,
+            t("settings.sync_suggest"),
+            Some(t("settings.sync_suggest_hint")),
+            true,
+        );
         ui.add_space(6.0);
         match state.sync_status() {
             Some(s) if s.is_active() => {

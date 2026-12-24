@@ -51,7 +51,7 @@ use tokio::time::{Instant, sleep};
 use crate::codec::{EncodedParams, LoginCodecs, Params, RequestCodec};
 use crate::error::{ApiCode, Error, Result};
 use crate::hosts::DomainType;
-use crate::http::{ApiClient, ApiRequest, Transport, TransportError, parse_envelope};
+use crate::http::{ApiClient, ApiRequest, Method, Transport, TransportError, parse_envelope};
 use crate::session::{PinLimits, Session};
 
 use super::trust::{ConfirmProof, LinkingState, TrustConfig, TrustStore};
@@ -357,7 +357,7 @@ impl<'a, T: Transport> QrLogin<'a, T> {
         params
     }
 
-    async fn server_info(&mut self) -> Result<Step> {
+    pub(super) async fn server_info(&mut self) -> Result<Step> {
         let data = fetch_server_info(
             self.client,
             self.codecs.signed_plain,
@@ -383,11 +383,25 @@ impl<'a, T: Transport> QrLogin<'a, T> {
         params: Params,
         query: &[(&str, &str)],
     ) -> Result<Value> {
+        self.login_request(Method::Get, path, api, params, query)
+            .await
+    }
+
+    /// [`Self::login_call`] with a choice of method (password login POSTs).
+    pub(super) async fn login_request(
+        &mut self,
+        method: Method,
+        path: &str,
+        api: &str,
+        params: Params,
+        query: &[(&str, &str)],
+    ) -> Result<Value> {
         let build = |params: Params, plain: bool| {
-            let mut req = ApiRequest::get(DomainType::Auth, path)
-                .api(api)
-                .params(params)
-                .without_common_query();
+            let mut req = match method {
+                Method::Get => ApiRequest::get(DomainType::Auth, path),
+                Method::Post => ApiRequest::post(DomainType::Auth, path),
+            };
+            req = req.api(api).params(params).without_common_query();
             for (k, v) in query {
                 req = req.query(*k, *v);
             }
@@ -743,6 +757,18 @@ impl<'a, T: Transport> QrLogin<'a, T> {
             Err(e) => return Err(e),
         };
         self.retry_or_give_up(failure).await
+    }
+
+    /// The step after a sign-in that answered `confirm` (`zpw_sek` already in the cookie jar):
+    /// `getLoginInfo` and the session.
+    #[cfg(feature = "unverified-api")]
+    pub(super) async fn finish_sign_in(&mut self, confirm: Value) -> Result<LoginResult> {
+        self.confirm = confirm;
+        self.state = QrState::LoginInfo;
+        match self.login_info().await? {
+            Step::Done(QrOutcome::LoggedIn(result)) => Ok(*result),
+            _ => Err(Error::Login("sign-in did not finish".into())),
+        }
     }
 
     async fn login_info(&mut self) -> Result<Step> {

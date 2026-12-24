@@ -28,6 +28,31 @@ impl E2eeStatus {
     }
 }
 
+/// Zalo's member limit for an end-to-end encrypted group (`e2ee.group.max_members`).
+pub const GROUP_MAX_MEMBERS: u32 = 10;
+
+impl crate::State {
+    /// The chat whose "turn encryption off?" question is open.
+    pub fn e2ee_offer(&self) -> Option<&crate::ConvId> {
+        self.e2ee_offer.as_ref()
+    }
+
+    /// The user's answer to that question: the command to send when they accept.
+    pub fn answer_e2ee_offer(&mut self, accept: bool) -> Option<crate::Command> {
+        let conv = self.e2ee_offer.take()?;
+        accept.then_some(crate::Command::DisableE2ee(conv))
+    }
+
+    /// Whether adding members to `conv` is refused because it is a full encrypted group.
+    pub fn e2ee_group_full(&self, conv: &crate::ConvId) -> bool {
+        self.e2ee(conv).is_some()
+            && self.conversation(conv).is_some_and(|c| {
+                matches!(c.kind, crate::ConversationKind::Group { member_count }
+                    if member_count >= GROUP_MAX_MEMBERS)
+            })
+    }
+}
+
 /// Shown in place of an encrypted group message this computer cannot decrypt (no sender key
 /// from that member yet).
 pub const GROUP_UNREADABLE_TEXT: &str = "Encrypted group message: this computer has no key \
@@ -41,6 +66,22 @@ pub const UNREADABLE_TEXT: &str = "Encrypted message: this computer cannot read 
 mod tests {
     use super::*;
     use crate::{ClientEvent, ConvId, State};
+
+    #[test]
+    fn downgrade_offer_is_answered_once() {
+        let mut s = State::new();
+        let conv = ConvId::new("u:42");
+        s.apply(ClientEvent::E2eeDowngradeOffer { conv: conv.clone() });
+        assert_eq!(s.e2ee_offer(), Some(&conv));
+        assert_eq!(
+            s.answer_e2ee_offer(true),
+            Some(crate::Command::DisableE2ee(conv.clone()))
+        );
+        assert_eq!(s.answer_e2ee_offer(true), None);
+        s.apply(ClientEvent::E2eeDowngradeOffer { conv });
+        assert_eq!(s.answer_e2ee_offer(false), None);
+        assert!(s.e2ee_offer().is_none());
+    }
 
     #[test]
     fn status_is_set_and_cleared() {

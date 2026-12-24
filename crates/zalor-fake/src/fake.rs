@@ -224,6 +224,7 @@ impl Backend for FakeBackend {
                     login = Some(rt::spawn(login_flow(shared.clone())));
                 }
                 Command::CancelQrLogin => abort(&mut login),
+                Command::Password(c) => crate::password::command(&shared, c),
                 Command::Logout => {
                     abort(&mut pinger);
                     shared.emit(ClientEvent::LoggedOut { reason: None });
@@ -418,6 +419,9 @@ impl Backend for FakeBackend {
                 Command::Todo(c) => crate::todo::command(&shared, c),
                 Command::AutoReply(c) => crate::auto_reply::command(&shared, c),
                 Command::Vanish(c) => crate::vanish::command(&shared, c, ME),
+                Command::DisableE2ee(conv) => {
+                    shared.emit(ClientEvent::E2eeStatus { conv, status: None });
+                }
                 Command::MyProfile(c) => {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {
@@ -696,6 +700,10 @@ async fn login_flow(shared: Arc<Shared>) {
         avatar_url: None,
     });
     rt::sleep(shared.script.confirm_after).await;
+    signed_in(shared).await;
+}
+
+pub(crate) async fn signed_in(shared: Arc<Shared>) {
     shared.emit(ClientEvent::Connection(ConnectionState::Connecting));
     shared.emit(ClientEvent::LoggedIn(Account {
         user_id: UserId::new(ME),

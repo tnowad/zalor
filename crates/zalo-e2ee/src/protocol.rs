@@ -318,6 +318,27 @@ pub fn ack_session_body(
     json!({"type": kind, "uidTo": uid_to, "data": [item]})
 }
 
+/// 580 body (`sendDisableE2ee`): turn end-to-end encryption off with `peer`. `reason` 2 is
+/// "I did it"; `forward` asks the server to fan it out when we know none of the peer's devices.
+pub fn disable_e2ee_body(
+    peer: &str,
+    my_devices: &[u32],
+    registration_id: u32,
+    peer_devices: &[u32],
+) -> Value {
+    json!({
+        "destId": peer,
+        "subDevices": my_devices,
+        "id": registration_id,
+        "reason": 2,
+        "deviceUids": peer_devices
+            .iter()
+            .map(|d| json!({"uid": peer, "deviceId": d}))
+            .collect::<Vec<_>>(),
+        "forward": i32::from(peer_devices.is_empty()),
+    })
+}
+
 /// 545 body: `{queueName: "", info: [{gid, cmd, subCmd: 0, sid, deviceId}]}`
 /// for processed `eesession` items ([`SessionItem::done_cmd`]).
 pub fn done_process_body(items: &[SessionItem]) -> Value {

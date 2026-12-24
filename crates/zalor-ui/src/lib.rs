@@ -73,6 +73,7 @@ mod my_docs_ui;
 mod my_profile_ui;
 mod new_group;
 mod noti_center;
+mod password_ui;
 #[cfg(test)]
 mod perf_tests;
 mod picker;
@@ -105,6 +106,7 @@ mod sticker_pack_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;
+mod sync_suggest;
 #[cfg(not(target_arch = "wasm32"))]
 mod system_font;
 mod template_card;

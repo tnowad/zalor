@@ -384,6 +384,13 @@ pub enum ClientEvent {
         conv: ConvId,
         status: Option<crate::E2eeStatus>,
     },
+    /// A device of the contact in `conv` could not take an encrypted message: the user may
+    /// turn encryption off for this chat ([`Command::DisableE2ee`]).
+    E2eeDowngradeOffer {
+        conv: ConvId,
+    },
+    /// The phone-and-password login ([`crate::password_login`]).
+    Password(crate::password_login::PasswordEvent),
     /// Zalo's emoji sheet is ready (from the cache or the web CDN). The UI draws emoji from it;
     /// until then, or if it never comes, emoji are drawn with fonts.
     EmojiSheetLoaded(EmojiSheet),
@@ -648,6 +655,10 @@ pub enum Command {
     /// Read or set the disappearing-message time ([`crate::vanish`]); send a change through
     /// [`crate::State::set_conv_ttl`].
     Vanish(crate::vanish::VanishCommand),
+    /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`]).
+    DisableE2ee(ConvId),
+    /// Sign in with a phone number and password ([`crate::password_login`]).
+    Password(crate::password_login::PasswordCommand),
     /// Edit the account's own profile, picture or online mode ([`crate::my_profile`]); send it
     /// through [`crate::State::update_my_profile`] and friends.
     MyProfile(MyProfileCommand),

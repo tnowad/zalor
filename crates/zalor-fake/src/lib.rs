@@ -13,6 +13,7 @@ mod contacts;
 mod fake;
 mod group_admin;
 mod group_invite;
+mod password;
 mod privacy;
 pub mod rt;
 mod todo;

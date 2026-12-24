@@ -129,7 +129,13 @@ impl SettingsState {
 // ---- helpers ---------------------------------------------------------------------------------
 
 /// A switch with an explanation under it.
-fn switch(ui: &mut Ui, value: &mut bool, label: &str, hint: Option<&str>, enabled: bool) {
+pub(crate) fn switch(
+    ui: &mut Ui,
+    value: &mut bool,
+    label: &str,
+    hint: Option<&str>,
+    enabled: bool,
+) {
     let p = theme::palette(ui);
     ui.add_enabled_ui(enabled, |ui| {
         ui.checkbox(value, label);

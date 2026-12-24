@@ -63,6 +63,7 @@ mod list_store;
 mod map;
 mod media_cache;
 mod my_profile;
+mod password_login;
 mod photo;
 mod phrases;
 mod platform;
@@ -101,7 +102,7 @@ use zalo_client::compose::{
     ListContext, Names, fetch_chat_list_cached, fetch_group_history, fetch_names, is_self,
 };
 use zalo_client::imei::DeviceId;
-use zalo_client::login::qr::{QrEvent, QrLogin, QrOutcome};
+use zalo_client::login::qr::{LoginResult, QrEvent, QrLogin, QrOutcome};
 use zalo_client::realtime::config_from_session;
 use zalo_client::sync2::{
     self, HistoryStore, IDENTITY_FILE, LiveSyncIo, StoredConversation, SyncEvent, SyncIdentity,
@@ -1362,7 +1363,7 @@ async fn qr_flow<P: Platform>(
 ) {
     let fail = |reason: String| emit_to(&events, ClientEvent::LoginFailed { reason });
     let p = platform.clone();
-    let mut device = match blocking(move || p.login_device()).await {
+    let device = match blocking(move || p.login_device()).await {
         Ok(d) => d,
         Err(e) => return fail(format!("Cannot prepare the device id: {e}")),
     };
@@ -1385,6 +1386,18 @@ async fn qr_flow<P: Platform>(
         Ok(QrOutcome::Expired | QrOutcome::Declined) => return,
         Err(e) => return fail(format!("QR login failed: {e}")),
     };
+    signed_in(platform, &events, device, *result, &done).await;
+}
+
+/// The end of every login: stores what the server said about this device and the session, and
+/// hands the session to the runner.
+async fn signed_in<P: Platform>(
+    platform: Arc<P>,
+    events: &EventSink,
+    mut device: DeviceId,
+    result: LoginResult,
+    done: &UnboundedSender<LoggedIn>,
+) {
     if let Some(hints) = result.server_hints.filter(|h| *h != device.server_hints) {
         device.server_hints = hints;
         let (p, d) = (platform.clone(), device.clone());
@@ -1396,7 +1409,7 @@ async fn qr_flow<P: Platform>(
     let (p, s) = (platform.clone(), session.clone());
     if let Err(e) = blocking(move || p.save_session(&s)).await {
         emit_to(
-            &events,
+            events,
             ClientEvent::Error {
                 message: format!(
                     "Signed in, but the session could not be saved ({e}); the next start will \
@@ -1425,6 +1438,8 @@ struct Runner<P: Platform> {
     live: Option<Arc<Live<P::Transport>>>,
     receipts_task: Option<JoinHandle<()>>,
     login_task: Option<JoinHandle<()>>,
+    /// Feeds the password login task (held in `login_task`), while its form is open.
+    password_login: Option<UnboundedSender<zalor_model::PasswordCommand>>,
     realtime: Option<RealtimeHandle>,
     realtime_events: Option<UnboundedReceiver<RealtimeEvent>>,
     connection: ConnectionState,
@@ -1464,6 +1479,7 @@ impl<P: Platform> Runner<P> {
             live: None,
             receipts_task: None,
             login_task: None,
+            password_login: None,
             realtime: None,
             realtime_events: None,
             connection: ConnectionState::Offline,
@@ -1558,7 +1574,31 @@ impl<P: Platform> Runner<P> {
         self.emit(ClientEvent::LoggedOut { reason: None });
     }
 
+    fn password(&mut self, command: zalor_model::PasswordCommand) {
+        if self
+            .password_login
+            .as_ref()
+            .is_none_or(UnboundedSender::is_closed)
+        {
+            if let Some(task) = self.login_task.take() {
+                task.abort();
+            }
+            let (tx, rx) = mpsc::unbounded_channel();
+            self.password_login = Some(tx);
+            self.login_task = Some(tokio::spawn(password_login::flow(
+                self.platform.clone(),
+                self.events.clone(),
+                rx,
+                self.logged_in_tx.clone(),
+            )));
+        }
+        if let Some(tx) = &self.password_login {
+            let _ = tx.send(command);
+        }
+    }
+
     fn start_qr(&mut self) {
+        self.password_login = None;
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
@@ -1924,7 +1964,13 @@ impl<P: Platform> Runner<P> {
                 log::info!("already signed in; not starting a QR login");
             }
             Command::StartQrLogin => self.start_qr(),
+            Command::Password(c) => {
+                if live.is_none() {
+                    self.password(c);
+                }
+            }
             Command::CancelQrLogin => {
+                self.password_login = None;
                 if let Some(task) = self.login_task.take() {
                     task.abort();
                 }
@@ -2095,6 +2141,11 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::DisableE2ee(conv) => {
+                if let Some(live) = live {
+                    e2ee::off::command(live, conv);
+                }
+            }
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
                 None => self.emit(ClientEvent::Error {

@@ -67,6 +67,10 @@ pub struct Settings {
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
     pub mutes_synced: bool,
+    /// The "sync recent messages" suggestion is on.
+    pub sync_suggest: bool,
+    /// Accounts that synced here or closed the suggestion.
+    pub sync_handled: std::collections::BTreeSet<String>,
     /// Message notifications are silenced until this time (Unix milliseconds), set by the
     /// "Mute notifications for 1 hour" desktop action. Zero or in the past: not muted.
     pub muted_until_ms: i64,
@@ -118,6 +122,8 @@ impl Settings {
             sticker_suggest: self.sticker_suggest,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
+            sync_suggest: self.sync_suggest,
+            sync_handled: std::sync::Arc::new(self.sync_handled.clone()),
             keyring: self.store_in_keyring,
             login_storage: login_storage(),
             app_lock: std::sync::Arc::new(self.app_lock.clone()),
@@ -150,6 +156,8 @@ impl Settings {
         self.sticker_suggest = prefs.sticker_suggest;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
+        self.sync_suggest = prefs.sync_suggest;
+        self.sync_handled.clone_from(&prefs.sync_handled);
         self.store_in_keyring = prefs.keyring;
     }
 
@@ -219,6 +227,8 @@ impl Default for Settings {
             sticker_suggest: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
+            sync_suggest: true,
+            sync_handled: std::collections::BTreeSet::new(),
             muted_until_ms: 0,
             window: zalor_ui::WindowState::default(),
             store_in_keyring: true,
@@ -410,6 +420,8 @@ mod tests {
                 mutes
             },
             mutes_synced: true,
+            sync_suggest: false,
+            sync_handled: std::iter::once("u1".to_owned()).collect(),
             store_in_keyring: false,
             muted_until_ms: 1_900_000_000_000,
             window: zalor_ui::WindowState {

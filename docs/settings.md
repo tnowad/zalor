@@ -81,6 +81,7 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
 | Follow system Do Not Disturb | `follow_system_dnd` | On (default): no message notifications while the desktop's own Do Not Disturb is on, checked every 5 s (`apps/zalor/src/system.rs`): GNOME `show-banners` off (through the portal), KDE `org.freedesktop.Notifications` `Inhibited`, and for mako `makoctl mode` listing `do-not-disturb`. Calls still ring. |
 | Timed do not disturb | `dnd_until_ms` (0 is off) | Set from the tray's "Do not disturb" submenu (1 hour, until 08:00 tomorrow morning, off) and "Mute all notifications" (until switched off). Messages only; calls ring. |
 | Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced` | See Muting. |
+| Sync suggestion | `sync_suggest`, `sync_handled` | On (default): "Sync recent messages" shows until this computer has synced from the phone for the account or the suggestion was closed (`sync_handled`, account ids). |
 
 The decision for one message is `notify::should_notify` (switch on and the user is not looking at
 that conversation: window shown, focused and the conversation open) and `notify::notice_allowed`

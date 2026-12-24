@@ -703,3 +703,59 @@ fn forwards_into_an_e2ee_chat_go_encrypted_with_their_note() {
         .collect();
     assert_eq!(texts, ["chuyển tiếp".as_bytes(), "xem nè".as_bytes()]);
 }
+
+#[test]
+fn an_unsupported_device_offers_to_turn_encryption_off() {
+    let (phone, mine) = devices();
+    let (mut h, mut conn) = ready(&mine, &phone);
+    conn.push(
+        550,
+        0,
+        &json!({"err": -1, "uid": PEER, "ts": 1, "unsupports": [{"uid": PEER, "deviceId": 0}]}),
+    );
+    h.run_until("the question", |s, _| s.e2ee_offer() == Some(&u3()));
+    let command = h.state.answer_e2ee_offer(true).unwrap();
+    h.send(command);
+    let sent = answer(&h, &mut conn, 580, &json!({"err": 0}));
+    assert_eq!(sent["destId"], PEER);
+    assert_eq!(sent["reason"], 2);
+    assert_eq!(sent["id"], reg(&mine));
+    assert_eq!(sent["deviceUids"], json!([{"uid": PEER, "deviceId": 0}]));
+    assert_eq!(sent["forward"], 0);
+    h.run_until("no lock", |s, _| s.e2ee(&u3()).is_none());
+}
+
+#[test]
+fn contact_and_bank_cards_are_not_sent_in_the_clear_to_an_e2ee_peer() {
+    let (phone, mine) = devices();
+    let (mut h, _conn) = ready(&mine, &phone);
+    let at = Timestamp(1_800_000_000_000);
+    let contact = h.state.send_contact_card(&u3(), &UserId::new("u2"), at);
+    let bank = h.state.send_bank_card(
+        &u3(),
+        zalor_model::BankCard {
+            bin: "970436".into(),
+            bank_name: "VCB".into(),
+            account_number: "1".into(),
+            holder: "A".into(),
+        },
+        at,
+    );
+    let before = h.http.requests().len();
+    for command in [contact, bank].into_iter().flatten() {
+        h.send(command);
+    }
+    h.run_until("both refusals", |s, _| {
+        s.messages(&u3()).is_some_and(|w| {
+            w.iter()
+                .filter(|m| matches!(m.status, DeliveryStatus::Failed { .. }))
+                .count()
+                == 2
+        })
+    });
+    assert!(
+        h.http.requests()[before..]
+            .iter()
+            .all(|r| !r.url.as_str().contains("card") && !r.url.as_str().contains("forward")),
+    );
+}
