@@ -724,6 +724,7 @@ impl Composer {
                         .show(ui)
                 })
                 .inner;
+            crate::keyboard::set(&output.response, crate::keyboard::Kind::Message);
             crate::emoji_art::paint(ui.painter(), &output.galley, output.galley_pos, p.text);
             styled::paint_markers(
                 ui.painter(),

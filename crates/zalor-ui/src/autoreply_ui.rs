@@ -240,11 +240,13 @@ impl AutoReplyUi {
             TextField::new("auto-reply-from", &mut ed.from)
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)
+                .kind(crate::keyboard::Kind::Time)
                 .show(ui);
             ui.label("-");
             TextField::new("auto-reply-to", &mut ed.to)
                 .style(FieldStyle::Filled)
                 .width(TIME_WIDTH)
+                .kind(crate::keyboard::Kind::Time)
                 .show(ui);
         });
         ui.add_space(8.0);

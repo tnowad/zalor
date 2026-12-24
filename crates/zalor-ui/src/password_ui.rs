@@ -166,11 +166,14 @@ impl PasswordInput {
             |ui| {
                 TextField::new("password-country", &mut self.iso)
                     .char_limit(2)
+                    .kind(crate::keyboard::Kind::Code)
                     .style(FieldStyle::Filled)
                     .width(COUNTRY_WIDTH)
                     .show(ui)
                     .on_hover_text(t("password.country"));
-                field(&mut self.phone, "password-phone", "password.phone").show(ui);
+                field(&mut self.phone, "password-phone", "password.phone")
+                    .kind(crate::keyboard::Kind::Phone)
+                    .show(ui);
             },
         );
     }
@@ -197,6 +200,7 @@ impl PasswordInput {
             *action = Some(PasswordAction::ReloadCaptcha);
         }
         let entered = field(&mut self.captcha, "password-captcha", "password.captcha")
+            .kind(crate::keyboard::Kind::Code)
             .width(width)
             .show(ui);
         entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
@@ -267,6 +271,7 @@ impl PasswordInput {
     ) -> Option<PasswordAction> {
         ui.label(t("password.code_sent"));
         let entered = field(&mut self.code, "password-code", "password.code")
+            .kind(crate::keyboard::Kind::Number)
             .width(width)
             .show(ui);
         let pressed = entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));

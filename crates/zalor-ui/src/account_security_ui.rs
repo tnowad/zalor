@@ -27,7 +27,7 @@ pub(crate) struct SecurityView {
     confirm: Option<Confirm>,
 }
 
-fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) {
+fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) -> egui::Response {
     ui.label(label);
     let mut field = TextField::new(label, text)
         .style(FieldStyle::Filled)
@@ -36,9 +36,10 @@ fn field(ui: &mut Ui, label: &str, text: &mut String, password: bool) {
     if password {
         field = field.password();
     }
-    field.show(ui);
+    field.show(ui)
 }
 
+#[allow(clippy::too_many_lines, reason = "one card, state by state")]
 pub(crate) fn show(
     ui: &mut Ui,
     state: &State,
@@ -58,7 +59,8 @@ pub(crate) fn show(
         }
         let free = !security.busy;
         if let Some(on) = security.code_for {
-            field(ui, t("security.code"), &mut view.code, false);
+            let code = field(ui, t("security.code"), &mut view.code, false);
+            crate::keyboard::set(&code, crate::keyboard::Kind::Number);
             ui.horizontal_wrapped(|ui| {
                 let ready = free && !view.code.trim().is_empty();
                 if Button::primary(t("security.submit_code"))
@@ -206,6 +208,22 @@ mod tests {
         ] {
             frame(ctx, state, view, actions, events);
         }
+    }
+
+    #[test]
+    fn a_password_field_does_not_keep_the_keypad_of_the_code_field() {
+        use crate::keyboard::{self, Kind};
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let mut text = String::new();
+        let mut output = ctx.run_ui(egui::RawInput::default(), |ui| {
+            let code = field(ui, "Code", &mut text, false);
+            keyboard::set(&code, Kind::Number);
+            assert_eq!(keyboard::of(ui.ctx(), code.id), Kind::Number);
+            let password = field(ui, "Password", &mut text, true);
+            assert_eq!(keyboard::of(ui.ctx(), password.id), Kind::Text);
+        });
+        output.textures_delta.clear();
     }
 
     #[test]

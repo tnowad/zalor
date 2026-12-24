@@ -658,6 +658,7 @@ fn time_field(ui: &mut Ui, id: &str, text: &mut Option<String>, minute: &mut u16
     let response = TextField::new(id, buffer)
         .style(FieldStyle::Filled)
         .width(TIME_WIDTH)
+        .kind(crate::keyboard::Kind::Time)
         .show(ui);
     if response.changed()
         && let Some(parsed) = parse_minute(buffer)

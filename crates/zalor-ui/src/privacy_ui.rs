@@ -321,6 +321,7 @@ fn add_blocked(
             TextField::new("privacy-block-add", query)
                 .hint(t("privacy.block_add_hint"))
                 .style(FieldStyle::Filled)
+                .kind(crate::keyboard::Kind::Search)
                 .show(ui);
         });
     });
