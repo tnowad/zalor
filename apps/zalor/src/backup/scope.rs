@@ -246,6 +246,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         screenshot_keys,
         sync_suggest,
         react_button,
+        emoji,
         // The archive's, within limits.
         quick_reaction,
         files,
@@ -310,6 +311,7 @@ pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Sett
         screenshot_keys,
         sync_suggest,
         react_button,
+        emoji,
         show_preview: kept.show_preview && show_preview,
         preview_direct: kept.preview_direct && preview_direct,
         preview_groups: kept.preview_groups && preview_groups,

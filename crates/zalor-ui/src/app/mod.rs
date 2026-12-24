@@ -626,6 +626,10 @@ impl UiApp {
             self.app_prefs.quick_reaction = emoji;
         }
         crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+        if let Some(emoji) = crate::emoji_picker::take_changed(ctx) {
+            self.app_prefs.emoji = emoji;
+        }
+        crate::emoji_picker::hand_over(ctx, self.app_prefs.emoji.clone());
     }
 
     /// Draws the whole window.

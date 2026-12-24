@@ -2379,3 +2379,5 @@ outbox.reason_was_encrypted = cuộc trò chuyện này không còn được mã
 outbox.reason_full = quá nhiều tin đang chờ gửi
 outbox.reason_file_gone = tệp đã bị di chuyển hoặc thay đổi
 outbox.logout_unsent = {n} tin nhắn chưa gửi sẽ bị xóa.
+emoji.favorite_add = Thêm vào yêu thích
+emoji.favorite_remove = Bỏ khỏi yêu thích

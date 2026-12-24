@@ -2379,3 +2379,5 @@ outbox.reason_was_encrypted = this chat is no longer end-to-end encrypted
 outbox.reason_full = too many messages are waiting
 outbox.reason_file_gone = the file was moved or changed
 outbox.logout_unsent = {n} messages that are not sent yet will be deleted.
+emoji.favorite_add = Add to favourites
+emoji.favorite_remove = Remove from favourites

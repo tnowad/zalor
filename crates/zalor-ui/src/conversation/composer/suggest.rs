@@ -22,6 +22,8 @@ use super::draft::MentionSpan;
 pub enum TriggerKind {
     Mention,
     Quick,
+    /// `:name`.
+    Emoji,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -51,7 +53,7 @@ pub fn trigger(text: &str, caret: usize, mentions: &[MentionSpan], group: bool) 
         if c == '\n' {
             return None;
         }
-        if c != '@' && c != '/' {
+        if c != '@' && c != '/' && c != ':' {
             continue;
         }
         if at > 0 && !chars[at - 1].is_whitespace() {
@@ -62,6 +64,14 @@ pub fn trigger(text: &str, caret: usize, mentions: &[MentionSpan], group: bool) 
         }
         let query: String = chars[at + 1..caret].iter().collect();
         return match c {
+            // Two letters at least, so that `:d` stays an emoticon.
+            ':' if query.chars().count() >= 2 && query.chars().all(char::is_alphanumeric) => {
+                Some(Trigger {
+                    kind: TriggerKind::Emoji,
+                    range: at..caret,
+                    query,
+                })
+            }
             // At the start of a message `@` also offers the commands, in 1-1 chats too.
             '@' if (group || (at == 0 && super::command::matches(&query)))
                 && query.split(' ').count() <= 3
@@ -171,6 +181,28 @@ pub fn mention_candidates(state: &State, conv: &ConvId, query: &str) -> Vec<Cand
     out
 }
 
+/// The id of an emoji row: `name` is the emoji, `detail` its words.
+pub const EMOJI_ID: &str = "emoji";
+/// Most emoji offered for one `:name`.
+const MAX_EMOJI: usize = 12;
+
+/// Emoji matching `query`, the recently used first.
+pub fn emoji_candidates(query: &str, recent: &[String], vietnamese: bool) -> Vec<Candidate> {
+    let mut found = crate::emoji_picker::search(query);
+    found.sort_by_key(|e| recent.iter().position(|r| r == e).unwrap_or(usize::MAX));
+    found
+        .into_iter()
+        .take(MAX_EMOJI)
+        .map(|e| Candidate {
+            id: EMOJI_ID.to_owned(),
+            name: e.to_owned(),
+            detail: crate::emoji_picker::name_of(e, vietnamese).to_owned(),
+            kind: MentionKind::User,
+            avatar: None,
+        })
+        .collect()
+}
+
 /// Quick messages whose keyword matches `query` (prefix matches first).
 pub fn quick_candidates(state: &State, query: &str) -> Vec<Candidate> {
     let q = fold_vietnamese(query);
@@ -251,6 +283,25 @@ pub fn popup(
                                 r.scroll_to_me(None);
                             }
                             let center = egui::pos2(rect.min.x + 22.0, rect.center().y);
+                            if c.id == EMOJI_ID {
+                                let side = egui::Rect::from_center_size(center, vec2(24.0, 24.0));
+                                crate::emoji_art::sprite(ui, &c.name, &c.name, side, 24.0);
+                                let x = rect.min.x + 46.0;
+                                let mut job = egui::text::LayoutJob::simple_singleline(
+                                    c.detail.clone(),
+                                    crate::theme::regular(text::BODY),
+                                    p.text,
+                                );
+                                job.wrap =
+                                    egui::text::TextWrapping::truncate_at_width(width - 56.0);
+                                let g = ui.painter().layout_job(job);
+                                let at = egui::pos2(x, rect.center().y - g.size().y / 2.0);
+                                ui.painter().galley(at, g, p.text);
+                                if r.clicked() {
+                                    clicked = Some(i);
+                                }
+                                continue;
+                            }
                             if c.kind == MentionKind::All {
                                 ui.painter().circle_filled(center, 16.0, p.primary_fill);
                                 ui.painter().text(

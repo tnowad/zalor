@@ -25,6 +25,7 @@ use crate::tokens::{size, space};
 use crate::{components, input_mode, layout};
 use egui::{Align2, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 use zalor_model::emoji_set::{ZALO_SET, ZALO_SET_SHOWN};
+use zalor_model::text::fold_vietnamese;
 
 mod icons;
 
@@ -62,6 +63,32 @@ const RECENT: usize = 0;
 const ZALO: usize = 1;
 const FIRST_CATEGORY: usize = 2;
 
+/// What of the picker is kept between runs (in the app's preferences).
+#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct KeptEmoji {
+    pub recent: Vec<String>,
+    pub favorites: Vec<String>,
+}
+
+fn kept_id() -> egui::Id {
+    egui::Id::unique("zalor-kept-emoji")
+}
+
+fn changed_id() -> egui::Id {
+    egui::Id::unique("zalor-kept-emoji-changed")
+}
+
+/// Hands the kept emoji to the composer (each frame, before it is drawn).
+pub(crate) fn hand_over(ctx: &egui::Context, kept: std::sync::Arc<KeptEmoji>) {
+    ctx.data_mut(|d| d.insert_temp(kept_id(), kept));
+}
+
+/// What the composer changed last frame.
+pub(crate) fn take_changed(ctx: &egui::Context) -> Option<std::sync::Arc<KeptEmoji>> {
+    ctx.data_mut(|d| d.remove_temp(changed_id()))
+}
+
 /// The picker's state: the tab, search, the section in view, recently used emoji.
 #[derive(Clone, Debug, Default)]
 pub struct Picker {
@@ -75,6 +102,8 @@ pub struct Picker {
     active: usize,
     /// Most recent first. Unicode emoji and Zalo's text codes (`:d`).
     pub recent: Vec<String>,
+    /// Kept by the user (the context menu of an emoji), oldest first.
+    pub favorites: Vec<String>,
 }
 
 impl Picker {
@@ -84,46 +113,93 @@ impl Picker {
         self.recent.insert(0, emoji.to_owned());
         self.recent.truncate(MAX_RECENT);
     }
+
+    /// Takes the preferences' lists, before the frame changes them.
+    pub(crate) fn load(&mut self, ctx: &egui::Context) {
+        if let Some(kept) = ctx.data(|d| d.get_temp::<std::sync::Arc<KeptEmoji>>(kept_id())) {
+            self.recent.clone_from(&kept.recent);
+            self.favorites.clone_from(&kept.favorites);
+        }
+    }
+
+    /// Hands back what the frame changed.
+    pub(crate) fn store(&self, ctx: &egui::Context) {
+        let old = ctx.data(|d| d.get_temp::<std::sync::Arc<KeptEmoji>>(kept_id()));
+        if old.is_some_and(|k| k.recent != self.recent || k.favorites != self.favorites) {
+            let kept = std::sync::Arc::new(KeptEmoji {
+                recent: self.recent.clone(),
+                favorites: self.favorites.clone(),
+            });
+            ctx.data_mut(|d| d.insert_temp(changed_id(), kept));
+        }
+    }
+
+    /// Adds `emoji` to the favourites, or takes it off them.
+    pub fn toggle_favorite(&mut self, emoji: &str) {
+        let had = self.favorites.len();
+        self.favorites.retain(|e| e != emoji);
+        if self.favorites.len() == had {
+            self.favorites.push(emoji.to_owned());
+        }
+    }
 }
 
-/// Emoji whose name contains every word of `query` (case-insensitive), in table order.
+/// The emoji matching every word of `query`: by the start of a Vietnamese word
+/// ([`crate::emoji_vi`]), those first, or anywhere in the English name. A word typed with accents
+/// matches only with them; one typed without matches either way.
 pub fn search(query: &str) -> Vec<&'static str> {
-    let words: Vec<String> = query.split_whitespace().map(fold).collect();
+    let words: Vec<(String, String)> = query
+        .split_whitespace()
+        .map(|w| (w.to_lowercase(), fold_vietnamese(w)))
+        .collect();
     if words.is_empty() {
         return Vec::new();
     }
-    crate::emoji_data::CATEGORIES
+    let vietnamese = |keywords: &str| {
+        words.iter().all(|(typed, folded)| {
+            keywords.split([',', ' ']).any(|k| {
+                if typed == folded {
+                    fold_vietnamese(k).starts_with(folded.as_str())
+                } else {
+                    k.starts_with(typed.as_str())
+                }
+            })
+        })
+    };
+    let mut found: Vec<&'static str> = crate::emoji_vi::KEYWORDS
+        .iter()
+        .filter(|(_, keywords)| vietnamese(keywords))
+        .map(|(e, _)| *e)
+        .collect();
+    for (emoji, name) in crate::emoji_data::CATEGORIES
         .iter()
         .flat_map(|(_, _, list)| list.iter())
-        .filter(|(_, name)| {
-            let name = fold(name);
-            words.iter().all(|w| name.contains(w.as_str()))
-        })
-        .map(|(e, _)| *e)
-        .collect()
-}
-
-fn fold(s: &str) -> String {
-    let folded = zalor_model::text::fold_vietnamese(s);
-    // A few Vietnamese words for the common emoji.
-    for (vi, en) in [
-        ("cuoi", "smil"),
-        ("tim", "heart"),
-        ("khoc", "cry"),
-        ("buon", "sad"),
-        ("gian", "angry"),
-        ("thich", "thumbs up"),
-        ("hoa", "flower"),
-        ("meo", "cat"),
-        ("cho", "dog"),
-        ("lua", "fire"),
-        ("sao", "star"),
-    ] {
-        if folded == vi {
-            return en.to_owned();
+    {
+        if words
+            .iter()
+            .all(|(t, f)| t == f && name.contains(f.as_str()))
+            && !found.contains(emoji)
+        {
+            found.push(emoji);
         }
     }
-    folded
+    found
+}
+
+/// The words shown for `emoji`: Vietnamese where there are some and `vietnamese`, else its name.
+pub fn name_of(emoji: &str, vietnamese: bool) -> &'static str {
+    vietnamese
+        .then(|| crate::emoji_vi::KEYWORDS.iter().find(|(e, _)| *e == emoji))
+        .flatten()
+        .map(|(_, words)| *words)
+        .or_else(|| {
+            crate::emoji_data::CATEGORIES
+                .iter()
+                .flat_map(|(_, _, list)| list.iter())
+                .find(|(e, _)| *e == emoji)
+                .map(|(_, name)| *name)
+        })
+        .unwrap_or_default()
 }
 
 /// What to draw when there is no sheet for `key`: the Unicode emoji itself, or for one of Zalo's
@@ -235,11 +311,18 @@ fn cell(ui: &mut Ui, key: &str, name: &str, side: f32) -> Response {
     }
 }
 
+/// The favourites as the grids see them, and the one the user added or removed.
+struct Favorite<'a> {
+    kept: &'a [String],
+    toggled: Option<String>,
+}
+
 /// `keys` in as many columns as fit; the clicked one is stored in `picked`.
 fn grid<'a>(
     ui: &mut Ui,
     keys: impl Iterator<Item = (&'a str, &'a str)>,
     picked: &mut Option<String>,
+    favorite: &mut Favorite<'_>,
 ) {
     let keys: Vec<(&str, &str)> = keys.collect();
     let width = ui.available_width();
@@ -256,9 +339,22 @@ fn grid<'a>(
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             for (key, name) in row {
-                if cell(ui, key, name, side).clicked() {
+                let response = cell(ui, key, name, side);
+                if response.clicked() {
                     *picked = Some((*key).to_owned());
                 }
+                // A right click, or a long press.
+                response.context_menu(|ui| {
+                    let words = if favorite.kept.iter().any(|e| e == key) {
+                        t("emoji.favorite_remove")
+                    } else {
+                        t("emoji.favorite_add")
+                    };
+                    if ui.button(words).clicked() {
+                        favorite.toggled = Some((*key).to_owned());
+                        ui.close();
+                    }
+                });
             }
         });
     }
@@ -395,7 +491,12 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
     } else {
         state.search.clear();
     }
-    let has_recent = !state.recent.is_empty();
+    let has_recent = !state.recent.is_empty() || !state.favorites.is_empty();
+    let kept = state.favorites.clone();
+    let mut favorite = Favorite {
+        kept: &kept,
+        toggled: None,
+    };
     let sections: Vec<usize> = std::iter::once(RECENT)
         .filter(|_| has_recent)
         .chain(ZALO..FIRST_CATEGORY + crate::emoji_data::CATEGORIES.len())
@@ -423,7 +524,12 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                             ui.add_space(space::L);
                             ui.weak(t("emoji.search_none"));
                         }
-                        grid(ui, found.iter().map(|e| (*e, "")), &mut picked);
+                        grid(
+                            ui,
+                            found.iter().map(|e| (*e, "")),
+                            &mut picked,
+                            &mut favorite,
+                        );
                         return;
                     }
                     let mut heading = |ui: &mut Ui, section: usize| {
@@ -442,18 +548,26 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                     };
                     if has_recent {
                         heading(ui, RECENT);
+                        if !kept.is_empty() {
+                            let all = kept.iter().map(|e| (e.as_str(), ""));
+                            grid(ui, all, &mut picked, &mut favorite);
+                            ui.separator();
+                        }
                         let recent = state.recent.clone();
-                        grid(ui, recent.iter().map(|e| (e.as_str(), "")), &mut picked);
+                        let all = recent.iter().map(|e| (e.as_str(), ""));
+                        grid(ui, all, &mut picked, &mut favorite);
                     }
                     heading(ui, ZALO);
                     grid(
                         ui,
                         ZALO_SET[..ZALO_SET_SHOWN].iter().map(|(k, ..)| (*k, *k)),
                         &mut picked,
+                        &mut favorite,
                     );
                     for (i, (_, _, list)) in crate::emoji_data::CATEGORIES.iter().enumerate() {
                         heading(ui, FIRST_CATEGORY + i);
-                        grid(ui, list.iter().map(|(e, name)| (*e, *name)), &mut picked);
+                        let all = list.iter().map(|(e, name)| (*e, *name));
+                        grid(ui, all, &mut picked, &mut favorite);
                     }
                 });
         });
@@ -473,6 +587,9 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
         state.search_open = false;
         state.search.clear();
         ui.ctx().request_repaint();
+    }
+    if let Some(e) = favorite.toggled {
+        state.toggle_favorite(&e);
     }
     if let Some(e) = &picked {
         state.used(e);
@@ -500,6 +617,25 @@ mod tests {
             }
         }
         assert!(n > 700, "{n}");
+    }
+
+    #[test]
+    fn vietnamese_words_with_and_without_accents() {
+        let heart = "\u{2764}";
+        for q in ["tim", "trái tim", "trai tim", "yêu", "YEU", "heart"] {
+            assert!(search(q).contains(&heart), "{q}");
+        }
+        assert!(search("cười").contains(&"\u{1f600}"));
+        assert!(!search("cưới").contains(&"\u{1f600}"), "accents count");
+        assert!(search("chó").contains(&"\u{1f436}"));
+        assert!(!search("chờ").contains(&"\u{1f436}"));
+        assert_eq!(name_of(heart, true), "tim, trái tim, yêu");
+        assert_eq!(name_of("\u{1f600}", false), "grinning face");
+        let mut p = Picker::default();
+        p.toggle_favorite(heart);
+        assert_eq!(p.favorites, [heart]);
+        p.toggle_favorite(heart);
+        assert!(p.favorites.is_empty());
     }
 
     #[test]

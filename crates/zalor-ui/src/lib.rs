@@ -40,6 +40,7 @@ pub use account::app_lock_ui;
 pub use app::shortcuts;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
+pub use emoji_picker::KeptEmoji;
 pub use messages::expired_ui;
 pub use messages::system_line;
 pub use msg_menu::set_double_click_reply;
@@ -101,8 +102,8 @@ use settings::{
 };
 use shell::{activation, extra_notices, media_session};
 use stickers::{
-    emoji_art, emoji_data, emoji_picker, gif_anim, sticker_pack_dialog, sticker_store_dialog,
-    sticker_view,
+    emoji_art, emoji_data, emoji_picker, emoji_vi, gif_anim, sticker_pack_dialog,
+    sticker_store_dialog, sticker_view,
 };
 #[cfg(not(target_arch = "wasm32"))]
 use style::system_font;

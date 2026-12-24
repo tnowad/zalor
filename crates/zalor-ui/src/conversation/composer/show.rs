@@ -68,6 +68,7 @@ impl Composer {
             Some((c, held)) if !focused && c == conv => held.start.min(n)..held.end.min(n),
             _ => sel.clone(),
         };
+        self.emoji.load(&ctx);
         let format_was_open = self.format;
 
         // Suggestions for what the caret is typing.
@@ -99,12 +100,17 @@ impl Composer {
                 }
                 list
             }
+            Some(t) if t.kind == TriggerKind::Emoji => {
+                let vietnamese = crate::i18n::language() == crate::i18n::Lang::Vi;
+                suggest::emoji_candidates(&t.query, &self.emoji.recent, vietnamese)
+            }
             Some(t) => {
                 out.push(ComposerOutput::Request(Request::QuickMessages));
                 suggest::quick_candidates(state, &t.query)
             }
             None => Vec::new(),
         };
+        let trig = trig.filter(|t| t.kind != TriggerKind::Emoji || !candidates.is_empty());
         self.suggestion = self.suggestion.min(candidates.len().saturating_sub(1));
 
         // Stickers for the typed text (sticker_suggest.rs): Tab, Enter and Escape are its too.
@@ -230,6 +236,10 @@ impl Composer {
                     draft.insert_mention(t.range.clone(), &c.name, &c.id, c.kind)
                 }
                 TriggerKind::Quick => draft.replace(t.range.clone(), &c.detail),
+                TriggerKind::Emoji => {
+                    self.emoji.used(&c.name);
+                    draft.replace(t.range.clone(), &c.name)
+                }
             });
         }
 
@@ -503,6 +513,7 @@ impl Composer {
             let title = match trigger.kind {
                 TriggerKind::Mention => t("composer.mention"),
                 TriggerKind::Quick => t("composer.quick_messages"),
+                TriggerKind::Emoji => t("composer.emoji"),
             };
             let width = input_rect.width().clamp(220.0, 360.0);
             if let Some(k) = suggest::popup(
@@ -523,6 +534,10 @@ impl Composer {
                         draft.insert_mention(trigger.range.clone(), &c.name, &c.id, c.kind)
                     }
                     TriggerKind::Quick => draft.replace(trigger.range.clone(), &c.detail),
+                    TriggerKind::Emoji => {
+                        self.emoji.used(&c.name);
+                        draft.replace(trigger.range.clone(), &c.name)
+                    }
                 };
                 let mut s = TextEditState::load(&ctx, id).unwrap_or_default();
                 s.cursor
@@ -621,6 +636,7 @@ impl Composer {
         }
         let now = ui.input(|i| i.time);
         self.persist.track(&ctx, &self.drafts, conv, now, &mut out);
+        self.emoji.store(&ctx);
         out
     }
 }
