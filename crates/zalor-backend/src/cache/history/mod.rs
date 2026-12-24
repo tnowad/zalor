@@ -183,6 +183,22 @@ impl Conv {
         Ok(None)
     }
 
+    /// Calls `f` with every message, one segment in memory at a time.
+    fn visit(&mut self, now: i64, f: &mut impl FnMut(&ConvId, &IncomingMessage)) -> io::Result<()> {
+        for at in 0..self.segments.len() {
+            let conv = self.meta.conv.clone();
+            for line in self.lines(at)?.iter() {
+                if let Line::M { m, ttl } = line
+                    && !vanish::expired(*ttl, m.ts, now)
+                {
+                    f(&conv, m);
+                }
+            }
+            self.segments[at].unload();
+        }
+        Ok(())
+    }
+
     fn append(&mut self, line: Line) {
         if self.segments.last().is_none_or(Seg::full) {
             let number = self.segments.last().map_or(1, |s| s.info.number + 1);
@@ -622,21 +638,53 @@ impl History {
 
     /// Calls `f` with every stored message.
     pub fn scan(&self, now: i64, mut f: impl FnMut(&ConvId, &IncomingMessage)) -> io::Result<()> {
-        self.each_conv(|mut open| {
-            for at in 0..open.segments.len() {
-                let conv = open.meta.conv.clone();
-                for line in open.lines(at)?.iter() {
-                    if let Line::M { m, ttl } = line
-                        && !vanish::expired(*ttl, m.ts, now)
-                    {
-                        f(&conv, m);
+        self.each_conv(|mut open| open.visit(now, &mut f))
+    }
+
+    /// Calls `f` with every stored message of `conv`.
+    pub fn scan_conv(
+        &self,
+        conv: &ConvId,
+        now: i64,
+        mut f: impl FnMut(&ConvId, &IncomingMessage),
+    ) -> io::Result<()> {
+        match self.conv(conv)? {
+            Some(mut open) => open.visit(now, &mut f),
+            None => Ok(()),
+        }
+    }
+
+    /// The first message of `conv` sent at or after `since`, else its newest one.
+    pub fn first_since(&self, conv: &ConvId, since: i64, now: i64) -> io::Result<Option<MsgId>> {
+        let Some(mut open) = self.conv(conv)? else {
+            return Ok(None);
+        };
+        let mut first: Option<(i64, MsgId)> = None;
+        let mut newest: Option<(i64, MsgId)> = None;
+        let key = |(ts, id): &(i64, MsgId)| (*ts, id.as_str().len(), id.as_str().to_owned());
+        // Lines are in the order they arrived, so every segment that can matter is read.
+        let top = open.segments.iter().map(|s| s.info.max_ts).max();
+        for at in 0..open.segments.len() {
+            let max_ts = open.segments[at].info.max_ts;
+            if max_ts < since && Some(max_ts) != top {
+                continue;
+            }
+            for line in open.lines(at)?.iter() {
+                if let Line::M { m, ttl } = line
+                    && !vanish::expired(*ttl, m.ts, now)
+                {
+                    let found = (m.ts.millis(), m.server_id.clone());
+                    if found.0 >= since && first.as_ref().is_none_or(|b| key(&found) < key(b)) {
+                        first = Some(found.clone());
+                    }
+                    if newest.as_ref().is_none_or(|b| key(&found) > key(b)) {
+                        newest = Some(found);
                     }
                 }
-                // One segment in memory at a time.
-                open.segments[at].unload();
             }
-            Ok(())
-        })
+            open.segments[at].unload();
+        }
+        Ok(first.or(newest).map(|(_, id)| id))
     }
 
     /// The messages of `conv` that were removed: a copy kept elsewhere must not show them.

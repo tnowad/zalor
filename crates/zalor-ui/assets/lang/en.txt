@@ -780,6 +780,11 @@ search.tab_files = Files ({count})
 search.kw_limit = Please enter less than {n} characters
 search.no_keyword = Enter keywords to start searching for messages and files in the conversation
 # Message area, E2EE and calls
+chat.history_gap = Load missing messages
+chat.date_go = Go to date
+chat.date_go_hint = DD/MM/YYYY
+chat.date_none = Nothing from that date on this device
+chat.date_show = Show
 chat.new_messages = New messages
 chat.scroll_bottom = Jump to the latest message
 chat.forward = Forward

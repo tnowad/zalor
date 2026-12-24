@@ -69,9 +69,26 @@ impl<P: Platform> Runner<P> {
                     reason: zalor_ui::i18n::t("err.unknown_conv").to_owned(),
                 }),
             },
-            Command::LoadHistoryUntil { conv, msg, before } => {
+            Command::LoadHistoryUntil {
+                conv,
+                target,
+                before,
+            } => {
                 if let Some(live) = live {
-                    tokio::spawn(local_history::load_until(live, conv, msg, before));
+                    tokio::spawn(local_history::load_until(live, conv, target, before));
+                }
+            }
+            Command::SearchHistory {
+                conv,
+                query,
+                filter,
+            } => {
+                if let Some(live) = live {
+                    let asked = live
+                        .history_searches
+                        .fetch_add(1, std::sync::atomic::Ordering::Relaxed)
+                        + 1;
+                    tokio::spawn(local_history::search(live, conv, query, filter, asked));
                 }
             }
             Command::SendText {

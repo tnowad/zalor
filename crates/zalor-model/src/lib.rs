@@ -171,7 +171,7 @@ pub use state::presence::{
     ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CACHED_MESSAGES, CachedMessages, HISTORY_PAGE, HistoryOp, JumpTargets,
+    CACHED_MESSAGES, CachedMessages, HISTORY_PAGE, HistoryOp, HistoryTarget, JumpTargets,
     MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media, PickedPhoto, PickedVideo, QrLogin,
     QrPhase, ReceiptRoster, Rejected, SNAPSHOT_VERSION, SearchHit, SendState, Session, Snapshot,
     State, VideoLoad, forwardable,

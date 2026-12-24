@@ -127,6 +127,17 @@ impl State {
                 messages,
                 has_older,
             } => self.without_history(|state| state.history_loaded(&conv, messages, has_older)),
+            ClientEvent::HistorySearched {
+                conv,
+                query,
+                filter,
+                hits,
+            } => self.history_searched(&conv, &query, &filter, hits),
+            ClientEvent::HistoryLocated {
+                conv,
+                target,
+                found,
+            } => self.history_was_located(conv, target, found),
             ClientEvent::CloudPageLoaded {
                 conv,
                 before,
@@ -308,6 +319,7 @@ impl State {
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
         self.clear_history_log();
+        self.history_queries = super::history_query::HistoryQueries::default();
         self.recalled_early.clear();
         self.rejected.clear();
         self.pins.clear();

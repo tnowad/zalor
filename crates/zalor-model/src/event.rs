@@ -281,6 +281,21 @@ pub enum ClientEvent {
         messages: Vec<IncomingMessage>,
         has_older: bool,
     },
+    /// The stored messages of `conv` that match a search ([`Command::SearchHistory`]), oldest
+    /// first.
+    HistorySearched {
+        conv: ConvId,
+        query: String,
+        filter: crate::search_filter::Filter,
+        hits: Vec<(MsgId, Timestamp)>,
+    },
+    /// The answer to [`Command::LoadHistoryUntil`], after the messages themselves. `found` is
+    /// `None` when this device does not have it.
+    HistoryLocated {
+        conv: ConvId,
+        target: crate::HistoryTarget,
+        found: Option<MsgId>,
+    },
     MessageRecalled {
         conv: ConvId,
         msg: MsgId,
@@ -571,6 +586,8 @@ zalo_redact::redacted_debug!(
         MediaLoaded,
         MediaFailed,
         LocalHistoryLoaded,
+        HistorySearched,
+        HistoryLocated,
         MessageRecalled,
         NoticeUpdated,
         FileDownloaded,

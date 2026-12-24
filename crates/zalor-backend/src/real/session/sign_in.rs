@@ -211,6 +211,7 @@ impl<P: Platform> Runner<P> {
             None => std::collections::BTreeMap::default(),
         };
         let live = Arc::new(Live {
+            history_searches: std::sync::atomic::AtomicU64::default(),
             uid: session.uid.clone(),
             imei: device.imei.clone(),
             device_name: if device.computer_name.is_empty() {

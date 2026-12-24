@@ -72,6 +72,8 @@ pub(crate) use zalor_model::human_size;
 #[derive(Clone, PartialEq, Eq)]
 pub enum LogAction {
     LoadOlder,
+    /// Load from the server what may be missing before the message with this row id.
+    LoadGap(u64),
     Retry(LocalId),
     /// React to the message with this row id once more with `emoji`, or (`None`) take all the
     /// own reactions on it back.
@@ -179,6 +181,7 @@ pub enum LogAction {
 zalo_redact::redacted_debug!(
     enum LogAction {
         LoadOlder,
+        LoadGap,
         Retry,
         React,
         ShowReactions,

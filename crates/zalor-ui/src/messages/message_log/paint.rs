@@ -33,6 +33,7 @@ use super::notice::POLL_CARD_RADIUS;
 use super::notice::POLL_LINK_GAP;
 use super::notice::POLL_PILL_LEAD;
 use super::notice::expand_id;
+use super::notice::gap_id;
 use super::notice::notice_avatar;
 use super::notice::notice_avatar_url;
 use super::notice::paint_poll_icon;
@@ -154,9 +155,9 @@ pub(super) fn paint_row(
             )
             .on_hover_cursor(egui::CursorIcon::PointingHand);
         if click.clicked() {
+            let clicked = if layout.hole { gap_id() } else { expand_id() };
             ui.data_mut(|d| {
-                d.get_temp_mut_or_default::<Vec<u64>>(expand_id())
-                    .push(m.uid);
+                d.get_temp_mut_or_default::<Vec<u64>>(clicked).push(m.uid);
             });
             ui.ctx().request_repaint();
         }

@@ -240,6 +240,8 @@ struct Live<T> {
     phone_found: Mutex<std::collections::HashSet<String>>,
     /// The disappearing-message time of each conversation ([`vanish`]).
     vanish: vanish::Ttls,
+    /// Numbers the searches of the stored history: only the latest one is run.
+    history_searches: std::sync::atomic::AtomicU64,
 }
 
 impl<T: Transport + 'static> Live<T> {}

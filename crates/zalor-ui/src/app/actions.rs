@@ -420,7 +420,8 @@ impl UiApp {
                 .messages(&wanted.0)
                 .is_some_and(|w| !w.is_empty() && !w.is_loading_older());
             if loaded && self.jump_asked.as_ref() != Some(&wanted) {
-                let command = core.state_mut().request_history_until(&wanted.0, &wanted.1);
+                let target = zalor_model::HistoryTarget::Message(wanted.1.clone());
+                let command = core.state_mut().request_history_at(&wanted.0, target);
                 core.dispatch_all(command);
                 self.jump_asked = Some(wanted);
             }

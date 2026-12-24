@@ -529,6 +529,21 @@ impl UiApp {
                         ConversationAction::Log(LogAction::LoadOlder) => {
                             core.state_mut().request_older_at(conv, time_fmt::now())
                         }
+                        ConversationAction::Log(LogAction::LoadGap(uid)) => {
+                            let state = core.state_mut();
+                            state
+                                .history_gaps(conv)
+                                .into_iter()
+                                .find(|gap| gap.0 == uid)
+                                .and_then(|gap| state.request_gap(conv, &gap.1))
+                        }
+                        ConversationAction::SearchHistory { query, filter } => Some(
+                            core.state_mut()
+                                .request_history_search(conv, &query, &filter),
+                        ),
+                        ConversationAction::LoadHistoryAt(target) => {
+                            core.state_mut().request_history_at(conv, target)
+                        }
                         ConversationAction::Log(LogAction::Retry(local_id)) => {
                             core.state_mut().retry_send(conv, local_id)
                         }

@@ -17,6 +17,7 @@ use super::metrics::BOTTOM_PAD;
 use super::metrics::LOAD_OLDER_WITHIN;
 use super::metrics::MAX_CACHED_HEIGHTS;
 use super::notice::expand_id;
+use super::notice::gap_id;
 use super::notice::status_id;
 use super::rows::Rows;
 use super::scroll::finger_scrolls;
@@ -86,6 +87,7 @@ impl MessageLog {
             .wrapping_add(self.expanded_rev << 52)
             .wrapping_add(state.voice_text_rev() << 24);
         let divider = state.first_unread(conv);
+        let holes: Vec<u64> = state.history_gaps(conv).into_iter().map(|g| g.0).collect();
         // A switch of the input mode waits for a fling to end, as measuring does.
         let touch = match &self.rows {
             Some(rows)
@@ -98,7 +100,7 @@ impl MessageLog {
         if !self
             .rows
             .as_ref()
-            .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider, touch))
+            .is_some_and(|r| r.is_for(conv, window, is_group, width, board, divider, &holes, touch))
         {
             self.rows = Some(Rows::build(
                 conv,
@@ -108,6 +110,7 @@ impl MessageLog {
                 width,
                 board,
                 divider,
+                holes,
                 touch,
                 &|m| state.not_encrypted(m.server_id.as_ref(), &m.body),
                 &self.expanded,
@@ -364,6 +367,12 @@ impl MessageLog {
             self.expanded.extend(folded);
             self.expanded_rev += 1;
             ui.ctx().request_repaint();
+        }
+        if let Some(uid) = ui
+            .data_mut(|d| d.remove_temp::<Vec<u64>>(gap_id()))
+            .and_then(|uids| uids.first().copied())
+        {
+            actions.push(LogAction::LoadGap(uid));
         }
         let offset = output.state.clamped_offset().y;
         let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);

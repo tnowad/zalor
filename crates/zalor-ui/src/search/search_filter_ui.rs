@@ -293,7 +293,7 @@ fn preset_range(today: NaiveDate, first: u64, last: u64) -> (Option<Timestamp>, 
     )
 }
 
-fn day_start(d: NaiveDate) -> Option<Timestamp> {
+pub(crate) fn day_start(d: NaiveDate) -> Option<Timestamp> {
     at(d, NaiveTime::MIN)
 }
 

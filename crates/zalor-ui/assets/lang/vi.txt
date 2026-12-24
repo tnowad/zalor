@@ -780,6 +780,11 @@ search.tab_files = File ({count})
 search.kw_limit = Vui lòng nhập ít hơn {n} ký tự
 search.no_keyword = Hãy nhập từ khóa để bắt đầu tìm kiếm tin nhắn và file trong trò chuyện
 # Message area, E2EE and calls
+chat.history_gap = Tải tin nhắn còn thiếu
+chat.date_go = Đến ngày
+chat.date_go_hint = NN/TT/NNNN
+chat.date_none = Không có tin nhắn từ ngày đó trên thiết bị này
+chat.date_show = Xem
 chat.new_messages = Tin nhắn mới
 chat.scroll_bottom = Xem tin nhắn mới nhất
 chat.forward = Chuyển tiếp

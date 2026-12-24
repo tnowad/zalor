@@ -4,11 +4,13 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::sync::atomic::Ordering;
 
 use zalo_client::Transport;
 use zalo_client::sync2::StoredConversation;
 use zalo_realtime::ThreadKind;
-use zalor_model::{ClientEvent, ConvId, HistoryOp, IncomingMessage, MsgId};
+use zalor_model::search_filter::Filter;
+use zalor_model::{ClientEvent, ConvId, HistoryOp, HistoryTarget, IncomingMessage, MsgId, search};
 
 use super::{Live, map};
 use crate::cache::history::{History, Page};
@@ -141,28 +143,90 @@ pub(in crate::real) fn event(conv: ConvId, page: Page) -> ClientEvent {
     }
 }
 
-/// A jump to a message that is not loaded: everything from it on. Nothing when it is not stored.
+/// A jump to something that is not loaded: everything from it on, then what was found.
 pub(in crate::real) async fn load_until<T: Transport + 'static>(
     live: Arc<Live<T>>,
     conv: ConvId,
-    msg: MsgId,
+    target: HistoryTarget,
     before: Option<MsgId>,
 ) {
-    let at = conv.clone();
+    let (at, wanted) = (conv.clone(), target.clone());
     let now = map::now().millis();
     let found = with(&live, move |h| {
-        h.until(&at, &msg, before.as_ref(), JUMP_CONTEXT, now)
+        let msg = match wanted {
+            HistoryTarget::Message(id) => Some(id),
+            HistoryTarget::Since(since) => h.first_since(&at, since.millis(), now)?,
+        };
+        let Some(msg) = msg else {
+            return Ok(None);
+        };
+        let page = h.until(&at, &msg, before.as_ref(), JUMP_CONTEXT, now)?;
+        Ok(page.map(|page| (msg, page)))
     })
     .await
     .flatten();
-    let Some(mut page) = found.filter(|p| !p.messages.is_empty()) else {
+    let found = found.map(|(msg, mut page)| {
+        // The server may have more of a group than this device.
+        if matches!(map::parse_conv(&conv), Some((ThreadKind::Group, _))) {
+            page.has_older = true;
+        }
+        if !page.messages.is_empty() {
+            live.emit(event(conv.clone(), page));
+        }
+        msg
+    });
+    live.emit(ClientEvent::HistoryLocated {
+        conv,
+        target,
+        found,
+    });
+}
+
+/// The most matches of one search; the newest are kept.
+const MAX_HITS: usize = 2_000;
+
+/// How long a search waits for the user to type on before it reads the disk.
+const SEARCH_PAUSE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// Every stored message of `conv` that matches, as the search bar matches the loaded ones.
+pub(in crate::real) async fn search<T: Transport + 'static>(
+    live: Arc<Live<T>>,
+    conv: ConvId,
+    query: String,
+    filter: Filter,
+    asked: u64,
+) {
+    tokio::time::sleep(SEARCH_PAUSE).await;
+    if live.history_searches.load(Ordering::Relaxed) != asked {
         return;
-    };
-    // The server may have more of a group than this device.
-    if matches!(map::parse_conv(&conv), Some((ThreadKind::Group, _))) {
-        page.has_older = true;
     }
-    live.emit(event(conv, page));
+    let (at, wanted, narrow) = (conv.clone(), query.clone(), filter.clone());
+    let now = map::now().millis();
+    let hits = with(&live, move |h| {
+        let mut hits = Vec::new();
+        h.scan_conv(&at, now, |_, m| {
+            if narrow.allows(&m.sender, m.ts)
+                && narrow.allows_mentions(&m.body)
+                && search::searchable_text(&m.body)
+                    .is_some_and(|text| !search::find_matches(&text, &wanted).is_empty())
+            {
+                hits.push((m.server_id.clone(), m.ts));
+            }
+        })?;
+        hits.sort_by(|a, b| {
+            (a.1, a.0.as_str().len(), a.0.as_str()).cmp(&(b.1, b.0.as_str().len(), b.0.as_str()))
+        });
+        hits.drain(..hits.len().saturating_sub(MAX_HITS));
+        Ok(hits)
+    })
+    .await
+    .unwrap_or_default();
+    live.emit(ClientEvent::HistorySearched {
+        conv,
+        query,
+        filter,
+        hits,
+    });
 }
 
 /// The stored messages that match `matches`, newest first, at most `limit`.

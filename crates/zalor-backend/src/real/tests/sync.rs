@@ -1,7 +1,10 @@
 //! Sync from the phone and reconnects.
 
 use super::*;
-use zalor_model::{HistoryOp, IncomingMessage, MessageBody, Reactions, State, Timestamp};
+use zalor_model::search_filter::Filter;
+use zalor_model::{
+    HistoryOp, HistoryTarget, IncomingMessage, MessageBody, Reactions, State, Timestamp,
+};
 
 // ---- sync from phone ---------------------------------------------------------------------------
 
@@ -375,17 +378,14 @@ fn reconnect_after_takeover() {
     assert_eq!(h.state.terminated(), None);
 }
 
-/// What this device kept of a 1-1 chat is paged, jumped into and searched; a removed message of
-/// the synced copy stays removed.
-#[test]
-fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
-    let device = device();
-    let session = stored_session(&device);
+/// 300 kept messages of the chat with `u9`, one of them removed since.
+fn with_kept_history(device: &DeviceId) -> Harness {
+    let session = stored_session(device);
     let u9 = ConvId::new("u:u9");
     let at = u9.clone();
-    let mut h = Harness::start_with(
+    Harness::start_with(
         Some(session),
-        &device,
+        device,
         |http| {
             me_reply(http);
             chat_list_replies(http);
@@ -415,7 +415,16 @@ fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
                 }])
                 .unwrap();
         },
-    );
+    )
+}
+
+/// What this device kept of a 1-1 chat is paged, jumped into and searched; a removed message of
+/// the synced copy stays removed.
+#[test]
+fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
+    let device = device();
+    let u9 = ConvId::new("u:u9");
+    let mut h = with_kept_history(&device);
     h.run_until("the chat list", |s, _| s.conversations().len() >= 2);
     let load = |before: Option<&str>| Command::LoadHistory {
         conv: u9.clone(),
@@ -431,7 +440,7 @@ fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
 
     h.send(Command::LoadHistoryUntil {
         conv: u9.clone(),
-        msg: MsgId::new("1100"),
+        target: HistoryTarget::Message(MsgId::new("1100")),
         before: Some(MsgId::new("1199")),
     });
     h.run_until("the jump", |s, _| {
@@ -446,4 +455,62 @@ fn the_history_on_this_device_is_paged_jumped_into_and_searched() {
     let (_, hits) = h.state.stored_hits().unwrap();
     assert_eq!(hits.len(), 1);
     assert_eq!(hits[0].message.server_id, MsgId::new("1005"));
+}
+
+/// A day is found and the chat is searched in what this device kept.
+#[test]
+fn the_history_on_this_device_is_entered_by_day_and_searched_whole() {
+    let device = device();
+    let u9 = ConvId::new("u:u9");
+    let mut h = with_kept_history(&device);
+    h.run_until("the chat list", |s, _| s.conversations().len() >= 2);
+    h.send(Command::LoadHistory {
+        conv: u9.clone(),
+        before: None,
+        limit: 50,
+    });
+    h.run_until("the newest page", |s, _| s.messages(&u9).is_some());
+
+    // A day: the first message from then on, and everything from it.
+    let day = HistoryTarget::Since(Timestamp(1_600_000_000_000 + 1050));
+    h.send(Command::LoadHistoryUntil {
+        conv: u9.clone(),
+        target: day.clone(),
+        before: Some(MsgId::new("1250")),
+    });
+    h.run_until("the day", |s, _| s.history_located(&u9, &day).is_some());
+    assert_eq!(
+        h.state.history_located(&u9, &day),
+        Some(Some(&MsgId::new("1050")))
+    );
+    let missing = HistoryTarget::Message(MsgId::new("7"));
+    h.send(Command::LoadHistoryUntil {
+        conv: u9.clone(),
+        target: missing.clone(),
+        before: None,
+    });
+    h.run_until("not here", |s, _| {
+        s.history_located(&u9, &missing).is_some()
+    });
+    assert_eq!(h.state.history_located(&u9, &missing), Some(None));
+
+    // The search of this chat reads all of it, what was removed left out.
+    let filter = Filter::default();
+    let command = h.state.request_history_search(&u9, "kept 129", &filter);
+    h.send(command);
+    h.run_until("the matches", |s, _| {
+        !s.history_hits(&u9, "kept 129", &filter).is_empty()
+    });
+    let ids: Vec<&str> = h
+        .state
+        .history_hits(&u9, "kept 129", &filter)
+        .iter()
+        .map(|(id, _)| id.as_str())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "1290", "1291", "1292", "1293", "1294", "1295", "1296", "1297", "1299"
+        ]
+    );
 }

@@ -114,20 +114,6 @@ impl State {
         self.request_older_at(conv, now)
     }
 
-    /// Asks for everything from `msg` up to the oldest loaded message, from the history on this
-    /// device (a jump to a message that is not loaded). `None` while a request is in flight.
-    pub fn request_history_until(&mut self, conv: &ConvId, msg: &MsgId) -> Option<Command> {
-        let window = self.windows.get(conv)?;
-        if window.loading_older || window.uid_for_server(msg).is_some() {
-            return None;
-        }
-        Some(Command::LoadHistoryUntil {
-            conv: conv.clone(),
-            msg: msg.clone(),
-            before: window.oldest_server_id().cloned(),
-        })
-    }
-
     /// The user left `conv`: its window goes back to the usual size.
     pub(super) fn shrink_window(&mut self, conv: &ConvId) {
         if let Some(window) = self.windows.get_mut(conv) {
