@@ -523,6 +523,8 @@ fn nav(ui: &mut Ui, side: Rect, stacked: bool, page: &mut Page) {
 /// the same anywhere.
 pub(crate) fn zoom_row(ui: &mut Ui) {
     ui.horizontal(|ui| {
+        // Set first, so the words are centred on the buttons.
+        ui.set_min_height(input_mode::target(ui.ctx(), crate::tokens::size::CONTROL));
         ui.label(t("settings.zoom"))
             .on_hover_text(t("settings.zoom_tip"));
         let zoom = ui.ctx().zoom_factor();

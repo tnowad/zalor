@@ -148,7 +148,7 @@ fn carousel(ui: &mut Ui, area: Rect) {
         p.primary
     };
     let galley = rich(ui, t(title_key), text::HEADLINE, heading, room);
-    centered(ui, galley, cx, cy + CARD_TITLE_Y - 11.0);
+    centered(ui, galley, cx, cy + CARD_TITLE_Y - 13.0);
     let blurb = rich(ui, t(text_key), text::BODY, p.text, room.min(760.0));
     let blurb_bottom = cy + CARD_TEXT_Y - 11.0 + blurb.size().y;
     centered(ui, blurb, cx, cy + CARD_TEXT_Y - 11.0);
