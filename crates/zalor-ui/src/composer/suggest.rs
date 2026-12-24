@@ -5,6 +5,8 @@
 //! composer before the text edit sees them.
 
 use crate::i18n::t;
+use crate::input_mode;
+use crate::tokens::space;
 use std::ops::Range;
 
 use egui::{Sense, Ui, vec2};
@@ -201,6 +203,7 @@ const MAX_ROWS: usize = 6;
 
 /// Draws the popup with its bottom-left corner at `anchor`. `selected` is the highlighted row
 /// (hover moves it). Returns the clicked row.
+#[allow(clippy::too_many_lines)] // one row is drawn by hand
 pub fn popup(
     ui: &Ui,
     state: &State,
@@ -212,8 +215,12 @@ pub fn popup(
 ) -> Option<usize> {
     let p = crate::theme::palette(ui);
     let mut clicked = None;
+    let row_height = input_mode::target(ui.ctx(), ROW);
     let rows = f32::from(u8::try_from(candidates.len().clamp(1, MAX_ROWS)).unwrap_or(6));
-    let height = rows * ROW + 28.0;
+    let room = (anchor.y - ui.ctx().content_rect().top() - 40.0).max(row_height);
+    let list = (rows * row_height).min(room);
+    let height = list + 28.0;
+    let width = width.min(ui.ctx().content_rect().width() - 2.0 * space::L);
     egui::Area::new(egui::Id::unique("zalor-composer-suggest"))
         .order(egui::Order::Foreground)
         .fixed_pos(anchor - vec2(0.0, height + 8.0))
@@ -225,12 +232,12 @@ pub fn popup(
                     ui.weak(t("common.no_matches"));
                     return;
                 }
-                egui::ScrollArea::vertical()
-                    .max_height(6.0 * ROW)
+                let scrolled = egui::ScrollArea::vertical()
+                    .max_height(list)
                     .show(ui, |ui| {
                         for (i, c) in candidates.iter().enumerate() {
                             let (rect, r) =
-                                ui.allocate_exact_size(vec2(width, ROW), Sense::click());
+                                ui.allocate_exact_size(vec2(width, row_height), Sense::click());
                             if r.hovered() {
                                 *selected = i;
                             }
@@ -306,6 +313,7 @@ pub fn popup(
                             }
                         }
                     });
+                crate::components::scroll::finger_scroll(ui, &scrolled);
             });
         });
     clicked

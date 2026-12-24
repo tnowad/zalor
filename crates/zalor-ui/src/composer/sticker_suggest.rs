@@ -21,10 +21,15 @@ use egui::{Context, Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use zalor_model::{State, StickerInfo};
 
 use super::{ComposerOutput, Request};
+use crate::components::icon_button::IconButton;
 use crate::i18n::t;
+use crate::input_mode;
 use crate::sticker_view::{self, PANEL_SIDE, Play};
+use crate::tokens::space;
 
 /// The strip's height (`height: "88px"`).
+/// The strip's close button with a mouse.
+const CLOSE: f32 = 20.0;
 const STRIP_HEIGHT: f32 = 88.0;
 /// A sticker's cell: 65 wide, 78 high (`getHeight()`).
 const CELL: egui::Vec2 = vec2(PANEL_SIDE + 8.0, 78.0);
@@ -127,9 +132,10 @@ impl StickerSuggest {
         shown: &Shown,
     ) -> Option<StickerInfo> {
         let p = crate::theme::palette(ui);
+        let close = input_mode::target(ui.ctx(), CLOSE);
         let width = input
             .width()
-            .min(CELL.x * shown.stickers.len() as f32 + 40.0);
+            .min(CELL.x * shown.stickers.len() as f32 + close + space::XL);
         let strip = Rect::from_min_size(
             pos2(input.min.x, input.min.y - STRIP_HEIGHT - 4.0),
             vec2(width, STRIP_HEIGHT),
@@ -145,40 +151,46 @@ impl StickerSuggest {
                     .show(ui, |ui| {
                         ui.set_height(STRIP_HEIGHT - 10.0);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                        ui.horizontal(|ui| {
-                            let off = ui
-                                .add(egui::Button::new(crate::icons::X).frame(false))
-                                .on_hover_text(t("composer.suggest_off"));
-                            if off.clicked() {
-                                crate::chat_prefs::turn_off_suggestions(ui.ctx());
-                            }
-                            for (i, s) in shown.stickers.iter().enumerate() {
-                                let (cell, response) = ui.allocate_exact_size(CELL, Sense::click());
-                                let picked = self.picked == Some(i);
-                                if picked || response.hovered() {
-                                    ui.painter().rect_filled(cell, 6.0, p.row_hover);
+                        ui.set_max_width(width - space::M);
+                        let scrolled = egui::ScrollArea::horizontal().show(ui, |ui| {
+                            ui.horizontal(|ui| {
+                                let off =
+                                    IconButton::new(crate::icons::X, t("composer.suggest_off"))
+                                        .size(CLOSE)
+                                        .show(ui);
+                                if off.clicked() {
+                                    crate::chat_prefs::turn_off_suggestions(ui.ctx());
                                 }
-                                let picture = Rect::from_center_size(
-                                    cell.center(),
-                                    vec2(PANEL_SIDE, PANEL_SIDE),
-                                );
-                                sticker_view::paint(
-                                    ui,
-                                    state,
-                                    picture,
-                                    s,
-                                    Id::unique("sticker-suggest").with(i),
-                                    Play::Auto,
-                                    response.hovered(),
-                                );
-                                if response
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    clicked = Some(s.clone());
+                                for (i, s) in shown.stickers.iter().enumerate() {
+                                    let (cell, response) =
+                                        ui.allocate_exact_size(CELL, Sense::click());
+                                    let picked = self.picked == Some(i);
+                                    if picked || response.hovered() {
+                                        ui.painter().rect_filled(cell, 6.0, p.row_hover);
+                                    }
+                                    let picture = Rect::from_center_size(
+                                        cell.center(),
+                                        vec2(PANEL_SIDE, PANEL_SIDE),
+                                    );
+                                    sticker_view::paint(
+                                        ui,
+                                        state,
+                                        picture,
+                                        s,
+                                        Id::unique("sticker-suggest").with(i),
+                                        Play::Auto,
+                                        response.hovered(),
+                                    );
+                                    if response
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        clicked = Some(s.clone());
+                                    }
                                 }
-                            }
+                            })
                         });
+                        crate::components::scroll::finger_scroll(ui, &scrolled);
                     });
             });
         clicked

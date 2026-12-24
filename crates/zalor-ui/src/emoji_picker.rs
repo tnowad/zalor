@@ -16,8 +16,12 @@
 //! (`:d`), which is what the official client sends and what other Zalo clients draw from the
 //! sheet.
 
+use crate::components::icon_button::IconButton;
+use crate::components::text_field::TextField;
 use crate::i18n::t;
 use crate::theme::{palette, semibold};
+use crate::tokens::{size, space};
+use crate::{components, input_mode, layout};
 use egui::{Align2, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
 use zalor_model::emoji_set::{ZALO_SET, ZALO_SET_SHOWN};
 
@@ -25,14 +29,18 @@ mod icons;
 
 /// Width of the whole panel (the sticker panel is as wide).
 pub const PANEL_WIDTH: f32 = 348.0;
-const COLUMNS: usize = 8;
-/// One emoji's cell: 8 across fill the panel but its 14 px margins.
+/// One emoji's cell at least: 8 across fill a [`PANEL_WIDTH`] panel but its 14 px margins.
 const CELL: f32 = 40.0;
 /// The picture in a cell, as the official picker's `26px` sprites.
 const PICTURE: f32 = 26.0;
-const TABS_HEIGHT: f32 = 44.0;
 const GRID_HEIGHT: f32 = 322.0;
 const BAR_HEIGHT: f32 = 42.0;
+/// What the composer under the panel and the popup's own margins take of the window's height.
+const COMPOSER_ROOM: f32 = 120.0;
+/// The least the scrolling part is given, however short the window.
+const MIN_BODY: f32 = 96.0;
+/// One button of the bottom bar with a mouse, at most.
+const BAR_BUTTON: f32 = 38.0;
 /// Side margin of the grid and the bar.
 const MARGIN: f32 = 14.0;
 
@@ -130,99 +138,76 @@ fn fallback_of(key: &str) -> String {
     }
 }
 
-/// The header: the tabs STICKER, EMOJI and GIF (the active one in the accent colour with an
-/// underline) and, when `search` is given, the magnifier that toggles it.
+/// The width the panel has: [`PANEL_WIDTH`] where the window has room for it, the whole window
+/// on a phone.
+pub fn panel_width(ctx: &egui::Context) -> f32 {
+    let screen = ctx.content_rect().width();
+    let style = ctx.style_of(ctx.theme());
+    let room = screen - egui::Frame::menu(&style).total_margin().sum().x;
+    if layout::is_phone_dialog(screen) {
+        room
+    } else {
+        room.min(PANEL_WIDTH)
+    }
+}
+
+/// The height of the panel's scrolling part: `natural`, less in a window too short for it
+/// (a phone on its side, or with the keyboard open). `chrome` is what the panel draws around it.
+pub fn body_height(ctx: &egui::Context, natural: f32, chrome: f32) -> f32 {
+    let room = ctx.content_rect().height() - COMPOSER_ROOM - chrome;
+    room.clamp(MIN_BODY.min(natural), natural)
+}
+
+/// What [`tabs`] takes.
+pub fn tabs_height(ctx: &egui::Context) -> f32 {
+    input_mode::target(ctx, size::TABS)
+}
+
+/// The header: the tabs STICKER, EMOJI and GIF and, when `search` is given, the magnifier that
+/// toggles it.
 pub fn tabs(ui: &mut Ui, tab: &mut Tab, search: Option<&mut bool>) {
     let p = palette(ui);
-    ui.set_width(PANEL_WIDTH);
-    let (rect, _) = ui.allocate_exact_size(vec2(PANEL_WIDTH, TABS_HEIGHT), Sense::hover());
-    let side = if search.is_some() { 40.0 } else { 0.0 };
-    let width = (PANEL_WIDTH - side) / 3.0;
-    let all = [
-        (Tab::Sticker, t("emoji.tab_sticker"), true),
-        (Tab::Emoji, t("emoji.tab_emoji"), true),
-        (Tab::Gif, t("emoji.tab_gif"), true),
-    ];
-    for (i, (which, label, enabled)) in all.into_iter().enumerate() {
-        #[expect(clippy::cast_precision_loss, reason = "three tabs")]
-        let cell = Rect::from_min_size(
-            rect.min + vec2(width * i as f32, 0.0),
-            vec2(width, TABS_HEIGHT),
-        );
-        let id = ui.make_persistent_id(("emoji-tab", i));
-        let response = ui.interact(
-            cell,
-            id,
-            if enabled {
-                Sense::click()
-            } else {
-                Sense::hover()
-            },
-        );
-        let active = *tab == which;
-        let color = if active {
-            p.primary
-        } else if enabled {
-            p.text_secondary
-        } else {
-            p.text_secondary.gamma_multiply(0.55)
-        };
-        let painter = ui.painter();
-        painter.text(
-            cell.center(),
-            Align2::CENTER_CENTER,
-            label,
-            semibold(13.0),
-            color,
-        );
-        if active {
-            painter.rect_filled(
-                Rect::from_min_max(pos(cell.left(), cell.bottom() - 2.0), cell.right_bottom()),
-                0.0,
-                p.primary,
-            );
-        }
-        if enabled {
-            if response.clicked() {
-                *tab = which;
-            }
-            response.on_hover_cursor(egui::CursorIcon::PointingHand);
-        } else {
-            response.on_hover_text(t("emoji.gif_soon"));
-        }
-    }
-    ui.painter().hline(
-        rect.x_range(),
-        rect.bottom() - 0.5,
-        Stroke::new(1.0, p.divider),
+    let width = panel_width(ui.ctx());
+    ui.set_width(width);
+    let height = tabs_height(ui.ctx());
+    let (rect, _) = ui.allocate_exact_size(vec2(width, height), Sense::hover());
+    let side = input_mode::target(ui.ctx(), size::CONTROL);
+    let room = if search.is_some() {
+        side + space::XS
+    } else {
+        0.0
+    };
+    let mut strip =
+        ui.new_child(egui::UiBuilder::new().max_rect(rect.with_max_x(rect.max.x - room)));
+    components::tabs::show(
+        &mut strip,
+        "zalor-emoji-tabs",
+        &[
+            (Tab::Sticker, t("emoji.tab_sticker")),
+            (Tab::Emoji, t("emoji.tab_emoji")),
+            (Tab::Gif, t("emoji.tab_gif")),
+        ],
+        tab,
     );
     if let Some(open) = search {
-        let button = Rect::from_center_size(
-            pos(rect.right() - 20.0, rect.center().y - 1.0),
-            vec2(30.0, 30.0),
+        ui.painter().hline(
+            rect.max.x - room..=rect.max.x,
+            rect.bottom() - 0.5,
+            Stroke::new(1.0, p.divider),
         );
-        let response = ui
-            .interact(
-                button,
-                ui.make_persistent_id("emoji-search"),
-                Sense::click(),
-            )
-            .on_hover_cursor(egui::CursorIcon::PointingHand)
-            .on_hover_text(t("emoji.search_toggle"));
-        if response.clicked() {
+        let button = Rect::from_center_size(
+            pos(rect.right() - side / 2.0, rect.center().y),
+            vec2(side, side),
+        );
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
+        if IconButton::new(crate::icons::MAGNIFYING_GLASS, t("emoji.search_toggle"))
+            .thin(17.0)
+            .active(*open)
+            .show(&mut child)
+            .clicked()
+        {
             *open = !*open;
         }
-        let painter = ui.painter();
-        if response.hovered() {
-            painter.rect_filled(button, 6.0, p.row_hover);
-        }
-        crate::widgets::thin_glyph(
-            painter,
-            button.center(),
-            crate::icons::MAGNIFYING_GLASS,
-            17.0,
-            if *open { p.primary } else { p.text_secondary },
-        );
     }
 }
 
@@ -231,8 +216,8 @@ fn pos(x: f32, y: f32) -> egui::Pos2 {
 }
 
 /// One emoji cell: Zalo's sprite when the sheet is loaded, else zalor's art or the emoji font.
-fn cell(ui: &mut Ui, key: &str, name: &str) -> Response {
-    let (rect, response) = ui.allocate_exact_size(vec2(CELL, CELL), Sense::click());
+fn cell(ui: &mut Ui, key: &str, name: &str, side: f32) -> Response {
+    let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             let p = palette(ui);
@@ -248,18 +233,28 @@ fn cell(ui: &mut Ui, key: &str, name: &str) -> Response {
     }
 }
 
-/// `keys` in rows of [`COLUMNS`]; the clicked one is stored in `picked`.
+/// `keys` in as many columns as fit; the clicked one is stored in `picked`.
 fn grid<'a>(
     ui: &mut Ui,
     keys: impl Iterator<Item = (&'a str, &'a str)>,
     picked: &mut Option<String>,
 ) {
     let keys: Vec<(&str, &str)> = keys.collect();
-    for row in keys.chunks(COLUMNS) {
+    let width = ui.available_width();
+    let min = input_mode::target(ui.ctx(), CELL);
+    #[expect(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        reason = "a handful of columns"
+    )]
+    let columns = ((width / min).floor() as usize).max(1);
+    #[expect(clippy::cast_precision_loss, reason = "a handful of columns")]
+    let side = width / columns as f32;
+    for row in keys.chunks(columns) {
         ui.horizontal(|ui| {
             ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
             for (key, name) in row {
-                if cell(ui, key, name).clicked() {
+                if cell(ui, key, name, side).clicked() {
                     *picked = Some((*key).to_owned());
                 }
             }
@@ -301,23 +296,46 @@ fn section_title(section: usize) -> &'static str {
     }
 }
 
+fn bar_height(ctx: &egui::Context) -> f32 {
+    input_mode::target(ctx, BAR_HEIGHT - 4.0) + 4.0
+}
+
 /// The bottom bar: one button per section, the one in view highlighted. Returns the clicked one.
 fn bar(ui: &mut Ui, sections: &[usize], active: usize) -> Option<usize> {
+    let mut clicked = None;
+    let scrolled = egui::ScrollArea::horizontal()
+        .id_salt("zalor-emoji-bar")
+        .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysHidden)
+        .show(ui, |ui| clicked = bar_buttons(ui, sections, active));
+    crate::components::scroll::finger_scroll(ui, &scrolled);
+    clicked
+}
+
+/// The bar's buttons; wider than the panel where a finger needs more room than it has.
+fn bar_buttons(ui: &mut Ui, sections: &[usize], active: usize) -> Option<usize> {
     let p = palette(ui);
-    let (rect, _) = ui.allocate_exact_size(vec2(PANEL_WIDTH, BAR_HEIGHT), Sense::hover());
+    let panel = panel_width(ui.ctx());
+    let height = bar_height(ui.ctx());
+    #[expect(clippy::cast_precision_loss, reason = "a dozen sections")]
+    let count = sections.len().max(1) as f32;
+    let width = if input_mode::is_touch(ui.ctx()) {
+        size::TOUCH_TARGET
+    } else {
+        ((panel - 2.0 * MARGIN) / count).min(BAR_BUTTON)
+    };
+    let total = (2.0 * MARGIN + width * count).max(panel);
+    let (rect, _) = ui.allocate_exact_size(vec2(total, height), Sense::hover());
     ui.painter().hline(
         rect.x_range(),
         rect.top() + 0.5,
         Stroke::new(1.0, p.divider),
     );
-    #[expect(clippy::cast_precision_loss, reason = "a dozen sections")]
-    let width = ((PANEL_WIDTH - 2.0 * MARGIN) / sections.len().max(1) as f32).min(38.0);
     let mut clicked = None;
     for (i, section) in sections.iter().enumerate() {
         #[expect(clippy::cast_precision_loss, reason = "a dozen sections")]
         let button = Rect::from_min_size(
             pos(rect.left() + MARGIN + width * i as f32, rect.top() + 2.0),
-            vec2(width, BAR_HEIGHT - 4.0),
+            vec2(width, height - 4.0),
         );
         let response = ui
             .interact(
@@ -351,23 +369,17 @@ fn bar(ui: &mut Ui, sections: &[usize], active: usize) -> Option<usize> {
 /// The EMOJI tab: Recent, Zalo and the categories in a scrolling grid with the bar below (the
 /// header is [`tabs`]). Returns the text the user picked: a Unicode emoji or one of Zalo's text
 /// codes (also added to the recent list).
-#[expect(clippy::too_many_lines, reason = "search, the grid and the bar")]
 pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
     let mut picked: Option<String> = None;
-    ui.set_width(PANEL_WIDTH);
+    let panel = panel_width(ui.ctx());
+    ui.set_width(panel);
+    let mut chrome = tabs_height(ui.ctx()) + bar_height(ui.ctx());
     if state.search_open {
-        ui.add_space(6.0);
-        let field = ui.add(
-            egui::TextEdit::singleline(&mut state.search)
-                .hint_text(format!(
-                    "{} {}",
-                    crate::icons::MAGNIFYING_GLASS,
-                    t("emoji.search")
-                ))
-                .desired_width(f32::INFINITY)
-                .margin(egui::Margin::symmetric(8, 5)),
-        );
-        crate::keyboard::set(&field, crate::keyboard::Kind::Search);
+        chrome += input_mode::target(ui.ctx(), size::CONTROL) + space::S;
+        ui.add_space(space::S);
+        let field = TextField::search("zalor-emoji-search", &mut state.search)
+            .hint(t("emoji.search"))
+            .show(ui);
         if field.gained_focus() || state.search.is_empty() && !field.has_focus() {
             // Focus the field when it opens.
             field.request_focus();
@@ -384,10 +396,11 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
     let jump = state.jump.take();
     let mut tops: Vec<(usize, f32)> = Vec::new();
     let mut clip_top = 0.0;
-    egui::ScrollArea::vertical()
+    let height = body_height(ui.ctx(), GRID_HEIGHT, chrome);
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-emoji-picker")
-        .max_height(GRID_HEIGHT)
-        .min_scrolled_height(GRID_HEIGHT)
+        .max_height(height)
+        .min_scrolled_height(height)
         .auto_shrink([false, false])
         .show(ui, |ui| {
             clip_top = ui.clip_rect().top();
@@ -395,7 +408,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                 .inner_margin(egui::Margin::symmetric(MARGIN as i8, 0))
                 .show(ui, |ui| {
                     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-                    ui.set_width(PANEL_WIDTH - 2.0 * MARGIN);
+                    ui.set_width(panel - 2.0 * MARGIN);
                     if searching {
                         let found = search(&state.search);
                         if found.is_empty() {
@@ -436,6 +449,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                     }
                 });
         });
+    crate::components::scroll::finger_scroll(ui, &scrolled);
     if let Some(section) = jump {
         state.active = section;
     } else if let Some((section, _)) = tops.iter().rev().find(|(_, top)| *top <= clip_top + 8.0) {

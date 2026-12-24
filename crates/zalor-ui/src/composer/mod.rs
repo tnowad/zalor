@@ -32,6 +32,7 @@ mod stickers;
 pub(crate) use stickers::favorite_on_right_click;
 pub mod styled;
 mod suggest;
+mod toolbar;
 mod urgency;
 
 use crate::i18n::{t, tf};
@@ -53,7 +54,11 @@ use draft::{SyncOutcome, Toggle};
 pub use sheet_paste::{set_mode as set_sheet_paste, take_remembered as take_sheet_paste};
 use suggest::{Candidate, TriggerKind};
 
+use crate::components::icon_button::IconButton;
+use crate::input_mode;
+use crate::layout::HeightClass;
 use crate::model::ModelCore;
+use crate::tokens::{radius, size, space};
 
 /// Turns the sticker suggestions above the input on or off (a preference in Settings).
 pub fn set_sticker_suggest(ctx: &egui::Context, on: bool) {
@@ -285,8 +290,6 @@ pub fn input_id() -> Id {
 
 /// Base font size of the input.
 const FONT: f32 = 15.0;
-/// The toolbar's height (its divider below it is one more pixel row).
-const TOOLBAR_HEIGHT: f32 = 40.0;
 /// The input row's height with one line; it grows to [`MAX_LINES`] lines when typing more.
 const INPUT_HEIGHT: f32 = 50.0;
 /// Padding above the input's text: with a 15 px font it puts the first baseline about 27 px into
@@ -294,8 +297,11 @@ const INPUT_HEIGHT: f32 = 50.0;
 const INPUT_PAD_TOP: i8 = 17;
 /// Padding below the input's text.
 const INPUT_PAD_BOTTOM: i8 = 7;
-/// Lines the input shows before it scrolls.
+/// Lines the input shows before it scrolls, and in a short window.
 const MAX_LINES: f32 = 6.0;
+const MAX_LINES_SHORT: f32 = 3.0;
+/// Right of the send button, with a mouse and under a finger.
+const SEND_MARGIN: (f32, f32) = (13.0, space::S);
 
 fn voice_request_id() -> egui::Id {
     egui::Id::unique("zalor-voice-request")
@@ -323,6 +329,9 @@ pub struct Composer {
     voice: crate::voice_rec::VoiceRecorder,
     /// The selection after the last frame, to notice caret moves.
     last_sel: Option<Range<usize>>,
+    /// The selection the input had when it was last typed in. A button or menu takes the focus,
+    /// and the text edit then drops the selection they are meant to act on.
+    held: Option<(ConvId, Range<usize>)>,
     next_image: u64,
     /// The choice between the text and the picture of pasted cells ([`sheet_paste`]).
     sheet: sheet_paste::State,
@@ -422,6 +431,15 @@ impl Composer {
         if self.last_sel.as_ref().is_some_and(|l| *l != sel) {
             draft.caret_moved();
         }
+        if focused {
+            self.held = Some((conv.clone(), sel.clone()));
+        }
+        // What the toolbar, its menus and the format bar act on.
+        let target = match &self.held {
+            Some((c, held)) if !focused && c == conv => held.start.min(n)..held.end.min(n),
+            _ => sel.clone(),
+        };
+        let format_was_open = self.format;
 
         // Suggestions for what the caret is typing.
         let raw = (focused && !composing && sel.is_empty())
@@ -605,22 +623,19 @@ impl Composer {
         let mut manage_quick = false;
         let mut emoji: Option<String> = None;
         let mut record = false;
-        toolbar(
-            ui,
-            state,
-            conv,
-            group,
-            &mut self.format,
-            &mut self.stickers,
-            &mut self.emoji,
-            &mut emoji,
-            &mut actions,
-            &mut sticker,
-            &mut out,
-            &mut quick_pick,
-            &mut manage_quick,
-            &mut record,
-        );
+        toolbar::Toolbar {
+            format_open: &mut self.format,
+            stickers: &mut self.stickers,
+            picker: &mut self.emoji,
+            emoji: &mut emoji,
+            actions: &mut actions,
+            sticker: &mut sticker,
+            out: &mut out,
+            quick_pick: &mut quick_pick,
+            manage_quick: &mut manage_quick,
+            record: &mut record,
+        }
+        .show(ui, state, conv, group);
         if manage_quick {
             self.quick_manager.open(state);
             quick_manager::request(&mut out);
@@ -643,12 +658,13 @@ impl Composer {
             };
         }
         if let Some(text) = quick_pick {
-            let at = sel.clone();
-            new_caret = Some(draft.replace(at, &text));
+            new_caret = Some(draft.replace(target.clone(), &text));
         }
-        if self.format && format::bar(ui, draft, &sel) {
-            ctx.memory_mut(|m| m.request_focus(id));
-        }
+        // The focus goes back after the input is drawn: before, the input takes this frame's
+        // click as one elsewhere and gives it up again.
+        let formatted = self.format && format::bar(ui, draft, &target);
+        // Opening the bar over a selection keeps the selection too.
+        let opened = self.format && !format_was_open && !target.is_empty();
 
         // The input row.
         let suggesting = trig.is_some() || cmd.is_some();
@@ -656,9 +672,18 @@ impl Composer {
         let mut like = false;
         let mut input_rect = ui.available_rect_before_wrap();
         ui.horizontal(|ui| {
-            // Right of the input: the emoji and the like (or send) button, 36 px apart and 13 px
-            // from the edge.
-            let buttons = 2.0 * 32.0 + 4.0 + 13.0 + 8.0;
+            // Right of the input: the emoji and the like (or send) button, `space::XS` apart.
+            let side = input_mode::target(ui.ctx(), size::CONTROL);
+            let margin = if input_mode::is_touch(ui.ctx()) {
+                SEND_MARGIN.1
+            } else {
+                SEND_MARGIN.0
+            };
+            let buttons = 2.0 * side + space::XS + margin + space::M;
+            let max_lines = match HeightClass::for_height(ui.ctx().content_rect().height()) {
+                HeightClass::Short => MAX_LINES_SHORT,
+                HeightClass::Regular => MAX_LINES,
+            };
             ui.spacing_mut().item_spacing.x = 0.0;
             ui.add_space(10.0);
             let row_height = ui.text_style_height(&egui::TextStyle::Body).max(20.0);
@@ -684,7 +709,7 @@ impl Composer {
                 .id_salt("zalor-composer-scroll")
                 .content_margin(egui::Margin::ZERO)
                 .min_scrolled_height(INPUT_HEIGHT)
-                .max_height(MAX_LINES * row_height + f32::from(INPUT_PAD_TOP + INPUT_PAD_BOTTOM))
+                .max_height(max_lines * row_height + f32::from(INPUT_PAD_TOP + INPUT_PAD_BOTTOM))
                 .stick_to_bottom(true)
                 .show(ui, |ui| {
                     let mut layouter = |ui: &Ui, buf: &dyn TextBuffer, wrap: f32| {
@@ -737,11 +762,20 @@ impl Composer {
             input_rect = output.response.rect;
             // Centred in the first line's row; they stay at the bottom as the input grows.
             let row = ui.min_rect();
+            // The message field has no box, and is focused most of the time: in place of the
+            // fields' ring, the rule above it takes the accent colour.
+            if output.response.has_focus() {
+                ui.painter().hline(
+                    ui.max_rect().x_range(),
+                    row.min.y - 0.5,
+                    egui::Stroke::new(1.0, p.primary),
+                );
+            }
             let strip = egui::Rect::from_min_max(
                 egui::pos2(ui.max_rect().right() - buttons, row.min.y),
                 egui::pos2(
-                    ui.max_rect().right() - 13.0,
-                    row.max.y - (INPUT_HEIGHT - 32.0) / 2.0,
+                    ui.max_rect().right() - margin,
+                    row.max.y - (INPUT_HEIGHT - side) / 2.0,
                 ),
             );
             let mut strip_ui = ui.new_child(
@@ -750,20 +784,14 @@ impl Composer {
                     .layout(egui::Layout::right_to_left(egui::Align::Max)),
             );
             let ui = &mut strip_ui;
-            ui.spacing_mut().item_spacing.x = 4.0;
+            ui.spacing_mut().item_spacing.x = space::XS;
             let empty = draft.is_empty();
             let liked = if empty {
                 like_button(ui, t("composer.like"))
             } else {
-                crate::widgets::icon_button_colored(
-                    ui,
-                    crate::icons::PAPER_PLANE_RIGHT,
-                    32.0,
-                    t("composer.send_tip"),
-                    true,
-                    false,
-                    Some(p.primary),
-                )
+                IconButton::new(crate::icons::PAPER_PLANE_RIGHT, t("composer.send_tip"))
+                    .color(Some(p.primary))
+                    .show(ui)
             };
             if liked.clicked() {
                 if empty {
@@ -775,13 +803,9 @@ impl Composer {
                 }
                 output.response.request_focus();
             }
-            let button = crate::widgets::thin_icon_button(
-                ui,
-                32.0,
-                t("composer.emoji"),
-                false,
-                &|p, c, color| crate::widgets::thin_glyph(p, c, crate::icons::SMILEY, 25.0, color),
-            );
+            let button = IconButton::new(crate::icons::SMILEY, t("composer.emoji"))
+                .thin(25.0)
+                .show(ui);
             if button.clicked() {
                 self.emoji.tab = crate::emoji_picker::Tab::Emoji;
             }
@@ -804,6 +828,17 @@ impl Composer {
                     }
                 });
         });
+
+        if formatted || opened {
+            let mut s = TextEditState::load(&ctx, id).unwrap_or_default();
+            s.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(target.start),
+                CCursor::new(target.end),
+            )));
+            s.store(&ctx, id);
+            ctx.memory_mut(|m| m.request_focus(id));
+            ctx.request_repaint();
+        }
 
         // Bring styles and mentions in step with what the text edit did.
         if let SyncOutcome::Rewritten { cursor } = draft.sync(&old) {
@@ -901,11 +936,15 @@ impl Composer {
         }
 
         if let Some(text) = self.notice.clone() {
-            ui.horizontal(|ui| {
-                ui.label(egui::RichText::new(text).small().color(p.text_secondary));
-                if ui.small_button(crate::icons::X).clicked() {
+            let text = egui::RichText::new(text).small().color(p.text_secondary);
+            chip_row(ui, |ui| {
+                if close_button(ui, t("common.close")) {
                     self.notice = None;
                 }
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add_space(space::M);
+                    ui.add(egui::Label::new(text).wrap());
+                });
             });
         }
 
@@ -933,6 +972,7 @@ impl Composer {
             let (text, quote, images) = draft.take();
             self.notice = None;
             self.last_sel = None;
+            self.held = None;
             if !text.text.trim().is_empty() {
                 out.push(ComposerOutput::Send { text, quote });
             }
@@ -987,6 +1027,27 @@ fn take_key(i: &mut egui::InputState, modifiers: Modifiers, key: Key) -> bool {
     hit
 }
 
+/// The side of a chip's close button with a mouse.
+const CHIP_BUTTON: f32 = 24.0;
+
+/// The close button of a chip or notice; whether it was clicked.
+fn close_button(ui: &mut Ui, hint: &str) -> bool {
+    IconButton::new(crate::icons::X, hint)
+        .size(CHIP_BUTTON)
+        .show(ui)
+        .clicked()
+}
+
+/// A line under the input, laid out from the right.
+fn chip_row(ui: &mut Ui, add: impl FnOnce(&mut Ui)) {
+    let height = input_mode::target(ui.ctx(), CHIP_BUTTON);
+    ui.allocate_ui_with_layout(
+        egui::vec2(ui.available_width(), height),
+        egui::Layout::right_to_left(egui::Align::Center),
+        add,
+    );
+}
+
 /// The reply chip: who and what is quoted, with a close button.
 fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
     let Some(q) = &draft.quote else {
@@ -997,7 +1058,7 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
     crate::widgets::chip_inset().show(ui, |ui| {
         egui::Frame::new()
             .fill(p.page_bg)
-            .corner_radius(6.0)
+            .corner_radius(radius::CONTROL)
             .inner_margin(egui::Margin::symmetric(8, 4))
             .show(ui, |ui| {
                 ui.horizontal(|ui| {
@@ -1020,22 +1081,14 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
                             crate::theme::regular(13.0),
                             p.text_secondary,
                         );
+                        let button = input_mode::target(ui.ctx(), CHIP_BUTTON);
                         job.wrap = egui::text::TextWrapping::truncate_at_width(
-                            (ui.available_width() - 40.0).max(60.0),
+                            (ui.available_width() - button - space::L).max(60.0),
                         );
                         ui.label(job);
                     });
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if crate::widgets::icon_button(
-                            ui,
-                            crate::icons::X,
-                            24.0,
-                            t("composer.cancel_reply"),
-                            true,
-                            false,
-                        )
-                        .clicked()
-                        {
+                        if close_button(ui, t("composer.cancel_reply")) {
                             close = true;
                         }
                     });
@@ -1081,11 +1134,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
                     {
                         edit = Some(ComposerAction::EditPasted(a.clone()));
                     }
-                    if ui
-                        .small_button(crate::icons::X)
-                        .on_hover_text(t("common.remove"))
-                        .clicked()
-                    {
+                    if close_button(ui, t("common.remove")) {
                         remove = Some(a.id);
                     }
                 });
@@ -1098,286 +1147,15 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
     edit
 }
 
-/// The toolbar row and the divider under it.
-#[allow(clippy::too_many_arguments, clippy::too_many_lines)]
-fn toolbar(
-    ui: &mut Ui,
-    state: &State,
-    conv: &ConvId,
-    group: bool,
-    format_open: &mut bool,
-    stickers: &mut stickers::StickerPanel,
-    picker: &mut crate::emoji_picker::Picker,
-    emoji: &mut Option<String>,
-    actions: &mut Vec<ComposerAction>,
-    sticker: &mut Option<StickerInfo>,
-    out: &mut Vec<ComposerOutput>,
-    quick_pick: &mut Option<String>,
-    manage_quick: &mut bool,
-    record: &mut bool,
-) {
-    const B: f32 = 32.0;
-    // The official toolbar draws thin 20 px icons.
-    let thin = |ui: &mut Ui, icon: &str, hint: &str, active: bool| {
-        crate::widgets::thin_icon_button(ui, B, hint, active, &|p, c, color| {
-            crate::widgets::thin_glyph(p, c, icon, 23.0, color);
-        })
-    };
-    let p = crate::theme::palette(ui);
-    let width = ui.available_width();
-    // 40 px tall, the icons 44 px apart (the official client's pitch), 8 px in from the edge.
-    ui.allocate_ui_with_layout(
-        egui::vec2(width, TOOLBAR_HEIGHT),
-        egui::Layout::left_to_right(egui::Align::Center),
-        |ui| {
-            ui.set_min_size(egui::vec2(width, TOOLBAR_HEIGHT));
-            // Closer together when a narrow window cannot hold all ten at that pitch.
-            let gap = ((width - 16.0 - 10.0 * B) / 9.0).clamp(0.0, 44.0 - B);
-            ui.spacing_mut().item_spacing.x = gap;
-            ui.add_space((8.0 - gap / 2.0).max(0.0));
-            let button = thin(ui, crate::icons::STICKER, t("composer.stickers"), false);
-            if button.clicked() {
-                picker.tab = crate::emoji_picker::Tab::Sticker;
-            }
-            // A birthday card's "Send a greeting" asks for the sticker panel.
-            if crate::template_card::take_greet(ui.ctx()) {
-                picker.tab = crate::emoji_picker::Tab::Sticker;
-                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
-            }
-            egui::Popup::menu(&button)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .align(egui::RectAlign::TOP_START)
-                .show(|ui| {
-                    let chosen = panel::show(ui, picker, stickers, state);
-                    out.extend(chosen.requests.into_iter().map(ComposerOutput::Request));
-                    if chosen.sticker.is_some() {
-                        *sticker = chosen.sticker;
-                        ui.close();
-                    }
-                    if let Some(g) = chosen.gif {
-                        out.push(ComposerOutput::Gif(g));
-                        ui.close();
-                    }
-                    if chosen.emoji.is_some() {
-                        *emoji = chosen.emoji;
-                    }
-                });
-            if thin(ui, crate::icons::IMAGE, t("attach.send_photos"), false).clicked() {
-                actions.push(ComposerAction::PickPhotos);
-            }
-            hd_button(ui, B, actions);
-            if thin(
-                ui,
-                crate::icons::PAPERCLIP,
-                t("composer.attach_file"),
-                false,
-            )
-            .clicked()
-            {
-                actions.push(ComposerAction::AttachFile);
-            }
-            if thin(
-                ui,
-                crate::icons::IDENTIFICATION_CARD,
-                t("composer.name_card"),
-                false,
-            )
-            .clicked()
-            {
-                actions.push(ComposerAction::ShareContact);
-            }
-            let shot = thin(ui, crate::icons::SELECTION, t("composer.screenshot"), false);
-            if shot.clicked() {
-                actions.push(ComposerAction::Screenshot { hide_window: false });
-            }
-            shot.context_menu(|ui| {
-                if ui.button(t("composer.screenshot_hidden")).clicked() {
-                    actions.push(ComposerAction::Screenshot { hide_window: true });
-                    ui.close();
-                }
-                for secs in [3u8, 5] {
-                    let label = tf("composer.screenshot_delay", &[("s", &secs.to_string())]);
-                    if ui.button(label).clicked() {
-                        actions.push(ComposerAction::ScreenshotDelayed { secs });
-                        ui.close();
-                    }
-                }
-            });
-            if thin(ui, crate::icons::MICROPHONE, t("voice_rec.tip"), false).clicked() {
-                *record = true;
-            }
-            if thin(
-                ui,
-                crate::icons::TEXT_AA,
-                t("composer.format_text"),
-                *format_open,
-            )
-            .clicked()
-            {
-                *format_open = !*format_open;
-            }
-            let quick = thin(
-                ui,
-                crate::icons::LIGHTNING,
-                t("composer.quick_messages"),
-                false,
-            );
-            if quick.clicked() {
-                out.push(ComposerOutput::Request(Request::QuickMessages));
-            }
-            egui::Popup::menu(&quick)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
-                .align(egui::RectAlign::TOP_START)
-                .show(|ui| {
-                    ui.set_width(280.0);
-                    ui.label(egui::RichText::new(t("composer.quick_messages")).strong());
-                    ui.label(
-                        egui::RichText::new(t("composer.quick_hint"))
-                            .small()
-                            .color(p.text_secondary),
-                    );
-                    if ui.button(t("composer.quick_manage")).clicked() {
-                        *manage_quick = true;
-                        ui.close();
-                    }
-                    ui.separator();
-                    match state.composer().quick_messages() {
-                        None => {
-                            ui.spinner();
-                        }
-                        Some([]) => {
-                            ui.weak(t("composer.no_quick"));
-                        }
-                        Some(list) => {
-                            egui::ScrollArea::vertical()
-                                .max_height(260.0)
-                                .show(ui, |ui| {
-                                    for m in list {
-                                        let first = m.text.lines().next().unwrap_or_default();
-                                        if ui
-                                            .add(
-                                                egui::Button::new(format!(
-                                                    "/{}  {first}",
-                                                    m.keyword
-                                                ))
-                                                .frame_when_inactive(false)
-                                                .truncate(),
-                                            )
-                                            .on_hover_text(&m.text)
-                                            .clicked()
-                                        {
-                                            *quick_pick = Some(m.text.clone());
-                                            ui.close();
-                                        }
-                                    }
-                                });
-                        }
-                    }
-                });
-            if thin(ui, icons::BANK, t("attach.send_bank"), false).clicked() {
-                actions.push(ComposerAction::BankAccount);
-            }
-            let more = thin(ui, crate::icons::DOTS_THREE, t("common.more"), false);
-            egui::Popup::menu(&more)
-                .close_behavior(egui::PopupCloseBehavior::CloseOnClick)
-                .align(egui::RectAlign::TOP_START)
-                .show(|ui| {
-                    // What the group's settings reserve to admins is greyed out, with the reason.
-                    let entry = |ui: &mut Ui, icon: &str, label: &str, allowed: bool| {
-                        ui.add_enabled(allowed, egui::Button::new(format!("{icon}  {label}")))
-                            .on_disabled_hover_text(t("gadmin.err_permission"))
-                            .clicked()
-                    };
-                    let may_poll = state.may(conv, Action::CreatePoll);
-                    let may_post = state.may(conv, Action::CreateNote);
-                    if group && entry(ui, icons::CHART_BAR, t("tools.create_poll"), may_poll) {
-                        actions.push(ComposerAction::CreatePoll);
-                    }
-                    if entry(ui, icons::ALARM, t("tools.create_reminder"), may_post) {
-                        actions.push(ComposerAction::CreateReminder);
-                    }
-                    if group && entry(ui, icons::NOTE_PENCIL, t("tools.create_note"), may_post) {
-                        actions.push(ComposerAction::CreateNote);
-                    }
-                    if ui
-                        .button(format!(
-                            "{}  {}",
-                            crate::icons::FOLDER,
-                            t("attach.send_folder")
-                        ))
-                        .clicked()
-                    {
-                        actions.push(ComposerAction::SendFolder);
-                    }
-                    if ui
-                        .button(format!(
-                            "{}  {}",
-                            crate::icons::FILE,
-                            t("docs.picker_title")
-                        ))
-                        .clicked()
-                    {
-                        actions.push(ComposerAction::MyDocuments);
-                    }
-                    if ui
-                        .button(format!(
-                            "{}  {}",
-                            crate::icons::IMAGE,
-                            t("editor.edit_and_send")
-                        ))
-                        .clicked()
-                    {
-                        actions.push(ComposerAction::EditPhotos);
-                    }
-                    if ui
-                        .button(format!("{}  {}", icons::NOTE_PENCIL, t("editor.doodle")))
-                        .clicked()
-                    {
-                        actions.push(ComposerAction::Doodle);
-                    }
-                    urgency::menu(ui, state, conv, out);
-                });
-        },
-    );
-    let rule = ui.available_rect_before_wrap();
-    ui.painter().hline(
-        rule.x_range(),
-        rule.min.y + 0.5,
-        egui::Stroke::new(1.0, p.divider),
-    );
-    ui.add_space(1.0);
-}
-
-/// The HD / Standard switch for photos, lit while HD is on.
-fn hd_button(ui: &mut Ui, size: f32, actions: &mut Vec<ComposerAction>) {
-    let on = crate::attach::hd_shown(ui.ctx());
-    let hint = if on {
-        t("composer.hd_on")
-    } else {
-        t("composer.hd_off")
-    };
-    let button = crate::widgets::thin_icon_button(ui, size, hint, on, &|p, c, color| {
-        p.text(
-            c,
-            egui::Align2::CENTER_CENTER,
-            "HD",
-            crate::theme::semibold(13.0),
-            color,
-        );
-    });
-    if button.clicked() {
-        actions.push(ComposerAction::ToggleHdPhotos);
-    }
-}
-
 /// The quick "like" button: Zalo's thumbs-up emoji when its sheet is installed, else the
 /// Phosphor thumbs-up in the warm yellow of the official client's.
 fn like_button(ui: &mut Ui, hint: &str) -> egui::Response {
     if crate::emoji_art::installed(ui.ctx()).is_some() {
-        return crate::emoji_art::button(ui, "\u{1F44D}", 22.0, 32.0).on_hover_text(hint);
+        let side = input_mode::target(ui.ctx(), size::CONTROL);
+        return crate::emoji_art::button(ui, "\u{1F44D}", 22.0, side).on_hover_text(hint);
     }
     // The system emoji font draws the thumbs-up in colour.
-    crate::widgets::thin_icon_button(ui, 32.0, hint, false, &|p, c, _| {
+    let paint = |p: &egui::Painter, c, _| {
         p.text(
             c,
             egui::Align2::CENTER_CENTER,
@@ -1385,7 +1163,8 @@ fn like_button(ui: &mut Ui, hint: &str) -> egui::Response {
             egui::FontId::proportional(22.0),
             egui::Color32::WHITE,
         );
-    })
+    };
+    IconButton::painted(hint, &paint).show(ui)
 }
 
 /// In place of the input when only the owner and admins may send in the group.

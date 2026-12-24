@@ -4,8 +4,11 @@ use crate::i18n::{t, tf};
 use egui::Ui;
 use zalor_model::{ConvId, Conversation, ConversationKind, MsgId, PinnedMessage, State, UserId};
 
+use crate::components::button::Button;
+use crate::components::icon_button::IconButton;
 use crate::composer::{Composer, ComposerOutput};
 use crate::forward_dialog::{ForwardDialog, ForwardRequest};
+use crate::input_mode;
 use crate::member_dialog::AddMemberDialog;
 use crate::message_log::{LogAction, MessageLog};
 use crate::msg_dialogs::{MsgDialog, MsgRequest};
@@ -14,6 +17,7 @@ use crate::reactions::WhoReacted;
 use crate::search_bar::{Move, SearchBar};
 use crate::seen_dialog::SeenDialog;
 use crate::sticker_pack_dialog::StickerPackDialog;
+use crate::tokens::{size, space, text};
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum ConversationAction {
@@ -72,7 +76,7 @@ pub struct Chrome {
     pub info_open: bool,
     /// A back button before the avatar (single-pane layout).
     pub back: bool,
-    /// Narrow window: the header leaves out the buttons that do nothing yet.
+    /// Narrow window: a smaller avatar and narrower margins.
     pub compact: bool,
     /// The in-chat search bar is open (the header's search button is lit).
     pub search_open: bool,
@@ -83,9 +87,11 @@ pub struct Chrome {
 pub const HEADER_HEIGHT: f32 = 69.0;
 /// The header divider's colour in the light theme (the dark theme keeps its own divider).
 const HEADER_DIVIDER_LIGHT: egui::Color32 = egui::Color32::from_rgb(0xc8, 0xc8, 0xcc);
+/// The divider and tag icon after a group's member count.
+const TAG_ROOM: f32 = 24.0;
 /// The gap between the name and the subtitle under it.
 const NAME_GAP: f32 = 4.5;
-const HEADER_AVATAR: f32 = 48.0;
+const HEADER_AVATAR: f32 = size::AVATAR;
 
 /// The header (docs/ui-reference.md §2 S3): avatar, name and subtitle, then icon buttons: voice
 /// and video call (1-1 chats), add member (groups), search and the info-panel toggle.
@@ -98,24 +104,19 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     let p = crate::theme::palette(ui);
     let mut rect = ui.max_rect();
     if chrome.back {
+        let side = input_mode::target(ui.ctx(), size::CONTROL);
         let button = egui::Rect::from_center_size(
-            egui::pos2(rect.min.x + 16.0, rect.center().y),
-            egui::Vec2::splat(32.0),
+            egui::pos2(rect.min.x + side / 2.0, rect.center().y),
+            egui::Vec2::splat(side),
         );
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(button));
-        if crate::widgets::icon_button(
-            &mut child,
-            crate::icons::CARET_LEFT,
-            32.0,
-            t("conv.back"),
-            true,
-            false,
-        )
-        .clicked()
+        if IconButton::new(crate::icons::CARET_LEFT, t("conv.back"))
+            .show(&mut child)
+            .clicked()
         {
             actions.push(ConversationAction::Back);
         }
-        rect.min.x += 40.0;
+        rect.min.x += side + space::M;
     }
     let avatar = if chrome.compact { 40.0 } else { HEADER_AVATAR };
     let center = egui::pos2(rect.min.x + avatar / 2.0, rect.center().y);
@@ -123,13 +124,7 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     crate::presence::dot_for(ui, state, c, center, avatar);
     actions.extend(avatar_click(ui, c, center, avatar));
     let direct = matches!(c.kind, ConversationKind::Direct { .. });
-    // Info and the two call buttons; wide: search too, and "add members" in a group.
     let calls = has_calls(c);
-    let buttons = (1.0
-        + if chrome.compact { 0.0 } else { 1.0 }
-        + if calls { 2.0 } else { 0.0 }
-        + if direct || chrome.compact { 0.0 } else { 1.0 })
-        * 40.0;
     let text_left = rect.min.x + avatar + 12.0;
     // Room for the end-to-end encryption lock after the name.
     let lock_room = if state.e2ee(&c.id).is_some() {
@@ -137,20 +132,32 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     } else {
         0.0
     };
-    let text_width = (rect.max.x - buttons - text_left - 8.0 - lock_room).max(40.0);
+    let name_min = if chrome.compact {
+        NAME_MIN_WIDTH_COMPACT
+    } else {
+        NAME_MIN_WIDTH
+    };
+    let room = rect.max.x - text_left - space::M - lock_room - name_min;
+    let tools = HeaderTools::fit(ui.ctx(), direct, calls, room);
+    let text_width = (rect.max.x - tools.width - text_left - space::M - lock_room).max(40.0);
     let mut name = crate::emoji_art::single_line(&c.name, crate::theme::semibold(17.0), p.text);
     name.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
     let name = ui.painter().layout_job(name);
     let live = crate::presence::header_line(state, c, crate::time_fmt::now());
     let subtitle = match (&live, &c.kind) {
         // A group's typing line names people, maybe with emoji.
-        (Some((text, typing)), _) => Some(ui.painter().layout_job(crate::presence::text_job(
-            text,
-            &egui::TextFormat::simple(
-                crate::theme::regular(13.0),
-                if *typing { p.primary } else { p.text_secondary },
-            ),
-        ))),
+        (Some((said, typing)), _) => {
+            let mut job = crate::presence::text_job(
+                said,
+                &egui::TextFormat::simple(
+                    crate::theme::regular(text::SMALL),
+                    if *typing { p.primary } else { p.text_secondary },
+                ),
+            );
+            // The typing line must end before the header's buttons.
+            job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+            Some(ui.painter().layout_job(job))
+        }
         (None, ConversationKind::Group { member_count }) => {
             let mut job = egui::text::LayoutJob::default();
             job.append(
@@ -176,11 +183,17 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
                     ..egui::TextFormat::default()
                 },
             );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
             Some(ui.painter().layout_job(job))
         }
         (None, ConversationKind::Direct { .. }) => crate::special_chat::subtitle(c).map(|s| {
-            ui.painter()
-                .layout_no_wrap(s.to_owned(), crate::theme::regular(13.0), p.text_secondary)
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                s.to_owned(),
+                crate::theme::regular(text::SMALL),
+                p.text_secondary,
+            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+            ui.painter().layout_job(job)
         }),
     };
     let total = name.size().y + subtitle.as_ref().map_or(0.0, |s| s.size().y + NAME_GAP);
@@ -197,7 +210,10 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     if let Some(subtitle) = subtitle {
         crate::presence::paint_text(ui.painter(), egui::pos2(text_left, y), &subtitle);
         // A group's subtitle ends with a divider and the label (tag) icon.
-        if live.is_none() && matches!(c.kind, ConversationKind::Group { .. }) {
+        if live.is_none()
+            && matches!(c.kind, ConversationKind::Group { .. })
+            && subtitle.size().x + TAG_ROOM <= text_width
+        {
             let x = text_left + subtitle.size().x + 9.0;
             let mid = y + subtitle.size().y / 2.0;
             ui.painter()
@@ -213,7 +229,9 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
     }
 
     let restricted = state.community_restricted(&c.id);
-    actions.extend(header_buttons(ui, state, direct, calls, restricted, chrome));
+    actions.extend(header_buttons(
+        ui, state, direct, &tools, restricted, chrome,
+    ));
     actions
 }
 
@@ -248,78 +266,207 @@ fn has_calls(c: &Conversation) -> bool {
     c.special != zalor_model::SpecialChat::MyCloud
 }
 
-/// The header's icon buttons, right to left: info panel, search, then add member (groups) and
-/// the voice and video call (1-1 chats, not the cloud chat). Compact headers keep only the info
-/// panel and the calls. The official client's header has thin, 20 px icons.
+/// The room the name keeps before header buttons move into the "more" menu: a Vietnamese full
+/// name ("Nguyễn Thị Minh Khai"). A phone's header keeps less, or it would have neither the
+/// call buttons nor the details toggle left.
+const NAME_MIN_WIDTH: f32 = 180.0;
+const NAME_MIN_WIDTH_COMPACT: f32 = 80.0;
+/// Between two header buttons.
+const TOOL_GAP: f32 = 3.0;
+
+/// One of the header's actions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HeaderTool {
+    Info,
+    Search,
+    AddMember,
+    Call,
+    Video,
+}
+
+/// Which actions have their own button in the header and which are in its "more" menu.
+struct HeaderTools {
+    /// Right to left.
+    shown: Vec<HeaderTool>,
+    more: Vec<HeaderTool>,
+    /// What the buttons take.
+    width: f32,
+}
+
+impl HeaderTools {
+    /// The actions of a chat in `room` points: all of them when they fit, else those used most
+    /// and a "more" button.
+    fn fit(ctx: &egui::Context, direct: bool, calls: bool, room: f32) -> Self {
+        use HeaderTool::{AddMember, Call, Info, Search, Video};
+        let pitch = input_mode::target(ctx, size::CONTROL) + TOOL_GAP;
+        let has = |tool: &HeaderTool| match tool {
+            Call | Video => calls,
+            AddMember => !direct,
+            Info | Search => true,
+        };
+        let mut shown: Vec<_> = [Info, Search, AddMember, Call, Video]
+            .into_iter()
+            .filter(has)
+            .collect();
+        let mut more = Vec::new();
+        #[expect(clippy::cast_precision_loss, reason = "five buttons")]
+        if shown.len() as f32 * pitch > room {
+            // Room for the "more" button itself comes first.
+            let mut left = room - pitch;
+            let mut keep = Vec::new();
+            for tool in [Call, Video, Info, Search, AddMember] {
+                if !has(&tool) {
+                    continue;
+                }
+                if left >= pitch {
+                    left -= pitch;
+                    keep.push(tool);
+                } else {
+                    left = 0.0;
+                }
+            }
+            more = shown
+                .iter()
+                .copied()
+                .filter(|t| !keep.contains(t))
+                .collect();
+            shown.retain(|t| keep.contains(t));
+        }
+        #[expect(clippy::cast_precision_loss, reason = "five buttons")]
+        let width = (shown.len() + usize::from(!more.is_empty())) as f32 * pitch;
+        Self { shown, more, width }
+    }
+}
+
+/// How one header action looks now: glyph or picture name, label, whether it can be used and
+/// whether it is on.
+struct ToolLook {
+    icon: &'static str,
+    label: &'static str,
+    enabled: bool,
+    active: bool,
+}
+
+fn tool_look(
+    tool: HeaderTool,
+    state: &State,
+    direct: bool,
+    restricted: bool,
+    chrome: Chrome,
+) -> ToolLook {
+    let idle = state.call().is_none() && !restricted;
+    let call_hint = |direct_key, group_key| match idle {
+        false if restricted => t("conv.call_admins_only"),
+        false => t("conv.call_running"),
+        true if direct => t(direct_key),
+        true => t(group_key),
+    };
+    let (icon, label, enabled, active) = match tool {
+        HeaderTool::Info => (
+            crate::icons::SIDEBAR_SIMPLE,
+            if chrome.info_open {
+                t("conv.hide_info")
+            } else {
+                t("conv.show_info")
+            },
+            true,
+            chrome.info_open,
+        ),
+        HeaderTool::Search => (
+            crate::icons::MAGNIFYING_GLASS,
+            t("chat.search_hint"),
+            true,
+            chrome.search_open,
+        ),
+        HeaderTool::AddMember => (crate::icons::USERS, t("info.add_members"), true, false),
+        // A group call goes to the whole group (`docs/re/calls.md` §10).
+        HeaderTool::Call => (
+            crate::icons::PHONE,
+            call_hint("conv.voice_call", "group_call.voice_call"),
+            idle,
+            false,
+        ),
+        HeaderTool::Video => (
+            crate::icons::VIDEO_CAMERA,
+            call_hint("conv.video_call", "group_call.video_call"),
+            idle,
+            false,
+        ),
+    };
+    ToolLook {
+        icon,
+        label,
+        enabled,
+        active,
+    }
+}
+
+impl HeaderTool {
+    fn action(self) -> ConversationAction {
+        match self {
+            Self::Info => ConversationAction::ToggleInfoPanel,
+            Self::Search => ConversationAction::ToggleSearch,
+            Self::AddMember => ConversationAction::AddMember,
+            Self::Call => ConversationAction::Call,
+            Self::Video => ConversationAction::VideoCall,
+        }
+    }
+}
+
+/// The header's icon buttons, right to left: info panel, search, add member (groups), voice and
+/// video call (not the cloud chat). What does not fit beside the name is in a "more" menu at
+/// their left. The official client's header has thin, 20 px icons.
 fn header_buttons(
     ui: &mut Ui,
     state: &State,
     direct: bool,
-    calls: bool,
+    tools: &HeaderTools,
     restricted: bool,
     chrome: Chrome,
 ) -> Vec<ConversationAction> {
-    use crate::widgets::{paint_panel_toggle, paint_users_plus, thin_glyph, thin_icon_button};
-    let info_open = chrome.info_open;
+    use crate::widgets::{paint_panel_toggle, paint_users_plus};
     let mut actions = Vec::new();
     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-        ui.spacing_mut().item_spacing.x = 3.0;
-        let hint = if info_open {
-            t("conv.hide_info")
-        } else {
-            t("conv.show_info")
-        };
-        if thin_icon_button(ui, 32.0, hint, info_open, &|p, c, color| {
-            paint_panel_toggle(p, c, color);
-        })
-        .clicked()
-        {
-            actions.push(ConversationAction::ToggleInfoPanel);
-        }
-        if !chrome.compact
-            && thin_icon_button(
-                ui,
-                32.0,
-                t("chat.search_hint"),
-                chrome.search_open,
-                &|p, c, color| thin_glyph(p, c, crate::icons::MAGNIFYING_GLASS, 20.0, color),
-            )
-            .clicked()
-        {
-            actions.push(ConversationAction::ToggleSearch);
-        }
-        if !direct
-            && !chrome.compact
-            && thin_icon_button(ui, 32.0, t("info.add_members"), false, &|p, c, color| {
-                paint_users_plus(p, c, 20.0, color);
-            })
-            .clicked()
-        {
-            actions.push(ConversationAction::AddMember);
-        }
-        // A group call goes to the whole group (`docs/re/calls.md` §10).
-        if calls {
-            use crate::widgets::icon_button;
-            let idle = state.call().is_none() && !restricted;
-            let hint = match (idle, direct) {
-                (false, _) if restricted => t("conv.call_admins_only"),
-                (false, _) => t("conv.call_running"),
-                (true, true) => t("conv.voice_call"),
-                (true, false) => t("group_call.voice_call"),
+        ui.spacing_mut().item_spacing.x = TOOL_GAP;
+        for &tool in &tools.shown {
+            let look = tool_look(tool, state, direct, restricted, chrome);
+            let panel = |p: &egui::Painter, c, color| paint_panel_toggle(p, c, color);
+            let users = |p: &egui::Painter, c, color| paint_users_plus(p, c, 20.0, color);
+            let button = match tool {
+                HeaderTool::Info => IconButton::painted(look.label, &panel),
+                HeaderTool::AddMember => IconButton::painted(look.label, &users),
+                HeaderTool::Search => IconButton::new(look.icon, look.label).thin(20.0),
+                HeaderTool::Call | HeaderTool::Video => IconButton::new(look.icon, look.label),
             };
-            if icon_button(ui, crate::icons::PHONE, 32.0, hint, idle, false).clicked() {
-                actions.push(ConversationAction::Call);
-            }
-            let hint = match (idle, direct) {
-                (false, _) if restricted => t("conv.call_admins_only"),
-                (false, _) => t("conv.call_running"),
-                (true, true) => t("conv.video_call"),
-                (true, false) => t("group_call.video_call"),
-            };
-            if icon_button(ui, crate::icons::VIDEO_CAMERA, 32.0, hint, idle, false).clicked() {
-                actions.push(ConversationAction::VideoCall);
+            if button
+                .enabled(look.enabled)
+                .active(look.active)
+                .show(ui)
+                .clicked()
+            {
+                actions.push(tool.action());
             }
         }
+        if tools.more.is_empty() {
+            return;
+        }
+        let more = IconButton::new(crate::icons::DOTS_THREE, t("common.more")).show(ui);
+        // Its own id: the button's changes with the number of buttons before it, which would
+        // close the menu when the window or the input mode changes.
+        let menu = egui::Popup::menu(&more).id(egui::Id::unique("zalor-conv-header-more"));
+        menu.show(|ui| {
+            crate::components::menu_body(ui, |ui| {
+                for &tool in &tools.more {
+                    let look = tool_look(tool, state, direct, restricted, chrome);
+                    let entry = egui::Button::new(format!("{}  {}", look.icon, look.label))
+                        .selected(look.active);
+                    if ui.add_enabled(look.enabled, entry).clicked() {
+                        actions.push(tool.action());
+                        ui.close();
+                    }
+                }
+            });
+        });
     });
     actions
 }
@@ -475,8 +622,8 @@ impl ConversationView {
                     if running {
                         ui.spinner();
                         ui.weak(t("conv.syncing"));
-                    } else if ui
-                        .link(t("conv.sync_phone"))
+                    } else if Button::text(t("conv.sync_phone"))
+                        .show(ui)
                         .on_hover_text(t("chat.sync_phone_tip"))
                         .clicked()
                     {
@@ -737,3 +884,7 @@ impl ConversationView {
         actions
     }
 }
+
+#[cfg(test)]
+#[path = "conversation_size_tests.rs"]
+mod size_tests;

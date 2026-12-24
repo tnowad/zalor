@@ -4,8 +4,11 @@
 use egui::{Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, E2eeStatus, State};
 
+use crate::components::button::Button;
+use crate::components::dialog::{self, Choice, ConfirmDialog};
 use crate::conversation::ConversationAction;
 use crate::i18n::{t, t_dyn};
+use crate::tokens::space;
 use crate::{icons, theme};
 
 /// Paints the lock at `left` (the end of the name), vertically centred on `center_y`, with its
@@ -88,21 +91,18 @@ fn intro(ctx: &egui::Context) -> bool {
         400.0,
         true,
         |ui| {
-            egui::Frame::new()
-                .inner_margin(16.0)
-                .show(ui, |ui| {
-                    for (title, text) in [
-                        ("e2ee.intro_encrypt", "e2ee.intro_encrypt_desc"),
-                        ("e2ee.intro_secure", "e2ee.intro_secure_desc"),
-                        ("e2ee.intro_always", "e2ee.intro_always_desc"),
-                    ] {
-                        ui.strong(t(title));
-                        ui.label(t(text));
-                        ui.add_space(12.0);
-                    }
-                    ui.button(t("e2ee.got_it")).clicked()
-                })
-                .inner
+            dialog::body(ui, |ui| {
+                for (title, text) in [
+                    ("e2ee.intro_encrypt", "e2ee.intro_encrypt_desc"),
+                    ("e2ee.intro_secure", "e2ee.intro_secure_desc"),
+                    ("e2ee.intro_always", "e2ee.intro_always_desc"),
+                ] {
+                    ui.strong(t(title));
+                    ui.label(t(text));
+                    ui.add_space(space::L);
+                }
+                Button::primary(t("e2ee.got_it")).show(ui).clicked()
+            })
         },
     );
     done || closed
@@ -110,59 +110,33 @@ fn intro(ctx: &egui::Context) -> bool {
 
 /// "Turn encryption off to keep sending?": `Some` when answered.
 fn offer(ctx: &egui::Context) -> Option<bool> {
-    let (answer, closed) = crate::modal::show(
-        ctx,
+    let (choice, ()) = ConfirmDialog::new(
         "zalor-e2ee-offer",
         t("e2ee.failed_title"),
-        400.0,
-        true,
-        |ui| {
-            egui::Frame::new()
-                .inner_margin(16.0)
-                .show(ui, |ui| {
-                    ui.label(t("e2ee.failed_desc"));
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        if ui.button(t("common.cancel")).clicked() {
-                            return Some(false);
-                        }
-                        ui.button(t("e2ee.turn_off")).clicked().then_some(true)
-                    })
-                    .inner
-                })
-                .inner
-        },
-    );
-    answer.or(closed.then_some(false))
+        t("e2ee.turn_off"),
+    )
+    .show(ctx, |ui| {
+        ui.label(t("e2ee.failed_desc"));
+    });
+    choice.map(|c| c == Choice::Confirm)
 }
 
 /// The full encrypted group. Returns (create a new group, closed).
 fn group_full(ctx: &egui::Context) -> (bool, bool) {
-    let ((create, close), closed) = crate::modal::show(
-        ctx,
+    let (choice, ()) = ConfirmDialog::new(
         "zalor-e2ee-group-full",
         t("e2ee.group_full_title"),
-        480.0,
-        true,
-        |ui| {
-            egui::Frame::new()
-                .inner_margin(16.0)
-                .show(ui, |ui| {
-                    ui.label(crate::i18n::tf(
-                        "e2ee.group_full_desc",
-                        &[("max", &zalor_model::e2ee::GROUP_MAX_MEMBERS.to_string())],
-                    ));
-                    ui.add_space(12.0);
-                    ui.horizontal(|ui| {
-                        let close = ui.button(t("common.close")).clicked();
-                        (ui.button(t("e2ee.create_group")).clicked(), close)
-                    })
-                    .inner
-                })
-                .inner
-        },
-    );
-    (create, close || closed)
+        t("e2ee.create_group"),
+    )
+    .width(480.0)
+    .cancel_label(t("common.close"))
+    .show(ctx, |ui| {
+        ui.label(crate::i18n::tf(
+            "e2ee.group_full_desc",
+            &[("max", &zalor_model::e2ee::GROUP_MAX_MEMBERS.to_string())],
+        ));
+    });
+    (choice == Some(Choice::Confirm), choice.is_some())
 }
 
 /// The notice strip for a chat this computer cannot take part in yet.
@@ -172,12 +146,12 @@ pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
     };
     let text = t_dyn(text).to_owned();
     egui::Panel::top("zalor-e2ee-notice").show(ui, |ui| {
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(6.0, 2.0);
+            ui.spacing_mut().item_spacing = vec2(space::S, 2.0);
             ui.label(egui::RichText::new(icons::LOCK).color(theme::palette(ui).warn));
             ui.weak(text);
         });
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
     });
 }
