@@ -130,9 +130,8 @@ impl UiApp {
         let list = self.section == Section::Messages && !self.noti_open && !folded;
         let searching = list && self.chat_list.search_open();
         let selecting = list && self.chat_list.selecting();
-        let covered = self.mode.single_pane() && in_messages && state.active().is_some();
-        add(!covered && searching, Layer::ListSearch);
-        add(!covered && selecting, Layer::ListSelect);
+        let conversation = in_messages && state.active().is_some();
+        let beside = conversation && !self.mode.single_pane();
         if let Some(conv) = state.active().filter(|_| in_messages) {
             let composer = self.conversation.composer();
             let text = crate::msg_select::text_mode(ctx);
@@ -147,11 +146,14 @@ impl UiApp {
                 Layer::MultiSelect,
             );
             add(self.conversation.search_open(), Layer::ChatSearch);
+            // Under the details drawer, which covers the list too.
+            add(beside && searching, Layer::ListSearch);
+            add(beside && selecting, Layer::ListSelect);
             add(composer.is_recording(conv), Layer::Recording);
             add(true, Layer::Conversation);
         }
-        add(covered && searching, Layer::ListSearch);
-        add(covered && selecting, Layer::ListSelect);
+        add(!beside && searching, Layer::ListSearch);
+        add(!beside && selecting, Layer::ListSelect);
         add(
             self.noti_open && !folded && matches!(self.section, Section::Messages | Section::Todo),
             Layer::Notifications,
@@ -622,6 +624,14 @@ pub(super) mod tests {
             assert_eq!(s.layers(), order, "{width}");
             s.back();
             assert_eq!(s.layers(), order[1..]);
+            if width >= 600.0 {
+                // The drawer covers the list as well.
+                select_in_list(&mut s);
+                s.rig.app.info_drawer = true;
+                s.settle();
+                let under = [Layer::Details, Layer::ListSelect, Layer::Conversation];
+                assert_eq!(s.layers(), under);
+            }
         }
     }
 
