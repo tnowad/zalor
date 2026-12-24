@@ -65,6 +65,7 @@ pub fn show_with<T>(
     };
     let margin = if sheet { 0.0 } else { MARGIN };
     let max_body = (screen.height() - 2.0 * margin - header_height).max(120.0);
+    note_drawn(ctx, Id::unique(id));
     let response = egui::Modal::new(Id::unique(id))
         .backdrop_color(p.scrim)
         .frame(frame)
@@ -119,6 +120,41 @@ pub fn show_with<T>(
         });
     let closed = close_button || (closable && response.should_close());
     (response.inner, closed)
+}
+
+/// The modals drawn in the latest pass.
+#[derive(Clone, Default)]
+struct Drawn {
+    pass: u64,
+    ids: Vec<Id>,
+}
+
+fn drawn_id() -> Id {
+    Id::unique("zalor-modals-drawn")
+}
+
+fn note_drawn(ctx: &Context, id: Id) {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data_mut(|d| {
+        let drawn = d.get_temp_mut_or_default::<Drawn>(drawn_id());
+        if drawn.pass != pass {
+            drawn.pass = pass;
+            drawn.ids.clear();
+        }
+        if !drawn.ids.contains(&id) {
+            drawn.ids.push(id);
+        }
+    });
+}
+
+/// The modals on screen: those of this pass, or between passes of the last one. egui only
+/// tells the topmost.
+pub(crate) fn drawn(ctx: &Context) -> Vec<Id> {
+    let pass = ctx.cumulative_pass_nr();
+    ctx.data(|d| d.get_temp::<Drawn>(drawn_id()))
+        .filter(|drawn| drawn.pass + 1 >= pass)
+        .map(|drawn| drawn.ids)
+        .unwrap_or_default()
 }
 
 /// Distance of the × button's centre from the card's top and right edges.

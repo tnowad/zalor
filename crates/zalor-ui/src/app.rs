@@ -100,6 +100,8 @@ impl WindowSpec {
 }
 
 mod back;
+#[cfg(any(target_arch = "wasm32", test))]
+pub(crate) use back::Layer;
 pub(crate) use back::plain_escape;
 #[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 pub(crate) use back::{Back, escape_key};
@@ -2622,7 +2624,7 @@ mod tests {
         pub(super) app: UiApp,
         pub(super) events: EventSink,
         rx: mpsc::Receiver<ClientEvent>,
-        commands: mpsc::Receiver<Command>,
+        pub(super) commands: mpsc::Receiver<Command>,
     }
 
     impl Rig {
@@ -2750,7 +2752,6 @@ mod tests {
         assert_eq!(rig.app.model().lock().state().active(), Some(&a));
     }
 
-    /// Back over a media viewer is Escape, which closes it: the chat under it stays.
     fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
         commands
             .try_iter()

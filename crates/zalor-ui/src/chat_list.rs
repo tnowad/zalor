@@ -83,6 +83,8 @@ pub struct ChatList {
     )>,
     /// Put the cursor in the search field on the next frame ([`ChatList::focus_search`]).
     focus_search: bool,
+    /// The search field's id, to take the focus from it.
+    search_field: Option<egui::Id>,
     /// Where the search row was drawn last frame (the banners must stay clear of it).
     header_rect: Option<Rect>,
     /// Mute choices made in a row's right-click menu, until the window takes them.
@@ -178,6 +180,7 @@ impl ChatList {
                     .style(FieldStyle::Filled)
                     .show(ui);
                 self.search_focused = field.has_focus();
+                self.search_field = Some(field.id);
                 if std::mem::take(&mut self.focus_search) {
                     field.request_focus();
                 }
@@ -218,6 +221,36 @@ impl ChatList {
     #[cfg(test)]
     pub(crate) fn header_rect(&self) -> Rect {
         self.header_rect.unwrap_or(Rect::NOTHING)
+    }
+
+    /// Whether the list is searching: text in the field, or the cursor in it.
+    pub(crate) fn search_open(&self) -> bool {
+        !self.search.is_empty() || self.search_focused
+    }
+
+    /// Empties the search field and takes the cursor out of it.
+    pub(crate) fn close_search(&mut self, ctx: &egui::Context) {
+        self.search.clear();
+        self.search_focused = false;
+        self.focus_search = false;
+        self.chips_held = false;
+        if let Some(id) = self.search_field {
+            ctx.memory_mut(|m| m.surrender_focus(id));
+        }
+    }
+
+    /// Whether several conversations are being picked.
+    pub(crate) fn selecting(&self) -> bool {
+        self.select.active()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn start_selection(&mut self, conv: ConvId) {
+        self.select.start(conv);
+    }
+
+    pub(crate) fn end_selection(&mut self) {
+        self.select.cancel();
     }
 
     /// Whether the search field has text: the window then shows the results in Messages.

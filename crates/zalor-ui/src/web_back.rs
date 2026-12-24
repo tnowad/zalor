@@ -5,7 +5,7 @@
 use std::cell::{Cell, OnceCell};
 use std::rc::Rc;
 
-use crate::app::{Back, UiApp};
+use crate::app::{Back, Layer, UiApp};
 
 /// Passes without input or a change before the app is read or popped: egui still counts a closed
 /// modal as open in the pass after.
@@ -47,6 +47,8 @@ pub(crate) struct Driver {
     depth: u32,
     quiet: u8,
     reported: Option<u32>,
+    /// What was open when Back was last answered by Escape.
+    escaped: Option<Vec<Layer>>,
 }
 
 impl Driver {
@@ -58,6 +60,7 @@ impl Driver {
             depth: 0,
             quiet: 0,
             reported: None,
+            escaped: None,
         }
     }
 
@@ -86,15 +89,29 @@ impl Driver {
             // The page is one entry short now: tell it the depth again even when it is the
             // same, as with one dialog over another, which count as one level.
             self.reported = None;
+            let open = app.layers(ctx);
+            self.escaped = None;
             if app.back(ctx) == Back::Escape {
+                self.escaped = Some(open);
                 raw_input
                     .events
                     .extend([true, false].map(crate::app::escape_key));
             }
             ctx.request_repaint();
-        } else if self.reported != Some(depth) {
-            self.reported = Some(depth);
-            (self.back.0.on_depth)(depth);
+        } else {
+            // A dialog that Escape does not close (an incoming call, a session that expired):
+            // adding its entry again would keep the user from ever leaving the page.
+            if self
+                .escaped
+                .take()
+                .is_some_and(|open| open == app.layers(ctx))
+            {
+                self.reported = Some(depth);
+            }
+            if self.reported != Some(depth) {
+                self.reported = Some(depth);
+                (self.back.0.on_depth)(depth);
+            }
         }
     }
 }

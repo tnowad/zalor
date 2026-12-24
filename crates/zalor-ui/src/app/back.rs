@@ -31,6 +31,8 @@ pub(crate) enum Layer {
     Dialog,
     /// The photo or video viewer.
     Viewer,
+    /// A call's stage over the whole window: Back gives the window back, the call goes on.
+    CallStage,
     /// The details drawer (a page of its own on a phone). Above the conversation's own modes:
     /// it covers them.
     Details,
@@ -39,6 +41,10 @@ pub(crate) enum Layer {
     SelectText,
     MultiSelect,
     ChatSearch,
+    /// The chat list's search, and picking several chats in it. Above the conversation while
+    /// the list shows beside it, below it when the conversation covers the list.
+    ListSearch,
+    ListSelect,
     /// A voice message being recorded: Back asks before discarding it.
     Recording,
     Conversation,
@@ -94,11 +100,15 @@ impl UiApp {
         add(egui::Popup::is_any_open(ctx), Layer::Menu);
         // The details drawer is a modal too, but has its own place.
         let drawer = egui::Id::unique("zalor-info-drawer");
-        add(
-            ctx.memory(egui::Memory::top_modal_layer)
-                .is_some_and(|l| l.id != drawer),
-            Layer::Dialog,
-        );
+        if ctx
+            .memory(egui::Memory::top_modal_layer)
+            .is_some_and(|l| l.id != drawer)
+        {
+            // One over another: each takes its own Back.
+            for _ in 0..crate::modal::drawn(ctx).len().max(1) {
+                add(true, Layer::Dialog);
+            }
+        }
         let viewer = crate::image_viewer::is_open(ctx);
         #[cfg(not(target_arch = "wasm32"))]
         let viewer = viewer || crate::video_viewer::is_open();
@@ -114,6 +124,15 @@ impl UiApp {
             self.section,
             Section::Messages | Section::Starred | Section::Todo
         );
+        add(self.video.takes_window(state.call()), Layer::CallStage);
+        // The list is in the left column, which a wide window may have folded away.
+        let folded = self.prefs.sidebar_collapsed && !self.mode.single_pane();
+        let list = self.section == Section::Messages && !self.noti_open && !folded;
+        let searching = list && self.chat_list.search_open();
+        let selecting = list && self.chat_list.selecting();
+        let covered = self.mode.single_pane() && in_messages && state.active().is_some();
+        add(!covered && searching, Layer::ListSearch);
+        add(!covered && selecting, Layer::ListSelect);
         if let Some(conv) = state.active().filter(|_| in_messages) {
             let composer = self.conversation.composer();
             let text = crate::msg_select::text_mode(ctx);
@@ -131,8 +150,8 @@ impl UiApp {
             add(composer.is_recording(conv), Layer::Recording);
             add(true, Layer::Conversation);
         }
-        // The list is in the left column, which a wide window may have folded away.
-        let folded = self.prefs.sidebar_collapsed && !self.mode.single_pane();
+        add(covered && searching, Layer::ListSearch);
+        add(covered && selecting, Layer::ListSelect);
         add(
             self.noti_open && !folded && matches!(self.section, Section::Messages | Section::Todo),
             Layer::Notifications,
@@ -155,11 +174,14 @@ impl UiApp {
         match top {
             Layer::Dialog | Layer::Viewer => return Back::Escape,
             Layer::Menu => egui::Popup::close_all(ctx),
+            Layer::CallStage => self.video.leave_window(ctx),
             Layer::Details => self.info_drawer = false,
             Layer::Picker => self.conversation.composer_mut().close_picker(),
             Layer::SelectText => crate::msg_select::end_text(ctx),
             Layer::MultiSelect => crate::msg_select::cancel(ctx),
             Layer::ChatSearch => self.conversation.close_search(),
+            Layer::ListSearch => self.chat_list.close_search(ctx),
+            Layer::ListSelect => self.chat_list.end_selection(),
             Layer::Recording => self.conversation.composer_mut().ask_discard_recording(),
             Layer::Conversation => self.model.lock().state_mut().close_conversation(),
             Layer::Notifications => self.noti_open = false,
@@ -171,7 +193,7 @@ impl UiApp {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use std::cell::RefCell;
     use std::rc::Rc;
 
@@ -183,19 +205,19 @@ mod tests {
     use super::super::tests::Rig;
     use super::*;
 
-    const CONV: &str = "g";
+    pub(in crate::app) const CONV: &str = "g";
 
     /// The app on screen, signed in, with a group chat of one message.
-    struct Screen {
-        rig: Rig,
-        ctx: egui::Context,
+    pub(in crate::app) struct Screen {
+        pub rig: Rig,
+        pub ctx: egui::Context,
         size: egui::Vec2,
         time: f64,
         output: egui::FullOutput,
     }
 
     impl Screen {
-        fn new(width: f32) -> Self {
+        pub(in crate::app) fn new(width: f32) -> Self {
             let rig = Rig::new();
             rig.signed_in();
             let conv = ConvId::new(CONV);
@@ -240,13 +262,13 @@ mod tests {
             screen
         }
 
-        fn with_chat(width: f32) -> Self {
+        pub(in crate::app) fn with_chat(width: f32) -> Self {
             let mut screen = Self::new(width);
             screen.open_chat();
             screen
         }
 
-        fn open_chat(&mut self) {
+        pub(in crate::app) fn open_chat(&mut self) {
             let conv = ConvId::new(CONV);
             self.rig
                 .app
@@ -257,7 +279,7 @@ mod tests {
             self.settle();
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
+        pub(in crate::app) fn frame(&mut self, events: Vec<egui::Event>) {
             self.rig.pump();
             self.time += 0.05;
             let input = egui::RawInput {
@@ -271,13 +293,13 @@ mod tests {
             self.output.textures_delta.clear();
         }
 
-        fn settle(&mut self) {
+        pub(in crate::app) fn settle(&mut self) {
             for _ in 0..3 {
                 self.frame(Vec::new());
             }
         }
 
-        fn click(&mut self, glyph: &str) {
+        pub(in crate::app) fn click(&mut self, glyph: &str) {
             fn find(shape: &egui::Shape, glyph: &str) -> Option<egui::Pos2> {
                 match shape {
                     egui::Shape::Text(t) if t.galley.text() == glyph => {
@@ -305,29 +327,29 @@ mod tests {
             self.settle();
         }
 
-        fn type_message(&mut self, text: &str) {
+        pub(in crate::app) fn type_message(&mut self, text: &str) {
             crate::composer::request_prefill(&self.ctx, ConvId::new(CONV), String::new());
             self.settle();
             self.frame(vec![egui::Event::Text(text.to_owned())]);
             self.settle();
         }
 
-        fn message(&mut self) -> u64 {
+        pub(in crate::app) fn message(&mut self) -> u64 {
             let model = self.rig.app.model().lock();
             let window = model.state().messages(&ConvId::new(CONV));
             window.and_then(|w| w.iter().next()).expect("a message").uid
         }
 
-        fn layers(&self) -> Vec<Layer> {
+        pub(in crate::app) fn layers(&self) -> Vec<Layer> {
             self.rig.app.layers(&self.ctx)
         }
 
-        fn depth(&self) -> u32 {
+        pub(in crate::app) fn depth(&self) -> u32 {
             self.rig.app.back_depth(&self.ctx)
         }
 
         /// Back as `android.rs` and `web_back.rs` do it.
-        fn back(&mut self) -> Back {
+        pub(in crate::app) fn back(&mut self) -> Back {
             let back = self.rig.app.back(&self.ctx);
             if back == Back::Escape {
                 self.frame([true, false].map(escape_key).to_vec());
@@ -336,7 +358,7 @@ mod tests {
             back
         }
 
-        fn chat_open(&self) -> bool {
+        pub(in crate::app) fn chat_open(&self) -> bool {
             self.rig.app.model().lock().state().active().is_some()
         }
     }
@@ -370,7 +392,7 @@ mod tests {
         crate::msg_select::begin(&screen.ctx, CONV, uid);
     }
 
-    fn record(screen: &mut Screen) {
+    pub(in crate::app) fn record(screen: &mut Screen) {
         let composer = screen.rig.app.conversation.composer_mut();
         composer.record_for_test(&ConvId::new(CONV));
     }
@@ -517,6 +539,124 @@ mod tests {
         pass(&mut s);
         assert!(heard.borrow().len() > before.len());
         assert_eq!(heard.borrow().last(), Some(&1));
+    }
+
+    fn click_text_dialog(s: &mut Screen) {
+        forward(s);
+        s.settle();
+    }
+
+    /// Two dialogs are two levels, and each Back closes one.
+    #[test]
+    fn stacked_dialogs_are_a_level_each() {
+        let mut s = Screen::with_chat(1000.0);
+        settings_dialog(&mut s);
+        click_text_dialog(&mut s);
+        let two = [Layer::Dialog, Layer::Dialog, Layer::Conversation];
+        assert_eq!(s.layers(), two);
+        assert_eq!(s.depth(), 3);
+        assert_eq!(s.back(), Back::Escape);
+        assert_eq!(s.layers(), two[1..]);
+        assert_eq!(s.back(), Back::Escape);
+        assert_eq!(s.layers(), [Layer::Conversation]);
+    }
+
+    /// A call's stage takes the window: Back gives the window back and the call goes on.
+    #[test]
+    fn back_leaves_the_call_stage_without_hanging_up() {
+        for width in [360.0, 1000.0] {
+            let mut s = Screen::with_chat(width);
+            s.rig.events.send(ClientEvent::CallStarted {
+                call_id: 5,
+                conv: ConvId::new(CONV),
+                peer: UserId::new("lan"),
+                video: true,
+            });
+            s.settle();
+            let _ = s.rig.commands.try_iter().count();
+            assert_eq!(s.layers(), [Layer::CallStage, Layer::Conversation]);
+            assert_eq!(s.back(), Back::Done);
+            assert_eq!(s.layers(), [Layer::Conversation], "{width}");
+            assert!(s.rig.app.model().lock().state().call().is_some());
+            let hung_up = s
+                .rig
+                .commands
+                .try_iter()
+                .any(|c| matches!(c, zalor_model::Command::Call(_)));
+            assert!(!hung_up);
+        }
+    }
+
+    fn select_in_list(s: &mut Screen) {
+        s.rig.app.chat_list.start_selection(ConvId::new(CONV));
+        s.settle();
+    }
+
+    fn search_the_list(s: &mut Screen) {
+        s.rig.app.focus_search();
+        s.settle();
+        s.frame(vec![egui::Event::Text("Nh".to_owned())]);
+        s.settle();
+    }
+
+    /// The list's search and selection are levels, also with a chat beside or over the list.
+    #[test]
+    fn back_ends_the_list_search_and_selection() {
+        for width in [360.0, 1000.0] {
+            let mut s = Screen::new(width);
+            select_in_list(&mut s);
+            search_the_list(&mut s);
+            assert_eq!(s.layers(), [Layer::ListSearch, Layer::ListSelect]);
+            assert_eq!(s.back(), Back::Done);
+            assert_eq!(s.layers(), [Layer::ListSelect], "{width}");
+            assert_eq!(s.back(), Back::Done);
+            assert_eq!((s.depth(), s.back()), (0, Back::Leave));
+
+            select_in_list(&mut s);
+            s.open_chat();
+            let order = if width < 600.0 {
+                [Layer::Conversation, Layer::ListSelect]
+            } else {
+                [Layer::ListSelect, Layer::Conversation]
+            };
+            assert_eq!(s.layers(), order, "{width}");
+            s.back();
+            assert_eq!(s.layers(), order[1..]);
+        }
+    }
+
+    /// An incoming call's prompt ignores Escape. The page must not be given its entry back after
+    /// each Back, or it could never be left.
+    #[test]
+    fn a_dialog_that_stays_does_not_hold_the_page() {
+        let mut s = Screen::new(1000.0);
+        let heard = Rc::new(RefCell::new(Vec::new()));
+        let sink = Rc::clone(&heard);
+        let web = crate::web_back::WebBack::new(move |d| sink.borrow_mut().push(d));
+        let mut driver = crate::web_back::Driver::new(web.clone(), &s.ctx);
+        let mut pass = |s: &mut Screen| {
+            for _ in 0..8 {
+                let mut input = egui::RawInput::default();
+                driver.before_pass(&mut s.rig.app, &s.ctx, &mut input);
+                let events = std::mem::take(&mut input.events);
+                s.frame(events);
+            }
+        };
+        s.rig.events.send(ClientEvent::CallIncoming {
+            call_id: 9,
+            conv: ConvId::new(CONV),
+            peer: UserId::new("lan"),
+            peer_name: "Lan".into(),
+            video: false,
+        });
+        s.settle();
+        pass(&mut s);
+        assert_eq!(heard.borrow().last(), Some(&1));
+        let told = heard.borrow().len();
+        web.request();
+        pass(&mut s);
+        assert_eq!(s.layers(), [Layer::Dialog], "the prompt stays");
+        assert_eq!(heard.borrow().len(), told, "no new entry");
     }
 
     /// The settings dialog, as the rail opens it.
