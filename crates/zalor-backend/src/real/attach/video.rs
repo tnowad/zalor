@@ -5,8 +5,8 @@
 //! `forward` with `msgType` 5 and `msgInfo {videoUrl, thumbUrl, duration, width, height, fileSize,
 //! title}`. The calls are unverified on the wire.
 //!
-//! A video that cannot go out as one falls back to a file message (the previous behaviour): an
-//! encrypted chat, a file that is not an H.264 MP4 or MOV the player could open, one whose first
+//! A video that cannot go out as one falls back to a file message (the previous behaviour): a
+//! file that is not an H.264 MP4 or MOV the player could open, one whose first
 //! picture cannot be decoded, or a memory source.
 //!
 //! Either way the video goes without its location and device details
@@ -19,8 +19,10 @@ use std::sync::Arc;
 use image::DynamicImage;
 use zalo_client::Transport;
 use zalo_client::api::upload::{
-    CHUNK_SIZE, CancelToken, Dest, SendVideo, UploadJob, UploadKind, Uploaded, VIDEO_MAX_BYTES,
+    CHUNK_SIZE, CancelToken, Dest, SendVideo, UploadData, UploadJob, UploadKind, Uploaded,
+    VIDEO_MAX_BYTES,
 };
+use zalo_e2ee::outgoing::Forward;
 use zalor_model::{AttachEvent, ClientEvent, ConvId, MediaSource, OutgoingItem};
 use zalor_video::Clip;
 
@@ -75,7 +77,7 @@ pub(super) async fn send_videos<T: Transport + 'static>(
     }
 }
 
-async fn send_one<T: Transport + 'static>(
+pub(super) async fn send_one<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     item: &OutgoingItem,
@@ -91,22 +93,19 @@ async fn send_one<T: Transport + 'static>(
         // `send_one_file` words the refusal.
         return send_one_file(live, conv, item, cancel, true).await;
     }
-    let encrypted = super::super::e2ee::attach::encrypted(live, &dest);
     // A HEIC picture or a 3GP also comes this way, to be cleaned: neither is a video message.
     let video_name = path.extension().and_then(|e| e.to_str()).is_some_and(|e| {
         ["mp4", "mov", "m4v"]
             .iter()
             .any(|v| e.eq_ignore_ascii_case(v))
     });
-    let prepared = if encrypted {
-        Err("an encrypted chat".to_owned())
-    } else if !video_name {
-        Err("not a video message's container".to_owned())
-    } else {
+    let prepared = if video_name {
         let p = path.clone();
         tokio::task::spawn_blocking(move || prepare(&p, cover_ms))
             .await
             .unwrap_or_else(|e| Err(e.to_string()))
+    } else {
+        Err("not a video message's container".to_owned())
     };
     let prepared = match prepared {
         Ok(p) => p,
@@ -115,9 +114,13 @@ async fn send_one<T: Transport + 'static>(
             return send_one_file(live, conv, item, cancel, true).await;
         }
     };
+    // Cleaned before either way out: encrypted or not, it goes without those details.
     let data = cleaned(read_source(&item.source).await?).await?;
     let name = item.source.name();
-    let video_url = upload_video(live, conv, item, &dest, &name, data, cancel).await?;
+    if super::super::e2ee::attach::encrypted(live, &dest) {
+        return send_encrypted(live, conv, item, &dest, data, prepared, cancel).await;
+    }
+    let video_url = upload_video(live, conv, item, &dest, &name, data.into(), cancel).await?;
     let thumb_url = upload_poster(live, item, &dest, prepared.poster_jpeg, cancel).await?;
     // The optimistic row plays and shows its poster from now on.
     live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
@@ -151,13 +154,66 @@ async fn send_one<T: Transport + 'static>(
     })
 }
 
+/// A video message of an encrypted chat: video and poster are encrypted and uploaded, then
+/// sent as PC forwards a video. As PC, the video's upload does not say `isE2EE` although what
+/// goes up is ciphertext. **Unverified.**
+async fn send_encrypted<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    item: &OutgoingItem,
+    dest: &Dest,
+    data: Arc<[u8]>,
+    prepared: Prepared,
+    cancel: &CancelToken,
+) -> Result<Outcome, String> {
+    use super::super::e2ee::attach;
+
+    let video = attach::encrypt_to_disk(live, attach::Plain::Bytes(data), cancel).await?;
+    let name = attach::upload_name("video", &item.source.name());
+    let url = upload_video(live, conv, item, dest, &name, video.data, cancel).await?;
+    let video_url = attach::keyed_url(&url, &video.key);
+    let id = client_id(item.local_id);
+    let thumb_url = attach::upload_preview(
+        live,
+        dest,
+        UploadKind::VideoThumb,
+        id,
+        &prepared.poster_jpeg,
+        cancel,
+    )
+    .await?;
+    if cancel.is_cancelled() {
+        return Err("cancelled".into());
+    }
+    live.emit(ClientEvent::Attach(AttachEvent::PhotoUploaded {
+        conv: conv.clone(),
+        local_id: item.local_id,
+        url: video_url.clone(),
+        thumb_url: thumb_url.clone(),
+        full_url: String::new(),
+    }));
+    let what = Forward::Video {
+        title: String::new(),
+        video_url,
+        thumb_url,
+        width: prepared.width,
+        height: prepared.height,
+        duration_ms: prepared.duration_ms,
+        size: video.size,
+    };
+    let sent = attach::send_forward(live, dest, id, what).await?;
+    Ok(Outcome {
+        msg_id: Some(sent.as_str().to_owned()),
+    })
+}
+
 async fn upload_video<T: Transport + 'static>(
     live: &Live<T>,
     conv: &ConvId,
     item: &OutgoingItem,
     dest: &Dest,
     name: &str,
-    data: Arc<[u8]>,
+    data: UploadData,
     cancel: &CancelToken,
 ) -> Result<String, String> {
     let job = UploadJob {

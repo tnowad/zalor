@@ -39,7 +39,7 @@ mod video;
 /// The uploads of the signed-in account: the control router and the cancel switches.
 #[derive(Default)]
 pub(super) struct Attachments {
-    hub: DoneHub,
+    pub(super) hub: DoneHub,
     cancels: Mutex<HashMap<LocalId, CancelToken>>,
 }
 
@@ -162,6 +162,8 @@ fn client_id(local_id: LocalId) -> i64 {
     // The model's local ids are millisecond timestamps, the shape of Zalo's clientId.
     i64::try_from(local_id.0).unwrap_or(i64::MAX)
 }
+
+use super::e2ee::attach::Plain;
 
 /// Reads a source's bytes off the runtime.
 async fn read_source(source: &MediaSource) -> Result<Arc<[u8]>, String> {
@@ -349,23 +351,33 @@ async fn send_one_photo<T: Transport + 'static>(
         CHUNK_SIZE,
         album.is_some(),
     );
-    // Never send what cannot be encrypted into an encrypted group.
-    if dest.group && super::e2ee::attach::encrypted(live, dest) {
-        return Err(super::e2ee::attach::NO_GROUP_MEDIA.into());
-    }
-    // An E2EE chat: the photo is encrypted before upload (docs/re/e2ee.md §5.4).
-    let e2ee_peer = super::e2ee::attach::peer(live, dest);
-    let (data, key) = if e2ee_peer.is_some() {
-        let (c, k) = super::e2ee::attach::encrypt_file(&p.data);
+    // An encrypted chat: the photo and a thumbnail of it are encrypted before upload
+    // (docs/re/e2ee.md §5.4).
+    let encrypted = super::e2ee::attach::encrypted(live, dest);
+    let thumb = if encrypted && !p.gif {
+        let full = p.data.clone();
+        tokio::task::spawn_blocking(move || photo::thumbnail(&full))
+            .await
+            .ok()
+            .flatten()
+    } else {
+        None
+    };
+    let (data, key) = if encrypted {
+        let (c, k) = super::e2ee::attach::encrypt_bytes(&p.data);
         (c, Some(k))
     } else {
         (p.data, None)
     };
     let job = UploadJob {
-        e2ee: e2ee_peer.is_some(),
+        e2ee: encrypted,
         kind: UploadKind::Photo,
         dest: dest.clone(),
-        file_name: p.file_name,
+        file_name: if encrypted {
+            super::e2ee::attach::upload_name("photo", &p.file_name)
+        } else {
+            p.file_name
+        },
         client_id: client_id(item.local_id),
         data: data.into(),
         chunk_size: CHUNK_SIZE,
@@ -392,7 +404,25 @@ async fn send_one_photo<T: Transport + 'static>(
         urls.file_size,
         urls.hd_size,
     );
-    if let (Some(peer), Some(key)) = (&e2ee_peer, &key) {
+    if let Some(key) = &key {
+        // Without its own thumbnail the message's thumbnail is the photo itself.
+        let thumb_url = match thumb {
+            Some(jpeg) => super::e2ee::attach::upload_preview(
+                live,
+                dest,
+                UploadKind::PhotoThumb,
+                job.client_id,
+                &jpeg,
+                cancel,
+            )
+            .await
+            .inspect_err(|e| log::warn!("a thumbnail was not uploaded: {e}"))
+            .ok(),
+            None => None,
+        };
+        if cancel.is_cancelled() {
+            return Err("cancelled".into());
+        }
         let photo = super::e2ee::attach::UploadedPhoto {
             conv,
             local_id: item.local_id,
@@ -402,8 +432,9 @@ async fn send_one_photo<T: Transport + 'static>(
             height: p.height,
             urls: &urls,
             key,
+            thumb_url,
         };
-        let id = super::e2ee::attach::send_photo(live, peer, photo).await?;
+        let id = super::e2ee::attach::send_photo(live, dest, photo).await?;
         return Ok(Outcome {
             msg_id: Some(id.as_str().to_owned()),
         });
@@ -464,9 +495,10 @@ async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, it
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
         if super::e2ee::attach::encrypted(&live, &dest) {
-            return Err(
-                "voice messages in end-to-end encrypted chats are not supported yet".into(),
-            );
+            let token = live.attachments.start(item.local_id);
+            let sent = send_voice_encrypted(&live, &conv, &dest, &item, &token).await;
+            live.attachments.finish(item.local_id);
+            return sent;
         }
         let data = read_source(&item.source).await?;
         super::e2ee::attach::still_plain(&live, &conv)?;
@@ -489,6 +521,100 @@ async fn send_voice<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, it
     }
     .await;
     report(&live, &conv, item.local_id, result);
+}
+
+/// A voice message of an encrypted chat: the recording is encrypted and uploaded as a file,
+/// then sent as PC forwards a voice message (PC has no encrypted send of a new recording of
+/// its own). **Unverified.**
+async fn send_voice_encrypted<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    dest: &Dest,
+    item: &OutgoingItem,
+    cancel: &CancelToken,
+) -> Result<Outcome, String> {
+    let (data, key) = super::e2ee::attach::encrypt_bytes(&read_source(&item.source).await?);
+    let job = UploadJob {
+        e2ee: true,
+        kind: UploadKind::File,
+        dest: dest.clone(),
+        file_name: super::e2ee::attach::upload_name("voice", &item.source.name()),
+        client_id: client_id(item.local_id),
+        data: data.into(),
+        chunk_size: CHUNK_SIZE,
+    };
+    let uploaded = upload::upload(
+        &live.api,
+        &live.codec,
+        &live.attachments.hub,
+        &job,
+        cancel,
+        progress(live, conv, item.local_id),
+    )
+    .await
+    .map_err(|e| error_text(&e))?;
+    let Uploaded::File { url, .. } = uploaded else {
+        return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
+    };
+    if url.is_empty() {
+        return Err("the upload answered without a link".into());
+    }
+    let what = zalo_e2ee::outgoing::Forward::Voice {
+        voice_url: super::e2ee::attach::keyed_url(&url, &key),
+    };
+    let id = super::e2ee::attach::send_forward(live, dest, job.client_id, what).await?;
+    Ok(Outcome {
+        msg_id: Some(id.as_str().to_owned()),
+    })
+}
+
+/// What [`resend`] sends.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(in crate::real) enum Resend {
+    Photo,
+    File,
+    Video,
+    Voice,
+}
+
+/// Sends the file at `path` to `conv` as a new message of `kind`, with no optimistic row: a
+/// forward into an encrypted chat.
+pub(in crate::real) async fn resend<T: Transport + 'static>(
+    live: &Live<T>,
+    conv: &ConvId,
+    path: &Path,
+    kind: Resend,
+) -> Result<String, String> {
+    let dest = dest(conv).ok_or("unknown conversation")?;
+    let item = OutgoingItem {
+        local_id: LocalId(u64::try_from(map::now().millis()).unwrap_or_default()),
+        source: MediaSource::Path(path.to_owned()),
+        size: file_len(path),
+    };
+    let token = live.attachments.start(item.local_id);
+    let sent = match kind {
+        Resend::Photo => match read_source(&item.source).await {
+            Ok(bytes) => {
+                let name = item.source.name();
+                let prepared =
+                    tokio::task::spawn_blocking(move || photo::prepare(&bytes, &name, true))
+                        .await
+                        .unwrap_or_else(|e| Err(e.to_string()));
+                match prepared {
+                    Ok(p) => send_one_photo(live, conv, &dest, &item, p, None, &token).await,
+                    Err(e) => Err(e),
+                }
+            }
+            Err(e) => Err(e),
+        },
+        Resend::File => send_one_file(live, conv, &item, &token, false).await,
+        Resend::Video => video::send_one(live, conv, &item, 0, &token).await,
+        Resend::Voice => send_voice_encrypted(live, conv, &dest, &item, &token).await,
+    };
+    live.attachments.finish(item.local_id);
+    sent?
+        .msg_id
+        .ok_or_else(|| zalor_ui::i18n::t("err.no_message_id").to_owned())
 }
 
 /// Why a file cannot be sent before uploading it, per the PC defaults.
@@ -520,10 +646,12 @@ async fn send_one_file<T: Transport + 'static>(
     video: bool,
 ) -> Result<Outcome, String> {
     let dest = dest(conv).ok_or("unknown conversation")?;
+    // An encrypted chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
+    let encrypted = super::e2ee::attach::encrypted(live, &dest);
     let mut name = item.source.name();
     // A folder goes zipped, with what its message says about it.
     let mut folder_info = None;
-    let data = match &item.source {
+    let plain = match &item.source {
         MediaSource::Path(p) if p.is_dir() => {
             let p = p.clone();
             let zipped = tokio::task::spawn_blocking(move || folder::zip(&p))
@@ -531,46 +659,66 @@ async fn send_one_file<T: Transport + 'static>(
                 .map_err(|e| e.to_string())??;
             name = zipped.name;
             folder_info = Some(zipped.info);
-            zipped.data.into()
+            Plain::Bytes(zipped.data.into())
         }
         MediaSource::Path(p) => {
             if let Some(why) = file_refusal(&name, file_len(p)) {
                 return Err(why);
             }
-            read_source(&item.source).await?
+            if encrypted {
+                // Encrypted a piece at a time, never whole in memory.
+                Plain::Path(p.clone())
+            } else {
+                Plain::Bytes(read_source(&item.source).await?)
+            }
         }
-        MediaSource::Bytes { .. } => read_source(&item.source).await?,
+        MediaSource::Bytes { data, .. } => Plain::Bytes(data.clone()),
     };
-    if let Some(why) = file_refusal(&name, data.len() as u64) {
+    let size = match &plain {
+        Plain::Bytes(b) => b.len() as u64,
+        Plain::Path(p) => file_len(p),
+    };
+    if let Some(why) = file_refusal(&name, size) {
         return Err(why);
     }
-    // Picked as a video and going as a file: cleaned all the same.
-    let data = if video { cleaned(data).await? } else { data };
-    let checksum = {
-        let data = data.clone();
-        tokio::task::spawn_blocking(move || upload::md5_hex(&data))
-            .await
-            .map_err(|e| e.to_string())?
-    };
-    // Never send what cannot be encrypted into an encrypted group.
-    if dest.group && super::e2ee::attach::encrypted(live, &dest) {
-        return Err(super::e2ee::attach::NO_GROUP_MEDIA.into());
-    }
-    // An E2EE chat: the file is encrypted before upload (docs/re/e2ee.md §5.4).
-    let e2ee_peer = super::e2ee::attach::peer(live, &dest);
-    let plain_size = data.len() as u64;
-    let (data, key) = if e2ee_peer.is_some() {
-        let (c, k) = super::e2ee::attach::encrypt_file(&data);
-        (c.into(), Some(k))
+    // Picked as a video and going as a file: cleaned all the same, before anything is made of
+    // it (a checksum, the ciphertext, the upload).
+    let (plain, size) = if video {
+        let data = match plain {
+            Plain::Bytes(data) => data,
+            Plain::Path(_) => read_source(&item.source).await?,
+        };
+        let data = cleaned(data).await?;
+        let size = data.len() as u64;
+        (Plain::Bytes(data), size)
     } else {
-        (data, None)
+        (plain, size)
+    };
+    let (data, key, checksum, plain_size) = if encrypted {
+        let e = super::e2ee::attach::encrypt_to_disk(live, plain, cancel).await?;
+        (e.data, Some(e.key), e.md5, e.size)
+    } else {
+        let Plain::Bytes(data) = plain else {
+            return Err("the file was not read".into());
+        };
+        let checksum = {
+            let data = data.clone();
+            tokio::task::spawn_blocking(move || upload::md5_hex(&data))
+                .await
+                .map_err(|e| e.to_string())?
+        };
+        (data.into(), None, checksum, size)
     };
     // PC normalizes the name to NFC; names from the file system are left as they are here.
     let job = UploadJob {
-        e2ee: e2ee_peer.is_some(),
+        e2ee: encrypted,
         kind: UploadKind::File,
         dest: dest.clone(),
-        file_name: name.clone(),
+        file_name: if encrypted {
+            super::e2ee::attach::upload_name("file", &name)
+        } else {
+            name.clone()
+        },
         client_id: client_id(item.local_id),
         data,
         chunk_size: CHUNK_SIZE,
@@ -588,7 +736,7 @@ async fn send_one_file<T: Transport + 'static>(
     let Uploaded::File { file_id, url } = uploaded else {
         return Err(zalor_ui::i18n::t("err.photo_back").to_owned());
     };
-    if let (Some(peer), Some(key)) = (&e2ee_peer, &key) {
+    if let Some(key) = &key {
         let fields = zalo_e2ee::outgoing::FileFields {
             file_id,
             client_id: job.client_id,
@@ -597,7 +745,7 @@ async fn send_one_file<T: Transport + 'static>(
             size: plain_size,
             checksum,
         };
-        let id = super::e2ee::attach::send_file(live, peer, fields).await?;
+        let id = super::e2ee::attach::send_file(live, &dest, fields).await?;
         return Ok(Outcome {
             msg_id: Some(id.as_str().to_owned()),
         });
@@ -638,10 +786,6 @@ async fn send_contact<T: Transport + 'static>(
 ) {
     let result = async {
         let dest = dest(&conv).ok_or("unknown conversation")?;
-        // No E2EE form of this yet; never send it in the clear into an encrypted chat.
-        if super::e2ee::attach::encrypted(&live, &dest) {
-            return Err(zalor_ui::i18n::t("err.contact_e2ee").to_owned());
-        }
         let qr = GetQr {
             uids: vec![contact.clone()],
         };
@@ -651,6 +795,14 @@ async fn send_contact<T: Transport + 'static>(
             .await
             .map_err(|e| format!("could not get the contact's QR code: {e}"))?;
         let qr_code_url = GetQr::url_of(&data, &contact).unwrap_or_default();
+        if super::e2ee::attach::encrypted(&live, &dest) {
+            let client_id = client_id(local_id);
+            let id =
+                super::e2ee::contact::send(&live, &dest, client_id, &contact, &qr_code_url).await?;
+            return Ok(Outcome {
+                msg_id: Some(id.as_str().to_owned()),
+            });
+        }
         super::e2ee::attach::still_plain(&live, &conv)?;
         let ttl = live.ttl_of_dest(&dest);
         let send = SendContactCard {

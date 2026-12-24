@@ -223,6 +223,7 @@ impl<P: Platform> Runner<P> {
                 device.computer_name.clone()
             },
             sync_root,
+            passing: self.platform.open_dir(),
             send2me_id: session.send2me_id.clone(),
             task_setting: Mutex::new(session.task_setting.clone()),
             api,
@@ -302,6 +303,7 @@ impl<P: Platform> Runner<P> {
         if let Some(root) = self.live.as_ref().and_then(|l| l.sync_root.clone()) {
             drop(tokio::task::spawn_blocking(move || {
                 files::sweep_partial(&root);
+                files::sweep_staging(&root);
             }));
         }
         if let Some(live) = &self.live {

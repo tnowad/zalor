@@ -693,12 +693,21 @@ fn tasks_gifs_and_links_to_a_chat_turned_off_send_nothing() {
 }
 
 #[test]
-fn gifs_are_refused_and_links_go_encrypted_in_an_encrypted_chat() {
+fn gifs_and_links_go_encrypted_in_an_encrypted_chat() {
     let (mut h, _conn, _mine, _phone) = paired();
+    let base = url::<SendE2eeText>();
+    h.http.push_ok(
+        &base.replace("/sms", "/gif"),
+        200,
+        &ok(&json!({"msgId": "49"})),
+    );
     h.send(gif(u3(), 1));
-    failure(&mut h, LocalId(1));
-    h.http
-        .push_ok(&url::<SendE2eeText>(), 200, &ok(&json!({"msgId": "50"})));
+    acked(&mut h, "49");
+    h.http.push_ok(
+        &base.replace("/sms", "/link"),
+        200,
+        &ok(&json!({"msgId": "50"})),
+    );
     h.send(link(u3(), 2));
     acked(&mut h, "50");
     assert!(h.http.requests().iter().all(|r| {
@@ -800,10 +809,10 @@ fn agreeing_to_send_in_the_clear_is_for_one_chat_until_encryption_returns() {
 }
 
 /// Where a phone was, as its video says it.
-const PLACE: &[u8] = b"+21.0278+105.8342/";
+pub(super) const PLACE: &[u8] = b"+21.0278+105.8342/";
 
 /// A short clip with the place in its header, on disk.
-fn tagged_clip() -> zalor_video::testing::TempClip {
+pub(super) fn tagged_clip() -> zalor_video::testing::TempClip {
     let mut clip = zalor_video::testing::sample_clip(10, 10, 5, false);
     let moov = clip.windows(4).position(|w| w == b"moov").unwrap() - 4;
     let size = u32::from_be_bytes(clip[moov..moov + 4].try_into().unwrap());

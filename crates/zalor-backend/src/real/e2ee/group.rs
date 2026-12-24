@@ -132,6 +132,7 @@ pub(super) async fn on_sender_key<T: Transport + 'static>(live: &Arc<Live<T>>, i
                     status: Some(live.e2ee.status()),
                 });
             }
+            super::pending::retry(live, Some(&group), &item.uid_from);
             if item.kind != group_init::RESPONSE && item.uid_from != live.uid {
                 let _work = live.e2ee.work.lock().await;
                 send_key(
@@ -250,7 +251,16 @@ pub(in crate::real) async fn send_encrypted<T: Transport + 'static>(
     text: &str,
 ) -> Result<MsgId, String> {
     let mut build = |enc: &mut Enc<'_>| outgoing::group_text(enc, text, None, group, client_id);
-    send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await
+    let id = send_entry(live, group, E2eeKind::Sms, client_id, &mut build).await?;
+    super::sent::text(live, &dest(group), &id, client_id, text);
+    Ok(id)
+}
+
+fn dest(group: &str) -> zalo_client::api::upload::Dest {
+    zalo_client::api::upload::Dest {
+        group: true,
+        id: group.to_owned(),
+    }
 }
 
 /// Encrypts one field with our sender key.
@@ -265,7 +275,9 @@ pub(in crate::real) async fn send_sticker<T: Transport + 'static>(
 ) -> Result<MsgId, String> {
     let mut build =
         |enc: &mut Enc<'_>| outgoing::group_sticker(enc, id, cate_id, kind, group, client_id);
-    send_entry(live, group, E2eeKind::Sticker, client_id, &mut build).await
+    let sent_id = send_entry(live, group, E2eeKind::Sticker, client_id, &mut build).await?;
+    super::sent::sticker(live, &dest(group), &sent_id, client_id, (id, cate_id, kind));
+    Ok(sent_id)
 }
 
 /// A text with styles, mentions and/or a quoted message to an encrypted group. The people named
@@ -327,12 +339,14 @@ pub(in crate::real) async fn send_rich<T: Transport + 'static>(
         }
         None => outgoing::group_text(enc, text, styles, group, client_id),
     };
-    send_entry(live, group, kind, client_id, &mut build).await
+    let id = send_entry(live, group, kind, client_id, &mut build).await?;
+    super::sent::text(live, &dest(group), &id, client_id, text);
+    Ok(id)
 }
 
 /// Gives every member device our sender key, then posts the entry `build` makes to
 /// `/api/e2ee/pc/group/<kind>`. Returns the server's message id.
-async fn send_entry<T: Transport + 'static>(
+pub(super) async fn send_entry<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     kind: E2eeKind,
@@ -378,7 +392,8 @@ async fn send_entry<T: Transport + 'static>(
         let mut store = live.e2ee.store();
         let uid = live.uid.clone();
         let mut enc = |p: &[u8]| store.group_encrypt(&mut OsRng, group, &uid, device::PC, p);
-        let e = build(&mut enc).map_err(|e| format!("cannot encrypt: {e}"))?;
+        let mut e = build(&mut enc).map_err(|e| format!("cannot encrypt: {e}"))?;
+        e.set_ttl(live.ttl_of(ThreadKind::Group, group));
         live.e2ee.save(&store);
         e
     };

@@ -158,7 +158,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Send photos (multi-pick, albums, caption, retake, HD) — ✅ — unverified on the wire — — Modal PHOTO_CONFIGURATION
 - [x] Send files (multi, size limit, progress, cancel) — ✅ — unverified on the wire — — Modal EXCEED_SIZE_LIMIT_MODAL_V2
 - [x] Send a video as a video message (thumbnail, duration, inline player) — ✅ — a file when it cannot be read; unverified on the wire — — `/api/message/video/file/upload`; `chat.video.msg`
-- [x] Send a folder — ✅ — drop it or More > Send folder; zipped, up to 800 MB; end-to-end encrypted chats get the zip as a plain file; unverified on the wire — — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
+- [x] Send a folder — ✅ — drop it or More > Send folder; zipped, up to 800 MB; end-to-end encrypted chats get the zip encrypted; unverified on the wire — — STR_FSENDING_FOLDER_CHAT_ONE_ONE, STR_FOLDER_MSG
 - [x] Paste images and file URIs; drag and drop with a drop zone — ✅ — — — STR_DRAG_FILE_TEXT, STR_DROP_FILE_HERE
 - [ ] Drop text or links to send — 🟡 — files only: winit (the zalor fork too) delivers dropped local files only, no dragged text or web URL, so this needs a change in the windowing library first — S — STR_DRAG_TEXT, STR_DRAG_LINK_TEXT
 - [x] Paste a copied Excel range as a table image or text (Copy Excel setting) — ✅ — ask / photo / text when the clipboard holds both; the picture is added as a chip and goes with the next send — S — Modal COPY_EXCEL @1473899, STR_SETTING_COPY_EXCEL
@@ -173,7 +173,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] AI stickers and personalized sticker pack — 🟡 — the personalized pack list is read and saved by "My stickers"; the AI sticker panel is not built — — `/api/message/sticker/ai/list`; STR_AI_STICKER_PANEL_HEADER
 - [ ] Send a location — ⛔ — Zalo PC cannot share a location either: it only receives and forwards `chat.location.new` — — STR_LOCATION_OF; msgType `chat.location.new`
 - [x] Send a voice message (record) — ✅ — PC has no recorder, the flow is zalor's own; unverified on the wire — — STR_VOICE_MESSAGE; `/api/message/voice/upload`
-- [x] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ✅ — unverified on the wire; end-to-end encrypted 1-1 chats get the text alone (docs/re/link-preview.md) — — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
+- [x] Link preview when sending a URL (`parselink`, preview card with thumbnail) — ✅ — unverified on the wire; end-to-end encrypted chats get the card encrypted (docs/re/e2ee.md §5.6) — — `/api/message/parselink`, `/api/message/link`, `/api/group/sendlink`; STR_LINK_PREVIEW_CONFIG
 - [x] Mark as important or urgent when sending (urgent notifies 5 times in 10 minutes) — ✅ — text only (a marked link goes without a card), offered when the server enables `important_msg_config` (from the next sign-in), not in E2EE chats; the mark is not drawn on messages; unverified on the wire — — STR_MARK_IMPORTANT_MESSAGE @6645988, STR_MARK_URGENT_MESSAGE; `metaData.urgency`
 - [ ] Send timer / scheduled message — ⛔ — Zalo PC has no scheduled send (no endpoint or string) — — (searched: `schedule` in lang and the endpoint table)
 - [x] Disappearing messages setting for the conversation (TTL picker) — ✅ — done, endpoints unverified live (docs/re/vanish.md) — M — Modal TTL_PICKER @4961368; `/api/conv/autodelete/updateConvers`
@@ -376,8 +376,8 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 ## 14. E2EE, sync and backup
 
-- [ ] End-to-end encrypted 1-1 chats (text, photos, files, stickers, replies) — 🟡 — complete in code, shapes from the bundle only, needs `ZALOR_E2EE=register` — M — STR_E2EE_*; docs/re/e2ee.md
-- [ ] E2EE: voice, video, location, forward corner cases — 🟡 — text forwards go encrypted and videos go as encrypted files; voice, GIF, contact and bank cards are refused in an encrypted 1-1 chat (never sent in the clear); sending them encrypted is not built, the shapes would need a capture — M — docs/re/e2ee.md "Not done"
+- [ ] End-to-end encrypted 1-1 and group chats (text, photos, files, stickers, replies, mentions) — 🟡 — complete in code, shapes from the bundle only, needs `ZALOR_E2EE=register` — M — STR_E2EE_*; docs/re/e2ee.md
+- [ ] E2EE: voice, video, GIFs, cards, links, location, forward — 🟡 — sent and received encrypted, forwarding included; unverified on the wire, new videos, voice messages and cards composed as PC forwards them; bank cards are refused (PC has no encrypted form) — M — docs/re/e2ee.md §5.6
 - [x] E2EE "End to end encryption" intro and turning encryption off — 🧪 — the header lock opens the intro; a 550 (the contact's device cannot take encrypted messages) asks once, and accepting sends 580; shapes from the bundle only. The upgrade onboarding (E2EE_ONBOARDING/SETUP) belongs to the non-default rollout and is not built; `STR_TURN_OFF_E2EE_SESSION` is unused in PC — — Modal E2EE_BY_DEFAULT_INTRO, E2EE_DOWNGRADE; `real/e2ee/off.rs`, `zalor-ui/e2ee.rs`
 - [x] E2EE file size limit warnings, group-add warnings — 🧪 — adding people to an encrypted group of 10 or more is refused with "Create new group". The size warnings are Zalo Web's (no wasm); PC's limit for encrypted chats is the normal 1 GB, so there is nothing to add — — Modal E2EE_GROUP_ADD_MEM_WARN
 - [x] Sync messages from the phone (Sync V2) with progress and cancel — ✅ — — — STR_SETTING_MSG_SYNC; `/api/transfer-sync-v2/request-sync`

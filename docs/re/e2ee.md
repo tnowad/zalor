@@ -269,11 +269,72 @@ The tail is `e2eeExt` (`{version: 0, compat_version: 0, sender_iid, iid}`; `retr
 resend), `ttl`, `toId`, `platform`. There is no 1-1 mention send (only groups have mentions).
 The answer's message id is `msgId`, or `minGlobalMsgId` (`parseE2eeResp`).
 
+### 5.6 Group forms, links, GIFs and forwards [V-bundle], unverified on the wire
+
+Read from the newer PC bundle `compact-app-pc.6e40982504e66f1664fe.js` (`sendMsgE2ee`
+`@15565806`, `buildMsgParams` `@13069613`, `sendFileAsync` `@13087560`, `sendLinkMessage`
+`@13078217`, `sendGif` `@13080919`, `forwardMessage` `@13093000`, `transformForwardMessage`
+`@15573767`, the upload classes `@4068648`, the receive switch `@6443319`).
+
+A **group** takes one entry instead of one per device, encrypted with the sender key and posted to
+`/api/e2ee/pc/group/<kind>` as `{...entry, clientId}`. The tail is `grid, clientId, e2eeExt, ttl`
+(zalor adds `visibility: 0` before `grid`). Photos and files have the same fields as 1-1; a group
+photo names the original `oriUrl` where a 1-1 one has `normalUrl`.
+
+| kind (1-1 / group cmd) | entry before the tail | ciphertexts, in order |
+|---|---|---|
+| `link` (16002 / 16102) | `msg, href, src, title (src when empty), desc, thumb, type, prmE2EE, mentionInfo` | `msg, href, src, title, desc, thumb, media JSON` |
+| `gif` (16011 / 16113) | `thumb, width, height, prmE2EE, msg "", type 0, href, src, action` (`recommend.gif`) | `href, {width, height}, thumb`; nothing is uploaded |
+| `forward` (16012 / 16112) | `msgInfo` (a JSON string); `msgType` goes beside the entries, not in them | by `msgType`, inside `msgInfo` |
+
+`msgInfo` of a forward, with the fields zalor sends:
+
+- 3, voice: `{voiceUrl (keyed), prmE2EE}`
+- 5, video: `{videoUrl, thumbUrl (both keyed), duration, width, height, fileSize, title,
+  prmE2EE {video_width, video_height, duration, fileSize, video_rotation}}`
+- 6, contact card: `{title, thumb, desc (JSON {gUid, phone?, qrCodeUrl}), href, action
+  "recommened.user"}`; `gUid` is the *global* id
+- 7, location: `{desc, title, prmE2EE {latitude, longitude, placeId, isUserLocation, srcId}}`.
+  PC also leaves `lat`/`lon` readable; zalor does not send them.
+
+PC has no encrypted send of a *new* video, voice message or contact card of its own: it uploads
+and then forwards (video, `@3664988`), and only forwards voice messages and cards. zalor composes
+new ones the same way. **This composition is the least certain part.** A video's upload keeps
+`isE2EE` off (the `Video` upload class does not set it) although the bytes are ciphertext; photos,
+files, voice, both thumbnails and the poster set it. A photo's own thumbnail is a second
+`photo_original/upload` with `eeType: "thumb"`, its own key, in `thumbUrl`. PC has no E2EE bank-card
+endpoint. PC's `/api/e2ee/pc/{message,group}/contact` (16006 / 16106) is for Official Account
+cards only (`forwardContactOA`), which zalor does not send.
+
+**Upload names.** PC's upload of an encrypted attachment carries the file's real name
+(`fileName` and the multipart `filename`, `buildSendChunksInfo`), which the server can read.
+zalor sends a neutral name there instead (`photo.jpg`, `file.pdf`, `video.mp4`, `voice.m4a`,
+`thumb.jpg`; only a short extension is kept); the real name travels only inside the encrypted
+message. zalor's own choice, **unverified**: the server is assumed not to need the name.
+
+**What the server can read of an encrypted send:** the ids (chat, devices, client, photo, file),
+ciphertext sizes, the endpoint used (so the kind) and a file's extension, a photo's and a GIF's pixel size, a
+video's size, length, byte count, a GIF's picker source, a link card's type number, and the
+`msgType` of a forward. Looking a contact up for a card (`mget-qr`, `gid/encrypt`,
+`getprofiles`) tells the server which contact; the composer's link preview sends the address
+(§13.4).
+
+Receiving, further ciphertext fields: `recommened.link` (`href, params, title, thumb`, or the key
+in `thumb` when it is an `e2esession` URL, `description, type, mentions`), `recommened.vip` /
+`.stickerset` (`title, thumb, href, description`), a contact card (`title, thumb, description,
+href`), `chat.gif` (`href, params, title, thumb, description, type`), `chat.location.new`
+(`description, params, title`), `chat.doodle` (key in `href`, `params`), each with
+`reference.data`. Other `chat.recommended` actions (call logs) are the server's and are not
+decrypted.
+
 ## 6. Sending and multi-device fan-out [V-bundle]
 
 `encryptForAllDevice` / `getBroadcastAddress`: the targets are every active device of the peer
 (from the metadata of 563/541) **plus every other device of our own account**; inactive devices
 are skipped and stale sessions re-initialised first. Each target gets its own ciphertext.
+
+`ttl` in every entry is the chat's disappearing time in milliseconds, 0 for none
+(`docs/re/vanish.md` §6). **Unverified live.**
 
 1-1 text, `POST {chat_e2e}/api/e2ee/pc/message/sms` (cmd id 16000, query `nretry`), form
 `params = encodeAES(JSON)` with
@@ -447,26 +508,21 @@ wrongly (none known) would have its group messages refused by zalor. The safe de
 | 548 | type 0/1: the device's session is archived (still decrypts what was sent with it; the next send rebuilds it with 541/543); type 3: rebuilt now. The device's sender keys are dropped. Acked 545 with cmd 547, as PC. |
 | 550 | The listed devices' sessions are archived (re-checked on the next send). |
 | 580 / 581 | 580: the peer leaves the E2EE list (lock removed). 581: the peer joins it and sessions are set up. Acked 545. |
-| receive | 1-1 and group messages of E2EE cmds/queues are decrypted field by field (§5.3): text, formatted text, replies, mentions (global ids mapped with `gid/decrypt`, cached), photos, files, stickers, voice, video. Failures show the unreadable notice. Own echoes from device 2 are dropped. |
-| send | Text, formatted text, replies (`quote`; the owner's global id from `gid/encrypt`), stickers, photos and files to an E2EE peer go through the E2EE endpoints, encrypted per device (peer and own devices). Photos and files are encrypted (AES-256-GCM) before an `isE2EE` upload. |
-| media | URLs with `e2esession` are fetched without the key and decrypted (pictures in the log, files saved or opened). |
+| receive | 1-1 and group messages of E2EE cmds/queues are decrypted field by field (§5.3, §5.5, §5.6): text, formatted text, replies, mentions (global ids mapped with `gid/decrypt`, cached), photos, files, stickers, voice, video, links, GIFs, contact cards, locations, doodles. Failures show the unreadable notice; the ciphertext is kept in memory (200 at most) and tried again when the sender's key or session arrives, which fills the notice in. What was sent before the key this computer got stays unreadable. Own echoes from device 2 are dropped. |
+| send | Text, formatted text, replies (`quote`; the owner's global id from `gid/encrypt`), mentions (groups), stickers, links with their card, GIFs, photos (with their own encrypted thumbnail), files, videos, voice messages and contact cards go through the E2EE endpoints, per device in 1-1 (peer and own devices) and with the sender key in groups. Media is encrypted (AES-256-GCM) before upload; files and videos a piece at a time into an unnamed temporary file. Bank cards are refused. |
+| forward | Into an E2EE chat a message is sent again by its kind (media is downloaded, decrypted and re-encrypted; a photo's caption follows as a text). Kinds without an encrypted form (polls, call logs, and the like) are refused. Attachments of an E2EE chat do not go to plain chats. |
+| media | URLs with `e2esession` are fetched without the key and decrypted (pictures in the log, files saved or opened; saved files and videos on disk, never whole in memory). |
 | groups | Sender keys stored from 561 (answering `CREATE`/`REINIT` with ours); 552/514 decrypted; a text to an E2EE group distributes our key to member devices that lack it (561) and goes to `/api/e2ee/pc/group/sms`. A member who leaves or is removed: their keys are dropped **and our key is replaced** (PC keeps its key; zalor re-keys so they cannot read what follows; members still accept a new key, they keep 5). 582 / our removal: the group is forgotten. |
 | receipts | E2EE 1-1 delivered receipts to 16200 with `fDI`, `rGmi`; read receipts as before (`seenv2`). |
 | storage | Keyring-sealed store (§10). |
 | UI | A lock after the name (grey when ready, amber when not), the notice under the header; notices are i18n keys (English and Vietnamese). |
 | trust | §13. |
 
-In encrypted groups zalor sends texts (with styles), mentions (`group/mention`: each `uid`
-becomes an encrypted `gUid`), replies (`group/quote`) and stickers (`group/sticker`) encrypted;
-a link goes as its text. Photos, videos, files, voice, GIFs and cards are refused there (never
-sent in the clear): the group form of the photo and file params is not certain enough.
-
-Not done: E2EE photos and files in groups; 1-1 mentions (PC has none); thumbnails for E2EE photos (zalor uses the photo
-itself as its thumbnail, PC uploads a separate encrypted thumbnail); voice, GIF, contact-card and bank-card sends (refused, never sent in the
-clear); video sends (a video goes as an encrypted file);
-resend requests (`err`/`retry_key` in delivered receipts, 553 handling) — a message zalor cannot
-read is not re-requested; turning E2EE on with a contact (PC can, §10; turning it off is offered after a 550); 559/546/562
-beyond what is described; E2EE history from the server.
+Not done: 1-1 mentions (PC has none); bank-card sends (no E2EE endpoint: refused, never sent in
+the clear); mentions inside a link message's card; progress and cancel for a forward;
+resend requests (`err`/`retry_key` in delivered receipts, 553 handling), so a message zalor cannot
+read is not re-requested; turning E2EE on with a contact (PC can, §10; turning it off is offered
+after a 550); 559/546/562 beyond what is described; E2EE history from the server.
 
 Turning encryption off (`off.rs`): after a 550 the user is asked once per contact and run
 (PC's `E2EE_DOWNGRADE`, shown because `default_11_allow_downgrade` is on). Accepting sends 580
@@ -493,6 +549,10 @@ Nothing here was run live. Each step changes account state as noted. Keep
    refuses (error, no message) or a field the phone cannot decrypt ("Waiting for this message");
    the photo's thumbnail on the phone is the full photo (zalor uploads no separate thumbnail);
    `gid/encrypt` (GET assumed) could fail, failing the reply.
+   Then, one at a time, a video, a voice message and a contact card: these three go by the
+   forward call with a composition PC itself does not make (§5.6), the least certain part.
+   A refusal shows the message as failed; a success must still be checked on the phone. Also a
+   link and a GIF, and check that a file arrives under its own name.
 5. **Prekeys**: after a few new contacts have messaged this computer, look for `uploaded 20
    one-time prekeys` in the log (549 or the low-water refill). Risk: low (542 adds keys only).
 6. **Groups** (only if the server lists E2EE groups): send a text in an E2EE group. Expected:
@@ -579,7 +639,9 @@ has arrived.
   message's text in `extra.message`, and it parses links in E2EE chats) **[V-bundle]**. zalor
   says so where it copies an encrypted message. Translation is not offered in encrypted chats
   (PC hides it), nor voice-to-text for encrypted audio.
-- Forwarding a decrypted text to a chat that is not encrypted sends it in the clear.
+- Forwarding a decrypted text, link, GIF, contact card or place to a chat that is not
+  encrypted sends it in the clear, and so do "Save to My Documents" and the title of a pin.
+  zalor asks first, once per action. What carries a file key (an attachment) is refused.
 
 ### 13.5 Sync V2
 

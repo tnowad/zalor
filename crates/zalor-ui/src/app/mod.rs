@@ -161,8 +161,6 @@ pub struct UiApp {
     translate_ui: crate::translate_ui::TranslateUi,
     /// The collections dialog ([`crate::collections_ui`]).
     collections: crate::collections_ui::CollectionsUi,
-    /// Said once when a click copies text out of an encrypted chat.
-    copy_toast: crate::components::toast::Toast,
     /// The maintenance popup ([`crate::maintenance_ui`]).
     maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
@@ -325,7 +323,6 @@ impl UiApp {
             call_history: crate::calls::history::CallHistory::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
             collections: crate::collections_ui::CollectionsUi::default(),
-            copy_toast: crate::components::toast::Toast::default(),
             maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
@@ -960,7 +957,6 @@ impl UiApp {
         self.tools_ui = crate::rail::ToolsUi::default();
         self.translate_ui = crate::translate_ui::TranslateUi::default();
         self.collections = crate::collections_ui::CollectionsUi::default();
-        self.copy_toast = crate::components::toast::Toast::default();
         self.tools = GroupToolsUi::default();
         self.admin = GroupAdminUi::default();
         self.invite = GroupInviteUi::default();
