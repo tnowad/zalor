@@ -59,6 +59,12 @@ pub enum ViewerAction {
     ShowInFolder { url: String, name: String },
     /// Read the QR codes in the picture (desktop).
     ScanQr { url: String, name: String },
+    /// Open the picture in the photo editor, to send it to `conv` (desktop).
+    Edit {
+        url: String,
+        name: String,
+        conv: ConvId,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -410,15 +416,18 @@ fn footer(ui: &Ui, screen: Rect, groups: &[Vec<Tool>]) -> (Option<&'static str>,
     (clicked, more)
 }
 
-/// The "more" menu's entries: copy the photo, view in folder (desktop), jump to the message
-/// (when the message is known) and open in the browser.
-fn menu_entries(has_msg: bool) -> Vec<(&'static str, &'static str, &'static str)> {
+/// The "more" menu's entries: copy the photo, view in folder (desktop), edit and send it (when
+/// its chat is known), jump to the message (when the message is known) and open in the browser.
+fn menu_entries(has_msg: bool, has_conv: bool) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut entries = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     {
         entries.push((xicons::COPY, t("viewer.copy"), "copy"));
         entries.push((xicons::FOLDER_OPEN, t("viewer.show_in_folder"), "folder"));
         entries.push((icons::MAGNIFYING_GLASS, t("qr.scan"), "scan-qr"));
+        if has_conv {
+            entries.push((icons::PENCIL_SIMPLE, t("viewer.edit"), "edit"));
+        }
     }
     if has_msg {
         entries.push((icons::CHAT_CIRCLE_TEXT, t("viewer.jump"), "jump"));
@@ -641,7 +650,10 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             let (clicked, more) = footer(ui, screen, &groups);
             want = want.or(clicked);
             if let (true, Some(more)) = (v.menu, more) {
-                let entries = menu_entries(item.origin.as_ref().is_some_and(|o| o.msg.is_some()));
+                let entries = menu_entries(
+                    item.origin.as_ref().is_some_and(|o| o.msg.is_some()),
+                    item.origin.is_some(),
+                );
                 let height = small(entries.len()) * 34.0 + 12.0;
                 let panel = Rect::from_min_size(
                     Pos2::new(more.max.x - 230.0, more.min.y - 8.0 - height),
@@ -747,6 +759,17 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     });
                     // The result dialog is drawn under the viewer.
                     closed = true;
+                }
+                Some("edit") => {
+                    if let Some(conv) = origin.clone().map(|o| o.conv) {
+                        action = Some(ViewerAction::Edit {
+                            url: item.url.clone(),
+                            name: item.name.clone(),
+                            conv,
+                        });
+                        // The editor is drawn under the viewer.
+                        closed = true;
+                    }
                 }
                 Some("jump") => {
                     if let Some((conv, msg)) = origin.and_then(|o| Some((o.conv, o.msg?))) {
@@ -954,8 +977,8 @@ mod tests {
     #[test]
     fn the_menu_offers_jump_only_for_a_known_message() {
         let has = |entries: &[(&str, &str, &str)], salt: &str| entries.iter().any(|e| e.2 == salt);
-        let known = menu_entries(true);
-        let unknown = menu_entries(false);
+        let known = menu_entries(true, true);
+        let unknown = menu_entries(false, false);
         assert!(has(&known, "jump") && !has(&unknown, "jump"));
         assert!(has(&known, "browser") && has(&unknown, "browser"));
     }

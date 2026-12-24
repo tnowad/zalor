@@ -1295,10 +1295,18 @@ impl UiApp {
                 );
                 core.dispatch_all(command);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::Edit { url, name, conv } => {
+                let command = self
+                    .file_jobs
+                    .request_edit(core.state_mut(), &url, &name, conv);
+                core.dispatch_all(command);
+            }
             #[cfg(target_arch = "wasm32")]
             ViewerAction::Copy { .. }
             | ViewerAction::ShowInFolder { .. }
-            | ViewerAction::ScanQr { .. } => {}
+            | ViewerAction::ScanQr { .. }
+            | ViewerAction::Edit { .. } => {}
         }
     }
 
