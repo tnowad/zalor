@@ -6,13 +6,14 @@ use crate::conversation::composer::{Composer, Draft};
 use crate::responsive_tests::fits_a_finger;
 use crate::snapshot_tests::look_at;
 
-/// Offline with one of each: waiting, sending, unconfirmed, held and refused.
+/// Offline with one of each: waiting, sending, unconfirmed, held, asking and refused.
 fn busy() -> State {
     let mut entries = vec![
         entry(1, OutboxState::Sending),
         entry(2, OutboxState::Waiting),
         entry(3, OutboxState::Unconfirmed),
         entry(4, OutboxState::Held),
+        entry(6, OutboxState::AskTime(86_400_000)),
         entry(
             5,
             OutboxState::Failed("outbox.reason_quote_recalled".into()),

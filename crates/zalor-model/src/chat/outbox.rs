@@ -13,6 +13,8 @@ use crate::{ConvId, LocalId, Quote, RichText, Timestamp};
 pub const REASON_UNCONFIRMED: &str = "outbox.reason_unconfirmed";
 /// Why a message that waited too long shows as failed (a translation key).
 pub const REASON_HELD: &str = "outbox.reason_held";
+/// Why a message waits for the user to choose its disappearing time (a translation key).
+pub const REASON_TIME: &str = "outbox.reason_time";
 
 /// Where a queued message stands.
 #[derive(Clone, PartialEq, Eq)]
@@ -26,6 +28,9 @@ pub enum OutboxState {
     Unconfirmed,
     /// Waited so long that the user is asked before it goes.
     Held,
+    /// The chat's disappearing time could not be checked and the signs of it disagree: the
+    /// user says whether the message goes with this time (ms) or with none.
+    AskTime(i64),
     /// Refused; the text is the reason.
     Failed(String),
 }
@@ -36,6 +41,7 @@ zalo_redact::redacted_debug!(
         Sending,
         Unconfirmed,
         Held,
+        AskTime,
         Failed,
     }
 );
@@ -54,6 +60,7 @@ impl OutboxState {
             Self::Waiting | Self::Sending => DeliveryStatus::Pending,
             Self::Unconfirmed => failed(REASON_UNCONFIRMED),
             Self::Held => failed(REASON_HELD),
+            Self::AskTime(_) => failed(REASON_TIME),
             Self::Failed(reason) => failed(reason),
         }
     }
@@ -99,6 +106,9 @@ impl OutboxEntry {
 pub enum OutboxCommand {
     /// Send it again (or now, when it was held).
     Retry { local_id: LocalId },
+    /// Send a message that asks ([`OutboxState::AskTime`]) with this disappearing time (ms; 0
+    /// for none).
+    SendWithTime { local_id: LocalId, ttl_ms: i64 },
     /// Drop it.
     Delete { local_id: LocalId },
     /// Take it out to be written again, unless it is already on its way.

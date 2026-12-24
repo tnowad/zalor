@@ -70,6 +70,8 @@ pub struct Limits {
     pub retry: Vec<Duration>,
     /// How long after a lost answer a group's history is looked at for the message.
     pub check_after: Duration,
+    /// For the disappearing time of a chat.
+    pub ttl: crate::real::vanish::Waits,
 }
 
 impl Default for Limits {
@@ -79,6 +81,7 @@ impl Default for Limits {
             gap: Duration::from_millis(1500),
             retry: [5, 15, 60, 300].map(Duration::from_secs).to_vec(),
             check_after: Duration::from_secs(10),
+            ttl: crate::real::vanish::Waits::default(),
         }
     }
 }
@@ -420,6 +423,20 @@ impl Outbox {
         self.wake.notify_one();
     }
 
+    /// The item `key` waits for the user to say which disappearing time it goes with.
+    fn ask_time<T: Transport + 'static>(&self, key: u64, ttl_ms: i64, live: &Live<T>) {
+        let mut inner = self.lock();
+        if inner.running.remove(&key).is_some()
+            && let Some(item) = inner.by_key(key)
+        {
+            item.state = Saved::AskTime(ttl_ms);
+            drop(self.save(&inner));
+            announce(&inner, &live.events, &live.fence);
+        }
+        drop(inner);
+        self.wake.notify_one();
+    }
+
     /// Puts the item `key` where `outcome` of its send leaves it.
     fn apply(&self, inner: &mut Inner, key: u64, outcome: Outcome) {
         let tries = inner.tries.get(&key).map_or(0, |t| t.0);
@@ -492,11 +509,12 @@ impl Outbox {
         }
     }
 
-    /// Whether there is a connection. Coming back, what waited is tried at once.
-    pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) {
+    /// Whether there is a connection. Coming back, what waited is tried at once. Returns whether
+    /// that changed.
+    pub(super) fn set_online(&self, online: bool, events: &EventSink, fence: &Fence) -> bool {
         let mut inner = self.lock();
         if inner.online == online {
-            return;
+            return false;
         }
         inner.online = online;
         if online {
@@ -514,6 +532,7 @@ impl Outbox {
         announce(&inner, events, fence);
         drop(inner);
         self.wake.notify_one();
+        true
     }
 
     /// What the user does with a queued message.
@@ -540,6 +559,14 @@ impl Outbox {
         };
         let mut removed = Vec::new();
         match command {
+            OutboxCommand::SendWithTime { local_id, ttl_ms } => match inner.find(local_id.0) {
+                Some(at) if matches!(inner.items[at].state, Saved::AskTime(_)) => {
+                    inner.items[at].chosen = Some(ttl_ms);
+                    let backlog = !inner.online;
+                    release(&mut inner, at, backlog);
+                }
+                _ => return announce(&inner, &live.events, &live.fence),
+            },
             OutboxCommand::Retry { local_id } => match inner.find(local_id.0) {
                 Some(at) if inner.items[at].state != Saved::Sending => {
                     let backlog = !inner.online;

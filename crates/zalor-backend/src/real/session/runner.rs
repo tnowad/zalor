@@ -6,6 +6,7 @@ use crate::real::{
     RealtimeEvent, Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to,
     mpsc, t,
 };
+use zalor_model::VanishCommand;
 
 impl<P: Platform> Runner<P> {
     pub(in crate::real) fn new(platform: Arc<P>, events: EventSink) -> Self {
@@ -152,7 +153,14 @@ impl<P: Platform> Runner<P> {
     pub(in crate::real) fn tell_outbox(&self) {
         if let Some(live) = &self.live {
             let online = self.connection == ConnectionState::Online;
-            live.outbox.set_online(online, &self.events, &live.fence);
+            if live.outbox.set_online(online, &self.events, &live.fence) {
+                if !online {
+                    live.vanish.forget();
+                } else if live.vanish.was_forgotten() {
+                    // As the PC does after a reconnect.
+                    crate::real::vanish::command(live.clone(), VanishCommand::Load);
+                }
+            }
         }
     }
 

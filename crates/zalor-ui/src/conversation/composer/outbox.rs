@@ -23,6 +23,8 @@ const WAITING_FOR_PHONE: &str = "e2ee.waiting_for_phone";
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum OutboxAction {
     Retry(LocalId),
+    /// Send with this disappearing time (ms; 0 for none).
+    SendWithTime(LocalId, i64),
     Delete(LocalId),
     /// Take it back into the input.
     Edit(LocalId),
@@ -185,6 +187,7 @@ fn status_words(entry: &OutboxEntry) -> String {
         OutboxState::Sending => t("receipt.sending").to_owned(),
         OutboxState::Unconfirmed => t("outbox.reason_unconfirmed").to_owned(),
         OutboxState::Held => t("outbox.reason_held").to_owned(),
+        OutboxState::AskTime(_) => t("outbox.reason_time").to_owned(),
         OutboxState::Failed(why) => tf("outbox.failed", &[("reason", t_dyn(why))]),
     }
 }
@@ -377,7 +380,21 @@ fn entry_row(
         }
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing.x = space::M;
-            if entry.state != OutboxState::Waiting {
+            if let OutboxState::AskTime(ttl_ms) = entry.state {
+                let time = crate::conversation::vanish_ui::duration_text(ttl_ms);
+                if Button::secondary(&tf("outbox.send_timed", &[("t", &time)]))
+                    .show(ui)
+                    .clicked()
+                {
+                    actions.push(OutboxAction::SendWithTime(id, ttl_ms));
+                }
+                if Button::secondary(t("outbox.send_untimed"))
+                    .show(ui)
+                    .clicked()
+                {
+                    actions.push(OutboxAction::SendWithTime(id, 0));
+                }
+            } else if entry.state != OutboxState::Waiting {
                 let words = if entry.state == OutboxState::Held {
                     t("outbox.send")
                 } else {

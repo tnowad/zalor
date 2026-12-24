@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Fixed
+- Disappearing messages: a message no longer goes without its chat's time when it is typed right
+  after start or a reconnect, right after changing the time, or sent as the note of a forward,
+  as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
+  be read, the last known one is used, you are asked, or the chat says it could not be checked.
+
 ### Added
 - Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
   with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",

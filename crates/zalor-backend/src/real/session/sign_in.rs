@@ -263,10 +263,11 @@ impl<P: Platform> Runner<P> {
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee: Arc::new(e2ee),
-            vanish: vanish::Ttls::default(),
+            vanish: vanish::Ttls::new(self.platform.outbox_limits().ttl),
             call_task: group_cards::CallTask::default(),
         });
         group_tools::spawn_timer(&live);
+        vanish::start(&live);
         live.names()
             .insert_user(&session.uid, &account.display_name);
         self.receipts_task = Some(tokio::spawn(receipts_loop(live.clone(), receipts_rx)));

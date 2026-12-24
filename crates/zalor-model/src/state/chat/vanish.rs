@@ -89,6 +89,7 @@ impl State {
                 }
             }
             VanishEvent::SetFailed { reason, .. } => self.set_outside_error(reason),
+            VanishEvent::Unchecked { conv, ttl_ms } => self.ttl_unchecked(conv, ttl_ms),
         }
     }
 
@@ -134,6 +135,39 @@ impl State {
             reactions: Reactions::default(),
         };
         self.message_received(change.conv, message);
+    }
+
+    /// The quiet line that says the time could not be checked.
+    fn ttl_unchecked(&mut self, conv: ConvId, ttl_ms: i64) {
+        let Some(me) = self.my_id().cloned() else {
+            return;
+        };
+        let ts = self
+            .windows
+            .get(&conv)
+            .and_then(|w| w.iter().next_back())
+            .map_or(crate::ids::Timestamp(0), |m| m.ts);
+        let (key, fallback) = if ttl_ms > 0 {
+            (
+                "vanish.unchecked_time",
+                "The disappearing-message setting could not be checked. Sending with the last one known.",
+            )
+        } else {
+            (
+                "vanish.unchecked",
+                "Disappearing-message settings could not be checked.",
+            )
+        };
+        let time = token(&format!("dur:{ttl_ms}"));
+        let message = IncomingMessage {
+            server_id: MsgId::new(format!("ev:ttlcheck:{}", ts.millis())),
+            local_id: None,
+            sender: me,
+            ts,
+            body: MessageBody::Notice(encode(fallback, key, &[("t", &time)])),
+            reactions: Reactions::default(),
+        };
+        self.message_received(conv, message);
     }
 
     /// Whether the log already has this change from a moment ago.
