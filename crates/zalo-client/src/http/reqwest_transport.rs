@@ -27,6 +27,8 @@ pub struct ReqwestTransport {
     /// For downloads: follows no redirect by itself and stores no cookie.
     downloads: reqwest::Client,
     jar: CookieJar,
+    /// A proxy is configured, so it, not the download client, resolves host names.
+    proxied: bool,
     /// Downloads from this machine are refused unless a test sets this.
     loopback: bool,
 }
@@ -38,6 +40,16 @@ impl ReqwestTransport {
         user_agent: &str,
         default_headers: &[(&str, &str)],
         jar: CookieJar,
+    ) -> Result<Self, TransportError> {
+        Self::build(user_agent, default_headers, jar, false)
+    }
+
+    /// `loopback` is for tests: downloads may reach this machine, and no proxy is used.
+    fn build(
+        user_agent: &str,
+        default_headers: &[(&str, &str)],
+        jar: CookieJar,
+        loopback: bool,
     ) -> Result<Self, TransportError> {
         let mut headers = HeaderMap::new();
         for (k, v) in default_headers {
@@ -58,12 +70,24 @@ impl ReqwestTransport {
         let build =
             |b: reqwest::ClientBuilder| b.build().map_err(|e| TransportError::Other(e.to_string()));
         let client = build(builder().cookie_provider(Arc::new(jar.clone())))?;
-        let downloads = build(builder().redirect(reqwest::redirect::Policy::none()))?;
+        let proxies = match loopback {
+            true => Vec::new(),
+            false => guard::proxy_hosts(|name| std::env::var(name).ok()),
+        };
+        let proxied = !proxies.is_empty();
+        let mut downloads = builder()
+            .redirect(reqwest::redirect::Policy::none())
+            .dns_resolver(Arc::new(guard::Resolver { proxies, loopback }));
+        if loopback {
+            downloads = downloads.no_proxy();
+        }
+        let downloads = build(downloads)?;
         Ok(Self {
             client,
             downloads,
             jar,
-            loopback: false,
+            proxied,
+            loopback,
         })
     }
 
@@ -75,7 +99,7 @@ impl ReqwestTransport {
         timeout: Duration,
     ) -> Result<reqwest::Response, TransportError> {
         for _ in 0..=MAX_REDIRECTS {
-            guard::check(&url, self.loopback)
+            guard::check(&url, self.loopback, self.proxied)
                 .await
                 .map_err(|why| TransportError::Other(format!("refused: {why}")))?;
             let mut rb = self.downloads.get(url.clone()).timeout(timeout);

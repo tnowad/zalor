@@ -61,9 +61,21 @@ async fn downloads_refuse_local_addresses() {
 
 /// A transport allowed to talk to the fake server, without the environment's proxy.
 fn local() -> ReqwestTransport {
-    let mut t = ReqwestTransport::new("test", &[], CookieJar::new()).unwrap();
-    t.loopback = true;
-    t
+    ReqwestTransport::build("test", &[], CookieJar::new(), true).unwrap()
+}
+
+/// The address is judged where the connection is made, so a name that answers differently
+/// there than it did before still cannot reach this machine.
+#[tokio::test]
+async fn the_download_client_checks_the_address_it_connects_to() {
+    let (mut url, requests) = serve(vec![ok("secret")]);
+    url.set_host(Some("localhost")).unwrap();
+    let t = ReqwestTransport::new("test", &[], CookieJar::new()).unwrap();
+    // Past `guard::check`, straight to the client. Behind a proxy the proxy would connect.
+    if !t.proxied {
+        assert!(t.downloads.get(url).send().await.is_err());
+        assert!(requests.try_recv().is_err(), "a request was sent");
+    }
 }
 
 fn redirect(to: &str) -> String {

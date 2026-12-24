@@ -1,35 +1,111 @@
 //! Which URLs a download may be sent to. Picture, file and video URLs come from chat partners
 //! and from the server, so they must not reach this machine or its network.
+//!
+//! IP addresses in URLs are judged by [`check`]. Host names are judged by [`Resolver`], which
+//! hands the connector only the public addresses, so the address connected to is the one that
+//! was checked (a name cannot change its answer in between). Behind a proxy the proxy resolves
+//! the name, and [`check`] can only look it up beforehand.
 
-use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr};
 
+use reqwest::dns::{Addrs, Name, Resolve, Resolving};
 use url::{Host, Url};
 
-/// Why `url` must not be fetched, or `Ok`. Host names are resolved, and refused when any
-/// answer is a local address; a name that does not resolve is left to the request (a proxy
-/// may resolve it). `loopback` lets tests use a server on this machine.
-pub(super) async fn check(url: &Url, loopback: bool) -> Result<(), &'static str> {
+use super::reqwest_transport::CONNECT_TIMEOUT;
+
+/// Why `url` must not be fetched, or `Ok`. With `proxied`, host names are resolved here and
+/// refused when no answer is public; a name that does not resolve is left to the proxy.
+/// `loopback` lets tests use a server on this machine.
+pub(super) async fn check(url: &Url, loopback: bool, proxied: bool) -> Result<(), &'static str> {
     if !matches!(url.scheme(), "http" | "https") {
         return Err("not an http(s) URL");
     }
-    let allowed = |ip: IpAddr| is_public(ip) || (loopback && ip.is_loopback());
     let ok = match url.host() {
-        Some(Host::Ipv4(ip)) => allowed(ip.into()),
-        Some(Host::Ipv6(ip)) => allowed(ip.into()),
+        Some(Host::Ipv4(ip)) => allowed(ip.into(), loopback),
+        Some(Host::Ipv6(ip)) => allowed(ip.into(), loopback),
         Some(Host::Domain(name)) => {
             let name = name.trim_end_matches('.');
             if name == "localhost" || name.ends_with(".localhost") {
                 loopback
-            } else {
+            } else if proxied {
                 let port = url.port_or_known_default().unwrap_or(80);
-                tokio::net::lookup_host((name, port))
-                    .await
-                    .map_or(true, |mut found| found.all(|a| allowed(a.ip())))
+                let lookup = tokio::net::lookup_host((name, port));
+                match tokio::time::timeout(CONNECT_TIMEOUT, lookup).await {
+                    Ok(Ok(found)) => !public_of(found, loopback).is_empty(),
+                    _ => true,
+                }
+            } else {
+                true
             }
         }
         None => false,
     };
     if ok { Ok(()) } else { Err("a local address") }
+}
+
+fn allowed(ip: IpAddr, loopback: bool) -> bool {
+    is_public(ip) || (loopback && ip.is_loopback())
+}
+
+/// The answers that may be connected to. Local ones are left out rather than failing the name:
+/// VPNs that answer with stand-in addresses often give a usable IPv4 and a local IPv6.
+fn public_of(found: impl Iterator<Item = SocketAddr>, loopback: bool) -> Vec<SocketAddr> {
+    found.filter(|a| allowed(a.ip(), loopback)).collect()
+}
+
+/// The DNS resolver of the download client.
+pub(super) struct Resolver {
+    /// Host names of the configured proxies: those are meant to be local.
+    pub proxies: Vec<String>,
+    pub loopback: bool,
+}
+
+impl Resolve for Resolver {
+    fn resolve(&self, name: Name) -> Resolving {
+        let host = name.as_str().to_owned();
+        let bare = host.trim_end_matches('.');
+        let proxy = self.proxies.iter().any(|p| p.eq_ignore_ascii_case(bare));
+        let loopback = self.loopback;
+        Box::pin(async move {
+            let found: Vec<SocketAddr> = tokio::net::lookup_host((host.as_str(), 0))
+                .await?
+                .collect();
+            let kept = if proxy {
+                found
+            } else {
+                public_of(found.into_iter(), loopback)
+            };
+            if kept.is_empty() {
+                return Err("refused: a local address".into());
+            }
+            Ok(Box::new(kept.into_iter()) as Addrs)
+        })
+    }
+}
+
+/// The host names of the proxies the environment names (the only proxy settings reqwest reads
+/// in this build).
+pub(super) fn proxy_hosts(var: impl Fn(&str) -> Option<String>) -> Vec<String> {
+    [
+        "HTTP_PROXY",
+        "http_proxy",
+        "HTTPS_PROXY",
+        "https_proxy",
+        "ALL_PROXY",
+        "all_proxy",
+    ]
+    .into_iter()
+    .filter_map(var)
+    .filter_map(|value| {
+        let value = value.trim();
+        let url = match value.contains("://") {
+            true => Url::parse(value),
+            false => Url::parse(&format!("http://{value}")),
+        };
+        let host = url.ok()?.host_str()?.trim_end_matches('.').to_owned();
+        Some(host)
+    })
+    .collect()
 }
 
 /// Not loopback, private, link-local, unspecified or multicast. 198.18.0.0/15 counts as
@@ -153,7 +229,42 @@ mod tests {
             "http://a.localhost/",
         ] {
             let url = Url::parse(url).unwrap();
-            assert!(check(&url, false).await.is_err(), "{url}");
+            assert!(check(&url, false, false).await.is_err(), "{url}");
         }
+    }
+
+    #[tokio::test]
+    async fn the_resolver_hands_out_public_addresses_only() {
+        let resolve = |proxies: &[&str], loopback| {
+            let resolver = Resolver {
+                proxies: proxies.iter().map(|&p| p.to_owned()).collect(),
+                loopback,
+            };
+            resolver.resolve("localhost".parse().unwrap())
+        };
+        assert!(resolve(&[], false).await.is_err());
+        assert!(resolve(&[], true).await.unwrap().count() > 0);
+        // A proxy on this machine must still be found.
+        assert!(resolve(&["LocalHost"], false).await.unwrap().count() > 0);
+    }
+
+    #[test]
+    fn local_answers_are_left_out() {
+        let found = ["198.18.0.5:0", "[fc00::5]:0", "10.0.0.1:0"].map(|a| a.parse().unwrap());
+        assert_eq!(
+            public_of(found.into_iter(), false),
+            ["198.18.0.5:0".parse().unwrap()]
+        );
+    }
+
+    #[test]
+    fn proxy_hosts_come_from_the_environment() {
+        let hosts = proxy_hosts(|name| match name {
+            "HTTPS_PROXY" => Some("http://user:pw@Proxy.corp:3128".into()),
+            "all_proxy" => Some("10.0.0.2:8080".into()),
+            _ => None,
+        });
+        assert_eq!(hosts, ["proxy.corp", "10.0.0.2"]);
+        assert!(proxy_hosts(|_| None).is_empty());
     }
 }
