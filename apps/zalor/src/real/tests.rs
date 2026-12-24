@@ -2234,6 +2234,7 @@ fn presence_events_and_calls() {
 mod chat_list;
 mod e2ee;
 mod group_create;
+mod group_invite;
 mod list_cache;
 mod media_rules;
 mod message_actions;

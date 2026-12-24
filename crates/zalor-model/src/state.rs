@@ -5,6 +5,7 @@ mod call_group;
 pub(crate) mod contacts;
 mod gif;
 mod group_admin;
+mod group_invite;
 mod link;
 mod list_actions;
 mod msg_actions;
@@ -180,6 +181,7 @@ pub struct State {
     banks: Vec<crate::attach::Bank>,
     group_tools: GroupTools,
     group_admin: crate::group_admin::GroupAdmin,
+    invites: crate::group_invite::Invites,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
     /// The personal To-do board ([`crate::todo`]).
@@ -1304,7 +1306,8 @@ impl State {
                 conv,
                 added,
                 refused,
-            } => self.members_added(&conv, &added, refused),
+            } => self.members_added(&conv, &added, &refused),
+            ClientEvent::Invite(event) => self.apply_invite(event),
             ClientEvent::ConversationsDiscovered(list) => self.discover_conversations(list),
             ClientEvent::SyncProgress(status) => self.sync = Some(status),
             ClientEvent::HistoryLoaded {
@@ -1827,6 +1830,7 @@ impl State {
         self.uploads.clear();
         self.group_tools.clear();
         self.group_admin = crate::group_admin::GroupAdmin::default();
+        self.invites = crate::group_invite::Invites::default();
         self.contacts.clear();
         self.privacy.clear();
         self.todo.clear();

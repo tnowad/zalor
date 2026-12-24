@@ -32,6 +32,9 @@ mod group;
 pub mod group_admin;
 #[cfg(feature = "unverified-api")]
 pub mod group_create;
+// Adding a person to several groups; unverified.
+#[cfg(feature = "unverified-api")]
+pub mod group_invite;
 // Polls, reminders and board notes (`docs/re/group-tools.md`); unverified except the two list
 // calls marked so. (The module's own docs say more; an outer doc here would make rustdoc resolve
 // their links from this module.)

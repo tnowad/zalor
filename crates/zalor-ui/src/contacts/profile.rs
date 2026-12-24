@@ -163,6 +163,7 @@ impl ProfileDialog {
             details.map_or(Relation::Stranger, |d| d.relation)
         };
         let mut close = false;
+        let blocked_now = contacts.is_blocked(&user);
         ui.horizontal_wrapped(|ui| {
             if button(ui, t("contacts.message"), true, true).clicked() {
                 actions.push(ContactsAction::Message {
@@ -170,6 +171,13 @@ impl ProfileDialog {
                     name: name.clone(),
                     avatar: avatar_url.clone(),
                 });
+                close = true;
+            }
+            if button(ui, t("ginvite.add_to_group"), false, !blocked_now).clicked() {
+                crate::group_invite::request(
+                    ui.ctx(),
+                    crate::group_invite::Request::AddToGroups(user.clone()),
+                );
                 close = true;
             }
             match relation {

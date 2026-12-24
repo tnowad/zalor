@@ -257,3 +257,25 @@ including `link/new` (it would revoke the group's link).
 To check later in a throwaway group the user owns: the `setting/update` key order, whether
 `blockedmems/add` also removes, `blockedmems/remove` keys, the description call, and the
 `change_owner` and `disperse` realtime acts.
+
+## 8. Inviting (`zalor_model::group_invite`, `zalor-ui/src/group_invite.rs`)
+
+All **B** (read in the 26.12.10 bundle), none seen on the wire.
+
+- **Refusals.** `invite/v2` and `create/v2` answer `error_data: {code: [uid]}`. The codes are
+  the bundle's `GROUP_MEMBER_ERROR`: 178 already a member, 166 not allowed, 175/306 blocked by
+  an admin, 247/248 ignores the group, 173/177 too many groups, 172/183 group full, 240 sent
+  for approval, 252 already waiting, 245 link sent, 262/263 invited before, 264 invitation
+  only, 257/259 restricted, 120/122 refuses strangers, 244 not in the phone book, 190/246/317
+  link off. A report dialog lists each person with the reason; for the reasons a join link gets
+  around it offers to send the link.
+- **Several groups.** `GET /api/group/invite/multi` (12605): `{grids[], member, memberType -1,
+  srcInteraction 0 (profile), clientLang}`. The answer is `{grid_message_map: {grid:
+  {error_code}}}`; the bundle also logs it as `grid_error_map`, so both are read. A group with
+  no entry, or code 0, took the person.
+- **By phone.** The member pickers ("Create group", "Add members") take a number or a list of
+  numbers (comma, semicolon or line separated), look each up with `friend/profile/get`, and pick
+  who is found. The invitation then sends `memberTypes` 85 for them.
+- **Share the link.** As PC's `SHARE_MSG_COMPOSE`: the link as a text message to each picked
+  chat, then the optional note.
+- **Copy group.** PC's `STR_COPY_GROUP`: "Create group" with this group's members picked.
