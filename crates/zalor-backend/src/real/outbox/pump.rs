@@ -370,7 +370,24 @@ fn due_check(inner: &mut Inner, now: Instant) -> Option<(String, u64)> {
     None
 }
 
-fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
+/// Waits for `conv`'s disappearing time beside the queue: the message `key` stays waiting, so it
+/// can be cancelled, its chat deleted or the app closed as before.
+fn await_time<T: Transport + 'static>(live: Arc<Live<T>>, key: u64, conv: ConvId) {
+    tokio::spawn(async move {
+        let lost = live.vanish.lost_at();
+        crate::real::vanish::wait(&live, &conv).await;
+        let mut inner = live.outbox.lock();
+        inner.asking.remove(&key);
+        if live.vanish.lost_at() == lost {
+            inner.waited.insert(key, lost);
+        }
+        drop(inner);
+        live.outbox.wake.notify_one();
+    });
+}
+
+#[allow(clippy::too_many_lines)] // one pass over the queue
+fn step<T: Transport + 'static>(live: &Arc<Live<T>>, outbox: &Outbox) -> Step {
     let now = Instant::now();
     let wall = map::now().millis();
     let mut inner = outbox.lock();
@@ -387,6 +404,7 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
     let mut blocked: Vec<String> = Vec::new();
     let mut changed = false;
     let mut picked = None;
+    let mut notices = Vec::new();
     for at in 0..inner.items.len() {
         let item = &inner.items[at];
         let Some(&key) = item.ids.first() else {
@@ -398,12 +416,29 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
                 blocked.push(conv);
                 continue;
             }
-            Saved::Unconfirmed | Saved::Failed(_) | Saved::AskTime(_) => continue,
-            Saved::Waiting => {}
+            Saved::Unconfirmed | Saved::Failed(_) => continue,
+            Saved::AskTime(_) if !blocked.contains(&conv) => {
+                let chat = ConvId::new(conv.as_str());
+                // It keeps its place in its chat until the question is gone.
+                if !live.vanish.is_settled(&chat) {
+                    live.vanish.want();
+                    blocked.push(conv);
+                    continue;
+                }
+                changed = true;
+                if wall.saturating_sub(item.waiting_since) > max_wait {
+                    inner.items[at].state = Saved::Held;
+                    blocked.push(conv);
+                    continue;
+                }
+                inner.items[at].state = Saved::Waiting;
+            }
+            Saved::AskTime(_) | Saved::Waiting => {}
         }
         if blocked.contains(&conv) {
             continue;
         }
+        let item = &inner.items[at];
         // A clock that went back would make an old message look new.
         let age = wall.saturating_sub(item.waiting_since);
         if backlog && (age > max_wait || age < -CLOCK_SLACK_MS) {
@@ -441,6 +476,38 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
             changed = true;
             continue;
         }
+        // The disappearing time it goes with: the chat's, unless the user chose one.
+        if inner.items[at].chosen.is_none() {
+            let chat = ConvId::new(conv.as_str());
+            let waited = inner.waited.get(&key) == Some(&live.vanish.lost_at());
+            let time = if inner.asking.contains(&key) {
+                None
+            } else {
+                let time = crate::real::vanish::poll(live, &chat, waited);
+                if time.is_none() {
+                    inner.asking.insert(key);
+                    await_time(live.clone(), key, chat);
+                }
+                time
+            };
+            match time {
+                Some((Time::Send, notice)) => notices.extend(notice),
+                Some((Time::Ask(ttl_ms), _)) => {
+                    inner.items[at].state = Saved::AskTime(ttl_ms);
+                    changed = true;
+                    blocked.push(conv);
+                    continue;
+                }
+                Some((Time::Wait, _)) | None => {
+                    blocked.push(conv);
+                    // A few seconds at most: the order across chats is kept over them.
+                    if backlog {
+                        break;
+                    }
+                    continue;
+                }
+            }
+        }
         picked = Some(at);
         break;
     }
@@ -449,12 +516,17 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
             drop(outbox.save(&inner));
             announce(&inner, &live.events, &live.fence);
         }
+        drop(inner);
+        for notice in notices {
+            live.emit(notice);
+        }
         return Step::Wait(wake);
     };
     inner.items[at].state = Saved::Sending;
     let item = inner.items[at].clone();
     if let Some(key) = item.ids.first() {
         inner.put_off.remove(key);
+        inner.waited.remove(key);
     }
     for id in &item.ids {
         inner.noted.remove(id);
@@ -470,6 +542,10 @@ fn step<T: Transport + 'static>(live: &Live<T>, outbox: &Outbox) -> Step {
     // On disk as being sent before anything leaves: a kill now is a lost answer, not a resend.
     let written = outbox.save(&inner);
     announce(&inner, &live.events, &live.fence);
+    drop(inner);
+    for notice in notices {
+        live.emit(notice);
+    }
     Step::Send {
         item: Box::new(item),
         attempt,
@@ -571,6 +647,7 @@ fn own((kind, id): (ThreadKind, &str)) -> (ThreadKind, String) {
 pub(in crate::real) fn start<T: Transport + 'static>(live: &Arc<Live<T>>) -> JoinHandle<()> {
     let weak = Arc::downgrade(live);
     let outbox = live.outbox.clone();
+    let mut times = live.vanish.changes();
     tokio::spawn(async move {
         loop {
             let Some(live) = weak.upgrade() else {
@@ -589,15 +666,17 @@ pub(in crate::real) fn start<T: Transport + 'static>(live: &Arc<Live<T>>) -> Joi
                 }
                 Step::Wait(until) => {
                     drop(live);
-                    let woken = outbox.wake.notified();
-                    match until {
-                        Some(at) => {
-                            tokio::select! {
-                                () = woken => {}
-                                () = tokio::time::sleep_until(at) => {}
-                            }
+                    let due = async {
+                        match until {
+                            Some(at) => tokio::time::sleep_until(at).await,
+                            None => std::future::pending().await,
                         }
-                        None => woken.await,
+                    };
+                    tokio::select! {
+                        () = outbox.wake.notified() => {}
+                        // An error: the sign-in is gone.
+                        told = times.changed() => if told.is_err() { return },
+                        () = due => {}
                     }
                 }
             }
@@ -703,9 +782,6 @@ async fn sources(dir: Option<PathBuf>, files: Vec<QueuedFile>) -> Option<Vec<Out
 
 async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
     let conv = ConvId::new(item.conv.as_str());
-    let Some(&key) = item.ids.first() else {
-        return;
-    };
     let (events, ids, of) = (live.clone(), item.ids.clone(), conv.clone());
     let fail = move |reason: &str| {
         for id in &ids {
@@ -716,14 +792,6 @@ async fn send<T: Transport + 'static>(live: Arc<Live<T>>, item: Item) {
             });
         }
     };
-    // The disappearing time the message goes with: the chat's, unless the user chose one.
-    if item.chosen.is_none() {
-        match crate::real::vanish::ensure(&live, &conv).await {
-            Time::Send => {}
-            Time::Ask(ttl_ms) => return live.outbox.ask_time(key, ttl_ms, &live),
-            Time::Wait => return live.outbox.put_off(key, &live.events, &live.fence),
-        }
-    }
     // The chat may have changed while the message waited.
     if let Some(why) = e2ee::trust::held(&live, &conv) {
         return fail(why);
