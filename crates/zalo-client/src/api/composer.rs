@@ -559,6 +559,77 @@ impl ApiCall for GetStickerDetail {
     }
 }
 
+#[doc = "UNVERIFIED: from the PC bundle / prior art"]
+///
+/// `GET {sticker}/api/message/sticker/category/list/v2` (12020): every pack the client offers, as
+/// a JSON file's URL with an inline copy. PC sends an encrypted empty string as `params`; an
+/// empty object is sent here.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GetStickerCatalogue;
+
+/// `category/list/v2` data: `{dataUrl, cs, data, exCateIds}`.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct StickerCatalogue {
+    pub data_url: String,
+    pub data: Value,
+    /// Packs PC leaves out of the list.
+    pub ex_cate_ids: Vec<NumStr>,
+}
+
+impl StickerCatalogue {
+    /// The packs in `list` (the file's or the inline array), without the excluded ones. Entries
+    /// without an id are skipped.
+    pub fn packs(&self, list: &Value) -> Vec<StickerPackInfo> {
+        let excluded: Vec<u64> = self.ex_cate_ids.iter().filter_map(NumStr::as_u64).collect();
+        list.as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| crate::api::from_value_lenient::<StickerPackInfo>(v.clone()).ok())
+            .filter(|p| p.id.as_u64().is_some_and(|id| !excluded.contains(&id)))
+            .collect()
+    }
+}
+
+impl ApiCall for GetStickerCatalogue {
+    const COMMAND_ID: u32 = 12020;
+    const DOMAIN: DomainType = DomainType::Sticker;
+    const PATH: &'static str = "/api/message/sticker/category/list/v2";
+    const METHOD: Method = Method::Get;
+    type Response = StickerCatalogue;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(Params::new())
+    }
+}
+
+#[doc = "UNVERIFIED: from the PC bundle / prior art"]
+///
+/// `GET {sticker}/api/message/sticker/personalized/update` (11746): replaces the account's pack
+/// list. Params `{version, sticker_cates, imei}`, `version` as `personalized/list` gave it.
+#[derive(Debug, Clone, PartialEq)]
+pub struct UpdateMyStickerPacks {
+    pub version: Value,
+    pub cates: Vec<u64>,
+}
+
+impl ApiCall for UpdateMyStickerPacks {
+    const COMMAND_ID: u32 = 11746;
+    const DOMAIN: DomainType = DomainType::Sticker;
+    const PATH: &'static str = "/api/message/sticker/personalized/update";
+    const METHOD: Method = Method::Get;
+    type Response = MyStickerPacks;
+
+    fn params(&self, info: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("version", self.version.clone())
+                .with("sticker_cates", self.cates.clone())
+                .with("imei", info.imei.as_str()),
+        )
+    }
+}
+
 /// A search hit: `{sticker_id, cate_id, type}`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -782,6 +853,18 @@ mod tests {
         assert_eq!(m[0].uid, "123");
         assert_eq!(m[1].uid, "7");
         assert_eq!(m[1].kind, 0);
+    }
+
+    #[test]
+    fn the_sticker_catalogue_skips_excluded_and_unreadable_entries() {
+        let catalogue: StickerCatalogue = crate::api::from_value_lenient(
+            json!({"dataUrl": "https://c.test/l.json", "cs": "x", "data": [], "exCateIds": [2]}),
+        )
+        .unwrap();
+        let list = json!([{"id": 1, "name": "A", "totalImage": 8}, {"id": 2}, {"name": "?"}, 5]);
+        let packs = catalogue.packs(&list);
+        assert_eq!(packs.len(), 1);
+        assert_eq!((packs[0].name.as_str(), packs[0].total_image), ("A", 8));
     }
 
     #[test]

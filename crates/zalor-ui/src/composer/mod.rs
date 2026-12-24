@@ -29,6 +29,7 @@ mod sheet_paste;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
 mod stickers;
+pub(crate) use stickers::favorite_on_right_click;
 pub mod styled;
 mod suggest;
 mod urgency;
@@ -93,6 +94,12 @@ pub enum Request {
     /// The search box holds this text.
     GifSearch(String),
     GifMoreResults,
+    /// The sticker store's packs.
+    StickerStore,
+    /// Add, remove or move one of the account's sticker packs.
+    EditPacks(zalor_model::sticker::PackEdit),
+    /// Add (`true`) or remove a favourite sticker.
+    Favorite(Box<StickerInfo>, bool),
 }
 
 /// What the composer asks the app for.
@@ -205,6 +212,9 @@ pub fn apply(
                 Request::GifMoreTrending => s.more_gif_trending(),
                 Request::GifSearch(text) => s.search_gifs(&text),
                 Request::GifMoreResults => s.more_gif_results(),
+                Request::StickerStore => s.request_sticker_store(),
+                Request::EditPacks(edit) => s.edit_sticker_packs(edit),
+                Request::Favorite(sticker, on) => s.set_favorite_sticker(&sticker, on),
             }
         }
     };

@@ -109,6 +109,7 @@ mod snapshot_tests;
 mod special_chat;
 mod starred_list;
 mod sticker_pack_dialog;
+mod sticker_store_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;

@@ -101,6 +101,52 @@ pub fn push_recent(recent: &mut Vec<StickerInfo>, s: &StickerInfo) {
     recent.truncate(MAX_RECENT);
 }
 
+/// Favourite stickers kept (on this computer).
+pub const MAX_FAVORITES: usize = 200;
+
+/// A change to the account's list of sticker packs.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PackEdit {
+    Add(u64),
+    Remove(u64),
+    /// Move the pack `by` places (negative: towards the front).
+    Move {
+        id: u64,
+        by: i32,
+    },
+}
+
+impl PackEdit {
+    /// Applies the change to the pack ids; `false` when nothing changes.
+    pub fn apply(self, ids: &mut Vec<u64>) -> bool {
+        let at = |ids: &[u64], id| ids.iter().position(|i| *i == id);
+        match self {
+            Self::Add(id) if at(ids, id).is_none() => ids.insert(0, id),
+            Self::Add(_) => return false,
+            Self::Remove(id) => match at(ids, id) {
+                Some(i) => {
+                    ids.remove(i);
+                }
+                None => return false,
+            },
+            Self::Move { id, by } => {
+                let Some(i) = at(ids, id) else {
+                    return false;
+                };
+                let to = i
+                    .saturating_add_signed(by as isize)
+                    .min(ids.len().saturating_sub(1));
+                if to == i {
+                    return false;
+                }
+                let id = ids.remove(i);
+                ids.insert(to, id);
+            }
+        }
+        true
+    }
+}
+
 /// How a sprite sheet animates: `total_frames` pictures side by side, one every `interval_ms`
 /// (PC's `duration`, `StickerAnimation.start` @731429).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -261,5 +307,26 @@ mod tests {
         assert_eq!(s.uv_x(0), (0.0, 0.25));
         assert_eq!(s.uv_x(3), (0.75, 1.0));
         assert_eq!(s.next_change_ms(130), 70);
+    }
+}
+
+#[cfg(test)]
+mod pack_edit_tests {
+    use super::PackEdit;
+
+    #[test]
+    fn packs_are_added_removed_and_moved() {
+        let mut ids = vec![1, 2, 3];
+        assert!(PackEdit::Add(9).apply(&mut ids));
+        assert!(!PackEdit::Add(9).apply(&mut ids));
+        assert_eq!(ids, [9, 1, 2, 3]);
+        assert!(PackEdit::Move { id: 9, by: 2 }.apply(&mut ids));
+        assert_eq!(ids, [1, 2, 9, 3]);
+        assert!(PackEdit::Move { id: 9, by: 100 }.apply(&mut ids));
+        assert_eq!(ids, [1, 2, 3, 9]);
+        assert!(!PackEdit::Move { id: 1, by: -1 }.apply(&mut ids));
+        assert!(PackEdit::Remove(2).apply(&mut ids));
+        assert!(!PackEdit::Remove(2).apply(&mut ids));
+        assert_eq!(ids, [1, 3, 9]);
     }
 }

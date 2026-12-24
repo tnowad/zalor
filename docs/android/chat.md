@@ -52,9 +52,9 @@ Android equivalents before the items below can be built there.
 - [ ] Game invitation / mini-game cards (incl. "Draw something") — ⛔ — embedded Cocos2d/mini-app runtime; a fallback card would be S — L — no — key:msg_recommend_game_set, chat_minigame_title; `recommened.game`, `Cocos2dxAnimationActivity`
 
 ## 4. Stickers, emoji, GIF
-- [ ] Sticker store: browse Featured/New/Event, search packs, download (free packs) — ❌ — a pack opens in a dialog with no add button (paid/gift packs would be ⛔ paid) — L — yes — key:stickercategory_title, tab_feature_sticker, tab_event_sticker, sticker_download_*; `/api/emoticon/{getZip,sticker}` (STICKERS_DOWNLOAD)
-- [ ] Manage my packs: remove, reorder, share pack to a friend — ❌ — read-only list — M — yes — key:sticker_menu_item_delete_sticker, sticker_menu_item_update_position, sticker_menu_item_share_sticker, StickerDetails_shareMes
-- [ ] Favourite stickers (long press/right click to add, own section, remove) — ❌ — only "Recent" — M — yes — key:stickercategory_addtofav, stickercategory_fav_name, preview_sticker_menu_add_favorite_sticker
+- [x] Sticker store: browse Featured/New/Event, search packs, download (free packs) — ✅ — the sticker panel's "+" button: all packs with name search, open to try, add. No Featured/New/Event tabs (Android hosts). `category/list/v2` + `personalized/update`, unverified live; paid packs are not marked (the PC list has no purchase flow, so the server has to refuse them)
+- [x] Manage my packs: remove, reorder, share pack to a friend — ✅ — remove and reorder under Sticker store > My stickers, and add/remove in the pack dialog (unverified live). Sharing a pack to a friend left: the message shape was not read
+- [x] Favourite stickers (long press/right click to add, own section, remove) — ✅ — right-click a sticker to add or remove, own section after Recent; kept on this computer, not synced with the phone
 - [ ] Voice stickers (sticker with sound) — ❌ — — M — yes — key:tab_sticker_voice; layout:stickervoice_preview_dialog; `/api/emoticon/voice`
 - [ ] AI sticker generation / personalised pack — ❌ — server AI, may be gated or paid — L — yes — key:create_ai_sticker_button_txt; layout:layout_create_ai_sticker_row_item
 - [ ] Live/animated emoji picker and "live emoji" setting — ❌ — full-screen or animated emoji effects; assets/protocol not traced — M — yes — key:live_emoji_title, live_emoji_setting; layout:live_emoji_picker_view; pref in `uuz`

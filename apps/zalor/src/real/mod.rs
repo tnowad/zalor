@@ -2230,6 +2230,9 @@ impl<P: Platform> Runner<P> {
             | Command::SendSticker { .. }
             | Command::LoadGroupMembers { .. }
             | Command::LoadStickerPacks
+            | Command::SetFavoriteStickers(_)
+            | Command::LoadStickerStore
+            | Command::EditStickerPacks(_)
             | Command::LoadStickers { .. }
             | Command::SearchStickers { .. }
             | Command::LoadSticker { .. }

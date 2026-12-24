@@ -26,6 +26,7 @@ mod snapshot;
 mod starred;
 #[cfg(test)]
 mod starred_tests;
+mod stickers;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
@@ -1081,11 +1082,16 @@ impl State {
                 self.composer.suggestions_loaded(keyword, stickers);
             }
             ClientEvent::RecentStickersLoaded(list) => self.composer.recent_loaded(list),
+            ClientEvent::FavoriteStickersLoaded(list) => self.composer.favorites_loaded(list),
+            ClientEvent::StickerStoreLoaded(packs) => self.composer.store_loaded(packs),
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
             ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
-            ClientEvent::ComposerLoadFailed { what, reason: _ } => {
+            ClientEvent::ComposerLoadFailed { what, reason } => {
+                if what == crate::compose::ComposerLoad::PackEdit {
+                    self.set_error(format!("Could not change the sticker packs: {reason}"));
+                }
                 self.composer.load_failed(&what);
             }
             _ => {}
@@ -1449,6 +1455,8 @@ impl State {
             | ClientEvent::SuggestKeywordsLoaded { .. }
             | ClientEvent::StickerSuggestionsLoaded { .. }
             | ClientEvent::RecentStickersLoaded(_)
+            | ClientEvent::FavoriteStickersLoaded(_)
+            | ClientEvent::StickerStoreLoaded(_)
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)

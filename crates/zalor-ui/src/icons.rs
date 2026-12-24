@@ -41,6 +41,7 @@ pub const LIGHTNING: &str = "\u{E2DE}";
 pub const CHECK: &str = "\u{E182}";
 pub const CHECKS: &str = "\u{E53A}";
 pub const CARET_DOWN: &str = "\u{E136}";
+pub const CARET_UP: &str = "\u{E13C}";
 pub const CARET_LEFT: &str = "\u{E138}";
 pub const CARET_RIGHT: &str = "\u{E13A}";
 pub const DOTS_THREE: &str = "\u{E1FE}";
@@ -129,6 +130,7 @@ pub const ALL: &[(&str, &str)] = &[
     ("CHECK", CHECK),
     ("CHECKS", CHECKS),
     ("CARET_DOWN", CARET_DOWN),
+    ("CARET_UP", CARET_UP),
     ("CARET_LEFT", CARET_LEFT),
     ("CARET_RIGHT", CARET_RIGHT),
     ("DOTS_THREE", DOTS_THREE),

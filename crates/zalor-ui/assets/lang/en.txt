@@ -1808,3 +1808,17 @@ msg.live_location = Live location: open it on your phone
 chat.jump_unread = Jump to the first unread message
 chat.jump_mention = Jump to the message that mentions you
 chat.jump_reaction = Jump to a new reaction
+
+# Sticker store and favourites
+sticker.store = Sticker store
+sticker.store_all = All packs
+sticker.store_mine = My stickers
+sticker.store_search = Search packs by name
+sticker.store_row = {name} ({n})
+sticker.add = Add
+sticker.remove = Remove
+sticker.move_up = Move up
+sticker.move_down = Move down
+sticker.favorites = Favourites
+sticker.favorite_hint = Right-click to add to favourites
+sticker.unfavorite_hint = Right-click to remove from favourites

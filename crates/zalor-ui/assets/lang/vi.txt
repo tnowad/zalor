@@ -1808,3 +1808,17 @@ msg.live_location = Vị trí trực tiếp: mở trên điện thoại
 chat.jump_unread = Tới tin chưa đọc đầu tiên
 chat.jump_mention = Tới tin nhắc đến bạn
 chat.jump_reaction = Tới cảm xúc mới
+
+# Kho sticker và yêu thích
+sticker.store = Kho sticker
+sticker.store_all = Tất cả
+sticker.store_mine = Sticker của tôi
+sticker.store_search = Tìm bộ sticker theo tên
+sticker.store_row = {name} ({n})
+sticker.add = Thêm
+sticker.remove = Xóa
+sticker.move_up = Chuyển lên
+sticker.move_down = Chuyển xuống
+sticker.favorites = Yêu thích
+sticker.favorite_hint = Bấm chuột phải để thêm vào yêu thích
+sticker.unfavorite_hint = Bấm chuột phải để bỏ yêu thích
