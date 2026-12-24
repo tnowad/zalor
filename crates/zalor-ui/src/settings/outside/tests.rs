@@ -62,11 +62,11 @@ fn shipped() -> Vec<(String, String)> {
                 }
                 continue;
             }
-            let test = name == "tests.rs" || name == "testing.rs" || name.ends_with("_tests.rs");
-            let source = ["rs", "java", "kt", "js", "html", "xml"]
+            let a_test = name == "tests.rs" || name == "testing.rs" || name.ends_with("_tests.rs");
+            let code_file = ["rs", "java", "kt", "js", "html", "xml"]
                 .iter()
                 .any(|e| path.extension().is_some_and(|x| x == *e));
-            if source && !test {
+            if code_file && !a_test {
                 let relative = path.strip_prefix(&root).expect("inside");
                 let text = fs::read_to_string(&path).expect("a source file");
                 let relative = relative.to_string_lossy().replace('\\', "/");
