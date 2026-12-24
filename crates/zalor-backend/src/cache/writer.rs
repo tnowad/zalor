@@ -453,7 +453,15 @@ impl Writer {
         };
         // Its cache is not in the model: nothing to write it from. Or not a plain id: nothing
         // can be stored.
-        if self.account.as_ref() != Some(&account) || path_for(data_dir, &account.0).is_none() {
+        let folder = path_for(data_dir, &account.0);
+        let Some(folder) = folder.filter(|_| self.account.as_ref() == Some(&account)) else {
+            self.written = Some(changes);
+            return true;
+        };
+        // Held from the look to the last file: a removal is before the one or after the other.
+        let files = super::files();
+        if files.contains(&folder) {
+            self.disk = None;
             self.written = Some(changes);
             return true;
         }

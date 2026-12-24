@@ -30,7 +30,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
@@ -92,7 +92,35 @@ pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// Excludes the writer from whoever else removes account files, and holds the folders of the
+/// accounts this run has signed out: a look taken before the model heard of the sign-out must
+/// not bring their files back, since the app may end before the writer looks again.
+static FILES: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+pub(crate) type Files = MutexGuard<'static, BTreeSet<PathBuf>>;
+
+/// Held while account files are written or removed. Never taken with the model locked.
+pub(crate) fn files() -> Files {
+    FILES.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// [`files`] for the removal of a signed-out account: nothing of it is written from now on,
+/// until [`signed_in`].
+pub(crate) fn signing_out(data_dir: &Path, uid: &str) -> Files {
+    let mut files = files();
+    files.extend(path_for(data_dir, uid));
+    files
+}
+
+/// `uid` has signed in again: its cache is wanted.
+pub(crate) fn signed_in(data_dir: &Path, uid: &str) {
+    if let Some(folder) = path_for(data_dir, uid) {
+        files().remove(&folder);
+    }
+}
+
 fn remove_account(data_dir: &Path, uid: &str) {
+    let _files = files();
     for path in account_paths(data_dir, uid) {
         store::remove_path(&path);
     }

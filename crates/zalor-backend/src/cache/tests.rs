@@ -1053,3 +1053,27 @@ fn the_folder_is_always_the_full_snapshot() {
     }
     assert!(compared > 1_500, "{compared} folders compared");
 }
+
+/// Sign-out removes the files before the model has heard of it: the writer, which still sees
+/// the account signed in, writes none of them back, also when the app ends right then.
+#[test]
+fn a_sign_out_under_way_keeps_the_writer_off_the_account() {
+    let d = dir("gate");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    {
+        let _files = signing_out(d.path(), "me");
+        for path in account_paths(d.path(), "me") {
+            store::remove_path(&path);
+        }
+    }
+    receive(&model, "g:2", "930");
+    assert!(writer.tick(&model, d.path()));
+    writer.tick(&model, d.path());
+    assert!(account_paths(d.path(), "me").iter().all(|p| !p.exists()));
+
+    signed_in(d.path(), "me");
+    receive(&model, "g:2", "931");
+    writer.tick(&model, d.path());
+    assert!(load(&folder(d.path())).is_some());
+}

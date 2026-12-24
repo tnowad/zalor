@@ -413,6 +413,8 @@ pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
     if !plain(account) {
         return Err(io::Error::other("no account is signed in"));
     }
+    // Not under a cache write that is still of an account signed in a moment ago.
+    let _files = crate::cache::files();
     let mut paths: Vec<PathBuf> = known_accounts(dirs)
         .iter()
         .filter(|uid| *uid != account)

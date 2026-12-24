@@ -169,6 +169,8 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
 /// say whose it is goes only when `unnamed_key` (the account is the one signing out).
 fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key: bool) -> bool {
     search_index::forget(uid);
+    // The cache writer may be writing this account from what the model held a moment ago.
+    let _files = crate::cache::signing_out(root, uid);
     let _one = download_index::changing();
     let mut all = each(account_paths(root, uid), |path| {
         holds_saved(platform, &path) || remove_below(root, &path)
@@ -316,6 +318,7 @@ pub(in crate::real) fn keep<P: Platform>(platform: &P, uid: &str) {
         && plain(uid)
     {
         remove_below(&root, &root.join(SIGNED_OUT_DIR).join(uid));
+        crate::cache::signed_in(&root, uid);
     }
 }
 
