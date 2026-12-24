@@ -48,7 +48,7 @@ impl<P: Platform> Runner<P> {
         let handled = catch_unwind(AssertUnwindSafe(|| {
             if remote_delete::is_delete(&m) {
                 for event in remote_delete::events_for(live, &m) {
-                    self.emit(event);
+                    live.emit(event);
                 }
                 return;
             }
@@ -111,7 +111,7 @@ impl<P: Platform> Runner<P> {
             }
             RealtimeEvent::Undo(u) => match &u.target_msg_id {
                 Some(target) if !target.is_empty() && target != "0" => {
-                    self.emit(ClientEvent::MessageRecalled {
+                    live.emit(ClientEvent::MessageRecalled {
                         conv: map::conv_id(u.thread, &u.thread_id),
                         msg: MsgId::new(target),
                     });

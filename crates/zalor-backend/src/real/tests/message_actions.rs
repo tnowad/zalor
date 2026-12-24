@@ -121,6 +121,18 @@ fn delete_for_me_sends_only_me_and_removes_the_message_when_confirmed() {
     let uid = group_text(&mut h, &conn, "73", "to delete");
     h.http
         .push_ok(&url::<DeleteGroupMessage>(), 200, &encrypted(&json!({})));
+    // The message is in the synced history too.
+    let history = zalo_client::sync2::HistoryStore::dir_in(
+        h.dir.path(),
+        h.state.account().unwrap().user_id.as_str(),
+    );
+    std::fs::create_dir_all(&history).unwrap();
+    let file = history.join("g_g1.json");
+    let synced = json!({"version": 1, "group": true, "threadId": "g1", "partition": "group/x",
+        "globalId": "x", "lastTs": 1, "syncedAt": 1, "messages": [
+            {"msgId": "73", "cliMsgId": "1", "uidFrom": "u5", "ts": 1, "msgType": 1,
+             "status": 3, "content": "to delete"}]});
+    std::fs::write(&file, synced.to_string()).unwrap();
     let command = h.state.delete_for_me(&g1(), uid).unwrap();
     h.send(command);
     let sent = h.requests_to(&url::<DeleteGroupMessage>(), 1);
@@ -134,6 +146,8 @@ fn delete_for_me_sends_only_me_and_removes_the_message_when_confirmed() {
         s.messages(&g1())
             .is_some_and(|w| w.by_server_id(&MsgId::new("73")).is_none())
     });
+
+    assert!(!std::fs::read_to_string(&file).unwrap().contains("to delete"));
 
     // A refusal keeps the message and says so.
     let uid = group_text(&mut h, &conn, "74", "keeper");
