@@ -21,6 +21,7 @@ pub mod store;
 
 use crate::i18n::{t, tf};
 use crate::my_docs_picker::{MyDocsPicker, PickOutcome};
+use crate::platform::SentCopies;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::mpsc::{self, Receiver, TryRecvError};
@@ -88,6 +89,8 @@ pub struct AttachUi {
     bank: Option<(ConvId, BankDialog)>,
     editing: Option<editing::Editing>,
     notice: Option<String>,
+    /// The picked and shared files being uploaded.
+    pub(crate) sent: SentCopies,
     /// Draw the built-in attach buttons (off once the composer toolbar drives [`Self::request`]).
     pub show_toolbar: bool,
 }
@@ -113,6 +116,7 @@ impl AttachUi {
             bank: None,
             editing: None,
             notice: None,
+            sent: SentCopies::default(),
             show_toolbar: true,
         }
     }
@@ -370,9 +374,11 @@ impl AttachUi {
             match kind {
                 PickKind::EditPhotos => self.edit_paths(core, &conv, paths),
                 PickKind::Photos | PickKind::Media | PickKind::Folder => {
-                    Self::send_paths(core, &conv, paths, self.prefs.hd_photos);
+                    Self::send_paths(core, &conv, paths.clone(), self.prefs.hd_photos);
+                    self.sent.add(&conv, &paths);
                 }
                 PickKind::Files => {
+                    self.sent.add(&conv, &paths);
                     let now = time_fmt::now();
                     let (videos, paths) = pick::split_videos(paths);
                     if !videos.is_empty() {

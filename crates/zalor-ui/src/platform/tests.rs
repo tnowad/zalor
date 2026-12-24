@@ -142,3 +142,58 @@ fn pasted_pictures_are_decoded_within_limits() {
     assert!(decode_pasted(b"not a picture").is_none());
     assert!(decode_pasted(&vec![0; MAX_PASTED_IMAGE_BYTES + 1]).is_none());
 }
+
+#[test]
+fn sent_copies_are_released_when_their_uploads_end() {
+    use zalor_model::{Account, ClientEvent, Conversation, ConversationKind, UserId};
+    let mut state = State::new();
+    state.apply(ClientEvent::LoggedIn(Account {
+        user_id: UserId::new("me"),
+        display_name: "me".into(),
+        phone: None,
+        avatar_url: None,
+    }));
+    let (a, b) = (ConvId::new("a"), ConvId::new("b"));
+    state.apply(ClientEvent::ConversationsLoaded(
+        [&a, &b]
+            .map(|id| {
+                Conversation::new(
+                    id.clone(),
+                    ConversationKind::Direct {
+                        peer: UserId::new(id.as_str()),
+                    },
+                    "x",
+                )
+            })
+            .into(),
+    ));
+    let file = PathBuf::from("/in/1/a.bin");
+    let mut sent = SentCopies::default();
+    let mut ids = Vec::new();
+    for conv in [&a, &b] {
+        let source = zalor_model::MediaSource::Path(file.clone());
+        let Some(zalor_model::Command::Attach(zalor_model::AttachCommand::SendFiles {
+            items, ..
+        })) = state.send_files(conv, vec![(source, 1)], zalor_model::Timestamp(1))
+        else {
+            panic!("no upload");
+        };
+        ids.push(items[0].local_id);
+        sent.add(conv, std::slice::from_ref(&file));
+    }
+    assert!(sent.take_done(&state).is_empty());
+    let fail = |state: &mut State, conv: &ConvId, local_id| {
+        state.apply(ClientEvent::SendFailed {
+            conv: conv.clone(),
+            local_id,
+            reason: "x".into(),
+        });
+    };
+    fail(&mut state, &a, ids[0]);
+    assert!(
+        sent.take_done(&state).is_empty(),
+        "still going to the other"
+    );
+    fail(&mut state, &b, ids[1]);
+    assert_eq!(sent.take_done(&state), [file]);
+}

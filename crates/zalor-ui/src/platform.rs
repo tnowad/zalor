@@ -12,6 +12,7 @@ use std::sync::mpsc::Sender;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use egui::Context;
+use zalor_model::{ConvId, State};
 
 pub use crate::attach::pick::PickKind;
 
@@ -125,10 +126,36 @@ fn inbox() -> std::sync::MutexGuard<'static, Inbox> {
     INBOX.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
+/// Copies handed to uploads, to be deleted once their chats have nothing left uploading (a
+/// failed attachment cannot be retried, so nothing reads them after that).
+#[derive(Default)]
+pub(crate) struct SentCopies(Vec<(ConvId, Vec<PathBuf>)>);
+
+impl SentCopies {
+    /// Call with the uploads already started.
+    pub(crate) fn add(&mut self, conv: &ConvId, files: &[PathBuf]) {
+        self.0.push((conv.clone(), files.to_vec()));
+    }
+
+    /// The files no chat is uploading any more.
+    pub(crate) fn take_done(&mut self, state: &State) -> Vec<PathBuf> {
+        let (busy, done): (Vec<_>, Vec<_>) = std::mem::take(&mut self.0)
+            .into_iter()
+            .partition(|(conv, _)| state.uploads(conv).next().is_some());
+        self.0 = busy;
+        let mut files: Vec<PathBuf> = done.into_iter().flat_map(|(_, files)| files).collect();
+        files.sort();
+        files.dedup();
+        // The same file may still be on its way to another chat.
+        files.retain(|file| !self.0.iter().any(|(_, busy)| busy.contains(file)));
+        files
+    }
+}
+
 static WAKER: OnceLock<Context> = OnceLock::new();
 
 /// Call once, so that what arrives from other threads is drawn without waiting for input.
-#[cfg(any(target_os = "android", test))]
+#[cfg(target_os = "android")]
 pub(crate) fn set_waker(ctx: Context) {
     let _ = WAKER.set(ctx);
 }

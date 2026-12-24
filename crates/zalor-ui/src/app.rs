@@ -827,6 +827,12 @@ impl UiApp {
             self.main_screen(ui, &mut core);
         } else {
             self.dialog = None;
+            // Its chats are the account that left.
+            if let Some(dialog) = self.send_to.take()
+                && let Some(platform) = crate::platform::get()
+            {
+                platform.discard(dialog.files());
+            }
             Self::signed_out_banners(ui, &mut core);
             let fill = if ui.visuals().dark_mode {
                 theme::DARK.chat_bg
@@ -870,6 +876,12 @@ impl UiApp {
         }
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
+        }
+        let uploaded = self.attach.sent.take_done(core.state());
+        if !uploaded.is_empty()
+            && let Some(platform) = crate::platform::get()
+        {
+            platform.discard(&uploaded);
         }
         self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
@@ -1020,6 +1032,7 @@ impl UiApp {
                 self.send_to = None;
                 for conv in &targets {
                     AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
+                    self.attach.sent.add(conv, &files);
                     if let Some(text) = &text {
                         let command = core.state_mut().send_text(conv, text, time_fmt::now());
                         core.dispatch_all(command);
@@ -3055,6 +3068,10 @@ mod tests {
         assert!(rig.app.launches.is_empty());
         assert_eq!(rig.app.section(), Section::Contacts);
         assert!(rig.app.send_to.is_some(), "the picker is open for the file");
+        rig.events.send(ClientEvent::LoggedOut { reason: None });
+        h.frame(&mut rig, vec![]);
+        assert!(rig.app.send_to.is_none(), "it does not outlive the account");
+        rig.signed_in();
         let sent: Vec<_> = rig.commands.try_iter().collect();
         assert!(
             sent.iter().any(|c| matches!(

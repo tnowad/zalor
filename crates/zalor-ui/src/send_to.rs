@@ -101,21 +101,21 @@ impl SendToDialog {
         }
     }
 
+    /// Everything that will be sent: the files and the shared text.
     fn summary(&self) -> String {
-        match self.files.as_slice() {
-            [] => {
-                let text = self.text.as_deref().unwrap_or_default();
-                let mut preview: String = text.chars().take(120).collect();
-                if preview.len() < text.len() {
-                    preview.push('…');
-                }
-                preview
+        let files = match self.files.as_slice() {
+            [] => None,
+            [one] => one.file_name().map(|n| n.to_string_lossy().into_owned()),
+            many => Some(tf("sendto.files", &[("n", &many.len().to_string())])),
+        };
+        let text = self.text.as_deref().map(|text| {
+            let mut preview: String = text.chars().take(120).collect();
+            if preview.len() < text.len() {
+                preview.push('…');
             }
-            [one] => one
-                .file_name()
-                .map_or_else(String::new, |n| n.to_string_lossy().into_owned()),
-            many => tf("sendto.files", &[("n", &many.len().to_string())]),
-        }
+            preview
+        });
+        files.into_iter().chain(text).collect::<Vec<_>>().join("\n")
     }
 
     fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
@@ -206,5 +206,9 @@ mod tests {
         });
         assert_eq!(d.files().len(), 1);
         assert_eq!(d.text(), Some("hello"), "kept");
+        assert!(
+            d.summary().ends_with("\nhello"),
+            "the text is shown with the files"
+        );
     }
 }
