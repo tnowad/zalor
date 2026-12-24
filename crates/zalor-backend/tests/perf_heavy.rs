@@ -309,6 +309,23 @@ fn evict(dir: &std::path::Path) {
     }
 }
 
+/// Start-up with the cache's contents out of the page cache, and in it.
+fn cold_and_warm(dir: &std::path::Path) {
+    for round in 0..3 {
+        for (kind, cold) in [("cold", true), ("warm", false)] {
+            if cold {
+                // What was just written has to be on the disk to be dropped.
+                assert!(std::process::Command::new("sync").status().is_ok());
+                evict(dir);
+            }
+            let (model, _commands) = model();
+            measure(&format!("start-up {round}: restore, {kind}"), || {
+                cache::restore(&model, dir).unwrap()
+            });
+        }
+    }
+}
+
 struct Frames {
     ctx: egui::Context,
     app: UiApp,
@@ -383,19 +400,7 @@ fn perf_heavy_account() {
     drop(std::fs::remove_dir_all(&dir));
     let path = write_cache(&dir);
     print_size(&dir);
-    for round in 0..3 {
-        for (kind, cold) in [("cold", true), ("warm", false)] {
-            if cold {
-                // What was just written has to be on the disk to be dropped.
-                assert!(std::process::Command::new("sync").status().is_ok());
-                evict(&dir);
-            }
-            let (model, _commands) = model();
-            measure(&format!("start-up {round}: restore, {kind}"), || {
-                cache::restore(&model, &dir).unwrap()
-            });
-        }
-    }
+    cold_and_warm(&dir);
 
     // ---- start-up -------------------------------------------------------------------------
     let live = LIVE.load(Relaxed);

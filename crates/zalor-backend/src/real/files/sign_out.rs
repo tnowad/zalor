@@ -181,7 +181,10 @@ fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key
         }
     }
     let identity = root.join(IDENTITY_FILE);
-    if SyncIdentity::owner(&identity).map_or(unnamed_key, |owner| owner == uid) {
+    // A sealed key that cannot be opened now may be another account's.
+    if !zalo_client::seal::is_unopenable(&identity)
+        && SyncIdentity::owner(&identity).map_or(unnamed_key, |owner| owner == uid)
+    {
         all &= remove(&identity);
     }
     all

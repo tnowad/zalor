@@ -13,6 +13,7 @@ use md5::{Digest as _, Md5};
 use rand_core::{OsRng, RngCore};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::notices::Saved;
 use zalor_model::segments::CloudSegment;
 use zalor_model::starred::StarredMessage;
@@ -30,8 +31,6 @@ pub(super) const PEOPLE: &str = "people";
 const CHAT_EXT: &str = ".chat";
 /// What the stub says it is.
 const STUB_FORMAT: &str = "folder";
-/// A file that could not be understood: the first one, and the latest.
-pub(super) const ASIDE: [&str; 2] = [".unreadable", ".unreadable.last"];
 /// The most threads that read conversation files.
 const READERS: usize = 8;
 
@@ -249,7 +248,7 @@ pub(super) fn remove_path(path: &Path) {
 /// Renames a file or folder that cannot be understood, so that nothing is written over it.
 /// Returns whether it is out of the way.
 pub(super) fn set_aside(path: &Path) -> bool {
-    let [first, last] = ASIDE.map(|suffix| beside(path, suffix));
+    let [first, last] = ASIDE_SUFFIXES.map(|suffix| beside(path, suffix));
     let to = if first.exists() { last } else { first };
     if to.is_dir() {
         remove_path(&to);
@@ -317,7 +316,8 @@ pub(super) fn read_index(dir: &Path) -> Result<Index, Unusable> {
         Err(e) if e.kind() == io::ErrorKind::NotFound => return Err(Unusable::Empty),
         Err(e) => {
             log::warn!("cannot read the chat cache: {}", e.kind());
-            return Err(Unusable::Empty);
+            // Not to be written over either.
+            return Err(Unusable::Damaged);
         }
     };
     match serde_json::from_slice::<Index>(&bytes) {
@@ -326,8 +326,8 @@ pub(super) fn read_index(dir: &Path) -> Result<Index, Unusable> {
     }
 }
 
-/// Parses `dir/<name>`. A file that is not there gives nothing; one that cannot be read is left
-/// alone; one that cannot be understood is noted in `damaged`.
+/// Parses `dir/<name>`. A file that is not there gives nothing; one that cannot be read or
+/// understood is noted in `damaged`, so that it is not written over.
 fn read_part<T: DeserializeOwned>(dir: &Path, name: &str, damaged: &mut Vec<PathBuf>) -> Option<T> {
     let path = dir.join(name);
     let bytes = match read_file(&path) {
@@ -335,6 +335,7 @@ fn read_part<T: DeserializeOwned>(dir: &Path, name: &str, damaged: &mut Vec<Path
         Err(e) => {
             if e.kind() != io::ErrorKind::NotFound {
                 log::warn!("cannot read part of the chat cache: {}", e.kind());
+                damaged.push(path);
             }
             return None;
         }

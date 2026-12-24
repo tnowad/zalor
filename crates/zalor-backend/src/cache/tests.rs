@@ -128,9 +128,15 @@ fn dir(name: &str) -> tempfile::TempDir {
         .unwrap()
 }
 
+/// A writer for a model that holds `me`'s cache.
+fn writer_for(model: &SharedModel) -> Writer {
+    let epoch = model.lock().state().data_epoch();
+    Writer::new(Some(("me".into(), epoch)))
+}
+
 /// One look of a writer that starts now.
 fn save_model(model: &SharedModel, data: &Path) -> Writer {
-    let mut writer = Writer::new(Some("me".into()));
+    let mut writer = writer_for(model);
     writer.tick(model, data);
     writer
 }
@@ -476,7 +482,7 @@ fn the_single_file_is_moved_into_the_folder() {
 
     let (model, _) = quiet_model();
     assert_eq!(restore(&model, d.path()).as_deref(), Some("me"));
-    let mut writer = Writer::new(Some("me".into()));
+    let mut writer = writer_for(&model);
     // The disk is full half way: the old file stays, and stays the one that is read.
     fs::create_dir_all(folder(d.path()).join("rows.tmp")).unwrap();
     writer.tick(&model, d.path());
@@ -516,12 +522,16 @@ fn an_earlier_version_can_run_afterwards() {
     assert!(matches!(store::read_single(&single), Single::Stub(_)));
     assert_eq!(messages_in(&loaded(d.path()), "g:2"), 2);
 
-    // Its sign-out removes `<uid>.json`, and knows nothing of the folder.
+    // Its sign-out removes `<uid>.json`, and knows nothing of the folder: nothing of it is
+    // shown, and it goes with the account's other files.
     fs::remove_file(&single).unwrap();
     assert!(load(&folder(d.path())).is_none());
     let (next, _) = quiet_model();
     assert_eq!(restore(&next, d.path()), None);
     assert!(!folder(d.path()).exists());
+    let aside = beside(&folder(d.path()), ".unreadable");
+    assert!(aside.join("index").exists());
+    assert!(account_paths(d.path(), "me").contains(&aside));
 }
 
 #[test]
@@ -627,4 +637,108 @@ fn a_flush_and_a_clean_exit_write_at_once() {
     receive(&model, "g:1", "950");
     saver.finish();
     assert_eq!(loaded(d.path()), snapshot_of(&model));
+}
+
+/// The same account finds its chats after a session that could not be used, also when both
+/// happen between two looks of the saver; another account does not see them.
+#[test]
+fn a_failed_session_keeps_the_chats_for_the_same_account_only() {
+    let d = dir("unavailable");
+    let model = populated();
+    let mut writer = save_model(&model, d.path());
+    let held = files(&folder(d.path()));
+    for look_between in [true, false] {
+        apply(&model, ClientEvent::SessionUnavailable { reason: None });
+        if look_between {
+            writer.tick(&model, d.path());
+        }
+        assert_eq!(model.lock().state().conversations().len(), 0);
+        apply(&model, ClientEvent::LoggedIn(account("other")));
+        writer.tick(&model, d.path());
+        assert_eq!(model.lock().state().conversations().len(), 0);
+        apply(&model, ClientEvent::SessionUnavailable { reason: None });
+        apply(&model, ClientEvent::LoggedIn(account("me")));
+        writer.tick(&model, d.path());
+        {
+            let core = model.lock();
+            assert_eq!(core.state().conversations().len(), 3);
+            assert_eq!(
+                core.state()
+                    .messages(&ConvId::new("g:1"))
+                    .map(zalor_model::MessageWindow::len),
+                Some(MESSAGES_PER_CONVERSATION)
+            );
+        }
+        // Not one conversation file was lost or rewritten.
+        for (path, bytes) in &held {
+            if path.extension().is_some_and(|x| x == "chat") {
+                assert_eq!(fs::read(path).ok().as_ref(), Some(bytes), "{look_between}");
+            }
+        }
+    }
+}
+
+/// The session is gone before the saver ever looked: what is on disk is not written over by
+/// the empty model.
+#[test]
+fn a_session_that_fails_at_start_writes_nothing() {
+    let d = dir("atstart");
+    save_model(&populated(), d.path());
+    let held = files(d.path());
+    let (model, _) = quiet_model();
+    restore(&model, d.path()).unwrap();
+    let mut writer = writer_for(&model);
+    apply(&model, ClientEvent::SessionUnavailable { reason: None });
+    writer.tick(&model, d.path());
+    assert_eq!(files(d.path()), held);
+}
+
+#[test]
+fn a_file_that_cannot_be_understood_is_kept_aside() {
+    let d = dir("understood");
+    let single = single_path(&folder(d.path()));
+    fs::create_dir_all(single.parent().unwrap()).unwrap();
+    fs::write(&single, "not json").unwrap();
+    fs::write(d.path().join(LEGACY_FILE), "not json either").unwrap();
+    let (model, _) = quiet_model();
+    assert_eq!(restore(&model, d.path()), None);
+    apply(&model, ClientEvent::LoggedIn(account("me")));
+    let mut writer = Writer::new(None);
+    writer.tick(&model, d.path());
+    let aside = |p: &Path| fs::read_to_string(beside(p, ".unreadable")).unwrap();
+    assert_eq!(aside(&single), "not json");
+    assert_eq!(aside(&d.path().join(LEGACY_FILE)), "not json either");
+    assert!(load(&folder(d.path())).is_some());
+}
+
+/// A cache of another version of the format is set aside like a damaged one, and at most two
+/// copies of any file are kept.
+#[test]
+fn another_version_is_set_aside_and_two_copies_are_kept() {
+    let d = dir("version");
+    let model = populated();
+    for round in 1..=3 {
+        save(&folder(d.path()), &snapshot_of(&model)).unwrap();
+        let index = folder(d.path()).join("index");
+        let text = fs::read_to_string(&index).unwrap();
+        let other = text.replacen("\"format\":1", &format!("\"format\":{}", 90 + round), 1);
+        assert_ne!(text, other);
+        fs::write(&index, other).unwrap();
+        assert_eq!(restore(&quiet_model().0, d.path()), None);
+        assert!(!folder(d.path()).exists());
+    }
+    let marker =
+        |suffix: &str| fs::read_to_string(beside(&folder(d.path()), suffix).join("index")).unwrap();
+    assert!(marker(".unreadable").contains("\"format\":91"));
+    assert!(marker(".unreadable.last").contains("\"format\":93"));
+    assert_eq!(fs::read_dir(d.path().join(DIR_NAME)).unwrap().count(), 3);
+}
+
+/// `zalor logout` in a terminal: the next start shows none of that account's chats.
+#[test]
+fn an_account_signed_out_from_outside_is_not_restored() {
+    let d = dir("noted");
+    save_model(&populated(), d.path());
+    zalo_client::session::note_signed_out(d.path(), "me").unwrap();
+    assert_eq!(restore(&quiet_model().0, d.path()), None);
 }

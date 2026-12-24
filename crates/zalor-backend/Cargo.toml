@@ -58,6 +58,8 @@ serde_json.workspace = true
 url = "2"
 xcap = { version = "0.9", default-features = false, optional = true }
 directories.workspace = true
+# Free and total disk space for Settings, Data & storage (storage.rs).
+fs4 = "0.13"
 # A downloaded file takes its name only once complete (real/files/write.rs).
 tempfile = "3.27"
 # The local time zone offset for monthly reminder repeats (real/groups/group_tools/mod.rs).

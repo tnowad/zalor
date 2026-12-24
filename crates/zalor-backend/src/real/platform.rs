@@ -251,10 +251,21 @@ impl Platform for SystemPlatform {
         zalo_client::emoji_sheet::Cache::in_default_dir()
     }
 
-    /// Android has no keyring here: the E2EE key store stays a 0600 file in the app sandbox.
     #[cfg(not(target_os = "android"))]
     fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
         Some(Arc::new(zalo_client::session::KeyringBackend::default()))
+    }
+
+    /// The files sealed by the Android Keystore stand in for a keyring.
+    #[cfg(target_os = "android")]
+    fn e2ee_keyring(&self) -> Option<Arc<dyn zalo_client::session::SecretBackend>> {
+        match zalo_client::seal::SealedSecrets::installed() {
+            Ok(sealed) => sealed.map(|s| Arc::new(s) as _),
+            Err(e) => {
+                log::warn!("no sealed storage: {e}");
+                None
+            }
+        }
     }
 
     fn clear_queue_store(&self, uid: Option<&str>) {

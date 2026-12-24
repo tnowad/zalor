@@ -15,7 +15,8 @@ public final class CallService extends Service {
     public int onStartCommand(Intent intent, int flags, int startId) {
         Notify notify = Notify.get();
         if (notify == null) {
-            stopSelf();
+            // A new process: the activity that held the connection is gone.
+            Services.giveUp(this, Notify.ID_CALL_SERVICE);
             return START_NOT_STICKY;
         }
         Notification notification = new Notification.Builder(this, Notify.CHANNEL_SERVICE)
@@ -33,9 +34,9 @@ public final class CallService extends Service {
             } else {
                 startForeground(Notify.ID_CALL_SERVICE, notification);
             }
-        } catch (SecurityException e) {
-            // The app left the foreground in the meantime.
-            stopSelf();
+        } catch (RuntimeException e) {
+            // The app left the foreground, or the permission was taken back, in the meantime.
+            Services.giveUp(this, Notify.ID_CALL_SERVICE);
             return START_NOT_STICKY;
         }
         notify.callServiceStarted();

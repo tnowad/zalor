@@ -41,6 +41,10 @@ const SYSTEM_PER_ACCOUNT: [&str; 7] = [
     "recent-search",
 ];
 
+/// Finds a history imported by an earlier desktop version that is not `account`'s: whose it is
+/// and its file. Only the desktop app reads imported histories.
+pub type OldHistory = fn(data: &Path, account: &str) -> Option<(String, PathBuf)>;
+
 /// Where zalor keeps things.
 #[derive(Clone, Debug)]
 pub struct Dirs {
@@ -52,6 +56,7 @@ pub struct Dirs {
     pub temp: PathBuf,
     /// Where the accounts' preferences are (`settings.json`'s directory).
     pub config: Option<PathBuf>,
+    pub old_history: Option<OldHistory>,
 }
 
 impl Dirs {
@@ -63,6 +68,7 @@ impl Dirs {
             cache: project.cache_dir().to_path_buf(),
             temp: crate::real::temp_dir(),
             config: None,
+            old_history: None,
         })
     }
 }
@@ -122,13 +128,6 @@ fn named_in(dir: &Path) -> Vec<String> {
         .collect()
 }
 
-/// The imported history of earlier versions, when its messages show it is not `account`'s.
-fn others_old_history(data: &Path, account: &str) -> Option<(String, PathBuf)> {
-    let path = crate::backup::history_path(data);
-    let owner = crate::backup::load_history(&path).ok()?.owner()?;
-    (plain(&owner) && owner != account).then_some((owner, path))
-}
-
 /// Every account that has files here.
 fn known_accounts(dirs: &Dirs) -> HashSet<String> {
     let mut found: HashSet<String> = CACHE_PER_ACCOUNT
@@ -163,7 +162,8 @@ fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
     files.retain(|file| !paths.contains(file));
     for file in files {
         // What a killed process left while writing it, and what was set aside as damaged.
-        for suffix in [".tmp", ".bad"] {
+        let [first, last] = zalo_client::seal::ASIDE_SUFFIXES;
+        for suffix in [".tmp", ".bad", first, last] {
             let mut beside = file.clone().into_os_string();
             beside.push(suffix);
             paths.push(PathBuf::from(beside));
@@ -246,7 +246,7 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
     others.remove(account);
     let mut other_paths: Vec<PathBuf> =
         others.iter().flat_map(|u| account_paths(dirs, u)).collect();
-    if let Some((owner, path)) = others_old_history(data, account) {
+    if let Some((owner, path)) = dirs.old_history.and_then(|find| find(data, account)) {
         others.insert(owner);
         other_paths.push(path);
     }
@@ -418,7 +418,11 @@ pub fn clear_other_accounts(dirs: &Dirs, account: &str) -> io::Result<u64> {
         .filter(|uid| *uid != account)
         .flat_map(|uid| account_paths(dirs, uid))
         .collect();
-    paths.extend(others_old_history(&dirs.data, account).map(|(_, path)| path));
+    paths.extend(
+        dirs.old_history
+            .and_then(|find| find(&dirs.data, account))
+            .map(|(_, path)| path),
+    );
     let mut freed = 0;
     let mut failure = None;
     for path in paths {
@@ -542,6 +546,7 @@ mod tests {
             cache: root.path().join("cache"),
             temp: root.path().join("tmp"),
             config: Some(root.path().join("config")),
+            old_history: None,
         }
     }
 
@@ -787,8 +792,9 @@ mod tests {
         let d = dirs(&root);
         setup(&d);
         let freed = clear_other_accounts(&d, "me").unwrap();
-        assert_eq!(freed, 60 + 90 + 400 + 5);
+        assert_eq!(freed, 60 + 90 + 7 + 400 + 5);
         assert!(!d.data.join("chat-cache").join("old.json").exists());
+        assert!(!d.data.join("chat-cache").join("old").exists());
         assert!(!d.data.join("recent-search").join("old.json").exists());
         assert!(!d.data.join("media").join("old").exists());
         assert!(d.data.join("e2ee").join("old.json").exists());
@@ -827,7 +833,7 @@ mod tests {
             status.outcome,
             Some(StorageOutcome::Cleared {
                 job: StorageJobKind::OtherAccounts,
-                bytes: 555
+                bytes: 562
             })
         );
         assert_eq!(status.report.unwrap().other_account_count, 0);

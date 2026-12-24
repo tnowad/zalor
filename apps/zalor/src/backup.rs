@@ -204,6 +204,14 @@ pub fn history_path(data_dir: &Path) -> PathBuf {
     data_dir.join(HISTORY_FILE)
 }
 
+/// The imported history of earlier versions, when its messages show it is not `account`'s:
+/// whose it is and its file, for Settings, Data & storage ([`zalor_backend::storage`]).
+pub fn others_old_history(data_dir: &Path, account: &str) -> Option<(String, PathBuf)> {
+    let path = history_path(data_dir);
+    let owner = load_history(&path).ok()?.owner()?;
+    (owner != account && account_history_path(data_dir, &owner).is_some()).then_some((owner, path))
+}
+
 /// `<data dir>/imported-history/<uid>.json`; `None` for a uid that is not a plain id.
 pub fn account_history_path(data_dir: &Path, uid: &str) -> Option<PathBuf> {
     crate::cache::path_for(Path::new(""), uid)?;
@@ -440,8 +448,7 @@ pub fn collect_files(dirs: &Dirs, uid: &str) -> Vec<(String, Vec<u8>)> {
                 .filter_map(|name| {
                     // The chat cache is a folder; the archive holds it as one document.
                     let bytes = if name.starts_with("chat-cache/") {
-                        let folder = crate::cache::path_for(data, uid)?;
-                        serde_json::to_vec(&crate::cache::load(&folder)?).ok()?
+                        crate::cache::export(data, uid)?
                     } else {
                         fs::read(data.join(&name)).ok()?
                     };
@@ -1378,7 +1385,7 @@ mod tests {
         let file = root.join("theirs.zalorbak");
         fs::write(&file, archive).unwrap();
         let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
-        let (runner, _model) = new_runner(&dirs, &mine);
+        let (runner, model) = new_runner(&dirs, &mine);
         runner.start(BackupRequest::Restore {
             path: file,
             password: zalor_ui::Password::default(),
@@ -1634,7 +1641,7 @@ mod tests {
         fs::write(&file, write_archive(&files, 0).unwrap()).unwrap();
         let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
         mine.update(|s| s.app_lock.set("me", lock_entry()));
-        let (runner, _model) = new_runner(&dirs, &mine);
+        let (runner, model) = new_runner(&dirs, &mine);
         runner.start(BackupRequest::Restore {
             path: file,
             password: zalor_ui::Password::default(),
@@ -1649,11 +1656,15 @@ mod tests {
         );
         assert_eq!(fs::read(data.join("drafts/other.json")).unwrap(), b"keep");
         assert_eq!(fs::read(data.join("drafts/me.json")).unwrap(), b"mine");
+        // Its chats went into the running app, which saves them: a file written here would
+        // pass for the newest cache at the next start.
+        let restored: zalor_model::Snapshot = serde_json::from_slice(&snapshot("me")).unwrap();
         assert_eq!(
-            fs::read(data.join("chat-cache/me.json")).unwrap(),
-            snapshot("me")
+            model.lock().state().conversations().len(),
+            restored.conversations.len()
         );
         for absent in [
+            "chat-cache/me.json",
             "chat-cache/other.json",
             "imported-history/other.json",
             CACHE_FILE,

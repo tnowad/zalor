@@ -16,6 +16,10 @@ use super::store::{
 };
 use super::{MESSAGES_PER_CONVERSATION, open_account, path_for, remove_account, single_path};
 
+/// The hidden set as the stub has it.
+#[derive(PartialEq, Eq)]
+struct Stubbed(Option<Vec<ConvId>>);
+
 /// What a conversation's file was made from.
 struct Made {
     /// [`zalor_model::MessageWindow::stamp`] of the messages.
@@ -26,7 +30,9 @@ struct Made {
 
 /// What the writer knows of one account's folder.
 struct Disk {
-    uid: String,
+    /// Whose folder, and since which [`State::data_epoch`]: with another, everything kept here
+    /// is read again.
+    account: (String, u64),
     dir: PathBuf,
     single: PathBuf,
     salt: String,
@@ -43,7 +49,7 @@ struct Disk {
     rows_made: Option<HashMap<ConvId, Row>>,
     people_made: Option<HashMap<UserId, Profile>>,
     /// The hidden set of the stub; `None` while there is no stub.
-    stub: Option<Option<Vec<ConvId>>>,
+    stub: Option<Stubbed>,
     /// `<uid>.json` still is a whole cache: the stub takes its place only once the folder is
     /// written and read back.
     moving: bool,
@@ -82,25 +88,21 @@ fn row_is(state: &State, conv: &ConvId, row: &Row) -> bool {
 
 impl Disk {
     /// Looks at what is in the account's folder.
-    fn open(data_dir: &Path, uid: &str) -> Option<Self> {
-        let dir = path_for(data_dir, uid)?;
+    fn open(data_dir: &Path, account: &(String, u64)) -> Option<Self> {
+        let dir = path_for(data_dir, &account.0)?;
         let single = single_path(&dir);
         let (stub, moving) = match store::read_single(&single) {
             Single::Missing => (None, false),
-            Single::Stub(hidden) => (Some(hidden), false),
+            Single::Stub(hidden) => (Some(Stubbed(hidden)), false),
             Single::Cache(_) => (None, true),
-            Single::Unreadable => {
-                store::set_aside(&single);
-                (None, false)
-            }
+            Single::Unreadable if store::set_aside(&single) => (None, false),
+            Single::Unreadable => return None,
         };
         let salt = match store::read_index(&dir) {
             Ok(index) => Some(index.salt),
             Err(store::Unusable::Empty) => None,
-            Err(store::Unusable::Damaged) => {
-                store::set_aside(&dir);
-                None
-            }
+            Err(store::Unusable::Damaged) if store::set_aside(&dir) => None,
+            Err(store::Unusable::Damaged) => return None,
         };
         let chats = store::chat_files(&dir)
             .unwrap_or_default()
@@ -111,7 +113,7 @@ impl Disk {
             })
             .collect();
         Some(Self {
-            uid: uid.to_owned(),
+            account: account.clone(),
             index: Digest::of_file(&dir.join(INDEX)),
             rows: Digest::of_file(&dir.join(ROWS)),
             people: Digest::of_file(&dir.join(PEOPLE)),
@@ -211,10 +213,10 @@ impl Disk {
             .clone()
     }
 
-    fn write_stub(&mut self, hidden: &Option<Vec<ConvId>>) -> io::Result<()> {
+    fn write_stub(&mut self, hidden: &Stubbed) -> io::Result<()> {
         if self.stub.as_ref() != Some(hidden) {
-            write_file(&self.single, &store::stub(hidden.clone())?, true)?;
-            self.stub = Some(hidden.clone());
+            write_file(&self.single, &store::stub(hidden.0.clone())?, true)?;
+            self.stub = Some(Stubbed(hidden.0.clone()));
         }
         Ok(())
     }
@@ -248,7 +250,7 @@ impl Disk {
             rows,
             people,
         } = look;
-        let hidden = head.hidden.clone();
+        let hidden = Stubbed(head.hidden.clone());
         store::private_dir(&self.dir)?;
         if !self.moving {
             self.write_stub(&hidden)?;
@@ -318,15 +320,15 @@ impl Disk {
 
 /// The state of the background writer.
 pub(super) struct Writer {
-    /// The account whose cache is in the model, and whose files sign-out removes.
-    account: Option<String>,
-    /// [`zalor_model::State::changes`] that is on disk.
+    /// Whose cache is in the model, and since which [`State::data_epoch`].
+    account: Option<(String, u64)>,
+    /// [`State::changes`] that is on disk.
     written: Option<u64>,
     disk: Option<Disk>,
 }
 
 impl Writer {
-    pub(super) fn new(account: Option<String>) -> Self {
+    pub(super) fn new(account: Option<(String, u64)>) -> Self {
         Self {
             account,
             written: None,
@@ -335,28 +337,34 @@ impl Writer {
     }
 
     /// Puts the cache of an account that has just signed in into the model, before anything is
-    /// written over it.
-    fn read_back(&mut self, model: &SharedModel, data_dir: &Path) {
-        let signed_in = model
-            .lock()
-            .state()
-            .account()
-            .map(|a| a.user_id.as_str().to_owned());
-        let Some(uid) = signed_in else {
-            return;
+    /// written over it. Returns `false` when something is in the way.
+    fn read_back(&mut self, model: &SharedModel, data_dir: &Path) -> bool {
+        let signed_in = {
+            let core = model.lock();
+            let state = core.state();
+            let uid = state.account().map(|a| a.user_id.as_str().to_owned());
+            uid.map(|uid| (uid, state.data_epoch()))
         };
-        if self.account.as_ref() == Some(&uid) {
-            return;
+        let Some(signed_in) = signed_in else {
+            return true;
+        };
+        if self.account.as_ref() == Some(&signed_in) {
+            return true;
         }
-        if let Some(snapshot) = open_account(data_dir, &uid) {
+        self.disk = None;
+        let Ok(snapshot) = open_account(data_dir, &signed_in.0) else {
+            return false;
+        };
+        if let Some(snapshot) = snapshot {
             let mut core = model.lock();
             let state = core.state_mut();
-            if state.account().map(|a| a.user_id.as_str()) != Some(uid.as_str()) {
-                return;
+            if state.account().map(|a| a.user_id.as_str()) != Some(signed_in.0.as_str()) {
+                return false;
             }
             state.apply(ClientEvent::Restored(Box::new(snapshot)));
         }
-        self.account = Some(uid);
+        self.account = Some(signed_in);
+        true
     }
 
     pub(super) fn tick(&mut self, model: &SharedModel, data_dir: &Path) {
@@ -372,50 +380,61 @@ impl Writer {
         if self.written == Some(model.lock().state().changes()) {
             return;
         }
-        self.read_back(model, data_dir);
-        let uid = {
+        if !self.read_back(model, data_dir) {
+            return;
+        }
+        let (changes, account, signed_out) = {
             let core = model.lock();
             let state = core.state();
-            state
-                .cache_head()
-                .map(|head| head.account.user_id.as_str().to_owned())
+            let account = state.cache_head().map(|head| {
+                let uid = head.account.user_id.as_str().to_owned();
+                (uid, state.data_epoch())
+            });
+            (
+                state.changes(),
+                account,
+                state.signed_out_by_user().map(|u| u.as_str().to_owned()),
+            )
         };
-        let Some(uid) = uid else {
-            // Nobody is signed in: forget the account's chats (other accounts keep theirs).
-            let changes = model.lock().state().changes();
-            if let Some(uid) = self.account.take() {
+        let Some(account) = account else {
+            // Nobody is signed in. Only the user's sign-out removes chats.
+            if let Some(uid) = signed_out {
                 remove_account(data_dir, &uid);
             }
+            self.account = None;
             self.disk = None;
             self.written = Some(changes);
             return;
         };
-        if self.disk.as_ref().is_none_or(|d| d.uid != uid) {
-            // Outside the lock: it reads every file once.
-            self.disk = Disk::open(data_dir, &uid);
+        if self.account.as_ref() != Some(&account) {
+            // Its cache is not in the model: nothing to write it from.
+            return;
         }
-        let (changes, look) = {
-            let core = model.lock();
-            let state = core.state();
-            let head = state
-                .cache_head()
-                .filter(|head| head.account.user_id.as_str() == uid);
-            let Some(head) = head else {
-                return;
-            };
-            let look = self.disk.as_mut().map(|disk| disk.look(state, head));
-            (state.changes(), look)
-        };
-        let (Some(disk), Some(look)) = (self.disk.as_mut(), look) else {
+        if self.disk.as_ref().is_none_or(|d| d.account != account) {
+            // Outside the lock: it reads every file once.
+            self.disk = Disk::open(data_dir, &account);
+        }
+        if path_for(data_dir, &account.0).is_none() {
             // Not a plain id: nothing can be stored.
             self.written = Some(changes);
             return;
+        }
+        let Some(disk) = self.disk.as_mut() else {
+            return;
+        };
+        let (changes, look) = {
+            let core = model.lock();
+            let state = core.state();
+            let head = state.cache_head().filter(|head| {
+                head.account.user_id.as_str() == account.0 && state.data_epoch() == account.1
+            });
+            let Some(head) = head else {
+                return;
+            };
+            (state.changes(), disk.look(state, head))
         };
         match disk.write(look) {
-            Ok(()) => {
-                self.written = Some(changes);
-                self.account = Some(uid);
-            }
+            Ok(()) => self.written = Some(changes),
             Err(e) => log::warn!("cannot save the chat cache: {}", e.kind()),
         }
     }

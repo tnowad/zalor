@@ -73,7 +73,11 @@ pub(super) const REPLACED: &str = "e2ee.replaced";
 /// `error_code` 10002 on a send: the chat needs a trusted device.
 pub(super) const TRUSTED_DEVICE: &str = "e2ee.trusted_device";
 /// The key store exists but cannot be opened (keyring locked or unavailable, damaged file).
+#[cfg(not(target_os = "android"))]
 pub(super) const STORE_LOCKED: &str = "e2ee.store_locked";
+/// A phone has no keyring to name.
+#[cfg(target_os = "android")]
+pub(super) const STORE_LOCKED: &str = "e2ee.store_locked_phone";
 
 /// The E2EE state of the signed-in account.
 pub(super) struct E2ee {
@@ -104,6 +108,9 @@ impl E2ee {
         keyring: Option<&dyn SecretBackend>,
     ) -> Self {
         let path = root.map(|r| store_path(r, uid));
+        if let (Some(path), Some(keyring)) = (path.as_deref(), keyring) {
+            set_aside_orphan(path, keyring, &vault_account(uid));
+        }
         let sealed = path.as_deref().is_some_and(E2eeStore::is_sealed);
         let vault = match keyring.map(|k| wrap_key(k, &vault_account(uid), sealed)) {
             Some(Ok(Some(k))) => Vault::Sealed(k),
@@ -128,6 +135,9 @@ impl E2ee {
                 }
             },
         };
+        if let (false, Vault::Sealed(k), Some(p)) = (sealed, &vault, path.as_deref()) {
+            seal_in_place(&store, p, &k.0);
+        }
         let locked = matches!(vault, Vault::Locked);
         let register = std::env::var(REGISTER_ENV).is_ok_and(|v| v == "register");
         Self {
@@ -206,6 +216,69 @@ impl E2ee {
 
     fn is_peer(&self, uid: &str) -> bool {
         self.store().is_peer(uid)
+    }
+}
+
+/// Seals the plain stores of every account, not only of the one that signs in. Only where a
+/// kept key is kept for good (a phone). Blocks.
+pub(super) fn seal_stores(root: &Path, keyring: &dyn SecretBackend) {
+    if !keyring.loss_is_final() {
+        return;
+    }
+    let Ok(entries) = std::fs::read_dir(root.join("e2ee")) else {
+        return;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.extension().is_none_or(|x| x != "json") {
+            continue;
+        }
+        let Some(uid) = path.file_stem().and_then(|uid| uid.to_str()) else {
+            continue;
+        };
+        // What an interrupted plain save left is a copy of the keys.
+        let _ = std::fs::remove_file(path.with_extension("tmp"));
+        if !E2eeStore::is_sealed(&path) {
+            drop(E2ee::open(Some(root), uid, Some(keyring)));
+        }
+    }
+}
+
+/// A sealed store whose key is gone for good is renamed, so that a new one can start.
+fn set_aside_orphan(path: &Path, keyring: &dyn SecretBackend, account: &str) {
+    if keyring.loss_is_final()
+        && E2eeStore::is_sealed(path)
+        && matches!(keyring.get(account), Ok(None))
+    {
+        log::warn!("e2ee: the key store's key is gone; the old store is kept aside");
+        if let Err(e) = zalo_client::seal::set_aside(path) {
+            log::warn!("e2ee: cannot move the old key store: {e}");
+        }
+    }
+}
+
+/// Seals a plain store from before there was a key for it. The plain file is replaced only by a
+/// copy that was read back and holds the same.
+fn seal_in_place(store: &E2eeStore, path: &Path, key: &[u8; 32]) {
+    if !path.exists() {
+        return;
+    }
+    // What an interrupted plain save left.
+    let _ = std::fs::remove_file(path.with_extension("tmp"));
+    let copy = path.with_extension("sealing");
+    let sealed = store
+        .save_sealed(&mut OsRng, &copy, key)
+        .and_then(|()| E2eeStore::load_with(&copy, Some(key)))
+        .map_err(|e| e.to_string())
+        .and_then(|back| {
+            let same = serde_json::to_value(&back).ok() == serde_json::to_value(store).ok();
+            same.then_some(())
+                .ok_or_else(|| "the sealed copy differs".to_owned())
+        })
+        .and_then(|()| std::fs::rename(&copy, path).map_err(|e| e.to_string()));
+    if let Err(e) = sealed {
+        let _ = std::fs::remove_file(&copy);
+        log::warn!("e2ee: the key store stays unsealed: {e}");
     }
 }
 

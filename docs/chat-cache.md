@@ -39,7 +39,7 @@ itself and renamed; `index`, `rows` and `people` change rarely and are also sync
 exit writes the rest; so does the Android app when it is paused.
 
 The order keeps a crash at any point harmless: stub and `index` first (the hidden set is never
-older than the chats), then changed conversations, then files of removed conversations, then
+older than the chats), then `people`, changed conversations, then files of removed conversations, then
 `rows`, then the files of conversations that moved into `rows`. A full disk leaves the old
 files; the writer tries again.
 
@@ -51,8 +51,14 @@ is `index`, the whole folder is set aside.
 
 ## Deleting
 
-The files go when the user signs out, and through "Remove other accounts' data". The next
-sign-out also takes what was set aside.
+The files go when the user signs out (`State::signed_out_by_user`), and through "Remove other
+accounts' data"; both also take what was set aside. A session that cannot be used (a locked
+keyring, an expired or rejected login) deletes nothing.
+
+When the account signs in again, or after another account, its folder is read back into the
+model before anything is written, and what the writer remembered of it is forgotten (the key is
+the account and `State::data_epoch`). After `zalor logout` in a terminal the next start shows
+nothing of that account.
 
 ## Earlier versions
 
@@ -61,14 +67,21 @@ is restored, written into the folder, read back, and only then replaced by the s
 interrupted move starts over. `chat-cache.json`, older still, is moved the same way.
 
 The stub is what an earlier version finds: it cannot read it as a cache, so it starts with an
-empty list and writes its own file, which the next run of this version takes as the newest.
-`zalor chats` of either version reads the hidden set from it. An earlier version that removes
-the account (sign-out, "Remove other accounts' data") removes the stub; a folder without its
-stub is therefore removed at the next start.
+empty list, and what it then writes there is taken as the newest by the next run of this
+version. `zalor chats` of either version reads the hidden set from it. An earlier version that
+removes the account's file (sign-out, "Remove other accounts' data", and in some versions a
+session that failed) removes the stub. A folder without its stub is then set aside as
+`<uid>.unreadable` at the next start: nothing of it is shown, and it is deleted with the
+account's other files.
+
+A backup archive still holds the chat cache as one `chat-cache/<uid>.json` document. A restore
+into the signed-in account goes into the running app, which saves it.
 
 ## Limits
 
 - Start-up opens up to about 1000 files.
 - A change to names rewrites `people` (about 1 MiB on a heavy account).
+- After a sign-out with an earlier version, the folder stays on disk (set aside) until the
+  account signs out again here or "Remove other accounts' data" is used.
 - A power cut can leave a conversation file empty on some file systems; it is set aside and
   the conversation is fetched again.

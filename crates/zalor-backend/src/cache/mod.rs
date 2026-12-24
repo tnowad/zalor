@@ -5,7 +5,10 @@
 //! [`restore`] runs before the window opens and before any network call, so the first frame
 //! already shows the chat list. [`CacheSaver`] keeps the files current in the background: it
 //! watches [`zalor_model::State::changes`], and at most once per interval writes the files
-//! whose content changed. When the account signs out, its files are removed.
+//! whose content changed. When the user signs out, the account's files are removed. A session
+//! that cannot be used (a locked keyring, an expired login) removes nothing, and the files are
+//! read back when the account signs in again. A file that cannot be understood is kept aside,
+//! never written over.
 //!
 //! The cache also holds the ids of the hidden chats ([`zalor_model::Snapshot::hidden`]), so
 //! they stay out from the first frame: private like the rest of it, never logged, removed with
@@ -31,6 +34,7 @@ use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, SystemTime};
 
+use zalo_client::seal::ASIDE_SUFFIXES;
 use zalor_model::{ClientEvent, Snapshot};
 use zalor_ui::SharedModel;
 
@@ -76,8 +80,8 @@ pub fn account_paths(data_dir: &Path, uid: &str) -> Vec<PathBuf> {
     };
     let single = single_path(&folder);
     let mut paths = vec![beside(&single, ".tmp")];
-    paths.extend(store::ASIDE.map(|suffix| beside(&single, suffix)));
-    paths.extend(store::ASIDE.map(|suffix| beside(&folder, suffix)));
+    paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&single, suffix)));
+    paths.extend(ASIDE_SUFFIXES.map(|suffix| beside(&folder, suffix)));
     paths.push(beside(&folder, ".new"));
     paths.push(beside(&folder, ".old"));
     // The folder before the stub: a folder without its stub is removed at the next start.
@@ -97,7 +101,7 @@ fn remove_account(data_dir: &Path, uid: &str) {
 fn has_stub(folder: &Path) -> bool {
     let single = single_path(folder);
     fs::symlink_metadata(&single).is_ok()
-        || store::ASIDE
+        || ASIDE_SUFFIXES
             .iter()
             .any(|suffix| fs::symlink_metadata(beside(&single, suffix)).is_ok())
 }
@@ -112,32 +116,51 @@ pub fn load(folder: &Path) -> Option<Snapshot> {
     }
 }
 
-/// [`load`] for the account that is going to write: what cannot be understood is set aside.
-fn open_account(data_dir: &Path, uid: &str) -> Option<Snapshot> {
+/// The account's cache as one document, for an export: what `<uid>.json` holds when it is a
+/// whole cache (or nothing this version knows), else the folder put together.
+pub fn export(data_dir: &Path, uid: &str) -> Option<Vec<u8>> {
     let folder = path_for(data_dir, uid)?;
     let single = single_path(&folder);
     match store::read_single(&single) {
-        Single::Cache(snapshot) => return Some(*snapshot),
-        Single::Unreadable => {
-            store::set_aside(&single);
+        Single::Cache(_) | Single::Unreadable => store::read_file(&single).ok(),
+        Single::Stub(_) | Single::Missing => serde_json::to_vec(&load(&folder)?).ok(),
+    }
+}
+
+/// Something that cannot be understood could not be moved out of the way: nothing may be
+/// written for this account.
+struct InTheWay;
+
+/// [`load`] for the account that is going to write: what cannot be understood is set aside.
+fn open_account(data_dir: &Path, uid: &str) -> Result<Option<Snapshot>, InTheWay> {
+    let Some(folder) = path_for(data_dir, uid) else {
+        return Ok(None);
+    };
+    let aside = |path: &Path| {
+        if store::set_aside(path) {
+            Ok(())
+        } else {
+            Err(InTheWay)
         }
+    };
+    let single = single_path(&folder);
+    match store::read_single(&single) {
+        Single::Cache(snapshot) => return Ok(Some(*snapshot)),
+        Single::Unreadable => aside(&single)?,
         Single::Stub(_) | Single::Missing => {}
     }
     if !has_stub(&folder) {
-        return None;
+        return Ok(None);
     }
     match store::read_folder(&folder) {
         Ok(read) => {
             for damaged in &read.damaged {
-                store::set_aside(damaged);
+                aside(damaged)?;
             }
-            Some(read.snapshot)
+            Ok(Some(read.snapshot))
         }
-        Err(store::Unusable::Damaged) => {
-            store::set_aside(&folder);
-            None
-        }
-        Err(store::Unusable::Empty) => None,
+        Err(store::Unusable::Damaged) => aside(&folder).map(|()| None),
+        Err(store::Unusable::Empty) => Ok(None),
     }
 }
 
@@ -185,7 +208,9 @@ fn accounts(data_dir: &Path) -> BTreeSet<(Option<SystemTime>, String)> {
         .collect()
 }
 
-/// Removes what interrupted writes left, and the folders whose stub an earlier version removed.
+/// Removes what interrupted writes left. A folder whose stub an earlier version removed (at
+/// its sign-out, or when it could not use the session) is set aside: nothing of it is shown,
+/// and it is deleted with the account's other files.
 fn tidy(data_dir: &Path) {
     for (_, uid) in accounts(data_dir) {
         let Some(folder) = path_for(data_dir, &uid) else {
@@ -201,20 +226,34 @@ fn tidy(data_dir: &Path) {
             log::warn!("cannot put the chat cache back: {}", e.kind());
         }
         if store::is_real_dir(&folder) && !has_stub(&folder) {
-            store::remove_path(&folder);
+            store::set_aside(&folder);
         }
     }
 }
 
 /// The account to restore at start-up: the stored session's, else the one whose cache was
-/// written last (the account that was signed in when the session was lost).
+/// written last (the account that was signed in when the session was lost). Never one that was
+/// signed out from outside the app (`zalor logout`): its files are about to be removed.
 fn startup_account(data_dir: &Path) -> Option<String> {
     let session = zalo_client::session::FileSessionStore::new(
         data_dir.join(zalo_client::session::SESSION_FILE),
     );
+    let signed_out = |uid: &str| {
+        data_dir
+            .join(zalo_client::session::SIGNED_OUT_DIR)
+            .join(uid)
+            .exists()
+    };
     session
         .stored_uid()
-        .or_else(|| accounts(data_dir).pop_last().map(|(_, uid)| uid))
+        .filter(|uid| !signed_out(uid))
+        .or_else(|| {
+            accounts(data_dir)
+                .into_iter()
+                .rev()
+                .map(|(_, uid)| uid)
+                .find(|uid| !signed_out(uid))
+        })
 }
 
 /// Moves the single cache file of the earliest versions to its account, unless that account
@@ -248,7 +287,9 @@ fn adopt_legacy(data_dir: &Path) {
 pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
     tidy(data_dir);
     adopt_legacy(data_dir);
-    let snapshot = open_account(data_dir, &startup_account(data_dir)?)?;
+    let Ok(Some(snapshot)) = open_account(data_dir, &startup_account(data_dir)?) else {
+        return None;
+    };
     log::info!(
         "chat cache: {} conversation(s), {} with messages",
         snapshot.conversations.len(),
@@ -298,10 +339,12 @@ impl CacheSaver {
         restored: Option<String>,
     ) -> io::Result<Self> {
         let (ask, rx) = mpsc::channel::<Ask>();
+        // What `restore` put into the model is as current as the model is now.
+        let account = restored.map(|uid| (uid, model.lock().state().data_epoch()));
         let handle = thread::Builder::new()
             .name("zalor-cache".into())
             .spawn(move || {
-                let mut writer = Writer::new(restored);
+                let mut writer = Writer::new(account);
                 loop {
                     let asked = rx.recv_timeout(SAVE_INTERVAL);
                     writer.tick(&model, &data_dir);

@@ -13,6 +13,7 @@
 //!   `{error_code, error_message, data}` envelope.
 //! - [`api`]: typed post-login calls ([`api::ApiCall`]) and their response
 //!   types (`docs/re/web-api-catalog.md` §9).
+//! - [`seal`]: private files sealed by a phone's key store.
 //! - [`session`]: the persisted [`Session`] and [`SessionStore`]s.
 //! - [`login::qr`]: the QR login state machine.
 //! - [`imei`]: the stable device id.
@@ -40,6 +41,7 @@ pub mod imei;
 pub mod list_cache;
 pub mod login;
 pub mod realtime;
+pub mod seal;
 pub mod session;
 pub mod sync2;
 pub mod versions;

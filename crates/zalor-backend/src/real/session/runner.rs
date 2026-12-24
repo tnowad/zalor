@@ -46,7 +46,9 @@ impl<P: Platform> Runner<P> {
             ClientEvent::SessionExpired => {
                 crate::service::status("Signed out: the session expired");
             }
-            ClientEvent::LoggedOut { .. } => crate::service::status("Signed out"),
+            ClientEvent::LoggedOut { .. } | ClientEvent::SessionUnavailable { .. } => {
+                crate::service::status("Signed out");
+            }
             _ => {}
         }
         emit_to(&self.events, event);
