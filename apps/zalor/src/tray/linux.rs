@@ -1,21 +1,150 @@
 //! ksni on its own thread; updates go through a channel so the UI thread never waits on
 //! D-Bus.
 
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Sender};
 use std::thread;
+use std::time::Duration;
 
 use ksni::blocking::TrayMethods;
 use ksni::menu::{CheckmarkItem, StandardItem, SubMenu};
 use ksni::{MenuItem, OfflineReason, ToolTip};
 
+use zalor_ui::{ShellRequest, ShellSender};
+use zbus::blocking::{Connection, MessageIterator};
+
 use super::{
     DndChoice, Tray, TrayAction, TrayActions, TrayModel, TrayPresence, icon_rgba_status, t,
 };
 
+const WATCHER: &str = "org.kde.StatusNotifierWatcher";
+const WATCHER_PATH: &str = "/StatusNotifierWatcher";
+/// How long the tray may be gone (a panel restarting) before a hidden window is shown again.
+const GRACE: Duration = Duration::from_secs(3);
+
+/// Whether anything shows the icon. It takes a watcher (ksni follows that) and a host
+/// registered with it, which ksni does not ask about once told to wait for a watcher.
+struct Host {
+    watcher: AtomicBool,
+    registered: AtomicBool,
+    presence: TrayPresence,
+    window_visible: AtomicBool,
+    /// Off during the start, when there is no way back to lose yet.
+    started: AtomicBool,
+    shell: ShellSender,
+}
+
+impl Host {
+    fn changed(self: &Arc<Self>) {
+        let shown = self.watcher.load(Ordering::SeqCst) && self.registered.load(Ordering::SeqCst);
+        let was = self.presence.0.swap(shown, Ordering::SeqCst);
+        if was && !shown && self.started.load(Ordering::SeqCst) {
+            let host = Arc::clone(self);
+            let waiting = thread::Builder::new()
+                .name("zalor-tray-gone".into())
+                .spawn(move || {
+                    thread::sleep(GRACE);
+                    host.show_if_lost();
+                });
+            if waiting.is_err() {
+                self.show_if_lost();
+            }
+        }
+    }
+
+    /// A window closed to a tray that is gone would have no way back.
+    fn show_if_lost(&self) {
+        if !self.presence.get() && !self.window_visible.load(Ordering::SeqCst) {
+            log::info!("the tray is gone; showing the window");
+            self.shell.send(ShellRequest::Show);
+        }
+    }
+}
+
+/// Whether the watcher has a host. `false` without a watcher; a watcher that will not say is
+/// taken to have one.
+fn host_registered(conn: &Connection) -> bool {
+    let reply = conn.call_method(
+        Some(WATCHER),
+        WATCHER_PATH,
+        Some("org.freedesktop.DBus.Properties"),
+        "Get",
+        &(WATCHER, "IsStatusNotifierHostRegistered"),
+    );
+    match reply {
+        Ok(reply) => reply
+            .body()
+            .deserialize::<zbus::zvariant::OwnedValue>()
+            .ok()
+            .and_then(|v| bool::try_from(v).ok())
+            .unwrap_or(true),
+        Err(zbus::Error::MethodError(name, ..)) => !matches!(
+            name.as_str(),
+            "org.freedesktop.DBus.Error.ServiceUnknown"
+                | "org.freedesktop.DBus.Error.NameHasNoOwner"
+        ),
+        Err(_) => true,
+    }
+}
+
+/// Follows hosts coming and going, on a thread of its own. The signals only say when to ask
+/// again, so a forged one changes nothing.
+fn follow_hosts(host: &Arc<Host>) -> zbus::Result<()> {
+    let signals = Connection::session()?;
+    // A second connection: a call made on the one being read can stall behind its own queue.
+    let queries = Connection::session()?;
+    let dbus = zbus::blocking::fdo::DBusProxy::new(&signals)?;
+    dbus.add_match_rule(
+        zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface(WATCHER)?
+            .build(),
+    )?;
+    dbus.add_match_rule(
+        zbus::MatchRule::builder()
+            .msg_type(zbus::message::Type::Signal)
+            .interface("org.freedesktop.DBus")?
+            .member("NameOwnerChanged")?
+            .arg(0, WATCHER)?
+            .build(),
+    )?;
+    let messages = MessageIterator::from(signals);
+    // Asked after subscribing, so no change slips by.
+    host.registered
+        .store(host_registered(&queries), Ordering::SeqCst);
+    let host = Arc::clone(host);
+    thread::Builder::new()
+        .name("zalor-tray-host".into())
+        .spawn(move || {
+            for message in messages {
+                let Ok(message) = message else {
+                    return;
+                };
+                let header = message.header();
+                let about_the_watcher = header.message_type() == zbus::message::Type::Signal
+                    && match header.interface().map(zbus::names::InterfaceName::as_str) {
+                        Some(WATCHER) => true,
+                        Some("org.freedesktop.DBus") => message
+                            .body()
+                            .deserialize::<(String, String, String)>()
+                            .is_ok_and(|(name, ..)| name == WATCHER),
+                        _ => false,
+                    };
+                if about_the_watcher {
+                    host.registered
+                        .store(host_registered(&queries), Ordering::SeqCst);
+                    host.changed();
+                }
+            }
+        })?;
+    Ok(())
+}
+
 struct Sni {
     model: TrayModel,
     actions: TrayActions,
-    presence: TrayPresence,
+    host: Arc<Host>,
 }
 
 fn argb(size: u32, badge: bool, busy_dot: Option<bool>) -> ksni::Icon {
@@ -156,7 +285,8 @@ impl ksni::Tray for Sni {
 
     fn watcher_online(&self) {
         log::info!("tray host is back");
-        self.presence.set(true);
+        self.host.watcher.store(true, Ordering::SeqCst);
+        self.host.changed();
     }
 
     fn watcher_offline(&self, reason: OfflineReason) -> bool {
@@ -164,7 +294,8 @@ impl ksni::Tray for Sni {
             "no tray host ({reason:?}); close-to-tray is off until there is one (on GNOME, \
              install the AppIndicator extension)"
         );
-        self.presence.set(false);
+        self.host.watcher.store(false, Ordering::SeqCst);
+        self.host.changed();
         true
     }
 }
@@ -176,10 +307,14 @@ enum Update {
 
 struct KsniTray {
     tx: Sender<Update>,
+    host: Arc<Host>,
 }
 
 impl Tray for KsniTray {
     fn update(&mut self, model: &TrayModel) {
+        self.host
+            .window_visible
+            .store(model.visible, Ordering::SeqCst);
         let _ = self.tx.send(Update::Model(model.clone()));
     }
 
@@ -189,13 +324,23 @@ impl Tray for KsniTray {
 }
 
 pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box<dyn Tray>> {
+    let host = Arc::new(Host {
+        // Says otherwise below if there is none (`watcher_offline`, during `spawn`).
+        watcher: AtomicBool::new(true),
+        registered: AtomicBool::new(true),
+        presence: presence.clone(),
+        window_visible: AtomicBool::new(true),
+        started: AtomicBool::new(false),
+        shell: actions.shell.clone(),
+    });
+    if let Err(e) = follow_hosts(&host) {
+        log::debug!("not following tray hosts: {e}");
+    }
     let sni = Sni {
         model: TrayModel::default(),
         actions,
-        presence: presence.clone(),
+        host: Arc::clone(&host),
     };
-    // Says so below if there turns out to be no host (`watcher_offline`, during `spawn`).
-    presence.set(true);
     // Started at login, zalor can be up before the panel: stay registered for when it comes.
     let handle = match sni.assume_sni_available(true).spawn() {
         Ok(handle) => handle,
@@ -205,6 +350,8 @@ pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box
             return None;
         }
     };
+    host.changed();
+    host.started.store(true, Ordering::SeqCst);
     let (tx, rx) = mpsc::channel();
     let spawned = thread::Builder::new()
         .name("zalor-tray".into())
@@ -229,5 +376,5 @@ pub(super) fn start(actions: TrayActions, presence: &TrayPresence) -> Option<Box
         return None;
     }
     log::info!("tray icon set up (StatusNotifierItem)");
-    Some(Box::new(KsniTray { tx }))
+    Some(Box::new(KsniTray { tx, host }))
 }

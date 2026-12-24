@@ -3,7 +3,8 @@
 //! - Linux: `ksni` (`StatusNotifierItem` over zbus, no GTK). KDE, Xfce, Cinnamon, most tiling
 //!   bars and GNOME with the `AppIndicator` extension show it. Without a `StatusNotifierWatcher` (plain
 //!   GNOME, or a panel that is not up yet) the app runs without an icon until one appears;
-//!   close-to-tray is off meanwhile, so the window cannot be lost.
+//!   close-to-tray is off meanwhile, so the window cannot be lost. A watcher with no host counts
+//!   as none, and a window already hidden is shown again when the last one goes.
 //! - Windows and macOS: `tray-icon`, created on the main thread once the event loop runs (macOS
 //!   requires that), with menu events forwarded from its global handler.
 //!
@@ -520,48 +521,102 @@ mod tests {
         assert_ne!(pixel(&plain, size, 25, 6), RED);
     }
 
-    /// zalor started at login can be up before the panel that hosts tray icons.
+    /// zalor started at login can be up before the panel that hosts tray icons; and once the
+    /// window is closed to the tray, losing the last host must bring it back. A watcher alone
+    /// shows nothing.
     #[cfg(target_os = "linux")]
     #[test]
     #[ignore = "needs a private session bus: dbus-run-session"]
-    fn the_icon_appears_when_the_tray_host_starts_late() {
-        use std::time::Duration;
+    fn the_icon_follows_the_tray_host() {
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, Ordering};
+        use std::time::{Duration, Instant};
 
-        struct Watcher;
+        use zalor_ui::ShellRequest;
+
+        struct Watcher(Arc<AtomicBool>);
         #[zbus::interface(name = "org.kde.StatusNotifierWatcher")]
         impl Watcher {
             #[expect(clippy::unused_self, reason = "a D-Bus method")]
             fn register_status_notifier_item(&self, service: &str) {
                 log::debug!("{service} registered");
             }
+
+            #[zbus(property)]
+            fn is_status_notifier_host_registered(&self) -> bool {
+                self.0.load(Ordering::SeqCst)
+            }
         }
+
+        let wait = |what: &str, done: &dyn Fn() -> bool| {
+            let deadline = Instant::now() + Duration::from_secs(10);
+            while !done() {
+                assert!(Instant::now() < deadline, "{what}");
+                std::thread::sleep(Duration::from_millis(50));
+            }
+        };
 
         // dbus-run-session makes its socket under /tmp; a user's own bus does not.
         assert!(
             std::env::var("DBUS_SESSION_BUS_ADDRESS").is_ok_and(|a| a.contains("/tmp/dbus-")),
             "refusing to run on a session bus that is not private"
         );
-        let (shell, _requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
+        let (shell, requests) = zalor_ui::shell_channel(&zalor_ui::Waker::new());
         let actions = TrayActions {
             shell,
             settings: SharedSettings::new(crate::settings::Settings::default(), None),
         };
         let presence = TrayPresence::default();
-        let tray = start(actions, &presence);
-        assert!(tray.is_some(), "the icon waits for a host");
+        let mut tray = start(actions, &presence).expect("the icon waits for a host");
         assert!(!presence.get(), "nothing shows it yet");
 
-        let _host = zbus::blocking::connection::Builder::session()
-            .and_then(|b| b.serve_at("/StatusNotifierWatcher", Watcher))
+        let has_host = Arc::new(AtomicBool::new(false));
+        let watcher = zbus::blocking::connection::Builder::session()
+            .and_then(|b| b.serve_at("/StatusNotifierWatcher", Watcher(has_host.clone())))
             .and_then(|b| b.name("org.kde.StatusNotifierWatcher"))
             .and_then(zbus::blocking::connection::Builder::build)
             .unwrap();
-        for _ in 0..100 {
-            if presence.get() {
-                break;
-            }
-            std::thread::sleep(Duration::from_millis(50));
-        }
-        assert!(presence.get());
+        let signal = |member: &str| {
+            watcher
+                .emit_signal(
+                    None::<&str>,
+                    "/StatusNotifierWatcher",
+                    "org.kde.StatusNotifierWatcher",
+                    member,
+                    &(),
+                )
+                .unwrap();
+        };
+        std::thread::sleep(Duration::from_millis(500));
+        assert!(!presence.get(), "a watcher without a host shows nothing");
+
+        has_host.store(true, Ordering::SeqCst);
+        signal("StatusNotifierHostRegistered");
+        wait("the host came late", &|| presence.get());
+
+        // The window is closed to the tray, then the host goes.
+        tray.update(&TrayModel::default());
+        has_host.store(false, Ordering::SeqCst);
+        signal("StatusNotifierHostUnregistered");
+        wait("the host went", &|| !presence.get());
+        assert_eq!(
+            requests.recv_timeout(Duration::from_secs(10)),
+            Ok(ShellRequest::Show)
+        );
+
+        // A panel that restarts at once does not bring the window up.
+        has_host.store(true, Ordering::SeqCst);
+        signal("StatusNotifierHostRegistered");
+        wait("back", &|| presence.get());
+        watcher
+            .release_name("org.kde.StatusNotifierWatcher")
+            .unwrap();
+        wait("restarting", &|| !presence.get());
+        watcher
+            .request_name("org.kde.StatusNotifierWatcher")
+            .unwrap();
+        wait("restarted", &|| presence.get());
+        assert!(requests.recv_timeout(Duration::from_secs(5)).is_err());
+        tray.shutdown();
     }
 }
