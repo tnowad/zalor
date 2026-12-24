@@ -295,6 +295,7 @@ impl SearchBar {
                     .char_limit(MAX_KEYWORD)
                     .desired_width((ui.available_width() - 220.0).max(120.0)),
             );
+            crate::keyboard::set(&edit, crate::keyboard::Kind::Search);
             if self.focus {
                 edit.request_focus();
                 self.focus = false;

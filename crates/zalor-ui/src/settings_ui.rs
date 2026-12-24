@@ -684,6 +684,7 @@ pub(crate) fn mute_until_text(until_ms: i64) -> String {
 fn time_field(ui: &mut Ui, text: &mut Option<String>, minute: &mut u16) {
     let buffer = text.get_or_insert_with(|| format_minute(*minute));
     let response = ui.add(egui::TextEdit::singleline(buffer).desired_width(52.0));
+    crate::keyboard::set(&response, crate::keyboard::Kind::Time);
     if response.changed()
         && let Some(parsed) = parse_minute(buffer)
     {

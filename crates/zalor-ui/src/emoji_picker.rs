@@ -367,6 +367,7 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                 .desired_width(f32::INFINITY)
                 .margin(egui::Margin::symmetric(8, 5)),
         );
+        crate::keyboard::set(&field, crate::keyboard::Kind::Search);
         if field.gained_focus() || state.search.is_empty() && !field.has_focus() {
             // Focus the field when it opens.
             field.request_focus();

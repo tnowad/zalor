@@ -43,11 +43,12 @@ impl AddPicker {
             |ui| {
                 let p = theme::palette(ui);
                 ui.add_space(8.0);
-                ui.add(
+                let field = ui.add(
                     TextEdit::singleline(&mut self.search)
                         .hint_text(t("group_call.add_search"))
                         .desired_width(f32::INFINITY),
                 );
+                crate::keyboard::set(&field, crate::keyboard::Kind::Search);
                 ui.add_space(8.0);
                 if candidates.is_empty() {
                     ui.label(t("group_call.add_nobody"));
