@@ -317,10 +317,14 @@ fn evict(dir: &std::path::Path) {
     }
 }
 
-/// Start-up with the cache's contents out of the page cache, and in it.
+/// Start-up with the cache's contents out of the page cache (on Linux: `iflag=nocache` is GNU
+/// dd's), and in it.
 fn cold_and_warm(dir: &std::path::Path) {
     for round in 0..3 {
         for (kind, cold) in [("cold", true), ("warm", false)] {
+            if cold && !cfg!(target_os = "linux") {
+                continue;
+            }
             if cold {
                 // What was just written has to be on the disk to be dropped.
                 assert!(std::process::Command::new("sync").status().is_ok());

@@ -301,6 +301,7 @@ impl State {
         // What the account's marks cover goes with it: never acknowledged.
         self.save_marks.clear();
         self.recalled_early.clear();
+        self.rejected.clear();
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();

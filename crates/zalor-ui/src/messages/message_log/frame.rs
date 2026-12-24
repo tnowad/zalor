@@ -9,16 +9,15 @@ use super::STICKY_SECS;
 use super::TAP_SLOP;
 use super::blocks::MAX_POLL_FETCHES;
 use super::blocks::latest_poll_messages;
+use super::guard::{BROKEN_HEIGHT, paint_guarded, try_layout};
 use super::header::paint_header;
 use super::highlight_id;
 use super::hover::paint_react_buttons;
-use super::layout::layout_group;
 use super::metrics::BOTTOM_PAD;
 use super::metrics::LOAD_OLDER_WITHIN;
 use super::metrics::MAX_CACHED_HEIGHTS;
 use super::notice::expand_id;
 use super::notice::status_id;
-use super::paint::paint_row;
 use super::rows::Rows;
 use super::scroll::finger_scrolls;
 use super::scroll::hand_drag_to_log;
@@ -308,17 +307,20 @@ impl MessageLog {
                 let album = usize::from(rows.specs[row].album).max(1);
                 let group = &messages[row..(row + album).min(messages.len())];
                 swipe.begin(ui, rect, m, held);
-                let layout = layout_group(ui, state, group, rows.specs[row], width);
+                let layout = try_layout(ui, state, group, rows.specs[row], width);
                 if !rows.measured[row] {
-                    measured_now.push((row, layout.height()));
+                    let height = layout
+                        .as_ref()
+                        .map_or(BROKEN_HEIGHT, super::layout::RowLayout::height);
+                    measured_now.push((row, height));
                 }
-                actions.extend(paint_row(
+                actions.extend(paint_guarded(
                     ui,
                     state,
                     conv,
                     group,
                     rows.specs[row],
-                    &layout,
+                    layout.as_ref(),
                     rect.translate(vec2(swipe.shift(ui, m.uid, rect), 0.0)),
                     &mut buttons,
                 ));
