@@ -10,10 +10,16 @@ const NAMES_ONLY: &[&str] = &["schemas.android.com", "www.w3.org", "www.apple.co
 /// The files that open network connections, and the list's entry for each.
 const CONNECTS: &[(&str, &str)] = &[
     ("apps/zalor/src/update/mod.rs", "leaves.update"),
-    ("crates/zalo-client/src/http/reqwest_transport.rs", "leaves.zalo"),
+    (
+        "crates/zalo-client/src/http/reqwest_transport.rs",
+        "leaves.zalo",
+    ),
     ("crates/zalo-realtime/src/tungstenite.rs", "leaves.zalo"),
     ("crates/zalor-backend/src/real/call/mod.rs", "leaves.calls"),
-    ("crates/zalor-backend/src/real/call/route.rs", "leaves.calls"),
+    (
+        "crates/zalor-backend/src/real/call/route.rs",
+        "leaves.calls",
+    ),
 ];
 
 /// How a connection is opened, in Rust and in Java.
@@ -45,7 +51,10 @@ fn shipped() -> Vec<(String, String)> {
     while let Some(folder) = folders.pop() {
         for entry in fs::read_dir(folder).expect("the sources") {
             let path = entry.expect("an entry").path();
-            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or_default();
+            let name = path
+                .file_name()
+                .and_then(|n| n.to_str())
+                .unwrap_or_default();
             if path.is_dir() {
                 let skipped = ["tests", "ui_tests", "target", "build", "dist", "zalor-fake"];
                 if !skipped.contains(&name) && !name.starts_with('.') {
@@ -116,9 +125,9 @@ fn hosts(code: &str) -> Vec<&str> {
 }
 
 fn listed(host: &str) -> bool {
-    LIST.iter().flat_map(|e| e.hosts).any(|known| {
-        host == *known || host.strip_suffix(known).is_some_and(|s| s.ends_with('.'))
-    })
+    LIST.iter()
+        .flat_map(|e| e.hosts)
+        .any(|known| host == *known || host.strip_suffix(known).is_some_and(|s| s.ends_with('.')))
 }
 
 #[test]

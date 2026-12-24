@@ -70,7 +70,9 @@ fn muted(ui: &mut Ui, line: &str) {
 
 fn heading(ui: &mut Ui, label: &str) {
     let color = theme::palette(ui).text;
-    let line = RichText::new(label).font(theme::semibold(text::BODY)).color(color);
+    let line = RichText::new(label)
+        .font(theme::semibold(text::BODY))
+        .color(color);
     let response = ui.add(egui::Label::new(line).wrap());
     crate::settings_search::scroll_here(ui.ctx(), label, &response);
 }
@@ -78,9 +80,8 @@ fn heading(ui: &mut Ui, label: &str) {
 /// Goes to the setting titled `label`, on this page or another.
 fn go_to(ui: &Ui, label: &'static str, page: Page, actions: &mut Vec<DialogAction>) {
     crate::settings_search::jump(ui.ctx(), t(label));
-    if page != Page::Privacy {
-        actions.push(DialogAction::ShowPage(page));
-    }
+    // Also for this page: the jump then lasts into the next frame, for a setting drawn above.
+    actions.push(DialogAction::ShowPage(page));
 }
 
 // ---- overview --------------------------------------------------------------------------------
@@ -110,7 +111,11 @@ fn app_lock(ui: &mut Ui, state: &State, prefs: &AppPrefs) {
     };
     let on = prefs.app_lock.get(account.user_id.as_str()).is_some();
     words(ui, t(if on { "hub.lock_on" } else { "hub.lock_off" }));
-    let label = if on { "hub.lock_change" } else { "hub.lock_set" };
+    let label = if on {
+        "hub.lock_change"
+    } else {
+        "hub.lock_set"
+    };
     if Button::secondary(t(label)).show(ui).clicked() {
         crate::app_lock_ui::request(ui.ctx(), crate::app_lock_ui::Request::Manage);
     }
@@ -259,7 +264,9 @@ pub(crate) fn data(
             let free = account && !status.busy && bytes.is_some_and(|b| b > 0);
             section::setting(ui, label, Some(&size), size::BUTTON_MIN_WIDTH, |ui| {
                 let delete = Button::secondary(t("common.delete")).enabled(free);
-                if delete.show(ui).clicked() {
+                let delete = delete.show(ui);
+                crate::settings_search::scroll_here(ui.ctx(), label, &delete);
+                if delete.clicked() {
                     page.confirm = Some(kind);
                 }
             });

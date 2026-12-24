@@ -147,6 +147,40 @@ fn back_reaches_nothing_behind_the_lock() {
     assert_eq!(rig.app.model().lock().state().active(), Some(&a));
 }
 
+/// The privacy page goes under the lock with everything else, and no question of it stays up.
+#[test]
+fn the_privacy_page_is_under_the_app_lock() {
+    use zalor_model::app_lock::{LockEntry, LockStore};
+    let mut rig = Rig::new();
+    let mut h = Headless::new();
+    rig.signed_in();
+    rig.pump();
+    rig.app.dialog = Some(crate::dialogs::Dialog::Settings(
+        crate::dialogs::Page::Privacy,
+    ));
+    let title = crate::i18n::t("hub.overview");
+    for _ in 0..3 {
+        h.frame(&mut rig, Vec::new());
+    }
+    assert!(h.painted(&mut rig).contains_key(title));
+    let mut store = LockStore::default();
+    store.set("me", LockEntry::with_iterations("1234", [3; 16], 20));
+    rig.app.app_prefs.app_lock = std::sync::Arc::new(store.clone());
+    assert!(rig.app.lock.lock_now("me", &store));
+    for _ in 0..3 {
+        h.frame(&mut rig, Vec::new());
+    }
+    let painted = h.painted(&mut rig);
+    for key in [
+        "hub.overview",
+        "hub.data",
+        "leaves.title",
+        "privacy.personal",
+    ] {
+        assert!(!painted.contains_key(crate::i18n::t(key)), "{key}");
+    }
+}
+
 fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
     commands
         .try_iter()

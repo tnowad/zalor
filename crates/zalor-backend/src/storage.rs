@@ -193,7 +193,10 @@ fn history_paths(data: &Path, account: &str) -> Vec<PathBuf> {
         .collect();
     if plain(account) {
         paths.push(HistoryStore::dir_in(data, account));
-        paths.push(data.join("imported-history").join(format!("{account}.json")));
+        paths.push(
+            data.join("imported-history")
+                .join(format!("{account}.json")),
+        );
     }
     paths
 }
@@ -222,7 +225,10 @@ pub fn clear_history(dirs: &Dirs, account: &str, now_ms: i64) -> io::Result<u64>
         remove_counted(path)?;
     }
     drop(files);
-    let after: u64 = history_paths(&dirs.data, account).iter().map(|p| size_of(p)).sum();
+    let after: u64 = history_paths(&dirs.data, account)
+        .iter()
+        .map(|p| size_of(p))
+        .sum();
     Ok(before.saturating_sub(after))
 }
 
@@ -326,7 +332,10 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .filter(|p| p.starts_with(data))
         .map(|p| size_of(p))
         .sum();
-    report.history = history_paths(data, account).iter().map(|p| size_of(p)).sum();
+    report.history = history_paths(data, account)
+        .iter()
+        .map(|p| size_of(p))
+        .sum();
     report.history_ask = history_ask(data, account);
     report.system = size_of(data)
         .saturating_sub(report.history)
@@ -765,6 +774,70 @@ mod tests {
         put(&d.cache.join("media").join("pic"), 200);
         put(&d.cache.join("resp_cache").join("404.json"), 30);
         put(&d.temp.join("video").join("v.mp4"), 500);
+    }
+
+    #[test]
+    fn the_history_is_deleted_with_the_synced_copies_and_stays_deleted() {
+        use zalor_model::{HistoryOp, IncomingMessage};
+        let root = TempDir::new("privacy-history");
+        let d = dirs(&root);
+        setup(&d);
+        let conv = ConvId::new("g:1");
+        let message = |id: &str| HistoryOp::Put {
+            conv: conv.clone(),
+            message: Box::new(IncomingMessage {
+                server_id: zalor_model::MsgId::new(id),
+                local_id: None,
+                sender: zalor_model::UserId::new("x"),
+                ts: zalor_model::Timestamp(1_000),
+                body: MessageBody::Text("a secret line".into()),
+                reactions: zalor_model::Reactions::default(),
+            }),
+            ttl: 0,
+            plain: false,
+        };
+        let history = History::open(&d.data, "me").unwrap();
+        history.apply(&[message("1")]).unwrap();
+        let synced = HistoryStore::dir_in(&d.data, "me").join("chat.jsonl");
+        put(&synced, 900);
+        put(&d.data.join("history").join("old").join("chat.jsonl"), 11);
+        let said = || {
+            let page = history.page(&conv, None, 10, 2_000).unwrap();
+            page.messages.len()
+        };
+        assert_eq!(said(), 1);
+        assert!(scan(&d, "me", 1).history > 900);
+
+        assert!(clear_history(&d, "me", 2_000).unwrap() > 900);
+        assert_eq!(said(), 0);
+        assert!(!synced.exists());
+        // A copy that comes by again is not taken back; another account keeps its own.
+        history.apply(&[message("1")]).unwrap();
+        assert_eq!(said(), 0);
+        assert!(
+            d.data
+                .join("history")
+                .join("old")
+                .join("chat.jsonl")
+                .exists()
+        );
+        assert!(d.data.join("chat-cache").join("me.json").exists());
+    }
+
+    #[test]
+    fn deleting_all_downloads_keeps_what_the_user_saved() {
+        let root = TempDir::new("privacy-downloads");
+        let d = dirs(&root);
+        setup(&d);
+        assert_eq!(clear_downloads(&d, "me").unwrap(), 6_300);
+        assert_eq!(scan(&d, "me", 1).chat_data, 0);
+        assert!(
+            d.data
+                .join("..")
+                .join("Downloads")
+                .join("mine.zip")
+                .exists()
+        );
     }
 
     #[test]

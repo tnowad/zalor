@@ -108,6 +108,17 @@ const ENTRIES: &[(&str, Page)] = &[
     ("hub.stored", Page::Privacy),
     ("hub.devices", Page::Privacy),
     ("leaves.title", Page::Privacy),
+    ("leaves.zalo", Page::Privacy),
+    ("leaves.notices", Page::Privacy),
+    ("leaves.link", Page::Privacy),
+    ("leaves.stickers", Page::Privacy),
+    ("leaves.translate", Page::Privacy),
+    ("leaves.voice", Page::Privacy),
+    ("leaves.pictures", Page::Privacy),
+    ("leaves.calls", Page::Privacy),
+    ("leaves.update", Page::Privacy),
+    ("leaves.browser", Page::Privacy),
+    ("leaves.reports", Page::Privacy),
     ("hub.data", Page::Privacy),
     ("hub.data_history", Page::Privacy),
     ("hub.data_downloads", Page::Privacy),
@@ -181,6 +192,7 @@ fn drawn_on(key: &str, os: &str) -> bool {
         | "settings.status_on_taskbar" => !matches!(os, "android" | ""),
         // A phone has no keyring to choose, and no file dialog to back up with.
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
+        "leaves.update" => !matches!(os, "android" | ""),
         "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
         _ if key.starts_with("desktop.") => !matches!(os, "android" | ""),
         "settings.background_delivery"
@@ -355,6 +367,14 @@ mod tests {
                     assert_ne!(t(key), *key, "{lang:?}");
                 }
             });
+        }
+    }
+
+    #[test]
+    fn what_leaves_the_device_is_searchable() {
+        for entry in crate::settings::outside::LIST {
+            let found = ENTRIES.iter().any(|e| e.0 == entry.title);
+            assert!(found, "{}", entry.title);
         }
     }
 

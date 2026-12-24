@@ -324,3 +324,25 @@ impl State {
             })
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use crate::{Account, ClientEvent, ContactsEvent, State, UserId};
+
+    #[test]
+    fn the_block_list_is_asked_for_once_and_again_only_when_told() {
+        let mut state = State::new();
+        assert!(state.request_blocked().is_none());
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        assert!(state.request_blocked().is_some());
+        assert!(state.request_blocked().is_none());
+        state.apply(ClientEvent::Contacts(ContactsEvent::BlockedFailed));
+        assert!(state.request_blocked().is_none());
+        assert!(state.retry_blocked().is_some());
+    }
+}

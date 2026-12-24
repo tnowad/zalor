@@ -12,7 +12,10 @@ pub(crate) struct Outside {
     pub(crate) body: &'static str,
     /// The hosts it goes to, each with its subdomains. Empty where the hosts are not written in
     /// the code (they are named by Zalo, or are whatever a message links to).
-    #[cfg_attr(not(test), expect(dead_code, reason = "what the tests check the code against"))]
+    #[cfg_attr(
+        not(test),
+        expect(dead_code, reason = "what the tests check the code against")
+    )]
     pub(crate) hosts: &'static [&'static str],
     /// The switch or setting that turns it off or limits it: its label and page.
     pub(crate) setting: Option<(&'static str, Page)>,

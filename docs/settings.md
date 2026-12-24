@@ -57,6 +57,22 @@ The page also measures zalor's data (media messages, saved files, cache, system 
 accounts), clears the cache, deletes the downloaded media of chosen conversations and removes other
 accounts' data. None of it is stored in `settings.json`.
 
+## Privacy page
+
+Settings > Privacy, top to bottom: an overview (app lock, encrypted chats, backups, how what is
+kept here is protected), where to see other signed-in devices (on the phone: no call for it is
+known to PC or web), Zalo's own privacy settings, account security, what leaves this device, and
+the data on this device.
+
+"What leaves this device" is `crates/zalor-ui/src/settings/outside.rs`. Its tests fail when the
+code gains an address that no entry covers, or a new file that opens connections: add what it
+sends there, in both languages.
+
+Delete "Message history" removes the long history (`messages/<uid>/`) as a history limit would:
+removed ids stay remembered and nothing that old is stored again. It also removes the copies
+synced from the phone (`history/<uid>/`, `imported-history/<uid>.json`). The chat cache's newest
+messages stay.
+
 ## Login storage
 
 The session secrets (`zpw_enk`, the cookies including `zpw_sek`, the refresh token) are one

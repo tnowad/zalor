@@ -19,6 +19,11 @@
 - Windows installer: `zalo:` links, "Send to > zalor", and a cleaner uninstall. Linux packages:
   man pages and shell completions.
 ### Added
+- One privacy page (Settings > Privacy): app lock, encrypted chats, backups and what is stored
+  here at the top; where to sign out other devices; everything zalor sends and to whom; the
+  data on this device by kind, with a delete for each; and what signing out removes and keeps.
+- Privacy settings on Zalo now change one at a time, and a failed read offers "Retry" instead of
+  asking again and again (the block list too).
 - Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
   with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",
   which use the newest backup that is whole. They can include the message history (off unless
