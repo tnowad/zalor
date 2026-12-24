@@ -128,6 +128,16 @@ On a real phone, with a build that already holds a signed-in account from before
       (dark mode and language only while zalor's setting is "System"), and a running call is
       not cut.
 
+## Separate windows, calls and Media Box
+
+- [ ] Desktop: right-click a chat, "Open in a new window", and have a message sent to it. It
+      arrives there and is marked read (on the phone too) only while that window has the focus.
+      Locking zalor closes the window.
+- [ ] During a call, press "Small window" (on Android, leave the app) and go to another
+      program. The call stays in a small window, and mute, camera and hang up work there.
+- [ ] With a chat from an Official Account in the list, open "Media Box". Turn it off in
+      Settings, General, and on again: the chats go back into the list and are folded again.
+
 ## Nothing is lost when zalor dies
 
 Zalo keeps what zalor has not acknowledged, behind the position (`lastId`) zalor last saved.

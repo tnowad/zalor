@@ -30,6 +30,13 @@ pub(crate) const STEPS: &[(&str, &str, &str)] = &[
     ("phone-sync", "live.phone_sync.do", "live.phone_sync.expect"),
     ("key-notice", "live.key_notice.do", "live.key_notice.expect"),
     ("leaves", "live.leaves.do", "live.leaves.expect"),
+    ("own-window", "live.own_window.do", "live.own_window.expect"),
+    (
+        "call-window",
+        "live.call_window.do",
+        "live.call_window.expect",
+    ),
+    ("media-box", "live.media_box.do", "live.media_box.expect"),
     ("notify", "live.notify.do", "live.notify.expect"),
     ("background", "live.background.do", "live.background.expect"),
     ("restart", "live.restart.do", "live.restart.expect"),
