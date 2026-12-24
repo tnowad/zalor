@@ -138,8 +138,16 @@ struct ListOutput {
     /// A conversation opened from the search results, and one to take off the recent list.
     searched: Option<ConvId>,
     forget: Option<ConvId>,
+    /// The keyword of a search whose result was opened, and a change to the history.
+    word: Option<String>,
+    history: Option<HistoryChange>,
     /// A person found by search with no chat yet: their id, name and picture.
     person: Option<(zalor_model::UserId, String, Option<String>)>,
+}
+
+enum HistoryChange {
+    Pause(bool),
+    Clear,
 }
 
 /// What a list line is: a conversation, or the folded strangers.
@@ -246,7 +254,10 @@ impl ChatList {
         }
         let search_panel_open = self.notification_chips(ui);
         ui.add_space(16.0);
-        if search_panel_open && crate::recent_panel::known(state).next().is_some() {
+        let has_history = crate::recent_panel::known(state).next().is_some()
+            || !state.search_words().words.is_empty()
+            || state.search_words().paused;
+        if search_panel_open && has_history {
             return self.show_recent(ui, state);
         }
         let separate = state.privacy().separate_tabs();
@@ -440,6 +451,20 @@ impl ChatList {
                 self.focus_search = true;
                 None
             }
+            crate::recent_panel::Pick::Search(word) => {
+                self.search = word;
+                self.focus_search = true;
+                None
+            }
+            crate::recent_panel::Pick::Pause(paused) => {
+                self.out.history = Some(HistoryChange::Pause(paused));
+                self.focus_search = true;
+                None
+            }
+            crate::recent_panel::Pick::ClearAll => {
+                self.out.history = Some(HistoryChange::Clear);
+                None
+            }
         }
     }
 
@@ -628,6 +653,7 @@ impl ChatList {
             self.panel.only = conv;
             return None;
         }
+        self.out.word = Some(query);
         self.search.clear();
         self.panel.only = None;
         match pick {
@@ -707,6 +733,23 @@ impl ChatList {
             && let Some(c) = core.state_mut().add_recent_search(&conv)
         {
             core.dispatch(c);
+        }
+        if let Some(word) = self.out.word.take()
+            && let Some(c) = core.state_mut().add_search_word(&word)
+        {
+            core.dispatch(c);
+        }
+        match self.out.history.take() {
+            Some(HistoryChange::Pause(paused)) => {
+                if let Some(c) = core.state_mut().pause_search_history(paused) {
+                    core.dispatch(c);
+                }
+            }
+            Some(HistoryChange::Clear) => {
+                let commands = core.state_mut().clear_search_history();
+                core.dispatch_all(commands);
+            }
+            None => {}
         }
         if let Some(conv) = self.out.forget.take()
             && let Some(c) = core.state_mut().remove_recent_search(&conv)

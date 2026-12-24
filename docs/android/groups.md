@@ -28,7 +28,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 ## 2. Search
 
 - [x] Find a stranger by phone number from the main search box — ✅ — a phone number in the search box offers "Find friend via phone number", which opens Find friend with it; one lookup per click, nothing while typing — `global_search_tab_contact_section_new_friend`, `str_searching_phone_numbers_too_many_times_in`
-- [ ] Search history: searched keywords, delete all, pause saving — 🟡 — zalor keeps opened conversations only, removable one by one (`recent_search.rs`) — S — yes — `str_search_global_pre_state_searched_queries`, `str_search_global_ask_pause_search_history`
+- [x] Search history: searched keywords, delete all, pause saving — ✅ — keywords of searches that opened a result are listed under the empty box, with Delete all and Pause/Resume saving; kept on this computer — `str_search_global_pre_state_searched_queries`, `str_search_global_ask_pause_search_history`
 - [x] Filter search by "mentions" — ✅ — "Mention…" beside the sender filter, in global and in-chat search (@All counts) — `str_prefix_search_filter_by_mention_full`
 - [x] Date presets (yesterday, last 7 / 30 days) — ✅ — Yesterday, last 7 days, last 30 days in the date filter — `str_chat_filter_date_last_7_days`
 - [x] "Search in" summary: result count per conversation, then open it — ✅ — "Search in" lists the matching messages per chat with counts; picking one shows only its hits — `str_search_global_section_search_in`

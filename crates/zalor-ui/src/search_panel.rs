@@ -38,6 +38,7 @@ pub enum SearchPick {
 
 /// Which sections the user expanded.
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent section states")]
 pub struct SearchPanel {
     contacts_open: bool,
     groups_open: bool,

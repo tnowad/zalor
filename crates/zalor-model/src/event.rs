@@ -355,6 +355,8 @@ pub enum ClientEvent {
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
     /// The stored recent searches ([`crate::recent_search`]).
     RecentSearchesLoaded(Vec<ConvId>),
+    /// The stored search keywords (at sign-in).
+    SearchWordsLoaded(crate::recent_search::SearchWords),
     /// A composer load failed; it is asked for again on the next request.
     ComposerLoadFailed {
         what: ComposerLoad,
@@ -548,6 +550,8 @@ pub enum Command {
     },
     /// Persist the recent searches, newest first; no answer.
     SaveRecentSearches(Vec<ConvId>),
+    /// Persist the search keywords; no answer.
+    SaveSearchWords(crate::recent_search::SearchWords),
     /// Persist (or with `None` delete) the unsent text of `conv`; no answer.
     SaveDraft {
         conv: ConvId,

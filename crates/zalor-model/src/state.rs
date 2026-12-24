@@ -187,6 +187,7 @@ pub struct State {
     pub(crate) drafts: crate::drafts::Drafts,
     /// [`crate::recent_search`].
     pub(crate) recent_searches: Vec<crate::ids::ConvId>,
+    pub(crate) search_words: crate::recent_search::SearchWords,
     /// Quick-message manager bookkeeping ([`crate::quick`]).
     pub(crate) quick: crate::quick::QuickManage,
     /// What a retry of an own send needs that the message does not keep.
@@ -1093,6 +1094,7 @@ impl State {
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
             ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
+            ClientEvent::SearchWordsLoaded(words) => self.search_words_read(words),
             ClientEvent::ComposerLoadFailed { what, reason: _ } => {
                 self.composer.load_failed(&what);
             }
@@ -1466,6 +1468,7 @@ impl State {
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
             | ClientEvent::RecentSearchesLoaded(_)
+            | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::Link(event) => self.apply_link(event),
@@ -1979,6 +1982,7 @@ impl State {
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
+                | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }

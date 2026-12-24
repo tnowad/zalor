@@ -1780,6 +1780,13 @@ impl<P: Platform> Runner<P> {
                     .await
                     .unwrap_or_default();
                 self.emit(ClientEvent::RecentSearchesLoaded(stored));
+                let root = live.sync_root.clone().unwrap_or_default();
+                let uid = live.uid.clone();
+                let words =
+                    tokio::task::spawn_blocking(move || recent_store::load_words(&root, &uid))
+                        .await
+                        .unwrap_or_default();
+                self.emit(ClientEvent::SearchWordsLoaded(words));
             }
         }
         if let Some(me) = &me {
@@ -2250,6 +2257,20 @@ impl<P: Platform> Runner<P> {
                     .await;
                     if let Err(e) = written {
                         log::warn!("the recent searches were not written: {e}");
+                    }
+                }
+            }
+            Command::SaveSearchWords(words) => {
+                if let Some(live) = live
+                    && let Some(root) = live.sync_root.clone()
+                {
+                    let uid = live.uid.clone();
+                    let written = tokio::task::spawn_blocking(move || {
+                        recent_store::save_words(&root, &uid, &words);
+                    })
+                    .await;
+                    if let Err(e) = written {
+                        log::warn!("the search keywords were not written: {e}");
                     }
                 }
             }

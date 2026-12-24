@@ -1910,3 +1910,7 @@ settings.undo_delete = Undo delete conversation
 settings.undo_delete_hint = A deleted conversation can be taken back for 5 seconds.
 list.deleted = Conversation deleted
 list.undo = Undo
+search.pause_history = Pause search history
+search.resume_history = Resume search history
+search.clear_history = Delete all
+search.history_paused = Your search history is not being saved.
