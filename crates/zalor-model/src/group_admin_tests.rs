@@ -666,3 +666,29 @@ fn admins_delete_others_messages_by_rank_and_age() {
         );
     }
 }
+
+#[test]
+fn a_community_that_hides_its_members_keeps_calls_for_admins() {
+    for (me, restricted) in [("m1", true), ("d", false), ("o", false)] {
+        let mut s = state(me);
+        s.apply(ClientEvent::GroupAdmin(crate::AdminEvent::Community {
+            conv: conv(),
+            community: true,
+        }));
+        s.apply(ClientEvent::GroupAdmin(
+            crate::AdminEvent::SettingsChanged {
+                conv: conv(),
+                settings: crate::group_admin::GroupSettings {
+                    lock_view_member: true,
+                    ..Default::default()
+                },
+            },
+        ));
+        assert_eq!(s.community_restricted(&conv()), restricted, "{me}");
+        assert_eq!(
+            s.start_group_call(&conv(), false).is_none(),
+            restricted,
+            "{me}"
+        );
+    }
+}

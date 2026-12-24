@@ -64,7 +64,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 - [ ] Create a community — ❌ — name, description, owner quota; requires account verification [ID] — L — yes — `str_create_community_title`, `str_title_dialog_ekyc_before_create_community`
 - [ ] Upgrade a group to a community — ❌ — 100-member limit popup leads here; verification [ID]; zalor table `/api/group/upgrade/community`, `quota/community` — L — yes — `str_popup_title_limit_group_members`, `str_right_menu_upgrade_to_community`
 - [ ] Waiting room before joining a community — ❌ — read, then join to chat — M — yes — `str_community_lobby_hint`
-- [ ] Community limits for ordinary members: call only owner/admins, search only own/admin messages — 🟡 — zalor limits @ mentions, the member list and receipts, not calls or search by sender — S — yes — `str_hide_members_group_call_for_other`, `str_community_search_msg_hide_members_title_for_other`
+- [x] Community limits for ordinary members: call only owner/admins, search only own/admin messages — ✅ — with the member list hidden, ordinary members get the call buttons off and only owner, admins and themselves in the in-chat search's sender list — S — yes — `str_hide_members_group_call_for_other`, `str_community_search_msg_hide_members_title_for_other`
 - [ ] Leave community: choose new owner, block re-invites, silent — 🟡 — new owner and silent leave are in the leave dialog; "block re-invites" is left (PC's `group/leave` has no such parameter, Android's request is not readable) — S — yes — `str_leave_community_select_owner_title`, `str_leave_community_prevent_add_setting_title`
 
 ## 5. Group board, pins, polls, reminders, notes, calendar

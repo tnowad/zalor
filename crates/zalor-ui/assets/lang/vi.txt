@@ -1925,3 +1925,4 @@ gadmin.leave_mute_hint = Bạn vẫn ở trong nhóm và không nhận thông b�
 ginvite.create_with = Tạo nhóm với người này
 tools.to_calendar = Thêm vào lịch
 tools.to_calendar_hint = Mở nhắc hẹn này trong ứng dụng lịch. Thay đổi sau này ở đây không được sao chép.
+conv.call_admins_only = Chỉ trưởng và phó nhóm được gọi trong cộng đồng này
