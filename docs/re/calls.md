@@ -870,7 +870,9 @@ Android transport, and nothing shows what the PC session sends or receives for t
   then asks the user. Accept, decline and camera state are 421: `i32 peerId, i32 callId,
   i32 type (1 on, 0 off), u16 len + string, i32 reason` (10 accepted, 11 rejected, 13 camera
   toggle, 15 blocked). Gate `enableA2V` (401 reply and incoming request). The PC's table has
-  12056 `requestaudio2video` with no wrapper, so its params are unknown.
+  12056 `requestaudio2video` with no wrapper, so its params are unknown. zalor has only the rules of the exchange
+  (`zalo_call::upgrade`: 30 s to answer, 60 s for the prompt, no camera before agreement, tested
+  between two peers), with no wire behind it and no button.
 - **New relay mid-call:** 440 / 441 `{id, extraData}`; group ZRTP change 418 / 419
   `{sessId, servers[]}`; 447 updates `zrtcConfig`.
 - **Partner device trouble:** 448 `{id, err_type, err_code}`.
