@@ -54,7 +54,8 @@ into a `zalor_model::MessageBody`. Every message goes through that one path:
 | anything else | -3 | – | `Unsupported{msg_type}` row: "Unsupported message (type X)". Content that is a plain string is shown as text. |
 
 **Seen in the bundle, but no rendering in zalor:**
-- `chat.vanish` (-28) and `chat.delete.everyone` (-27): these fall to `Unsupported`.
+- `chat.vanish` (-28): a tombstone, shown as "[Message was deleted]" (`unsupported_text`).
+- `chat.delete.everyone` (-27): falls to `Unsupported`.
 - `chat.e2ee.replace` and `chat.reaction`: control-only.
 
 **Searched for in the bundle and not found as `msgType` strings:** `chat.link`, `chat.forward`, `chat.call`, `chat.calendar`, `chat.bankcard`, `chat.qr.transfer`. Bank cards and templates appear to be zinstant cards (inferred). zalor still parses `chat.link` like `recommened.link`.

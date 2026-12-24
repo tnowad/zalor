@@ -290,8 +290,15 @@ pub enum MessageBody {
 /// The text shown for a recalled message.
 pub const RECALLED_TEXT: &str = "Message recalled";
 
-/// "Unsupported message (type X)".
+/// The text of a `chat.vanish` tombstone: a disappearing message that is gone (PC
+/// `STR_VANISH_MSG`).
+pub const VANISHED_TEXT: &str = "[Message was deleted]";
+
+/// "Unsupported message (type X)"; a `chat.vanish` tombstone is [`VANISHED_TEXT`].
 pub fn unsupported_text(msg_type: &str) -> String {
+    if msg_type == "chat.vanish" {
+        return VANISHED_TEXT.to_owned();
+    }
     format!("Unsupported message (type {msg_type})")
 }
 
@@ -642,6 +649,11 @@ impl CallRecord {
 #[cfg(test)]
 mod folder_tests {
     use super::*;
+
+    #[test]
+    fn a_vanished_message_says_it_was_deleted() {
+        assert_eq!(unsupported_text("chat.vanish"), VANISHED_TEXT);
+    }
 
     #[test]
     fn a_folder_is_titled_without_zip_and_marker() {

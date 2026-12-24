@@ -884,7 +884,9 @@ pub(crate) fn badge_label(unread: u32) -> String {
 /// `[File] name` and `[Sticker]` markers of `MessageBody::preview_text` become icons, and call
 /// lines get a phone.
 pub(crate) fn preview_parts(text: &str) -> (Option<&'static str>, String) {
-    if text == "[Image]" {
+    if text == zalor_model::VANISHED_TEXT {
+        (None, t("vanish.deleted").to_owned())
+    } else if text == "[Image]" {
         (Some(icons::IMAGE), t("common.photo").to_owned())
     } else if text == "[Video]" {
         (Some(icons::VIDEO), t("preview.video").to_owned())

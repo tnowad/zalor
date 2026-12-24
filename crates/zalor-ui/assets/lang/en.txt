@@ -1480,3 +1480,4 @@ notice.join_pending_more = {names} and {n} others need to be approved by a group
 notice.join_listed_one = {names} is already in membership request list.
 notice.join_listed_many = {names} are already in membership request list.
 notice.join_listed_more = {names} and {n} others are already in membership request list.
+vanish.deleted = [Message was deleted]

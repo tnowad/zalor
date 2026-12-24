@@ -1422,6 +1422,9 @@ fn body_text(body: &MessageBody) -> (String, bool) {
             false,
         ),
         MessageBody::Recalled => (t("recall.placeholder").to_owned(), true),
+        MessageBody::Unsupported { msg_type } if msg_type == "chat.vanish" => {
+            (t("vanish.deleted").to_owned(), true)
+        }
         MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
         other => (other.preview_text(), false),
     }
