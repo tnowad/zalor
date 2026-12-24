@@ -188,6 +188,28 @@ impl Builder<'_> {
         }
     }
 
+    fn load_button(&mut self, url: &str) {
+        let height = input_mode::target(self.painter.ctx(), BUTTON_H);
+        let host = crate::widget_card::shown_host(url);
+        let label = crate::i18n::tf("widget.load_from", &[("host", &host)]);
+        self.y += 4.0;
+        let Some(galley) = text(
+            self.painter,
+            &label,
+            theme::semibold(text::SMALL),
+            self.p.primary,
+            self.w - 16.0,
+            2,
+        ) else {
+            return;
+        };
+        let rect = Rect::from_min_size(Pos2::new(0.0, self.y), vec2(self.w, height));
+        self.links
+            .push((rect, Target::Url(format!("{LOAD_URL}{url}"))));
+        self.parts.push(Part::Button { rect, galley });
+        self.y += height;
+    }
+
     fn finish(mut self) -> TemplateLayout {
         // Drop the gap after the last part.
         self.y = (self.y - 2.0).max(1.0);
@@ -329,8 +351,19 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
         }
     }
     b.buttons(t);
+    // A card from outside Zalo is loaded when the user asks for it.
+    if t.kind == TemplateKind::Widget
+        && let Some(url) = &t.data_url
+        && !crate::widget_card::may_load(url)
+    {
+        b.load_button(url);
+    }
     b.finish()
 }
+
+/// The button that loads a widget's document from outside Zalo; its address follows. No
+/// message can name it: theirs are http(s) addresses only.
+const LOAD_URL: &str = "zalor:load:";
 
 /// The button of a birthday card: opens the composer's sticker panel instead of a page.
 pub const GREET_URL: &str = "zalor:greet";
@@ -410,6 +443,10 @@ pub(crate) fn paint(
             match target {
                 Target::Url(url) if url == GREET_URL => {
                     ui.ctx().data_mut(|d| d.insert_temp(greet_id(), true));
+                    ui.ctx().request_repaint();
+                }
+                Target::Url(url) if url.starts_with(LOAD_URL) => {
+                    crate::widget_card::allow(&url[LOAD_URL.len()..]);
                     ui.ctx().request_repaint();
                 }
                 Target::Url(url) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),

@@ -16,6 +16,10 @@ Limits to know before you rely on it:
   chats). How long the server holds messages for an app that is closed is not known.
 
 ### Reliability
+- A widget card can no longer close zalor: its document (from whoever sent the message) is read
+  within fixed bounds. A card from outside Zalo is no longer fetched just by showing it, which told
+  that site your IP address: it shows the host's name and loads when you press it.
+- Downloads of pictures, files and cards carry cookies only over https to Zalo's own hosts.
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
   Repeats change nothing: no second message, notification, unread count or reaction, and an

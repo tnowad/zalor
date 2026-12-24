@@ -77,7 +77,7 @@ impl State {
             .values()
             .filter(|c| !self.is_hidden(&c.id))
             .map(|c| c.unread)
-            .sum()
+            .fold(0, u32::saturating_add)
     }
 
     /// The conversations with unread messages (or marked unread), sorted by id.

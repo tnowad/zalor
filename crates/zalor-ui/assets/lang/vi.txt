@@ -2362,3 +2362,5 @@ system.saving_chats = Đang lưu cuộc trò chuyện trước khi tắt máy
 system.autostart_reason = Khởi động zalor khi đăng nhập để nhận tin nhắn
 calls.camera_front = Camera trước
 calls.camera_back = Camera sau
+widget.load_from = Tải thẻ từ {host}
+widget.picture_from = Ảnh từ {host}, nhấn để tải

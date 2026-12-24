@@ -2362,3 +2362,5 @@ system.saving_chats = Saving chats before shutting down
 system.autostart_reason = Start zalor when you log in to receive messages
 calls.camera_front = Front camera
 calls.camera_back = Back camera
+widget.load_from = Load card from {host}
+widget.picture_from = Picture from {host}, press to load
