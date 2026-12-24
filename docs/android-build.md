@@ -269,6 +269,8 @@ done by `FileActions.java`). No storage permission is used.
 - Other apps can share text and files to zalor, which asks which chats get them. Only `content:`
   URIs of other apps are read. What is shared while nobody is signed in waits five minutes, and
   signing out drops it.
+- Settings, Data & storage, runs the desktop's jobs (`zalor-backend`, `storage.rs`): usage,
+  clearing the cache and downloads, and removing other accounts' data.
 - Copy goes to the system clipboard. Paste is the keyboard's (text, and pictures into the
   composer; a picture zalor itself copied is read from its own file, until the app's process
   ends). Hardware keyboard shortcuts do not paste: winit reports no modifiers on Android.

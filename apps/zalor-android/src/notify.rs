@@ -10,6 +10,7 @@ use std::time::Instant;
 use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
+use zalor_backend::storage::{self, StorageRunner};
 use zalor_model::{CallPhase, ConvId, State};
 use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
@@ -17,7 +18,8 @@ use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
 use zalor_ui::notify_rules::{self, Rules};
 use zalor_ui::{
     AndroidApp, AppPrefs, CallNotice, Desktop, DesktopHooks, LoginStorage, MessageNotice,
-    NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, Waker, shell_channel,
+    NoticeSink, SharedModel, ShellRequest, ShellSender, ShellStatus, StorageRequest, StorageStatus,
+    Waker, shell_channel,
 };
 
 pub(crate) const FILE_NAME: &str = "notify.json";
@@ -224,8 +226,13 @@ pub(crate) fn start(
         }
         stay
     }));
+    // The desktop's Data & storage jobs, over the app's private directories.
+    let storage = storage::Dirs::system().map(|mut dirs| {
+        dirs.config = hub(|h| h.file.parent().map(PathBuf::from));
+        StorageRunner::new(dirs, waker.clone())
+    });
     let desktop = Desktop {
-        hooks: Box::new(Hooks),
+        hooks: Box::new(Hooks { storage }),
         requests,
     };
     Ok((desktop, Box::new(Sink)))
@@ -238,7 +245,9 @@ pub(crate) fn stop() {
     call_over("", "");
 }
 
-struct Hooks;
+struct Hooks {
+    storage: Option<StorageRunner>,
+}
 
 impl DesktopHooks for Hooks {
     fn app_prefs(&mut self) -> Option<AppPrefs> {
@@ -269,6 +278,19 @@ impl DesktopHooks for Hooks {
 
     fn status_changed(&mut self, status: &ShellStatus) {
         apply_status(status);
+    }
+
+    fn storage_request(&mut self, request: StorageRequest) {
+        if let Some(storage) = &self.storage {
+            storage.start(request);
+        }
+    }
+
+    fn storage_status(&mut self) -> StorageStatus {
+        self.storage
+            .as_ref()
+            .map(StorageRunner::status)
+            .unwrap_or_default()
     }
 }
 
