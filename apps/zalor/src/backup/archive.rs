@@ -195,7 +195,7 @@ pub fn write_files(dirs: &Dirs, files: &[(String, Vec<u8>)]) -> io::Result<()> {
         };
         let path = dir.join(name);
         fs::create_dir_all(path.parent().unwrap_or(dir))?;
-        zalo_client::session::write_private_with(&path, data, false).map_err(io::Error::other)?;
+        zalo_client::session::write_private_with(&path, data, true).map_err(io::Error::other)?;
     }
     Ok(())
 }

@@ -180,7 +180,8 @@ pub fn load_history(path: &Path) -> io::Result<History> {
 
 pub fn save_history(path: &Path, history: &History) -> io::Result<()> {
     let bytes = serde_json::to_vec(history).map_err(io::Error::other)?;
-    zalo_client::session::write_private_with(path, &bytes, false).map_err(io::Error::other)
+    // Synced: moving a history removes the old file next, and this is then its only copy.
+    zalo_client::session::write_private_with(path, &bytes, true).map_err(io::Error::other)
 }
 
 /// Moves the history without an owner into that of `uid`: removed only once saved there.
