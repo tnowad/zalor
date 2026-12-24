@@ -88,7 +88,7 @@ impl State {
                     self.vanish.set_by_server(id, ttl);
                 }
             }
-            VanishEvent::SetFailed { reason, .. } => self.set_error(reason),
+            VanishEvent::SetFailed { reason, .. } => self.set_outside_error(reason),
         }
     }
 

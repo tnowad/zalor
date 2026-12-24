@@ -203,6 +203,6 @@ impl State {
             board.busy.retain(|m| m != msg);
             board.touch();
         }
-        self.set_error(reason);
+        self.set_outside_error(reason);
     }
 }

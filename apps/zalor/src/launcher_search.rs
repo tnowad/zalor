@@ -98,7 +98,7 @@ fn first_line(text: &str) -> String {
 /// "Group · N members", or the last message of a chat.
 fn subtitle(conv: &Conversation) -> String {
     if let Some(last) = &conv.last_message {
-        let text = first_line(&last.text);
+        let text = first_line(&zalor_ui::system_line::localize(&last.text));
         if !text.is_empty() {
             return text;
         }

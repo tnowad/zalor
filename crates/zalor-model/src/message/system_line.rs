@@ -9,10 +9,45 @@
 //! The data is a phrase key and its `{slot}` values or, under the empty key, the server's own
 //! sentence in each language (`en`, `vi`). A [`token`] inside a value stands for a word that
 //! depends on the language ("You", a duration). `zalor-ui` turns all of it into text.
+//!
+//! Whoever wrote a name or a message must not be able to write a line. The three control
+//! characters of the form are removed from all outside text ([`plain`], and [`encode`] for what
+//! goes into a line), and a [`token`] is written with a number drawn per process until the line
+//! is encoded.
+
+use std::hash::{BuildHasher, Hasher, RandomState};
+use std::sync::LazyLock;
 
 const MARK: &str = "\n\u{1e}";
 const FIELD: char = '\u{1d}';
 const TOKEN: char = '\u{1f}';
+const RESERVED: [char; 3] = [FIELD, '\u{1e}', TOKEN];
+
+/// What opens and closes a [`token`] that is not yet in a line.
+static GUARD: LazyLock<[String; 2]> = LazyLock::new(|| {
+    let n = RandomState::new().build_hasher().finish();
+    [format!("\u{1}<{n:016x}"), format!("{n:016x}>\u{1}")]
+});
+
+/// `text` from outside as it may be shown: it cannot be taken for a line or a part of one.
+pub fn plain(text: &str) -> String {
+    text.replace(RESERVED, "")
+}
+
+/// [`plain`], in place.
+pub(crate) fn make_plain(text: &mut String) {
+    text.retain(|c| !RESERVED.contains(&c));
+}
+
+/// [`plain`], with the [`token`]s the app itself put in written as a line keeps them. For text
+/// that is about to go into a line, once: a second pass would take the written tokens for
+/// outside text.
+pub fn seal(text: &str) -> String {
+    let [open, close] = &*GUARD;
+    let mut mark = [0; 4];
+    let mark = TOKEN.encode_utf8(&mut mark);
+    plain(text).replace(open, mark).replace(close, mark)
+}
 
 /// The parts of an encoded line.
 #[derive(Debug, PartialEq, Eq)]
@@ -27,13 +62,12 @@ pub struct SystemLine<'a> {
 
 /// The string that keeps a line.
 pub fn encode(fallback: &str, key: &str, args: &[(&str, &str)]) -> String {
-    let clean = |s: &str| s.replace([FIELD, '\u{1e}'], "");
-    let mut out = format!("{}{MARK}{key}", clean(fallback));
+    let mut out = format!("{}{MARK}{key}", seal(fallback));
     for (name, value) in args {
         out.push(FIELD);
         out.push_str(name);
         out.push(FIELD);
-        out.push_str(&clean(value));
+        out.push_str(&seal(value));
     }
     out
 }
@@ -56,10 +90,11 @@ pub fn decode(text: &str) -> Option<SystemLine<'_>> {
 
 /// A word that is put in when the line is shown.
 pub fn token(name: &str) -> String {
-    format!("{TOKEN}{name}{TOKEN}")
+    let [open, close] = &*GUARD;
+    format!("{open}{name}{close}")
 }
 
-/// `text` with every [`token`] replaced by what `word` says for its name.
+/// Sealed `text` with every [`token`] replaced by what `word` says for its name.
 pub fn expand(text: &str, word: impl Fn(&str) -> String) -> String {
     text.split(TOKEN)
         .enumerate()
@@ -105,12 +140,26 @@ mod tests {
             Some(SystemLine {
                 fallback: "You joined",
                 key: "event.joined",
-                args: vec![("members", you.as_str()), ("x", "")],
+                args: vec![("members", seal(&you).as_str()), ("x", "")],
             })
         );
-        assert_eq!(expand(&you, |k| format!("<{k}>")), "<chats.you>");
+        assert_eq!(expand(&seal(&you), |k| format!("<{k}>")), "<chats.you>");
         assert_eq!(preview(&kept), kept);
         assert_eq!(decode("An joined\nthe group"), None);
         assert_eq!(preview("An joined\nthe group"), "An joined");
+    }
+
+    #[test]
+    fn outside_text_cannot_write_a_line_or_a_word_of_one() {
+        // A name with everything the form uses, and a guess at a token.
+        let name = "a\n\u{1e}event.left\u{1d}members\u{1d}b\u{1f}chats.you\u{1f}\u{1}<0>\u{1}";
+        assert_eq!(decode(&plain(name)), None);
+        let kept = encode(name, "event.joined", &[("members", name)]);
+        let line = decode(&kept).unwrap();
+        assert_eq!(line.key, "event.joined");
+        assert_eq!(line.args.len(), 1);
+        let words = |s: &str| expand(s, |k| format!("<{k}>"));
+        assert_eq!(words(line.args[0].1), plain(name));
+        assert_eq!(line.fallback, plain(name));
     }
 }

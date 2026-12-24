@@ -150,7 +150,7 @@ impl ForwardDialog {
             ui.horizontal(|ui| {
                 ui.add_space(space::XL);
                 // Cut short: a long line would widen the dialog past the window.
-                let preview = RichText::new(crate::system_line::localize(&m.body.preview_text()))
+                let preview = RichText::new(crate::system_line::body_line(&m.body))
                     .color(p.text_secondary)
                     .italics();
                 ui.add(egui::Label::new(preview).truncate());

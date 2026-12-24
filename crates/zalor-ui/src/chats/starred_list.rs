@@ -203,10 +203,7 @@ impl StarredList {
         let left = rect.min.x + 52.0;
         let width = (rect.max.x - left - 32.0).max(40.0);
         response.widget_info(|| {
-            let label = format!(
-                "{name}, {}",
-                crate::system_line::localize(&item.body.preview_text())
-            );
+            let label = format!("{name}, {}", crate::system_line::body_line(&item.body));
             WidgetInfo::labeled(Role::Button, true, label)
         });
         // The unstar button's room at the right of the title.
@@ -222,7 +219,7 @@ impl StarredList {
         let title = painter.layout_job(title);
         painter.galley(egui::pos2(left, rect.min.y + 10.0), title, p.text);
         let mut job = LayoutJob::single_section(
-            crate::system_line::localize(&item.body.preview_text()),
+            crate::system_line::body_line(&item.body),
             TextFormat::simple(theme::regular(text::SMALL), p.text),
         );
         job.wrap.max_width = width;

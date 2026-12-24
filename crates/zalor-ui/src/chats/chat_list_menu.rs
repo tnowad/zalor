@@ -377,7 +377,7 @@ pub(crate) fn label_entry(ui: &mut Ui, l: &Label, marked: bool, checked: bool) -
             Role::Button,
             true,
             marked || checked,
-            crate::system_line::localize(&l.display_name()),
+            crate::system_line::sentence(&l.display_name()),
         )
     });
     if response.hovered() || marked {
@@ -582,7 +582,7 @@ impl LabelManager {
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
                         ui.add(
-                            egui::Label::new(crate::system_line::localize(&l.display_name()))
+                            egui::Label::new(crate::system_line::sentence(&l.display_name()))
                                 .truncate(),
                         );
                     });

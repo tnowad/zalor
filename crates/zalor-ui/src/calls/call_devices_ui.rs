@@ -136,7 +136,7 @@ fn picker(
     let mut options = Vec::new();
     let names: Vec<String> = available
         .iter()
-        .map(|n| crate::system_line::localize(n))
+        .map(|n| crate::system_line::sentence(n))
         .collect();
     // With nothing to pick the field says so instead.
     if enabled {

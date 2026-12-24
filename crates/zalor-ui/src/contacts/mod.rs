@@ -462,7 +462,7 @@ impl ContactsView {
                                         key,
                                         &[(
                                             "name",
-                                            &crate::system_line::localize(&l.display_name()),
+                                            &crate::system_line::sentence(&l.display_name()),
                                         )],
                                     )
                                 })

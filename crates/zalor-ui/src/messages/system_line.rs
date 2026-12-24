@@ -9,9 +9,11 @@ use zalor_model::group_tools::{
     DraftError, POLL_MAX_OPTION, POLL_MAX_OPTIONS, POLL_MAX_QUESTION, POLL_MIN_OPTIONS,
     TOPIC_MAX_TEXT,
 };
-use zalor_model::{CallOutcome, CallRecord, RECALLED_TEXT, VANISHED_TEXT, system_line as line};
+use zalor_model::{
+    CallOutcome, CallRecord, MessageBody, RECALLED_TEXT, VANISHED_TEXT, system_line as line,
+};
 
-use crate::i18n::{Lang, t, t_dyn, tf, with_lang};
+use crate::i18n::{Lang, fill, t, t_dyn, tf, with_lang};
 
 /// Keys a phrase translator is asked for that are single words inside another line.
 const WORDS: [&str; 5] = [
@@ -28,14 +30,17 @@ pub fn phrase(key: &str, args: &[(&str, &str)]) -> String {
     if WORDS.contains(&key) {
         return line::token(key);
     }
-    let fallback = with_lang(Lang::En, || by_key(key, args));
+    let sealed: Vec<(&str, String)> = args.iter().map(|(n, v)| (*n, line::seal(v))).collect();
+    let sealed: Vec<(&str, &str)> = sealed.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    let fallback = with_lang(Lang::En, || by_key(key, &sealed));
     line::encode(&fallback, key, args)
 }
 
 /// The server's sentence in both languages; plain text when there is nothing to translate.
 pub fn bilingual(en: &str, vi: &str) -> String {
-    let fallback = with_lang(Lang::En, || words(en));
-    if en == vi && fallback == en {
+    let sealed = line::seal(en);
+    let fallback = with_lang(Lang::En, || words(&sealed));
+    if en == vi && fallback == sealed {
         fallback
     } else {
         line::encode(&fallback, "", &[("en", en), ("vi", vi)])
@@ -54,17 +59,15 @@ fn words(text: &str) -> String {
 
 fn by_key(key: &str, args: &[(&str, &str)]) -> String {
     // "You was added": the reader alone takes the plural sentence.
-    let you = line::token("event.you");
+    let you = line::seal(&line::token("event.you"));
     let key = if key == "event.added_one" && args.contains(&("members", you.as_str())) {
         "event.added_many"
     } else {
         key
     };
-    let mut text = t_dyn(key).to_owned();
-    for (name, value) in args {
-        text = text.replace(&format!("{{{name}}}"), &words(value));
-    }
-    text
+    let values: Vec<(&str, String)> = args.iter().map(|(n, v)| (*n, words(v))).collect();
+    let values: Vec<(&str, &str)> = values.iter().map(|(n, v)| (*n, v.as_str())).collect();
+    fill(t_dyn(key), &values)
 }
 
 /// A system line as text; any other string unchanged.
@@ -106,8 +109,8 @@ pub(crate) fn draft_error(error: &DraftError) -> String {
     }
 }
 
-/// The English sentences and markers that stand for a whole text.
-fn whole(text: &str) -> Option<&'static str> {
+/// The English markers a message's preview may be as a whole.
+fn marker(text: &str) -> Option<&'static str> {
     let key = match text {
         "[Image]" => "preview.photo_tag",
         "[Video]" => "preview.video_tag",
@@ -126,6 +129,17 @@ fn whole(text: &str) -> Option<&'static str> {
         "Incoming call" => "callline.incoming",
         RECALLED_TEXT => "preview.recalled",
         VANISHED_TEXT => "vanish.deleted",
+        UNREADABLE_TEXT => "fixed.unreadable",
+        GROUP_UNREADABLE_TEXT => "fixed.unreadable_group",
+        _ => return None,
+    };
+    Some(t(key))
+}
+
+/// A sentence the app (the model, the backend) keeps in English, in the app's language; any
+/// other string unchanged. Not for what people write: see [`localize`] and [`body_line`].
+pub fn sentence(text: &str) -> String {
+    let key = match text {
         "Earlier messages of this chat are only on your phone. Use “Sync messages from phone” to copy them here. New messages appear as they arrive." => {
             "fixed.history_one_to_one"
         }
@@ -146,11 +160,35 @@ fn whole(text: &str) -> Option<&'static str> {
         // Device names that are also what the settings store.
         "Front camera" => "calls.camera_front",
         "Back camera" => "calls.camera_back",
-        UNREADABLE_TEXT => "fixed.unreadable",
-        GROUP_UNREADABLE_TEXT => "fixed.unreadable_group",
-        _ => return None,
+        _ => return text.to_owned(),
     };
-    Some(t(key))
+    t(key).to_owned()
+}
+
+/// A banner or a notice of the app: a kept line, or a [`sentence`].
+pub fn message(text: &str) -> String {
+    if line::decode(text).is_some() {
+        resolve(text).into_owned()
+    } else {
+        sentence(text)
+    }
+}
+
+/// The one line that stands for `body`. What a person typed is left as they typed it, even when
+/// it reads like one of the app's markers.
+pub fn body_line(body: &MessageBody) -> String {
+    let line = body.preview_text();
+    match body {
+        MessageBody::Text(text) if text != UNREADABLE_TEXT && text != GROUP_UNREADABLE_TEXT => line,
+        MessageBody::RichText(r) => match r.urgency.map(zalor_model::urgency::Urgency::tag) {
+            Some(tag) => match line.strip_prefix(tag) {
+                Some(rest) => format!("{}{rest}", localize(tag)),
+                None => line,
+            },
+            None => line,
+        },
+        _ => localize(&line),
+    }
 }
 
 /// The English markers that lead a preview, before a name or a title.
@@ -210,7 +248,7 @@ pub fn localize(preview: &str) -> String {
     if let Some(record) = CallRecord::from_marker(preview) {
         return crate::call_text::describe(&record);
     }
-    if let Some(text) = whole(preview) {
+    if let Some(text) = marker(preview) {
         return text.to_owned();
     }
     if let Some(record) = english_call(preview) {
@@ -281,14 +319,53 @@ mod tests {
     fn sentences_kept_in_english_are_worded() {
         use zalor_model::NewGroup;
         let few = NewGroup::default().problem().unwrap();
-        for text in [UNREADABLE_TEXT, GROUP_UNREADABLE_TEXT, few, "Reply later"] {
+        for text in [UNREADABLE_TEXT, GROUP_UNREADABLE_TEXT] {
             let [en, vi] = both(text);
             assert_eq!(en, text);
             assert_ne!(vi, text);
         }
+        for text in [few, "Reply later"] {
+            let [en, vi] = Lang::ALL.map(|lang| with_lang(lang, || message(text)));
+            assert_eq!(en, text);
+            assert_ne!(vi, text);
+            // A chat partner writing the same words is not translated.
+            assert_eq!(both(text), [text, text]);
+        }
         with_lang(Lang::Vi, || {
             let text = draft_error(&DraftError::TooFewOptions);
             assert_eq!(text, "Thêm ít nhất 2 phương án.");
+        });
+    }
+
+    #[test]
+    fn hostile_names_stay_names() {
+        let name =
+            "{actor}\n\u{1e}event.left\u{1d}members\u{1d}x\u{1f}chats.you\u{1f}\u{1f}dur:1\u{1f}";
+        let shown = line::plain(name);
+        let actor = phrase("event.you", &[]);
+        let kept = phrase("event.renamed", &[("actor", &actor), ("group", name)]);
+        assert_eq!(
+            with_lang(Lang::En, || resolve(&kept).into_owned()),
+            format!("You renamed the group to \u{201c}{shown}\u{201d}")
+        );
+        let kept = phrase("event.removed", &[("actor", name), ("members", "Lan")]);
+        assert_eq!(
+            with_lang(Lang::En, || resolve(&kept).into_owned()),
+            format!("{shown} removed Lan from the group")
+        );
+        // A server sentence carrying the name, the same in both languages or not.
+        for kept in [bilingual(name, name), bilingual(name, "khác")] {
+            assert!(with_lang(Lang::En, || localize(&kept)) == shown, "{kept:?}");
+        }
+    }
+
+    #[test]
+    fn typed_text_is_not_taken_for_a_marker() {
+        with_lang(Lang::Vi, || {
+            for text in ["Missed call", "[Image]", "Message recalled", "Front camera"] {
+                assert_eq!(body_line(&MessageBody::Text(text.into())), text);
+            }
+            assert_eq!(body_line(&MessageBody::Recalled), t("preview.recalled"));
         });
     }
 

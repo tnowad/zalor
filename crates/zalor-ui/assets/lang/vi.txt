@@ -2293,6 +2293,7 @@ info.forwarded_one = Đã chuyển tiếp đến {n} cuộc trò chuyện
 info.forwarded_many = Đã chuyển tiếp đến {n} cuộc trò chuyện
 info.added_member = Đã thêm {n} thành viên
 info.added_members = Đã thêm {n} thành viên
+info.friend_request = {name} đã gửi cho bạn lời mời kết bạn
 err.recall_old_version = Phiên bản Zalo hiện tại của người nhận chưa hỗ trợ thu hồi tin nhắn
 err.recall_code = Thu hồi tin nhắn không thành công ({code})
 err.recall = Thu hồi tin nhắn không thành công: {e}

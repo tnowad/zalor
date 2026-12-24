@@ -99,8 +99,8 @@ fn result_banners(state: &State, out: &mut Vec<Banner>) {
     {
         out.push(Banner {
             icon: Some(icons::WARNING_CIRCLE),
-            text: crate::system_line::localize(error),
-            hover: Some(crate::system_line::localize(error)),
+            text: crate::system_line::message(error),
+            hover: Some(crate::system_line::message(error)),
             tone: Tone::Warn,
             button: None,
             close: Some((BannerAction::DismissError, t("common.dismiss"))),
@@ -109,8 +109,8 @@ fn result_banners(state: &State, out: &mut Vec<Banner>) {
     if let Some(info) = state.info() {
         out.push(Banner {
             icon: Some(icons::CHECK),
-            text: crate::system_line::localize(info),
-            hover: Some(crate::system_line::localize(info)),
+            text: crate::system_line::message(info),
+            hover: Some(crate::system_line::message(info)),
             tone: Tone::Normal,
             button: None,
             close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
@@ -134,9 +134,9 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             icon: Some(icons::WIFI_SLASH),
             text: tf(
                 "banners.disconnected",
-                &[("reason", &crate::system_line::localize(reason))],
+                &[("reason", &crate::system_line::message(reason))],
             ),
-            hover: Some(crate::system_line::localize(reason)),
+            hover: Some(crate::system_line::message(reason)),
             tone: Tone::Error,
             button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
             close: None,

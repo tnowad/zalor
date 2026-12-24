@@ -54,7 +54,7 @@ pub(super) fn paint_header(
         paint_intro(ui, state, conv, &name, &kind, rect);
         return;
     }
-    let notice = window.notice().map(crate::system_line::localize);
+    let notice = window.notice().map(crate::system_line::message);
     let text = if let Some(notice) = &notice {
         notice
     } else if window.is_loading_older() {

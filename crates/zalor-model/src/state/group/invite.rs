@@ -116,7 +116,7 @@ impl State {
                     self.invites.report = Some(InviteReport::of_people(conv, 0, &refused));
                 }
             }
-            InviteEvent::Failed { reason } => self.set_error(reason),
+            InviteEvent::Failed { reason } => self.set_outside_error(reason),
         }
     }
 }

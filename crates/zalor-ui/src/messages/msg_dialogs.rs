@@ -123,7 +123,7 @@ impl MsgDialog {
 
 /// The message in one line, at most 200 characters.
 fn excerpt(m: &Message) -> String {
-    let text = crate::system_line::localize(&m.body.preview_text());
+    let text = crate::system_line::body_line(&m.body);
     match text.char_indices().nth(200) {
         Some((end, _)) => format!("{}...", &text[..end]),
         None => text,

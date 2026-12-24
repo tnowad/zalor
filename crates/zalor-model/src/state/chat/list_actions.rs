@@ -637,7 +637,7 @@ impl State {
                 if let (Some(error), Some(undo)) = (error, undo) {
                     self.row_action_failed(&undo, &error);
                     self.roll_back(undo);
-                    self.last_error = Some(error);
+                    self.set_outside_error(error);
                 }
             }
             ListEvent::PinLimits(limits) => self.list.pin_limits = Some(limits),

@@ -201,7 +201,10 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
             poll_id,
         } => MessageBody::Poll(Poll {
             question,
-            event: event.map(|line| system_line_of(m, mine, names).unwrap_or(line)),
+            event: event.map(|line| {
+                system_line_of(m, mine, names)
+                    .unwrap_or_else(|| zalor_model::system_line::plain(&line))
+            }),
             poll_id,
         }),
         Content::Todo(t) => MessageBody::Todo(t),
@@ -209,7 +212,9 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         Content::Template(t) => {
             MessageBody::Template(Box::new(template(birthday(m, mine, t, &own))))
         }
-        Content::Notice(t) => MessageBody::Notice(system_line_of(m, mine, names).unwrap_or(t)),
+        Content::Notice(t) => MessageBody::Notice(
+            system_line_of(m, mine, names).unwrap_or_else(|| zalor_model::system_line::plain(&t)),
+        ),
         Content::Recalled => MessageBody::Recalled,
         Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
     };

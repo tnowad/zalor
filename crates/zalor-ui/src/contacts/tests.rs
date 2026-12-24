@@ -449,7 +449,14 @@ fn a_realtime_request_shows_a_notice_and_the_badge() {
     let output = frames(&mut bench, 2);
     assert!(painted(&output, "Contacts") || !texts(&output).is_empty());
     assert_eq!(
-        bench.app.model().lock().state().info(),
+        bench
+            .app
+            .model()
+            .lock()
+            .state()
+            .info()
+            .map(crate::system_line::message)
+            .as_deref(),
         Some("Dũng sent you a friend request")
     );
     assert!(painted(&output, "1"), "badge: {:?}", texts(&output));

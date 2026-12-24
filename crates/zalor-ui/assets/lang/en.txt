@@ -2293,6 +2293,7 @@ info.forwarded_one = Forwarded to {n} conversation
 info.forwarded_many = Forwarded to {n} conversations
 info.added_member = Added {n} member
 info.added_members = Added {n} members
+info.friend_request = {name} sent you a friend request
 err.recall_old_version = The current Zalo version of the recipient hasn't supported recalling messages yet
 err.recall_code = Recall of messages failed ({code})
 err.recall = Recall of messages failed: {e}
