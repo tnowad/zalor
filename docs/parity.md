@@ -120,7 +120,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Inline video autoplay (muted) in the chat and its sound toggle — ❌ — click to open the player — S — STR_SETTING_MSG_AUTOPLAY @8642465, STR_SETTING_SOUND_ON
 - [x] Voice messages (AAC, M4A, Ogg Opus playback, waveform-less bar) — ✅ — `zalor-audio` — — `chat.voice`
 - [ ] AMR voice messages — ⛔ — no permissive pure-Rust AMR decoder; falls back to "open in system player" — — docs/re/message-actions.md §7
-- [ ] Voice-to-text on a voice message — ❌ — needs the Zalo AI endpoint, not mapped — M — STR_VOICE_TO_TEXT_* @19776153
+- [x] Voice-to-text on a voice message — ✅ — "Aa" button on the voice card, the text under it; `POST /api/aifeatures/voice2text` and the `voice2text`/`convert_finish` control, unverified live; an end-to-end encrypted recording cannot be converted, and there is no onboarding tip or re-upload of an expired recording — — STR_VOICE_TO_TEXT_* @19776153
 - [x] Files (icon, name, size, download, open, save as, show in folder, open with) — ✅ — `files/` — — `share.file`
 - [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
 - [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — 🟡 — a file or voice message whose download answers 404 shows "File is expired" / "Voice message expired" without a download button; no "available on device" or auto-downloaded label, zCloud states are paid-only — S — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*

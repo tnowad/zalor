@@ -371,6 +371,11 @@ pub enum ClientEvent {
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
     Vanish(crate::vanish::VanishEvent),
+    /// The text of a voice message, or that it did not come ([`crate::voice_text`]).
+    VoiceText {
+        url: String,
+        state: crate::voice_text::VoiceText,
+    },
     /// The account's own profile and online mode ([`crate::my_profile`]).
     MyProfile(MyProfileEvent),
     /// A 1-1 chat is (`Some`) or is no longer (`None`) end-to-end encrypted ([`crate::e2ee`]).
@@ -630,6 +635,11 @@ pub enum Command {
     /// Read or set the disappearing-message time ([`crate::vanish`]); send a change through
     /// [`crate::State::set_conv_ttl`].
     Vanish(crate::vanish::VanishCommand),
+    /// Convert the voice message at `url` to text; send it through
+    /// [`crate::State::request_voice_text`].
+    VoiceToText {
+        url: String,
+    },
     /// Edit the account's own profile, picture or online mode ([`crate::my_profile`]); send it
     /// through [`crate::State::update_my_profile`] and friends.
     MyProfile(MyProfileCommand),

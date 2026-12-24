@@ -1486,3 +1486,7 @@ urgency.urgent = Khẩn cấp
 urgency.important = Quan trọng
 birthday.today = Hôm nay là sinh nhật của {name}
 birthday.send = Gửi sticker chúc mừng sinh nhật
+voice_text.convert = Chuyển thành văn bản
+voice_text.loading = Đang xử lý
+voice_text.retry = Có lỗi xảy ra. Thử lại.
+voice_text.failed = Không thể chuyển tin nhắn thoại thành văn bản.

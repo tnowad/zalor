@@ -118,6 +118,7 @@ mod video_view;
 mod video_viewer;
 mod voice;
 mod voice_rec;
+mod voice_text_ui;
 mod welcome;
 mod widget_card;
 mod widgets;

@@ -128,6 +128,8 @@ pub enum LogAction {
     ShowSeen(u64),
     /// Open the sticker pack with this id (a click on a sticker, "View sticker set").
     ShowStickerPack(u64),
+    /// Convert the voice message at this URL to text.
+    VoiceToText(String),
 }
 
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
@@ -205,7 +207,7 @@ const CAPTION_TOP: f32 = 7.0;
 const CAPTION_BOTTOM: f32 = 10.0;
 const CAPTION_MIN_WIDTH: f32 = 160.0;
 const STICKER: f32 = crate::sticker_view::MESSAGE_SIDE;
-const FILE_CARD_WIDTH: f32 = 374.0;
+pub(crate) const FILE_CARD_WIDTH: f32 = 374.0;
 const FILE_CARD_HEIGHT: f32 = 48.0;
 /// The narrowest text bubble: a 40 px text box in its padding.
 const MIN_TEXT_BUBBLE: f32 = 40.0 + 2.0 * PAD.x;
@@ -771,7 +773,8 @@ impl MessageLog {
             .group_tools()
             .rev()
             .wrapping_add(crate::widget_card::revision() << 40)
-            .wrapping_add(self.expanded_rev << 52);
+            .wrapping_add(self.expanded_rev << 52)
+            .wrapping_add(state.voice_text_rev() << 24);
         let divider = state.first_unread(conv);
         if !self
             .rows
@@ -1804,6 +1807,10 @@ fn layout_group(
     } else {
         None
     };
+    let voice_text = crate::voice_text_ui::layout(painter, p, state, &m.body, inner_max);
+    if let (Visual::File { size }, Some(g)) = (&mut visual, &voice_text) {
+        size.y += crate::voice_text_ui::GAP + g.size().y;
+    }
     let quote = visual == Visual::Text && parts::quote_of(&m.body).is_some();
     let urgency = m
         .body
@@ -2794,11 +2801,13 @@ fn paint_bubble_text(
             y += size.y;
         }
         Visual::File { size } => {
+            let card = Rect::from_min_size(body_pos, vec2(size.x, FILE_CARD_HEIGHT));
+            actions.extend(crate::voice_text_ui::paint(ui, state, m, card, size.y));
             actions.extend(paint_file_card(
                 ui,
                 state,
                 m,
-                Rect::from_min_size(body_pos, size),
+                card,
                 response,
                 state
                     .conversation(conv)

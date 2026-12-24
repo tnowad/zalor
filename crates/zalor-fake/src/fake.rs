@@ -416,6 +416,13 @@ impl Backend for FakeBackend {
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
                 Command::Vanish(c) => crate::vanish::command(&shared, c, ME),
+                Command::VoiceToText { url } => shared.emit(ClientEvent::VoiceText {
+                    url,
+                    state: zalor_model::VoiceText::Done {
+                        text: "This is what the voice message says.".into(),
+                        truncated: false,
+                    },
+                }),
                 Command::MyProfile(c) => {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {

@@ -28,6 +28,7 @@ mod transfer;
 mod vanish;
 #[cfg(test)]
 mod vanish_tests;
+mod voice_text;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
@@ -149,6 +150,8 @@ pub struct State {
     downloaded: HashMap<String, String>,
     /// URLs the server no longer has ([`State::is_expired`]).
     expired: HashSet<String>,
+    voice_texts: HashMap<String, crate::voice_text::VoiceText>,
+    voice_text_rev: u64,
     /// Bytes received so far of the files and pictures downloading ([`crate::transfer`]).
     transfers: HashMap<String, crate::transfer::Transfer>,
     /// URLs whose download the user cancelled, until they start it again.
@@ -1377,6 +1380,7 @@ impl State {
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
+            ClientEvent::VoiceText { url, state } => self.set_voice_text(url, state),
             event @ (ClientEvent::VideoProgress { .. }
             | ClientEvent::VideoReady { .. }
             | ClientEvent::VideoFailed { .. }) => self.apply_video(event),

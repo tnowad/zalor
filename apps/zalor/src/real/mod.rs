@@ -81,6 +81,7 @@ mod todo_store;
 mod vanish;
 mod versions_live;
 mod versions_store;
+mod voice_text;
 
 use std::collections::{BTreeMap, VecDeque};
 use std::fmt::Write as _;
@@ -214,6 +215,7 @@ struct Live<T> {
     /// The daily group version check ([`group_cache`]).
     group_timer: group_cache::Timer,
     recent: Mutex<VecDeque<GroupMsg>>,
+    voice_text: voice_text::Requests,
     receipts: UnboundedSender<(ThreadKind, GroupMsg)>,
     /// Per 1-1 peer: the newest message id a read receipt already covered.
     seen_sent: Mutex<std::collections::HashMap<String, u64>>,
@@ -1673,6 +1675,7 @@ impl<P: Platform> Runner<P> {
             list_writer: list_store::Writer::default(),
             group_timer: group_cache::Timer::default(),
             recent: Mutex::new(VecDeque::new()),
+            voice_text: voice_text::Requests::default(),
             receipts,
             seen_sent: Mutex::default(),
             known: Mutex::default(),
@@ -2053,6 +2056,12 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::VoiceToText { url } => match live {
+                Some(live) => voice_text::request(live, url),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),
                 None => self.emit(ClientEvent::Error {
@@ -2319,6 +2328,9 @@ impl<P: Platform> Runner<P> {
                 ));
             }
             RealtimeEvent::Control(c) if chat_list::handles(&c) => chat_list::control(&live, &c),
+            RealtimeEvent::Control(c) if c.act_type == "voice2text" => {
+                voice_text::control(&live, &c);
+            }
             RealtimeEvent::Control(c) if c.act_type == "conv_settings" => {
                 vanish::control(&live, &c);
             }

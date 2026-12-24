@@ -53,6 +53,7 @@ pub mod urgency;
 pub mod vanish;
 pub mod video;
 pub mod viewer;
+pub mod voice_text;
 mod window;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
@@ -140,3 +141,4 @@ mod top_members_tests;
 
 #[cfg(test)]
 mod contacts_tests;
+pub use voice_text::VoiceText;
