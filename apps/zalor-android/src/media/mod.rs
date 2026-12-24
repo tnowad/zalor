@@ -7,7 +7,7 @@ mod camera;
 
 use zalor_audio::MicAccess;
 use zalor_backend::platform_media;
-use zalor_ui::{AndroidApp, CallControls, set_call_controls};
+use zalor_ui::{AndroidApp, CallControls, Capture, set_call_controls};
 
 /// Wires the platform's microphone, call audio and camera into the app. Call once, before the backend starts.
 pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
@@ -20,12 +20,33 @@ pub(crate) fn install(app: &AndroidApp) -> Result<(), String> {
         speaker_on: audio::speaker_on,
         set_speaker: audio::set_speaker,
         flip_camera: camera::flip,
+        access,
+        app_settings,
     });
     Ok(())
 }
 
 fn mic_gate() -> MicAccess {
-    match bridge::call_int("microphoneAccess") {
+    answer(bridge::call_int("microphoneAccess"))
+}
+
+fn access(what: Capture, ask: bool) -> MicAccess {
+    let device = match what {
+        Capture::Microphone => 0,
+        Capture::Camera => 1,
+    };
+    answer(bridge::call_permission(device, ask))
+}
+
+fn app_settings() {
+    if let Err(e) = bridge::call_void("openAppSettings") {
+        log::error!("cannot open the app's settings: {e}");
+    }
+}
+
+/// `MediaBridge`'s GRANTED, ASKING and DENIED.
+fn answer(access: Result<i32, String>) -> MicAccess {
+    match access {
         Ok(0) => MicAccess::Granted,
         Ok(1) => MicAccess::Asking,
         Ok(_) => MicAccess::Denied,

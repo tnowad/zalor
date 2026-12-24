@@ -337,6 +337,7 @@ impl AudioIo for FakeAudio {
         mic: PcmQueue,
         speaker: PcmQueue,
         _errors: UnboundedSender<String>,
+        _ask: bool,
     ) -> Box<dyn AudioGuard> {
         *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Some((mic, speaker));
         Box::new(())
@@ -664,6 +665,7 @@ impl AudioIo for NoMicAudio {
         _mic: PcmQueue,
         _speaker: PcmQueue,
         _errors: UnboundedSender<String>,
+        _ask: bool,
     ) -> Box<dyn AudioGuard> {
         Box::new(())
     }
@@ -742,6 +744,7 @@ fn the_android_devices_name_a_refused_permission() {
     );
     for (file, words) in [
         ("CallAudio.java", crate::platform_media::MICROPHONE_DENIED),
+        ("CallAudio.java", crate::platform_media::MICROPHONE_ALLOWED),
         ("CameraFeed.java", crate::platform_media::CAMERA_DENIED),
     ] {
         let source = std::fs::read_to_string(format!("{java}/{file}")).unwrap();

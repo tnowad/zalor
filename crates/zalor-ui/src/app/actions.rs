@@ -291,12 +291,15 @@ impl UiApp {
                 .or_else(|| call_bar::redial(ui, core.state()))
                 .or_else(|| call_bar::outcomes(ui, core.state())),
         };
-        let action = action.or_else(|| {
-            core.state()
-                .volume_offer()
-                .then(|| call_bar::volume_offer(ui))
-                .flatten()
-        });
+        let mic_off = core.state().microphone_off();
+        let action = action
+            .or(mic_off.then(|| call_bar::microphone_off(ui)).flatten())
+            .or_else(|| {
+                core.state()
+                    .volume_offer()
+                    .then(|| call_bar::volume_offer(ui))
+                    .flatten()
+            });
         if let Some(action) = action {
             if action == CallAction::LeaveVoiceMessage
                 && let Some(conv) = core.state().active().cloned()
@@ -322,6 +325,12 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::AppSettings {
+            if let Some(controls) = crate::calls::call_controls() {
+                (controls.app_settings)();
+            }
+            return;
+        }
         if action == CallAction::Snapshot {
             send_snapshot(core);
             return;
@@ -338,7 +347,10 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers | CallAction::Snapshot | CallAction::PopOut => None,
+            CallAction::OpenAddMembers
+            | CallAction::Snapshot
+            | CallAction::PopOut
+            | CallAction::AppSettings => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
             CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
             CallAction::Volume(turn_up) => state.answer_volume_offer(turn_up),

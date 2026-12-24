@@ -175,6 +175,8 @@ pub struct State {
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
     pub(crate) call_problem: Option<crate::call::CallProblem>,
+    /// The call (by its id) that may not use the microphone ([`State::microphone_off`]).
+    pub(crate) microphone_off: Option<u32>,
     media: HashMap<String, Media>,
     /// URLs of [`Command::OpenFile`] and [`Command::SaveFile`] downloads in flight.
     downloads: HashSet<String>,

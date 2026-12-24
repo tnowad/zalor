@@ -249,6 +249,8 @@ pub enum CallUpdate {
     /// A device problem to tell the user about. `refused`: the call they just asked for was
     /// not made.
     Problem { problem: CallProblem, refused: bool },
+    /// The microphone this call was refused is allowed now.
+    MicrophoneAllowed,
 }
 
 zalo_redact::redacted_debug!(
@@ -264,6 +266,7 @@ zalo_redact::redacted_debug!(
         WeakNetwork,
         Sharing,
         Problem,
+        MicrophoneAllowed,
     },
     nested { Ongoing }
 );

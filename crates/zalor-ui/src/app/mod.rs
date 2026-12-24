@@ -682,6 +682,14 @@ impl UiApp {
         }
     }
 
+    /// What every screen needs, whichever is drawn.
+    fn before_screen(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        self.follow_account(core);
+        // The sign-in screens and the lock have it too, not only what comes after them.
+        crate::theme::use_accent(ctx, self.app_prefs.look.accent);
+        crate::diagnostics::report::observe(core.state());
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -689,8 +697,7 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
-        self.follow_account(&core);
-        crate::diagnostics::report::observe(core.state());
+        self.before_screen(ui.ctx(), &core);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),

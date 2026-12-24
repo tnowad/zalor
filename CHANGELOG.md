@@ -109,6 +109,10 @@
 - Search in Settings, in Vietnamese or English, with or without accents.
 - The start-up and tray settings are no longer shown on Android or the web, where they did
   nothing.
+- Android: the checks in Settings > Calls wait for the system's permission question and go on
+  when you allow it. A call without the microphone says so, with a way to the system settings,
+  does not ask again when the sound devices reopen, and uses the microphone once it is allowed.
+- The sign-in screens and the lock are drawn in your accent colour from the start.
 - "What's new" after an update.
 
 ### Reliability
