@@ -24,7 +24,7 @@ quick contacts, translation consent) live in `accounts/<uid>.json` beside it; se
 | Start minimised to the tray | `start_minimized` | Only with start at login; needs a tray icon. |
 | (desktop action only) | `muted_until_ms` | "Mute notifications for 1 hour" from the launcher's right-click menu (`zalor-desktop --toggle-mute`); see `launch.md`. |
 | Close to the tray | `close_to_tray` | |
-| Store login in system keyring | `store_in_keyring` (default on) | See Login storage. |
+| Keep my sign-in in the system password store | `store_in_keyring` (default on) | See Login storage. |
 | Show in desktop search | `desktop_search` | On (default), Linux only. Contacts and conversations answer KDE KRunner and GNOME Shell searches. See Desktop search. |
 
 ## Damaged files
@@ -414,7 +414,7 @@ passphrase of at least 8 characters, and turn it on: daily, weekly or every 30 d
   how much it adds. As in the manual export only the newest 128 MB of messages go in, and the card
   says when that cut some off. "Restore" adds what is there to the history on the device.
 - The passphrase is not kept. The key derived from it is, in the system's secret store: the
-  keyring the login uses on the desktop (none while "Store login in system keyring" is off), a file
+  keyring the login uses on the desktop (none while "Keep my sign-in in the system password store" is off), a file
   sealed with the Android Keystore on a phone. `<data>/auto-backup/<uid>.json` holds only the salt
   and the schedule. With no secret store, or a key that can no longer be read, the key stays in
   memory only and the passphrase is asked for again at the next backup (with one notification).

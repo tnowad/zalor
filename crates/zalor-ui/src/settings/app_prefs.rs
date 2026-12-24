@@ -227,7 +227,7 @@ pub struct AppPrefs {
     pub sync_suggest: bool,
     /// Accounts that need no suggestion: they synced here, or closed it.
     pub sync_handled: Arc<std::collections::BTreeSet<String>>,
-    /// "Store login in system keyring".
+    /// "Keep my sign-in in the system password store".
     pub keyring: bool,
     /// Where the login is stored right now (a status line; the app fills it in).
     pub login_storage: LoginStorage,

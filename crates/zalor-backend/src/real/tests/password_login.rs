@@ -146,11 +146,13 @@ fn an_unusable_session_key_is_reported_in_the_apps_words() {
         seen.iter()
             .any(|e| matches!(e, ClientEvent::LoginFailed { .. }))
     });
-    let said = zalor_ui::i18n::tf("err.session_key", &[("e", "")]);
+    // The words before the reason.
+    let said = zalor_ui::i18n::t("err.session_key");
+    let (said, _) = said.split_once("{e}").expect("the reason's place");
     assert!(
         h.seen
             .iter()
-            .any(|e| matches!(e, ClientEvent::LoginFailed { reason } if reason.starts_with(&said))),
+            .any(|e| matches!(e, ClientEvent::LoginFailed { reason } if reason.starts_with(said))),
         "{:?}",
         h.seen
     );
