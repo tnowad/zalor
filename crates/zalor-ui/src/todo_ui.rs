@@ -31,6 +31,7 @@ use crate::components::empty_state::EmptyState;
 use crate::components::text_field::{FieldStyle, TextField};
 use crate::components::{focus_ring, loading, menu_body, radio, section, tabs, touch_rows};
 use crate::i18n::{t, tf};
+use crate::keyboard::Kind;
 use crate::model::ModelCore;
 use crate::tokens::{radius, size, space};
 use crate::{input_mode, modal, theme, time_fmt};
@@ -747,6 +748,7 @@ impl TodoUi {
                     if ed.due == DueChoice::Custom {
                         TextField::new("todo-due-custom", &mut ed.custom)
                             .hint(t("todo.due.format"))
+                            .kind(Kind::Code)
                             .show(ui);
                     }
                     if state.todo().can_repeat() || !ed.remind.is_empty() {
@@ -754,6 +756,7 @@ impl TodoUi {
                         ui.label(RichText::new(t("todo.field.remind")).small());
                         TextField::new("todo-remind", &mut ed.remind)
                             .hint(t("todo.remind.hint"))
+                            .kind(Kind::Code)
                             .show(ui);
                         ui.add_enabled_ui(!ed.remind.trim().is_empty(), |ui| {
                             let repeats = [

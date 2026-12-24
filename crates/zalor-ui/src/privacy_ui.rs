@@ -369,11 +369,12 @@ fn add_blocked(
     };
     let mut close = false;
     ui.horizontal(|ui| {
-        ui.add(
+        let field = ui.add(
             egui::TextEdit::singleline(query)
                 .hint_text(t("privacy.block_add_hint"))
                 .desired_width(ui.available_width() - 40.0),
         );
+        crate::keyboard::set(&field, crate::keyboard::Kind::Search);
         close = ui.button(icons::X).clicked();
     });
     let typed = query.trim().to_owned();

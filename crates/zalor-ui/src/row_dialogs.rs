@@ -19,6 +19,7 @@ use crate::components::button::Button;
 use crate::components::text_field::TextField;
 use crate::components::{dialog, loading, radio};
 use crate::i18n::{t, tf};
+use crate::keyboard::Kind;
 use crate::model::ModelCore;
 use crate::picker::{self, PickAvatar, PickRow};
 use crate::tokens::{size, space};
@@ -401,6 +402,7 @@ fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
             TextField::new(id, text)
                 .password()
                 .char_limit(4)
+                .kind(Kind::Number)
                 .hint(t(hint))
                 .show(ui)
         };

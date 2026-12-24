@@ -14,6 +14,7 @@ use crate::search_filter_ui::{Chips, FilterRow};
 use crate::components::icon_button::IconButton;
 use crate::components::text_field::TextField;
 use crate::i18n::{t, tf};
+use crate::keyboard::Kind;
 use crate::log_extras::{Highlight, icons};
 use crate::theme;
 use crate::tokens::space;
@@ -326,6 +327,7 @@ impl SearchBar {
                     .icon(crate::icons::MAGNIFYING_GLASS)
                     .hint(t("chat.search_hint"))
                     .char_limit(MAX_KEYWORD)
+                    .kind(Kind::Search)
                     .show(ui);
                 if self.focus {
                     edit.request_focus();
