@@ -234,7 +234,7 @@ fn choose(_ctx: &Context, _zip: bool, name: String) -> Option<Receiver<Option<Pa
 /// Hands a finished export to the system's picker on Android.
 fn hand_out(path: &std::path::Path) {
     #[cfg(target_os = "android")]
-    if let Some(platform) = crate::platform::platform() {
+    if let Some(platform) = crate::platform::get() {
         platform.export(path, crate::platform::ExportTo::Chosen);
     }
     #[cfg(not(target_os = "android"))]

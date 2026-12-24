@@ -43,6 +43,10 @@ pub struct InfoPanel {
     /// The quick action "Add members" was clicked ([`InfoPanel::take_add_members`]).
     add_members: bool,
     /// "Export chat" was clicked for this chat ([`InfoPanel::take_export`]).
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
     export: Option<ConvId>,
     /// The group board rows that are open, by key.
     boards: HashSet<&'static str>,
@@ -162,6 +166,10 @@ impl InfoPanel {
     }
 
     /// The chat whose "Export chat" was clicked since the last call.
+    #[cfg_attr(
+        target_arch = "wasm32",
+        expect(dead_code, reason = "no export on the web")
+    )]
     pub(crate) fn take_export(&mut self) -> Option<ConvId> {
         self.export.take()
     }

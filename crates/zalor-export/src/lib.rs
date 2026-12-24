@@ -9,6 +9,8 @@
 //! Everything in a message comes from outside. In the HTML it is escaped and the page loads
 //! nothing but the export's own files and runs no script; in the text file a message cannot
 //! start a line that reads like another message; file names are never taken as they come.
+// A browser has nowhere to write an export: the app only needs the words there.
+#![cfg_attr(target_arch = "wasm32", allow(dead_code))]
 
 use std::io;
 use std::path::PathBuf;
