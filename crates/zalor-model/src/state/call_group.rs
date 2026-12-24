@@ -143,7 +143,16 @@ impl State {
     /// such call, nobody new is named, or the call would hold more than
     /// [`MAX_GROUP_CALL_USERS`].
     pub fn invite_to_group_call(&mut self, users: &[UserId]) -> Option<Command> {
-        let candidates = self.group_call_candidates();
+        // Someone who did not make it can be rung again before the member list is loaded.
+        let mut candidates = self.group_call_candidates();
+        if let Some(g) = self.call.as_ref().and_then(|c| c.group.as_ref()) {
+            candidates.extend(
+                g.members
+                    .iter()
+                    .filter(|m| matches!(m.state, CallMemberState::Failed(_)))
+                    .filter_map(|m| m.user.clone()),
+            );
+        }
         let invitees: Vec<UserId> = users
             .iter()
             .filter(|u| candidates.contains(u))

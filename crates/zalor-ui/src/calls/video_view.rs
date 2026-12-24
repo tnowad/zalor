@@ -11,10 +11,11 @@
 //! arrived yet) the avatar and name show instead.
 
 mod stage;
+use crate::calls::pop_out::{self, PopOut};
 use crate::components::button::Button;
 use crate::components::{dialog, menu_body};
 use crate::tokens::{overlay, status};
-use crate::tokens::{radius, space, text};
+use crate::tokens::{pad, radius, space, text};
 use stage::{Control, Tex, control_button, inline, overflow_menu, platform_switch};
 pub use stage::{grid_layout, layout, screen_sources, speaker_layout};
 use std::collections::HashMap;
@@ -63,6 +64,9 @@ pub struct VideoView {
     /// Group call members' pictures, by media UID.
     members: HashMap<u32, Tex>,
     minimized: bool,
+    /// The call is in its own small window ([`crate::calls::pop_out`]).
+    popped: bool,
+    popped_call: Option<u32>,
     fullscreen: bool,
     /// Group calls: one big speaker instead of the grid. 1-1 video: the two side by side.
     alt_view: bool,
@@ -70,6 +74,8 @@ pub struct VideoView {
     focus: Option<u32>,
     /// The call the state belongs to (a new call opens un-minimized).
     call_id: Option<u32>,
+    /// Whether this platform has a second window (set as the controls are drawn).
+    can_pop_out: bool,
     /// The screen share picker, open, with what it offers.
     picker: Option<Vec<ScreenSource>>,
     /// What we share (for the "you are sharing" line).
@@ -85,10 +91,13 @@ impl Default for VideoView {
             local: Tex::default(),
             members: HashMap::new(),
             minimized: false,
+            popped: false,
+            popped_call: None,
             fullscreen: false,
             alt_view: false,
             focus: None,
             call_id: None,
+            can_pop_out: false,
             picker: None,
             shared: None,
             sources: screen_sources,
@@ -118,6 +127,77 @@ impl VideoView {
         }
     }
 
+    /// Moves the call to its own small window and gives the main window back to the chats.
+    pub fn pop_out(&mut self, call: &Call) {
+        self.popped = true;
+        self.popped_call = call.call_id;
+    }
+
+    /// Whether the small window is what shows the call.
+    pub fn popped(&self) -> bool {
+        self.popped
+    }
+
+    /// The whole screen in picture in picture: the call and nothing else. `private` (the app
+    /// is locked) says neither who nor shows their picture.
+    pub fn show_picture_in_picture(
+        &mut self,
+        ui: &mut Ui,
+        call: &Call,
+        now: Timestamp,
+        private: bool,
+    ) {
+        let mut call = call.clone();
+        let mut picture = self.small_picture(&call);
+        if private {
+            "Zalo".clone_into(&mut call.peer_name);
+            call.group = None;
+            picture = None;
+        }
+        egui::CentralPanel::default()
+            .frame(
+                egui::Frame::new()
+                    .fill(overlay::STAGE)
+                    .inner_margin(pad::XS),
+            )
+            .show(ui, |ui| pop_out::picture_only(ui, &call, now, picture));
+    }
+
+    /// The picture a small window shows: the peer's, or the last speaker's.
+    fn small_picture(&self, call: &Call) -> Option<&TextureHandle> {
+        match &call.group {
+            Some(_) => self
+                .focus
+                .and_then(|uid| self.members.get(&uid))
+                .and_then(|t| t.handle.as_ref()),
+            None => self.remote.handle.as_ref(),
+        }
+    }
+
+    /// The small window, while the call is popped out. Returns what was asked there.
+    pub fn show_pop_out(
+        &mut self,
+        ctx: &egui::Context,
+        call: &Call,
+        now: Timestamp,
+    ) -> Option<CallAction> {
+        if !self.popped || call.phase == CallPhase::Incoming {
+            return None;
+        }
+        if !self.minimized {
+            self.leave_window(ctx);
+        }
+        match pop_out::show(ctx, call, now, self.small_picture(call)) {
+            PopOut::Stay => None,
+            PopOut::Do(action) => Some(action),
+            PopOut::Close => {
+                self.popped = false;
+                self.minimized = false;
+                None
+            }
+        }
+    }
+
     /// Our camera's picture (the incoming prompt's preview).
     pub fn preview(&self) -> Option<&TextureHandle> {
         self.local.handle.as_ref()
@@ -144,6 +224,10 @@ impl VideoView {
 
     /// Keeps the textures current and drops them when there is no call on the stage.
     pub fn sync(&mut self, ctx: &egui::Context, call: Option<&Call>, feed: &VideoFeed) {
+        // The small window belongs to one call.
+        if call.is_none_or(|c| c.call_id != self.popped_call) {
+            self.popped = false;
+        }
         let staged = call.filter(|c| Self::staged(c));
         let id = staged.and_then(|c| c.call_id);
         if id != self.call_id {
@@ -601,6 +685,14 @@ impl VideoView {
                 out.push((Control::Share, t("call.share_screen"), tip, grey));
             }
         }
+        if self.can_pop_out && call.phase != CallPhase::Ending {
+            out.push((
+                Control::PopOut,
+                t("call.pop_out"),
+                Some(t("call.pop_out_tip")),
+                grey,
+            ));
+        }
         if call.group.is_some() && connected {
             out.push((Control::Add, t("group_call.add"), None, grey));
         }
@@ -636,6 +728,7 @@ impl VideoView {
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
         let touch = input_mode::is_touch(ui.ctx());
         let height = input_mode::target(ui.ctx(), 32.0);
+        self.can_pop_out = pop_out::available(ui.ctx());
         let narrow = rect.width() - 2.0 * MARGIN < NARROW;
         let margin = if narrow { 8.0 } else { MARGIN };
         let inner = rect.shrink2(vec2(margin, if touch { 8.0 } else { 12.0 }));
@@ -711,6 +804,7 @@ impl VideoView {
             Control::Add => return Some(CallAction::OpenAddMembers),
             Control::Leave => return Some(CallAction::HangUp),
             Control::Chats => self.minimized = true,
+            Control::PopOut => self.pop_out(call),
             Control::Fullscreen => {
                 self.fullscreen = !self.fullscreen;
                 ui.ctx()

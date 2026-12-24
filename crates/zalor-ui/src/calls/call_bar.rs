@@ -47,6 +47,8 @@ pub enum CallAction {
     /// Ring a member of the group call who did not join once more.
     RingAgain(UserId),
     DismissOutcomes,
+    /// Move the call to its own small window.
+    PopOut,
     /// Mute a group member here, or stop.
     Silence {
         uid: u32,
@@ -228,6 +230,14 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 }
                 if !call.video && call.phase == CallPhase::Connected {
                     speaker_button(ui);
+                }
+                if crate::calls::pop_out::available(ui.ctx())
+                    && ui
+                        .add(call_button(ui, t("call.pop_out"), overlay::FILL))
+                        .on_hover_text(t("call.pop_out_tip"))
+                        .clicked()
+                {
+                    action = Some(CallAction::PopOut);
                 }
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {

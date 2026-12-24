@@ -66,6 +66,20 @@ public class ZalorActivity extends NativeActivity {
         return files;
     }
 
+    /** Home, or another app: a running call goes on in a small floating window. */
+    @Override
+    protected void onUserLeaveHint() {
+        super.onUserLeaveHint();
+        CallPip.enter(this);
+    }
+
+    @Override
+    public void onPictureInPictureModeChanged(boolean on, Configuration configuration) {
+        super.onPictureInPictureModeChanged(on, configuration);
+        CallPip.nativePictureInPicture(on);
+        report(configuration);
+    }
+
     @Override
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);

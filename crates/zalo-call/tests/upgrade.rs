@@ -64,8 +64,9 @@ impl Link {
         for _ in 0..secs {
             self.now += Duration::from_secs(1);
             let now = self.now;
-            let (due, rest): (InFlight, InFlight) =
-                std::mem::take(&mut self.air).into_iter().partition(|m| m.0 <= now);
+            let (due, rest): (InFlight, InFlight) = std::mem::take(&mut self.air)
+                .into_iter()
+                .partition(|m| m.0 <= now);
             self.air = rest;
             for (_, to, m) in due {
                 let out = self.peers[to].upgrade.receive(m, now);

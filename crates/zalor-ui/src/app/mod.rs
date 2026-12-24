@@ -639,6 +639,11 @@ impl UiApp {
             &self.app_prefs.mute_exceptions,
             self.app_prefs.notify.muted_mentions,
         );
+        if self.picture_in_picture(ui, &mut core) {
+            drop(core);
+            self.end_frame(ui, started, lock_wait);
+            return;
+        }
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;

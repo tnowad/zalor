@@ -284,6 +284,12 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::PopOut {
+            if let Some(call) = core.state().call() {
+                self.video.pop_out(call);
+            }
+            return;
+        }
         if action == CallAction::Snapshot {
             send_snapshot(core);
             return;
@@ -300,7 +306,7 @@ impl UiApp {
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers | CallAction::Snapshot => None,
+            CallAction::OpenAddMembers | CallAction::Snapshot | CallAction::PopOut => None,
             CallAction::Silence { uid, on } => state.silence_member(uid, on),
             CallAction::RingAgain(user) => state.invite_to_group_call(&[user]),
             CallAction::DismissOutcomes => {
@@ -333,6 +339,35 @@ impl UiApp {
             self.call_action(core, action);
         }
         true
+    }
+
+    /// In picture in picture a running call is all there is to draw.
+    pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
+        if !crate::calls::picture_in_picture() {
+            return false;
+        }
+        let Some(call) = core.state().call().cloned() else {
+            return false;
+        };
+        self.video.sync(ui.ctx(), Some(&call), core.video());
+        let private = self.lock.is_locked() || crate::app_lock_ui::is_locked();
+        let call = call_bar::shown(core.state(), call);
+        self.video
+            .show_picture_in_picture(ui, &call, time_fmt::now(), private);
+        ui.ctx()
+            .request_repaint_after(std::time::Duration::from_millis(500));
+        true
+    }
+
+    /// The call's own small window, while it is popped out.
+    pub(super) fn call_window(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        let Some(call) = core.state().call().cloned() else {
+            return;
+        };
+        let call = call_bar::shown(core.state(), call);
+        if let Some(action) = self.video.show_pop_out(ctx, &call, time_fmt::now()) {
+            self.call_action(core, action);
+        }
     }
 
     /// What the image viewer's buttons ask for.

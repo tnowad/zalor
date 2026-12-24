@@ -9,9 +9,9 @@ use std::sync::mpsc;
 
 use egui::{Event, Pos2, vec2};
 use zalor_model::{
-    Account, CallCommand, CallMember, CallMemberState, CallPhase, CallUpdate, ClientEvent, Command,
-    ConvId, Conversation, ConversationKind, OngoingGroupCall, ScreenSource, Timestamp, UserId,
-    VideoFeed, VideoImage, VideoSource,
+    Account, CallCommand, CallMember, CallMemberOutcome, CallMemberState, CallPhase, CallUpdate,
+    ClientEvent, Command, ConvId, Conversation, ConversationKind, OngoingGroupCall, ScreenSource,
+    Timestamp, UserId, VideoFeed, VideoImage, VideoSource,
 };
 
 use crate::model::{ModelOptions, SharedModel};
@@ -929,4 +929,75 @@ fn the_group_call_tiles_stay_under_the_name_and_the_top_buttons() {
             }
         }
     }
+}
+
+#[test]
+fn a_member_who_declined_says_so_and_can_be_rung_again() {
+    let (mut bench, commands, _feed) = setup_group(vec2(1280.0, 800.0));
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::GroupStarted {
+            call_id: 70,
+            conv: ConvId::new("g:team"),
+            title: "Team".into(),
+            video: false,
+        }),
+    );
+    let binh = member(
+        102,
+        "Binh",
+        CallMemberState::Failed(CallMemberOutcome::Declined),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallUpdate(CallUpdate::Members {
+            call_id: 70,
+            members: vec![member(101, "An", CallMemberState::InCall), binh],
+        }),
+    );
+    apply(
+        &bench,
+        ClientEvent::CallPhase {
+            call_id: 70,
+            phase: CallPhase::Connected,
+            at: time_fmt::now(),
+        },
+    );
+    let out = frames(&mut bench, 3);
+    assert!(
+        texts(&out).iter().any(|x| x.ends_with("Binh declined")),
+        "{:?}",
+        texts(&out)
+    );
+    sent_now(&commands);
+    click(&mut bench, "Ring again");
+    assert!(
+        sent_now(&commands)
+            .iter()
+            .any(|c| matches!(c, Command::Call(CallCommand::InviteToGroupCall { .. }))),
+        "not rung again"
+    );
+}
+
+#[test]
+fn a_call_can_move_to_its_small_window_and_back() {
+    let (mut bench, commands, _feed) = setup(vec2(1280.0, 800.0));
+    connected_video_call(&bench);
+    let out = frames(&mut bench, 2);
+    assert!(
+        !texts(&out).iter().any(|x| x == "Small window"),
+        "a platform with one window offers none"
+    );
+    bench.ctx.set_embed_viewports(false);
+    frames(&mut bench, 2);
+    click(&mut bench, "Small window");
+    assert!(bench.app.video_view().popped());
+    sent_now(&commands);
+    click(&mut bench, "Mute");
+    assert!(
+        sent_now(&commands)
+            .iter()
+            .any(|c| *c == Command::SetCallMuted { muted: true }),
+        "mute did nothing"
+    );
 }

@@ -84,11 +84,13 @@ impl UiApp {
                 .state()
                 .call()
                 .filter(|c| VideoView::staged(c) && c.phase != zalor_model::CallPhase::Incoming)
+                .filter(|_| !self.video.popped())
             {
                 let call = call_bar::shown(core.state(), call.clone());
                 self.video.show_mini(ui.ctx(), &call, time_fmt::now());
             }
         }
+        self.call_window(ui.ctx(), core);
         if self.dialog.is_some()
             && let Some(desktop) = &mut self.desktop
         {

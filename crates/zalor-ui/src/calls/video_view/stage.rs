@@ -17,6 +17,8 @@ pub(super) enum Control {
     Add,
     Leave,
     Chats,
+    /// The small always-on-top window (desktop).
+    PopOut,
     Fullscreen,
     View,
     Snapshot,
@@ -31,6 +33,7 @@ impl Control {
             Self::Speaker => 2,
             Self::Camera => 3,
             Self::Chats => 4,
+            Self::PopOut => 4,
             Self::Hold => 5,
             Self::Share => 6,
             Self::Add => 7,
