@@ -78,10 +78,19 @@ fn multi_id() -> Id {
     Id::NULL.with("zalor-multi-select")
 }
 
+/// [`touch_input`] as it was last asked, without this frame's input.
+pub(crate) fn was_touch_input(ctx: &Context) -> bool {
+    ctx.data(|d| d.get_temp::<bool>(touch_input_id()))
+        .unwrap_or_default()
+}
+
+fn touch_input_id() -> Id {
+    Id::NULL.with("zalor-touch-input")
+}
+
 /// Whether the pointer in use is a finger: the last pointer input came with touch events (a
 /// mouse move or button without one switches back). The one place the message list decides.
 pub(crate) fn touch_input(ctx: &Context) -> bool {
-    let id = Id::NULL.with("zalor-touch-input");
     let now = ctx.input(|i| {
         let pointer = |e: &egui::Event| {
             matches!(
@@ -100,7 +109,7 @@ pub(crate) fn touch_input(ctx: &Context) -> bool {
         }
     });
     ctx.data_mut(|d| {
-        let touch = d.get_temp_mut_or_default::<bool>(id);
+        let touch = d.get_temp_mut_or_default::<bool>(touch_input_id());
         if let Some(now) = now {
             *touch = now;
         }
@@ -133,12 +142,16 @@ fn end_text(ctx: &Context) {
     });
 }
 
-/// The bar at the top of the log while "Select text" is on, plus Esc.
-pub(crate) fn text_bar(ctx: &Context, state: &State, area: Rect) {
-    let Some((conv, _)) = text_mode(ctx) else {
+/// The bar at the top of the log while "Select text" is on, plus Esc. The mode ends when its
+/// message is deleted or recalled.
+pub(crate) fn text_bar(ctx: &Context, state: &State, messages: &[&Message], area: Rect) {
+    let Some((conv, uid)) = text_mode(ctx) else {
         return;
     };
-    if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+    let gone = !messages
+        .iter()
+        .any(|m| m.uid == uid && m.body.text().is_some());
+    if gone || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
         end_text(ctx);
         return;
     }

@@ -2549,6 +2549,60 @@ mod tests {
         assert_eq!(rig.app.back(&ctx), Back::Leave);
     }
 
+    #[test]
+    fn back_leaves_select_text_before_the_conversation() {
+        let mut rig = Rig::new();
+        let mut ui = Headless::new();
+        rig.signed_in();
+        let conv = ConvId::new("g");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 3 },
+                "g",
+            )]));
+        rig.events.send(ClientEvent::HistoryLoaded {
+            conv: conv.clone(),
+            messages: vec![IncomingMessage {
+                server_id: MsgId::new("m"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_700_000_000_000),
+                body: MessageBody::Text("hello".into()),
+                reactions: zalor_model::Reactions::default(),
+            }],
+            has_older: false,
+        });
+        rig.pump();
+        rig.app.model().lock().state_mut().open_conversation(&conv);
+        ui.frame(&mut rig, Vec::new());
+        let uid = rig
+            .app
+            .model()
+            .lock()
+            .state()
+            .messages(&conv)
+            .and_then(|w| w.iter().next().map(|m| m.uid))
+            .expect("the message");
+        crate::msg_select::begin_text(&ui.ctx, conv.as_str(), uid);
+        ui.frame(&mut rig, Vec::new());
+        assert_eq!(rig.app.back(&ui.ctx), Back::Escape);
+        // What `android.rs` then sends.
+        let escape = |pressed| egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui.frame(&mut rig, vec![escape(true), escape(false)]);
+        ui.frame(&mut rig, Vec::new());
+        assert_eq!(crate::msg_select::text_mode(&ui.ctx), None);
+        assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back(&ui.ctx), Back::Done);
+        assert!(rig.app.model().lock().state().active().is_none());
+    }
+
     fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
         commands
             .try_iter()

@@ -740,6 +740,9 @@ struct View {
     scroll_id: Option<egui::Id>,
 }
 
+/// How far a finger may stray and still count as resting (egui's `max_click_dist`).
+const TAP_SLOP: f32 = 6.0;
+
 /// How long the sticky day pill stays after the last scroll movement.
 const STICKY_SECS: f64 = 1.2;
 
@@ -826,6 +829,8 @@ impl MessageLog {
     pub fn show(&mut self, ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<LogAction> {
         let mut actions = Vec::new();
         msg_select::sync_conv(ui.ctx(), conv.as_str());
+        // Read before anything below asks `touch_input`, which takes this frame's events in.
+        let was_touch = msg_select::was_touch_input(ui.ctx());
         msg_select::clear_on_press(ui.ctx());
         let Some(window) = state.messages(conv) else {
             ui.centered_and_justified(Ui::spinner);
@@ -1084,7 +1089,10 @@ impl MessageLog {
             let _ = shown;
         });
 
-        msg_select::text_bar(ui.ctx(), state, output.inner_rect);
+        if !was_touch {
+            hand_drag_to_log(ui, &output);
+        }
+        msg_select::text_bar(ui.ctx(), state, &messages, output.inner_rect);
         msg_select::apply_click(ui.ctx(), &rows.uids);
         if !state.sharing_blocked(conv) {
             msg_select::copy_shortcut(ui.ctx());
@@ -1108,7 +1116,16 @@ impl MessageLog {
         let offset = output.state.clamped_offset().y;
         let max_offset = (output.content_size.y - output.inner_rect.height()).max(0.0);
         let view = self.views.entry(conv.clone()).or_default();
-        view.at_bottom = offset >= max_offset - 1.0;
+        // A finger resting on the bottom keeps the view there: what arrives meanwhile is
+        // scrolled to when it lifts.
+        let resting = ui.input(|i| {
+            i.any_touches()
+                && i.pointer
+                    .press_origin()
+                    .zip(i.pointer.latest_pos())
+                    .is_some_and(|(from, at)| from.distance(at) < TAP_SLOP)
+        });
+        view.at_bottom = offset >= max_offset - 1.0 || resting && view.at_bottom;
         if view.placed && (offset - view.last_offset).abs() > 0.5 {
             view.scrolled_at = Some(now);
         }
@@ -1231,6 +1248,30 @@ fn measure_bottom(
         covered += rows.heights[row];
     }
     changed
+}
+
+/// Gives the drag of a finger that just landed on the log to its scroll area, for the first
+/// touch after mouse input or none at all. The hit test uses the last frame's widgets, and egui
+/// then had no drag-to-scroll yet (no touch screen seen) or had the text bubbles take drags.
+fn hand_drag_to_log<R>(ui: &Ui, output: &egui::scroll_area::ScrollAreaOutput<R>) {
+    let landed = ui.input(|i| {
+        i.events.iter().find_map(|e| match e {
+            egui::Event::Touch {
+                phase: egui::TouchPhase::Start,
+                pos,
+                ..
+            } => Some(*pos),
+            _ => None,
+        })
+    });
+    if let Some(pos) = landed
+        && output.content_size.y > output.inner_rect.height()
+        && output.inner_rect.contains(pos)
+        && ui.ctx().layer_id_at(pos) == Some(ui.layer_id())
+    {
+        // The id `ScrollArea` gives its drag-to-scroll background.
+        ui.ctx().set_dragged_id(output.id.with("area"));
+    }
 }
 
 /// Whether a finger is down, or the log `scroll_id` still coasts from one.
@@ -1639,21 +1680,7 @@ fn body_text(body: &MessageBody) -> (String, bool) {
     }
 }
 
-/// A size as the official client shows it: decimal units, two decimals ("36.49 KB", "3.19 MB").
-#[expect(clippy::cast_precision_loss, reason = "a size shown to two decimals")]
-pub(crate) fn human_size(bytes: u64) -> String {
-    const UNITS: [&str; 4] = ["KB", "MB", "GB", "TB"];
-    if bytes < 1000 {
-        return format!("{bytes} B");
-    }
-    let mut value = bytes as f64 / 1000.0;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    format!("{value:.2} {}", UNITS[unit])
-}
+pub(crate) use zalor_model::human_size;
 
 /// Byte ranges of the links in `text`: `http://`, `https://` and `www.` up to whitespace, without
 /// trailing punctuation.

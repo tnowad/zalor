@@ -142,6 +142,11 @@ impl Rig {
             shapes: Vec::new(),
         };
         rig.idle(4);
+        // Rows are measured under a time budget: on a busy machine four frames may not do it,
+        // and a later height would move the offsets the tests compare.
+        while rig.log.rows.as_ref().is_some_and(|r| !r.all_measured()) {
+            rig.idle(1);
+        }
         rig
     }
 
@@ -462,7 +467,7 @@ fn select_text_mode_drags_a_selection_copies_it_and_has_a_way_out() {
             "line number 36 of the chat".contains(&selected),
             "{selected}"
         );
-        assert!((rig.log.frame.offset - offset).abs() < 0.5, "{platform:?}");
+        assert!((rig.log.frame.offset - offset).abs() < 0.5, "{platform:?} {offset} {}", rig.log.frame.offset);
         // Copy takes the selection and leaves.
         let copy = rig.at("Copy");
         rig.commands.clear();
@@ -519,4 +524,73 @@ fn a_mouse_still_selects_by_dragging() {
             "after_touch={after_touch}"
         );
     }
+}
+
+/// No tap first: egui has seen no touch screen yet.
+#[test]
+fn the_first_touch_of_a_session_scrolls() {
+    for platform in PLATFORMS {
+        for x in [None, Some(350.0)] {
+            let mut rig = Rig::new(platform, long_chat());
+            let mut p = rig.at("line number 75");
+            p.x = x.unwrap_or(p.x);
+            assert_scrolls(&mut rig, p, &format!("{platform:?} {x:?}"));
+        }
+    }
+}
+
+#[test]
+fn a_finger_scrolls_right_after_the_mouse_was_used() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, long_chat());
+        // A touch screen already seen, then the mouse again.
+        rig.tap(Pos2::new(350.0, 100.0));
+        let p = rig.at("line number 75");
+        rig.frame(vec![Event::PointerMoved(p)]);
+        rig.idle(3);
+        assert_scrolls(&mut rig, p, &format!("{platform:?}"));
+    }
+}
+
+#[test]
+fn a_message_arriving_under_a_resting_finger_is_scrolled_to_on_the_lift() {
+    for platform in PLATFORMS {
+        let mut rig = Rig::new(platform, long_chat());
+        rig.tap(Pos2::new(350.0, 100.0));
+        rig.idle(3);
+        let p = rig.at("line number 75");
+        rig.frame(platform.down(p));
+        rig.idle(2);
+        let before = rows(&rig);
+        rig.state.apply(ClientEvent::MessageReceived {
+            conv: ConvId::new("a"),
+            message: IncomingMessage {
+                server_id: MsgId::new("late"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_700_100_000_000),
+                body: text("just arrived"),
+                reactions: zalor_model::Reactions::default(),
+            },
+        });
+        rig.idle(3);
+        assert!(moved(&before, &rows(&rig)).abs() < 0.5, "{platform:?}");
+        rig.frame(platform.up(p));
+        rig.idle(5);
+        assert!(rig.find("just arrived").is_some(), "{platform:?}");
+    }
+}
+
+#[test]
+fn select_text_ends_when_its_message_is_deleted() {
+    let mut rig = Rig::new(Platform::Winit, state_of(vec![text("first"), text("second")]));
+    choose_select_text(&mut rig, "first");
+    assert!(rig.find("Done").is_some());
+    rig.state.apply(ClientEvent::MessageDeleted {
+        conv: ConvId::new("a"),
+        msg: MsgId::new("m0"),
+    });
+    rig.idle(3);
+    assert!(rig.find("Done").is_none());
+    assert_eq!(msg_select::text_mode(&rig.ctx), None);
 }
