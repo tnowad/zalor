@@ -1,0 +1,221 @@
+//! Fetching media, videos and files.
+//!
+//! Media the server no longer has: Zalo keeps files for a while only, and a download that
+//! answers 404 or 410 makes the message show as unavailable instead of failing again and again.
+
+use super::State;
+use super::{Media, VideoLoad};
+use crate::event::{ClientEvent, Command};
+use std::sync::Arc;
+
+impl State {
+    /// Where the picture at `url` is: `None` if nobody asked for it (or its bytes were taken).
+    pub fn media(&self, url: &str) -> Option<&Media> {
+        self.media.get(url)
+    }
+
+    /// Asks for the picture at `url` unless it was asked for already. Returns the command that
+    /// fetches it. `None` when signed out, the URL is empty or it is pending, loaded or failed.
+    pub fn request_media(&mut self, url: &str) -> Option<Command> {
+        if url.is_empty() || self.account().is_none() || self.media.contains_key(url) {
+            return None;
+        }
+        self.media.insert(url.to_owned(), Media::Pending);
+        Some(Command::FetchMedia {
+            url: url.to_owned(),
+        })
+    }
+
+    /// Takes the loaded bytes of `url` out of the model (the UI keeps the decoded picture). A
+    /// later [`Self::request_media`] fetches it again.
+    pub fn take_media(&mut self, url: &str) -> Option<Arc<[u8]>> {
+        match self.media.get(url) {
+            Some(Media::Loaded(_)) => match self.media.remove(url) {
+                Some(Media::Loaded(bytes)) => Some(bytes),
+                _ => None,
+            },
+            _ => None,
+        }
+    }
+
+    /// Whether a download of `url` ([`Self::open_file`], [`Self::save_file`]) is running.
+    pub fn is_downloading(&self, url: &str) -> bool {
+        self.downloads.contains(url)
+    }
+
+    /// Where the download of `url` finished, if one did this session.
+    pub fn downloaded_path(&self, url: &str) -> Option<&str> {
+        self.downloaded.get(url).map(String::as_str)
+    }
+
+    /// Opens the file at `url` with the system's default app (after downloading it). `None`
+    /// when signed out, the URL is empty or a download of it is running.
+    pub fn open_file(&mut self, url: &str, name: &str) -> Option<Command> {
+        self.start_download(url).then(|| Command::OpenFile {
+            url: url.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Saves the file at `url` into the downloads folder. `None` as for [`Self::open_file`].
+    pub fn save_file(&mut self, url: &str, name: &str) -> Option<Command> {
+        self.start_download(url).then(|| Command::SaveFile {
+            url: url.to_owned(),
+            name: name.to_owned(),
+        })
+    }
+
+    /// Where the video at `url` is for the in-app player, if it was asked for.
+    pub fn video(&self, url: &str) -> Option<&VideoLoad> {
+        self.videos.get(url)
+    }
+
+    /// Asks for the video at `url` (to a temporary file). `None` when signed out, the URL is
+    /// empty or it is downloading or ready already; a failed one is asked for again.
+    pub fn request_video(&mut self, url: &str) -> Option<Command> {
+        if url.is_empty()
+            || self.account().is_none()
+            || matches!(
+                self.videos.get(url),
+                Some(VideoLoad::Downloading { .. } | VideoLoad::Ready(_))
+            )
+        {
+            return None;
+        }
+        self.videos.insert(
+            url.to_owned(),
+            VideoLoad::Downloading {
+                done: 0,
+                total: None,
+            },
+        );
+        Some(Command::FetchVideo {
+            url: url.to_owned(),
+        })
+    }
+
+    /// Forgets the video at `url` and returns the path of its temporary file, if it was ready:
+    /// the UI deletes the file when the player closes.
+    pub fn forget_video(&mut self, url: &str) -> Option<String> {
+        match self.videos.remove(url) {
+            Some(VideoLoad::Ready(path)) => Some(path),
+            _ => None,
+        }
+    }
+
+    /// [`ClientEvent::VideoProgress`], [`ClientEvent::VideoReady`] and
+    /// [`ClientEvent::VideoFailed`]. Answers for videos nobody waits for (any more) are dropped.
+    pub(in crate::state) fn apply_video(&mut self, event: ClientEvent) {
+        match event {
+            ClientEvent::VideoProgress { url, done, total } => {
+                if let Some(slot @ VideoLoad::Downloading { .. }) = self.videos.get_mut(&url) {
+                    *slot = VideoLoad::Downloading { done, total };
+                }
+            }
+            ClientEvent::VideoReady { url, path } => {
+                if let Some(slot) = self.videos.get_mut(&url) {
+                    *slot = VideoLoad::Ready(path);
+                }
+            }
+            ClientEvent::VideoFailed { url, reason } => {
+                self.note_gone(&url, &reason);
+                if let Some(slot) = self.videos.get_mut(&url) {
+                    *slot = VideoLoad::Failed(reason);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    pub(in crate::state) fn start_download(&mut self, url: &str) -> bool {
+        let start =
+            !url.is_empty() && self.account().is_some() && self.downloads.insert(url.to_owned());
+        if start {
+            self.cancelled.remove(url);
+        }
+        start
+    }
+
+    /// [`ClientEvent::FileDownloaded`] and [`ClientEvent::FileFailed`].
+    pub(in crate::state) fn apply_download(&mut self, event: ClientEvent) {
+        match event {
+            ClientEvent::FileDownloaded { url, path, opened } => {
+                self.downloads.remove(&url);
+                self.transfers.remove(&url);
+                self.downloaded.insert(url, path.clone());
+                if !opened {
+                    self.info = Some(format!("Saved to {path}"));
+                }
+            }
+            ClientEvent::FilesOnDevice { files } => self.downloaded.extend(files),
+            ClientEvent::FileFailed { url, reason } => {
+                self.note_gone(&url, &reason);
+                self.downloads.remove(&url);
+                self.transfers.remove(&url);
+                self.last_error = Some(format!("Download failed: {reason}"));
+            }
+            _ => {}
+        }
+    }
+
+    /// The media events of [`Self::apply`]. Answers nobody asked for (any more) are dropped.
+    pub(in crate::state) fn apply_media(&mut self, event: ClientEvent) {
+        let (url, media) = match event {
+            ClientEvent::MediaLoaded { url, bytes } => (url, Media::Loaded(bytes.into())),
+            ClientEvent::MediaFailed { url, reason } => {
+                self.note_gone(&url, &reason);
+                (url, Media::Failed)
+            }
+            event => return self.apply_download(event),
+        };
+        self.transfers.remove(&url);
+        if let Some(slot) = self.media.get_mut(&url) {
+            *slot = media;
+        }
+    }
+}
+
+/// Whether the failure `reason` of a fetch says the server no longer has the content (the HTTP
+/// statuses 404 and 410, or the app's wording for them).
+pub fn is_gone(reason: &str) -> bool {
+    ["HTTP 404", "HTTP 410", "no longer on Zalo's server"]
+        .iter()
+        .any(|m| reason.contains(m))
+}
+
+impl State {
+    /// Notes that a fetch of `url` failed with `reason`.
+    pub(in crate::state) fn note_gone(&mut self, url: &str, reason: &str) {
+        if is_gone(reason) {
+            self.expired.insert(url.to_owned());
+        }
+    }
+
+    /// Whether `url` turned out to be gone from the server.
+    pub fn is_expired(&self, url: &str) -> bool {
+        self.expired.contains(url)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::event::ClientEvent;
+
+    #[test]
+    fn only_a_gone_answer_marks_a_url() {
+        let mut s = State::default();
+        for (url, reason) in [("a", "HTTP 404"), ("b", "HTTP 500"), ("c", "timed out")] {
+            s.apply(ClientEvent::MediaFailed {
+                url: url.into(),
+                reason: reason.into(),
+            });
+        }
+        s.apply(ClientEvent::FileFailed {
+            url: "f".into(),
+            reason: "the file is no longer on Zalo's server".into(),
+        });
+        assert!(s.is_expired("a") && s.is_expired("f"));
+        assert!(!s.is_expired("b") && !s.is_expired("c"));
+    }
+}

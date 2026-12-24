@@ -3,7 +3,7 @@
 Status: 2026-12-06. This document describes the open conversation's message area of the official
 desktop client. In its DOM, each row's content column is
 `chat-content flx flx-col flx-cell chat-content-audit`. The document also maps that area onto
-zalor's egui code (`crates/zalor-ui/src/message_log.rs` and the files around it).
+zalor's egui code (`crates/zalor-ui/src/message_log/` and the files around it).
 
 Sources (read-only, nothing copied into the repo):
 
