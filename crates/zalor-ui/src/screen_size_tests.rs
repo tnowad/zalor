@@ -12,7 +12,7 @@ use zalor_model::{
 };
 
 use crate::group_admin::{GroupAdminUi, Request, StorageTab};
-use crate::group_tools::{GroupToolsUi, ToolKind};
+use crate::group_tools::{GroupToolsUi, ToolDialog, ToolKind};
 use crate::icons;
 use crate::input_mode::{self, InputMode};
 use crate::model::{ModelOptions, SharedModel};
@@ -206,6 +206,10 @@ fn tool_dialogs_fit_every_screen() {
             let (model, _commands) = model();
             let mut tools = GroupToolsUi::default();
             assert!(tools.open(&model.lock(), kind, &conv));
+            // The poll form with its settings too: beside the question, or under it.
+            if let Some(ToolDialog::CreatePoll { form, .. }) = tools.dialog_mut() {
+                form.settings_open = true;
+            }
             let output = alone(size, |ctx| tools.show(ctx, &mut model.lock()));
             let what = format!("{kind:?}");
             assert_inside(&output, &[], size, &what);

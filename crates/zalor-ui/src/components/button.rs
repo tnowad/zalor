@@ -101,7 +101,7 @@ impl Widget for Button<'_> {
         // Across a column the label stays in the middle.
         let centred = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
         ui.allocate_ui_with_layout(vec2(width, height), centred, |ui| {
-            ui.add_enabled(self.enabled, button)
+            ui.add_enabled(self.enabled, button.wrap())
         })
         .inner
     }
