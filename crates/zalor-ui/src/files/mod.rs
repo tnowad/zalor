@@ -35,7 +35,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use egui::Context;
-use zalor_model::{Command, State};
+use zalor_model::{AdminCommand, Command, ConvId, State};
 
 use crate::i18n::{t, tf};
 
@@ -48,6 +48,8 @@ pub enum FileAction {
     CopyImage,
     /// Read the QR codes in the picture.
     ScanQr,
+    /// Make the picture the open group's avatar.
+    GroupAvatar,
 }
 
 /// What to do with the file once it is on disk.
@@ -59,6 +61,7 @@ enum Job {
     ShowInFolder,
     CopyImage,
     ScanQr,
+    GroupAvatar(ConvId),
 }
 
 struct Pending {
@@ -99,6 +102,7 @@ impl FileJobs {
             FileAction::ShowInFolder => Job::ShowInFolder,
             FileAction::CopyImage => Job::CopyImage,
             FileAction::ScanQr => Job::ScanQr,
+            FileAction::GroupAvatar => Job::GroupAvatar(state.active()?.clone()),
         };
         self.begin(state, url, name, job)
     }
@@ -149,6 +153,16 @@ impl FileJobs {
             let Some(path) = state.downloaded_path(&p.url).map(PathBuf::from) else {
                 continue;
             };
+            if let Job::GroupAvatar(conv) = &p.job {
+                match std::fs::read(&path) {
+                    Ok(image) => commands.extend(state.admin_command(AdminCommand::SetAvatar {
+                        conv: conv.clone(),
+                        image,
+                    })),
+                    Err(e) => state.set_info(tf("files.err", &[("e", &e.to_string())])),
+                }
+                continue;
+            }
             match run(ctx, &p, &path) {
                 Ok(Some(info)) => state.set_info(info),
                 Ok(None) => {}
@@ -181,6 +195,8 @@ fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String
             portal::show_in_folder(path);
             Ok(None)
         }
+        // Sent by [`FileJobs::poll`], which has the state.
+        Job::GroupAvatar(_) => Ok(None),
         Job::CopyImage => {
             ctx.copy_image(read_image(path)?);
             Ok(Some(t("files.image_copied").to_owned()))

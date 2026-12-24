@@ -91,6 +91,8 @@ pub(crate) fn items(
         actions.push(LogAction::Report(m.uid));
         ui.close();
     }
+    #[cfg(not(target_arch = "wasm32"))]
+    group_avatar_item(ui, state, conv, m, actions);
     if text_of(m).is_none() {
         return;
     }
@@ -105,6 +107,41 @@ pub(crate) fn items(
         && ui.button(t("tools.create_reminder")).clicked()
     {
         actions.push(LogAction::Remind(m.uid));
+        ui.close();
+    }
+}
+
+/// "Set as group avatar" on a picture, for who may change the group's picture.
+#[cfg(not(target_arch = "wasm32"))]
+fn group_avatar_item(
+    ui: &mut egui::Ui,
+    state: &State,
+    conv: &ConvId,
+    m: &Message,
+    actions: &mut Vec<LogAction>,
+) {
+    use zalor_model::AttachmentKind;
+    let MessageBody::Attachment(a) = &m.body else {
+        return;
+    };
+    let Some(url) = a
+        .viewer_url()
+        .filter(|_| matches!(a.kind, AttachmentKind::Image { .. }))
+    else {
+        return;
+    };
+    let group = state
+        .conversation(conv)
+        .is_some_and(zalor_model::Conversation::is_group);
+    if group
+        && state.may(conv, zalor_model::group_admin::Action::ChangeInfo)
+        && ui.button(t("msg.set_group_avatar")).clicked()
+    {
+        actions.push(LogAction::FileAction {
+            url: url.to_owned(),
+            name: "group-avatar.jpg".to_owned(),
+            action: crate::files::FileAction::GroupAvatar,
+        });
         ui.close();
     }
 }

@@ -1926,3 +1926,4 @@ ginvite.create_with = Create group with this person
 tools.to_calendar = Add to calendar
 tools.to_calendar_hint = Opens this reminder in your calendar app. Later changes here are not copied.
 conv.call_admins_only = Only the owner and admins can call this community
+msg.set_group_avatar = Set as group avatar
