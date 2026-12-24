@@ -390,3 +390,33 @@ fn a_video_that_cannot_be_opened_says_so() {
     key(&mut bench, Key::Escape);
     assert!(!video_viewer::is_open());
 }
+
+#[test]
+fn the_player_changes_speed_and_goes_to_a_corner_and_back() {
+    let (mut bench, _commands, _out) = setup();
+    open_by_click(&mut bench);
+    let clip = TempClip::new(&sample_clip(10, 20, 5, true));
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    let shown = until(&mut bench, "the first picture", textured);
+    let speed = last_at(&shown, "1×").expect("the speed button");
+    let shown = click_at(&mut bench, speed);
+    assert_eq!(video_viewer::with_player(|p| p.speed()), Some(1.5));
+    assert!(last_at(&shown, "1.5×").is_some());
+
+    key(&mut bench, Key::P);
+    let shown = frames(&mut bench, 2);
+    assert!(video_viewer::is_mini() && !video_viewer::is_open());
+    assert!(video_viewer::with_player(|_| ()).is_some(), "still playing");
+    // The app behind has its keys back: Escape does not close the corner window.
+    key(&mut bench, Key::Escape);
+    assert!(video_viewer::is_mini());
+    let restore = last_at(&shown, icons::ARROWS_OUT_SIMPLE).expect("restore");
+    click_at(&mut bench, restore);
+    assert!(video_viewer::is_open());
+}

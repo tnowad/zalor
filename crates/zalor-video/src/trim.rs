@@ -146,7 +146,12 @@ fn copy<W: std::io::Write + Seek>(
 
 /// The position after the header of the first box called `name` among those from `from` to `end`,
 /// and where that box ends.
-fn find(file: &mut File, from: u64, end: u64, name: &[u8; 4]) -> std::io::Result<Option<(u64, u64)>> {
+fn find(
+    file: &mut File,
+    from: u64,
+    end: u64,
+    name: [u8; 4],
+) -> std::io::Result<Option<(u64, u64)>> {
     let mut at = from;
     while at + 8 <= end {
         let mut head = [0; 8];
@@ -163,7 +168,7 @@ fn find(file: &mut File, from: u64, end: u64, name: &[u8; 4]) -> std::io::Result
         if size < body - at {
             break;
         }
-        if &head[4..] == name {
+        if head[4..] == name {
             return Ok(Some((body, at + size)));
         }
         at += size;
@@ -175,13 +180,13 @@ fn find(file: &mut File, from: u64, end: u64, name: &[u8; 4]) -> std::io::Result
 fn set_matrix(path: &Path, matrix: [i32; 9]) -> std::io::Result<()> {
     let mut file = File::options().read(true).write(true).open(path)?;
     let end = file.metadata()?.len();
-    let Some((moov, moov_end)) = find(&mut file, 0, end, b"moov")? else {
+    let Some((moov, moov_end)) = find(&mut file, 0, end, *b"moov")? else {
         return Ok(());
     };
-    let Some((trak, trak_end)) = find(&mut file, moov, moov_end, b"trak")? else {
+    let Some((trak, trak_end)) = find(&mut file, moov, moov_end, *b"trak")? else {
         return Ok(());
     };
-    let Some((tkhd, _)) = find(&mut file, trak, trak_end, b"tkhd")? else {
+    let Some((tkhd, _)) = find(&mut file, trak, trak_end, *b"tkhd")? else {
         return Ok(());
     };
     file.seek(SeekFrom::Start(tkhd))?;

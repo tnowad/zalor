@@ -2417,3 +2417,6 @@ editor.style_plain = Plain
 editor.style_outline = Outline
 editor.style_label = Label
 editor.tool = Tool
+video.mini = Play in a corner
+video.restore = Back to full size
+video.speed = Playback speed

@@ -67,6 +67,7 @@ enum Ctl {
     Play,
     Pause,
     Seek(u64),
+    Speed(f32),
     Quit,
 }
 
@@ -77,6 +78,7 @@ pub struct VideoPlayer {
     tx: Sender<Ctl>,
     audio: Player,
     feed: Option<Arc<Feed>>,
+    speed: f32,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -140,6 +142,7 @@ impl VideoPlayer {
             tx,
             audio,
             feed,
+            speed: 1.0,
             thread: Some(thread),
         })
     }
@@ -243,6 +246,16 @@ impl VideoPlayer {
         self.seek_ms(ms);
     }
 
+    /// Plays `speed` times as fast (0.25..=4.0); the sound's pitch follows.
+    pub fn set_speed(&mut self, speed: f32) {
+        self.speed = speed.clamp(0.25, 4.0);
+        let _ = self.tx.send(Ctl::Speed(self.speed));
+    }
+
+    pub fn speed(&self) -> f32 {
+        self.speed
+    }
+
     /// The volume, 0.0..=1.0.
     pub fn set_volume(&mut self, volume: f32) {
         self.audio.set_volume(volume);
@@ -340,6 +353,12 @@ impl Engine {
                 run.clock.stop(now);
             }
             Ctl::Seek(ms) => self.seek(run, ms),
+            Ctl::Speed(speed) => {
+                run.clock.set_speed(f64::from(speed), Instant::now());
+                if let Some(feed) = &self.feed {
+                    feed.set_speed(speed);
+                }
+            }
         }
         true
     }
@@ -511,6 +530,17 @@ mod tests {
             }
         }
         panic!("the thread keeps turning");
+    }
+
+    #[test]
+    fn the_speed_is_kept_and_bounded() {
+        let file = TempClip::new(&sample_clip(10, 20, 5, false));
+        let mut player = VideoPlayer::open_silent(file.path(), Arc::new(|| {})).unwrap();
+        assert!((player.speed() - 1.0).abs() < 1e-6);
+        player.set_speed(2.0);
+        assert!((player.speed() - 2.0).abs() < 1e-6);
+        player.set_speed(100.0);
+        assert!((player.speed() - 4.0).abs() < 1e-6);
     }
 
     #[test]

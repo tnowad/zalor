@@ -2417,3 +2417,6 @@ editor.style_plain = Thường
 editor.style_outline = Viền
 editor.style_label = Nền màu
 editor.tool = Công cụ
+video.mini = Phát ở góc
+video.restore = Phóng to lại
+video.speed = Tốc độ phát
