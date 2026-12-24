@@ -38,6 +38,7 @@ mod chat_list_menu;
 mod chat_prefs;
 mod chat_select;
 mod clock;
+mod components;
 mod composer;
 mod contacts;
 mod conversation;

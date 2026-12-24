@@ -15,6 +15,7 @@
 //!
 //! Whether the right column is open is kept for the session by [`super::GroupToolsUi`].
 
+use crate::components::switch::Switch;
 use chrono::{Datelike, Local, NaiveDate};
 use egui::{
     Align2, Color32, CornerRadius, FontId, Id, Pos2, Rect, RichText, Sense, Stroke, StrokeKind, Ui,
@@ -227,43 +228,9 @@ fn add_option(ui: &mut Ui) -> bool {
         .clicked()
 }
 
-/// A 34 x 20 switch. Returns whether it was clicked.
+/// A [`Switch`] in `rect`. Returns whether it was clicked.
 fn switch(ui: &mut Ui, rect: Rect, on: bool, enabled: bool, id: Id) -> bool {
-    let p = theme::palette(ui);
-    let response = ui.interact(
-        rect,
-        id,
-        if enabled {
-            Sense::click()
-        } else {
-            Sense::hover()
-        },
-    );
-    let response = if enabled {
-        response.on_hover_cursor(egui::CursorIcon::PointingHand)
-    } else {
-        response
-    };
-    let off = if ui.visuals().dark_mode {
-        p.text_secondary
-    } else {
-        Color32::from_gray(0xb5)
-    };
-    let mut track = if on { p.primary } else { off };
-    if !enabled {
-        track = track.lerp_to_gamma(p.surface, 0.62);
-    }
-    let painter = ui.painter();
-    painter.rect_filled(rect, CornerRadius::same(10), track);
-    let knob = Pos2::new(
-        if on {
-            rect.max.x - 10.0
-        } else {
-            rect.min.x + 10.0
-        },
-        rect.center().y,
-    );
-    painter.circle_filled(knob, 6.5, Color32::WHITE);
+    let response = Switch::new(id, on).enabled(enabled).show_at(ui, rect);
     enabled && response.clicked()
 }
 
