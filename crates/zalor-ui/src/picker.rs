@@ -1,12 +1,17 @@
 //! A checklist of people or chats for the message dialogs (forward, add members): rows with a
 //! check circle, an avatar and a name, in a scrolling list with a search field above.
 
-use egui::{Align2, Pos2, ScrollArea, Sense, Stroke, Ui, vec2};
+use egui::text::{LayoutJob, TextWrapping};
+use egui::{Color32, FontId, Pos2, Role, ScrollArea, Sense, Stroke, Ui, WidgetInfo, vec2};
 use zalor_model::{ConvId, State, UserId};
 
 use crate::avatar::Avatar;
+use crate::components::focus_ring;
+use crate::components::text_field::TextField;
+use crate::components::{dialog, empty_state::EmptyState};
 use crate::i18n::t;
-use crate::{icons, theme};
+use crate::theme;
+use crate::tokens::{radius, size, text};
 
 /// Who a row draws the avatar of.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -29,17 +34,10 @@ zalo_redact::redacted_debug!(
     struct PickRow {}
 );
 
-const ROW_HEIGHT: f32 = 48.0;
-
-/// The search field above a list.
-pub fn search_field(ui: &mut Ui, text: &mut String, hint: &str) {
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.add(
-            egui::TextEdit::singleline(text)
-                .hint_text(format!("{} {hint}", icons::MAGNIFYING_GLASS))
-                .desired_width(ui.available_width() - 16.0),
-        );
+/// The search field above a list. `hint` also tells the fields of a screen apart.
+pub fn search_field(ui: &mut Ui, value: &mut String, hint: &str) {
+    dialog::body(ui, |ui| {
+        TextField::search(hint, value).hint(hint).show(ui);
     });
 }
 
@@ -64,22 +62,26 @@ pub fn list(
 ) -> bool {
     let p = theme::palette(ui);
     let mut clicked = None;
+    // In a short window the list gives the dialog's buttons room.
+    let row_height = size::ROW;
+    let room = ui.ctx().content_rect().height() - 260.0;
     ScrollArea::vertical()
         .id_salt(salt)
-        .max_height(max_height)
+        .max_height(max_height.min(room.max(2.0 * row_height)))
         .auto_shrink([false, true])
         .show(ui, |ui| {
             if rows.is_empty() {
-                ui.add_space(12.0);
-                ui.vertical_centered(|ui| ui.weak(t("newgroup.nobody_found")));
+                EmptyState::new(t("newgroup.nobody_found")).show(ui);
             }
             for row in rows {
                 let on = picked.contains(&row.key);
                 let (rect, response) =
-                    ui.allocate_exact_size(vec2(ui.available_width(), ROW_HEIGHT), Sense::click());
+                    ui.allocate_exact_size(vec2(ui.available_width(), row_height), Sense::click());
+                response.widget_info(|| WidgetInfo::selected(Role::CheckBox, true, on, &row.name));
                 if response.hovered() {
-                    ui.painter().rect_filled(rect, 6.0, p.row_hover);
+                    ui.painter().rect_filled(rect, radius::CONTROL, p.row_hover);
                 }
+                focus_ring(ui, &response, rect, radius::CONTROL, p.primary);
                 let circle = Pos2::new(rect.min.x + 28.0, rect.center().y);
                 ui.painter().circle_stroke(
                     circle,
@@ -101,29 +103,22 @@ pub fn list(
                     }
                 }
                 let text_x = rect.min.x + 92.0;
+                let width = rect.max.x - text_x - 8.0;
+                let line = |y: f32, value: &str, font: FontId, color: Color32| {
+                    let mut job = LayoutJob::simple_singleline(value.to_owned(), font, color);
+                    job.wrap = TextWrapping::truncate_at_width(width.max(20.0));
+                    let galley = ui.painter().layout_job(job);
+                    let at = Pos2::new(text_x, y - galley.size().y / 2.0);
+                    ui.painter().galley(at, galley, color);
+                };
+                let mid = rect.center().y;
+                let name = theme::regular(text::BODY);
                 if row.detail.is_empty() {
-                    ui.painter().text(
-                        Pos2::new(text_x, rect.center().y),
-                        Align2::LEFT_CENTER,
-                        &row.name,
-                        theme::regular(14.0),
-                        p.text,
-                    );
+                    line(mid, &row.name, name, p.text);
                 } else {
-                    ui.painter().text(
-                        Pos2::new(text_x, rect.center().y - 8.0),
-                        Align2::LEFT_CENTER,
-                        &row.name,
-                        theme::regular(14.0),
-                        p.text,
-                    );
-                    ui.painter().text(
-                        Pos2::new(text_x, rect.center().y + 9.0),
-                        Align2::LEFT_CENTER,
-                        &row.detail,
-                        theme::regular(12.0),
-                        p.text_secondary,
-                    );
+                    line(mid - 8.0, &row.name, name, p.text);
+                    let small = theme::regular(text::CAPTION);
+                    line(mid + 9.0, &row.detail, small, p.text_secondary);
                 }
                 if response.clicked() {
                     clicked = Some(row.key.clone());

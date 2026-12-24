@@ -8,17 +8,21 @@
 
 use crate::clock::{Duration, Instant};
 
-use egui::{Align, Context, Layout, RichText, Ui};
+use egui::{Align, Context, Layout, RichText, Ui, vec2};
 use zalor_model::text::matches_search;
 use zalor_model::{
     ConvId, ConversationKind, HiddenPin, ReportReason, ReportState, State, UserId, is_valid_pin,
     pin_hash,
 };
 
+use crate::components::button::Button;
+use crate::components::text_field::TextField;
+use crate::components::{dialog, loading, radio};
 use crate::i18n::{t, tf};
 use crate::model::ModelCore;
 use crate::picker::{self, PickAvatar, PickRow};
-use crate::{modal, theme};
+use crate::tokens::{size, space};
+use crate::{input_mode, modal, theme};
 
 /// What a row-menu extra opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -259,9 +263,9 @@ fn add_to_group_body(
 ) -> bool {
     let p = theme::palette(ui);
     let mut add = false;
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     picker::search_field(ui, search, t("row.groups_search"));
-    ui.add_space(6.0);
+    ui.add_space(space::S);
     ui.separator();
     let mut groups: Vec<_> = state
         .conversations()
@@ -285,20 +289,18 @@ fn add_to_group_body(
         .collect();
     picker::list(ui, state, &rows, picked, "row-add-to-group-list", 320.0);
     ui.separator();
+    let height = input_mode::target(ui.ctx(), size::BUTTON) + space::L;
     ui.allocate_ui_with_layout(
-        egui::vec2(ui.available_width(), 44.0),
+        vec2(ui.available_width(), height),
         Layout::right_to_left(Align::Center),
         |ui| {
-            ui.add_space(16.0);
-            let button = egui::Button::new(RichText::new(t("common.add")).color(p.on_primary))
-                .fill(p.primary);
-            if ui.add_enabled(!picked.is_empty(), button).clicked() {
-                add = true;
-            }
-            ui.label(
-                RichText::new(tf("row.add_person", &[("name", state.display_name(peer))]))
-                    .color(p.text_secondary),
-            );
+            ui.add_space(space::XL);
+            add = Button::primary(t("common.add"))
+                .enabled(!picked.is_empty())
+                .show(ui)
+                .clicked();
+            let who = tf("row.add_person", &[("name", state.display_name(peer))]);
+            ui.add(egui::Label::new(RichText::new(who).color(p.text_secondary)).truncate());
         },
     );
     add
@@ -308,59 +310,39 @@ fn add_to_group_body(
 fn nickname_body(ui: &mut Ui, state: &State, user: &UserId, draft: &mut String) -> Option<String> {
     let p = theme::palette(ui);
     let mut answer = None;
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.vertical(|ui| {
-            crate::modal::max_width(ui, 340.0);
-            let real = state.real_name(user).unwrap_or_default();
-            ui.label(RichText::new(real).strong());
-            ui.label(RichText::new(t("row.nickname_hint")).color(p.text_secondary));
-            ui.add_space(6.0);
-            let edit = ui.add(
-                egui::TextEdit::singleline(draft)
-                    .hint_text(t("row.nickname_field"))
-                    .desired_width(320.0),
-            );
-            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            ui.add_space(8.0);
-            ui.horizontal(|ui| {
-                if state.nickname(user).is_some() && ui.button(t("row.nickname_remove")).clicked() {
-                    answer = Some(String::new());
-                }
-                let save = egui::Button::new(RichText::new(t("common.save")).color(p.on_primary))
-                    .fill(p.primary);
-                if ui.add(save).clicked() || enter {
-                    answer = Some(draft.trim().to_owned());
-                }
-            });
+    dialog::body(ui, |ui| {
+        let real = state.real_name(user).unwrap_or_default();
+        ui.label(RichText::new(real).strong());
+        ui.label(RichText::new(t("row.nickname_hint")).color(p.text_secondary));
+        ui.add_space(space::S);
+        let edit = TextField::new("row-nickname-field", draft)
+            .hint(t("row.nickname_field"))
+            .show(ui);
+        let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        ui.add_space(space::M);
+        ui.horizontal_wrapped(|ui| {
+            if state.nickname(user).is_some()
+                && Button::secondary(t("row.nickname_remove"))
+                    .show(ui)
+                    .clicked()
+            {
+                answer = Some(String::new());
+            }
+            if Button::primary(t("common.save")).show(ui).clicked() || enter {
+                answer = Some(draft.trim().to_owned());
+            }
         });
     });
-    ui.add_space(12.0);
     answer
 }
 
 fn unfriend_body(ui: &mut Ui, state: &State, user: &UserId) -> bool {
-    let mut yes = false;
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.vertical(|ui| {
-            crate::modal::max_width(ui, 340.0);
-            ui.label(RichText::new(state.display_name(user)).strong());
-            ui.label(t("row.unfriend_body"));
-        });
-    });
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        let red = theme::palette(ui).error;
-        yes = ui
-            .button(RichText::new(t("row.unfriend")).color(red))
-            .clicked();
-    });
-    ui.add_space(12.0);
-    yes
+    dialog::body(ui, |ui| {
+        ui.label(RichText::new(state.display_name(user)).strong());
+        ui.label(t("row.unfriend_body"));
+        ui.add_space(space::L);
+        Button::danger(t("row.unfriend")).show(ui).clicked()
+    })
 }
 
 pub(crate) fn report_body(
@@ -372,48 +354,39 @@ pub(crate) fn report_body(
     let p = theme::palette(ui);
     let status = state.report_status();
     let mut send = false;
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.vertical(|ui| {
-            crate::modal::max_width(ui, 380.0);
-            match status {
-                Some(ReportState::Sent) => {
-                    ui.label(t("report.sent"));
-                    return;
-                }
-                Some(ReportState::Sending(_)) => {
-                    ui.horizontal(|ui| {
-                        ui.spinner();
-                        ui.label(t("report.sending"));
-                    });
-                    return;
-                }
-                _ => {}
+    dialog::body(ui, |ui| {
+        match status {
+            Some(ReportState::Sent) => {
+                ui.label(t("report.sent"));
+                return;
             }
-            ui.label(RichText::new(t("report.choose")).color(p.text_secondary));
-            for r in ReportReason::ALL {
-                ui.radio_value(reason, r, t(r.label_key()));
+            Some(ReportState::Sending(_)) => {
+                loading::show(ui, Some(t("report.sending")));
+                return;
             }
-            if *reason == ReportReason::Other {
-                ui.add(
-                    egui::TextEdit::multiline(text)
-                        .hint_text(t("report.other_hint"))
-                        .desired_width(360.0)
-                        .desired_rows(3),
-                );
-            }
-            if let Some(ReportState::Failed(why)) = status {
-                ui.label(RichText::new(why).color(p.error));
-            }
-            ui.add_space(6.0);
-            let ready = *reason != ReportReason::Other || !text.trim().is_empty();
-            let button = egui::Button::new(RichText::new(t("row.report")).color(p.on_primary))
-                .fill(p.primary);
-            send = ui.add_enabled(ready, button).clicked();
-        });
+            _ => {}
+        }
+        ui.label(RichText::new(t("report.choose")).color(p.text_secondary));
+        let reasons = ReportReason::ALL.map(|r| (r, t(r.label_key())));
+        radio::show(ui, "report-reason", &reasons, reason);
+        if *reason == ReportReason::Other {
+            ui.add(
+                egui::TextEdit::multiline(text)
+                    .hint_text(t("report.other_hint"))
+                    .desired_width(f32::INFINITY)
+                    .desired_rows(3),
+            );
+        }
+        if let Some(ReportState::Failed(why)) = status {
+            ui.label(RichText::new(why).color(p.error));
+        }
+        ui.add_space(space::S);
+        let ready = *reason != ReportReason::Other || !text.trim().is_empty();
+        send = Button::primary(t("row.report"))
+            .enabled(ready)
+            .show(ui)
+            .clicked();
     });
-    ui.add_space(12.0);
     send
 }
 
@@ -421,43 +394,34 @@ pub(crate) fn report_body(
 fn pin_body(ui: &mut Ui, d: &mut PinDialog) -> Option<String> {
     let p = theme::palette(ui);
     let mut answer = None;
-    ui.add_space(12.0);
-    ui.horizontal(|ui| {
-        ui.add_space(16.0);
-        ui.vertical(|ui| {
-            crate::modal::max_width(ui, 340.0);
-            ui.label(RichText::new(t("hidden.pin_intro")).color(p.text_secondary));
-            ui.add_space(6.0);
-            let pin_field = |ui: &mut Ui, text: &mut String, hint: &'static str| {
-                ui.add(
-                    egui::TextEdit::singleline(text)
-                        .password(true)
-                        .char_limit(4)
-                        .hint_text(t(hint))
-                        .desired_width(160.0),
-                )
-            };
-            pin_field(ui, &mut d.first, "hidden.pin_new");
-            let again = pin_field(ui, &mut d.second, "hidden.pin_again");
-            let enter = again.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-            if let Some(error) = d.error {
-                ui.label(RichText::new(t(error)).color(p.error));
+    dialog::body(ui, |ui| {
+        ui.label(RichText::new(t("hidden.pin_intro")).color(p.text_secondary));
+        ui.add_space(space::S);
+        let pin_field = |ui: &mut Ui, id: &str, text: &mut String, hint: &'static str| {
+            TextField::new(id, text)
+                .password()
+                .char_limit(4)
+                .hint(t(hint))
+                .show(ui)
+        };
+        pin_field(ui, "row-pin-new", &mut d.first, "hidden.pin_new");
+        ui.add_space(space::S);
+        let again = pin_field(ui, "row-pin-again", &mut d.second, "hidden.pin_again");
+        let enter = again.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+        if let Some(error) = d.error {
+            ui.label(RichText::new(t(error)).color(p.error));
+        }
+        ui.add_space(space::S);
+        if Button::primary(t("common.save")).show(ui).clicked() || enter {
+            if !is_valid_pin(&d.first) {
+                d.error = Some("hidden.pin_invalid");
+            } else if d.first != d.second {
+                d.error = Some("hidden.pin_mismatch");
+            } else {
+                answer = Some(d.first.clone());
             }
-            ui.add_space(6.0);
-            let save = egui::Button::new(RichText::new(t("common.save")).color(p.on_primary))
-                .fill(p.primary);
-            if ui.add(save).clicked() || enter {
-                if !is_valid_pin(&d.first) {
-                    d.error = Some("hidden.pin_invalid");
-                } else if d.first != d.second {
-                    d.error = Some("hidden.pin_mismatch");
-                } else {
-                    answer = Some(d.first.clone());
-                }
-            }
-        });
+        }
     });
-    ui.add_space(12.0);
     answer
 }
 
