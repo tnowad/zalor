@@ -188,17 +188,17 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 
 - [x] Reply — ✅ — hover button and menu — — PC@12409738
 - [x] Forward (multi-target, optional note, E2EE aware) — ✅ — — — PC@12404345; Modal SHARE_MSG_COMPOSE
-- [ ] Forward multiple selected messages at once — ❌ — "Select message" offers copy and delete only — M — STR_FORWARD_MSG; `/api/message/mforward` (merge forward)
-- [ ] Recall (delete for everyone) of own messages — ❌ — realtime recalls from others work; the menu has no recall — S — PC@12408851 (RECALL_MSG), STR_RECALL_MSG_TOAST_EXPIRED_TIME @5341854; `/api/message/undo` 11779, `multi_undo`
+- [x] Forward multiple selected messages at once — ✅ — Share in selection mode, one `mforward` per message; unverified on the wire — — STR_FORWARD_MSG; `/api/message/mforward`
+- [x] Recall (delete for everyone) of own messages — ✅ — menu and selection mode, 24 h window; E2EE chats not handled; unverified on the wire — — PC@12408851 (RECALL_MSG); `/api/message/undo`, `multi_undo`
 - [x] Delete for me — ✅ — — — PC@12404163
-- [ ] Delete several selected messages — ❌ — see Select message — S — STR_DELETE_MSG, STR_RECALL_SELECTED_MSG
+- [x] Delete several selected messages — ✅ — delete for me, at most 50 — — STR_DELETE_MSG, STR_RECALL_SELECTED_MSG
 - [x] Pin / unpin message (group and 1-1), pin banner with list — ✅ — — — PC@12408261; `/api/board/topic/createv2`, `/api/friendboard/create`
 - [x] Copy text, copy selected text, copy link, open link — ✅ — — — msg_select.rs
 - [x] Copy image to clipboard — ✅ — Copy image in the file menu — — PC@12401661 (CopyMedia)
 - [ ] Copy message info / copy zCloud info — ⛔ — debug-style helper — — PC@12400856
-- [ ] Select several messages: copy text, range select with Shift — 🟡 — no forward, no recall, no star — M — PC@12412404 (SelectMessage)
+- [x] Select several messages: copy text, range select with Shift — ✅ — Share, Copy text, Recall, Delete, Cancel as in the PC bar (which has no star) — — PC@12412404 (SelectMessage)
 - [x] Save media / Save as / Show in folder / Open with — ✅ — — — PC@708891 (SaveMedia), PC@12413129
-- [ ] Star a message and the Starred messages tab — ❌ — — M — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769, STR_STAR_EMPTY_LIST
+- [x] Star a message and the Starred messages tab — ✅ — local only, as on the PC — — PC@12413278 (StarMessage), STR_STARRED_MESSAGES_TT @13476769
 - [ ] Report a message — ❌ — conversations and people can be reported, not a single message (the v2 report form takes `msgList`) — M — `/api/report/abuse-v2`; STR_REPORT_*
 - [ ] Translate a message (Zalo AI, with copy / hide translation) — ❌ — — L — PC@12414194 (TranslateMessage), STR_AI_TRANS_*
 - [ ] Create a reminder from a message — ❌ — reminders are created from the board, not from a message — S — PC@12402838 (CreateReminder)
