@@ -580,6 +580,8 @@ impl Writer {
             return true;
         }
         self.disk = None;
+        // What could not be put away belongs to the account before.
+        self.rejected.clear();
         let Ok(snapshot) = open_account(data_dir, &signed_in.0) else {
             return false;
         };
