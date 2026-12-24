@@ -2287,10 +2287,13 @@ impl UiApp {
     /// over the screen counts as one, the info drawer (itself a modal) included.
     #[cfg(any(target_arch = "wasm32", test))]
     pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
+        let chat = self.model.lock().state().active().is_some();
         u32::from(Self::overlay_open(ctx) || self.info_drawer)
             + u32::from(self.noti_open)
             + u32::from(self.section != Section::Messages)
-            + u32::from(self.model.lock().state().active().is_some())
+            + u32::from(chat)
+            // "Select text" is a level of its own above its conversation.
+            + u32::from(chat && crate::msg_select::text_mode(ctx).is_some())
     }
 
     /// One step back.
@@ -2654,6 +2657,7 @@ mod tests {
             .expect("the message");
         crate::msg_select::begin_text(&ui.ctx, conv.as_str(), uid);
         ui.frame(&mut rig, Vec::new());
+        assert_eq!(rig.app.back_depth(&ui.ctx), 2);
         assert_eq!(rig.app.back(&ui.ctx), Back::Escape);
         // What `android.rs` then sends.
         let escape = |pressed| egui::Event::Key {
@@ -2667,6 +2671,7 @@ mod tests {
         ui.frame(&mut rig, Vec::new());
         assert_eq!(crate::msg_select::text_mode(&ui.ctx), None);
         assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back_depth(&ui.ctx), 1);
         assert_eq!(rig.app.back(&ui.ctx), Back::Done);
         assert!(rig.app.model().lock().state().active().is_none());
     }
