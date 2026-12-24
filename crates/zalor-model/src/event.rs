@@ -371,6 +371,8 @@ pub enum ClientEvent {
     AutoReply(crate::auto_reply::AutoReplyEvent),
     /// A message was translated ([`crate::translate`]).
     Translate(crate::translate::TranslateEvent),
+    /// What the server says about maintenance ([`crate::maintenance`]).
+    Maintenance(crate::maintenance::Maintenance),
     /// The To-do board ([`crate::todo`]).
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).

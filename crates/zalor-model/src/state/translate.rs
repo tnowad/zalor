@@ -6,6 +6,11 @@ use crate::ids::ConvId;
 use crate::translate::{TransLang, Translation};
 
 impl State {
+    /// What the server last said about maintenance.
+    pub fn maintenance(&self) -> crate::maintenance::Maintenance {
+        self.maintenance
+    }
+
     pub fn translation(&self) -> Option<&Translation> {
         self.translator.current()
     }

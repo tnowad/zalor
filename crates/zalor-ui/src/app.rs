@@ -116,6 +116,8 @@ pub struct UiApp {
     tools_ui: crate::tools_menu::ToolsUi,
     /// The translation dialog ([`crate::translate_ui`]).
     translate_ui: crate::translate_ui::TranslateUi,
+    /// The maintenance popup ([`crate::maintenance_ui`]).
+    maintenance_ui: crate::maintenance_ui::MaintenanceUi,
     conversation: ConversationView,
     contacts: ContactsView,
     info: InfoPanel,
@@ -231,6 +233,7 @@ impl UiApp {
             todo: crate::todo_ui::TodoUi::default(),
             tools_ui: crate::tools_menu::ToolsUi::default(),
             translate_ui: crate::translate_ui::TranslateUi::default(),
+            maintenance_ui: crate::maintenance_ui::MaintenanceUi::default(),
             conversation: ConversationView::default(),
             contacts: ContactsView::default(),
             info: InfoPanel::default(),
@@ -1383,6 +1386,8 @@ impl UiApp {
         self.todo.dialogs(&ctx, core);
         self.tools_ui.show(&ctx, core);
         self.translate_ui.show(&ctx, core, &mut self.app_prefs);
+        self.maintenance_ui
+            .show(&ctx, core.state(), time_fmt::now());
     }
 
     /// The left column's frame: `list_bg`, an 8 px margin.

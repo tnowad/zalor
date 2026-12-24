@@ -42,6 +42,9 @@ pub mod group_tools;
 // Link previews (`parselink`) and link messages; unverified (docs/re/link-preview.md).
 #[cfg(feature = "unverified-api")]
 pub mod link;
+// The maintenance check; unverified.
+#[cfg(feature = "unverified-api")]
+pub mod maintenance;
 #[cfg(feature = "unverified-api")]
 pub mod message_actions;
 mod models;

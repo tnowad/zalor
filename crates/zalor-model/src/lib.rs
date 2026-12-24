@@ -30,6 +30,7 @@ pub mod group_tools;
 mod ids;
 pub mod link_preview;
 pub mod list_actions;
+pub mod maintenance;
 pub mod media_hub;
 pub mod my_docs;
 pub mod my_profile;

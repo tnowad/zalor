@@ -52,6 +52,7 @@ mod lifecycle;
 mod log_extras;
 mod log_geometry;
 mod login;
+mod maintenance_ui;
 mod media;
 mod media_session;
 mod member_dialog;

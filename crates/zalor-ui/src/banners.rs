@@ -7,6 +7,7 @@ use crate::clock::Duration;
 use crate::i18n::{t, tf};
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
+use zalor_model::maintenance::MaintenancePhase;
 use zalor_model::{ConnectionState, State, SyncPhase, Timestamp};
 
 use crate::{icons, theme};
@@ -50,6 +51,37 @@ fn reconnecting_text(retry_at: Timestamp, now: Timestamp) -> String {
         "banners.reconnecting_in",
         &[("s", &((ms + 999) / 1000).to_string())],
     )
+}
+
+/// "Zalo's system will upgrade from 10:00 to 12:00, 24/12/2026", while it is announced.
+fn maintenance_text(state: &State, now: Timestamp) -> Option<String> {
+    let MaintenancePhase::Scheduled { start_ms, end_ms } = state.maintenance().phase(now)? else {
+        return None;
+    };
+    let local = |ms: i64| {
+        chrono::DateTime::from_timestamp_millis(ms).map(|d| d.with_timezone(&chrono::Local))
+    };
+    let (start, end) = (local(start_ms)?, local(end_ms)?);
+    let (day, end_day) = (start.format("%d/%m/%Y"), end.format("%d/%m/%Y"));
+    let (from, to) = (start.format("%H:%M"), end.format("%H:%M"));
+    let span = if start.date_naive() == end.date_naive() {
+        format!("{from} - {to}, {day}")
+    } else {
+        format!("{from}, {day} - {to}, {end_day}")
+    };
+    Some(tf("maintenance.banner", &[("span", &span)]))
+}
+
+fn maintenance_banner(state: &State, now: Timestamp) -> Option<Banner> {
+    let text = maintenance_text(state, now)?;
+    Some(Banner {
+        icon: Some(icons::WARNING_CIRCLE),
+        text: text.clone(),
+        hover: Some(text),
+        tone: Tone::Warn,
+        button: None,
+        close: None,
+    })
 }
 
 fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
@@ -104,6 +136,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
             }),
         }
     }
+    out.extend(maintenance_banner(state, now));
     if let Some(error) = state.last_error()
         && state.terminated() != Some(error)
     {

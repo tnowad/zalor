@@ -59,6 +59,7 @@ mod group_tools;
 mod known;
 mod link;
 mod list_store;
+mod maintenance;
 mod map;
 mod media_cache;
 mod my_profile;
@@ -1701,6 +1702,9 @@ impl<P: Platform> Runner<P> {
         }
         if let Some(live) = &self.live {
             todo::start(live, self.platform.clone(), &session, device.server_hints);
+        }
+        if let Some(live) = &self.live {
+            maintenance::start(live, device.server_hints);
         }
         self.connect_realtime(&session, &device);
     }
