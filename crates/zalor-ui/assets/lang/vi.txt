@@ -2323,6 +2323,7 @@ err.what.unblock_this_person = bỏ chặn người này
 err.polls_group_only = Chỉ nhóm mới có bình chọn.
 err.notes_group_only = Chỉ nhóm mới có ghi chú.
 err.not_signed_in = chưa đăng nhập
+err.group_call_info = Không tải được thông tin nhóm nên chưa gọi cho ai. Hãy thử lại.
 err.no_such_conv = không tìm thấy cuộc trò chuyện
 err.no_message_id = máy chủ không trả về mã tin nhắn
 err.no_call_server = không có máy chủ cuộc gọi nào phản hồi

@@ -386,7 +386,7 @@ impl UiApp {
             return true;
         };
         self.video.sync(ui.ctx(), Some(&call), core.video());
-        let private = self.lock.is_locked() || crate::app_lock_ui::is_locked();
+        let private = self.picture_private(core.state(), &call.conv);
         let call = call_bar::shown(core.state(), call);
         self.video
             .show_picture_in_picture(ui, &call, time_fmt::now(), private);
@@ -395,13 +395,19 @@ impl UiApp {
         true
     }
 
+    /// Whether picture in picture, which opens by itself, keeps the call's picture to itself.
+    pub(super) fn picture_private(&self, state: &State, conv: &ConvId) -> bool {
+        self.lock.is_locked() || crate::app_lock_ui::is_locked() || state.is_hidden(conv)
+    }
+
     /// The call's own small window, while it is popped out.
     pub(super) fn call_window(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
         let Some(call) = core.state().call().cloned() else {
             return;
         };
+        let hidden = core.state().is_hidden(&call.conv);
         let call = call_bar::shown(core.state(), call);
-        match self.video.show_pop_out(ctx, &call, time_fmt::now()) {
+        match self.video.show_pop_out(ctx, &call, time_fmt::now(), hidden) {
             PopOut::Stay => {}
             PopOut::Do(action) => self.call_action(core, action),
             PopOut::Close => {
