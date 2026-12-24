@@ -215,6 +215,9 @@ pub struct UiApp {
     launches: Vec<LaunchIntent>,
     /// The signed-in account of the last frame: what was shared to it does not outlive it.
     account: Option<String>,
+    /// The latest account to be signed in, kept while nobody is: another one gets none of what
+    /// this window holds for it ([`UiApp::forget_previous_account`]).
+    last_account: Option<String>,
     /// Since when files to send have waited with nobody signed in.
     send_files_since: Option<i64>,
     /// A conversation a notification asked for, held while it cannot be opened: the app lock is
@@ -304,6 +307,7 @@ impl UiApp {
             dialog: None,
             launches: Vec::new(),
             account: None,
+            last_account: None,
             send_files_since: None,
             held_open: None,
             send_to: None,
@@ -1013,9 +1017,47 @@ impl UiApp {
             self.drop_send_files();
             self.held_open = None;
         }
+        if let Some(account) = &account
+            && self.last_account.as_ref() != Some(account)
+        {
+            if self.last_account.is_some() {
+                self.forget_previous_account();
+            }
+            self.last_account = Some(account.clone());
+        }
         self.attach.set_account(account.as_deref());
         self.follow_account_prefs(account.as_deref());
         self.account = account;
+    }
+
+    /// What the views hold in memory is the previous account's: unsent text and recent emoji
+    /// in the composer, searches, open forms and lists. Conversation ids repeat across
+    /// accounts (a friend or a group of both), so none of it may stay.
+    fn forget_previous_account(&mut self) {
+        self.conversation = ConversationView::default();
+        self.chat_list = ChatList::default();
+        self.contacts = ContactsView::default();
+        self.info = InfoPanel::default();
+        self.starred = StarredList::default();
+        self.my_docs = MyDocs::default();
+        self.noti = NotiCenter::default();
+        self.todo = crate::todo_ui::TodoUi::default();
+        self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
+        self.tools_ui = crate::tools_menu::ToolsUi::default();
+        self.translate_ui = crate::translate_ui::TranslateUi::default();
+        self.tools = GroupToolsUi::default();
+        self.admin = GroupAdminUi::default();
+        self.invite = GroupInviteUi::default();
+        self.card_actions = crate::card_actions::CardActions::default();
+        self.qr_scan = crate::qr_scan::QrScan::default();
+        self.catalog_ui = crate::catalog_ui::CatalogUi::default();
+        self.vanish = crate::vanish_ui::VanishUi::default();
+        self.my_profile = crate::my_profile_ui::MyProfileUi::default();
+        self.add_members = AddPicker::default();
+        self.settings_page = SettingsState::default();
+        self.pending_jump = None;
+        self.noti_open = false;
+        self.dialog = None;
     }
 
     /// Shows the account's own mutes, quick contacts and the like. What another account muted
@@ -4523,6 +4565,51 @@ mod tests {
         assert!(prefs.mutes.is_muted("u:mine", 0) && !prefs.mutes.is_muted("g:theirs", 0));
         assert!(prefs.translate_allowed.contains("u:mine"));
         assert!(set_commands(&rig).is_empty());
+    }
+
+    /// Text typed and not sent, and a search, stay with the account that typed them, also for
+    /// a conversation both accounts have.
+    #[test]
+    fn unsent_text_does_not_reach_the_next_account() {
+        let mut rig = Rig::new();
+        let mut ui = Headless::new();
+        let conv = ConvId::new("u:both");
+        let open = |rig: &mut Rig, ui: &mut Headless| {
+            rig.events
+                .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                    ConvId::new("u:both"),
+                    ConversationKind::Direct {
+                        peer: UserId::new("both"),
+                    },
+                    "Bạn chung",
+                )]));
+            rig.events.send(ClientEvent::DraftsLoaded(Vec::new()));
+            rig.pump();
+            rig.app
+                .model()
+                .lock()
+                .state_mut()
+                .open_conversation(&ConvId::new("u:both"));
+            for _ in 0..3 {
+                ui.frame(rig, Vec::new());
+            }
+        };
+        rig.signed_in();
+        open(&mut rig, &mut ui);
+        rig.app.model().lock().state_mut().open_conversation(&conv);
+        crate::composer::request_prefill(&ui.ctx, conv.clone(), "riêng của tôi".into());
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        let first = ui.painted(&mut rig);
+        assert!(first.contains_key("riêng của tôi"), "{:?}", first.keys());
+
+        sign_in_as(&mut rig, "other");
+        ui.frame(&mut rig, Vec::new());
+        open(&mut rig, &mut ui);
+        let shown = ui.painted(&mut rig);
+        assert!(shown.contains_key("Bạn chung"), "{:?}", shown.keys());
+        assert!(!shown.contains_key("riêng của tôi"), "{:?}", shown.keys());
     }
 
     /// A friend request raises a desktop notice of its own kind.

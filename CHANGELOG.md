@@ -14,6 +14,9 @@
   call exceptions wait under Settings > Notifications to be claimed, and translation asks again.
 - The sign-in QR code carries a stored trusted-device link only when its account is the one
   signing in again. After signing out, the next QR code links the device anew.
+- Signing in with another account in a running zalor starts with fresh views: unsent text in the
+  composer, recently used emoji, searches and open forms no longer carry over.
+- "Remove other accounts' data" also removes their recent searches.
 
 ## 0.1.1-nightly.20261224
 

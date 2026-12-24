@@ -135,6 +135,13 @@ Set-aside mutes are never taken: a mute is written to the account's server setti
 each account's own list. Set-aside translation consent is never taken either, so zalor asks again
 for each chat. Nothing of these is shown or sent while nobody is signed in.
 
+What the window holds only in memory (unsent text and pictures in the composer, recently used
+emoji, searches, open forms) is dropped when another account signs in.
+
+Kept for the whole computer: the appearance, language, notification, chat, call-device and file
+preferences, the download folder, the window's placement, the device identity and the two
+attachment switches.
+
 ## Notifications
 
 | Setting | Key | Notes |

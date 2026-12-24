@@ -30,13 +30,14 @@ use crate::real::download_index;
 /// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
 const CACHE_PER_ACCOUNT: [&str; 2] = ["search-index", "sticker-store"];
 /// Directories of `<data>` that hold one `<uid>.json` per account and are system data.
-const SYSTEM_PER_ACCOUNT: [&str; 6] = [
+const SYSTEM_PER_ACCOUNT: [&str; 7] = [
     "chat-cache",
     "list-cache",
     "settings-cache",
     "drafts",
     "todo",
     "download-index",
+    "recent-search",
 ];
 
 /// Where zalor keeps things.
@@ -578,6 +579,7 @@ mod tests {
         put(&d.data.join("session.json"), 50);
         put(&d.data.join("drafts").join("me.json"), 20);
         put(&d.data.join("search-index").join("me.json"), 40);
+        put(&d.data.join("recent-search").join("old.json"), 5);
         put(&d.data.join("sticker-store").join("old.json"), 60);
         put(&d.data.join("chat-cache").join("old.json"), 90);
         put(
@@ -611,7 +613,7 @@ mod tests {
         assert_eq!(r.other_account_count, 1);
         assert_eq!(
             r.other_accounts,
-            60 + 90 + 400,
+            60 + 90 + 400 + 5,
             "the old account's files; its keys stay"
         );
         // System: session, drafts, both chat caches' own (me.json is the snapshot), index, e2ee.
@@ -705,8 +707,9 @@ mod tests {
         let d = dirs(&root);
         setup(&d);
         let freed = clear_other_accounts(&d, "me").unwrap();
-        assert_eq!(freed, 60 + 90 + 400);
+        assert_eq!(freed, 60 + 90 + 400 + 5);
         assert!(!d.data.join("chat-cache").join("old.json").exists());
+        assert!(!d.data.join("recent-search").join("old.json").exists());
         assert!(!d.data.join("media").join("old").exists());
         assert!(d.data.join("e2ee").join("old.json").exists());
         assert!(d.data.join("chat-cache").join("me.json").exists());
@@ -744,7 +747,7 @@ mod tests {
             status.outcome,
             Some(StorageOutcome::Cleared {
                 job: StorageJobKind::OtherAccounts,
-                bytes: 550
+                bytes: 555
             })
         );
         assert_eq!(status.report.unwrap().other_account_count, 0);
