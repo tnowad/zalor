@@ -7,7 +7,9 @@ use egui::{Context, RichText, ScrollArea, Ui};
 use zalor_model::{CallLogEntry, CallOutcome, ConvId, State};
 
 use crate::calls::call_text::describe;
+use crate::components::button::Button;
 use crate::components::icon_button::IconButton;
+use crate::components::tabs;
 use crate::i18n::t;
 use crate::tokens::{space, status, text};
 use crate::{icons, modal, theme, time_fmt};
@@ -84,23 +86,17 @@ impl CallHistory {
 
     fn body(&mut self, ui: &mut Ui, state: &State, action: &mut Option<HistoryAction>) {
         let p = theme::palette(ui);
-        ui.horizontal_wrapped(|ui| {
-            for (missed, key) in [(false, "calls.history_all"), (true, "calls.history_missed")] {
-                if ui
-                    .selectable_label(self.missed_only == missed, t(key))
-                    .clicked()
-                {
-                    self.missed_only = missed;
-                }
+        let all = [
+            (false, t("calls.history_all")),
+            (true, t("calls.history_missed")),
+        ];
+        tabs::show(ui, "call-history-tabs", &all, &mut self.missed_only);
+        if let Some(conv) = &self.person {
+            let label = format!("{} {}", icons::X, name_of(state, conv));
+            if Button::secondary(&label).show(ui).clicked() {
+                self.person = None;
             }
-            if let Some(conv) = &self.person {
-                let name = name_of(state, conv);
-                let label = format!("{} {name}", icons::X);
-                if ui.selectable_label(true, label).clicked() {
-                    self.person = None;
-                }
-            }
-        });
+        }
         let now = time_fmt::now();
         let rows: Vec<&CallLogEntry> = self
             .rows
