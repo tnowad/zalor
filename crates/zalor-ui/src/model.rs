@@ -63,6 +63,32 @@ pub trait NoticeSink: Send {
 
     /// A call rings, or stopped ringing.
     fn call(&mut self, _notice: CallNotice, _status: &ShellStatus) {}
+
+    /// The call's tone changed (`None`: silence).
+    fn call_tone(&mut self, _tone: Option<CallTone>) {}
+}
+
+/// What should be heard about the call: a ringtone while one rings us, a ringback tone while
+/// ours rings the other side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallTone {
+    Ringtone { conv: zalor_model::ConvId, group: bool },
+    Ringback,
+}
+
+impl CallTone {
+    /// The tone the model's call asks for.
+    pub fn of(state: &State) -> Option<Self> {
+        let call = state.call()?;
+        match call.phase {
+            zalor_model::CallPhase::Incoming => Some(Self::Ringtone {
+                conv: call.conv.clone(),
+                group: call.group.is_some(),
+            }),
+            zalor_model::CallPhase::Ringing if call.outgoing => Some(Self::Ringback),
+            _ => None,
+        }
+    }
 }
 
 /// The model plus what the model and UI threads share around it.
@@ -443,6 +469,7 @@ impl ModelThread {
             .name("zalor-model".into())
             .spawn(move || {
                 let mut batch = Vec::new();
+                let mut tone = None;
                 loop {
                     let Ok(first) = events.recv() else {
                         model.lock().client_gone = true;
@@ -450,10 +477,11 @@ impl ModelThread {
                         log::debug!("model thread finished");
                         return;
                     };
-                    let (pump, calls, status) = {
+                    let (pump, calls, status, now_tone) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(Some(first), &events, &mut batch);
-                        (pump, core.take_call_notices(), core.status())
+                        let now_tone = CallTone::of(core.state());
+                        (pump, core.take_call_notices(), core.status(), now_tone)
                     };
                     if let Some(sink) = &mut notices {
                         for (notice, status) in batch.drain(..) {
@@ -461,6 +489,12 @@ impl ModelThread {
                         }
                         for notice in calls {
                             sink.call(notice, &status);
+                        }
+                        // A call placed or answered in the window changes the state before
+                        // the client says anything; its next event brings us here.
+                        if now_tone != tone {
+                            tone.clone_from(&now_tone);
+                            sink.call_tone(now_tone);
                         }
                     }
                     batch.clear();

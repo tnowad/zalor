@@ -7,8 +7,8 @@ An Android build of zalor additionally needs the permissions noted per line.
 
 ## A. 1-1 calls
 
-- [ ] Audible ringtone for incoming calls — ❌ — Android loops a ringtone (system or chosen) and vibrates; zalor only raises a notification (its one sound is the message chime, `apps/zalor/src/sound.rs`; `Msg::Call` plays nothing) — S — yes — str_call_ring_tone, str_call_base_on_system_ringtone
-- [ ] Ringback tone while the callee rings — ❌ — zalor shows "Ringing…" silently — S — yes — str_call_ring_back_tone, q8t `prepareRingBackToneFailed`
+- [x] Audible ringtone for incoming calls — ✅ — zalor's own synthesized tone, looped while a call rings (follows the call-notification and sound switches; `apps/zalor/src/ringer.rs`). No ringtone chooser.
+- [x] Ringback tone while the callee rings — ✅ — 425 Hz, 1 s on / 3 s off, while our call rings (`ringer.rs`).
 - [ ] Voice call to video upgrade (ask, peer accepts or declines) — ❌ — button, confirm dialog, 30 s wait for the answer, 60 s for the peer's prompt, refusal and "version unsupported" notices; gated by server flag `enableA2V`. zalor greys the camera button (`call.no_video_switch`). Wire in section H — M — yes — str_call_switch_vi_*, q8t.D1/f/j2, igj case 15, cmd 412 + 421
 - [ ] Hold / resume — ❌ — states ACTIVE / LOCAL_HOLD / REMOTE_HOLD; in-call toggle (`ZmInCallActivity.t1` case 7; no label found, so visibility unconfirmed); an incoming hold mutes this side. Wire in H — S — yes — k5j, cbt.voiceHoldCall/voiceResumeCall, cmd 411/413
 - [ ] Connection quality and reconnect notices — ❌ — excellent/poor indicator, "your / their connection is unstable", "reconnecting", "switching network", video paused on bad link, "call ended: weak network" with Call again — M — yes — incall_quality_*, str_call_unstable_*, str_call_dropcall_button_*, `onCallQualityChanged`
