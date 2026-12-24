@@ -59,7 +59,7 @@ pub struct TopicDraft {
     pub duration: i64,
     pub title: String,
     pub repeat: i64,
-    /// `pinAct`: see [`PIN_NONE`], [`PIN_YES`], [`PIN_KEEP`].
+    /// `pinAct`: see [`PIN_NONE`], [`PIN_YES`], [`PIN_KEEP`](super::PIN_KEEP).
     pub pin_act: i64,
     /// Reminders only: `(repeatRule, onlyMe)`, sent as PC does.
     pub reminder: Option<(String, bool)>,
@@ -372,7 +372,7 @@ pub struct ResponseCounts {
     pub accept_member: i64,
     #[serde(deserialize_with = "lenient_i64")]
     pub reject_member: i64,
-    /// [`EVENT_NONE`], [`EVENT_ACCEPT`] or [`EVENT_REJECT`].
+    /// [`EVENT_NONE`](super::EVENT_NONE), [`EVENT_ACCEPT`](super::EVENT_ACCEPT) or [`EVENT_REJECT`](super::EVENT_REJECT).
     #[serde(deserialize_with = "lenient_i64")]
     pub my_resp: i64,
 }

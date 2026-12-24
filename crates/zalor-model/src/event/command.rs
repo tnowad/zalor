@@ -16,7 +16,7 @@ pub enum Command {
     StartQrLogin,
     CancelQrLogin,
     Logout,
-    /// After [`ClientEvent::SessionExpired`]: forget the stored session (the chat cache stays
+    /// After [`ClientEvent::SessionExpired`](crate::ClientEvent::SessionExpired): forget the stored session (the chat cache stays
     /// until another account signs in) and show a login QR code.
     LogInAgain,
     LoadConversations,
@@ -54,51 +54,51 @@ pub enum Command {
         sticker: StickerInfo,
         source: crate::sticker::StickerSource,
     },
-    /// Load the members of group `conv` (answer: [`ClientEvent::GroupMembersLoaded`]).
+    /// Load the members of group `conv` (answer: [`ClientEvent::GroupMembersLoaded`](crate::ClientEvent::GroupMembersLoaded)).
     LoadGroupMembers {
         conv: ConvId,
     },
-    /// Load the user's sticker packs (answer: [`ClientEvent::StickerPacksLoaded`]).
+    /// Load the user's sticker packs (answer: [`ClientEvent::StickerPacksLoaded`](crate::ClientEvent::StickerPacksLoaded)).
     LoadStickerPacks,
     /// Save the favourite stickers on this computer.
     SetFavoriteStickers(Vec<StickerInfo>),
-    /// Load the sticker store's packs (answer: [`ClientEvent::StickerStoreLoaded`]).
+    /// Load the sticker store's packs (answer: [`ClientEvent::StickerStoreLoaded`](crate::ClientEvent::StickerStoreLoaded)).
     LoadStickerStore,
     /// Add, remove or move one of the account's sticker packs (answer: the new list as
-    /// [`ClientEvent::StickerPacksLoaded`]).
+    /// [`ClientEvent::StickerPacksLoaded`](crate::ClientEvent::StickerPacksLoaded)).
     EditStickerPacks(crate::sticker::PackEdit),
-    /// Load the stickers of `pack` (answer: [`ClientEvent::StickersLoaded`]).
+    /// Load the stickers of `pack` (answer: [`ClientEvent::StickersLoaded`](crate::ClientEvent::StickersLoaded)).
     LoadStickers {
         pack: u64,
     },
-    /// Search stickers by keyword (answer: [`ClientEvent::StickerSearchLoaded`]).
+    /// Search stickers by keyword (answer: [`ClientEvent::StickerSearchLoaded`](crate::ClientEvent::StickerSearchLoaded)).
     SearchStickers {
         keyword: String,
     },
-    /// Load a pack's name and size (answer: [`ClientEvent::StickerPackLoaded`]).
+    /// Load a pack's name and size (answer: [`ClientEvent::StickerPackLoaded`](crate::ClientEvent::StickerPackLoaded)).
     LoadStickerPackInfo {
         id: u64,
     },
-    /// Load one sticker's detail (answer: [`ClientEvent::StickerLoaded`]).
+    /// Load one sticker's detail (answer: [`ClientEvent::StickerLoaded`](crate::ClientEvent::StickerLoaded)).
     LoadSticker {
         cate_id: u64,
         id: u64,
     },
-    /// Load the words stickers are suggested for (answer: [`ClientEvent::SuggestKeywordsLoaded`]).
+    /// Load the words stickers are suggested for (answer: [`ClientEvent::SuggestKeywordsLoaded`](crate::ClientEvent::SuggestKeywordsLoaded)).
     LoadSuggestKeywords,
-    /// Stickers suggested for a typed keyword (answer: [`ClientEvent::StickerSuggestionsLoaded`]).
+    /// Stickers suggested for a typed keyword (answer: [`ClientEvent::StickerSuggestionsLoaded`](crate::ClientEvent::StickerSuggestionsLoaded)).
     SuggestStickers {
         keyword: String,
     },
-    /// Load the user's quick messages (answer: [`ClientEvent::QuickMessagesLoaded`]).
+    /// Load the user's quick messages (answer: [`ClientEvent::QuickMessagesLoaded`](crate::ClientEvent::QuickMessagesLoaded)).
     LoadQuickMessages,
-    /// Create (`id` is `None`) or edit a quick message (answer: [`ClientEvent::QuickMessageChanged`]).
+    /// Create (`id` is `None`) or edit a quick message (answer: [`ClientEvent::QuickMessageChanged`](crate::ClientEvent::QuickMessageChanged)).
     SaveQuickMessage {
         id: Option<u64>,
         keyword: String,
         text: String,
     },
-    /// Delete a quick message (answer: [`ClientEvent::QuickMessageChanged`]).
+    /// Delete a quick message (answer: [`ClientEvent::QuickMessageChanged`](crate::ClientEvent::QuickMessageChanged)).
     DeleteQuickMessage {
         id: u64,
     },
@@ -122,9 +122,9 @@ pub enum Command {
         msg: MsgId,
         emoji: Option<String>,
     },
-    /// Load the pinned messages of `conv` ([`ClientEvent::PinsLoaded`]).
+    /// Load the pinned messages of `conv` ([`ClientEvent::PinsLoaded`](crate::ClientEvent::PinsLoaded)).
     /// Moves the pinned message `msg` of group `conv` above the other pins, for everyone.
-    /// Answered with [`ClientEvent::PinAdded`] or [`ClientEvent::PinFailed`].
+    /// Answered with [`ClientEvent::PinAdded`](crate::ClientEvent::PinAdded) or [`ClientEvent::PinFailed`](crate::ClientEvent::PinFailed).
     PinToTop {
         conv: ConvId,
         msg: MsgId,
@@ -182,25 +182,25 @@ pub enum Command {
     SendTyping {
         conv: ConvId,
     },
-    /// Look up when `user` was last active; the answer is [`ClientEvent::LastOnline`].
+    /// Look up when `user` was last active; the answer is [`ClientEvent::LastOnline`](crate::ClientEvent::LastOnline).
     LoadLastOnline {
         user: UserId,
     },
     /// Download the picture at `url` (with the session's cookies) and answer with
-    /// [`ClientEvent::MediaLoaded`] or [`ClientEvent::MediaFailed`].
+    /// [`ClientEvent::MediaLoaded`](crate::ClientEvent::MediaLoaded) or [`ClientEvent::MediaFailed`](crate::ClientEvent::MediaFailed).
     FetchMedia {
         url: String,
     },
     /// Download `url` (a video, voice message or file) to a temporary file and open it with the
-    /// system's default app. Answered with [`ClientEvent::FileDownloaded`] or
-    /// [`ClientEvent::FileFailed`].
+    /// system's default app. Answered with [`ClientEvent::FileDownloaded`](crate::ClientEvent::FileDownloaded) or
+    /// [`ClientEvent::FileFailed`](crate::ClientEvent::FileFailed).
     OpenFile {
         url: String,
         name: String,
     },
     /// Download the video at `url` to a temporary file for the in-app player, reporting
-    /// [`ClientEvent::VideoProgress`] and ending with [`ClientEvent::VideoReady`] or
-    /// [`ClientEvent::VideoFailed`]. Videos over the player's size cap fail with a reason that
+    /// [`ClientEvent::VideoProgress`](crate::ClientEvent::VideoProgress) and ending with [`ClientEvent::VideoReady`](crate::ClientEvent::VideoReady) or
+    /// [`ClientEvent::VideoFailed`](crate::ClientEvent::VideoFailed). Videos over the player's size cap fail with a reason that
     /// tells the user to open them in the system's player.
     FetchVideo {
         url: String,
@@ -211,7 +211,7 @@ pub enum Command {
         name: String,
     },
     /// Stop the [`Command::OpenFile`], [`Command::SaveFile`] or [`Command::FetchVideo`] download
-    /// of `url` and delete what arrived. Answered with [`ClientEvent::FileCancelled`].
+    /// of `url` and delete what arrived. Answered with [`ClientEvent::FileCancelled`](crate::ClientEvent::FileCancelled).
     CancelDownload {
         url: String,
     },
@@ -242,7 +242,7 @@ pub enum Command {
     /// Read or set the disappearing-message time ([`crate::vanish`]); send a change through
     /// [`crate::State::set_conv_ttl`].
     Vanish(crate::vanish::VanishCommand),
-    /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`]).
+    /// Turn end-to-end encryption off with a contact ([`ClientEvent::E2eeDowngradeOffer`](crate::ClientEvent::E2eeDowngradeOffer)).
     DisableE2ee(ConvId),
     /// Sign in with a phone number and password ([`crate::password_login`]).
     Password(crate::password_login::PasswordCommand),
@@ -257,13 +257,13 @@ pub enum Command {
     /// Auto-reply rules.
     AutoReply(crate::auto_reply::AutoReplyCommand),
     /// Create a group (the chat list's "New group"). Answered with
-    /// [`ClientEvent::GroupCreated`] or [`ClientEvent::Error`].
+    /// [`ClientEvent::GroupCreated`](crate::ClientEvent::GroupCreated) or [`ClientEvent::Error`](crate::ClientEvent::Error).
     CreateGroup(NewGroup),
     /// A chat-list action: pin, mark unread, archive, hide, delete, labels
     /// ([`crate::list_actions`]).
     List(crate::list_actions::ListCommand),
     /// Forward message `msg` of `conv` to each conversation of `targets`, then send `note` (if
-    /// any) as a text message to each. Answered with [`ClientEvent::Forwarded`].
+    /// any) as a text message to each. Answered with [`ClientEvent::Forwarded`](crate::ClientEvent::Forwarded).
     /// `drop_caption` sends a photo or video without its caption.
     Forward {
         conv: ConvId,
@@ -274,7 +274,7 @@ pub enum Command {
     },
     /// Forward the messages `msgs` of `conv` (oldest first) to each conversation of
     /// `targets`, one forward per message, then send `note` once to each. Answered with
-    /// [`ClientEvent::Forwarded`].
+    /// [`ClientEvent::Forwarded`](crate::ClientEvent::Forwarded).
     ForwardMany {
         conv: ConvId,
         msgs: Vec<MsgId>,
@@ -284,22 +284,22 @@ pub enum Command {
     },
     /// Recall (delete for everyone) the own messages `msgs` of `conv`: one message goes
     /// through `undo`, several through `multi_undo`. Each one that worked is answered with
-    /// [`ClientEvent::MessageRecalled`], a failure with [`ClientEvent::RecallFailed`].
+    /// [`ClientEvent::MessageRecalled`](crate::ClientEvent::MessageRecalled), a failure with [`ClientEvent::RecallFailed`](crate::ClientEvent::RecallFailed).
     Recall {
         conv: ConvId,
         msgs: Vec<MsgId>,
     },
     /// Delete message `msg` of `conv`. `only_me` removes it for this account only ("delete for
-    /// me", answered with [`ClientEvent::MessageDeleted`]); otherwise a group admin deletes
+    /// me", answered with [`ClientEvent::MessageDeleted`](crate::ClientEvent::MessageDeleted)); otherwise a group admin deletes
     /// another member's message for everyone (a recall is a separate action), answered with
-    /// [`ClientEvent::MessageRecalled`]. A failure is [`ClientEvent::DeleteFailed`].
+    /// [`ClientEvent::MessageRecalled`](crate::ClientEvent::MessageRecalled). A failure is [`ClientEvent::DeleteFailed`](crate::ClientEvent::DeleteFailed).
     DeleteMessage {
         conv: ConvId,
         msg: MsgId,
         only_me: bool,
     },
-    /// Add `users` to group `conv`. Answered with [`ClientEvent::MembersAdded`] or
-    /// [`ClientEvent::Error`].
+    /// Add `users` to group `conv`. Answered with [`ClientEvent::MembersAdded`](crate::ClientEvent::MembersAdded) or
+    /// [`ClientEvent::Error`](crate::ClientEvent::Error).
     AddMembers {
         conv: ConvId,
         users: Vec<UserId>,

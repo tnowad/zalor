@@ -37,7 +37,7 @@ zalo_redact::redacted_debug!(struct PollSettings { allow_multi_choices, allow_ad
 /// `group_id, question, options, expired_time, pinAct (bool),
 /// allow_multi_choices, allow_add_new_option, is_hide_vote_preview,
 /// is_anonymous, poll_type, src, imei`. PC pins the poll with a separate
-/// [`PinTopic`] after the create succeeds when `pinAct` is set.
+/// [`PinTopic`](super::PinTopic) after the create succeeds when `pinAct` is set.
 #[derive(Clone, PartialEq, Eq)]
 pub struct CreatePoll {
     pub group_id: String,
@@ -231,7 +231,7 @@ impl ApiCall for SharePoll {
 }
 
 /// A poll (`poll/create`, `poll/detail`, `board/list` items of type
-/// [`BOARD_POLL`]).
+/// [`BOARD_POLL`](super::BOARD_POLL)).
 #[allow(clippy::struct_excessive_bools, reason = "mirrors the wire shape")]
 #[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]

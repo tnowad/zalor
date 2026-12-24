@@ -136,7 +136,7 @@ impl RelaySession {
     }
 
     /// Ask the peer for a key frame of its video (PLI on the video RTCP
-    /// channel), at most once per [`RelayConfig::pli_min_gap`]. Returns
+    /// channel), at most once per [`RelayConfig::pli_min_gap`](crate::relay::RelayConfig::pli_min_gap). Returns
     /// whether one went out.
     pub fn request_key_frame(&mut self, now: Instant) -> bool {
         if self.state != State::Started {

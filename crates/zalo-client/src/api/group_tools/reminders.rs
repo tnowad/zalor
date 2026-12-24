@@ -34,7 +34,7 @@ pub const REMINDER_PAGE: i64 = 99;
 /// Params: `{objectData: json<{group_id, board_type:1, page, count, last_id:0,
 /// last_type:0}>, imei}` (**verified**, capture `web-1`, count 99). `data` is
 /// a JSON string of a list; an empty list comes as `error_code` -1
-/// ([`is_empty_list`]).
+/// ([`is_empty_list`](super::is_empty_list)).
 #[derive(Clone, PartialEq, Eq)]
 pub struct ListGroupReminders {
     pub group_id: String,
@@ -291,7 +291,7 @@ impl ApiCall for RemoveUserReminder {
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `POST {group_board}/api/board/topic/updateEventResponse` (12087): join
-/// (`type` [`EVENT_ACCEPT`]) or decline ([`EVENT_REJECT`]) a group reminder.
+/// (`type` [`EVENT_ACCEPT`](super::EVENT_ACCEPT)) or decline ([`EVENT_REJECT`](super::EVENT_REJECT)) a group reminder.
 /// Params: `{grid, type, eventId, imei}`.
 #[derive(Clone, PartialEq, Eq)]
 pub struct RespondReminder {

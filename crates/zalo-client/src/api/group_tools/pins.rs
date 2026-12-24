@@ -48,7 +48,7 @@ pub struct PinTopics {
     pub group_id: NumStr,
     #[serde(deserialize_with = "lenient_i64")]
     pub board_version: i64,
-    /// Pinned topics: bare [`Topic`]s (verified live). A pinned poll's `id` is the
+    /// Pinned topics: bare [`Topic`](super::Topic)s (verified live). A pinned poll's `id` is the
     /// topic id; the poll id is `params.pollId`.
     pub items: Vec<Value>,
     #[serde(flatten)]
@@ -60,7 +60,7 @@ zalo_redact::redacted_debug!(struct PinTopics { pin_limit, board_version });
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `GET {group_board}/api/board/pinv2` (12004): `{grid, topicId, type}` (no
-/// `imei`). Pins a topic ([`TOPIC_TEXT`] note, [`TOPIC_POLL`] poll, ...) to
+/// `imei`). Pins a topic ([`TOPIC_TEXT`](super::TOPIC_TEXT) note, [`TOPIC_POLL`](super::TOPIC_POLL) poll, ...) to
 /// the top of the group.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PinTopic {

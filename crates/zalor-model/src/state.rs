@@ -312,12 +312,12 @@ impl State {
     }
 
     /// Why the connection ended for good, until the next connection or login
-    /// ([`ClientEvent::Terminated`]).
+    /// ([`ClientEvent::Terminated`](crate::ClientEvent::Terminated)).
     pub fn terminated(&self) -> Option<&str> {
         self.terminated.as_deref()
     }
 
-    /// Whether the server ended the session ([`ClientEvent::SessionExpired`]) and the user still
+    /// Whether the server ended the session ([`ClientEvent::SessionExpired`](crate::ClientEvent::SessionExpired)) and the user still
     /// has to log in again ([`Self::log_in_again`]).
     pub fn session_expired(&self) -> bool {
         self.session_expired

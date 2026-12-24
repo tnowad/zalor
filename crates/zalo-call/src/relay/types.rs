@@ -26,7 +26,7 @@ pub struct RelayConfig {
     /// control was lost (50 = one second of 20 ms frames).
     pub early_audio_stream: u32,
     /// Send RTCP feedback (transport-cc, reports, NACK). Key frame requests
-    /// ([`RelaySession::request_key_frame`]) go out either way.
+    /// ([`RelaySession::request_key_frame`](crate::relay::RelaySession::request_key_frame)) go out either way.
     pub rtcp: bool,
     /// Transport-cc feedback period.
     pub twcc_interval: Duration,
@@ -161,10 +161,10 @@ pub struct RelayStats {
 /// Where an SRTP key candidate comes from (the source, never the bytes).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum KeySource {
-    /// [`MediaParams::sess_id`]: the 401 `sessId` (caller) or the `request`
+    /// [`MediaParams::sess_id`](crate::call::MediaParams::sess_id): the 401 `sessId` (caller) or the `request`
     /// control's `session` (callee).
     Session,
-    /// [`MediaParams::alt_sess_ids`]`[i]` (callee: `request.params.sessId`).
+    /// [`MediaParams::alt_sess_ids`](crate::call::MediaParams::alt_sess_ids)`[i]` (callee: `request.params.sessId`).
     AltSession(usize),
     /// `zrtc_config.srtpKey`.
     SrtpKey,
