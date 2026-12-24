@@ -819,39 +819,42 @@ impl UiApp {
             self.run_launches(ui.ctx(), &mut core);
         }
         self.tidy_sent(ui.ctx(), &mut core);
-        self.load_account_settings(&mut core);
-        let fetches = media::after_frame(ui.ctx(), core.state_mut());
+        self.after_screen(ui.ctx(), &mut core);
+        self.popouts.show_main_for_dialogs(ui.ctx());
+        drop(core);
+        self.end_frame(ui, started, lock_wait);
+    }
+
+    /// What follows a drawn screen: what it asked for, and what it changed.
+    fn after_screen(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        self.load_account_settings(core);
+        let fetches = media::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
+        let fetches = crate::voice::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
+        let fetches = crate::sticker_view::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        self.push_chat_prefs(ui.ctx());
+        self.push_chat_prefs(ctx);
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
-        if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
+        if let Some(mode) = crate::composer::take_sheet_paste(ctx) {
             self.app_prefs.sheet_paste = mode;
         }
-        crate::composer::set_sheet_paste(ui.ctx(), self.app_prefs.sheet_paste);
-        let keys = self.media.frame(
-            ui.ctx(),
-            core.state_mut(),
-            self.app_prefs.pause_media_in_calls,
-        );
+        crate::composer::set_sheet_paste(ctx, self.app_prefs.sheet_paste);
+        let keys = self
+            .media
+            .frame(ctx, core.state_mut(), self.app_prefs.pause_media_in_calls);
         core.dispatch_all(keys);
         let widgets = crate::widget_card::revision();
         let fetches = crate::widget_card::after_frame(core.state_mut());
         if widgets != crate::widget_card::revision() {
             // A card's layout arrived: the rows with its fallback are measured again.
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
         core.dispatch_all(fetches);
         if let Some(sheet) = core.state_mut().take_emoji_sheet() {
-            crate::emoji_art::install(ui.ctx(), sheet);
+            crate::emoji_art::install(ctx, sheet);
         }
-        self.popouts.show_main_for_dialogs(ui.ctx());
-        drop(core);
-        self.end_frame(ui, started, lock_wait);
     }
 
     /// What waits for an owner; `history` is whether imported messages do.
