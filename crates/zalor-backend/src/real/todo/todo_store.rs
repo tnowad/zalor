@@ -35,7 +35,7 @@ const BLOCK_STEPS_MS: [i64; 5] = [120_000, 240_000, 480_000, 960_000, 1_920_000]
 const BLOCK_JITTER: f64 = 0.3;
 
 /// `<root>/todo/<uid>.json`; `None` for a uid that is not a plain id (never a path).
-fn path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join(DIR).join(format!("{uid}.json")))
 }
@@ -206,15 +206,6 @@ pub(in crate::real) fn save(root: &Path, uid: &str, stored: &Stored) {
     }
 }
 
-pub(in crate::real) fn remove(root: &Path, uid: &str) {
-    if let Some(path) = path(root, uid)
-        && let Err(e) = fs::remove_file(&path)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove the to-do cache {}: {e}", path.display());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -358,7 +349,7 @@ mod tests {
         save(&dir, "1", &s);
         assert_eq!(load(&dir, "1"), s);
         assert_eq!(load(&dir, "2"), Stored::default());
-        remove(&dir, "1");
+        std::fs::remove_file(path(&dir, "1").unwrap()).unwrap();
         assert_eq!(load(&dir, "1"), Stored::default());
         let _ = fs::remove_dir_all(&dir);
     }

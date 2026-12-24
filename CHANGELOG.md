@@ -14,6 +14,33 @@
 - Accepting a call from its notification while zalor is locked answers only after unlocking.
 - A reply typed on a desktop notification while zalor is locked now says that it was not sent.
 - Android: a voice recording releases the microphone as soon as the app goes to the background.
+- Locking zalor while its window is in the tray pauses a voice preview that is playing.
+- Signing out, also after the session has expired, removes the account's files, the picture cache
+  and temporary copies of videos and files. The encryption key store is kept.
+- An expired session can be logged out from its prompt.
+- Imported history is shown only to the account that imported it.
+- Temporary copies of videos and files are private to the running app, not in the shared temporary
+  directory.
+
+### Accounts sharing a computer
+- Saved bank accounts belong to the account that saved them. Those saved by an earlier version,
+  with the quick contacts, muted callers and mute exceptions, are set aside; the signed-in account
+  is asked once whether they are its own, seeing only the bank and last digits. Settings > Data &
+  storage can take them back or delete them.
+- Export holds the signed-in account's data only. Restore takes only that account's part of a
+  backup, also of one made by an earlier version, and says what it left out.
+- Mutes, muted callers, mute exceptions, quick contacts and the chats allowed to be translated
+  are kept per account. One account's mutes are no longer shown to, or written to the server for,
+  another account. With one account on the computer the muted chats move to it. Translation asks
+  again in each chat.
+- The sign-in QR code carries a stored trusted-device link only when its account is the one
+  signing in again. After signing out, the next QR code links the device anew.
+- Signing in with another account in a running zalor starts with fresh views: unsent text in the
+  composer, recently used emoji, searches and open forms no longer carry over.
+- "Remove other accounts' data" also removes their saved bank accounts, preferences, imported and
+  synced history and recent searches, and says so.
+- Restoring a backup no longer takes a chat cache or imported history that is named for the
+  signed-in account but holds another's.
 
 ## 0.1.1-nightly.20261224.1
 

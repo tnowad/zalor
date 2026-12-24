@@ -190,6 +190,18 @@ pub struct AppLock {
     toast: Toast,
 }
 
+/// The "Do you want to log out?" question, of the lock screen and the expired-session prompt.
+pub(crate) fn confirm_logout(ctx: &egui::Context, id: &str) -> Option<Choice> {
+    ConfirmDialog::new(id, t("applock.logout"), t("applock.logout_yes"))
+        .cancel_label(t("applock.logout_no"))
+        .width(360.0)
+        .danger()
+        .show(ctx, |ui| {
+            ui.label(t("applock.logout_confirm"));
+        })
+        .0
+}
+
 impl AppLock {
     /// At start a stored passcode locks the window (`_initAppLock(!0, 0)`) as soon as the account
     /// it belongs to is known; until then the window is covered.
@@ -418,15 +430,7 @@ impl AppLock {
                 finger_scroll(ui, &scrolled);
             });
         if self.logout_confirm {
-            let id = "zalor-lock-logout-confirm";
-            let (choice, ()) = ConfirmDialog::new(id, t("applock.logout"), t("applock.logout_yes"))
-                .cancel_label(t("applock.logout_no"))
-                .width(360.0)
-                .danger()
-                .show(ui.ctx(), |ui| {
-                    ui.label(t("applock.logout_confirm"));
-                });
-            match choice {
+            match confirm_logout(ui.ctx(), "zalor-lock-logout-confirm") {
                 Some(Choice::Confirm) => {
                     self.logout_confirm = false;
                     action = Some(LockAction::Logout);

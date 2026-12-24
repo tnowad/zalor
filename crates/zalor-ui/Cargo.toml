@@ -99,6 +99,7 @@ android-native-activity = ["eframe/android-native-activity"]
 android-game-activity = ["eframe/android-game-activity"]
 
 [dev-dependencies]
+tempfile = "3.27"
 qrcode.workspace = true
 zalor-video = { workspace = true, features = ["testing"] }
 

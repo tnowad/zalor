@@ -110,6 +110,12 @@ impl SyncIdentity {
         Self::load_or_create(Self::default_path()?, uid)
     }
 
+    /// The account the key at `path` belongs to; `None` when the file does not say.
+    pub fn owner(path: &Path) -> Option<String> {
+        let bytes = fs::read(path).ok()?;
+        Some(serde_json::from_slice::<IdentityFile>(&bytes).ok()?.uid)
+    }
+
     /// Deletes the file at `path` (logout). A missing file is fine.
     pub fn remove(path: &Path) -> Result<()> {
         match fs::remove_file(path) {

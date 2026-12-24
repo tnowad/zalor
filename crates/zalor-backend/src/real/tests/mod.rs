@@ -121,6 +121,12 @@ fn stored_session(device: &DeviceId) -> Session {
     }
 }
 
+/// A file in the data directory naming the folder the user chose to save files to.
+const SAVE_DIR_FILE: &str = "save-dir";
+
+/// While this file is in the data directory, sign-out waits before the account's files.
+const HOLD_FILE: &str = "hold-sign-out";
+
 struct TestPlatform {
     store: Arc<Mutex<Option<Session>>>,
     /// How often the stored session was cleared.
@@ -176,7 +182,28 @@ impl Platform for TestPlatform {
         self.queues.clone()
     }
 
-    fn clear_queue_store(&self) {}
+    fn clear_queue_store(&self, uid: Option<&str>) {
+        if let Some(uid) = uid {
+            let _ = std::fs::remove_file(self.sync_root.join("queues").join(format!("{uid}.json")));
+        }
+    }
+
+    fn cache_dir(&self) -> Option<PathBuf> {
+        Some(self.sync_root.join("cache"))
+    }
+
+    fn handoff_dirs(&self) -> Vec<PathBuf> {
+        // A test keeps the removal half way while this file exists.
+        let deadline = Instant::now() + WAIT;
+        while self.sync_root.join(HOLD_FILE).exists() && Instant::now() < deadline {
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        vec![self.sync_root.join("shared-out")]
+    }
+
+    fn reminder_dir(&self) -> Option<PathBuf> {
+        Some(self.sync_root.join("runtime"))
+    }
 
     fn sync_root(&self) -> zalo_client::Result<PathBuf> {
         Ok(self.sync_root.clone())
@@ -186,6 +213,10 @@ impl Platform for TestPlatform {
         QrOptions {
             poll_delay: Duration::from_millis(1),
             server_hints: device.server_hints,
+            // Used only where the server turns device linking on.
+            trust_store: Some(Arc::new(zalo_client::login::trust::TrustStore::open(
+                self.sync_root.join("trust.json"),
+            ))),
             ..QrOptions::default()
         }
     }
@@ -199,7 +230,11 @@ impl Platform for TestPlatform {
     }
 
     fn downloads_dir(&self) -> Option<PathBuf> {
-        Some(self.sync_root.join("Downloads"))
+        let chosen = std::fs::read_to_string(self.sync_root.join(SAVE_DIR_FILE));
+        Some(
+            self.sync_root
+                .join(chosen.as_deref().unwrap_or("Downloads")),
+        )
     }
 
     fn open_dir(&self) -> PathBuf {
@@ -592,7 +627,9 @@ mod message_actions;
 mod password_login;
 mod profile_social;
 mod reactions;
+mod relink;
 mod row_sync;
+mod sign_out;
 mod startup;
 mod sync;
 mod versions;

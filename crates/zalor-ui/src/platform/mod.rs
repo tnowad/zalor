@@ -17,6 +17,7 @@ pub(crate) mod files;
 pub(crate) mod ime_bridge;
 pub(crate) mod keyboard;
 pub(crate) mod platform_call;
+pub(crate) mod private_file;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) mod web_back;
 
@@ -31,8 +32,6 @@ pub use crate::attach::pick::PickKind;
 
 /// The longest text taken from another app's share, in characters; the rest is dropped.
 pub const MAX_SHARED_TEXT: usize = 10_000;
-/// The longest file name made from another app's, in bytes (file systems stop at 255).
-const MAX_NAME_BYTES: usize = 200;
 /// The largest picture taken from the keyboard, in bytes.
 pub const MAX_PASTED_IMAGE_BYTES: usize = 25 * 1024 * 1024;
 /// The largest side of a pasted picture, in pixels.
@@ -394,7 +393,6 @@ pub fn safe_file_name(display: &str, extension: &str) -> String {
         .rsplit(['/', '\\'])
         .find(|part| !part.is_empty())
         .unwrap_or_default();
-    // `disk_name` cuts a long name at its end: the extension is put aside first.
     let (stem, own) = match base.rsplit_once('.') {
         Some((stem, ext))
             if !stem.is_empty()
@@ -415,18 +413,16 @@ pub fn safe_file_name(display: &str, extension: &str) -> String {
     } else {
         own
     };
-    let suffix = if extension.is_empty() {
-        String::new()
+    // Control characters stay: `disk_name` marks where they were.
+    let stem = stem.trim_matches(|c: char| c == '.' || (c.is_whitespace() && !c.is_control()));
+    let stem = if stem.is_empty() { "download" } else { stem };
+    // `disk_name` shortens a long name between characters as a reader sees them, keeping the
+    // extension, so it is given the whole name.
+    if extension.is_empty() {
+        zalor_model::storage::disk_name(stem)
     } else {
-        format!(".{extension}")
-    };
-    let mut stem = zalor_model::storage::disk_name(stem);
-    let mut end = (MAX_NAME_BYTES - suffix.len()).min(stem.len());
-    while !stem.is_char_boundary(end) {
-        end -= 1;
+        zalor_model::storage::disk_name(&format!("{stem}.{extension}"))
     }
-    stem.truncate(end);
-    format!("{stem}{suffix}")
 }
 
 /// Shared text, trimmed and capped; `None` when nothing is left.

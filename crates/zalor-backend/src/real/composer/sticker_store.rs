@@ -173,7 +173,7 @@ impl StickerStore {
 }
 
 /// `<root>/sticker-store/<uid>.json`; `None` for a uid that is not a plain id.
-fn path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join("sticker-store").join(format!("{uid}.json")))
 }
@@ -196,13 +196,6 @@ pub fn save(root: &Path, uid: &str, store: &StickerStore) {
         });
     if let Err(e) = result {
         log::warn!("cannot write the sticker store {}: {e}", path.display());
-    }
-}
-
-/// Removes the account's store (sign-out).
-pub fn remove(root: &Path, uid: &str) {
-    if let Some(p) = path(root, uid) {
-        let _ = std::fs::remove_file(p);
     }
 }
 
@@ -355,7 +348,7 @@ mod tests {
         assert_eq!(load(dir.path(), "1"), s);
         assert_eq!(load(dir.path(), "2"), StickerStore::default());
         assert_eq!(load(dir.path(), "../x"), StickerStore::default());
-        remove(dir.path(), "1");
+        std::fs::remove_file(path(dir.path(), "1").unwrap()).unwrap();
         assert_eq!(load(dir.path(), "1"), StickerStore::default());
     }
 

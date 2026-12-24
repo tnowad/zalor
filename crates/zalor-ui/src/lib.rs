@@ -36,12 +36,15 @@ mod ui_guard_tests;
 mod ui_tests;
 
 // Public modules keep their paths.
+pub use account::account_prefs;
 pub use account::app_lock_ui;
 pub use app::shortcuts;
 pub use calls::call_devices_ui;
 pub use chat_prefs::ChatPrefs;
 pub use messages::expired_ui;
 pub use msg_menu::set_double_click_reply;
+#[cfg(not(target_arch = "wasm32"))]
+pub use platform::files::calendar_dir;
 #[cfg(not(target_arch = "wasm32"))]
 pub use platform::files::uri::path_from_uri;
 pub use settings::app_prefs;
@@ -58,7 +61,7 @@ pub use style::zalo_icons;
 
 // Every module is also named at the crate root (`crate::chat_list`), wherever its folder is.
 use account::{
-    account_security_ui, catalog_ui, login, my_profile_ui, password_ui, profile_media_ui,
+    account_security_ui, catalog_ui, login, my_profile_ui, ownerless, password_ui, profile_media_ui,
 };
 use app::{frame_stats, lifecycle, model, window_state, wiring};
 use calls::{call_bar, call_problem, call_text, group_call_add, video_view};
@@ -88,7 +91,7 @@ use platform::ime_bridge;
 use platform::web_back;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};
-use platform::{keyboard, platform_call};
+use platform::{keyboard, platform_call, private_file};
 use search::{recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
     autoreply_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui, privacy_ui,
@@ -105,11 +108,12 @@ use style::{brand, input_mode, layout, modal, swipe, texture, tokens, widgets};
 #[cfg(test)]
 use ui_tests::{perf_tests, responsive_tests, snapshot_tests};
 
+pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
 pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
-pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
+pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;

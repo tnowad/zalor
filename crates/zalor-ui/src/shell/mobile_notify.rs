@@ -3,7 +3,7 @@
 //! "background delivery" switch and the settings the rules need between runs. The Java and JNI
 //! half is `apps/zalor-android`. It lives here so it is tested on the desktop.
 
-use std::collections::{BTreeMap, BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
@@ -11,9 +11,10 @@ use std::time::{Duration, Instant};
 use serde::{Deserialize, Serialize};
 use zalor_model::{ConvId, MuteUpdate};
 
+use crate::account_prefs::AccountPrefs;
 use crate::app_prefs::{AppPrefs, NotifyPrefs, ThemeChoice};
 use crate::i18n::Lang;
-use crate::mute::{ExceptionList, MuteList};
+use crate::mute::MuteList;
 use crate::notify_rules::{Toast, newly_read};
 use crate::shell::MessageNotice;
 
@@ -59,11 +60,16 @@ pub struct StoredPrefs {
     pub theme: ThemeChoice,
     pub language: String,
     pub notify: NotifyPrefs,
-    pub mutes: MuteList,
-    pub mute_exceptions: ExceptionList,
-    pub muted_callers: BTreeSet<String>,
-    pub mutes_synced: bool,
+    /// Every account's mutes and the like, kept in files of their own
+    /// ([`crate::account_prefs`]).
+    #[serde(skip)]
+    pub accounts: BTreeMap<String, AccountPrefs>,
+    #[serde(skip)]
+    pub unowned: Option<AccountPrefs>,
     pub app_lock: zalor_model::app_lock::LockStore,
+    /// What else the file holds is written back: what has not moved yet is not lost.
+    #[serde(flatten)]
+    pub extra: serde_json::Map<String, serde_json::Value>,
 }
 
 impl StoredPrefs {
@@ -76,11 +82,10 @@ impl StoredPrefs {
                 .map(|l| l.code().to_owned())
                 .unwrap_or_default(),
             notify: prefs.notify,
-            mutes: (*prefs.mutes).clone(),
-            mute_exceptions: (*prefs.mute_exceptions).clone(),
-            muted_callers: (*prefs.muted_callers).clone(),
-            mutes_synced: prefs.mutes_synced,
+            accounts: prefs.all_accounts(),
+            unowned: prefs.unowned.as_deref().cloned(),
             app_lock: (*prefs.app_lock).clone(),
+            extra: serde_json::Map::new(),
         }
     }
 
@@ -89,10 +94,8 @@ impl StoredPrefs {
             theme: self.theme,
             language: Lang::from_code(&self.language),
             notify: self.notify,
-            mutes: Arc::new(self.mutes.clone()),
-            mute_exceptions: Arc::new(self.mute_exceptions.clone()),
-            muted_callers: Arc::new(self.muted_callers.clone()),
-            mutes_synced: self.mutes_synced,
+            accounts: Arc::new(self.accounts.clone()),
+            unowned: self.unowned.clone().map(Arc::new),
             app_lock: Arc::new(self.app_lock.clone()),
             ..AppPrefs::default()
         }
@@ -442,15 +445,24 @@ mod tests {
 
     #[test]
     fn stored_prefs_round_trip() {
-        let mut prefs = AppPrefs::default();
+        let mut prefs = AppPrefs {
+            account: Some("1".into()),
+            ..AppPrefs::default()
+        };
         prefs.notify.preview = false;
         prefs.language = Some(Lang::Vi);
         Arc::make_mut(&mut prefs.mutes).mute("a", i64::MAX);
         let stored = StoredPrefs::from_prefs(&prefs, false);
         let json = serde_json::to_string(&stored).unwrap();
-        let back: StoredPrefs = serde_json::from_str(&json).unwrap();
+        // The account's part is kept in its own file, not here.
+        assert!(!json.contains("mutes"), "{json}");
+        let mut back: StoredPrefs = serde_json::from_str(&json).unwrap();
+        back.accounts.clone_from(&stored.accounts);
         assert!(back == stored && back.background_off);
-        assert_eq!(back.to_prefs(), prefs);
+        let mut shown = back.to_prefs();
+        assert!(shown.mutes.is_empty(), "nobody is signed in");
+        shown.switch_account(Some("1"));
+        assert_eq!(shown, prefs);
         // A missing file or field keeps delivery on.
         let empty: StoredPrefs = serde_json::from_str("{}").unwrap();
         assert!(!empty.background_off && empty.notify.enabled);

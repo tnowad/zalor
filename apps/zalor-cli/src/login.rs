@@ -1,6 +1,7 @@
 //! `zalor login`: the QR flow over the real codecs, and its `--dry-run`.
 
 use std::fmt::Write as _;
+use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use anyhow::{Context as _, bail};
@@ -9,7 +10,7 @@ use zalo_client::http::{HttpRequest, HttpResponse, Method, TransportError};
 use zalo_client::imei::{DeviceStatus, default_user_agent, host_name};
 use zalo_client::login::qr::{QrEvent, QrLogin, QrOptions, QrOutcome};
 use zalo_client::login::trust::TrustStore;
-use zalo_client::session::default_store;
+use zalo_client::session::{FileSessionStore, data_dir, default_store};
 use zalo_client::{
     ApiClient, ClientInfo, CookieJar, DeviceId, EncodedParams, HostMap, LoginCodecs, ParamCodec,
     Params, ReqwestTransport, SignedPlainCodec, Transport,
@@ -33,12 +34,14 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
             }
         }
     };
-    let opts = QrOptions {
-        self_g: u8::from(args.qr_payload),
-        server_hints: device.server_hints,
-        trust_store,
-        ..QrOptions::default()
+    // A dry run reads nothing of this computer's.
+    let previous = if args.dry_run {
+        None
+    } else {
+        FileSessionStore::at_default_path().ok()
     };
+    let previous = previous.and_then(|store| store.stored_uid());
+    let opts = options(args, &device, trust_store, previous.clone());
     if args.dry_run {
         print!("{}", dry_run_report(info, &device.user_agent, opts).await?);
         return Ok(());
@@ -73,6 +76,10 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     }
     let session = result.session;
     let uid = session.uid.clone();
+    // Before the stored session is replaced, which is a trace of the account it was for.
+    if let Err(e) = data_dir().and_then(|root| note_accounts(&root, previous.as_deref(), &uid)) {
+        eprintln!("warning: could not note the account: {e}");
+    }
     tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         default_store()?.save(&session)?;
         Ok(())
@@ -82,6 +89,29 @@ pub async fn run(args: &LoginArgs) -> anyhow::Result<()> {
     .context("saving the session")?;
     println!("Logged in as uid {uid}. Session saved.");
     Ok(())
+}
+
+/// The options of a login. `previous`, the account of a stored session, is who is expected to
+/// sign in again: only its trusted-device link may be put in the QR code.
+fn options(
+    args: &LoginArgs,
+    device: &DeviceId,
+    trust_store: Option<Arc<TrustStore>>,
+    previous: Option<String>,
+) -> QrOptions {
+    QrOptions {
+        self_g: u8::from(args.qr_payload),
+        server_hints: device.server_hints,
+        trust_store,
+        expected_uid: previous,
+        ..QrOptions::default()
+    }
+}
+
+/// Keeps in the data directory `root` that both accounts have been on this computer
+/// ([`zalo_client::accounts`]).
+fn note_accounts(root: &Path, previous: Option<&str>, uid: &str) -> zalo_client::Result<()> {
+    zalo_client::accounts::remember_accounts(root, previous.into_iter().chain([uid]))
 }
 
 fn on_event(event: &QrEvent, light_terminal: bool) {
@@ -288,6 +318,37 @@ mod tests {
     use super::*;
 
     const IMEI: &str = "6c1f0b4e-3b1a-4d2e-9f00-1234567890ab-e46d793d3452b8cf74f4f732629a5f61";
+
+    #[test]
+    #[expect(
+        clippy::default_trait_access,
+        reason = "the hints' type is not exported"
+    )]
+    fn a_stored_session_says_who_is_expected_and_both_accounts_are_noted() {
+        let args = LoginArgs {
+            zpw_type: 25,
+            user_agent: None,
+            qr_payload: false,
+            light_terminal: false,
+            dry_run: false,
+        };
+        let device = DeviceId {
+            imei: IMEI.into(),
+            computer_name: "box".into(),
+            user_agent: default_user_agent(25),
+            server_hints: Default::default(),
+        };
+        let again = options(&args, &device, None, Some("111".into()));
+        assert_eq!(again.expected_uid.as_deref(), Some("111"));
+        assert_eq!(options(&args, &device, None, None).expected_uid, None);
+
+        let dir = std::env::temp_dir().join(format!("zalor-cli-login-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        note_accounts(&dir, Some("111"), "222").unwrap();
+        let known = zalo_client::accounts::known_accounts(&dir);
+        assert_eq!(known.iter().collect::<Vec<_>>(), ["111", "222"]);
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[tokio::test]
     async fn dry_run_shows_both_requests_without_the_imei() {

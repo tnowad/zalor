@@ -13,7 +13,7 @@ use std::path::{Path, PathBuf};
 use zalo_client::versions::VersionCache;
 
 /// `<root>/settings-cache/<uid>.json`; `None` for a uid that is not a plain id (never a path).
-fn path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn path(root: &Path, uid: &str) -> Option<PathBuf> {
     (!uid.is_empty() && uid.chars().all(|c| c.is_ascii_alphanumeric() || c == '_'))
         .then(|| root.join("settings-cache").join(format!("{uid}.json")))
 }
@@ -58,15 +58,6 @@ pub(in crate::real) fn save(root: &Path, uid: &str, cache: &VersionCache) {
     }
 }
 
-pub(in crate::real) fn remove(root: &Path, uid: &str) {
-    if let Some(path) = path(root, uid)
-        && let Err(e) = fs::remove_file(&path)
-        && e.kind() != io::ErrorKind::NotFound
-    {
-        log::warn!("cannot remove the settings cache {}: {e}", path.display());
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -97,7 +88,7 @@ mod tests {
         fs::write(path(&dir, "1").unwrap(), b"{broken").unwrap();
         assert_eq!(load(&dir, "1"), VersionCache::new());
         save(&dir, "1", &cache);
-        remove(&dir, "1");
+        std::fs::remove_file(path(&dir, "1").unwrap()).unwrap();
         assert_eq!(load(&dir, "1"), VersionCache::new());
         assert!(path(&dir, "../x").is_none());
         fs::remove_dir_all(dir).unwrap();

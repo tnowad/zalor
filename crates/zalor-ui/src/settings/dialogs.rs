@@ -154,16 +154,21 @@ pub fn show(
     actions
 }
 
-/// What the expired-session prompt shows.
-pub const SESSION_EXPIRED_TEXT: &str = "Your session has expired. Please log in again.";
+/// The button picked on the expired-session prompt.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Expired {
+    LogIn,
+    /// Asks for the usual confirmation first.
+    LogOut,
+}
 
 /// The prompt that replaces everything else when the server ended the session
-/// ([`State::session_expired`]): not closable, one button. Returns whether "Log in" was clicked.
-pub fn session_expired(ctx: &Context) -> bool {
-    let (clicked, _) = modal::show(
+/// ([`State::session_expired`]): not closable.
+pub fn session_expired(ctx: &Context) -> Option<Expired> {
+    let (choice, _) = modal::show(
         ctx,
         "zalor-session-expired",
-        "Session expired",
+        t("expired_session.title"),
         400.0,
         false,
         |ui| {
@@ -172,22 +177,29 @@ pub fn session_expired(ctx: &Context) -> bool {
                 .inner_margin(egui::Margin::symmetric(16, 16))
                 .show(ui, |ui| {
                     ui.label(
-                        RichText::new(SESSION_EXPIRED_TEXT)
+                        RichText::new(t("expired_session.text"))
                             .size(text::BODY)
                             .color(p.text),
                     );
                     ui.label(
-                        RichText::new("Your chats stay on this computer.")
+                        RichText::new(t("expired_session.kept"))
                             .size(text::CAPTION)
                             .color(p.text_secondary),
                     );
                     ui.add_space(space::L);
-                    Button::primary("Log in").full_width().show(ui).clicked()
+                    let log_in = Button::primary(t("expired_session.log_in")).full_width();
+                    let mut choice = log_in.show(ui).clicked().then_some(Expired::LogIn);
+                    ui.add_space(space::M);
+                    let log_out = Button::secondary(t("account.log_out")).full_width();
+                    if log_out.show(ui).clicked() {
+                        choice = Some(Expired::LogOut);
+                    }
+                    choice
                 })
                 .inner
         },
     );
-    clicked
+    choice
 }
 
 fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings: &mut bool) {
@@ -475,14 +487,17 @@ fn settings(
                 crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
             }
             Page::Calls => crate::call_devices_ui::calls_page(body, &mut extra.page.calls),
-            Page::Storage => crate::storage_ui::storage_page(
-                body,
-                extra.prefs,
-                extra.storage,
-                state,
-                &mut extra.page.storage,
-                actions,
-            ),
+            Page::Storage => {
+                crate::storage_ui::storage_page(
+                    body,
+                    extra.prefs,
+                    extra.storage,
+                    state,
+                    &mut extra.page.storage,
+                    actions,
+                );
+                crate::ownerless::card(body, &mut extra.page.ownerless);
+            }
             Page::Sync => {
                 sync(body, state, extra.prefs, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);

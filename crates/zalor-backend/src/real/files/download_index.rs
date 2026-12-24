@@ -130,7 +130,7 @@ impl DownloadIndex {
 }
 
 /// `<root>/download-index/<uid>.json`; `None` for a uid that is not a plain id.
-fn index_path(root: &Path, uid: &str) -> Option<PathBuf> {
+pub(in crate::real) fn index_path(root: &Path, uid: &str) -> Option<PathBuf> {
     plain(uid).then(|| root.join("download-index").join(format!("{uid}.json")))
 }
 
@@ -157,7 +157,7 @@ fn parse(bytes: &[u8]) -> Option<DownloadIndex> {
 }
 
 /// Where the one copy of an index that could not be understood is kept.
-fn bad_copy(path: &Path) -> PathBuf {
+pub(in crate::real) fn bad_copy(path: &Path) -> PathBuf {
     path.with_extension("json.bad")
 }
 
@@ -203,7 +203,7 @@ pub fn save(root: &Path, uid: &str, index: &DownloadIndex) {
 /// meanwhile (and the two do not write the same temporary file).
 static CHANGING: Mutex<()> = Mutex::new(());
 
-fn changing() -> MutexGuard<'static, ()> {
+pub(in crate::real) fn changing() -> MutexGuard<'static, ()> {
     CHANGING.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -221,18 +221,6 @@ pub fn update<R>(root: &Path, uid: &str, change: impl FnOnce(&mut DownloadIndex)
         save(root, uid, &index);
     }
     out
-}
-
-/// Sign-out: removes the index and the kept files (the user's own saved files stay).
-pub fn remove(root: &Path, uid: &str) {
-    if let Some(p) = index_path(root, uid) {
-        let _one = changing();
-        let _ = std::fs::remove_file(bad_copy(&p));
-        let _ = std::fs::remove_file(p);
-    }
-    if let Some(d) = downloads_dir(root, uid) {
-        let _ = std::fs::remove_dir_all(d);
-    }
 }
 
 #[cfg(test)]
@@ -349,7 +337,10 @@ mod tests {
             }
         }
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 2);
-        remove(dir.path(), "1");
+        // The two files sign-out removes.
+        let index = index_path(dir.path(), "1").unwrap();
+        std::fs::remove_file(bad_copy(&index)).unwrap();
+        std::fs::remove_file(index).unwrap();
         assert_eq!(std::fs::read_dir(&folder).unwrap().count(), 0);
     }
 

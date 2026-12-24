@@ -11,6 +11,7 @@ use jni::objects::{JClass, JLongArray, JObject, JObjectArray, JString, JValue};
 use jni::refs::Global;
 use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use zalor_model::{CallPhase, ConvId, State};
+use zalor_ui::account_prefs;
 use zalor_ui::i18n::{self, t};
 use zalor_ui::mobile_notify::{self, Board, NetworkGate, Post, StoredPrefs};
 use zalor_ui::notify_rules::{self, Rules};
@@ -19,7 +20,7 @@ use zalor_ui::{
     SharedModel, ShellRequest, ShellSender, ShellStatus, Waker, shell_channel,
 };
 
-const FILE_NAME: &str = "notify.json";
+pub(crate) const FILE_NAME: &str = "notify.json";
 
 /// The Java object, once the activity exists.
 #[derive(Clone)]
@@ -177,11 +178,21 @@ pub(crate) fn start(
         .internal_data_path()
         .ok_or("the app has no private directory")?
         .join(FILE_NAME);
-    let stored: StoredPrefs = std::fs::read(&file)
+    let mut stored: StoredPrefs = std::fs::read(&file)
         .ok()
         .and_then(|bytes| serde_json::from_slice(&bytes).ok())
         .unwrap_or_default();
-    let prefs = stored.to_prefs();
+    if let Some(dir) = file.parent() {
+        (stored.accounts, stored.unowned) = account_prefs::load(dir);
+    }
+    let mut prefs = stored.to_prefs();
+    // The account of the last run's chat list, so its mutes hold before the first frame.
+    let cached = model
+        .lock()
+        .state()
+        .account()
+        .map(|a| a.user_id.as_str().to_owned());
+    prefs.switch_account(cached.as_deref());
     zalor_ui::app_lock_ui::cover_from_start(&prefs.app_lock);
     mobile_notify::set_background_delivery(!stored.background_off);
     i18n::set_language(prefs.effective_language());
@@ -384,7 +395,8 @@ fn apply_status(status: &ShellStatus) {
 fn save_if_changed() {
     let background = mobile_notify::background_delivery();
     let change = hub(|h| {
-        let now = StoredPrefs::from_prefs(&h.prefs, background);
+        let mut now = StoredPrefs::from_prefs(&h.prefs, background);
+        now.extra.clone_from(&h.stored.extra);
         (now != h.stored).then(|| {
             let switched_on = h.stored.background_off && background;
             let switched = h.stored.background_off == background;
@@ -395,6 +407,11 @@ fn save_if_changed() {
     let Some((stored, file, signed_in, switched, switched_on)) = change else {
         return;
     };
+    if let Some(dir) = file.parent()
+        && let Err(e) = account_prefs::save(dir, &stored.accounts, stored.unowned.as_ref())
+    {
+        log::warn!("the account's notification settings are not saved: {e}");
+    }
     let tmp = file.with_extension("tmp");
     let written = serde_json::to_vec(&stored)
         .map_err(std::io::Error::other)

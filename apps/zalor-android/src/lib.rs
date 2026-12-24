@@ -55,6 +55,36 @@ extern "Rust" fn android_main(app: AndroidApp) {
     std::process::exit(status);
 }
 
+/// Gives what earlier versions stored for every account together to its owner, or sets it
+/// aside.
+fn migrate_account_data(files: Option<&std::path::Path>) {
+    let Ok(data) = zalo_client::session::data_dir() else {
+        return;
+    };
+    let mut known = zalo_client::accounts::known_accounts(&data);
+    if let Some(files) = files {
+        known.extend(zalor_ui::account_prefs::accounts_named(
+            files,
+            &files.join(notify::FILE_NAME),
+        ));
+    }
+    if let Err(e) =
+        zalo_client::accounts::remember_accounts(&data, known.iter().map(String::as_str))
+    {
+        log::warn!("cannot note the accounts: {e}");
+        return;
+    }
+    if let Err(e) = zalor_ui::attach::store::PrefsStore::locate().migrate() {
+        log::warn!("cannot move the saved bank accounts: {e}");
+    }
+    if let Some(files) = files
+        && let Err(e) =
+            zalor_ui::account_prefs::migrate(files, &files.join(notify::FILE_NAME), &known)
+    {
+        log::warn!("cannot move the accounts' settings: {e}");
+    }
+}
+
 fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     // First: nothing may look for a directory, or start a thread, before this.
     live::use_private_dirs(&app)?;
@@ -73,6 +103,10 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
 
     platform::install(&app);
     notify::install_call_hook();
+    if !live::DEMO {
+        // Before the client starts, which removes what earlier sign-outs left.
+        migrate_account_data(app.internal_data_path().as_deref());
+    }
 
     let waker = Waker::new();
     let video = VideoFeed::new();

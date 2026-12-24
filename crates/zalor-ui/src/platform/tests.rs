@@ -93,10 +93,36 @@ fn shared_names_cannot_leave_their_folder_or_overflow() {
     }
     let long = format!("{}.mp4", "ảnh".repeat(200));
     let name = safe_file_name(&long, "");
-    assert!(name.len() <= MAX_NAME_BYTES, "{}", name.len());
+    assert!(name.len() <= 200, "{}", name.len());
     assert_eq!(zalor_model::storage::extension_of(&name), "mp4");
     let dotless = safe_file_name(&"ệ".repeat(400), "");
-    assert!(dotless.len() <= MAX_NAME_BYTES && !dotless.is_empty());
+    assert!(dotless.len() <= 200 && !dotless.is_empty());
+}
+
+#[test]
+fn a_long_name_from_another_app_is_cut_between_letters() {
+    // A letter with two combining marks, and a family emoji: several code points each.
+    for unit in [
+        "e\u{323}\u{302}",
+        "\u{1f468}\u{200d}\u{1f469}\u{200d}\u{1f467}",
+    ] {
+        for (given, ext, suffix) in [
+            (format!("{}.exe", unit.repeat(100)), "", ".exe"),
+            (unit.repeat(100), "pdf", ".pdf"),
+            (unit.repeat(100), "", ""),
+        ] {
+            let name = safe_file_name(&given, ext);
+            assert!(name.len() <= 200, "{}", name.len());
+            let stem = name.strip_suffix(suffix).expect("the extension is kept");
+            assert_eq!(stem.len() % unit.len(), 0, "cut inside a letter");
+            assert_eq!(stem, unit.repeat(stem.len() / unit.len()));
+        }
+    }
+    // A risky type stays one however long the name is, and no cut makes a new extension.
+    let risky = safe_file_name(&format!("{}.pdf.exe", "a".repeat(300)), "pdf");
+    assert_eq!(zalor_model::storage::extension_of(&risky), "exe");
+    let hidden = safe_file_name(&format!("a.jpg{}", " x".repeat(200)), "");
+    assert_eq!(zalor_model::storage::extension_of(&hidden), "unknown");
 }
 
 #[test]
