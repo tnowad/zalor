@@ -7,12 +7,35 @@
 //! - the model is pumped on the UI thread inside `zalor_ui::launch_web`'s per-frame `logic` hook.
 #![cfg(target_arch = "wasm32")]
 
+use std::cell::OnceCell;
 use wasm_bindgen::prelude::*;
 use zalor_fake::{Backend, FakeBackend, FakeScript};
 use zalor_model::Command;
 use zalor_ui::{
-    CommandSink, LaunchOptions, ModelOptions, SharedModel, Waker, event_channel, launch_web,
+    CommandSink, LaunchOptions, ModelOptions, SharedModel, Waker, WebBack, event_channel,
+    launch_web,
 };
+
+#[wasm_bindgen]
+extern "C" {
+    /// The page's (index.html) record of how many levels the app can go back.
+    #[wasm_bindgen(js_name = zalorBackDepth, catch)]
+    fn back_depth(depth: u32) -> Result<(), JsValue>;
+}
+
+thread_local! {
+    static BACK: OnceCell<WebBack> = const { OnceCell::new() };
+}
+
+/// The page calls this for each level the browser's Back went up.
+#[wasm_bindgen]
+pub fn zalor_back() {
+    BACK.with(|back| {
+        if let Some(back) = back.get() {
+            back.request();
+        }
+    });
+}
 
 /// Forwards UI commands to the fake backend over an unbounded tokio channel (which is
 /// runtime-independent, so it works on wasm without a tokio runtime).
@@ -52,6 +75,13 @@ pub fn start() -> Result<(), JsValue> {
         ..LaunchOptions::default()
     };
 
+    let back = WebBack::new(|depth| {
+        if let Err(e) = back_depth(depth) {
+            log::warn!("the page does not follow Back: {e:?}");
+        }
+    });
+    BACK.with(|slot| slot.set(back.clone()).ok());
+
     wasm_bindgen_futures::spawn_local(async move {
         if let Err(e) = launch_web(
             &options,
@@ -60,6 +90,7 @@ pub fn start() -> Result<(), JsValue> {
             events_rx,
             "zalor",
             eframe::WebOptions::default(),
+            back,
         )
         .await
         {

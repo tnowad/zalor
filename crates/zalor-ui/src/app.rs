@@ -826,18 +826,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.main_screen(ui, &mut core);
         } else {
-            self.dialog = None;
-            Self::signed_out_banners(ui, &mut core);
-            let fill = if ui.visuals().dark_mode {
-                theme::DARK.chat_bg
-            } else {
-                LOGIN_BG
-            };
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(fill))
-                .show(ui, |ui| {
-                    self.login_screen(ui, &mut core);
-                });
+            self.signed_out_screen(ui, &mut core);
         }
         if core.state().session_expired()
             && dialogs::session_expired(ui.ctx())
@@ -871,6 +860,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        discard_copies(&self.attach.sent.take_done(core.state()));
         self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
@@ -908,6 +898,24 @@ impl UiApp {
         }
         drop(core);
         self.end_frame(ui, started, lock_wait);
+    }
+
+    /// What is drawn without an account.
+    fn signed_out_screen(&mut self, ui: &mut Ui, core: &mut ModelCore) {
+        self.dialog = None;
+        // Its chats are the account that left.
+        self.drop_send_to();
+        Self::signed_out_banners(ui, core);
+        let fill = if ui.visuals().dark_mode {
+            theme::DARK.chat_bg
+        } else {
+            LOGIN_BG
+        };
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(fill))
+            .show(ui, |ui| {
+                self.login_screen(ui, core);
+            });
     }
 
     /// Follows the session for the app lock; while locked draws the lock screen and returns true:
@@ -966,6 +974,13 @@ impl UiApp {
         self.stats.show(ui.ctx());
     }
 
+    /// Closes the "Send to..." picker without sending.
+    fn drop_send_to(&mut self) {
+        if let Some(dialog) = self.send_to.take() {
+            discard_copies(dialog.files());
+        }
+    }
+
     /// Carries out what other launches asked for (links, files, desktop actions) now that the
     /// account is signed in, and draws the "Send to..." picker.
     fn run_launches(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -997,17 +1012,29 @@ impl UiApp {
                 },
             }
         }
+        for share in crate::platform::take_shares() {
+            match &mut self.send_to {
+                Some(dialog) => dialog.add_share(share),
+                None => self.send_to = SendToDialog::shared(share),
+            }
+        }
         let Some(dialog) = &mut self.send_to else {
             return;
         };
         match dialog.show(ctx, core.state()) {
             SendToOutcome::Open => {}
-            SendToOutcome::Cancelled => self.send_to = None,
+            SendToOutcome::Cancelled => self.drop_send_to(),
             SendToOutcome::Send(targets) => {
                 let files = dialog.files().to_vec();
+                let text = dialog.text().map(str::to_owned);
                 self.send_to = None;
                 for conv in &targets {
                     AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
+                    self.attach.sent.add(conv, &files);
+                    if let Some(text) = &text {
+                        let command = core.state_mut().send_text(conv, text, time_fmt::now());
+                        core.dispatch_all(command);
+                    }
                 }
                 if let [conv] = targets.as_slice() {
                     self.section = Section::Messages;
@@ -1263,6 +1290,14 @@ impl UiApp {
         use image_viewer::ViewerAction;
         match action {
             ViewerAction::Save { url, name } => {
+                #[cfg(not(target_arch = "wasm32"))]
+                let command = if crate::platform::get().is_some() {
+                    let to = crate::files::FileAction::SaveToGallery;
+                    self.file_jobs.request(core.state_mut(), &url, &name, to)
+                } else {
+                    core.state_mut().save_file(&url, &name)
+                };
+                #[cfg(target_arch = "wasm32")]
                 let command = core.state_mut().save_file(&url, &name);
                 core.dispatch_all(command);
             }
@@ -2110,7 +2145,13 @@ impl UiApp {
                                 .request(core.state_mut(), &url, &name, action)
                         }
                         ConversationAction::Log(LogAction::SaveFile { url, name }) => {
-                            core.state_mut().save_file(&url, &name)
+                            #[cfg(not(target_arch = "wasm32"))]
+                            let command =
+                                self.file_jobs
+                                    .download_to_folder(core.state_mut(), &url, &name);
+                            #[cfg(target_arch = "wasm32")]
+                            let command = core.state_mut().save_file(&url, &name);
+                            command
                         }
                         ConversationAction::Log(LogAction::CancelDownload { url }) => {
                             core.state_mut().cancel_download(&url)
@@ -2194,7 +2235,13 @@ impl UiApp {
                 }
                 DocsAction::Download(files) => {
                     for (url, name) in files {
-                        if let Some(command) = core.state_mut().save_file(&url, &name) {
+                        #[cfg(not(target_arch = "wasm32"))]
+                        let command =
+                            self.file_jobs
+                                .download_to_folder(core.state_mut(), &url, &name);
+                        #[cfg(target_arch = "wasm32")]
+                        let command = core.state_mut().save_file(&url, &name);
+                        if let Some(command) = command {
                             core.dispatch(command);
                         }
                     }
@@ -2258,8 +2305,8 @@ impl UiApp {
     }
 }
 
-/// What the Android Back key does.
-#[cfg(any(target_os = "android", test))]
+/// What the Android Back key, or the browser's Back, does.
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Back {
     /// Something is open over the screen: it takes the key as Escape.
@@ -2270,15 +2317,35 @@ pub(crate) enum Back {
     Leave,
 }
 
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 impl UiApp {
-    /// One step back, for the Android Back key.
-    pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
-        if egui::Popup::is_any_open(ctx)
+    /// Whether something is open over the screen.
+    fn overlay_open(ctx: &egui::Context) -> bool {
+        #[cfg(not(target_arch = "wasm32"))]
+        if crate::video_viewer::is_open() {
+            return true;
+        }
+        egui::Popup::is_any_open(ctx)
             || ctx.memory(|m| m.top_modal_layer().is_some())
             || image_viewer::is_open(ctx)
-            || crate::video_viewer::is_open()
-        {
+    }
+
+    /// How many times [`Self::back`] can act before it returns [`Back::Leave`]. Everything open
+    /// over the screen counts as one, the info drawer (itself a modal) included.
+    #[cfg(any(target_arch = "wasm32", test))]
+    pub(crate) fn back_depth(&self, ctx: &egui::Context) -> u32 {
+        let chat = self.model.lock().state().active().is_some();
+        u32::from(Self::overlay_open(ctx) || self.info_drawer)
+            + u32::from(self.noti_open)
+            + u32::from(self.section != Section::Messages)
+            + u32::from(chat)
+            // "Select text" is a level of its own above its conversation.
+            + u32::from(chat && crate::msg_select::text_mode(ctx).is_some())
+    }
+
+    /// One step back.
+    pub(crate) fn back(&mut self, ctx: &egui::Context) -> Back {
+        if Self::overlay_open(ctx) {
             return Back::Escape;
         }
         if std::mem::take(&mut self.info_drawer) || std::mem::take(&mut self.noti_open) {
@@ -2361,6 +2428,15 @@ impl UiApp {
             desktop.hooks.exiting();
         }
         self.model.lock().dispatch(Command::Shutdown);
+    }
+}
+
+/// Deletes the private copies among `files`, where the platform makes any.
+fn discard_copies(files: &[std::path::PathBuf]) {
+    if !files.is_empty()
+        && let Some(platform) = crate::platform::get()
+    {
+        platform.discard(files);
     }
 }
 
@@ -2530,6 +2606,7 @@ mod tests {
         rig.pump();
         rig.app.section = Section::Contacts;
         rig.app.info_drawer = true;
+        assert_eq!(rig.app.back_depth(&ctx), 2);
         assert_eq!(rig.app.back(&ctx), Back::Done);
         assert!(!rig.app.info_drawer);
         assert_eq!(rig.app.back(&ctx), Back::Done);
@@ -2544,8 +2621,58 @@ mod tests {
         rig.pump();
         rig.app.model().lock().state_mut().open_conversation(&conv);
         assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back_depth(&ctx), 1);
         assert_eq!(rig.app.back(&ctx), Back::Done);
         assert!(rig.app.model().lock().state().active().is_none());
+        assert_eq!(rig.app.back_depth(&ctx), 0);
+        assert_eq!(rig.app.back(&ctx), Back::Leave);
+    }
+
+    /// Back over a media viewer is Escape, which closes it: the chat under it stays.
+    #[test]
+    fn back_closes_the_media_viewers() {
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.pump();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut state = zalor_model::State::new();
+        let frame = |events: Vec<egui::Event>, state: &mut zalor_model::State| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                image_viewer::show(ui.ctx(), state);
+                crate::video_viewer::show(ui.ctx(), state);
+            });
+            output.textures_delta.clear();
+        };
+
+        let photo = image_viewer::ViewerItem {
+            url: "https://p.test/back.png".into(),
+            name: "back.png".into(),
+            thumb_url: String::new(),
+            origin: None,
+        };
+        image_viewer::open(&ctx, vec![photo], 0);
+        frame(Vec::new(), &mut state);
+        assert_eq!(rig.app.back(&ctx), Back::Escape);
+        frame(vec![escape.clone()], &mut state);
+        assert!(!image_viewer::is_open(&ctx));
+
+        let _ = crate::video_viewer::open(&ctx, &mut state, "https://p.test/b.mp4", "b.mp4");
+        frame(Vec::new(), &mut state);
+        assert_eq!(rig.app.back(&ctx), Back::Escape);
+        frame(vec![escape], &mut state);
+        assert!(!crate::video_viewer::is_open());
         assert_eq!(rig.app.back(&ctx), Back::Leave);
     }
 
@@ -2586,6 +2713,7 @@ mod tests {
             .expect("the message");
         crate::msg_select::begin_text(&ui.ctx, conv.as_str(), uid);
         ui.frame(&mut rig, Vec::new());
+        assert_eq!(rig.app.back_depth(&ui.ctx), 2);
         assert_eq!(rig.app.back(&ui.ctx), Back::Escape);
         // What `android.rs` then sends.
         let escape = |pressed| egui::Event::Key {
@@ -2599,6 +2727,7 @@ mod tests {
         ui.frame(&mut rig, Vec::new());
         assert_eq!(crate::msg_select::text_mode(&ui.ctx), None);
         assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back_depth(&ui.ctx), 1);
         assert_eq!(rig.app.back(&ui.ctx), Back::Done);
         assert!(rig.app.model().lock().state().active().is_none());
     }
@@ -3076,6 +3205,10 @@ mod tests {
         assert!(rig.app.launches.is_empty());
         assert_eq!(rig.app.section(), Section::Contacts);
         assert!(rig.app.send_to.is_some(), "the picker is open for the file");
+        rig.events.send(ClientEvent::LoggedOut { reason: None });
+        h.frame(&mut rig, vec![]);
+        assert!(rig.app.send_to.is_none(), "it does not outlive the account");
+        rig.signed_in();
         let sent: Vec<_> = rig.commands.try_iter().collect();
         assert!(
             sent.iter().any(|c| matches!(

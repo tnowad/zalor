@@ -1,0 +1,284 @@
+//! zalor-ui's [`Platform`] on Android: the calls go to `FileActions.java`, and its natives bring
+//! the results back.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+
+use jni::objects::{JByteArray, JClass, JObject, JObjectArray, JString, JValue};
+use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
+use zalor_ui::AndroidApp;
+use zalor_ui::platform::{
+    ExportTo, Incoming, Notice, PickKind, Platform, Share, allowed_content_uri, deliver,
+    safe_file_name, set_platform, shared_text, wake,
+};
+
+/// The pickers still open, by request number.
+static PICKS: Mutex<Option<HashMap<i32, Sender<Vec<PathBuf>>>>> = Mutex::new(None);
+static NEXT_PICK: AtomicI32 = AtomicI32::new(0);
+static PLATFORM: OnceLock<Arc<Android>> = OnceLock::new();
+
+fn picks() -> std::sync::MutexGuard<'static, Option<HashMap<i32, Sender<Vec<PathBuf>>>>> {
+    PICKS.lock().unwrap_or_else(PoisonError::into_inner)
+}
+
+/// Makes the app's file, share, link and clipboard actions go to Android.
+pub(crate) fn install(app: &AndroidApp) {
+    let platform = PLATFORM.get_or_init(|| Arc::new(Android(app.clone())));
+    set_platform(platform.clone());
+    // The backend opens downloaded files itself.
+    zalor_backend::real::set_file_opener(|path| {
+        if let Some(platform) = PLATFORM.get() {
+            platform.open_file(path);
+        }
+    });
+}
+
+struct Android(AndroidApp);
+
+impl Android {
+    /// Runs `call` with the activity's `FileActions`. A failure is logged without its details,
+    /// which may quote a path or a link.
+    #[expect(unsafe_code, reason = "android-activity hands out raw JNI pointers")]
+    fn with_files(
+        &self,
+        call: impl FnOnce(&mut Env<'_>, &JObject<'_>) -> Result<(), jni::errors::Error>,
+    ) {
+        // SAFETY: the VM pointer is the process's Java VM.
+        let vm = unsafe { JavaVM::from_raw(self.0.vm_as_ptr().cast()) };
+        let done = vm.attach_current_thread(|env| -> Result<(), jni::errors::Error> {
+            // SAFETY: the activity is a global reference that outlives `android_main`; a
+            // `JObject` does not delete it.
+            let activity = unsafe { JObject::from_raw(env, self.0.activity_as_ptr().cast()) };
+            let done = env
+                .call_method(
+                    &activity,
+                    jni_str!("files"),
+                    jni_sig!(() -> io.github.tnowad.zalor.FileActions),
+                    &[],
+                )
+                .and_then(jni::objects::JValueOwned::l)
+                .and_then(|files| call(env, &files));
+            if done.is_err() {
+                env.exception_clear();
+            }
+            done
+        });
+        if done.is_err() {
+            log::warn!("a system action failed");
+        }
+    }
+
+    /// `FileActions.<method>(String)`.
+    fn with_string(&self, method: &'static jni::strings::JNIStr, value: &str) {
+        self.with_files(|env, files| {
+            let value = env.new_string(value)?;
+            env.call_method(
+                files,
+                method,
+                jni_sig!((java.lang.String) -> void),
+                &[JValue::Object(&value)],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn with_path(&self, method: &'static jni::strings::JNIStr, path: &Path) {
+        if let Some(path) = path.to_str() {
+            self.with_string(method, path);
+        }
+    }
+}
+
+impl Platform for Android {
+    fn pick(&self, kind: PickKind, done: Sender<Vec<PathBuf>>) {
+        // The codes of `FileActions`. There is no folder to pick: the sender is dropped.
+        let kind = match kind {
+            PickKind::Photos | PickKind::EditPhotos => 0,
+            PickKind::Media => 1,
+            PickKind::Files => 2,
+            PickKind::Folder => return,
+        };
+        let request = NEXT_PICK.fetch_add(1, Ordering::Relaxed);
+        picks()
+            .get_or_insert_with(HashMap::new)
+            .insert(request, done);
+        self.with_files(|env, files| {
+            env.call_method(
+                files,
+                jni_str!("pick"),
+                jni_sig!((jint, jint) -> void),
+                &[JValue::Int(request), JValue::Int(kind)],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn export(&self, file: &Path, to: ExportTo) {
+        let Some(path) = file.to_str() else { return };
+        let to = match to {
+            ExportTo::Chosen => 0,
+            ExportTo::Gallery => 1,
+            ExportTo::Downloads => 2,
+        };
+        self.with_files(|env, files| {
+            let path = env.new_string(path)?;
+            env.call_method(
+                files,
+                jni_str!("export"),
+                jni_sig!((java.lang.String, jint) -> void),
+                &[JValue::Object(&path), JValue::Int(to)],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn open_file(&self, file: &Path) {
+        self.with_path(jni_str!("openFile"), file);
+    }
+
+    fn share_file(&self, file: &Path) {
+        self.with_path(jni_str!("shareFile"), file);
+    }
+
+    fn open_url(&self, url: &str) {
+        self.with_string(jni_str!("openUrl"), url);
+    }
+
+    fn copy_text(&self, text: &str) {
+        self.with_string(jni_str!("copyText"), text);
+    }
+
+    fn copy_image(&self, png: &[u8]) {
+        self.with_files(|env, files| {
+            let png = env.byte_array_from_slice(png)?;
+            env.call_method(
+                files,
+                jni_str!("copyImage"),
+                jni_sig!(([jbyte]) -> void),
+                &[JValue::Object(&png)],
+            )?;
+            Ok(())
+        });
+    }
+
+    fn discard(&self, files: &[PathBuf]) {
+        for file in files {
+            self.with_path(jni_str!("discard"), file);
+        }
+    }
+}
+
+fn paths(
+    env: &mut Env<'_>,
+    array: &JObjectArray<'_, JString<'_>>,
+) -> Result<Vec<PathBuf>, jni::errors::Error> {
+    let mut paths = Vec::new();
+    for i in 0..array.len(env)? {
+        let path = array.get_element(env, i)?;
+        paths.push(PathBuf::from(path.try_to_string(env)?));
+    }
+    Ok(paths)
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativePicked<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    request: i32,
+    picked: JObjectArray<'local, JString<'local>>,
+) -> bool {
+    env.with_env(|env| {
+        let picked = paths(env, &picked)?;
+        let done = picks().as_mut().and_then(|p| p.remove(&request));
+        let taken = done.is_some_and(|done| done.send(picked).is_ok());
+        wake();
+        Ok::<_, jni::errors::Error>(taken)
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeShared<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    files: JObjectArray<'local, JString<'local>>,
+    text: JString<'local>,
+) {
+    env.with_env(|env| {
+        let files = paths(env, &files)?;
+        let text = if text.is_null() {
+            None
+        } else {
+            shared_text(&text.try_to_string(env)?)
+        };
+        deliver(Incoming::Share(Share { files, text }));
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeNotice<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    notice: i32,
+) {
+    deliver(Incoming::Notice(match notice {
+        0 => Notice::Saved,
+        1 => Notice::SaveFailed,
+        2 => Notice::Refused,
+        _ => Notice::NoApp,
+    }));
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativePastedImage<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    image: JByteArray<'local>,
+) {
+    env.with_env(|env| {
+        deliver(Incoming::PastedImage(env.convert_byte_array(&image)?));
+        Ok::<_, jni::errors::Error>(())
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>();
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeSafeName<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    name: JString<'local>,
+    extension: JString<'local>,
+) -> JString<'local> {
+    env.with_env(|env| {
+        let name = safe_file_name(&name.try_to_string(env)?, &extension.try_to_string(env)?);
+        env.new_string(name)
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_FileActions_nativeAllowUri<'local>(
+    mut env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    uri: JString<'local>,
+    own: JString<'local>,
+) -> bool {
+    env.with_env(|env| {
+        Ok::<_, jni::errors::Error>(allowed_content_uri(
+            &uri.try_to_string(env)?,
+            &own.try_to_string(env)?,
+        ))
+    })
+    .resolve::<jni::errors::LogErrorAndDefault>()
+}
