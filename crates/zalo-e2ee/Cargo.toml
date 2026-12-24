@@ -19,7 +19,6 @@ base64.workspace = true
 cbc.workspace = true
 hkdf = "0.12.4"
 hmac = "0.12.1"
-log.workspace = true
 prost = { version = "0.14.1", default-features = false, features = ["derive", "std"] }
 rand_core = "0.6.4"
 serde.workspace = true
