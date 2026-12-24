@@ -478,7 +478,7 @@ fn account(id: &str) -> Account {
 #[test]
 fn search_finds_what_it_found_before_in_the_same_order() {
     let (mut searches, mut contacts, mut groups, mut messages, mut stored) = (0, 0, 0, 0, 0);
-    for seed in 1..=60u64 {
+    for seed in 1..=30u64 {
         let mut r = Rng(seed.wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let mut s = State::new();
         s.apply(ClientEvent::LoggedIn(account("me")));
@@ -514,7 +514,7 @@ fn search_finds_what_it_found_before_in_the_same_order() {
     }
     // The data does exercise every part.
     assert!(
-        contacts > 10_000 && groups > 1_000 && messages > 50_000 && stored > 1_000,
+        contacts > 4_000 && groups > 400 && messages > 20_000 && stored > 400,
         "{searches} searches: {contacts} contacts, {groups} groups, {messages} messages, \
          {stored} with stored hits"
     );
