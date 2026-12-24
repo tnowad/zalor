@@ -921,3 +921,14 @@ fn phone_only_types() {
         );
     }
 }
+
+/// A long name repeated by many placeholders must not build an enormous string.
+#[test]
+fn placeholders_cannot_blow_up_the_text() {
+    let highlights = json!([{"uid": "1", "dpn": "n".repeat(10_000)}]);
+    let msg = "%1$s ".repeat(10_000);
+    let out = template::substitute(&msg, Some(&highlights), &|uid| uid.to_owned());
+    assert!(out.len() <= msg.len() + 64 * 1024, "{}", out.len());
+    let one = template::substitute("hi %1$s", Some(&highlights), &|uid| uid.to_owned());
+    assert_eq!(one.len(), 3 + 10_000);
+}
