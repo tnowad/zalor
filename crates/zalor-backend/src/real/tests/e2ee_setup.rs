@@ -8,7 +8,9 @@ use zalo_e2ee::{Address, E2eeStore, LocalIdentity, protocol};
 use zalor_model::E2eeStatus;
 use zalor_model::e2ee::{E2eeSetup, SetupCommand, SetupKeys, SetupProblem, SetupStep};
 
-use super::e2ee::{answer, bundle_item, devices, list_answer, reg, restored_with, session_push};
+use super::e2ee::{
+    answer, bundle_item, devices, list_answer, reg, restored_over, restored_with, session_push,
+};
 use super::*;
 use crate::real::e2ee::{NOT_SET_UP, REPLACED, store_path};
 
@@ -296,4 +298,51 @@ fn signing_out_in_the_middle_leaves_nothing_behind_for_the_next_account() {
     // What could not be settled stays with the account that asked for it.
     let kept = stored(&h);
     assert!(kept.setup.pending.is_some() && kept.local.is_none());
+}
+
+/// Neither an empty answer to the new keys nor one to the question about them drops them.
+#[test]
+fn an_unreadable_answer_is_no_answer() {
+    let (mut h, mut conn) = connected(None);
+    press(&mut h, SetupCommand::Register);
+    expect(&h, &mut conn, 540, &json!({}));
+    expect(&h, &mut conn, 564, &json!({}));
+    until(&mut h, "no answer", |s| {
+        s.step == SetupStep::Failed(SetupProblem::NoAnswer)
+    });
+    let kept = stored(&h);
+    assert!(kept.setup.pending.is_some() && kept.local.is_none());
+}
+
+#[test]
+fn a_clock_set_back_does_not_lift_the_limit() {
+    let mut before = E2eeStore::default();
+    let ahead = crate::real::map::now().millis() + 3_600_000;
+    before.setup.attempts = vec![ahead];
+    let (mut h, _conn) = connected(Some(&before));
+    press(&mut h, SetupCommand::Register);
+    until(&mut h, "too soon", |s| {
+        matches!(s.step, SetupStep::Failed(SetupProblem::TooSoon(_)))
+    });
+    // Stored as of now, so the wait ends when the limit says, not when the clock catches up.
+    let attempts = stored(&h).setup.attempts;
+    assert!(attempts.len() == 1 && attempts[0] < ahead);
+}
+
+/// A second process has its own copy of the store and would write over new keys.
+#[test]
+fn keys_are_not_sent_while_another_process_has_the_account() {
+    let mut held = None;
+    let (mut h, _conn) = restored_over(None, |dir| {
+        let path = dir.join("outbox").join(format!("{UID}.lock"));
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let file = std::fs::File::create(path).unwrap();
+        file.try_lock().unwrap();
+        held = Some(file);
+    });
+    press(&mut h, SetupCommand::Register);
+    until(&mut h, "refused", |s| {
+        s.step == SetupStep::Failed(SetupProblem::Storage)
+    });
+    drop(held);
 }

@@ -25,11 +25,12 @@ const PER_DAY: usize = 3;
 
 /// When keys may be sent again, or `None` when they may be now. `attempts` in ms.
 fn not_before(attempts: &[i64], now: i64) -> Option<i64> {
-    // A clock set back must not lock the user out for longer than the limits say.
+    // A time ahead of the clock (it was set back) counts as now: setting it back does not
+    // lift the limits. The caller stores it so, and the wait is never longer than they say.
     let recent: Vec<i64> = attempts
         .iter()
-        .copied()
-        .filter(|t| now.saturating_sub(*t) < DAY_MS && *t <= now.saturating_add(GAP_MS))
+        .map(|t| (*t).min(now))
+        .filter(|t| now.saturating_sub(*t) < DAY_MS)
         .collect();
     let gap = recent.iter().max().map(|last| last.saturating_add(GAP_MS));
     let day = (recent.len() >= PER_DAY)
@@ -139,7 +140,10 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
     }
     // A phone has no keyring: without sealed storage the keys would lie in a plain file.
     let unsealed = cfg!(target_os = "android") && !matches!(live.e2ee.vault, Vault::Sealed(_));
-    if unsealed || matches!(live.e2ee.vault, Vault::Locked) {
+    // Keys that would not outlive this process, or that another one with its own copy of the
+    // store would write over, are not sent.
+    let unkept = live.e2ee.path.is_none() || !live.outbox.owns_account();
+    if unkept || unsealed || matches!(live.e2ee.vault, Vault::Locked) {
         return SetupStep::Failed(SetupProblem::Storage);
     }
     let Some(rt) = live.e2ee.realtime() else {
@@ -157,7 +161,13 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
     let local = LocalIdentity::generate(&mut OsRng, device::PC, now);
     let stored = live.fence.write(|| {
         let mut store = live.e2ee.store();
-        if let Some(at) = not_before(&store.setup.attempts, now) {
+        let attempts = &mut store.setup.attempts;
+        let ahead = attempts.iter().any(|t| *t > now);
+        attempts.iter_mut().for_each(|t| *t = (*t).min(now));
+        if let Some(at) = not_before(attempts, now) {
+            if ahead {
+                live.e2ee.save(&store);
+            }
             return Err(SetupProblem::TooSoon(Timestamp::from_millis(at)));
         }
         store
@@ -188,7 +198,8 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
         )
         .await;
     match answer.as_ref().map(protocol::parse_submit_bundle) {
-        Ok(Ok(_)) => {
+        // An answer that says nothing about them is no answer.
+        Ok(Ok(_)) if answer.as_ref().is_ok_and(protocol::has_result) => {
             if !adopt(live, local) {
                 return SetupStep::Idle;
             }
@@ -201,6 +212,12 @@ async fn register<T: Transport + 'static>(live: &Live<T>) -> SetupStep {
                 live.e2ee.save(&store);
             });
             return SetupStep::Failed(SetupProblem::Refused(code));
+        }
+        Ok(Ok(_)) => {
+            log::warn!("e2ee: an unreadable answer to the new keys");
+            if !matches!(settle(live, &rt, false).await, Settled::Taken) {
+                return SetupStep::Failed(SetupProblem::NoAnswer);
+            }
         }
         Err(e) => {
             log::warn!("e2ee: no answer to the new keys: {e}");
@@ -362,7 +379,8 @@ mod tests {
         let three = [now - 3 * GAP_MS, now - 2 * GAP_MS, now - GAP_MS];
         assert_eq!(not_before(&three, now), Some(now - 3 * GAP_MS + DAY_MS));
         assert_eq!(not_before(&[now - DAY_MS; 3], now), None);
-        // A time far ahead (the clock was set back) is ignored.
-        assert_eq!(not_before(&[now + DAY_MS], now), None);
+        // Setting the clock back does not lift the limits.
+        assert_eq!(not_before(&[now + DAY_MS], now), Some(now + GAP_MS));
+        assert_eq!(not_before(&[now + DAY_MS; 3], now), Some(now + DAY_MS));
     }
 }

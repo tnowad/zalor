@@ -144,6 +144,8 @@ impl E2eeStore {
         self.peers = old.peers;
         self.trust = old.trust;
         self.setup.attempts = old.setup.attempts;
+        // Envelopes decrypted whose messages are not saved yet: they come again.
+        self.journal = old.journal;
         for group in old.groups.keys() {
             self.learn_group(group);
         }

@@ -206,6 +206,11 @@ impl Outbox {
         }
     }
 
+    /// Whether this process holds the account's lock: `false` while another one has it.
+    pub(super) fn owns_account(&self) -> bool {
+        self._lock.is_some()
+    }
+
     fn lock(&self) -> MutexGuard<'_, Inner> {
         self.inner.lock().unwrap_or_else(PoisonError::into_inner)
     }
