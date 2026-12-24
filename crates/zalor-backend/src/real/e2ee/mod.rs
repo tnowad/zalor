@@ -271,6 +271,12 @@ impl E2ee {
         }
     }
 
+    /// Forgets every kept plaintext (sign-out: nothing is pulled again). Written with the next
+    /// save.
+    pub(super) fn drop_plaintexts(&self) {
+        self.store().clear_plaintexts();
+    }
+
     /// Writes the store when the file is behind it. `false`: it still cannot be written, so
     /// nothing received may be acknowledged yet (the ratchet state would be lost with the
     /// process).

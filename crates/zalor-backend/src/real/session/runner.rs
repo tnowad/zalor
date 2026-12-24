@@ -178,6 +178,11 @@ impl<P: Platform> Runner<P> {
         for fence in live.into_iter().chain(self.ended.iter().map(|e| &e.0)) {
             fence.mute();
         }
+        // Session items still being handled may write the key store after the files are
+        // removed: without the plaintexts.
+        if let Some(live) = &self.live {
+            live.e2ee.drop_plaintexts();
+        }
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
