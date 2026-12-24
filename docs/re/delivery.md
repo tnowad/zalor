@@ -117,7 +117,9 @@ is encrypted when it is sent, with the keys of that moment.
   while it cannot be read, what waited goes on waiting.
 - **On disk** it is as protected as the chat cache: files 0600, not encrypted by zalor. Files up
   to 100 MB are copied (500 MB per account), larger ones and folders are referenced and refused
-  when changed or gone.
+  when changed or gone. A copy of a picture or video that was not attached as a file is written
+  without its location and device details; where they cannot be removed there is no copy, and
+  the send cleans it or refuses. A video keeps its chosen cover, and a new try goes as it did.
 
 **Unverified against live Zalo:** whether the server drops a repeated `clientId`, whether the
 echo of one's own 1-1 message reaches this device after a reconnect (zalor relies on neither:
