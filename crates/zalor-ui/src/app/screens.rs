@@ -158,6 +158,9 @@ impl UiApp {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
         }
+        if let Some((conv, uids)) = self.admin.take_forward() {
+            self.conversation.open_forward_many(conv, uids);
+        }
         let mutes = self.admin.take_mutes();
         self.apply_mutes(mutes);
         self.invite.show(&ctx, core);

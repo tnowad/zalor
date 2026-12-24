@@ -753,6 +753,11 @@ impl ConversationView {
         self.forward = Some(ForwardDialog::new(conv, uid));
     }
 
+    /// Opens the forward dialog for several messages of `conv` (the storage view's selection).
+    pub fn open_forward_many(&mut self, conv: ConvId, uids: Vec<u64>) {
+        self.forward = ForwardDialog::many(conv, uids);
+    }
+
     /// Whether the in-chat search bar is open.
     pub fn search_open(&self) -> bool {
         self.search.is_open()
