@@ -234,6 +234,8 @@ struct Live<T> {
     social: Mutex<social::Social>,
     /// One group `board/pin/list` at a time ([`social::group_pinned_topics`]).
     pin_fetch: tokio::sync::Mutex<()>,
+    /// Downloads in progress, so that one URL is not fetched twice ([`files`], [`autodl`]).
+    in_flight: files::InFlight,
     /// Photo and file uploads in flight ([`attach`]).
     attachments: attach::Attachments,
     /// Reminders watched for the local "due" notice.
@@ -1756,6 +1758,7 @@ impl<P: Platform> Runner<P> {
             known: Mutex::default(),
             social: Mutex::default(),
             pin_fetch: tokio::sync::Mutex::default(),
+            in_flight: files::InFlight::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee,
