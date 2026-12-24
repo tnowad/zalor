@@ -196,7 +196,7 @@ pub(crate) fn view(ctx: &Context) -> Option<(usize, f32, Vec2, bool)> {
 }
 
 /// Whether the viewer covers the screen.
-#[cfg(any(target_os = "android", test))]
+#[cfg(any(target_os = "android", target_arch = "wasm32", test))]
 pub(crate) fn is_open(ctx: &Context) -> bool {
     viewer(ctx).is_some()
 }
