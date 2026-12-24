@@ -2605,6 +2605,54 @@ mod tests {
         assert_eq!(rig.app.back(&ctx), Back::Leave);
     }
 
+    /// Back over a media viewer is Escape, which closes it: the chat under it stays.
+    #[test]
+    fn back_closes_the_media_viewers() {
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.pump();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut state = zalor_model::State::new();
+        let frame = |events: Vec<egui::Event>, state: &mut zalor_model::State| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                image_viewer::show(ui.ctx(), state);
+                crate::video_viewer::show(ui.ctx(), state);
+            });
+            output.textures_delta.clear();
+        };
+
+        let photo = image_viewer::ViewerItem {
+            url: "https://p.test/back.png".into(),
+            name: "back.png".into(),
+            thumb_url: String::new(),
+            origin: None,
+        };
+        image_viewer::open(&ctx, vec![photo], 0);
+        frame(Vec::new(), &mut state);
+        assert_eq!(rig.app.back(&ctx), Back::Escape);
+        frame(vec![escape.clone()], &mut state);
+        assert!(!image_viewer::is_open(&ctx));
+
+        let _ = crate::video_viewer::open(&ctx, &mut state, "https://p.test/b.mp4", "b.mp4");
+        frame(Vec::new(), &mut state);
+        assert_eq!(rig.app.back(&ctx), Back::Escape);
+        frame(vec![escape], &mut state);
+        assert!(!crate::video_viewer::is_open());
+        assert_eq!(rig.app.back(&ctx), Back::Leave);
+    }
+
     #[test]
     fn back_leaves_select_text_before_the_conversation() {
         let mut rig = Rig::new();

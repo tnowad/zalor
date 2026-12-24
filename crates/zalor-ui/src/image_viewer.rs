@@ -7,6 +7,11 @@
 //! folder, jump to the message, open in the browser). The sender and the time show on the left of
 //! the top bar. Escape or the × closes it.
 //!
+//! On a touchscreen the picture fills the window: pinch zooms about the fingers, a drag pans a
+//! zoomed picture, a horizontal swipe steps through the pictures and a swipe down closes, a
+//! double tap zooms about the tap and a single tap shows or hides the controls. A narrow window
+//! gets the full width, and footer buttons that do not fit move into the "more" menu.
+//!
 //! The viewer keeps its state in the egui context, so any widget can [`open`] it; the app calls
 //! [`show`] once per frame and turns [`ViewerAction`]s into commands.
 
@@ -17,8 +22,9 @@ use egui::{
 };
 use zalor_model::{ConvId, MsgId, State};
 
+use crate::swipe::{self, Direction, Swipe};
 use crate::transfer_ui::icons as xicons;
-use crate::{icons, media, theme};
+use crate::{icons, input_mode, media, theme};
 
 /// Where a picture came from: the message, for forwarding, jumping to it and the sender line.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -94,6 +100,20 @@ struct Viewer {
     turns: Vec<u8>,
     /// The "more" menu is open.
     menu: bool,
+    /// Touch: what the finger's gesture is doing.
+    touch: Gesture,
+}
+
+/// The state of the touch gestures; all idle with a mouse.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+struct Gesture {
+    /// The controls are hidden (a tap brings them back).
+    hidden: bool,
+    /// A tap waiting to see that it is not the first half of a double tap.
+    tap: Option<f64>,
+    swipe: Option<Swipe>,
+    /// Two fingers touched: the rest of this touch neither pans nor swipes.
+    pinched: bool,
 }
 
 const MIN_ZOOM: f32 = 0.25;
@@ -104,6 +124,12 @@ const THUMB: f32 = 56.0;
 const THUMB_GAP: f32 = 6.0;
 const FOOTER: f32 = 64.0;
 const TOP: f32 = 56.0;
+/// The space kept on each side of the picture for the arrows in a wide window.
+const SIDE: f32 = 72.0;
+/// The zoom of a double tap.
+const TAP_ZOOM: f32 = 2.5;
+/// A menu row's height with a mouse.
+const MENU_ROW: f32 = 34.0;
 
 pub(crate) fn id() -> Id {
     Id::unique("zalor-image-viewer")
@@ -135,6 +161,7 @@ pub fn open(ctx: &Context, items: Vec<ViewerItem>, index: usize) {
                 zoom: 1.0,
                 pan: Vec2::ZERO,
                 menu: false,
+                touch: Gesture::default(),
             }),
         );
     });
@@ -160,6 +187,12 @@ pub fn turns(ctx: &Context) -> Option<u8> {
 #[cfg(test)]
 pub fn strip_visible(ctx: &Context) -> bool {
     strip_shown(ctx)
+}
+
+/// The shown picture's index, zoom and pan, and whether the controls are hidden.
+#[cfg(test)]
+pub(crate) fn view(ctx: &Context) -> Option<(usize, f32, Vec2, bool)> {
+    viewer(ctx).map(|v| (v.index, v.zoom, v.pan, v.touch.hidden))
 }
 
 /// Whether the viewer covers the screen.
@@ -227,7 +260,38 @@ pub(crate) fn original_zoom(tex: Vec2, area: Vec2) -> f32 {
     }
 }
 
+/// A window too small to spare room beside the picture: a phone, either way up.
+fn compact(screen: Vec2) -> bool {
+    screen.x < 600.0 || screen.y < 500.0
+}
+
+/// Where the picture is fitted. With a finger the controls lie over it and it gets the whole
+/// window; otherwise it sits between them, the full width in a small window.
+fn picture_area(screen: Rect, strip_h: f32, touch: bool) -> Rect {
+    if touch {
+        return screen;
+    }
+    let side = if compact(screen.size()) { 0.0 } else { SIDE };
+    Rect::from_min_max(
+        screen.min + vec2(side, TOP),
+        screen.max - vec2(side, FOOTER + strip_h),
+    )
+}
+
+/// `pan` kept so that a zoomed picture of `picture` cannot be dragged out of `area`.
+fn clamp_pan(pan: Vec2, picture: Vec2, area: Vec2) -> Vec2 {
+    let slack = ((picture - area) / 2.0).max(Vec2::ZERO);
+    pan.clamp(-slack, slack)
+}
+
 impl Viewer {
+    /// Zooms by `factor` keeping what is under `at` (from the centre of the area) under it.
+    fn zoom_about(&mut self, factor: f32, at: Vec2) {
+        let before = self.zoom;
+        self.zoom = (self.zoom * factor).clamp(MIN_ZOOM, MAX_ZOOM);
+        self.pan = at - (at - self.pan) * (self.zoom / before);
+    }
+
     fn step(&mut self, by: isize) {
         let n = self.items.len().cast_signed();
         self.index = (self.index.cast_signed() + by)
@@ -247,6 +311,7 @@ impl Viewer {
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
         self.menu = false;
+        self.touch.swipe = None;
     }
 
     fn rotate(&mut self, clockwise: bool) {
@@ -399,43 +464,253 @@ fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
     response.clicked()
 }
 
-/// Draws the footer centred at the bottom of `screen`; returns the salt of the clicked button and
-/// the rect of "more".
-fn footer(ui: &Ui, screen: Rect, groups: &[Vec<Tool>]) -> (Option<&'static str>, Option<Rect>) {
-    const GAP: f32 = 8.0;
-    const GROUP_GAP: f32 = 28.0;
+/// How a footer is spaced: between the buttons of a group, and between groups.
+const GAPS: [(f32, f32); 2] = [(8.0, 28.0), (4.0, 10.0)];
+
+fn footer_width(groups: &[Vec<Tool>], size: f32, (gap, group_gap): (f32, f32)) -> f32 {
     let count: usize = groups.iter().map(Vec::len).sum();
     let inner_gaps: usize = groups.iter().map(|g| g.len().saturating_sub(1)).sum();
-    let width = small(count) * BUTTON
-        + small(inner_gaps) * GAP
-        + small(groups.len().saturating_sub(1)) * GROUP_GAP;
-    let y = screen.max.y - FOOTER + (FOOTER - BUTTON) / 2.0;
+    small(count) * size
+        + small(inner_gaps) * gap
+        + small(groups.len().saturating_sub(1)) * group_gap
+}
+
+/// The buttons that leave the footer for the "more" menu, first to last, when the window is too
+/// narrow. A finger pinches, so the zoom buttons go first.
+const OVERFLOW: [&str; 7] = [
+    "original",
+    "zoom-out",
+    "zoom-in",
+    "rotate-left",
+    "rotate-right",
+    "strip",
+    "forward",
+];
+
+/// Makes `groups` of buttons `size` wide fit in `width`: tighter spacing, then moving buttons
+/// out. Returns the spacing and the buttons moved out.
+fn fit_footer(groups: &mut Vec<Vec<Tool>>, size: f32, width: f32) -> ((f32, f32), Vec<Tool>) {
+    let room = width - 16.0;
+    let mut moved = Vec::new();
+    for gaps in GAPS {
+        if footer_width(groups, size, gaps) <= room {
+            return (gaps, moved);
+        }
+    }
+    for salt in OVERFLOW {
+        for group in groups.iter_mut() {
+            if let Some(i) = group.iter().position(|t| t.salt == salt) {
+                moved.push(group.remove(i));
+            }
+        }
+        groups.retain(|group| !group.is_empty());
+        if footer_width(groups, size, GAPS[1]) <= room {
+            break;
+        }
+    }
+    (GAPS[1], moved)
+}
+
+/// Draws the footer centred at the bottom of `screen`; returns the salt of the clicked button and
+/// the rect of "more".
+fn footer(
+    ui: &Ui,
+    screen: Rect,
+    groups: &[Vec<Tool>],
+    size: f32,
+    (gap, group_gap): (f32, f32),
+) -> (Option<&'static str>, Option<Rect>) {
+    let width = footer_width(groups, size, (gap, group_gap));
+    let y = screen.max.y - FOOTER + (FOOTER - size) / 2.0;
     let mut x = screen.center().x - width / 2.0;
     let (mut clicked, mut more) = (None, None);
     for (g, group) in groups.iter().enumerate() {
         if g > 0 {
-            let line_x = x - GROUP_GAP / 2.0;
+            let line_x = x - group_gap / 2.0;
             ui.painter().line_segment(
                 [
                     Pos2::new(line_x, y + 8.0),
-                    Pos2::new(line_x, y + BUTTON - 8.0),
+                    Pos2::new(line_x, y + size - 8.0),
                 ],
                 Stroke::new(1.0, Color32::from_white_alpha(40)),
             );
         }
         for tool in group {
-            let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::splat(BUTTON));
+            let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::splat(size));
             if tool.salt == "more" {
                 more = Some(rect);
             }
             if lit_button(ui, rect, tool) {
                 clicked = Some(tool.salt);
             }
-            x += BUTTON + GAP;
+            x += size + gap;
         }
-        x += GROUP_GAP - GAP;
+        x += group_gap - gap;
     }
     (clicked, more)
+}
+
+/// The "more" menu above the button `more`, scrolling when the window is too short for it.
+/// Returns the clicked entry.
+fn menu_panel(
+    ui: &mut Ui,
+    screen: Rect,
+    more: Rect,
+    entries: &[(&'static str, &'static str, &'static str)],
+    row_h: f32,
+) -> Option<&'static str> {
+    let room = (more.min.y - 8.0 - screen.min.y - 8.0).max(row_h + 12.0);
+    let height = (small(entries.len()) * row_h + 12.0).min(room);
+    let width = 230.0_f32.min(screen.width() - 16.0);
+    let left = (more.max.x - width).clamp(screen.min.x + 8.0, screen.max.x - 8.0 - width);
+    let panel = Rect::from_min_size(
+        Pos2::new(left, more.min.y - 8.0 - height),
+        vec2(width, height),
+    );
+    ui.painter().rect(
+        panel,
+        CornerRadius::same(8),
+        Color32::from_rgb(38, 40, 44),
+        Stroke::new(1.0, Color32::from_white_alpha(40)),
+        egui::StrokeKind::Inside,
+    );
+    // The panel itself takes its clicks, so that they do not reach the picture.
+    ui.interact(panel, id().with("menu-panel"), Sense::click_and_drag());
+    let inner = panel.shrink(6.0);
+    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
+    child.shrink_clip_rect(inner);
+    child.spacing_mut().item_spacing = Vec2::ZERO;
+    let mut clicked = None;
+    egui::ScrollArea::vertical()
+        .id_salt("viewer-menu")
+        .max_height(inner.height())
+        .auto_shrink([false, false])
+        .show(&mut child, |ui| {
+            for (icon, label, salt) in entries {
+                let (row, _) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
+                let r = ui
+                    .interact(row, id().with(("menu", *salt)), Sense::click())
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if r.hovered() {
+                    ui.painter().rect_filled(
+                        row,
+                        CornerRadius::same(6),
+                        Color32::from_white_alpha(28),
+                    );
+                }
+                ui.painter().text(
+                    row.left_center() + vec2(10.0, 0.0),
+                    Align2::LEFT_CENTER,
+                    format!("{icon}  {label}"),
+                    theme::regular(14.0),
+                    Color32::WHITE,
+                );
+                if r.clicked() {
+                    clicked = Some(*salt);
+                }
+            }
+        });
+    clicked
+}
+
+/// The drag, pinch and taps of a finger on the backdrop, over a picture that shows `picture`
+/// large in `area`. Returns whether a swipe down asked to close.
+fn touch_input(
+    ctx: &Context,
+    v: &mut Viewer,
+    backdrop: &egui::Response,
+    area: Rect,
+    picture: Vec2,
+) -> bool {
+    let (multi, down, now, origin, at) = ctx.input(|i| {
+        (
+            i.multi_touch(),
+            i.any_touches(),
+            i.time,
+            i.pointer.press_origin(),
+            i.pointer.interact_pos(),
+        )
+    });
+    // The first finger of a pinch may lift as a click: it is not a tap.
+    let pinched = v.touch.pinched || multi.is_some();
+    let mut close = false;
+    let cancelled = swipe::cancelled(ctx);
+    if cancelled {
+        v.touch.swipe = None;
+    }
+    if let Some(m) = multi {
+        v.touch.pinched = true;
+        v.touch.swipe = None;
+        v.touch.tap = None;
+        v.zoom_about(m.zoom_delta, m.center_pos - area.center());
+        v.pan += m.translation_delta;
+    } else if !v.touch.pinched {
+        if v.zoom > 1.0 {
+            v.touch.swipe = None;
+            if backdrop.dragged() {
+                v.pan = clamp_pan(v.pan + backdrop.drag_delta(), picture, area.size());
+            }
+        } else {
+            // Not `drag_started`: after a cancelled touch egui still counts the drag as running.
+            if v.touch.swipe.is_none()
+                && down
+                && backdrop.dragged()
+                && let Some(start) = origin.or(at)
+            {
+                v.touch.swipe = Some(Swipe::new(start, now));
+                v.touch.tap = None;
+            }
+            if let Some(swipe) = &mut v.touch.swipe
+                && let Some(pos) = at
+            {
+                swipe.update(pos);
+            }
+        }
+    }
+    if !down && (cancelled || !backdrop.is_pointer_button_down_on()) {
+        // Lifted: the pinch settles, or the swipe is judged.
+        if v.touch.pinched {
+            v.touch.pinched = false;
+            if v.zoom <= 1.0 {
+                v.zoom = 1.0;
+                v.pan = Vec2::ZERO;
+            } else {
+                v.pan = clamp_pan(v.pan, picture, area.size());
+            }
+        }
+        if let Some(swipe) = v.touch.swipe.take() {
+            let multi_picture = v.items.len() > 1;
+            match swipe.release(now) {
+                Some(Direction::Left) if multi_picture => v.step(1),
+                Some(Direction::Right) if multi_picture => v.step(-1),
+                Some(Direction::Down) => close = true,
+                _ => {}
+            }
+        }
+    }
+
+    if pinched {
+        v.touch.tap = None;
+    } else if backdrop.double_clicked() {
+        v.touch.tap = None;
+        if v.zoom > 1.0 {
+            v.zoom = 1.0;
+            v.pan = Vec2::ZERO;
+        } else if let Some(pos) = at {
+            let before = v.zoom;
+            v.zoom_about(TAP_ZOOM / before, pos - area.center());
+            v.pan = clamp_pan(v.pan, picture * (v.zoom / before), area.size());
+        }
+    } else if backdrop.clicked() {
+        if v.menu {
+            v.menu = false;
+        } else {
+            v.touch.tap = Some(now);
+        }
+    } else if swipe::single_tap_due(ctx, &mut v.touch.tap) {
+        v.touch.hidden = !v.touch.hidden;
+    }
+    close
 }
 
 /// The "more" menu's entries: copy the photo, view in folder (desktop), edit and send it (when
@@ -479,6 +754,8 @@ fn shares(salt: &str) -> bool {
     reason = "the overlay: input, picture, strip, footer and arrows"
 )]
 pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
+    // Before anything else: it remembers what the last input was.
+    let touch = input_mode::is_touch(ctx);
     let mut v = viewer(ctx)?;
     let mut action = None;
     let mut closed = false;
@@ -500,10 +777,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 .is_some_and(|o| state.sharing_blocked(&o.conv));
             let multi = v.items.len() > 1;
             let strip_h = if multi && strip_on { THUMB + 20.0 } else { 0.0 };
-            let area = Rect::from_min_max(
-                screen.min + vec2(72.0, TOP),
-                screen.max - vec2(72.0, FOOTER + strip_h),
-            );
+            let area = picture_area(screen, strip_h, touch);
+            let size = input_mode::target(ctx, BUTTON);
             let mut want = None::<&'static str>;
 
             // Input: keys, wheel zoom, drag to pan.
@@ -550,20 +825,36 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     v.zoom_by((i.smooth_scroll_delta.y * 0.003).exp());
                 }
             });
-            if backdrop.dragged() {
-                v.pan += backdrop.drag_delta();
-            }
-            if backdrop.clicked() {
-                v.menu = false;
-            }
-            if backdrop.double_clicked() {
-                if (v.zoom - 1.0).abs() < f32::EPSILON {
-                    v.zoom_by(2.0);
-                } else {
-                    v.zoom = 1.0;
-                    v.pan = Vec2::ZERO;
+            if touch {
+                let picture =
+                    media::full_texture(ctx, state, &item.url).map_or(Vec2::ZERO, |tex| {
+                        let turned = turned(tex.size_vec2(), v.turns[v.index]);
+                        fitted(turned, area.size(), v.zoom)
+                    });
+                closed |= touch_input(ctx, &mut v, &backdrop, area, picture);
+            } else {
+                v.touch = Gesture::default();
+                if backdrop.dragged() {
+                    v.pan += backdrop.drag_delta();
+                }
+                if backdrop.clicked() {
+                    v.menu = false;
+                }
+                if backdrop.double_clicked() {
+                    if (v.zoom - 1.0).abs() < f32::EPSILON {
+                        v.zoom_by(2.0);
+                    } else {
+                        v.zoom = 1.0;
+                        v.pan = Vec2::ZERO;
+                    }
                 }
             }
+            let chrome = !v.touch.hidden;
+            if !chrome {
+                v.menu = false;
+            }
+            // The picture follows a swipe.
+            let drag = v.touch.swipe.map_or(Vec2::ZERO, |s| s.offset());
 
             // The picture: full size when decoded, the percent of the download meanwhile.
             let turns = v.turns[v.index];
@@ -576,7 +867,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         want = None;
                     }
                     let bbox = fitted(turned(texture.size_vec2(), turns), area.size(), v.zoom);
-                    let rect = Rect::from_center_size(area.center() + v.pan, turned(bbox, turns));
+                    let rect =
+                        Rect::from_center_size(area.center() + v.pan + drag, turned(bbox, turns));
                     let mut image = egui::Image::new(&texture);
                     if turns != 0 {
                         image = image.rotate(
@@ -610,9 +902,33 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 }
             }
 
+            let close = Rect::from_min_size(
+                Pos2::new(screen.max.x - 16.0 - size, screen.min.y + 8.0),
+                Vec2::splat(size),
+            );
+            // With a finger the controls lie over the picture: shade behind them.
+            if touch && chrome {
+                for band in [
+                    Rect::from_min_size(screen.min, vec2(screen.width(), TOP)),
+                    Rect::from_min_max(
+                        Pos2::new(screen.min.x, screen.max.y - FOOTER - strip_h),
+                        screen.max,
+                    ),
+                ] {
+                    ui.painter().rect_filled(
+                        band,
+                        CornerRadius::ZERO,
+                        Color32::from_black_alpha(140),
+                    );
+                }
+            }
             // Top bar: who sent it and when, the position and the name; close on the right.
-            if let Some(origin) = &item.origin {
-                ui.painter().text(
+            let title = ui.painter().with_clip_rect(Rect::from_min_max(
+                screen.min,
+                Pos2::new(close.min.x - 8.0, screen.min.y + TOP),
+            ));
+            if chrome && let Some(origin) = &item.origin {
+                title.text(
                     screen.min + vec2(20.0, 20.0),
                     Align2::LEFT_CENTER,
                     tf(
@@ -628,24 +944,27 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             } else {
                 item.name.clone()
             };
-            ui.painter().text(
-                screen.min + vec2(20.0, if item.origin.is_some() { 40.0 } else { 28.0 }),
-                Align2::LEFT_CENTER,
-                label,
-                theme::regular(12.0),
-                Color32::from_white_alpha(180),
-            );
-            let close = Rect::from_min_size(
-                Pos2::new(screen.max.x - 16.0 - BUTTON, screen.min.y + 8.0),
-                Vec2::splat(BUTTON),
-            );
-            if button(ui, close, icons::X, t("viewer.close"), "close") {
-                closed = true;
+            if chrome {
+                title.text(
+                    screen.min + vec2(20.0, if item.origin.is_some() { 40.0 } else { 28.0 }),
+                    Align2::LEFT_CENTER,
+                    label,
+                    theme::regular(12.0),
+                    Color32::from_white_alpha(180),
+                );
+                if button(ui, close, icons::X, t("viewer.close"), "close") {
+                    closed = true;
+                }
             }
 
             // The photo list: the thumbnails around the shown one; a click selects.
-            if multi && strip_on {
-                let capacity = strip_capacity(screen.width());
+            if chrome && multi && strip_on {
+                let capacity = if compact(screen.size()) {
+                    // No arrows beside the list to make room for.
+                    strip_capacity(screen.width() + 144.0)
+                } else {
+                    strip_capacity(screen.width())
+                };
                 let range = strip_range(v.items.len(), v.index, capacity);
                 let width = small(range.len()) * (THUMB + THUMB_GAP) - THUMB_GAP;
                 let y = screen.max.y - FOOTER - strip_h + 10.0;
@@ -694,65 +1013,32 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 }
                 groups.retain(|group| !group.is_empty());
             }
-            let (clicked, more) = footer(ui, screen, &groups);
+            let (gaps, overflow) = fit_footer(&mut groups, size, screen.width());
+            let (clicked, more) = if chrome {
+                footer(ui, screen, &groups, size, gaps)
+            } else {
+                (None, None)
+            };
             want = want.or(clicked);
             if let (true, Some(more)) = (v.menu, more) {
-                let mut entries = menu_entries(
+                let mut entries: Vec<_> =
+                    overflow.iter().map(|t| (t.icon, t.hint, t.salt)).collect();
+                entries.extend(menu_entries(
                     item.origin.as_ref().is_some_and(|o| o.msg.is_some()),
                     item.origin.is_some(),
-                );
+                ));
                 entries.retain(|(_, _, salt)| !(blocked && shares(salt)));
-                let height = small(entries.len()) * 34.0 + 12.0;
-                let panel = Rect::from_min_size(
-                    Pos2::new(more.max.x - 230.0, more.min.y - 8.0 - height),
-                    vec2(230.0, height),
-                );
-                ui.painter().rect(
-                    panel,
-                    CornerRadius::same(8),
-                    Color32::from_rgb(38, 40, 44),
-                    Stroke::new(1.0, Color32::from_white_alpha(40)),
-                    egui::StrokeKind::Inside,
-                );
-                for (n, (icon, label, salt)) in entries.iter().enumerate() {
-                    let row = Rect::from_min_size(
-                        panel.min + vec2(6.0, 6.0 + small(n) * 34.0),
-                        vec2(panel.width() - 12.0, 34.0),
-                    );
-                    let r = ui
-                        .interact(row, id().with(("menu", *salt)), Sense::click())
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if r.hovered() {
-                        ui.painter().rect_filled(
-                            row,
-                            CornerRadius::same(6),
-                            Color32::from_white_alpha(28),
-                        );
-                    }
-                    ui.painter().text(
-                        row.min + vec2(10.0, 17.0),
-                        Align2::LEFT_CENTER,
-                        format!("{icon}  {label}"),
-                        theme::regular(14.0),
-                        Color32::WHITE,
-                    );
-                    if r.clicked() {
-                        want = Some(*salt);
-                    }
-                }
+                let row_h = input_mode::target(ctx, MENU_ROW);
+                want = menu_panel(ui, screen, more, &entries, row_h).or(want);
             }
 
             // Previous and next: older and newer photos.
-            if multi {
+            if chrome && multi && !(v.menu && compact(screen.size())) {
                 let mid = area.center().y;
-                let prev = Rect::from_center_size(
-                    Pos2::new(screen.min.x + 36.0, mid),
-                    Vec2::splat(BUTTON),
-                );
-                let next = Rect::from_center_size(
-                    Pos2::new(screen.max.x - 36.0, mid),
-                    Vec2::splat(BUTTON),
-                );
+                let prev =
+                    Rect::from_center_size(Pos2::new(screen.min.x + 36.0, mid), Vec2::splat(size));
+                let next =
+                    Rect::from_center_size(Pos2::new(screen.max.x - 36.0, mid), Vec2::splat(size));
                 if button(ui, prev, icons::CARET_LEFT, t("viewer.older"), "prev") {
                     v.step(-1);
                 }
@@ -766,9 +1052,11 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             if crate::chat_prefs::get(ctx).detect_qr {
                 let codes = crate::qr_scan::found(ctx, &item.url);
                 if !codes.is_empty() {
+                    let above_footer = screen.max.y - FOOTER - strip_h;
+                    let height = input_mode::target(ctx, 34.0);
                     let at = Rect::from_center_size(
-                        Pos2::new(area.center().x, area.max.y - 24.0),
-                        vec2(220.0, 34.0),
+                        Pos2::new(area.center().x, area.max.y.min(above_footer) - 24.0),
+                        vec2(220.0, height),
                     );
                     let label = t("viewer.qr_found");
                     if ui.put(at, egui::Button::new(label)).clicked() {
@@ -894,6 +1182,7 @@ mod tests {
             zoom: 1.0,
             pan: Vec2::ZERO,
             menu: false,
+            touch: Gesture::default(),
         }
     }
 

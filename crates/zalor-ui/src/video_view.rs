@@ -23,7 +23,7 @@ use zalor_model::{
 };
 
 use crate::call_bar::{self, CallAction, RED, filled};
-use crate::{avatar, icons, modal, theme};
+use crate::{avatar, icons, input_mode, modal, theme};
 
 /// Height of the control row at the bottom of the stage.
 pub const CONTROLS_HEIGHT: f32 = 64.0;
@@ -32,6 +32,63 @@ const PIP_MIN: f32 = 96.0;
 const PIP_MAX: f32 = 280.0;
 /// Space between group call tiles.
 const GAP: f32 = 8.0;
+/// Below this width of the stage the view switch and snapshot move into the control row, and
+/// below this width of the row its buttons shrink.
+const NARROW: f32 = 560.0;
+
+/// A button of the control row or of its overflow menu.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Control {
+    Camera,
+    Mute,
+    Hold,
+    Share,
+    Add,
+    Leave,
+    Chats,
+    Fullscreen,
+    View,
+    Snapshot,
+}
+
+impl Control {
+    /// Which buttons stay in the row when not all fit: the lowest first.
+    fn rank(self) -> u8 {
+        match self {
+            Self::Leave => 0,
+            Self::Mute => 1,
+            Self::Camera => 2,
+            Self::Chats => 3,
+            Self::Hold => 4,
+            Self::Share => 5,
+            Self::Add => 6,
+            Self::Fullscreen => 7,
+            Self::View => 8,
+            Self::Snapshot => 9,
+        }
+    }
+}
+
+/// Which of the buttons `(rank, width)` stay in a row `room` wide with `gap` between them; the
+/// rest go into a menu behind a button `more` wide. All `true` when everything fits.
+fn inline(buttons: &[(u8, f32)], room: f32, gap: f32, more: f32) -> Vec<bool> {
+    let widths: f32 = buttons.iter().map(|b| b.1 + gap).sum();
+    if widths - gap <= room {
+        return vec![true; buttons.len()];
+    }
+    let mut order: Vec<usize> = (0..buttons.len()).collect();
+    order.sort_by_key(|&i| buttons[i].0);
+    let mut kept = vec![false; buttons.len()];
+    let mut used = more;
+    for i in order {
+        used += buttons[i].1 + gap;
+        if used > room {
+            break;
+        }
+        kept[i] = true;
+    }
+    kept
+}
 
 /// A picture uploaded as a texture, and the feed generation it shows.
 #[derive(Default)]
@@ -589,19 +646,33 @@ impl VideoView {
         action
     }
 
-    /// The view switch and the snapshot button, at the top right of a connected call.
-    fn view_buttons(&mut self, ui: &mut Ui, stage: Rect, call: &Call) -> Option<CallAction> {
-        if call.phase != CallPhase::Connected || stage.width() < 560.0 {
-            return None;
-        }
+    /// The view switch's label and whether there is a snapshot button, for a call that has
+    /// them.
+    fn views(&self, call: &Call) -> Option<(&'static str, bool)> {
         let group = call.group.is_some();
-        let pictures = self.remote.handle.is_some();
-        if !group && !pictures {
+        if call.phase != CallPhase::Connected || (!group && self.remote.handle.is_none()) {
             return None;
         }
+        let label = match (group, self.alt_view) {
+            (true, false) => t("call.view_speaker"),
+            (true, true) => t("call.view_grid"),
+            (false, false) => t("call.view_split"),
+            (false, true) => t("call.view_full"),
+        };
+        Some((label, !group))
+    }
+
+    /// The view switch and the snapshot button, at the top right of a connected call. A narrow
+    /// stage has them in the control row instead.
+    fn view_buttons(&mut self, ui: &mut Ui, stage: Rect, call: &Call) -> Option<CallAction> {
+        if stage.width() < NARROW {
+            return None;
+        }
+        let (label, snapshot) = self.views(call)?;
+        let height = input_mode::target(ui.ctx(), 26.0);
         let rect = Rect::from_min_max(
             pos2(stage.max.x - 300.0, stage.min.y + MARGIN),
-            pos2(stage.max.x - MARGIN, stage.min.y + MARGIN + 28.0),
+            pos2(stage.max.x - MARGIN, stage.min.y + MARGIN + height + 2.0),
         );
         let mut child = ui.new_child(
             egui::UiBuilder::new()
@@ -609,17 +680,12 @@ impl VideoView {
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         let grey = Color32::from_white_alpha(40);
-        let button = |label: &str| filled(label, grey).min_size(vec2(96.0, 26.0));
-        let label = match (group, self.alt_view) {
-            (true, false) => t("call.view_speaker"),
-            (true, true) => t("call.view_grid"),
-            (false, false) => t("call.view_split"),
-            (false, true) => t("call.view_full"),
-        };
+        let button = |label: &str| filled(label, grey).min_size(vec2(96.0, height));
         if child.add(button(label)).clicked() {
             self.alt_view = !self.alt_view;
         }
-        (!group && child.add(button(t("call.snapshot"))).clicked()).then_some(CallAction::Snapshot)
+        (snapshot && child.add(button(t("call.snapshot"))).clicked())
+            .then_some(CallAction::Snapshot)
     }
 
     /// "You are sharing …" at the top of the stage, with a stop button.
@@ -628,41 +694,138 @@ impl VideoView {
             || t("call.your_screen").to_owned(),
             |s| s.label().to_owned(),
         );
+        let height = input_mode::target(ui.ctx(), 26.0);
+        let pill = (height + 4.0).max(36.0);
         let rect = Rect::from_center_size(
-            pos2(stage.center().x, stage.min.y + 26.0),
-            vec2(stage.width().min(520.0), 36.0),
+            pos2(stage.center().x, stage.min.y + 8.0 + pill / 2.0),
+            vec2(stage.width().min(520.0), pill),
         );
         ui.painter()
-            .rect_filled(rect, 18.0, Color32::from_rgb(0xd9, 0x77, 0x06));
+            .rect_filled(rect, pill / 2.0, Color32::from_rgb(0xd9, 0x77, 0x06));
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(vec2(14.0, 2.0)))
-                .layout(egui::Layout::left_to_right(egui::Align::Center)),
-        );
-        child.label(
-            RichText::new(tf("call.sharing", &[("what", &what)]))
-                .color(Color32::WHITE)
-                .font(theme::semibold(13.0)),
+                .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
         let mut action = None;
-        child.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if ui
-                .add(filled(t("call.stop_sharing"), RED).min_size(vec2(96.0, 26.0)))
-                .clicked()
-            {
-                action = Some(CallAction::ShareScreen(None));
-            }
+        if child
+            .add(filled(t("call.stop_sharing"), RED).min_size(vec2(96.0, height)))
+            .clicked()
+        {
+            action = Some(CallAction::ShareScreen(None));
+        }
+        child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+            let label = RichText::new(tf("call.sharing", &[("what", &what)]))
+                .color(Color32::WHITE)
+                .font(theme::semibold(13.0));
+            ui.add(egui::Label::new(label).truncate());
         });
         action
     }
 
-    #[allow(clippy::too_many_lines)] // one row of buttons
+    /// The buttons of the control row for `call`, in the order they show, with their labels,
+    /// tips and fills.
+    fn buttons(
+        &self,
+        call: &Call,
+        stage_narrow: bool,
+    ) -> Vec<(Control, &'static str, Option<&'static str>, Color32)> {
+        let grey = Color32::from_white_alpha(40);
+        let connected = call.phase == CallPhase::Connected;
+        let mut out = Vec::new();
+        if call.video {
+            let camera = if call.camera_on {
+                t("call.camera_off")
+            } else {
+                t("call.camera_on")
+            };
+            out.push((Control::Camera, camera, Some(t("call.camera_tip")), grey));
+        }
+        let mute = if call.muted {
+            t("call.unmute")
+        } else {
+            t("call.mute")
+        };
+        out.push((Control::Mute, mute, Some(t("call.mute_tip")), grey));
+        if call.group.is_none() && connected {
+            let hold = if call.held {
+                t("call.resume")
+            } else {
+                t("call.hold")
+            };
+            out.push((Control::Hold, hold, None, grey));
+        }
+        if call.video && connected {
+            if call.sharing {
+                out.push((Control::Share, t("call.stop_sharing"), None, grey));
+            } else {
+                let tip = Some(t("call.share_screen_tip"));
+                out.push((Control::Share, t("call.share_screen"), tip, grey));
+            }
+        }
+        if call.group.is_some() && connected {
+            out.push((Control::Add, t("group_call.add"), None, grey));
+        }
+        if call.phase != CallPhase::Ending {
+            let leave = if call.group.is_some() {
+                t("group_call.leave")
+            } else {
+                t("call.hang_up")
+            };
+            out.push((Control::Leave, leave, None, RED));
+        }
+        out.push((
+            Control::Chats,
+            t("call.chats"),
+            Some(t("call.back_tip")),
+            grey,
+        ));
+        let full = if self.fullscreen {
+            t("call.exit_full")
+        } else {
+            t("call.full_screen")
+        };
+        out.push((Control::Fullscreen, full, None, grey));
+        if stage_narrow && let Some((view, snapshot)) = self.views(call) {
+            out.push((Control::View, view, None, grey));
+            if snapshot {
+                out.push((Control::Snapshot, t("call.snapshot"), None, grey));
+            }
+        }
+        out
+    }
+
     fn controls(&mut self, ui: &mut Ui, rect: Rect, call: &Call) -> Option<CallAction> {
-        let mut action = None;
-        let inner = rect.shrink2(vec2(MARGIN, 12.0));
-        // A narrow window keeps four smaller buttons (no full screen, no sharing, no hold).
-        let narrow = inner.width() < 560.0;
-        let (min_width, gap) = if narrow { (72.0, 8.0) } else { (96.0, 12.0) };
+        let touch = input_mode::is_touch(ui.ctx());
+        let height = input_mode::target(ui.ctx(), 32.0);
+        let narrow = rect.width() - 2.0 * MARGIN < NARROW;
+        let margin = if narrow { 8.0 } else { MARGIN };
+        let inner = rect.shrink2(vec2(margin, if touch { 8.0 } else { 12.0 }));
+        let (min_width, gap) = if narrow { (56.0, 4.0) } else { (96.0, 12.0) };
+        let buttons = self.buttons(call, rect.width() < NARROW);
+        let ranked: Vec<(u8, f32)> = buttons
+            .iter()
+            .map(|&(control, label, ..)| {
+                let text = ui.painter().layout_no_wrap(
+                    label.to_owned(),
+                    theme::semibold(14.0),
+                    Color32::WHITE,
+                );
+                let width = text.size().x + 2.0 * ui.spacing().button_padding.x;
+                (control.rank(), width.max(min_width))
+            })
+            .collect();
+        let kept = inline(&ranked, inner.width(), gap, height);
+        let all = kept.iter().all(|k| *k);
+        let total = if all && !narrow {
+            #[expect(clippy::cast_precision_loss, reason = "a handful of buttons")]
+            let count = buttons.len() as f32;
+            count * (min_width + 8.0) + (count - 1.0) * gap
+        } else {
+            let shown = ranked.iter().zip(&kept).filter(|(_, k)| **k);
+            let widths: f32 = shown.map(|(b, _)| b.1 + gap).sum();
+            if all { widths - gap } else { widths + height }
+        };
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(inner)
@@ -670,99 +833,61 @@ impl VideoView {
         );
         let ui = &mut child;
         ui.spacing_mut().item_spacing.x = gap;
-        let grey = Color32::from_white_alpha(40);
-        let button = |label: &str, fill| filled(label, fill).min_size(vec2(min_width, 32.0));
-        let share = call.video && call.phase == CallPhase::Connected && !narrow;
-        let add = call.group.is_some() && call.phase == CallPhase::Connected && !narrow;
-        let hold = call.group.is_none() && call.phase == CallPhase::Connected && !narrow;
-        let count = 3.0
-            + f32::from(u8::from(add))
-            + f32::from(u8::from(call.video))
-            + f32::from(u8::from(!narrow))
-            + f32::from(u8::from(share))
-            + f32::from(u8::from(hold));
-        let total = count * (min_width + 8.0) + (count - 1.0) * gap;
         ui.add_space(((ui.available_width() - total) / 2.0).max(0.0));
-        if call.video {
-            let camera = if call.camera_on {
-                t("call.camera_off")
-            } else {
-                t("call.camera_on")
-            };
-            if ui
-                .add(button(camera, grey))
-                .on_hover_text(t("call.camera_tip"))
-                .clicked()
-            {
-                action = Some(CallAction::Camera(!call.camera_on));
+        let mut clicked = None;
+        for (&(control, label, tip, fill), _) in buttons.iter().zip(&kept).filter(|(_, k)| **k) {
+            let mut response = ui.add(filled(label, fill).min_size(vec2(min_width, height)));
+            if let Some(tip) = tip {
+                response = response.on_hover_text(tip);
+            }
+            if response.clicked() {
+                clicked = Some(control);
             }
         }
-        let mute = if call.muted {
-            t("call.unmute")
-        } else {
-            t("call.mute")
-        };
-        if ui
-            .add(button(mute, grey))
-            .on_hover_text(t("call.mute_tip"))
-            .clicked()
-        {
-            action = Some(CallAction::Mute(!call.muted));
+        if !all {
+            let more = ui
+                .add(
+                    filled(icons::DOTS_THREE, Color32::from_white_alpha(40))
+                        .min_size(vec2(height, height)),
+                )
+                .on_hover_text(t("viewer.more"));
+            // The menu scrolls where the window is too short for it.
+            let above = more.rect.top() - ui.ctx().content_rect().top() - 24.0;
+            egui::Popup::menu(&more)
+                .align(egui::RectAlign::TOP_END)
+                .show(|ui| {
+                    egui::ScrollArea::vertical()
+                        .max_height(above.max(height))
+                        .show(ui, |ui| {
+                            for (&(control, label, ..), _) in
+                                buttons.iter().zip(&kept).filter(|(_, k)| !**k)
+                            {
+                                let entry = egui::Button::new(label).min_size(vec2(160.0, height));
+                                if ui.add(entry).clicked() {
+                                    clicked = Some(control);
+                                }
+                            }
+                        });
+                });
         }
-        if hold {
-            let label = if call.held {
-                t("call.resume")
-            } else {
-                t("call.hold")
-            };
-            if ui.add(button(label, grey)).clicked() {
-                action = Some(CallAction::Hold(!call.held));
-            }
-        }
-        if share {
-            if call.sharing {
-                if ui.add(button(t("call.stop_sharing"), grey)).clicked() {
-                    action = Some(CallAction::ShareScreen(None));
-                }
-            } else if ui
-                .add(button(t("call.share_screen"), grey))
-                .on_hover_text(t("call.share_screen_tip"))
-                .clicked()
-            {
-                self.picker = Some((self.sources)());
-            }
-        }
-        if add && ui.add(button(t("group_call.add"), grey)).clicked() {
-            action = Some(CallAction::OpenAddMembers);
-        }
-        let leave = if call.group.is_some() {
-            t("group_call.leave")
-        } else {
-            t("call.hang_up")
-        };
-        if call.phase != CallPhase::Ending && ui.add(button(leave, RED)).clicked() {
-            action = Some(CallAction::HangUp);
-        }
-        if ui
-            .add(button(t("call.chats"), grey))
-            .on_hover_text(t("call.back_tip"))
-            .clicked()
-        {
-            self.minimized = true;
-        }
-        if !narrow {
-            let label = if self.fullscreen {
-                t("call.exit_full")
-            } else {
-                t("call.full_screen")
-            };
-            if ui.add(button(label, grey)).clicked() {
+        match clicked? {
+            Control::Camera => return Some(CallAction::Camera(!call.camera_on)),
+            Control::Mute => return Some(CallAction::Mute(!call.muted)),
+            Control::Hold => return Some(CallAction::Hold(!call.held)),
+            Control::Share if call.sharing => return Some(CallAction::ShareScreen(None)),
+            Control::Share => self.picker = Some((self.sources)()),
+            Control::Add => return Some(CallAction::OpenAddMembers),
+            Control::Leave => return Some(CallAction::HangUp),
+            Control::Chats => self.minimized = true,
+            Control::Fullscreen => {
                 self.fullscreen = !self.fullscreen;
                 ui.ctx()
                     .send_viewport_cmd(egui::ViewportCommand::Fullscreen(self.fullscreen));
             }
+            Control::View => self.alt_view = !self.alt_view,
+            Control::Snapshot => return Some(CallAction::Snapshot),
         }
-        action
+        None
     }
 
     /// The screen share picker: the screens, then the windows.
@@ -799,10 +924,11 @@ impl VideoView {
                             .color(p.text),
                     );
                     for s in items {
+                        let height = input_mode::target(ui.ctx(), 30.0);
                         if ui
                             .add(
                                 egui::Button::new(s.label())
-                                    .min_size(vec2(ui.available_width(), 30.0)),
+                                    .min_size(vec2(ui.available_width(), height)),
                             )
                             .clicked()
                         {
