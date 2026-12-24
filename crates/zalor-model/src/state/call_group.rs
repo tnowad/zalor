@@ -3,7 +3,7 @@
 use super::State;
 use crate::call::{
     CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
-    MAX_GROUP_CALL_USERS, OngoingGroupCall, ScreenSource,
+    MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
 };
 use crate::domain::{Call, CallPhase, ConversationKind};
 use crate::event::Command;
@@ -179,6 +179,26 @@ impl State {
         Some(Command::Call(CallCommand::InviteToGroupCall { invitees }))
     }
 
+    /// The call to offer again in its conversation, while no other call runs.
+    pub fn redial(&self) -> Option<&Redial> {
+        self.redial.as_ref().filter(|_| self.call.is_none())
+    }
+
+    /// The user closed the "call again" bar.
+    pub fn dismiss_redial(&mut self) {
+        self.redial = None;
+    }
+
+    /// Makes the call of [`Self::redial`] again.
+    pub fn call_again(&mut self) -> Option<Command> {
+        let r = self.redial.take()?;
+        if r.video {
+            self.start_video_call(&r.conv)
+        } else {
+            self.start_call(&r.conv)
+        }
+    }
+
     /// Holds or resumes the connected 1-1 call.
     pub fn set_call_held(&mut self, on: bool) -> Option<Command> {
         let call = self
@@ -302,6 +322,20 @@ impl State {
                     c.peer_held = on;
                 }
             }
+            CallUpdate::Link { call_id, link } => {
+                if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
+                    c.link = link;
+                }
+            }
+            CallUpdate::WeakNetwork { conv, video } => {
+                if self.account().is_some() && self.call.is_none() {
+                    self.redial = Some(Redial {
+                        conv,
+                        video,
+                        weak_network: true,
+                    });
+                }
+            }
             CallUpdate::Sharing { call_id, on } => {
                 if let Some(c) = self.call.as_mut().filter(|c| c.call_id == Some(call_id)) {
                     c.sharing = on;
@@ -357,6 +391,7 @@ fn group_call(
         peer_camera_on: false,
         held: false,
         peer_held: false,
+        link: Default::default(),
         sharing: false,
         group: Some(group),
     }
@@ -599,5 +634,64 @@ mod tests {
             members: Vec::new(),
         }));
         assert_eq!(s.call().unwrap().call_id, Some(5));
+    }
+}
+
+#[cfg(test)]
+mod redial_tests {
+    use super::*;
+    use crate::domain::{Account, CallOutcome, Conversation};
+    use crate::event::ClientEvent;
+    use crate::ids::Timestamp;
+
+    fn ended(outcome: CallOutcome) -> ClientEvent {
+        ClientEvent::CallEnded {
+            call_id: Some(1),
+            conv: ConvId::new("u:1"),
+            peer: UserId::new("1"),
+            outgoing: true,
+            video: true,
+            outcome,
+            duration_s: 0,
+            ts: Timestamp(1),
+        }
+    }
+
+    #[test]
+    fn an_unanswered_call_can_be_made_again() {
+        let mut s = State::new();
+        s.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        s.apply(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+            ConvId::new("u:1"),
+            ConversationKind::Direct {
+                peer: UserId::new("1"),
+            },
+            "Lan",
+        )]));
+        let conv = ConvId::new("u:1");
+        s.start_video_call(&conv);
+        s.apply(ended(CallOutcome::Cancelled));
+        assert!(s.redial().is_none());
+        s.start_video_call(&conv);
+        s.apply(ended(CallOutcome::NoAnswer));
+        assert!(!s.redial().unwrap().weak_network);
+        assert!(matches!(
+            s.call_again(),
+            Some(Command::StartCall { video: true, .. })
+        ));
+        assert!(s.redial().is_none());
+        s.apply(ended(CallOutcome::Completed));
+        s.apply(ClientEvent::CallUpdate(CallUpdate::WeakNetwork {
+            conv: ConvId::new("u:1"),
+            video: false,
+        }));
+        assert!(s.redial().unwrap().weak_network);
+        s.dismiss_redial();
+        assert!(s.redial().is_none());
     }
 }

@@ -8,7 +8,7 @@
 
 use crate::i18n::{t, tf};
 use egui::{Button, Color32, RichText, TextureHandle, Ui, vec2};
-use zalor_model::{Call, CallPhase, ScreenSource, State, Timestamp, format_duration};
+use zalor_model::{Call, CallLink, CallPhase, ScreenSource, State, Timestamp, format_duration};
 
 use crate::{avatar, icons, modal, theme};
 
@@ -34,6 +34,11 @@ pub enum CallAction {
     ShareScreen(Option<ScreenSource>),
     /// Open the "add members" picker of a group call.
     OpenAddMembers,
+    /// Make the call that did not get through again.
+    CallAgain,
+    /// Close the "call again" bar and record a voice message instead.
+    LeaveVoiceMessage,
+    DismissCallAgain,
 }
 
 pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
@@ -78,10 +83,17 @@ pub fn status_text(call: &Call, now: Timestamp) -> String {
         CallPhase::Connecting => t("common.connecting").to_owned(),
         CallPhase::Connected => {
             let time = format_duration(call.elapsed_secs(now));
-            match (call.held, call.peer_held) {
-                (true, _) => format!("{time} · {}", t("call.on_hold")),
-                (false, true) => format!("{time} · {}", t("call.held_by_peer")),
-                (false, false) => time,
+            let note = match (call.held, call.peer_held, call.link) {
+                (true, _, _) => Some("call.on_hold"),
+                (false, true, _) => Some("call.held_by_peer"),
+                (false, false, CallLink::Good) => None,
+                (false, false, CallLink::PeerUnstable) => Some("call.peer_unstable"),
+                (false, false, CallLink::OwnUnstable) => Some("call.own_unstable"),
+                (false, false, CallLink::Reconnecting) => Some("call.reconnecting"),
+            };
+            match note {
+                Some(key) => format!("{time} · {}", t(key)),
+                None => time,
             }
         }
         CallPhase::Ending => t("call.ending").to_owned(),
@@ -410,6 +422,48 @@ pub fn ongoing(ui: &mut Ui, state: &State) -> Option<CallAction> {
     action
 }
 
+/// The bar of a call that did not get through, in its conversation: call again, or leave a
+/// voice message. Drawn when there is no call.
+pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
+    let r = state.redial().filter(|r| state.active() == Some(&r.conv))?;
+    let what = if r.weak_network {
+        t("call.ended_weak")
+    } else {
+        t("call.not_answered")
+    };
+    let mut action = None;
+    let p = theme::palette(ui);
+    egui::Panel::top("zalor-call-redial")
+        .exact_size(44.0)
+        .frame(
+            egui::Frame::new()
+                .fill(p.primary)
+                .inner_margin(egui::Margin::symmetric(16, 0)),
+        )
+        .show(ui, |ui| {
+            ui.horizontal_centered(|ui| {
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let plain = Color32::from_white_alpha(40);
+                    if ui.add(filled(t("common.close"), plain)).clicked() {
+                        action = Some(CallAction::DismissCallAgain);
+                    }
+                    if ui.add(filled(t("call.leave_voice"), plain)).clicked() {
+                        action = Some(CallAction::LeaveVoiceMessage);
+                    }
+                    if ui.add(filled(t("call.call_again"), GREEN)).clicked() {
+                        action = Some(CallAction::CallAgain);
+                    }
+                    ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                        ui.add(
+                            egui::Label::new(RichText::new(what).color(p.on_primary)).truncate(),
+                        );
+                    });
+                });
+            });
+        });
+    action
+}
+
 #[cfg(test)]
 mod tests {
     use zalor_model::{ConvId, UserId};
@@ -432,6 +486,7 @@ mod tests {
             peer_camera_on: false,
             held: false,
             peer_held: false,
+            link: Default::default(),
             sharing: false,
             group: None,
         }

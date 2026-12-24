@@ -849,6 +849,16 @@ Source: Zalo Android 26.12.01, static reading (`rd4.R0`, `wi2`, `tbl`, `l5c`, `c
 - **Open:** whether the server relays `holdreq` to a phone, under which `act`, and whether it
   also wants `callId`.
 
+### 10.10 Connection notices and unanswered calls (zalor's own rules)
+
+Android has the notices (`incall_quality_*`, `str_call_unstable_*`); its thresholds are in
+native code and were not read, so these are zalor's (`zalo_call::quality`, sampled once a
+second in 1-1 calls): no peer audio for 4 s is "Reconnecting"; more than 10 % of the audio
+indices missing over 6 s is "their connection is unstable"; a peer report block about our SSRC
+above 10 % is "your connection is unstable"; each clears below half its limit. A media timeout
+ends in "Call ended: weak network" with "Call again"; an unanswered or busy outgoing call
+offers "Call again" and "Voice message" (the chat's voice recorder).
+
 ## 11. Parts not implemented
 
 - **Call history.** The bundle has no call history page. Calls are chat messages.

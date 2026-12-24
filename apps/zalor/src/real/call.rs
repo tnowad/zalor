@@ -40,6 +40,7 @@ use zalo_call::call::{
     call_id_from_random,
 };
 use zalo_call::group_call::{GroupCallConfig, GroupCallEngine};
+use zalo_call::quality::Link;
 use zalo_call::relay::{KeyRequest, RelayConfig, RelayEvent, RelaySession};
 use zalo_call::signal::{CallKind, PeerEnd, PeerMedia, VoipControl};
 use zalo_call::video::{VideoPlan, plan_from_zrtc_config};
@@ -51,8 +52,8 @@ use zalo_call_media::{
     ApmConfig, AudioProcessor, AudioReceiver, AudioSender, FRAME_SAMPLES, PcmQueue,
 };
 use zalor_model::{
-    CallOutcome, CallPhase, CallProblem, CallUpdate, ClientEvent, ConvId, ScreenSource, UserId,
-    VideoFeed, VideoSource,
+    CallLink, CallOutcome, CallPhase, CallProblem, CallUpdate, ClientEvent, ConvId, ScreenSource,
+    UserId, VideoFeed, VideoSource,
 };
 use zalor_ui::EventSink;
 
@@ -248,6 +249,9 @@ struct Media {
     /// `zrtc_config.minAudioDelayMs`, for the jitter buffer.
     min_delay: Option<Duration>,
     audio: Option<Audio>,
+    /// The connection notices, sampled once a second.
+    quality: zalo_call::quality::Monitor,
+    sampled_at: Instant,
 }
 
 /// The video of a running video call.
@@ -1220,6 +1224,8 @@ impl<A: AudioIo> CallDriver<A> {
             relay,
             min_delay,
             audio: None,
+            quality: Default::default(),
+            sampled_at: now,
         });
     }
 
@@ -1320,7 +1326,35 @@ impl<A: AudioIo> CallDriver<A> {
     }
 
     /// One 20 ms step: microphone frames out, one frame to the speaker.
+    fn link_tick(&mut self, now: Instant) {
+        let held = self.held;
+        let Some(m) = &mut self.media else { return };
+        if now.saturating_duration_since(m.sampled_at) < Duration::from_secs(1) {
+            return;
+        }
+        m.sampled_at = now;
+        let mut sample = m.relay.link_sample(now);
+        // On hold nothing is expected.
+        if held {
+            sample.silence = None;
+        }
+        let Some(link) = m.quality.sample(now, sample) else {
+            return;
+        };
+        let link = match link {
+            Link::Good => CallLink::Good,
+            Link::PeerUnstable => CallLink::PeerUnstable,
+            Link::OwnUnstable => CallLink::OwnUnstable,
+            Link::Reconnecting => CallLink::Reconnecting,
+        };
+        if let Some(call_id) = self.current.as_ref().and_then(|c| c.call_id) {
+            log::info!("call {call_id}: link {link:?}");
+            self.emit(ClientEvent::CallUpdate(CallUpdate::Link { call_id, link }));
+        }
+    }
+
     fn audio_tick(&mut self, now: Instant) {
+        self.link_tick(now);
         let Some(m) = &mut self.media else { return };
         let Some(a) = &mut m.audio else { return };
         // At most a few frames per tick, so a stalled loop does not burst.
@@ -1353,7 +1387,6 @@ impl<A: AudioIo> CallDriver<A> {
             a.apm.render(&far);
             a.speaker.push(&far);
         }
-        let _ = now;
     }
 
     /// Declines the ringing call when Settings > Calls says not to take it without a
@@ -1465,7 +1498,7 @@ impl<A: AudioIo> CallDriver<A> {
                 };
                 self.emit(ClientEvent::CallEnded {
                     call_id: Some(call_id),
-                    conv,
+                    conv: conv.clone(),
                     peer,
                     outgoing: caller,
                     video,
@@ -1473,6 +1506,12 @@ impl<A: AudioIo> CallDriver<A> {
                     duration_s,
                     ts: super::map::now(),
                 });
+                if reason == EndReason::MediaTimeout {
+                    self.emit(ClientEvent::CallUpdate(CallUpdate::WeakNetwork {
+                        conv,
+                        video,
+                    }));
+                }
             }
             other => log::debug!("call: event not mapped: {other:?}"),
         }

@@ -1141,9 +1141,16 @@ impl UiApp {
                 time_fmt::now(),
                 self.video.preview(),
             ),
-            None => call_bar::ongoing(ui, core.state()),
+            None => {
+                call_bar::ongoing(ui, core.state()).or_else(|| call_bar::redial(ui, core.state()))
+            }
         };
         if let Some(action) = action {
+            if action == CallAction::LeaveVoiceMessage
+                && let Some(conv) = core.state().active().cloned()
+            {
+                crate::composer::request_voice(ui.ctx(), conv);
+            }
             self.call_action(core, action);
         }
     }
@@ -1170,6 +1177,11 @@ impl UiApp {
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
             CallAction::OpenAddMembers => None,
+            CallAction::CallAgain => state.call_again(),
+            CallAction::LeaveVoiceMessage | CallAction::DismissCallAgain => {
+                state.dismiss_redial();
+                None
+            }
         });
     }
 

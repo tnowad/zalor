@@ -268,6 +268,15 @@ const INPUT_PAD_BOTTOM: i8 = 7;
 /// Lines the input shows before it scrolls.
 const MAX_LINES: f32 = 6.0;
 
+fn voice_request_id() -> egui::Id {
+    egui::Id::unique("zalor-voice-request")
+}
+
+/// Starts recording a voice message for `conv` when its composer is next drawn.
+pub(crate) fn request_voice(ctx: &egui::Context, conv: ConvId) {
+    ctx.data_mut(|d| d.insert_temp(voice_request_id(), conv));
+}
+
 #[derive(Default)]
 pub struct Composer {
     drafts: HashMap<ConvId, Draft>,
@@ -553,6 +562,15 @@ impl Composer {
         if manage_quick {
             self.quick_manager.open(state);
             quick_manager::request(&mut out);
+        }
+        // "Voice message" on the bar of an unanswered call.
+        let asked = ui
+            .ctx()
+            .data_mut(|d| d.get_temp::<ConvId>(voice_request_id()));
+        if asked.as_ref() == Some(conv) {
+            ui.ctx()
+                .data_mut(|d| d.remove::<ConvId>(voice_request_id()));
+            record = true;
         }
         if record {
             // The toolbar's microphone button: open the microphone (the official client has no
