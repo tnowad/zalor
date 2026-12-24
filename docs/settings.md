@@ -67,7 +67,8 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
 - The E2EE key store's wrapping key (`e2ee:<uid>`) is separate and always uses the keyring when
   there is one.
 - Backups never contain the session or any keyring item (`apps/zalor/src/backup/`). After a
-  restore on a new machine you sign in again. A restore keeps this machine's `store_in_keyring`.
+  restore on a new machine you sign in again. A restore keeps this machine's `store_in_keyring`,
+  save folder and trusted file types.
 - Export and restore are for the signed-in account (`apps/zalor/src/backup/scope.rs`): its chat
   cache, drafts and imported history, and `settings.json` without other accounts' app-lock
   hashes and sync notes. A restore takes the same from an archive, also from one of an earlier
@@ -379,7 +380,7 @@ Export writes one `.zalorbak` file (gzip-compressed JSON) holding the chat cache
 `settings.json`. The login session and anything else
 in the data directory are never included. Restore reads such a file back after a confirmation,
 into the running app: the chat cache and history are merged into the open model, the settings apply
-at once, and the files on disk are replaced. This machine's start-at-login switches are kept. The
+at once, and the files on disk are replaced, except that imported history is added to what is there. This machine's start-at-login switches are kept. The
 archive holds your chat cache and message history. Export can take a password (Argon2id key,
 AES-256-GCM, `apps/zalor/src/backup/archive.rs`), asked for again on restore and unrecoverable if
 forgotten. Without one the file is readable by anyone who has it, so keep it somewhere private.
