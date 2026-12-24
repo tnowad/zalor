@@ -2,6 +2,7 @@
 //! thread, and the commands go back through `ZalorActivity`'s `ime*` methods.
 
 use std::sync::Mutex;
+use std::sync::atomic::{AtomicU8, Ordering};
 
 use eframe::egui;
 use jni::objects::{JClass, JObject, JString, JValue};
@@ -10,6 +11,34 @@ use jni::{Env, EnvUnowned, JavaVM, jni_sig, jni_str};
 use winit::platform::android::activity::AndroidApp;
 
 use crate::ime_bridge::{FromJava, Snapshot, ToJava};
+
+/// The modifiers a hardware keyboard holds (`ImeView.onKeyPreIme`): winit does not report them
+/// on Android.
+static MODIFIERS: AtomicU8 = AtomicU8::new(0);
+
+pub(crate) fn modifiers() -> egui::Modifiers {
+    let held = MODIFIERS.load(Ordering::Relaxed);
+    egui::Modifiers {
+        ctrl: held & 1 != 0,
+        command: held & 1 != 0,
+        shift: held & 2 != 0,
+        alt: held & 4 != 0,
+        mac_cmd: false,
+    }
+}
+
+#[expect(unsafe_code, reason = "Java finds native methods by their symbol")]
+#[unsafe(no_mangle)]
+extern "system" fn Java_io_github_tnowad_zalor_ImeView_nativeModifiers<'local>(
+    _env: EnvUnowned<'local>,
+    _class: JClass<'local>,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+) {
+    let held = u8::from(ctrl) | u8::from(shift) << 1 | u8::from(alt) << 2;
+    MODIFIERS.store(held, Ordering::Relaxed);
+}
 
 /// What has arrived from Java, and the context to wake for it.
 struct Inbox {

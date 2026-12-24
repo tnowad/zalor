@@ -178,3 +178,19 @@ fn only_what_the_download_settings_allow_is_fetched_and_nothing_plays_under_a_di
     sweep(&ctx, state, Some(&videos_too()));
     assert_eq!(counts().0, 0, "a dialog is over the chat");
 }
+
+#[test]
+fn nothing_plays_by_itself_under_reduced_motion() {
+    let ctx = Context::default();
+    crate::fonts::install(&ctx);
+    crate::theme::apply(&ctx);
+    let (model, _rx) = model();
+    let mut core = model.lock();
+    let state = core.state_mut();
+    switch(&ctx, true);
+    crate::look::set_access(&ctx, false, true);
+    want(&ctx, "u/a", 1000);
+    let commands = sweep(&ctx, state, Some(&videos_too()));
+    assert!(commands.is_empty(), "nothing is fetched to play");
+    assert_eq!(counts(), (0, 0));
+}

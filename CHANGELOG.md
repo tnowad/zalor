@@ -15,6 +15,50 @@
 - Select several chats to mark read, mute, label, file, archive or move them, with "Undo".
   A bulk "mark as read" is sent only once "Undo" is gone.
 
+### Fixed
+- Disappearing messages: a message no longer goes without its chat's time when it is typed right
+  after start or a reconnect, right after changing the time, or sent as the note of a forward,
+  as a task's message or with `zalor send`. It waits a few seconds for the time; when that cannot
+  be read, the last known one is used, you are asked, or the chat says it could not be checked.
+
+### Added
+- Automatic backups (Settings, Sync & backup): on a schedule, to a folder you choose, encrypted
+  with your passphrase, read back to check, with the number kept, "Test restore" and "Restore",
+  which use the newest backup that is whole. They can include the message history (off unless
+  you turn it on, with its size shown). The key is kept in the keyring or Android's Keystore.
+  Android can wait for unmetered Wi-Fi or the charger.
+- Android: unlock the app lock with a fingerprint or face; hide the screen from screenshots and
+  recent apps while app lock is on; keep message notifications off the lock screen.
+- Android: notification channels per kind, pictures and bubbles; recent chats as app shortcuts and
+  share targets; an unread widget; Zalo links open in the app (one that would look
+  someone up asks first, on the desktop too); hardware keyboard shortcuts and drag
+  and drop from other apps.
+- Command palette (Ctrl/Cmd+K): jump to chats, people, settings and actions, with or without
+  Vietnamese accents, recent first. Hidden chats are never listed.
+- Desktop: a conversation can have a window of its own (the chat's right-click menu, the palette
+  or Ctrl/Cmd+Shift+O). Locking the app, signing out or hiding the chat closes it.
+- Settings > Shortcuts: change the main shortcuts; a key already in use is refused and its owner
+  named. macOS has its own defaults for switching chats (Command+Tab is the system's).
+- Accessibility: high contrast and reduced motion (also following the desktop), new messages and
+  errors announced to screen readers (never the message text), and focus returns to where it was
+  when a dialog closes.
+### Writing and sending
+- Messages, replies, stickers, photos and files written while offline, or while the connection
+  drops, are kept on disk per account and sent in order when it returns, also after a restart.
+  Each can be sent again, edited or deleted. A message whose answer was lost is never repeated on
+  its own: zalor asks. After an hour of waiting it asks before sending, and a backlog goes out
+  one message at a time, which stops at any refusal of the server or when you pause it. What
+  waits for a chat you left, deleted or blocked, or replies to a recalled message, waits for you.
+  A message already on its way cannot be edited, so it is not sent twice. Unsent messages of a
+  chat you left or deleted are reached from the chat list.
+- A line over the input says offline, connecting, waiting for the phone or "Sending 3 of 12".
+- Signing out asks first when messages wait to be sent. Another account never sends them.
+- Drafts now keep pasted pictures and formatting across restarts.
+- Emoji search in Vietnamese and English, with or without accents, `:name` completion,
+  favourite emoji, and recent emoji kept between runs.
+- Quick messages take `{name}` and `{me}`. Files pasted with the keyboard or dropped on the window
+  are listed before they are sent. Pasted pictures show a preview. Formatting buttons appear over a selection, and
+  Ctrl+Shift+X strikes through.
 ### Media
 - Shared media is grouped by month, jumps to a day, shows 3 or 4 columns, selects several items
   to save, forward or delete for you, and lists the chat's largest files.
@@ -73,21 +117,12 @@
   reminders some days ahead and a whole-year birthday view.
 - To-do: a month calendar, a due-date filter and local reminders for due tasks, from the board as
   it was last opened on this computer.
-### Added
-- Command palette (Ctrl/Cmd+K): jump to chats, people, settings and actions, with or without
-  Vietnamese accents, recent first. Hidden chats are never listed.
-- Desktop: a conversation can have a window of its own (the chat's right-click menu, the palette
-  or Ctrl/Cmd+Shift+O). Locking the app, signing out or hiding the chat closes it.
-- Settings > Shortcuts: change the main shortcuts; a key already in use is refused and its owner
-  named. macOS has its own defaults for switching chats (Command+Tab is the system's).
-- Accessibility: high contrast and reduced motion (also following the desktop), new messages and
-  errors announced to screen readers (never the message text), and focus returns to where it was
-  when a dialog closes.
 
 ### Speed
 - Far less work per frame with many unread chats; an open search no longer runs again for every
   message that arrives, and looks through a large account a few milliseconds per frame; the first chat opened draws only the emoji it shows; a playing voice
   message redraws 20 times a second instead of every frame.
+
 ### Calls
 - Group calls say why someone did not join (busy, declined, no answer, unreachable, unsupported,
   blocked, lost connection) on their tile, with "Ring again" (a few times at most), and in the
@@ -105,9 +140,9 @@
 - Call history: all, missed or one chat's calls, with call back, from the Tools menu or
   Settings > Calls.
 ### End-to-end encrypted chats
-- Encrypted groups now take photos, files, videos, voice messages, GIFs, links with their card and
-  contact cards; encrypted 1-1 chats take voice messages, GIFs, contact cards, links with their
-  card and videos as video messages. Bank cards are still refused. None of this has been checked
+- Encrypted groups now take photos, files, videos, voice messages, GIFs, forwarded links with their
+  card and contact cards; encrypted 1-1 chats take voice messages, GIFs, contact cards,
+  forwarded links with their card and videos as video messages. Bank cards are still refused. None of this has been checked
   against Zalo yet.
 - Photos get their own encrypted thumbnail; large files are encrypted and saved without being
   loaded into memory.
@@ -119,13 +154,27 @@
 - Forwarding text or a card out of an encrypted chat, saving it to My Documents and pinning a
   message now ask first: the copy won't be encrypted.
 - Encrypted messages carry the chat's disappearing time (not checked against Zalo).
-- A forwarded caption that fails is retried on its own, without sending the photo or video again.
+- A forwarded caption that fails is retried on its own, without sending the photo or video again, also
+  after a restart.
 - Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
   folder after a crash: it is removed at the next start.
 - Nothing you type in an encrypted chat leaves your computer before you send it: no preview is
   looked up for a typed link, stickers are suggested only from what is already here, and the
   sticker and GIF search panels say that a search goes to Zalo. The same holds while it is not
   yet known whether a chat is encrypted.
+- A message that arrives live without encryption in an encrypted chat or group is marked "Not
+  encrypted", also in replies that quote it, search results and notifications. Older messages
+  loaded from history are not marked.
+- If encryption is turned off other than by you, the chat says so and nothing is sent to it until
+  you confirm. Encryption changing while a file uploads stops the send.
+- A contact the server's list of encrypted chats omits stays encrypted.
+- zalor remembers the security key of each device and says once when a key changes or a new
+  device appears. Messages are not blocked. Zalo has no security code to compare, so zalor does
+  not show one.
+- Pinning an encrypted photo, video or file no longer sends its key to the server.
+- zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
+  reminders, pins, reports, forwards and My Documents.
+
 ### Export
 - Recalled and deleted-for-me messages are also taken out of the history synced from the
   phone, so they do not come back after a restart or in an export.
@@ -162,6 +211,7 @@
 - "What's new" after an update.
 
 ### Reliability
+- A recalled, deleted or disappeared message no longer stays in its notification or bubble.
 - A message is no longer lost when zalor stops right after receiving it: the server is told a
   message has arrived only once it is in the chat cache on disk, and sends it again otherwise.
   Repeats change nothing: no second message, notification, unread count or reaction, and an
@@ -232,20 +282,6 @@
 - Android: the app lock and notification settings are kept the same way as on the desktop.
 - Android: the app follows the phone's font size, its dark mode while the theme is "System", and
   a change of the phone's language while the language is "System", without a restart.
-
-### End-to-end encrypted chats
-- A message that arrives live without encryption in an encrypted chat or group is marked "Not
-  encrypted", also in replies that quote it, search results and notifications. Older messages
-  loaded from history are not marked.
-- If encryption is turned off other than by you, the chat says so and nothing is sent to it until
-  you confirm. Encryption changing while a file uploads stops the send.
-- A contact the server's list of encrypted chats omits stays encrypted.
-- zalor remembers the security key of each device and says once when a key changes or a new
-  device appears. Messages are not blocked. Zalo has no security code to compare, so zalor does
-  not show one.
-- Pinning an encrypted photo, video or file no longer sends its key to the server.
-- zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
-  reminders, pins, reports, link previews, forwards and My Documents.
 
 ### Language
 - System lines in a chat, its chat-list preview and notifications are in the app's language,

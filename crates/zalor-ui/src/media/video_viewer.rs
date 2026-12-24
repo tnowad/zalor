@@ -58,12 +58,18 @@ const BAR_HEIGHT: f32 = 64.0;
 /// Below this width the seek bar gets a row of its own.
 const TWO_ROWS: f32 = 560.0;
 
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "independent states of one player"
+)]
 struct Session {
     url: String,
     name: String,
     player: Option<VideoPlayer>,
     /// The file's header being read, before the player.
     opening: Option<Opening>,
+    /// A call connected since it was opened: it waits for a press of play.
+    held: bool,
     /// Why the video cannot play (the player would not open it).
     error: Option<String>,
     texture: Option<TextureHandle>,
@@ -149,6 +155,7 @@ pub fn open(ctx: &Context, state: &mut State, url: &str, name: &str) -> Option<C
             url: url.to_owned(),
             name: name.to_owned(),
             player: None,
+            held: false,
             opening: None,
             error: None,
             texture: None,
@@ -198,13 +205,11 @@ pub fn now_playing() -> Option<NowPlaying> {
 /// Pauses the open video (a call started).
 pub fn pause() {
     VIEWER.with(|v| {
-        if let Some(p) = v
-            .borrow_mut()
-            .session
-            .as_mut()
-            .and_then(|s| s.player.as_mut())
-        {
-            p.pause();
+        if let Some(s) = v.borrow_mut().session.as_mut() {
+            s.held = true;
+            if let Some(p) = &mut s.player {
+                p.pause();
+            }
         }
     });
 }
@@ -512,7 +517,9 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             match clip.and_then(|c| VideoPlayer::from_clip(c, make_output(), wake)) {
                 Ok(mut p) => {
                     p.set_speed(s.speed);
-                    p.play();
+                    if !s.held {
+                        p.play();
+                    }
                     s.player = Some(p);
                 }
                 Err(e) => s.error = Some(e.to_string()),

@@ -123,8 +123,9 @@ pub(crate) fn removed(root: &Path, uid: &str, convs: &[ConvId]) -> bool {
         if keys.is_empty() && up_to == 0 {
             continue;
         }
-        if let Err(e) = store.remove(group, thread, &keys, up_to) {
-            log::warn!("cannot remove messages from the synced history: {e}");
+        if store.remove(group, thread, &keys, up_to).is_err() {
+            // Without the error: it names the conversation's file.
+            log::warn!("cannot remove messages from the synced history");
             done = false;
         }
         forget_indexed(root, uid, group, thread, |key, ts| {

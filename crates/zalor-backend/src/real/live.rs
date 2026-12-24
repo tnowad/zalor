@@ -12,6 +12,7 @@ use zalo_realtime::ChatMessage;
 
 impl<T: Transport + 'static> Live<T> {
     pub(in crate::real) fn emit(&self, event: ClientEvent) {
+        super::vanish::observe(&self.vanish, &event);
         // The synced history outlives the model's copy: what was taken back or deleted must
         // not come back from it, in the app or in an export. Done before the model hears.
         match &event {
@@ -19,7 +20,9 @@ impl<T: Transport + 'static> Live<T> {
             ClientEvent::MessageDeleted { conv, msg } => self.retract_stored(conv, msg, false),
             _ => {}
         }
-        self.fence.send(|| emit_to(&self.events, event));
+        if self.outbox.observe(&event, &self.events, &self.fence) {
+            self.fence.send(|| emit_to(&self.events, event));
+        }
     }
 
     fn retract_stored(&self, conv: &ConvId, msg: &MsgId, recalled: bool) {

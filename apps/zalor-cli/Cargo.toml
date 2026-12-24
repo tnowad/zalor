@@ -51,6 +51,7 @@ clap_complete = "4"
 clap_mangen = "0.3"
 
 [dev-dependencies]
+zalo-client = { workspace = true, features = ["testing"] }
 tokio = { workspace = true, features = ["macros", "rt"] }
 
 [lints]

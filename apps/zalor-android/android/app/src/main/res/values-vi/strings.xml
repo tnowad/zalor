@@ -4,6 +4,10 @@
     <string name="notify_decline">Từ chối</string>
     <string name="notify_accept">Trả lời</string>
     <string name="notify_in_call">Đang trong cuộc gọi</string>
+    <string name="widget_open">Mở zalor để xem trò chuyện</string>
+    <string name="widget_description">Trò chuyện chưa đọc của zalor</string>
+    <string name="shortcut_new_message">Tin nhắn mới</string>
+    <string name="shortcut_new_group">Nhóm mới</string>
     <string name="call_mute">Tắt mic</string>
     <string name="call_unmute">Bật mic</string>
     <string name="call_camera_on">Bật camera</string>

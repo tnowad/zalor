@@ -171,6 +171,9 @@ pub enum VanishEvent {
     MessageTtls(Vec<(MsgId, i64)>),
     /// A [`VanishCommand::Set`] failed; `reason` is the text to show.
     SetFailed { conv: ConvId, reason: String },
+    /// The times could not be read and a message of `conv` goes all the same: with `ttl_ms`,
+    /// the last known, or with none (0). Said once per chat.
+    Unchecked { conv: ConvId, ttl_ms: i64 },
 }
 
 zalo_redact::redacted_debug!(
@@ -179,6 +182,7 @@ zalo_redact::redacted_debug!(
         Changed,
         MessageTtls,
         SetFailed,
+        Unchecked,
     }
 );
 

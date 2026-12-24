@@ -1,6 +1,7 @@
 //! Reactions, pins, sending and presence.
 
 use super::*;
+use zalor_model::outbox::OutboxCommand;
 
 // --- reactions and pins (docs/re/reactions-and-pins.md) ---------------------------------------
 
@@ -479,7 +480,8 @@ fn one_to_one_send_and_retry() {
             .is_some_and(|m| matches!(m.status, DeliveryStatus::Failed { .. }))
     });
     let retry = h.state.retry_send(&u3(), local_id).expect("a retry");
-    assert!(matches!(retry, Command::SendText { local_id: l, .. } if l == local_id));
+    let again = OutboxCommand::Retry { local_id };
+    assert_eq!(retry, Command::Outbox(again));
     h.http
         .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "901"})));
     h.send(retry);

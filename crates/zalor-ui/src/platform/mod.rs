@@ -11,6 +11,7 @@
 pub(crate) mod android;
 #[cfg(target_os = "android")]
 pub(crate) mod android_ime;
+pub mod device;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod files;
 #[cfg(any(target_os = "android", test))]
@@ -64,6 +65,10 @@ pub trait Platform: Send + Sync {
     fn open_url(&self, url: &str);
     fn copy_text(&self, text: &str);
     fn copy_image(&self, png: &[u8]);
+    /// The text on the clipboard, for a hardware keyboard's paste.
+    fn clipboard_text(&self) -> Option<String> {
+        None
+    }
     /// Deletes the private copies among `files` that will not be sent after all.
     fn discard(&self, files: &[PathBuf]);
 }
@@ -85,6 +90,8 @@ pub struct Share {
     /// Private copies of the shared files.
     pub files: Vec<PathBuf>,
     pub text: Option<String>,
+    /// The chat the user picked in the system's share sheet (a direct share target).
+    pub target: Option<ConvId>,
 }
 
 zalo_redact::redacted_debug!(

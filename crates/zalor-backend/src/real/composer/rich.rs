@@ -172,11 +172,14 @@ pub(in crate::real) fn ack<T: Transport + 'static>(
             local_id,
             reason: zalor_ui::i18n::t("err.no_message_id").to_owned(),
         },
-        Err(e) => ClientEvent::SendFailed {
-            conv,
-            local_id,
-            reason: e.to_string(),
-        },
+        Err(e) => {
+            live.outbox.note(local_id.0, &e);
+            ClientEvent::SendFailed {
+                conv,
+                local_id,
+                reason: e.to_string(),
+            }
+        }
     });
 }
 

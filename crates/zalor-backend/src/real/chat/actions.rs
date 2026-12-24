@@ -111,7 +111,8 @@ async fn forward<T: Transport + 'static>(
     note: Option<String>,
     drop_caption: bool,
 ) {
-    let (sent, failed) = forward_one(&live, &conv, &msg, targets, drop_caption).await;
+    let noted = note.is_some();
+    let (sent, failed) = forward_one(&live, &conv, &msg, targets, drop_caption, noted).await;
     if let Some(note) = note {
         for c in &sent {
             send_note(&live, c, &note).await;
@@ -134,7 +135,8 @@ async fn forward_many<T: Transport + 'static>(
     let mut sent: Vec<ConvId> = Vec::new();
     let mut failed: Vec<(ConvId, String)> = Vec::new();
     for msg in &msgs {
-        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone(), drop_caption).await;
+        let noted = note.is_some();
+        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone(), drop_caption, noted).await;
         for c in ok {
             if !sent.contains(&c) {
                 sent.push(c);
@@ -155,13 +157,14 @@ async fn forward_many<T: Transport + 'static>(
     live.emit(ClientEvent::Forwarded { sent, failed });
 }
 
-/// One message to `targets`: where it arrived and where it did not.
+/// One message to `targets`: where it arrived and where it did not. `noted`: a note follows.
 async fn forward_one<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     conv: &ConvId,
     msg: &MsgId,
     targets: Vec<ConvId>,
     drop_caption: bool,
+    noted: bool,
 ) -> (Vec<ConvId>, Vec<(ConvId, String)>) {
     let source = live
         .known()
@@ -202,7 +205,8 @@ async fn forward_one<T: Transport + 'static>(
         }
         None => true,
     });
-    let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = targets
+    let timed = timed_targets(live, targets, noted, &mut failed).await;
+    let (e2ee_targets, targets): (Vec<ConvId>, Vec<ConvId>) = timed
         .into_iter()
         .partition(|t| super::e2ee::is_e2ee_chat(live, t));
     for target in e2ee_targets {
@@ -261,6 +265,27 @@ async fn forward_one<T: Transport + 'static>(
     (sent.into_iter().map(|(c, _)| c).collect(), failed)
 }
 
+/// What is written here again (encrypted, or the note) carries its chat's disappearing time:
+/// nothing goes to a chat whose time is not known.
+async fn timed_targets<T: Transport + 'static>(
+    live: &Live<T>,
+    targets: Vec<ConvId>,
+    noted: bool,
+    failed: &mut Vec<(ConvId, String)>,
+) -> Vec<ConvId> {
+    let mut timed = Vec::new();
+    for target in targets {
+        let written = noted || super::e2ee::is_e2ee_chat(live, &target);
+        if written && super::vanish::ensure(live, &target).await != super::vanish::Time::Send {
+            let why = zalor_ui::i18n::t("err.ttl_unknown");
+            failed.push((target, why.to_owned()));
+        } else {
+            timed.push(target);
+        }
+    }
+    timed
+}
+
 /// A forward into an encrypted chat: the text, or the message by its kind.
 async fn send_again<T: Transport + 'static>(
     live: &Live<T>,
@@ -291,22 +316,20 @@ async fn send_note<T: Transport + 'static>(live: &Live<T>, conv: &ConvId, note: 
         return;
     }
     let result = match map::parse_conv(conv) {
-        Some((ThreadKind::Group, group)) => live
-            .api
-            .call_api(
-                &SendGroupText::new(group.to_owned(), note.to_owned()),
-                &live.codec,
-            )
-            .await
-            .map(drop),
-        Some((ThreadKind::User, peer)) => live
-            .api
-            .call_api(
-                &SendText::new(peer.to_owned(), note.to_owned()),
-                &live.codec,
-            )
-            .await
-            .map(drop),
+        Some((kind @ ThreadKind::Group, group)) => {
+            let call = SendGroupText {
+                ttl: live.ttl_of(kind, group),
+                ..SendGroupText::new(group.to_owned(), note.to_owned())
+            };
+            live.api.call_api(&call, &live.codec).await.map(drop)
+        }
+        Some((kind @ ThreadKind::User, peer)) => {
+            let call = SendText {
+                ttl: live.ttl_of(kind, peer),
+                ..SendText::new(peer.to_owned(), note.to_owned())
+            };
+            live.api.call_api(&call, &live.codec).await.map(drop)
+        }
         None => return,
     };
     if let Err(e) = result {

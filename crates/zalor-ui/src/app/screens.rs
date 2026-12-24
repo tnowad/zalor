@@ -141,6 +141,8 @@ impl UiApp {
                         self.storage_status.outcome = None;
                     }
                 }
+            } else if action == DialogAction::Logout && !core.state().outbox().is_empty() {
+                self.unsent_logout = true;
             } else {
                 Self::dialog_action(core, &action);
             }
@@ -496,6 +498,7 @@ impl UiApp {
                 self.tools.handle(core, intent);
             }
         }
+        crate::composer::outbox_without_chat(ui, core);
         let mutes = self.info.take_mutes();
         self.apply_mutes(mutes);
         #[cfg(not(target_arch = "wasm32"))]

@@ -13,7 +13,6 @@
 //! The ttl of a message that arrives (`GroupMsg.ttl`) is noted by [`note`] when the message is
 //! mapped, and told to the model in front of the message that carries it ([`announce`]).
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use zalo_client::Error;
@@ -22,6 +21,7 @@ use zalo_client::api::GroupMsg;
 use zalo_client::api::vanish::{
     ERR_PEER_VERSION, GetAutoDeleteConvers, UpdateAutoDeleteConvers, parse_ttl_control,
 };
+use zalo_client::http::TransportError;
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     ClientEvent, ConvId, MsgId, Timestamp, TtlChange, UserId, VanishCommand, VanishEvent,
@@ -30,39 +30,27 @@ use zalor_ui::i18n::{t, tf};
 
 use super::{Live, map};
 
-/// The ttl of each conversation, in milliseconds (absent: none).
-#[derive(Default)]
-pub(in crate::real) struct Ttls(Mutex<HashMap<ConvId, i64>>);
+mod times;
 
-impl Ttls {
-    fn set(&self, conv: &ConvId, ttl_ms: i64) {
-        let mut map = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        if ttl_ms > 0 {
-            map.insert(conv.clone(), ttl_ms);
-        } else {
-            map.remove(conv);
-        }
-    }
+pub use times::Waits;
+pub(in crate::real) use times::{Time, Ttls, ensure, start};
 
-    fn replace(&self, list: &[(ConvId, i64)]) {
-        *self.0.lock().unwrap_or_else(PoisonError::into_inner) =
-            list.iter().filter(|(_, t)| *t > 0).cloned().collect();
-    }
+tokio::task_local! {
+    /// The time the user chose for the message being sent ([`with_time`]).
+    static CHOSEN: i64;
+}
 
-    fn get(&self, conv: &ConvId) -> i64 {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .get(conv)
-            .copied()
-            .unwrap_or(0)
-    }
+/// Runs a send with the disappearing time the user chose for it.
+pub(in crate::real) async fn with_time<F: std::future::Future>(ttl_ms: i64, send: F) -> F::Output {
+    CHOSEN.scope(ttl_ms, send).await
 }
 
 impl<T: Transport + 'static> Live<T> {
     /// The `ttl` to send with a message to `thread` (0 when the conversation has none).
     pub(in crate::real) fn ttl_of(&self, kind: ThreadKind, thread: &str) -> i64 {
-        self.vanish.get(&map::conv_id(kind, thread))
+        CHOSEN
+            .try_with(|t| *t)
+            .unwrap_or_else(|_| self.vanish.get(&map::conv_id(kind, thread)))
     }
 
     /// [`Self::ttl_of`] for an upload's destination.
@@ -94,6 +82,29 @@ pub(in crate::real) fn note(m: &GroupMsg) {
     noted.push((MsgId::new(m.msg_id.as_str()), m.ttl));
 }
 
+/// Notes, for [`times`], whether the newest texts of an arriving event disappear.
+pub(in crate::real) fn observe(ttls: &Ttls, event: &ClientEvent) {
+    let time_of = |id: &MsgId| {
+        let noted = NOTED.lock().unwrap_or_else(PoisonError::into_inner);
+        noted.iter().rev().find(|(i, _)| i == id).map(|n| n.1)
+    };
+    match event {
+        ClientEvent::MessageReceived { conv, message } => {
+            let ttl = time_of(&message.server_id).unwrap_or(0);
+            ttls.observe(conv, message.ts.millis(), &message.body, ttl);
+        }
+        // History may come without its times: only one that has one says something.
+        ClientEvent::HistoryLoaded { conv, messages, .. } => {
+            for message in messages {
+                if let Some(ttl) = time_of(&message.server_id) {
+                    ttls.observe(conv, message.ts.millis(), &message.body, ttl);
+                }
+            }
+        }
+        _ => {}
+    }
+}
+
 /// The ttl event to send in front of `event`, when it carries messages with one.
 pub(in crate::real) fn announce(event: &ClientEvent) -> Option<ClientEvent> {
     let ids: Vec<&MsgId> = match event {
@@ -119,33 +130,65 @@ pub(in crate::real) fn announce(event: &ClientEvent) -> Option<ClientEvent> {
     (!found.is_empty()).then_some(ClientEvent::Vanish(VanishEvent::MessageTtls(found)))
 }
 
-/// Reads the conversations that have a ttl.
-pub(in crate::real) async fn load<T: Transport + 'static>(live: &Live<T>) {
-    match live.api.call_api(&GetAutoDeleteConvers, &live.codec).await {
-        Ok(list) => {
-            let list: Vec<(ConvId, i64)> = list
-                .convers
-                .iter()
-                .filter(|c| c.ttl > 0)
-                .map(|c| {
-                    let kind = if c.is_group {
-                        ThreadKind::Group
-                    } else {
-                        ThreadKind::User
-                    };
-                    (map::conv_id(kind, c.dest_id.as_str()), c.ttl)
-                })
-                .collect();
-            live.vanish.replace(&list);
-            live.emit(ClientEvent::Vanish(VanishEvent::Loaded(list)));
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Read {
+    Taken,
+    /// Asked before something newer: not taken.
+    Stale,
+    Failed,
+}
+
+/// Reads the conversations that have a ttl. Only [`times::start`]'s task does.
+async fn read<T: Transport + 'static>(live: &Live<T>) -> Read {
+    let asked = live.vanish.asking();
+    let call = live.api.call_api(&GetAutoDeleteConvers, &live.codec);
+    let list = match tokio::time::timeout(live.vanish.waits.bound, call).await {
+        Ok(Ok(list)) => list,
+        Ok(Err(e)) => {
+            log::warn!("cannot read the disappearing-message times: {e}");
+            return Read::Failed;
         }
-        Err(e) => log::warn!("cannot read the disappearing-message times: {e}"),
-    }
+        Err(_) => {
+            log::warn!("cannot read the disappearing-message times: no answer");
+            return Read::Failed;
+        }
+    };
+    let list: Vec<(ConvId, i64)> = list
+        .convers
+        .iter()
+        .filter(|c| c.ttl > 0)
+        .map(|c| {
+            let kind = if c.is_group {
+                ThreadKind::Group
+            } else {
+                ThreadKind::User
+            };
+            (map::conv_id(kind, c.dest_id.as_str()), c.ttl)
+        })
+        .collect();
+    let _order = live.vanish.ordered();
+    let Some(list) = live.vanish.replace(asked, list) else {
+        return Read::Stale;
+    };
+    live.emit(ClientEvent::Vanish(VanishEvent::Loaded(list)));
+    Read::Taken
+}
+
+/// Has the list read, then drops what has disappeared from the synced history.
+pub(in crate::real) async fn load<T: Transport + 'static>(live: &Live<T>) {
+    times::refresh(live).await;
     prune_stored(live, &[], None).await;
 }
 
 /// Runs one [`VanishCommand`] in its own task.
 pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: VanishCommand) {
+    // Marked here and not in the task, so that a message sent right after the change waits.
+    let change = match &command {
+        VanishCommand::Set { conv, ttl_ms } => {
+            Some(Change::begin(live.clone(), conv.clone(), *ttl_ms))
+        }
+        _ => None,
+    };
     tokio::spawn(async move {
         match command {
             VanishCommand::Load => load(&live).await,
@@ -153,7 +196,24 @@ pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, comma
             VanishCommand::Set { conv, ttl_ms } => set(&live, conv, ttl_ms).await,
             VanishCommand::Purge { conv, ids } => prune_stored(&live, &ids, Some(&conv)).await,
         }
+        drop(change);
     });
+}
+
+/// A change of a chat's time on its way; dropped when it is settled.
+struct Change<T: Transport + 'static>(Arc<Live<T>>, ConvId);
+
+impl<T: Transport + 'static> Change<T> {
+    fn begin(live: Arc<Live<T>>, conv: ConvId, ttl_ms: i64) -> Self {
+        live.vanish.begin_change(&conv, ttl_ms);
+        Self(live, conv)
+    }
+}
+
+impl<T: Transport + 'static> Drop for Change<T> {
+    fn drop(&mut self) {
+        self.0.vanish.end_change(&self.1);
+    }
 }
 
 async fn set<T: Transport + 'static>(live: &Live<T>, conv: ConvId, ttl_ms: i64) {
@@ -165,13 +225,18 @@ async fn set<T: Transport + 'static>(live: &Live<T>, conv: ConvId, ttl_ms: i64) 
         group: kind == ThreadKind::Group,
         ttl_ms,
     };
-    match live.api.call_api_raw(&call, &live.codec).await {
+    let request = live.api.call_api_raw(&call, &live.codec);
+    let answer = tokio::time::timeout(live.vanish.waits.bound, request)
+        .await
+        .unwrap_or(Err(Error::Transport(TransportError::Timeout)));
+    match answer {
         Ok(_) => {
+            let _order = live.vanish.ordered();
             live.vanish.set(&conv, ttl_ms);
             // The server also pushes the change to this account's devices; the model shows one
             // line for both (`State::ttl_changed`).
             live.emit(ClientEvent::Vanish(VanishEvent::Changed(TtlChange {
-                conv,
+                conv: conv.clone(),
                 ttl_ms,
                 actor: UserId::new(live.uid.as_str()),
                 ts: map::now(),
@@ -181,6 +246,10 @@ async fn set<T: Transport + 'static>(live: &Live<T>, conv: ConvId, ttl_ms: i64) 
         }
         Err(e) => {
             log::warn!("cannot set the disappearing time of {conv}: {e}");
+            // Without a refusal the server may have taken it.
+            if !matches!(e, Error::Api { .. }) {
+                live.vanish.doubt(&conv, ttl_ms);
+            }
             let reason = failure_text(live, kind, thread, &e);
             live.emit(ClientEvent::Vanish(VanishEvent::SetFailed { conv, reason }));
         }
@@ -229,6 +298,7 @@ pub(in crate::real) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &
         ThreadKind::User
     };
     let conv = map::conv_id(kind, &ttl.thread_id);
+    let _order = live.vanish.ordered();
     if ttl.sub_act != 1 {
         live.vanish.set(&conv, ttl.ttl_ms);
     }

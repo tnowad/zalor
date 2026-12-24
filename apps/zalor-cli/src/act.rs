@@ -8,7 +8,7 @@ pub use crate::cli::{
     MsgArgs, ReactArgs, ReactIcon, ReadArgs, RecallArgs, SendArgs, TargetType, ThreadArgs,
     TypingArgs,
 };
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use anyhow::{Context as _, bail};
 use serde_json::Value;
@@ -16,11 +16,13 @@ use zalo_client::api::unverified::{
     ClientMsgType, GroupReact, GroupUndo, React, ReactTarget, Reaction, SeenV2, SendText,
     UNDO_REFUSED, Undo, UserTyping,
 };
+use zalo_client::api::vanish::GetAutoDeleteConvers;
 use zalo_client::api::{ApiCall, GetGroupRecent, GroupMsg, GroupRecent, GroupTyping, JsonString};
 use zalo_client::api::{SendGroupText, SendResult};
+use zalo_client::codec::SessionCodec;
 use zalo_client::compose::{is_self, unwrap_json_string};
 use zalo_client::sync2::{HistoryStore, to_group_msg};
-use zalo_client::{ApiCode, Error};
+use zalo_client::{ApiClient, ApiCode, Error, Transport};
 
 use crate::chat::{Ctx, MAX_HISTORY, OutputArgs, parse, print_json};
 
@@ -115,17 +117,64 @@ fn report(out: &OutputArgs, raw: &Value, line: &str) -> anyhow::Result<()> {
     }
 }
 
+/// How long `send` waits for the disappearing times.
+const TIME_WAIT: Duration = Duration::from_secs(10);
+
+/// The disappearing time `send` gives its message: the chat's. A message must not lose a time
+/// its chat has, so when the list cannot be read (it is **unverified**) nothing is sent, unless
+/// `anyway`.
+async fn chat_time<T: Transport>(
+    client: &ApiClient<T>,
+    codec: &SessionCodec,
+    group: bool,
+    id: &str,
+    wait: Duration,
+    anyway: bool,
+) -> anyhow::Result<i64> {
+    let call = client.call_api(&GetAutoDeleteConvers, codec);
+    let why = match tokio::time::timeout(wait, call).await {
+        Ok(Ok(list)) => {
+            return Ok(list
+                .convers
+                .iter()
+                .find(|c| c.is_group == group && c.dest_id.as_str() == id)
+                .map_or(0, |c| c.ttl.max(0)));
+        }
+        Ok(Err(e)) => call_error(GetAutoDeleteConvers::PATH, &e),
+        Err(_) => anyhow::anyhow!("no answer to {}", GetAutoDeleteConvers::PATH),
+    };
+    if !anyway {
+        return Err(why.context(
+            "cannot read the chat's disappearing-message time, so nothing was sent; \
+             --without-timer-check sends without a time limit",
+        ));
+    }
+    eprintln!("warning: {why}; sending without a time limit");
+    Ok(0)
+}
+
 pub async fn send(ctx: &Ctx, args: &SendArgs) -> anyhow::Result<()> {
     let text = args.text.join(" ");
     if text.trim().is_empty() {
         bail!("the message is empty");
     }
     let (group, id) = args.to.thread();
+    let ttl = chat_time(
+        &ctx.client,
+        &ctx.codec,
+        group,
+        id,
+        TIME_WAIT,
+        args.without_timer_check,
+    )
+    .await?;
     let (raw, client_id) = if group {
-        let c = SendGroupText::new(id, text);
+        let mut c = SendGroupText::new(id, text);
+        c.ttl = ttl;
         (call(ctx, &c).await?, c.client_id)
     } else {
-        let c = SendText::new(id, text);
+        let mut c = SendText::new(id, text);
+        c.ttl = ttl;
         (call(ctx, &c).await?, c.client_id)
     };
     if args.out.json {
@@ -354,6 +403,50 @@ pub async fn recall(ctx: &Ctx, args: &RecallArgs) -> anyhow::Result<()> {
 mod tests {
     use super::*;
     use clap::Parser as _;
+    use zalo_client::hosts::HostMap;
+    use zalo_client::http::{ClientInfo, HttpResponse, TransportError};
+    use zalo_client::testing::ScriptedTransport;
+
+    /// `chat_time` of user `5` against a server that answers as `how` says.
+    async fn time_from(how: &str, anyway: bool) -> anyhow::Result<i64> {
+        let host = zalo_client::hosts::DomainType::Conversation.service_key();
+        let hosts = HostMap::from_login(&serde_json::json!({
+            "zpw_service_map_v3": {host: ["https://conversation.test"]}
+        }));
+        let info = ClientInfo::new("imei", "host");
+        let client = ApiClient::new(ScriptedTransport::new(), info, hosts);
+        let codec = SessionCodec::from_enk("MDEyMzQ1Njc4OWFiY2RlZg==").unwrap();
+        let answer = match how {
+            "refuses" => Some(r#"{"error_code":112,"error_message":"no","data":null}"#),
+            "nonsense" => Some(r#"{"error_code":0,"error_message":"","data":"xx"}"#),
+            _ => None,
+        };
+        let held = client.transport().hold("https://");
+        if answer.is_some() {
+            drop(held);
+        } else {
+            std::mem::forget(held);
+        }
+        client.transport().route("https://", move |_| match answer {
+            Some(body) => Ok(HttpResponse {
+                status: 200,
+                body: body.into(),
+            }),
+            None => Err(TransportError::Timeout),
+        });
+        let wait = Duration::from_millis(50);
+        chat_time(&client, &codec, false, "5", wait, anyway).await
+    }
+
+    #[tokio::test]
+    async fn send_refuses_without_the_time_unless_told_to_go_on() {
+        for how in ["refuses", "nonsense", "silent"] {
+            let why = time_from(how, false).await.unwrap_err();
+            let why = format!("{why:#}");
+            assert!(why.contains("--without-timer-check"), "{how}: {why}");
+            assert_eq!(time_from(how, true).await.unwrap(), 0, "{how}");
+        }
+    }
 
     #[test]
     fn errors_spell_out_the_server_code() {

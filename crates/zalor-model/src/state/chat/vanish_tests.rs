@@ -235,3 +235,38 @@ fn a_failed_change_is_shown_as_the_states_error() {
     }));
     assert_eq!(s.last_error().and_then(|t| t.lines().next()), Some("nope"));
 }
+
+#[test]
+fn recalled_deleted_and_disappeared_messages_are_withdrawn() {
+    let mut s = state();
+    let a = ConvId::new("a");
+    s.open_conversation(&a);
+    assert_eq!(s.next_vanish_ms(), None);
+    s.apply(ClientEvent::HistoryLoaded {
+        conv: a.clone(),
+        messages: ["1", "2", "3"]
+            .iter()
+            .zip(1..)
+            .map(|(id, n)| msg(id, "alice", n * 1_000))
+            .collect(),
+        has_older: false,
+    });
+    s.apply(ClientEvent::Vanish(VanishEvent::MessageTtls(vec![(
+        MsgId::new("3"),
+        HOUR_MS,
+    )])));
+    assert_eq!(s.next_vanish_ms(), Some(3_000 + HOUR_MS));
+    s.apply(ClientEvent::MessageRecalled {
+        conv: a.clone(),
+        msg: MsgId::new("1"),
+    });
+    s.apply(ClientEvent::MessageDeleted {
+        conv: a.clone(),
+        msg: MsgId::new("2"),
+    });
+    s.sweep_vanished(3_000 + HOUR_MS);
+    let gone: Vec<_> = s.take_withdrawn().into_iter().map(|(_, m)| m).collect();
+    assert_eq!(gone, ["1", "2", "3"].map(MsgId::new));
+    assert!(s.take_withdrawn().is_empty());
+    assert_eq!(s.next_vanish_ms(), None);
+}
