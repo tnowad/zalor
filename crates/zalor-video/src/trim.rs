@@ -28,6 +28,34 @@ pub fn start_of(clip: &Clip, ms: u64) -> u64 {
         .map_or(0, |p| p.saturating_sub(clip.video_origin_ms))
 }
 
+/// The sound frames that go with the part from `start` to `end` (the player's clock).
+///
+/// An encoder puts some sound in front of the first real one, which the source's edit list
+/// skips. The new file has none, so the sound is taken that much later: the frame nearest to
+/// where the picture starts comes first. An AAC frame is 1024 samples.
+fn sound_frames(clip: &Clip, start: u64, end: u64) -> Vec<usize> {
+    let (priming, half) = clip.audio.as_ref().map_or((0, 0), |a| {
+        let track = clip.reader_ref().tracks().get(&a.track_id);
+        track.map_or((0, 0), |t| {
+            let scale = u64::from(t.timescale().max(1));
+            let skipped = t
+                .trak
+                .edts
+                .as_ref()
+                .and_then(|e| e.elst.as_ref())
+                .and_then(|e| e.entries.iter().find(|e| e.media_time < 1 << 31))
+                .map_or(0, |e| e.media_time);
+            (skipped * 1000 / scale, 512 * 1000 / scale)
+        })
+    });
+    (0..clip.audio_times.len())
+        .filter(|&i| {
+            let at = (clip.audio_times.pts_ms[i] + half).checked_sub(priming);
+            at.is_some_and(|at| (start..end).contains(&at))
+        })
+        .collect()
+}
+
 /// Writes the part of the video at `source` from `start_ms` (moved back to a key frame) to
 /// `end_ms` into a new file at `target`.
 pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<(), ClipError> {
@@ -40,31 +68,7 @@ pub fn trim(source: &Path, target: &Path, start_ms: u64, end_ms: u64) -> Result<
         .rev()
         .find(|&i| clip.video_times.pts_ms[i] < end_ms + origin)
         .ok_or(ClipError::Damaged("nothing to keep"))?;
-    // The sound an encoder puts in front of the first real one, which the source's edit list
-    // skips. The new file has none, so the sound is taken that much later: the frame nearest to
-    // where the picture starts comes first. An AAC frame is 1024 samples.
-    let audio: Vec<usize> = {
-        let (priming, half) = clip.audio.as_ref().map_or((0, 0), |a| {
-            let track = clip.reader_ref().tracks().get(&a.track_id);
-            track.map_or((0, 0), |t| {
-                let scale = u64::from(t.timescale().max(1));
-                let skipped = t
-                    .trak
-                    .edts
-                    .as_ref()
-                    .and_then(|e| e.elst.as_ref())
-                    .and_then(|e| e.entries.iter().find(|e| e.media_time < 1 << 31))
-                    .map_or(0, |e| e.media_time);
-                (skipped * 1000 / scale, 512 * 1000 / scale)
-            })
-        });
-        (0..clip.audio_times.len())
-            .filter(|&i| {
-                let at = (clip.audio_times.pts_ms[i] + half).checked_sub(priming);
-                at.is_some_and(|at| (start..end_ms).contains(&at))
-            })
-            .collect()
-    };
+    let audio = sound_frames(&clip, start, end_ms);
 
     // A sound track zalor cannot read would be left out without a word.
     let has_sound = clip
