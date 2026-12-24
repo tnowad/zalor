@@ -94,7 +94,7 @@ pub(super) fn consider<T: Transport + 'static>(
                 log::debug!("an auto-download failed: {reason}");
             }
         };
-        live.downloads.run(task).await;
+        live.fence.run(task).await;
     });
 }
 
@@ -117,9 +117,7 @@ async fn prefetch<T: Transport + 'static>(
     let (live, url, name) = (live.clone(), url.to_owned(), files::safe_name(name));
     // The claim goes with the write: it outlives this future if that is dropped.
     tokio::task::spawn_blocking(move || {
-        let written = live
-            .downloads
-            .write(|| write(&live, &dir, &url, &name, &bytes));
+        let written = live.fence.write(|| write(&live, &dir, &url, &name, &bytes));
         drop(claim);
         written.unwrap_or(Ok(()))
     })

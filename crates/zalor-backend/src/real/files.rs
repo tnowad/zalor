@@ -81,8 +81,8 @@ fn stop(url: &str) -> bool {
     found
 }
 
-/// Stops what one sign-in downloads: once [closed](Self::close), its downloads are dropped and
-/// none of them writes anything.
+/// Ends the writes of one sign-in: once [closed](Self::close), its downloads are dropped and its
+/// background tasks write nothing more for the account.
 #[derive(Clone, Default)]
 pub(super) struct Fence(Arc<FenceState>);
 
@@ -94,7 +94,8 @@ struct FenceState {
 }
 
 impl Fence {
-    /// Runs `write` (which blocks), unless the fence is closed.
+    /// Runs `write` (which blocks), unless the fence is closed. `write` must not call this again:
+    /// that deadlocks with [`Self::wait`].
     pub(super) fn write<R>(&self, write: impl FnOnce() -> R) -> Option<R> {
         let _writing = self
             .0
@@ -138,7 +139,7 @@ pub(super) async fn fenced<T: Transport + 'static>(
     url: String,
     task: impl Future<Output = ()>,
 ) {
-    if !live.downloads.run(task).await {
+    if !live.fence.run(task).await {
         live.emit(ClientEvent::FileCancelled { url });
     }
 }
@@ -300,11 +301,17 @@ pub(super) fn sweep_partial(root: &Path) {
     let Ok(accounts) = std::fs::read_dir(root.join("media")) else {
         return;
     };
+    // Links are not followed: what they point at is not zalor's to clean.
+    let is_folder = |path: &Path| path.symlink_metadata().is_ok_and(|m| m.is_dir());
     for account in accounts.flatten() {
+        if !account.file_type().is_ok_and(|t| t.is_dir()) {
+            continue;
+        }
         let uid = account.file_name();
         let Some(dir) = uid
             .to_str()
             .and_then(|uid| download_index::downloads_dir(root, uid))
+            .filter(|dir| is_folder(dir))
         else {
             continue;
         };
@@ -460,7 +467,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
             (None, None) => Some(fetch(&live, &url).await?),
         };
         let (platform, live, url) = (platform.clone(), live.clone(), url.clone());
-        let fence = live.downloads.clone();
+        let fence = live.fence.clone();
         let store = move || {
             let path = match (reuse, bytes) {
                 (Some(path), _) => path,
@@ -591,7 +598,7 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         // its file. One still being downloaded is waited for.
         live.in_flight.wait(&url).await;
         if let Some(kept) = known_file(&live, &url).await
-            && live.downloads.write(|| std::fs::copy(&kept, &path).is_ok()) == Some(true)
+            && live.fence.write(|| std::fs::copy(&kept, &path).is_ok()) == Some(true)
         {
             return Ok(path);
         }

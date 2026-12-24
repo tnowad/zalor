@@ -261,9 +261,14 @@ async fn prune_stored<T: Transport + 'static>(
     let target = conv
         .and_then(|c| map::parse_conv(c))
         .map(|(kind, id)| (kind == ThreadKind::Group, id.to_owned()));
-    let done = super::blocking(move || match target {
-        Some((group, thread)) => store.prune_vanished(group, &thread, &keys, now),
-        None => store.prune_all_vanished(now),
+    let fence = live.fence.clone();
+    let done = super::blocking(move || {
+        fence
+            .write(|| match target {
+                Some((group, thread)) => store.prune_vanished(group, &thread, &keys, now),
+                None => store.prune_all_vanished(now),
+            })
+            .unwrap_or(Ok(0))
     })
     .await;
     match done {

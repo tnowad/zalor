@@ -569,7 +569,10 @@ async fn search_stored<T: Transport + 'static>(live: &Arc<Live<T>>, query: Strin
     };
     let stored = live.stored_conversations().await;
     let (uid, root) = (live.uid.clone(), live.sync_root.clone());
-    let hits = super::blocking(move || Ok(stored_hits(root.as_deref(), &uid, &stored, &q)))
+    // The search saves its index (and keeps it in memory): neither after sign-out.
+    let fence = live.fence.clone();
+    let search = move || fence.write(|| stored_hits(root.as_deref(), &uid, &stored, &q));
+    let hits = super::blocking(move || Ok(search().unwrap_or_default()))
         .await
         .unwrap_or_default();
     live.emit(ClientEvent::List(ListEvent::StoredHits { query, hits }));

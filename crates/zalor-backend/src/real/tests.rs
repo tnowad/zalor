@@ -1189,6 +1189,121 @@ fn a_download_running_at_sign_out_writes_nothing() {
     assert_eq!(videos.map_or(0, Iterator::count), 0);
 }
 
+/// The files of the account under the data folder, but for the E2EE keys, which stay.
+fn account_files(dir: &std::path::Path) -> Vec<String> {
+    let mut found = Vec::new();
+    for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name == "e2ee" {
+            continue;
+        }
+        if entry.path().is_dir() {
+            found.extend(account_files(&entry.path()));
+        } else if name.contains(UID) {
+            found.push(entry.path().display().to_string());
+        }
+    }
+    found.sort();
+    found
+}
+
+/// Loads the stickers of a pack and the to-do board, holding both answers until `meanwhile` is
+/// done.
+fn answered_late(meanwhile: impl FnOnce(&mut Harness)) -> Harness {
+    use zalo_client::api::composer::GetPackStickers;
+    use zalo_client::api::todo::VerifyTodos;
+
+    let (mut h, _conn) = restored();
+    h.http.route(&url::<GetPackStickers>(), |_| {
+        Ok(reply(encrypted(&json!([]))))
+    });
+    h.http.route(&url::<VerifyTodos>(), |_| {
+        Ok(reply(encrypted(&json!({"scrollId": "", "data": []}))))
+    });
+    let stickers = h.http.hold(&url::<GetPackStickers>());
+    let todos = h.http.hold(&url::<VerifyTodos>());
+    h.send(Command::LoadStickers { pack: 7 });
+    h.send(Command::Todo(zalor_model::TodoCommand::Load));
+    let deadline = Instant::now() + WAIT;
+    while h.http.requests_to(&url::<GetPackStickers>()).is_empty()
+        || h.http.requests_to(&url::<VerifyTodos>()).is_empty()
+    {
+        assert!(Instant::now() < deadline, "the calls did not start");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    meanwhile(&mut h);
+    let _ = stickers.send(());
+    let _ = todos.send(());
+    h
+}
+
+/// Answers that arrive after sign-out are not written down.
+#[test]
+fn a_late_answer_after_sign_out_writes_nothing() {
+    // The control: signed in, these answers are written.
+    let h = answered_late(|_| {});
+    let deadline = Instant::now() + WAIT;
+    while account_files(h.dir.path())
+        .iter()
+        .filter(|f| f.contains("sticker") || f.contains("todo"))
+        .count()
+        < 2
+    {
+        assert!(
+            Instant::now() < deadline,
+            "{:?}",
+            account_files(h.dir.path())
+        );
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    let h = answered_late(|h| {
+        h.send(Command::Logout);
+        h.run_until("signed out", |s, _| {
+            matches!(s.session(), ModelSession::SignedOut)
+        });
+    });
+    std::thread::sleep(Duration::from_millis(300));
+    assert_eq!(account_files(h.dir.path()), Vec::<String>::new());
+}
+
+/// The session is saved again when a setting it lacks arrives: not after sign-out.
+#[test]
+fn a_late_setting_does_not_bring_the_session_back() {
+    let device = device();
+    let mut session = stored_session(&device);
+    session.task_setting = None;
+    let server_info = format!("{AUTH}/api/login/getServerInfo");
+    let mut release = None;
+    let mut h = Harness::start(Some(session), &device, |http| {
+        release = Some(http.hold(&server_info));
+        http.route(&server_info, |_| {
+            Ok(reply(ok(&json!({
+                "zpw_service_map_v3": service_map(),
+                "setttings": {"features": {"task_setting": {"enable_feature": 1}}},
+            }))))
+        });
+        me_reply(http);
+        chat_list_replies(http);
+    });
+    let deadline = Instant::now() + WAIT;
+    while h.http.requests_to(&server_info).is_empty() {
+        assert!(Instant::now() < deadline, "the setting was not asked for");
+        std::thread::sleep(Duration::from_millis(5));
+    }
+    h.send(Command::Logout);
+    h.run_until("signed out", |s, _| {
+        matches!(s.session(), ModelSession::SignedOut)
+    });
+    let _ = release.expect("held").send(());
+    std::thread::sleep(Duration::from_millis(300));
+    assert!(
+        h.store
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .is_none()
+    );
+}
+
 /// What a killed process left of its writes is removed at start, and nothing else.
 #[test]
 fn old_partial_downloads_are_swept_at_sign_in() {
@@ -1230,6 +1345,32 @@ fn old_partial_downloads_are_swept_at_sign_in() {
     for name in kept.iter().chain(&[".zalor-Zz99yy.part"]) {
         assert!(folder(h.dir.path()).join(name).exists(), "{name}");
     }
+}
+
+/// The sweep does not follow links out of zalor's folders.
+#[cfg(unix)]
+#[test]
+fn the_sweep_does_not_follow_links() {
+    let dir = TempDir::new("zalor-sweep-links");
+    let outside = dir.path().join("outside");
+    let old = std::time::SystemTime::now() - Duration::from_hours(48);
+    let part = outside.join("ZaloDownloads").join(".zalor-Ab12cd.part");
+    std::fs::create_dir_all(part.parent().unwrap()).unwrap();
+    std::fs::File::create(&part)
+        .unwrap()
+        .set_modified(old)
+        .unwrap();
+    let media = dir.path().join("root").join("media");
+    std::fs::create_dir_all(media.join("2")).unwrap();
+    // An account folder, a downloads folder and a file that are links.
+    std::os::unix::fs::symlink(&outside, media.join("1")).unwrap();
+    std::os::unix::fs::symlink(part.parent().unwrap(), media.join("2/ZaloDownloads")).unwrap();
+    std::fs::create_dir_all(media.join("3/ZaloDownloads")).unwrap();
+    let link = media.join("3/ZaloDownloads/.zalor-Zz99yy.part");
+    std::os::unix::fs::symlink(&part, &link).unwrap();
+    super::files::sweep_partial(&dir.path().join("root"));
+    assert!(part.exists());
+    assert!(link.symlink_metadata().is_ok());
 }
 
 fn live_shaped_item(msg_id: &str, from: &str, content: &Value, msg_type: &str) -> Value {

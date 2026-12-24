@@ -732,7 +732,8 @@ fn sticker_store<T>(live: &Live<T>) -> sticker_store::StickerStore {
 
 fn save_sticker_store<T>(live: &Live<T>, store: &sticker_store::StickerStore) {
     if let Some(root) = live.sync_root.as_deref() {
-        sticker_store::save(root, &live.uid, store);
+        live.fence
+            .write(|| sticker_store::save(root, &live.uid, store));
     }
 }
 

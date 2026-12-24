@@ -402,8 +402,12 @@ pub(super) fn start<T: Transport + 'static, P: super::Platform>(
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(setting.clone());
         session.task_setting = Some(setting);
-        let saved = tokio::task::spawn_blocking(move || platform.save_session(&session)).await;
-        if !matches!(saved, Ok(Ok(()))) {
+        // Not after sign-out: the removed session would come back.
+        let fence = live.fence.clone();
+        let saved =
+            tokio::task::spawn_blocking(move || fence.write(|| platform.save_session(&session)))
+                .await;
+        if !matches!(saved, Ok(None | Some(Ok(())))) {
             log::warn!("cannot store the to-do setting in the session");
         }
     });
@@ -425,7 +429,10 @@ async fn write_stored<T: Transport + 'static>(live: &Live<T>, stored: &Stored) {
         return;
     };
     let (uid, stored) = (live.uid.clone(), stored.clone());
-    let _ = tokio::task::spawn_blocking(move || todo_store::save(&root, &uid, &stored)).await;
+    let fence = live.fence.clone();
+    let _ =
+        tokio::task::spawn_blocking(move || fence.write(|| todo_store::save(&root, &uid, &stored)))
+            .await;
 }
 
 /// Hands the model the stored tasks (and the ids that went).

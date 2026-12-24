@@ -32,6 +32,7 @@ pub struct ScriptedTransport {
     files: Mutex<HashMap<String, (u16, Vec<u8>)>>,
     downloads: Mutex<Vec<String>>,
     held: Mutex<HashMap<String, tokio::sync::oneshot::Receiver<()>>>,
+    held_calls: Mutex<Vec<(String, tokio::sync::oneshot::Receiver<()>)>>,
     jar: CookieJar,
 }
 
@@ -137,6 +138,17 @@ impl ScriptedTransport {
         release
     }
 
+    /// Keeps the next request whose URL starts with `url_prefix` waiting (already listed in
+    /// [`Self::requests`]) until the returned sender is used or dropped.
+    pub fn hold(&self, url_prefix: &str) -> tokio::sync::oneshot::Sender<()> {
+        let (release, held) = tokio::sync::oneshot::channel();
+        self.held_calls
+            .lock()
+            .unwrap()
+            .push((url_prefix.to_owned(), held));
+        release
+    }
+
     /// The URLs fetched with [`Transport::get_bytes`], in order.
     pub fn downloads(&self) -> Vec<String> {
         self.downloads.lock().unwrap().clone()
@@ -147,6 +159,14 @@ impl Transport for ScriptedTransport {
     async fn send(&self, req: HttpRequest) -> Result<HttpResponse, TransportError> {
         let url = req.url.clone();
         self.log.lock().unwrap().push(req.clone());
+        let held = {
+            let mut held = self.held_calls.lock().unwrap();
+            let at = held.iter().position(|(p, _)| url.as_str().starts_with(p));
+            at.map(|at| held.remove(at).1)
+        };
+        if let Some(held) = held {
+            let _ = held.await;
+        }
         {
             let routes = self.routes.lock().unwrap();
             if let Some((_, f)) = routes.iter().find(|(p, _)| url.as_str().starts_with(p)) {

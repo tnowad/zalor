@@ -238,8 +238,8 @@ struct Live<T> {
     pin_fetch: tokio::sync::Mutex<()>,
     /// Downloads in progress, so that one URL is not fetched twice ([`files`], [`autodl`]).
     in_flight: files::InFlight,
-    /// Closed when this sign-in ends, so its downloads write nothing afterwards.
-    downloads: files::Fence,
+    /// Closed when this sign-in ends, so its tasks write nothing of the account afterwards.
+    fence: files::Fence,
     /// Photo and file uploads in flight ([`attach`]).
     attachments: attach::Attachments,
     /// Reminders watched for the local "due" notice.
@@ -1180,7 +1180,13 @@ async fn phone_sync<T: Transport + 'static>(
         return;
     };
     let (path, uid) = (root.join(IDENTITY_FILE), live.uid.clone());
-    let mut identity = match blocking(move || SyncIdentity::load_or_create(path, &uid)).await {
+    let fence = live.fence.clone();
+    let load = move || {
+        fence
+            .write(|| SyncIdentity::load_or_create(path, &uid))
+            .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())))
+    };
+    let mut identity = match blocking(load).await {
         Ok(i) => i,
         Err(e) => {
             live.sync_progress(
@@ -1232,14 +1238,7 @@ async fn phone_sync<T: Transport + 'static>(
         }
     };
     live.sync_progress(SyncPhase::Running, t("sync.saving"));
-    let saved = match live.history_store() {
-        Some(store) => {
-            let r = result.clone();
-            let now = u64::try_from(map::now().millis()).unwrap_or(0);
-            blocking(move || store.save(&r, now)).await
-        }
-        None => Err("no data directory".to_owned()),
-    };
+    let saved = save_synced(&live, &result).await;
     if let Err(e) = &saved {
         log::warn!("cannot save the synced history: {e}");
     }
@@ -1269,6 +1268,23 @@ async fn phone_sync<T: Transport + 'static>(
         let _ = write!(text, " {}", tf("sync.not_saved", &[("error", &e)]));
     }
     live.sync_progress(SyncPhase::Done, text);
+}
+
+/// Writes a sync result to the synced history, unless signed out meanwhile.
+async fn save_synced<T: Transport + 'static>(
+    live: &Live<T>,
+    result: &SyncResult,
+) -> Result<(), String> {
+    let store = live.history_store().ok_or("no data directory")?;
+    let (result, fence) = (result.clone(), live.fence.clone());
+    let now = u64::try_from(map::now().millis()).unwrap_or(0);
+    blocking(move || {
+        fence
+            .write(|| store.save(&result, now))
+            .unwrap_or_else(|| Err(zalo_client::Error::Storage("signed out".to_owned())))
+    })
+    .await
+    .map(drop)
 }
 
 /// Hands a sync result to the model: new conversations first (named where possible), then each
@@ -1763,7 +1779,7 @@ impl<P: Platform> Runner<P> {
             social: Mutex::default(),
             pin_fetch: tokio::sync::Mutex::default(),
             in_flight: files::InFlight::default(),
-            downloads: files::Fence::default(),
+            fence: files::Fence::default(),
             attachments: attach::Attachments::default(),
             tools: group_tools::Tools::default(),
             e2ee,
@@ -1836,6 +1852,11 @@ impl<P: Platform> Runner<P> {
         };
         cfg.queue_store = self.platform.queue_store(&session.uid);
         if let Some(live) = &self.live {
+            // The client stops in its own time: it must not save a cursor after sign-out.
+            cfg.queue_store = Arc::new(connection::FencedQueueStore {
+                store: cfg.queue_store,
+                fence: live.fence.clone(),
+            });
             cfg.session_check = Some(Arc::new(connection::LiveCheck {
                 live: Arc::downgrade(live),
             }));
@@ -1880,7 +1901,7 @@ impl<P: Platform> Runner<P> {
         self.stop_sync();
         self.temp_key = None;
         if let Some(live) = self.live.take() {
-            live.downloads.close();
+            live.fence.close();
         }
     }
 
@@ -1949,9 +1970,17 @@ impl<P: Platform> Runner<P> {
     /// synced history, which belong to the account and are kept until another one signs in) and
     /// start the QR login.
     async fn log_in_again(&mut self) {
+        let fence = self.live.as_ref().map(|l| l.fence.clone());
         self.end_session();
         let p = self.platform.clone();
-        if let Err(e) = blocking(move || p.clear_session()).await {
+        let cleared = blocking(move || {
+            // A session being saved must not come back after this.
+            if let Some(fence) = fence {
+                fence.wait();
+            }
+            p.clear_session()
+        });
+        if let Err(e) = cleared.await {
             self.emit(ClientEvent::Error {
                 message: format!("Could not remove the stored session: {e}"),
             });
@@ -1968,16 +1997,16 @@ impl<P: Platform> Runner<P> {
                 l.drafts.writer(),
             ]
         });
-        let downloads = self.live.as_ref().map(|l| l.downloads.clone());
+        let fence = self.live.as_ref().map(|l| l.fence.clone());
         self.end_session();
         if let Some(task) = self.login_task.take() {
             task.abort();
         }
         let p = self.platform.clone();
         let cleared = blocking(move || {
-            // A download being written finishes first, then goes with the rest.
-            if let Some(downloads) = downloads {
-                downloads.wait();
+            // What is being written finishes first, then goes with the rest.
+            if let Some(fence) = fence {
+                fence.wait();
             }
             p.clear_queue_store();
             if let (Some(uid), Ok(root)) = (uid, p.sync_root()) {
