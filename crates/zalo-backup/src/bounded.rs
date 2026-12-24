@@ -2,15 +2,32 @@
 
 use std::io::Write;
 
-/// The most a backup's payload may unpack to.
+/// The most a backup's payload may unpack to: some gigabytes of history. A phone cannot hold
+/// that, and dies trying.
+#[cfg(all(target_pointer_width = "64", not(target_os = "android")))]
+pub const MAX_PAYLOAD: u64 = 8 << 30;
+#[cfg(not(all(target_pointer_width = "64", not(target_os = "android"))))]
 pub const MAX_PAYLOAD: u64 = 1 << 30;
 
-/// A writer that stops at [`MAX_PAYLOAD`].
-struct Capped<'a>(&'a mut Vec<u8>);
+/// What a small file may always unpack to.
+const FLOOR: u64 = 256 << 20;
+/// How much larger than the file a payload may be: databases shrink some ten times, a file
+/// made to fill the memory thousands.
+const RATIO: u64 = 200;
+
+/// The most `packed` bytes may unpack to.
+fn limit(packed: usize) -> u64 {
+    (packed as u64)
+        .saturating_mul(RATIO)
+        .clamp(FLOOR, MAX_PAYLOAD)
+}
+
+/// A writer that stops at its limit.
+struct Capped<'a>(&'a mut Vec<u8>, u64);
 
 impl Write for Capped<'_> {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        if (self.0.len() + buf.len()) as u64 > MAX_PAYLOAD {
+        if (self.0.len() + buf.len()) as u64 > self.1 {
             return Err(std::io::Error::other("the payload is too large"));
         }
         self.0.extend_from_slice(buf);
@@ -24,18 +41,20 @@ impl Write for Capped<'_> {
 
 /// An `.lzma` stream into `out`.
 pub fn lzma(mut data: &[u8], out: &mut Vec<u8>) -> bool {
+    let max = limit(data.len());
     let options = lzma_rs::decompress::Options {
-        memlimit: usize::try_from(MAX_PAYLOAD).ok(),
+        memlimit: usize::try_from(max).ok(),
         ..Default::default()
     };
-    lzma_rs::lzma_decompress_with_options(&mut data, &mut Capped(out), &options).is_ok()
+    lzma_rs::lzma_decompress_with_options(&mut data, &mut Capped(out, max), &options).is_ok()
 }
 
 /// An `.xz` stream into `out`. The decoder keeps a whole block in memory before it writes it,
 /// so the sizes the chunks declare are added up first.
 pub fn xz(mut data: &[u8], out: &mut Vec<u8>) -> bool {
-    xz_size(data).is_some_and(|size| size <= MAX_PAYLOAD)
-        && lzma_rs::xz_decompress(&mut data, &mut Capped(out)).is_ok()
+    let max = limit(data.len());
+    xz_size(data).is_some_and(|size| size <= max)
+        && lzma_rs::xz_decompress(&mut data, &mut Capped(out, max)).is_ok()
 }
 
 /// The bytes the chunks of an XZ stream say they unpack to; `None` for a stream that cannot be
@@ -91,6 +110,13 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_limit_grows_with_the_file_up_to_the_most() {
+        assert_eq!(limit(4096), FLOOR);
+        assert_eq!(limit(100 << 20), (200 * (100_u64 << 20)).min(MAX_PAYLOAD));
+        assert_eq!(limit(usize::MAX), MAX_PAYLOAD);
+    }
+
+    #[test]
     fn declared_sizes_are_added_up_and_a_bomb_is_refused() {
         let text = vec![7_u8; 300_000];
         let mut packed = Vec::new();
@@ -99,13 +125,13 @@ mod tests {
         let mut out = Vec::new();
         assert!(xz(&packed, &mut out));
         assert_eq!(out, text);
-        // 600 chunks of 2 MiB each, a handful of bytes apiece.
+        // 5000 chunks of 2 MiB each, a handful of bytes apiece.
         let mut bomb = b"\xfd7zXZ\0\0\0\0\0\0\0".to_vec();
         bomb.extend_from_slice(&[2, 0, 0x21, 1, 0, 0, 0, 0, 0, 0, 0, 0]);
-        for _ in 0..600 {
+        for _ in 0..5000 {
             bomb.extend_from_slice(&[0xff, 0xff, 0xff, 0, 0, 0x5d, 0]);
         }
-        assert!(xz_size(&bomb).unwrap() > MAX_PAYLOAD);
+        assert!(xz_size(&bomb).unwrap() > limit(bomb.len()));
         assert!(!xz(&bomb, &mut Vec::new()));
     }
 }
