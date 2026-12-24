@@ -160,8 +160,8 @@ original drive" on failure).
 ### 2.6 What zalor does [Z]
 
 `apps/zalor/src/storage.rs` (file work, tested on a temporary directory), `crates/zalor-model/src/storage.rs`
-(the figures, the filter and ticks), `crates/zalor-ui/src/storage_ui.rs` (the page),
-`storage_job.rs` (the page and app protocol, like the backup jobs). A scan and every clean-up run
+(the figures, the filter and ticks), `crates/zalor-ui/src/settings/storage_ui.rs` (the page),
+`settings/storage_job.rs` (the page and app protocol, like the backup jobs). A scan and every clean-up run
 on the `zalor-storage` thread and finish with a fresh scan.
 
 | Group | zalor | Cleared by |

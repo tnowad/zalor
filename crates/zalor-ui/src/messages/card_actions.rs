@@ -6,6 +6,7 @@
 //! Official Account (as the official client does) and is confirmed everywhere else; calls and
 //! SMS are always confirmed.
 
+use crate::tokens::{pad, radius};
 use std::fmt::Write as _;
 
 use egui::{Context, Id, Ui};
@@ -99,15 +100,15 @@ pub(crate) fn quick_reply_bar(ui: &mut Ui, state: &State, conv: &ConvId) {
     }
     let p = theme::palette(ui);
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(8, 6))
+        .inner_margin(egui::Margin::symmetric(pad::M, pad::S))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
-                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                ui.spacing_mut().item_spacing = egui::vec2(space::S, space::S);
                 for reply in replies {
                     let label = egui::RichText::new(&reply.title).color(p.primary);
                     let chip = egui::Button::new(label)
                         .min_size(egui::vec2(0.0, input_mode::target(ui.ctx(), 0.0)))
-                        .corner_radius(14)
+                        .corner_radius(radius::LARGE)
                         .fill(p.input_bg)
                         .truncate();
                     if ui.add(chip).clicked() {
@@ -284,7 +285,7 @@ impl CardActions {
             }
             Confirm::Phone { number, url } => {
                 let ((), closed) = modal::show(ctx, "card-action", title, 360.0, true, |ui| {
-                    egui::Frame::new().inner_margin(16).show(ui, |ui| {
+                    egui::Frame::new().inner_margin(pad::XL).show(ui, |ui| {
                         ui.label(&body);
                         ui.add_space(space::L);
                         ui.horizontal_wrapped(|ui| {

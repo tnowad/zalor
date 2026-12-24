@@ -11,6 +11,7 @@
 
 use crate::components::button::Button;
 use crate::components::text_field::TextField;
+use crate::tokens::space;
 use chrono::{Local, NaiveDate, NaiveTime, TimeZone};
 use egui::{Color32, RichText, Ui};
 use zalor_model::search_filter::{FileType, Filter};
@@ -60,7 +61,7 @@ impl FilterRow {
         let p = theme::palette(ui);
         ui.horizontal_wrapped(|ui| {
             touch_rows(ui);
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             ui.label(RichText::new(t("search.filter")).color(p.text_secondary));
             match chips {
                 Chips::Sender => {

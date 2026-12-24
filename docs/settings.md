@@ -7,7 +7,7 @@ Notification settings, Hotkeys, and Export & sync.
 App preferences live in `settings.json` in the config directory (`~/.config/zalor` on Linux;
 `ZALOR_CONFIG_DIR` overrides it). Unknown fields are ignored and missing ones take their default,
 so the file survives upgrades and downgrades. Code: `apps/zalor/src/settings.rs` (storage),
-`crates/zalor-ui/src/settings_ui.rs` (pages), `crates/zalor-ui/src/app_prefs.rs` (the types the
+`crates/zalor-ui/src/settings/settings_ui.rs` (pages), `crates/zalor-ui/src/settings/app_prefs.rs` (the types the
 dialog edits). The preferences that are one account's (mutes, mute exceptions, muted callers,
 quick contacts, translation consent) live in `accounts/<uid>.json` beside it; see
 [Accounts sharing a computer](#accounts-sharing-a-computer).
@@ -252,7 +252,7 @@ markers.
   (`org.mpris.MediaPlayer2.io.github.tnowad.Zalor` in Flatpak) with title, sender and length, and
   the headset and media keys, `playerctl` and the shell's media widget control it. With nothing
   playing the name is released, so zalor never takes the keys of another player. The UI side is
-  `crates/zalor-ui/src/media_session.rs`; the two meet in `zalor_model::media_hub`.
+  `crates/zalor-ui/src/shell/media_session.rs`; the two meet in `zalor_model::media_hub`.
 
   | On | Play | Pause | Play/Pause | Stop | Seek |
   |---|---|---|---|---|---|
@@ -311,7 +311,7 @@ changes:
 
 ## Keyboard shortcuts
 
-`crates/zalor-ui/src/shortcuts.rs` is the one list. `Ctrl+/` shows it; the Shortcuts page prints it.
+`crates/zalor-ui/src/app/shortcuts.rs` is the one list. `Ctrl+/` shows it; the Shortcuts page prints it.
 A test fails if two shortcuts that can be active together share a key. `Ctrl` is `Cmd` on macOS.
 
 | Keys | Action |

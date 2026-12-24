@@ -16,6 +16,5 @@ pub(crate) mod rail;
 pub(crate) mod row_dialogs;
 pub(crate) mod starred_list;
 pub(crate) mod sync_suggest;
-pub(crate) mod tools_menu;
 pub(crate) mod undo_delete;
 pub(crate) mod welcome;

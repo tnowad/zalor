@@ -2,6 +2,7 @@
 //! search): typing "dark" or "privacy" offers the page that has it.
 
 use crate::components::list_row::ListRow;
+use crate::tokens::space;
 use egui::{RichText, Ui};
 use zalor_model::search::Query;
 
@@ -69,7 +70,7 @@ pub(crate) fn show(ui: &mut Ui, raw: &str) -> Option<Page> {
     let p = theme::palette(ui);
     let mut picked = None;
     ui.horizontal(|ui| {
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         ui.label(RichText::new(t("search.settings")).color(p.text_secondary));
     });
     for (label, page) in found {

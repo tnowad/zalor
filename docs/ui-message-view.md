@@ -181,7 +181,7 @@ information in the bar over the composer (`presence::typing_bar`).
 - Line heights are set per section (`TextFormat::line_height`). egui centres the glyphs in the
   line, like CSS half-leading.
 - The bubble shadow is drawn as a faint 1 px halo plus a 1 px offset fill under the bubble.
-- `snapshot_tests.rs` rasterises the whole conversation view on the CPU. Set
+- `ui_tests/snapshot_tests.rs` rasterises the whole conversation view on the CPU. Set
   `ZALOR_SNAPSHOT_DIR` to get light and dark PNGs.
 
 ## 5. Remaining differences

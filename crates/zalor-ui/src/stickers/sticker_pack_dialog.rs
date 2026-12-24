@@ -16,6 +16,7 @@
 
 use crate::components::button::Button;
 use crate::components::loading;
+use crate::tokens::space;
 use egui::{Context, RichText, ScrollArea, Ui, vec2};
 use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerInfo};
@@ -67,7 +68,7 @@ impl StickerPackDialog {
         out.requests.push(Request::StickerPackInfo(self.pack));
         let composer = state.composer();
         let Some(pack) = composer.sticker_pack(self.pack) else {
-            ui.add_space(24.0);
+            ui.add_space(space::XXL);
             ui.vertical_centered(|ui| {
                 if composer.sticker_pack_missing(self.pack) {
                     ui.label(RichText::new(t("sticker.pack_missing")).color(p.text_secondary));
@@ -75,15 +76,15 @@ impl StickerPackDialog {
                     loading::compact(ui, None);
                 }
             });
-            ui.add_space(24.0);
+            ui.add_space(space::XXL);
             return;
         };
         let owned = composer
             .sticker_packs()
             .is_some_and(|packs| packs.iter().any(|p| p.id == self.pack));
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         ui.horizontal(|ui| {
-            ui.add_space(16.0);
+            ui.add_space(space::XL);
             ui.label(
                 RichText::new(tf("sticker.count", &[("n", &pack.total.to_string())]))
                     .color(p.text_secondary),
@@ -104,22 +105,22 @@ impl StickerPackDialog {
                     ("sticker.add", PackEdit::Add(self.pack))
                 };
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.add_space(16.0);
+                    ui.add_space(space::XL);
                     if Button::secondary(t(label)).show(ui).clicked() {
                         out.requests.push(Request::EditPacks(edit));
                     }
                 });
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         out.requests.push(Request::StickerPack(self.pack));
         let list: Option<Vec<StickerInfo>> = composer
             .pack_stickers(self.pack)
             .map(|it| it.cloned().collect());
         let Some(list) = list else {
-            ui.add_space(24.0);
+            ui.add_space(space::XXL);
             loading::compact(ui, None);
-            ui.add_space(24.0);
+            ui.add_space(space::XXL);
             return;
         };
         let scrolled = ScrollArea::vertical()
@@ -143,6 +144,6 @@ impl StickerPackDialog {
                 }
             });
         finger_scroll(ui, &scrolled);
-        ui.add_space(8.0);
+        ui.add_space(space::M);
     }
 }

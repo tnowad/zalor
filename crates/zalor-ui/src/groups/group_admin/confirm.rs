@@ -255,7 +255,7 @@ fn successor_picker(ui: &mut Ui, state: &State, conv: &ConvId, successor: &mut O
         return;
     };
     let me = state.account().map(|a| &a.user_id);
-    ui.add_space(8.0);
+    ui.add_space(space::M);
     let random = t("gadmin.leave_owner_random");
     let mut options = vec![(None, random.to_owned())];
     options.extend(

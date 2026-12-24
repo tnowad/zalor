@@ -92,7 +92,7 @@ impl AddMemberDialog {
             self.search.clear();
         }
         self.phones.ui(ui, &self.search);
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.separator();
         let rows = candidates(state, &self.conv, &self.search);
         picker::list(

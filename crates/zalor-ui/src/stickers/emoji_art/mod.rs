@@ -23,6 +23,7 @@
 //!    offline, before the sheet arrives and in headless tests;
 //! 3. the emoji font.
 
+use crate::tokens::radius;
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -560,12 +561,22 @@ fn draw(painter: &Painter, sheet: Option<&Installed>, what: &What, rect: Rect, c
     if let Some(sheet) = sheet
         && let Some(uv) = sheet.uv(what.key)
     {
-        painter.image(sheet.texture.id(), target, uv, Color32::WHITE);
+        painter.image(
+            sheet.texture.id(),
+            target,
+            uv,
+            crate::tokens::overlay::UNTINTED,
+        );
     } else if let Some(c) = own_char(what.key, what.fallback)
         && let Some(own) = own(painter.ctx())
         && let Some(uv) = own.uv(c)
     {
-        painter.image(own.texture.id(), target, uv, Color32::WHITE);
+        painter.image(
+            own.texture.id(),
+            target,
+            uv,
+            crate::tokens::overlay::UNTINTED,
+        );
     } else {
         painter.text(
             rect.center(),
@@ -628,7 +639,7 @@ fn button_in(ui: &mut Ui, key: &str, emoji: &str, size: f32, cell: Vec2) -> Resp
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             let p = crate::theme::palette(ui);
-            ui.painter().rect_filled(rect, 6.0, p.row_hover);
+            ui.painter().rect_filled(rect, radius::CONTROL, p.row_hover);
         }
         let sheet = installed(ui.ctx());
         let color = ui.visuals().text_color();

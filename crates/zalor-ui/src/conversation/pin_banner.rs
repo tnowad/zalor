@@ -8,6 +8,7 @@
 //!   shows the pin's own copy when the message is not loaded.
 
 use crate::i18n::{t, tf};
+use crate::tokens::{pad, text};
 use egui::{Align, Align2, Color32, CornerRadius, Layout, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, MsgId, PinnedMessage, State};
 
@@ -70,7 +71,7 @@ impl PinBanner {
         ui.painter().hline(
             rect.x_range(),
             rect.max.y + 0.5,
-            (1.0, Color32::from_black_alpha(15)),
+            (1.0, crate::tokens::overlay::HAIRLINE),
         );
         card.inner
     }
@@ -96,7 +97,7 @@ impl PinBanner {
                 ui.add_space(space::L);
                 ui.label(
                     egui::RichText::new(tf("pin.pinned_n", &[("n", &pins.len().to_string())]))
-                        .font(theme::semibold(14.0))
+                        .font(theme::semibold(text::BODY))
                         .color(p.text),
                 );
                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
@@ -273,16 +274,19 @@ fn paint_pin_text(
         tile.center(),
         Align2::CENTER_CENTER,
         icons::CHAT_CIRCLE_TEXT,
-        theme::regular(20.0),
+        theme::regular(size::ICON),
         p.primary,
     );
     let text_left = rect.min.x + 44.0;
     let text_width = (rect.max.x - buttons - text_left).max(40.0);
-    let heading =
-        painter.layout_no_wrap(t("pin.message").to_owned(), theme::semibold(14.0), p.text);
+    let heading = painter.layout_no_wrap(
+        t("pin.message").to_owned(),
+        theme::semibold(text::BODY),
+        p.text,
+    );
     let sender = sender_name(state, pin);
     let text = egui::TextFormat {
-        font_id: theme::regular(14.0),
+        font_id: theme::regular(text::BODY),
         color: p.text,
         valign: egui::Align::Center,
         ..egui::TextFormat::default()
@@ -298,7 +302,7 @@ fn paint_pin_text(
             icon,
             0.0,
             egui::TextFormat {
-                font_id: egui::FontId::proportional(14.0),
+                font_id: egui::FontId::proportional(text::BODY),
                 ..text.clone()
             },
         );
@@ -343,14 +347,19 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
         |ui| {
             let p = theme::palette(ui);
             egui::Frame::new()
-                .inner_margin(egui::Margin::same(16))
+                .inner_margin(egui::Margin::same(pad::XL))
                 .show(ui, |ui| {
-                    ui.spacing_mut().item_spacing.y = 6.0;
+                    ui.spacing_mut().item_spacing.y = space::S;
                     let sender = sender_name(state, pin);
                     if !sender.is_empty() {
-                        crate::emoji_art::label(ui, sender, theme::semibold(14.0), p.text);
+                        crate::emoji_art::label(ui, sender, theme::semibold(text::BODY), p.text);
                     }
-                    crate::emoji_art::label(ui, &pin.preview, theme::regular(15.0), p.text);
+                    crate::emoji_art::label(
+                        ui,
+                        &pin.preview,
+                        theme::regular(text::SUBTITLE),
+                        p.text,
+                    );
                     let mut when = Vec::new();
                     if pin.ts.millis() > 0 {
                         when.push(tf("pin.sent", &[("time", &crate::time_fmt::clock(pin.ts))]));
@@ -364,7 +373,7 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
                     if !when.is_empty() {
                         ui.label(
                             egui::RichText::new(when.join(" · "))
-                                .font(theme::regular(12.0))
+                                .font(theme::regular(text::CAPTION))
                                 .color(p.text_secondary),
                         );
                     }
@@ -373,7 +382,7 @@ pub fn show_preview(ctx: &egui::Context, state: &State, pin: &PinnedMessage) -> 
                             "This message is not in the loaded history, so it is shown as the \
                              pin describes it.",
                         )
-                        .font(theme::regular(12.0))
+                        .font(theme::regular(text::CAPTION))
                         .color(p.text_secondary),
                     );
                 });

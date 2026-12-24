@@ -17,6 +17,7 @@
     reason = "pixel and frame counts are small"
 )]
 
+use crate::tokens::{pad, radius};
 use egui::{Context, Id, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
 use zalor_model::{State, StickerInfo};
 
@@ -152,7 +153,7 @@ impl StickerSuggest {
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style())
                     .fill(p.surface)
-                    .inner_margin(egui::Margin::symmetric(4, 5))
+                    .inner_margin(egui::Margin::symmetric(pad::XS, pad::S))
                     .show(ui, |ui| {
                         ui.set_height(STRIP_HEIGHT - 10.0);
                         ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
@@ -171,7 +172,11 @@ impl StickerSuggest {
                                         ui.allocate_exact_size(CELL, Sense::click());
                                     let picked = self.picked == Some(i);
                                     if picked || response.hovered() {
-                                        ui.painter().rect_filled(cell, 6.0, p.row_hover);
+                                        ui.painter().rect_filled(
+                                            cell,
+                                            radius::CONTROL,
+                                            p.row_hover,
+                                        );
                                     }
                                     let picture = Rect::from_center_size(
                                         cell.center(),

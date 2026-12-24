@@ -3,11 +3,10 @@
 
 use crate::components::scroll::finger_scroll;
 use crate::i18n::{Lang, t, tf};
+use crate::tokens::{pad, radius, text};
 use std::time::Duration;
 
-use egui::{
-    Align, Color32, CornerRadius, Layout, RichText, TextureHandle, TextureOptions, Ui, vec2,
-};
+use egui::{Align, CornerRadius, Layout, RichText, TextureHandle, TextureOptions, Ui, vec2};
 use zalor_model::{QrLogin, QrPhase, Session, State, Timestamp};
 
 use crate::components::button::Button;
@@ -86,7 +85,7 @@ fn save_qr_row(ui: &mut Ui, saver: &QrSaver, login: &QrLogin, last: &mut Option<
     let Some(image) = login.image.as_ref() else {
         return;
     };
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
     if Button::primary(t("login.save_qr")).show(ui).clicked() {
         let result = qr::to_png(image).and_then(|png| saver(&png));
         if let Err(e) = &result {
@@ -137,24 +136,24 @@ impl LoginScreen {
                         if let Some(icon) = brand::icon(ui.ctx()) {
                             ui.add(egui::Image::new(&icon).fit_to_exact_size(vec2(56.0, 56.0)));
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(space::XS);
                         ui.label(
                             RichText::new("zalor")
                                 .font(theme::semibold(32.0))
                                 .color(p.text),
                         );
                     });
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     ui.label(
                         RichText::new(t("login.title"))
-                            .size(15.0)
+                            .size(text::SUBTITLE)
                             .color(p.text_secondary),
                     );
                     ui.add_space(40.0);
                     let card_width = CARD_WIDTH.min(ui.available_width() - 24.0).max(280.0);
                     let card = egui::Frame::new()
                         .fill(p.surface)
-                        .corner_radius(CornerRadius::same(12))
+                        .corner_radius(CornerRadius::same(radius::LARGE))
                         .shadow(ui.visuals().window_shadow)
                         .inner_margin(egui::Margin::ZERO);
                     card.show(ui, |ui| {
@@ -172,30 +171,30 @@ impl LoginScreen {
                             } else {
                                 t("login.qr_button")
                             },
-                            theme::semibold(16.0),
+                            theme::semibold(text::TITLE),
                             p.text,
                         );
                         ui.painter()
                             .hline(header.x_range(), header.max.y - 0.5, (1.0, p.divider));
-                        ui.spacing_mut().item_spacing.y = 4.0;
+                        ui.spacing_mut().item_spacing.y = space::XS;
                         ui.add_space(41.0);
                         action = self.card_body(ui, state, now);
                         // The "Sign in with phone number" link takes most of the bottom margin.
                         let linked = matches!(state.session(), Session::QrLogin(_))
                             && state.password_form().is_none();
-                        ui.add_space(if linked { 8.0 } else { 40.0 });
+                        ui.add_space(if linked { space::M } else { 40.0 });
                     });
-                    ui.add_space(16.0);
+                    ui.add_space(space::XL);
                     ui.label(
                         RichText::new(t("login.unofficial"))
-                            .size(12.0)
+                            .size(text::CAPTION)
                             .color(p.text_secondary),
                     );
-                    ui.add_space(24.0);
+                    ui.add_space(space::XXL);
                     if let Some(chosen) = language_links(ui) {
                         action = Some(chosen);
                     }
-                    ui.add_space(24.0);
+                    ui.add_space(space::XXL);
                     self.content_height = ui.cursor().min.y - start - top;
                 });
             });
@@ -214,14 +213,14 @@ impl LoginScreen {
             }
             Session::SignedOut => {
                 ui.label(t("login.scan_hint"));
-                ui.add_space(12.0);
+                ui.add_space(space::L);
                 if Button::primary(t("login.show_qr")).show(ui).clicked() {
                     action = Some(LoginAction::StartQr);
                 }
             }
             Session::QrLogin(login) => {
                 action = self.qr(ui, login, now);
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 if Button::text(t("password.title")).show(ui).clicked() {
                     // A forgotten password is not kept from last time.
                     self.password = crate::password_ui::PasswordInput::default();
@@ -245,21 +244,21 @@ impl LoginScreen {
         // The QR code sits in a white, bordered, rounded frame (white in both themes, so it
         // scans), with the state's captions under it inside the frame.
         egui::Frame::new()
-            .fill(Color32::WHITE)
+            .fill(theme::LIGHT.surface)
             .stroke(egui::Stroke::new(1.0, p.divider))
-            .corner_radius(CornerRadius::same(8))
-            .inner_margin(egui::Margin::same(11))
+            .corner_radius(CornerRadius::same(radius::CARD))
+            .inner_margin(egui::Margin::same(pad::L))
             .show(ui, |ui| {
                 ui.set_width(QR_SIDE);
                 ui.set_min_height(QR_FRAME_HEIGHT - 2.0 * QR_PADDING - 2.0);
-                ui.spacing_mut().item_spacing.y = 4.0;
-                ui.visuals_mut().override_text_color = Some(Color32::from_rgb(0x1b, 0x2a, 0x41));
+                ui.spacing_mut().item_spacing.y = space::XS;
+                ui.visuals_mut().override_text_color = Some(theme::LIGHT.text);
                 match (&login.image, self.texture_for(ui, login)) {
                     (Some(_), Some(Ok(texture))) => {
                         let tint = if dim {
-                            Color32::from_white_alpha(60)
+                            crate::tokens::overlay::FILL_HOVER
                         } else {
-                            Color32::WHITE
+                            crate::tokens::overlay::UNTINTED
                         };
                         ui.add(
                             egui::Image::new(&texture)
@@ -278,9 +277,9 @@ impl LoginScreen {
                         ui.put(rect, egui::Spinner::new().color(theme::LIGHT.primary));
                     }
                 }
-                ui.add_space(4.0);
+                ui.add_space(space::XS);
                 ui.vertical_centered(|ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
+                    ui.spacing_mut().item_spacing.y = space::XXS;
                     match &login.phase {
                         QrPhase::Requesting => {
                             ui.label(t("login.requesting"));
@@ -291,7 +290,8 @@ impl LoginScreen {
                                 let left = (expires_at.millis() - now.millis()).max(0) / 1000;
                                 ui.label(
                                     RichText::new(tf("login.expires", &[("n", &left.to_string())]))
-                                        .weak(),
+                                        // The card is light in both themes.
+                                        .color(theme::LIGHT.text_secondary),
                                 );
                                 ui.ctx().request_repaint_after(Duration::from_secs(1));
                             }

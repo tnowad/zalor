@@ -9,6 +9,7 @@ use crate::log_extras as extras;
 use crate::message_parts as parts;
 use crate::theme;
 use crate::tokens::text;
+use crate::tokens::{radius, size};
 use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
@@ -49,7 +50,7 @@ pub(super) fn paint_in_cloud(painter: &egui::Painter, detail: Rect, max_x: f32, 
         Pos2::new(detail.max.x + 8.0, detail.center().y),
         Align2::LEFT_CENTER,
         extras::icons::CLOUD_CHECK,
-        FontId::proportional(16.0),
+        FontId::proportional(size::ICON),
         color,
     );
     if icon.max.x + 4.0 < max_x {
@@ -112,13 +113,19 @@ pub(super) fn paint_file_card(
     let pictured =
         !voice && !downloading && crate::zalo_icons::paint_file(painter, tile, &ext, a.folder);
     if voice {
-        painter.circle_filled(tile.center(), tile.width() / 2.0, p.primary);
+        painter.circle_filled(tile.center(), tile.width() / 2.0, p.primary_fill);
     } else if !pictured {
         extras::paint_file_tile(painter, tile, file_tile_colors(&ext));
     }
     let progress = a.url.as_deref().and_then(|u| state.transfer(u));
     if downloading {
-        crate::transfer_ui::ring(ui, tile.center(), 11.0, progress, Color32::WHITE);
+        crate::transfer_ui::ring(
+            ui,
+            tile.center(),
+            11.0,
+            progress,
+            crate::tokens::overlay::FG,
+        );
     } else if !pictured {
         let (label, font) = if voice {
             let icon = if voice_look == crate::voice::Look::Playing {
@@ -126,11 +133,11 @@ pub(super) fn paint_file_card(
             } else {
                 icons::PLAY
             };
-            (icon.to_owned(), FontId::proportional(18.0))
+            (icon.to_owned(), FontId::proportional(size::ICON))
         } else if a.folder {
-            (icons::FOLDER.to_owned(), FontId::proportional(20.0))
+            (icons::FOLDER.to_owned(), FontId::proportional(size::ICON))
         } else if ext.is_empty() {
-            (icons::FILE.to_owned(), FontId::proportional(18.0))
+            (icons::FILE.to_owned(), FontId::proportional(size::ICON))
         } else {
             (
                 ext.to_uppercase(),
@@ -146,7 +153,7 @@ pub(super) fn paint_file_card(
             Align2::CENTER_CENTER,
             label,
             font,
-            Color32::WHITE,
+            crate::tokens::overlay::FG,
         );
     }
     let text_left = tile.max.x + 8.0;
@@ -264,7 +271,7 @@ pub(super) fn paint_file_card(
         });
     painter.rect(
         button,
-        CornerRadius::same(6),
+        CornerRadius::same(radius::CONTROL),
         if save.hovered() {
             p.row_hover
         } else {
@@ -281,7 +288,11 @@ pub(super) fn paint_file_card(
         } else {
             icons::DOWNLOAD_SIMPLE
         },
-        FontId::proportional(if running { 18.0 } else { 24.0 }),
+        FontId::proportional(if running {
+            size::ICON
+        } else {
+            size::ICON_LARGE
+        }),
         if save.hovered() { p.primary } else { p.text },
     );
     if save.clicked() && running {

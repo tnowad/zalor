@@ -20,6 +20,7 @@
     reason = "pixel and frame counts are small"
 )]
 
+use crate::tokens::radius;
 use std::time::Duration;
 
 use egui::{Context, Id, Rect, Sense, Ui, Vec2, pos2, vec2};
@@ -159,7 +160,7 @@ pub fn paint_placeholder(ui: &Ui, state: &State, rect: Rect, sticker: &StickerIn
         .as_deref()
         .is_some_and(|u| media::failed(ui.ctx(), state, u));
     let inner = Rect::from_center_size(rect.center(), rect.size() * 0.8);
-    ui.painter().rect_filled(inner, 8.0, p.page_bg);
+    ui.painter().rect_filled(inner, radius::CARD, p.page_bg);
     if failed {
         ui.painter().text(
             rect.center(),
@@ -242,8 +243,11 @@ pub(crate) fn draw_cell(
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let over = r.hovered() || focused;
     if over {
-        ui.painter()
-            .rect_filled(cell.shrink(2.0), 6.0, crate::theme::palette(ui).row_hover);
+        ui.painter().rect_filled(
+            cell.shrink(2.0),
+            radius::CONTROL,
+            crate::theme::palette(ui).row_hover,
+        );
     }
     let picture = Rect::from_center_size(cell.center(), vec2(PANEL_SIDE, PANEL_SIDE));
     paint(ui, state, picture, s, id, Play::Hover, over);

@@ -7,6 +7,8 @@
 #![allow(clippy::cast_precision_loss)]
 
 use crate::i18n::{t, tf};
+use crate::tokens::overlay;
+use crate::tokens::{radius, size, text};
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
@@ -44,7 +46,7 @@ pub(crate) fn muted_job(text: &str, p: &Palette, max_width: f32) -> LayoutJob {
         text,
         0.0,
         TextFormat {
-            font_id: theme::regular(14.0),
+            font_id: theme::regular(text::BODY),
             color: p.text_secondary,
             italics: true,
             ..Default::default()
@@ -99,10 +101,10 @@ pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect
         );
         if let Some(texture) = media::texture(ui, state, url) {
             egui::Image::new(&texture)
-                .corner_radius(3.0)
+                .corner_radius(radius::HAIR)
                 .paint_at(ui, thumb);
         } else {
-            painter.rect_filled(thumb, CornerRadius::same(3), p.divider);
+            painter.rect_filled(thumb, CornerRadius::same(radius::HAIR), p.divider);
         }
         text_left = thumb.max.x + 8.0;
     }
@@ -123,10 +125,10 @@ pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         painter.layout_job(job)
     };
-    let header = line(name, theme::semibold(13.0), p.text);
+    let header = line(name, theme::semibold(text::SMALL), p.text);
     let body = line(
         quote.text.lines().next().unwrap_or_default(),
-        theme::regular(13.0),
+        theme::regular(text::SMALL),
         p.text_secondary,
     );
     let header_at = Pos2::new(text_left, rect.min.y + 8.0);
@@ -207,7 +209,7 @@ pub(crate) fn placeholder(ui: &Ui, rect: Rect, icon: &str, radius: u8) {
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(28.0),
+        FontId::proportional(text::HERO),
         p.text_secondary,
     );
 }
@@ -305,13 +307,13 @@ pub(crate) fn paint_album(ui: &Ui, state: &State, group: &[&Message], rect: Rect
 fn duration_pill(ui: &Ui, anchor: Pos2, text: &str) {
     let galley =
         ui.painter()
-            .layout_no_wrap(text.to_owned(), theme::semibold(12.0), Color32::WHITE);
+            .layout_no_wrap(text.to_owned(), theme::semibold(text::CAPTION), overlay::FG);
     let rect = Rect::from_min_size(
         anchor - vec2(galley.size().x + 12.0 + 6.0, galley.size().y + 4.0 + 6.0),
         galley.size() + vec2(12.0, 4.0),
     );
     ui.painter()
-        .rect_filled(rect, CornerRadius::same(8), Color32::from_black_alpha(150));
+        .rect_filled(rect, CornerRadius::same(radius::CARD), overlay::SHADE);
     ui.painter()
         .galley(rect.min + vec2(6.0, 2.0), galley, Color32::PLACEHOLDER);
 }
@@ -337,23 +339,23 @@ pub(crate) fn paint_video(
         Some(texture) => paint_cover(ui, &texture, rect, 6.0),
         None => {
             ui.painter()
-                .rect_filled(rect, CornerRadius::same(6), Color32::from_gray(40));
+                .rect_filled(rect, CornerRadius::same(radius::CONTROL), overlay::TILE);
         }
     }
     let downloading = a.url.as_deref().is_some_and(|u| state.is_downloading(u));
     let center = rect.center();
     ui.painter()
-        .circle_filled(center, PLAY / 2.0, Color32::from_black_alpha(140));
+        .circle_filled(center, PLAY / 2.0, overlay::SHADE);
     if downloading {
         let transfer = a.url.as_deref().and_then(|u| state.transfer(u));
-        crate::transfer_ui::ring(ui, center, 13.0, transfer, Color32::WHITE);
+        crate::transfer_ui::ring(ui, center, 13.0, transfer, overlay::FG);
     } else {
         ui.painter().text(
             center + vec2(2.0, 0.0),
             Align2::CENTER_CENTER,
             icons::PLAY,
-            FontId::proportional(24.0),
-            Color32::WHITE,
+            FontId::proportional(size::ICON_LARGE),
+            overlay::FG,
         );
     }
     if a.duration_ms > 0 {
@@ -525,10 +527,7 @@ pub(crate) fn card_layout(
         ),
         MessageBody::Location(l) => (
             None,
-            Some(Lead::Icon(
-                icons::MAP_PIN,
-                Color32::from_rgb(0xdc, 0x26, 0x26),
-            )),
+            Some(Lead::Icon(icons::MAP_PIN, p.error)),
             if l.label.is_empty() {
                 t("parts.location").to_owned()
             } else {
@@ -552,7 +551,7 @@ pub(crate) fn card_layout(
         ),
         MessageBody::BankAccount(b) => (
             None,
-            Some(Lead::Icon(icons::BANK, Color32::from_rgb(0x0e, 0x7c, 0x66))),
+            Some(Lead::Icon(icons::BANK, p.teal)),
             if b.bank_name.is_empty() {
                 t("parts.bank_account").to_owned()
             } else {
@@ -605,7 +604,7 @@ pub(crate) fn card_layout(
                     if card.is_delete() {
                         p.text_secondary
                     } else {
-                        Color32::from_rgb(0x16, 0xa3, 0x4a)
+                        p.positive
                     },
                 )),
                 task.content.clone(),
@@ -616,10 +615,7 @@ pub(crate) fn card_layout(
         }
         MessageBody::Todo(task) => (
             None,
-            Some(Lead::Icon(
-                icons::LIST_CHECKS,
-                Color32::from_rgb(0x16, 0xa3, 0x4a),
-            )),
+            Some(Lead::Icon(icons::LIST_CHECKS, p.positive)),
             t("preview.todo").to_owned(),
             task.clone(),
             String::new(),
@@ -629,11 +625,11 @@ pub(crate) fn card_layout(
     };
     let has_lead = lead.is_some();
     let tw = text_width(has_lead);
-    let title = wrapped(painter, &title, theme::semibold(14.0), p.text, tw, 2);
+    let title = wrapped(painter, &title, theme::semibold(text::BODY), p.text, tw, 2);
     let body = wrapped(
         painter,
         &text,
-        theme::regular(13.0),
+        theme::regular(text::SMALL),
         p.text_secondary,
         tw,
         4,
@@ -641,7 +637,7 @@ pub(crate) fn card_layout(
     let footer = wrapped(
         painter,
         &footer,
-        theme::regular(12.0),
+        theme::regular(text::CAPTION),
         p.text_secondary,
         tw,
         footer_rows,
@@ -694,13 +690,13 @@ pub(crate) fn paint_card(
         let tile = Rect::from_min_size(Pos2::new(x, y), Vec2::splat(TILE));
         match lead {
             Lead::Icon(icon, color) => {
-                painter.rect_filled(tile, CornerRadius::same(8), *color);
+                painter.rect_filled(tile, CornerRadius::same(radius::CARD), *color);
                 painter.text(
                     tile.center(),
                     Align2::CENTER_CENTER,
                     *icon,
-                    FontId::proportional(22.0),
-                    Color32::WHITE,
+                    FontId::proportional(text::LARGE),
+                    overlay::FG,
                 );
             }
             Lead::Avatar { name, url } => {
@@ -765,11 +761,11 @@ pub(crate) fn notice_galley(
         if range.start < at || range.end > text.len() {
             continue;
         }
-        part(&mut job, at..range.start, theme::regular(13.0));
-        part(&mut job, range.clone(), theme::semibold(13.0));
+        part(&mut job, at..range.start, theme::regular(text::SMALL));
+        part(&mut job, range.clone(), theme::semibold(text::SMALL));
         at = range.end;
     }
-    part(&mut job, at..text.len(), theme::regular(13.0));
+    part(&mut job, at..text.len(), theme::regular(text::SMALL));
     job.wrap.max_width = notice_wrap_width(width);
     job.halign = egui::Align::Center;
     painter.layout_job(job)

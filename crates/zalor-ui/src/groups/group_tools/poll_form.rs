@@ -24,6 +24,7 @@ use crate::components::text_area::TextArea;
 use crate::components::text_field::TextField;
 use crate::components::touch_rows;
 use crate::keyboard::Kind;
+use crate::tokens::{pad, radius};
 use crate::tokens::{size, space, text};
 use chrono::{Datelike, Local, NaiveDate};
 use egui::{
@@ -76,9 +77,9 @@ fn label(ui: &mut Ui, text: &str, bold: bool) {
         Align2::LEFT_CENTER,
         text,
         if bold {
-            theme::semibold(13.5)
+            theme::semibold(text::SMALL)
         } else {
-            theme::regular(13.5)
+            theme::regular(text::SMALL)
         },
         p.text,
     );
@@ -88,7 +89,7 @@ fn frame(ui: &Ui, rect: Rect, focused: bool) {
     let p = theme::palette(ui);
     ui.painter().rect_stroke(
         rect,
-        CornerRadius::same(4),
+        CornerRadius::same(radius::SMALL),
         Stroke::new(1.0, if focused { p.primary } else { border(p) }),
         StrokeKind::Inside,
     );
@@ -196,7 +197,7 @@ fn setting(ui: &mut Ui, text: &str, tip: Option<&str>, value: &mut bool, enabled
     let room = width - 34.0 - 6.0 - if tip.is_some() { 22.0 } else { 0.0 };
     let mut job = egui::text::LayoutJob::simple_singleline(
         text.to_owned(),
-        theme::regular(13.5),
+        theme::regular(text::SMALL),
         if enabled { p.text } else { p.text_secondary },
     );
     job.wrap = egui::text::TextWrapping::truncate_at_width(room);
@@ -216,7 +217,7 @@ fn setting(ui: &mut Ui, text: &str, tip: Option<&str>, value: &mut bool, enabled
             at.center(),
             Align2::CENTER_CENTER,
             icons::QUESTION,
-            FontId::proportional(15.0),
+            FontId::proportional(size::ICON_SMALL),
             p.text,
         );
         help.on_hover_text(tip);
@@ -263,14 +264,14 @@ fn deadline_field(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
         Pos2::new(rect.min.x + 13.0, rect.center().y),
         Align2::LEFT_CENTER,
         shown.as_deref().unwrap_or(t("tools.no_due")),
-        theme::regular(13.5),
+        theme::regular(text::SMALL),
         if shown.is_some() { p.text } else { hint(p) },
     );
     painter.text(
         Pos2::new(rect.max.x - 14.0, rect.center().y),
         Align2::RIGHT_CENTER,
         icons::CALENDAR_BLANK,
-        FontId::proportional(19.0),
+        FontId::proportional(text::HEADLINE),
         p.text_secondary,
     );
     frame(ui, rect, response.has_focus());
@@ -301,7 +302,7 @@ fn picker(ui: &mut Ui, form: &mut PollForm, now: Timestamp) {
 fn picker_body(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32) {
     let p = theme::palette(ui);
     ui.set_width(width);
-    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+    ui.spacing_mut().item_spacing = vec2(space::S, space::S);
     touch_rows(ui);
     let chips = [Quick::In15, Quick::In30, Quick::TomorrowNine].map(|q| (Some(q), q.label()));
     let mut chosen = form.has_deadline.then_some(form.deadline.quick);
@@ -356,7 +357,7 @@ fn picker_body(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32) {
         }
     });
     calendar(ui, form, year, month, today, picked);
-    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+    ui.spacing_mut().item_spacing = vec2(space::S, space::S);
     ui.horizontal(|ui| {
         let height = crate::input_mode::target(ui.ctx(), size::CONTROL);
         ui.allocate_ui(vec2(96.0, height), |ui| {
@@ -394,7 +395,7 @@ fn calendar(
     let p = theme::palette(ui);
     let cell = ui.available_width() / 7.0;
     let height = crate::input_mode::target(ui.ctx(), 28.0);
-    ui.spacing_mut().item_spacing = vec2(0.0, 2.0);
+    ui.spacing_mut().item_spacing = vec2(0.0, space::XXS);
     ui.horizontal(|ui| {
         ui.spacing_mut().item_spacing.x = 0.0;
         for d in ["M", "T", "W", "T", "F", "S", "S"] {
@@ -403,7 +404,7 @@ fn calendar(
                 rect.center(),
                 Align2::CENTER_CENTER,
                 d,
-                theme::regular(12.0),
+                theme::regular(text::CAPTION),
                 p.text_secondary,
             );
         }
@@ -422,7 +423,7 @@ fn calendar(
                 let disc = Rect::from_center_size(rect.center(), vec2(26.0, 26.0));
                 let painter = ui.painter();
                 if chosen {
-                    painter.circle_filled(disc.center(), 13.0, p.primary);
+                    painter.circle_filled(disc.center(), 13.0, p.primary_fill);
                 } else if day == today {
                     painter.circle_stroke(disc.center(), 12.5, Stroke::new(1.0, p.primary));
                 } else if response.hovered() && !past {
@@ -439,7 +440,7 @@ fn calendar(
                     rect.center(),
                     Align2::CENTER_CENTER,
                     day.day().to_string(),
-                    theme::regular(13.0),
+                    theme::regular(text::SMALL),
                     color,
                 );
                 if !past
@@ -478,26 +479,26 @@ fn left(ui: &mut Ui, form: &mut PollForm, width: f32, height: f32) {
     ui.set_width(width);
     ui.set_min_height(height);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-    ui.add_space(16.0);
+    ui.add_space(space::XL);
     label(ui, t("tools.poll_question"), false);
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
     question(ui, form);
-    ui.add_space(24.0);
+    ui.add_space(space::XXL);
     label(ui, t("tools.options"), false);
-    ui.add_space(4.0);
+    ui.add_space(space::XS);
     if let Some(i) = options(ui, form) {
         form.draft.options.remove(i);
     }
-    ui.add_space(17.0);
+    ui.add_space(space::XL);
     if form.draft.options.len() < POLL_MAX_OPTIONS && add_option(ui) {
         form.draft.options.push(String::new());
     }
     if let Some(e) = &form.error {
         let p = theme::palette(ui);
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.label(RichText::new(e).size(text::SMALL).color(p.error));
     }
-    ui.add_space(11.0);
+    ui.add_space(space::L);
 }
 
 /// The settings column: the deadline, the advanced settings and the anonymous voting ones.
@@ -505,15 +506,15 @@ fn right(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32, height: f
     ui.set_width(width);
     ui.set_min_height(height);
     ui.spacing_mut().item_spacing = vec2(0.0, 0.0);
-    ui.add_space(16.0);
+    ui.add_space(space::XL);
     label(ui, t("tools.set_deadline"), true);
-    ui.add_space(8.0);
+    ui.add_space(space::M);
     deadline_field(ui, form, now);
-    ui.add_space(10.0);
+    ui.add_space(space::M);
     divider(ui);
-    ui.add_space(15.0);
+    ui.add_space(space::XL);
     label(ui, t("tools.advanced"), true);
-    ui.add_space(5.0);
+    ui.add_space(space::S);
     setting(ui, t("tools.pin_note"), None, &mut form.draft.pin, true);
     setting(
         ui,
@@ -535,11 +536,11 @@ fn right(ui: &mut Ui, form: &mut PollForm, now: Timestamp, width: f32, height: f
     if can_add {
         form.draft.allow_add = add;
     }
-    ui.add_space(7.0);
+    ui.add_space(space::M);
     divider(ui);
-    ui.add_space(15.0);
+    ui.add_space(space::XL);
     label(ui, t("tools.anonymous"), true);
-    ui.add_space(5.0);
+    ui.add_space(space::S);
     setting(
         ui,
         t("tools.hide_results"),
@@ -563,7 +564,7 @@ fn footer(ui: &mut Ui, form: &PollForm, enabled: bool) -> (bool, bool, bool) {
     ui.painter().rect_filled(line, 0.0, p.divider);
     let mut clicked = (false, false, false);
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(SIDE as i8, 14))
+        .inner_margin(egui::Margin::symmetric(SIDE as i8, pad::L))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
                 clicked.0 = IconButton::new(icons::GEAR_SIX, t("tools.settings"))

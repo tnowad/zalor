@@ -3,6 +3,7 @@
 //! them.
 
 use crate::i18n::{t, tf};
+use crate::tokens::{pad, radius, size, space, text};
 use egui::text::Galley;
 use egui::{Align2, CornerRadius, FontId, Pos2, Rect, RichText, Sense, Ui, vec2};
 use std::sync::Arc;
@@ -165,6 +166,10 @@ struct PollLayout {
     height: f32,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "one pass that places the card from the top down"
+)]
 fn layout(
     painter: &egui::Painter,
     p: &theme::Palette,
@@ -198,7 +203,7 @@ fn layout(
             Some(one_line(
                 painter,
                 &sub,
-                theme::regular(13.0),
+                theme::regular(text::SMALL),
                 p.text_secondary,
                 width,
             )),
@@ -220,7 +225,8 @@ fn layout(
     let (voters_h, row_h) = (target(VOTERS_LINE), target(ROW_HEIGHT));
     let button_h = input_mode::target(ctx, BUTTON_HEIGHT);
     let voters_y = y + 15.0;
-    let voters = painter.layout_no_wrap(voters_text(results), theme::regular(14.0), p.primary);
+    let voters =
+        painter.layout_no_wrap(voters_text(results), theme::regular(text::BODY), p.primary);
     let rows_y = voters_y + if show_voters { voters_h + 10.0 } else { 0.0 };
     let reserved = |voted: bool| 24.0 + if voted { 24.0 } else { 0.0 };
     let listed = if card { CARD_OPTIONS } else { usize::MAX };
@@ -232,7 +238,7 @@ fn layout(
             one_line(
                 painter,
                 &row.content,
-                theme::regular(14.0),
+                theme::regular(text::BODY),
                 p.text,
                 width - COUNT_WIDTH - reserved(row.voted),
             )
@@ -250,7 +256,11 @@ fn layout(
         let at = below + 6.0;
         below = at + SUBTITLE_LINE;
         (
-            painter.layout_no_wrap(remain_text(hidden), theme::regular(13.0), p.text_secondary),
+            painter.layout_no_wrap(
+                remain_text(hidden),
+                theme::regular(text::SMALL),
+                p.text_secondary,
+            ),
             at,
         )
     });
@@ -388,11 +398,11 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
     for (i, row) in results.rows.iter().take(l.options.len()).enumerate() {
         let top = l.rows_y + f32::from(u16::try_from(i).unwrap_or(0)) * (l.row_h + ROW_GAP);
         let bar = Rect::from_min_size(at(top), vec2(bar_width, l.row_h));
-        painter.rect_filled(bar, CornerRadius::same(3), p.quote_other);
+        painter.rect_filled(bar, CornerRadius::same(radius::HAIR), p.quote_other);
         if results.visible && row.fraction > 0.0 {
             painter.rect_filled(
                 Rect::from_min_size(bar.min, vec2(bar_width * row.fraction, l.row_h)),
-                CornerRadius::same(3),
+                CornerRadius::same(radius::HAIR),
                 p.quote_own,
             );
         }
@@ -405,7 +415,7 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
         );
         if row.voted {
             let badge = Pos2::new(bar.max.x - 20.0, bar.center().y);
-            painter.circle_filled(badge, 8.5, p.primary);
+            painter.circle_filled(badge, 8.5, p.primary_fill);
             crate::widgets::paint_icon(&painter, badge, icons::CHECK, 11.0, p.on_primary);
         }
         if results.visible {
@@ -413,7 +423,7 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
                 Pos2::new(rect.max.x, bar.center().y),
                 Align2::RIGHT_CENTER,
                 row.votes.to_string(),
-                theme::regular(14.0),
+                theme::regular(text::BODY),
                 p.text,
             );
         }
@@ -440,7 +450,7 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     painter.rect_filled(
         button,
-        CornerRadius::same(3),
+        CornerRadius::same(radius::HAIR),
         if response.hovered() {
             p.row_selected
         } else {
@@ -449,7 +459,7 @@ fn draw(ui: &mut Ui, poll: &Poll, now: Timestamp, card: bool) -> Option<PollActi
     );
     painter.rect_stroke(
         button,
-        CornerRadius::same(3),
+        CornerRadius::same(radius::HAIR),
         egui::Stroke::new(1.0, p.primary),
         egui::StrokeKind::Inside,
     );
@@ -518,18 +528,18 @@ pub fn reminder_card(
     let emoji = if r.emoji.is_empty() { "⏰" } else { &r.emoji };
     ui.label(
         RichText::new(format!("{emoji} {}", r.title))
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(text::BODY))
             .color(p.text),
     );
     ui.label(
         RichText::new(format!("{} {}", icons::CLOCK, schedule_text(r, now)))
-            .size(12.0)
+            .size(size::ICON_SMALL)
             .color(p.text_secondary),
     );
     if group && r.only_me {
         ui.label(
             RichText::new(t("tools.only_me"))
-                .size(12.0)
+                .size(text::CAPTION)
                 .color(p.text_secondary),
         );
     }
@@ -592,13 +602,13 @@ pub fn note_row(ui: &mut Ui, state: &State, n: &Note) -> bool {
                 job.append(
                     &format!("{} ", icons::PUSH_PIN),
                     0.0,
-                    egui::TextFormat::simple(FontId::proportional(13.0), p.primary),
+                    egui::TextFormat::simple(FontId::proportional(size::ICON_SMALL), p.primary),
                 );
             }
             job.append(
                 &n.title,
                 0.0,
-                egui::TextFormat::simple(theme::regular(14.0), p.text),
+                egui::TextFormat::simple(theme::regular(text::BODY), p.text),
             );
             job.wrap.max_rows = 3;
             job.wrap.max_width = ui.available_width();
@@ -610,7 +620,7 @@ pub fn note_row(ui: &mut Ui, state: &State, n: &Note) -> bool {
             });
             ui.label(
                 RichText::new(format!("{by} · {}", when(n.edited)))
-                    .size(12.0)
+                    .size(text::CAPTION)
                     .color(p.text_secondary),
             );
         })
@@ -623,10 +633,10 @@ pub fn note_row(ui: &mut Ui, state: &State, n: &Note) -> bool {
 /// Padding for section bodies inside the info panel.
 fn padded<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(16, 4))
+        .inner_margin(egui::Margin::symmetric(pad::XL, pad::XS))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
-            ui.spacing_mut().item_spacing.y = 4.0;
+            ui.spacing_mut().item_spacing.y = space::XS;
             body(ui)
         })
         .inner
@@ -688,7 +698,7 @@ pub fn polls_section(ui: &mut Ui, state: &State, conv: &ConvId, now: Timestamp) 
             &mut out,
         ) {
             for poll in polls {
-                ui.add_space(6.0);
+                ui.add_space(space::S);
                 ui.push_id(("poll", poll.id), |ui| {
                     if let Some(a) = poll_widget(ui, poll, now) {
                         out.push(poll_intent(conv, poll.id, a));
@@ -773,7 +783,7 @@ pub fn reminders_section(
             &mut out,
         ) {
             for r in list {
-                ui.add_space(6.0);
+                ui.add_space(space::S);
                 ui.push_id(("reminder", &r.id), |ui| {
                     if let Some(a) = reminder_card(ui, r, group, now) {
                         out.push(reminder_intent(conv, r, a));
@@ -806,7 +816,7 @@ pub fn notes_section(ui: &mut Ui, state: &State, conv: &ConvId) -> Vec<Intent> {
             &mut out,
         ) {
             for n in list {
-                ui.add_space(6.0);
+                ui.add_space(space::S);
                 ui.push_id(("note", &n.id), |ui| {
                     if note_row(ui, state, n) {
                         out.push(Intent::Open(ToolDialog::edit_note(conv, n)));

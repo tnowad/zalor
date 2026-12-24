@@ -388,9 +388,9 @@ fn groups_dialog(
         420.0,
         true,
         |ui| {
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             picker::search_field(ui, search, t("ginvite.search_groups"));
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             ui.separator();
             let rows = groups_for(state, user, search);
             let height = picker::list_height(ui, 72.0, 320.0);
@@ -449,9 +449,9 @@ fn share_dialog(
                     });
                 }
             });
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             picker::search_field(ui, search, t("ginvite.search_chats"));
-            ui.add_space(6.0);
+            ui.add_space(space::S);
             ui.separator();
             let mut rows = crate::forward_dialog::candidates(state, search);
             rows.retain(|r| r.key != conv.as_str());

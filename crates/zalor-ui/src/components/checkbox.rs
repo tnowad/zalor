@@ -161,7 +161,12 @@ impl Mark<'_> {
                 c.lerp_to_gamma(p.surface, 0.55)
             }
         };
-        let accent = fade(p.primary);
+        // A radio is a ring on the page; a checked box is a fill under a white tick.
+        let accent = fade(if self.round {
+            p.primary
+        } else {
+            p.primary_fill
+        });
         let border = Stroke::new(
             1.5,
             if self.on {

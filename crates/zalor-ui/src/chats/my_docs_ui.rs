@@ -17,6 +17,7 @@
 //! ([`page_range`], [`page_count`]) and tested without a window.
 
 use crate::components::scroll::finger_scroll;
+use crate::tokens::{pad, text};
 use std::collections::BTreeSet;
 use std::ops::Range;
 
@@ -154,11 +155,11 @@ impl MyDocs {
             .fill(p.page_bg)
             .inner_margin(egui::Margin::symmetric(
                 if ui.available_width() < NARROW {
-                    12
+                    pad::L
                 } else {
-                    24
+                    pad::XXL
                 },
-                16,
+                pad::XL,
             ))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
@@ -168,7 +169,7 @@ impl MyDocs {
                     .show(ui, |ui| {
                         ui.label(
                             RichText::new(&name)
-                                .font(theme::semibold(20.0))
+                                .font(theme::semibold(text::LARGE))
                                 .color(p.text),
                         );
                         ui.label(
@@ -183,9 +184,9 @@ impl MyDocs {
                         {
                             out.push(DocsAction::OpenChat(conv.clone()));
                         }
-                        ui.add_space(16.0);
+                        ui.add_space(space::XL);
                         self.tiles(ui, usage);
-                        ui.add_space(16.0);
+                        ui.add_space(space::XL);
                         if crate::my_docs_picker::search_row(
                             ui,
                             "my-docs-type",
@@ -194,9 +195,9 @@ impl MyDocs {
                         ) {
                             self.page = 0;
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(space::M);
                         self.toolbar(ui, state, &name, &items, &mut out);
-                        ui.add_space(8.0);
+                        ui.add_space(space::M);
                         if items.is_empty() {
                             EmptyState::new(t("docs.empty")).show(ui);
                         } else {
@@ -222,10 +223,10 @@ impl MyDocs {
         let p = theme::palette(ui);
         ui.label(
             RichText::new(t("docs.by_type"))
-                .font(theme::semibold(14.0))
+                .font(theme::semibold(text::BODY))
                 .color(p.text),
         );
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         let gap = 12.0;
         // Four in a row, two rows of two when narrow.
         let per_row = if ui.available_width() < 520.0 {
@@ -257,7 +258,7 @@ impl MyDocs {
                     rect.left_top() + vec2(14.0, 14.0),
                     Align2::LEFT_CENTER,
                     t(kind_key(kind)),
-                    theme::semibold(13.0),
+                    theme::semibold(text::SMALL),
                     p.text,
                 );
                 let bytes = usage.of(kind);
@@ -266,7 +267,7 @@ impl MyDocs {
                         rect.left_top() + vec2(14.0, 40.0),
                         Align2::LEFT_CENTER,
                         size_text(bytes),
-                        egui::FontId::proportional(12.0),
+                        egui::FontId::proportional(text::CAPTION),
                         p.text_secondary,
                     );
                 }
@@ -297,7 +298,7 @@ impl MyDocs {
         };
         ui.label(
             RichText::new(heading)
-                .font(theme::semibold(14.0))
+                .font(theme::semibold(text::BODY))
                 .color(p.text),
         );
         ui.add_space(space::XS);
@@ -459,8 +460,13 @@ impl MyDocs {
             } else {
                 (egui::pos2(x, head.center().y), Align2::LEFT_CENTER)
             };
-            ui.painter()
-                .text(pos, align, t(key), theme::semibold(12.0), p.text_secondary);
+            ui.painter().text(
+                pos,
+                align,
+                t(key),
+                theme::semibold(text::CAPTION),
+                p.text_secondary,
+            );
             x += w;
         }
         ui.painter()
@@ -473,22 +479,26 @@ impl MyDocs {
                 WidgetInfo::selected(Role::CheckBox, true, checked, file_name(item))
             });
             if checked {
-                ui.painter().rect_filled(rect, 4.0, p.row_selected);
+                ui.painter()
+                    .rect_filled(rect, radius::SMALL, p.row_selected);
             } else if response.hovered() {
-                ui.painter().rect_filled(rect, 4.0, p.row_hover);
+                ui.painter().rect_filled(rect, radius::SMALL, p.row_hover);
             }
             focus_ring(ui, &response, rect, radius::SMALL, p.primary);
             let box_rect =
                 Rect::from_center_size(rect.left_center() + vec2(14.0, 0.0), vec2(16.0, 16.0));
             ui.painter().rect_stroke(
                 box_rect,
-                3.0,
+                radius::HAIR,
                 (1.5, if checked { p.primary } else { p.text_secondary }),
                 egui::StrokeKind::Inside,
             );
             if checked {
-                ui.painter()
-                    .rect_filled(box_rect.shrink(3.0), 1.5, p.primary);
+                ui.painter().rect_filled(
+                    box_rect.shrink(3.0),
+                    crate::tokens::radius::HAIR,
+                    p.primary,
+                );
             }
             let thumb =
                 Rect::from_center_size(rect.left_center() + vec2(40.0, 0.0), vec2(28.0, 28.0));
@@ -497,7 +507,7 @@ impl MyDocs {
             let cy = rect.center().y;
             let mut job = egui::text::LayoutJob::simple_singleline(
                 file_name(item),
-                egui::FontId::proportional(13.0),
+                egui::FontId::proportional(text::SMALL),
                 p.text,
             );
             job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 12.0);
@@ -513,14 +523,14 @@ impl MyDocs {
                 } else {
                     String::new()
                 },
-                egui::FontId::proportional(13.0),
+                egui::FontId::proportional(text::SMALL),
                 p.text,
             );
             x += size_w;
             if conv_w > 0.0 {
                 let conv = ui.painter().layout(
                     conv_name.to_owned(),
-                    egui::FontId::proportional(13.0),
+                    egui::FontId::proportional(text::SMALL),
                     p.text_secondary,
                     conv_w - 12.0,
                 );
@@ -534,7 +544,7 @@ impl MyDocs {
                     egui::pos2(x + date_w - 12.0, cy),
                     Align2::RIGHT_CENTER,
                     date_text(item),
-                    egui::FontId::proportional(13.0),
+                    egui::FontId::proportional(text::SMALL),
                     p.text_secondary,
                 );
             }
@@ -557,7 +567,7 @@ impl MyDocs {
         let per_row = ((ui.available_width() / GRID_CELL).floor() as usize).max(1);
         for row in page.chunks(per_row) {
             ui.horizontal(|ui| {
-                ui.spacing_mut().item_spacing = vec2(8.0, 8.0);
+                ui.spacing_mut().item_spacing = vec2(space::M, space::M);
                 for item in row {
                     let (rect, response) = ui.allocate_exact_size(
                         vec2(GRID_CELL - 8.0, GRID_CELL - 8.0),
@@ -577,7 +587,7 @@ impl MyDocs {
                     );
                     let label = ui.painter().layout(
                         file_name(item),
-                        egui::FontId::proportional(11.0),
+                        egui::FontId::proportional(text::BADGE),
                         p.text,
                         rect.width() - 12.0,
                     );

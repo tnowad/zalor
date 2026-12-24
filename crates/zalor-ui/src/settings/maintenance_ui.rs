@@ -3,13 +3,14 @@
 //! stay readable); each is shown once per window. The banner is in [`crate::banners`].
 
 use crate::components::button::Button;
+use crate::tokens::{pad, space};
 use egui::Context;
 use zalor_model::maintenance::MaintenancePhase;
 use zalor_model::{State, Timestamp};
 
-use crate::clock::Duration;
 use crate::i18n::{t, tf};
 use crate::modal;
+use crate::time_fmt::Duration;
 
 /// How long before the start the countdown appears.
 const COUNTDOWN_MS: i64 = 60_000;
@@ -74,10 +75,10 @@ impl MaintenanceUi {
         let (ok, closed) =
             modal::show(ctx, "zalor-maintenance", t(title_text), 360.0, true, |ui| {
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::same(16))
+                    .inner_margin(egui::Margin::same(pad::XL))
                     .show(ui, |ui| {
                         ui.label(&lines);
-                        ui.add_space(12.0);
+                        ui.add_space(space::L);
                         Button::primary(t("maintenance.ok")).show(ui).clicked()
                     })
                     .inner

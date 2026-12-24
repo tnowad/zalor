@@ -2,6 +2,7 @@
 //! the files. The files then go the way dropped files do (`AttachUi::send_paths`).
 
 use crate::components::button::Button;
+use crate::tokens::{pad, space};
 use std::path::PathBuf;
 
 use egui::{Align, Context, Layout, RichText, Ui, vec2};
@@ -135,18 +136,18 @@ impl SendToDialog {
     fn body(&mut self, ui: &mut Ui, state: &State) -> bool {
         let p = theme::palette(ui);
         let mut send = false;
-        ui.add_space(12.0);
+        ui.add_space(space::L);
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 0))
+            .inner_margin(egui::Margin::symmetric(pad::XL, 0))
             .show(ui, |ui| {
                 let summary = RichText::new(self.summary())
                     .color(p.text_secondary)
                     .italics();
                 ui.add(egui::Label::new(summary).wrap());
             });
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         picker::search_field(ui, &mut self.search, t("chat.forward_search"));
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         ui.separator();
         let rows = candidates(state, &self.search);
         picker::list(
@@ -162,7 +163,7 @@ impl SendToDialog {
             vec2(ui.available_width(), 44.0),
             Layout::right_to_left(Align::Center),
             |ui| {
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 if Button::primary(t("sendto.send"))
                     .enabled(!self.picked.is_empty())
                     .show(ui)

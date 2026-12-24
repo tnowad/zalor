@@ -10,6 +10,7 @@
 //! An empty name lets the client name the group after its members.
 
 use crate::i18n::{t, tf};
+use crate::tokens::radius;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
@@ -262,7 +263,7 @@ impl NewGroupDialog {
                 for (id, name) in &self.picked {
                     let chip = ui.add(
                         egui::Button::new(format!("{name}  {}", icons::X))
-                            .corner_radius(12.0)
+                            .corner_radius(radius::LARGE)
                             .fill(p.row_selected),
                     );
                     if chip.on_hover_text(t("common.remove")).clicked() {

@@ -10,6 +10,7 @@ use crate::log_extras as extras;
 use crate::log_extras::Highlight;
 use crate::theme;
 use crate::theme::Palette;
+use crate::tokens::radius;
 use egui::Color32;
 use egui::FontId;
 use egui::Galley;
@@ -241,7 +242,7 @@ pub(super) fn paint_highlight(ui: &Ui, galley: &Galley, pos: Pos2, uid: u64) {
     for rect in extras::highlight_rects(galley, &highlight.query) {
         ui.painter().rect_filled(
             rect.translate(pos.to_vec2()).expand2(vec2(1.0, 0.0)),
-            3.0,
+            radius::HAIR,
             color,
         );
     }

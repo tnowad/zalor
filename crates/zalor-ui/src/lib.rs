@@ -15,7 +15,6 @@ mod app;
 pub mod attach;
 mod calls;
 mod chats;
-mod clock;
 mod components;
 mod contacts;
 mod conversation;
@@ -64,11 +63,11 @@ use account::{
     account_security_ui, catalog_ui, login, my_profile_ui, ownerless, password_ui, profile_media_ui,
 };
 use app::{frame_stats, lifecycle, model, window_state, wiring};
-use calls::{call_bar, call_problem, call_text, group_call_add, video_view};
+use calls::{call_bar, call_text, group_call_add, video_view};
 use chats::{
     banners, busy_ui, chat_list, chat_list_menu, chat_select, favorites, hidden_chats,
     my_docs_picker, my_docs_ui, noti_center, pin_limit, rail, row_dialogs, starred_list,
-    sync_suggest, tools_menu, undo_delete, welcome,
+    sync_suggest, undo_delete, welcome,
 };
 use conversation::{
     chat_bg, composer, e2ee, info_panel, jump_buttons, last_pos, pin_banner, presence, sharing_ui,
@@ -87,11 +86,12 @@ use messages::{
 use platform::files;
 #[cfg(target_os = "android")]
 use platform::ime_bridge;
+use platform::keyboard;
+use platform::private_file;
 #[cfg(any(target_arch = "wasm32", test))]
 use platform::web_back;
 #[cfg(target_os = "android")]
 use platform::{android, android_ime};
-use platform::{keyboard, platform_call, private_file};
 use search::{recent_panel, search_bar, search_filter_ui, search_panel};
 use settings::{
     autoreply_ui, backup_ui, chat_prefs, dialogs, maintenance_ui, muted_callers_ui, privacy_ui,
@@ -114,13 +114,13 @@ pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
 pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
+pub use calls::{CallControls, call_controls, set_call_controls};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
 pub use login::{QrSaver, set_qr_saver};
 pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
 pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
-pub use platform_call::{CallControls, call_controls, set_call_controls};
 pub use shell::{
     CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,

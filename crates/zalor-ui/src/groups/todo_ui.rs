@@ -18,6 +18,7 @@
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
 use crate::components::text_area::TextArea;
+use crate::tokens::text;
 use chrono::{Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone, Timelike};
 use egui::{Context, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo};
 use zalor_model::todo::{Section, Tab};
@@ -337,7 +338,7 @@ impl TodoUi {
         let p = theme::palette(ui);
         let now = time_fmt::now().millis();
         let mut open = None;
-        ui.add_space(2.0);
+        ui.add_space(space::XXS);
         section::header(ui, t("todo.title"), |ui| {
             if Button::primary(t("todo.assign")).show(ui).clicked() {
                 let conv = core.state().active().cloned();
@@ -528,7 +529,7 @@ impl TodoUi {
             ui.set_width(ui.available_width());
             ui.set_min_height(input_mode::target(ui.ctx(), 0.0));
             let title = RichText::new(&task.content)
-                .font(theme::semibold(13.5))
+                .font(theme::semibold(text::SMALL))
                 .color(p.text);
             ui.add(egui::Label::new(title).wrap());
             ui.horizontal_wrapped(|ui| {

@@ -27,13 +27,9 @@ pub const INDENT_STEP: f32 = 16.0;
 /// Width kept for a list marker.
 pub const MARKER_WIDTH: f32 = 18.0;
 
-/// The mention colour: `#0068FF` light, `#66A6FF` dark (PC `--text-mention`).
+/// The mention colour (PC `--text-mention`): the accent of the theme.
 pub fn mention_color(dark: bool) -> Color32 {
-    if dark {
-        Color32::from_rgb(0x66, 0xa6, 0xff)
-    } else {
-        Color32::from_rgb(0x00, 0x68, 0xff)
-    }
+    crate::theme::palette_of(dark).primary
 }
 
 fn rgb(c: u32) -> Color32 {

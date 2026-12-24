@@ -2,6 +2,7 @@
 //! it): crop, rotate, flip, pen, box, arrow, mosaic, text and filters, with undo. Every step is
 //! painted into the picture at once.
 
+use crate::tokens::{pad, space};
 use egui::{Color32, Context, Pos2, Rect, Sense, Stroke, TextureHandle, Ui, vec2};
 use image::{Rgba, RgbaImage, imageops};
 
@@ -20,6 +21,8 @@ use crate::tokens::radius;
 /// Undo steps kept (each is a whole picture).
 const UNDO_MAX: usize = 8;
 
+/// The least height the picture is drawn at.
+const MIN_PREVIEW: f32 = 120.0;
 const COLORS: [Color32; 5] = [
     Color32::from_rgb(230, 40, 40),
     Color32::from_rgb(255, 200, 0),
@@ -172,31 +175,47 @@ impl EditorDialog {
             return EditOutcome::Cancel;
         };
         let mut outcome = EditOutcome::Open;
-        let ((), closed) = modal::show(
+        let inner = (width - 32.0).max(64.0);
+        let mut choice = None;
+        let ((), closed) = modal::show_pinned(
             ctx,
             "zalor-photo-editor",
             t("editor.title"),
             width,
             true,
-            |ui| {
-                ui.add_space(8.0);
+            |ui, room| {
+                let top = ui.cursor().min.y;
+                ui.add_space(space::M);
                 egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(16, 0))
+                    .inner_margin(egui::Margin::symmetric(pad::XL, 0))
                     .show(ui, |ui| {
-                        ui.set_width((width - 32.0).max(64.0));
-                        self.toolbar(ui);
-                        self.preview(ui, texture, (width - 32.0).max(64.0), screen.y);
-                        match Footer::new(done_label).flush().show(ui) {
-                            Some(Choice::Confirm) => {
-                                outcome = EditOutcome::Done(self.image.clone());
-                            }
-                            Some(Choice::Cancel) => outcome = EditOutcome::Cancel,
-                            None => {}
+                        ui.set_width(inner);
+                        if modal::is_low(room, inner) {
+                            // On a phone held sideways the tools would leave the picture a
+                            // strip, so it goes beside them.
+                            ui.horizontal_top(|ui| {
+                                let tools = modal::side_column(inner);
+                                ui.vertical(|ui| {
+                                    ui.set_width(tools);
+                                    self.toolbar(ui);
+                                });
+                                let width = ui.available_width();
+                                self.preview(ui, texture, width, room - space::M);
+                            });
+                        } else {
+                            self.toolbar(ui);
+                            let left = room - (ui.cursor().min.y - top);
+                            self.preview(ui, texture, inner, left);
                         }
                     });
-                ui.add_space(12.0);
             },
+            |ui| choice = Footer::new(done_label).show(ui),
         );
+        match choice {
+            Some(Choice::Confirm) => outcome = EditOutcome::Done(self.image.clone()),
+            Some(Choice::Cancel) => outcome = EditOutcome::Cancel,
+            None => {}
+        }
         if closed && matches!(outcome, EditOutcome::Open) {
             EditOutcome::Cancel
         } else {
@@ -247,34 +266,19 @@ impl EditorDialog {
             {
                 self.undo();
             }
-            for color in COLORS {
-                let side = crate::input_mode::target(ui.ctx(), 18.0);
-                let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
-                response.widget_info(|| {
-                    let [r, g, b, _] = color.to_array();
-                    let name = format!("#{r:02x}{g:02x}{b:02x}");
-                    let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, name);
-                    info.selected = Some(color == self.color);
-                    info
-                });
-                crate::components::focus_ring(
-                    ui,
-                    &response,
-                    rect,
-                    radius::CARD,
-                    ui.visuals().text_color(),
-                );
-                ui.painter().circle_filled(rect.center(), 7.0, color);
-                let ring = if color == self.color { 2.0 } else { 0.5 };
-                ui.painter().circle_stroke(
-                    rect.center(),
-                    8.5,
-                    Stroke::new(ring, ui.visuals().text_color()),
-                );
-                if response.clicked() {
-                    self.color = color;
-                }
-            }
+            // One block, so that the row never breaks between two colours.
+            let side = crate::input_mode::target(ui.ctx(), 18.0);
+            #[expect(clippy::cast_precision_loss, reason = "five colours")]
+            let count = COLORS.len() as f32;
+            let gaps = ui.spacing().item_spacing.x * (count - 1.0);
+            let block = vec2(side * count + gaps, side);
+            ui.allocate_ui_with_layout(
+                block,
+                egui::Layout::left_to_right(egui::Align::Center),
+                |ui| {
+                    self.colors(ui, side);
+                },
+            );
         });
         if self.tool == EditTool::Text {
             TextField::new("editor-text", &mut self.text)
@@ -283,11 +287,42 @@ impl EditorDialog {
         }
     }
 
-    fn preview(&mut self, ui: &mut Ui, texture: egui::TextureId, width: f32, screen_height: f32) {
+    fn colors(&mut self, ui: &mut Ui, side: f32) {
+        for color in COLORS {
+            let (rect, response) = ui.allocate_exact_size(vec2(side, side), Sense::click());
+            response.widget_info(|| {
+                let [r, g, b, _] = color.to_array();
+                let name = format!("#{r:02x}{g:02x}{b:02x}");
+                let mut info = egui::WidgetInfo::labeled(egui::Role::Button, true, name);
+                info.selected = Some(color == self.color);
+                info
+            });
+            crate::components::focus_ring(
+                ui,
+                &response,
+                rect,
+                radius::CARD,
+                ui.visuals().text_color(),
+            );
+            ui.painter().circle_filled(rect.center(), 7.0, color);
+            let ring = if color == self.color { 2.0 } else { 0.5 };
+            ui.painter().circle_stroke(
+                rect.center(),
+                8.5,
+                Stroke::new(ring, ui.visuals().text_color()),
+            );
+            if response.clicked() {
+                self.color = color;
+            }
+        }
+    }
+
+    fn preview(&mut self, ui: &mut Ui, texture: egui::TextureId, width: f32, room: f32) {
         let (w, h) = self.image.dimensions();
         #[expect(clippy::cast_precision_loss, reason = "picture sizes are small")]
         let aspect = h as f32 / w.max(1) as f32;
-        let max_height = (screen_height - 260.0).max(120.0);
+        // What the tools and the footer leave, and never too small to draw on.
+        let max_height = room.max(MIN_PREVIEW);
         let mut size = vec2(width, width * aspect);
         if size.y > max_height {
             size = vec2(max_height / aspect.max(f32::EPSILON), max_height);
@@ -297,7 +332,7 @@ impl EditorDialog {
             texture,
             rect,
             Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)),
-            Color32::WHITE,
+            crate::tokens::overlay::UNTINTED,
         );
         let frac = |p: Pos2| {
             (
@@ -332,7 +367,7 @@ impl EditorDialog {
         }
         if let Some(mark) = &self.mark {
             let color = match self.tool {
-                EditTool::Crop | EditTool::Blur => Color32::WHITE,
+                EditTool::Crop | EditTool::Blur => crate::tokens::overlay::FG,
                 _ => self.color,
             };
             for (a, b) in mark.segments(rect.width(), rect.height()) {

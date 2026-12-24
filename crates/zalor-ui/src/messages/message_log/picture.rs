@@ -6,6 +6,7 @@ use crate::icons;
 use crate::media;
 use crate::message_parts as parts;
 use crate::theme;
+use crate::tokens::text;
 use egui::Align2;
 use egui::Color32;
 use egui::CornerRadius;
@@ -94,7 +95,7 @@ pub(super) fn paint_picture(
             rect.center(),
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(28.0),
+            FontId::proportional(text::HERO),
             p.text_secondary,
         );
         // A big picture on its way shows how much has come.

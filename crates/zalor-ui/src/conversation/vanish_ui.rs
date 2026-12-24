@@ -8,6 +8,7 @@
 //! (stopwatch icon, who, `STR_SET_TTL_INFO` or `STR_STOP_TTL_INFO`, a "Change" link); the
 //! countdown mark is `e5U2` (an 8-step circle, tooltip `STR_DISAPPEARING_AFTER`).
 
+use crate::tokens::{pad, text};
 use std::time::Duration;
 
 use egui::{Align2, Color32, Context, Id, Pos2, Rect, Sense, Shape, Stroke, Ui, vec2};
@@ -115,7 +116,7 @@ impl VanishUi {
                 true,
                 |ui| {
                     egui::Frame::new()
-                        .inner_margin(egui::Margin::same(16))
+                        .inner_margin(egui::Margin::same(pad::XL))
                         .show(ui, |ui| {
                             ui.label(t("vanish.intro_p1"));
                             ui.add_space(space::S);
@@ -217,7 +218,7 @@ pub fn info_row(ui: &mut Ui, state: &State, conv: &ConvId) {
         Pos2::new(rect.min.x + 49.0, rect.center().y - 9.0),
         Align2::LEFT_CENTER,
         t("vanish.title"),
-        theme::regular(14.0),
+        theme::regular(text::BODY),
         title,
     );
     let text = if denied.is_none() || ttl > 0 {
@@ -231,7 +232,7 @@ pub fn info_row(ui: &mut Ui, state: &State, conv: &ConvId) {
         Pos2::new(rect.min.x + 49.0, rect.center().y + 10.0),
         Align2::LEFT_CENTER,
         text,
-        theme::regular(12.0),
+        theme::regular(text::CAPTION),
         desc,
     );
     if denied.is_none()

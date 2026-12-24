@@ -69,7 +69,7 @@ runtime, as the web client does, and caches them per user.
    cookie-less transport, so no session data goes to the CDN. It decodes the PNG off the
    runtime and sends `ClientEvent::EmojiSheetLoaded`. On any failure it only logs, and the UI
    keeps using fonts.
-4. The UI (`crates/zalor-ui/src/emoji_art.rs`) uploads the sheet as one mipmapped texture:
+4. The UI (`crates/zalor-ui/src/stickers/emoji_art/mod.rs`) uploads the sheet as one mipmapped texture:
    - Text layout puts each emoji cluster (ZWJ, skin tone, flag and keycap sequences) in hidden
      sections: the first code point at text size, the rest about zero wide.
    - Classic emoticons get a zero-width marker (U+F0000 + index), so they use Zalo's own cell
@@ -100,14 +100,14 @@ variation selectors, then with one after the first character.
 - zalor writes down only these facts by hand: `zalor_model::emoji_set::ZALO_SET` (88 codes in
   picker order with their cells), the sheet URL and the 51 columns. The Unicode emoji cells still
   come from the web bundle at runtime (section 4); the Unicode categories of the picker use
-  zalor's own generated table (`emoji_data.rs`), not Zalo's order.
+  zalor's own generated table (`stickers/emoji_data.rs`), not Zalo's order.
 - Picking a Zalo emoticon inserts its code (`:d`), which is what the official client sends and
   other clients draw from the sheet; picking a Unicode emoji inserts that emoji.
 
 ### Offline, tests and fallbacks
 
 What is drawn for an emoji: Zalo's sheet if it has the cell, else zalor's own procedural art
-(`emoji_art/faces.rs`, nothing traced from the sheet), else the emoji font. Tests use a synthetic
+(`stickers/emoji_art/faces.rs`, nothing traced from the sheet), else the emoji font. Tests use a synthetic
 sheet built in the test (a 51 x 41 grid of 2 px cells), never Zalo's image. If the bundle
 changes shape so the table cannot be read, `load_with_fallback` still downloads the sheet from
 the known URL and uses the built-in table of Zalo's own emoticons (Unicode emoji then use the

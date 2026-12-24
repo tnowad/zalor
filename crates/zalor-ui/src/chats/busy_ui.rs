@@ -2,6 +2,7 @@
 //! Zalo helped you to collect:"), shown once the account is no longer busy.
 
 use crate::components::button::Button;
+use crate::tokens::{pad, space, text};
 use egui::{Context, RichText, ScrollArea, Sense};
 use zalor_model::busy::BusyChat;
 use zalor_model::{ConvId, State};
@@ -46,7 +47,7 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
         true,
         |ui| {
             egui::Frame::new()
-                .inner_margin(egui::Margin::same(16))
+                .inner_margin(egui::Margin::same(pad::XL))
                 .show(ui, |ui| {
                     let p = theme::palette(ui);
                     ui.label(RichText::new(t("busy.desc")).color(p.text_secondary));
@@ -58,7 +59,7 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
                                 continue;
                             };
                             ui.separator();
-                            let name = RichText::new(&c.name).font(theme::semibold(14.0));
+                            let name = RichText::new(&c.name).font(theme::semibold(text::BODY));
                             let head = ui.add(egui::Label::new(name).sense(Sense::click()));
                             if head.clicked() {
                                 open = Some(conv.clone());
@@ -69,7 +70,7 @@ pub fn show(ctx: &Context, core: &mut ModelCore) -> Option<ConvId> {
                         }
                     });
                     finger_scroll(ui, &scrolled);
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     ui.horizontal(|ui| {
                         read = Button::secondary(t("busy.mark_read")).show(ui).clicked();
                         close = Button::secondary(t("busy.close")).show(ui).clicked();

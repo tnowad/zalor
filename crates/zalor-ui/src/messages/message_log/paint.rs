@@ -50,6 +50,7 @@ use crate::message_parts::QUOTE_HEIGHT;
 use crate::msg_select;
 use crate::reactions;
 use crate::theme;
+use crate::tokens::radius;
 use crate::tokens::size;
 use egui::Color32;
 use egui::CornerRadius;
@@ -173,7 +174,7 @@ pub(super) fn paint_row(
                 CornerRadius::same(if pill.height() <= NOTICE_AVATAR_HEIGHT + 0.5 {
                     18
                 } else {
-                    16
+                    radius::PILL
                 }),
                 p.notice_bg,
             );

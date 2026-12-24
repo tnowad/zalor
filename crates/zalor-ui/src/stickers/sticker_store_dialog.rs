@@ -144,7 +144,7 @@ impl StickerStoreDialog {
                 }
             });
         finger_scroll(ui, &scrolled);
-        ui.add_space(8.0);
+        ui.add_space(space::M);
     }
 
     #[allow(clippy::too_many_arguments, reason = "one row of the list")]

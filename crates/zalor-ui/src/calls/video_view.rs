@@ -10,8 +10,13 @@
 //! only uploads a texture when a picture's generation changed. While a camera is off (or nothing
 //! arrived yet) the avatar and name show instead.
 
+mod stage;
 use crate::components::button::Button;
 use crate::components::{dialog, menu_body};
+use crate::tokens::{overlay, status};
+use crate::tokens::{radius, space, text};
+use stage::{Control, Tex, control_button, inline, overflow_menu, platform_switch};
+pub use stage::{grid_layout, layout, screen_sources, speaker_layout};
 use std::collections::HashMap;
 
 use crate::components::scroll::finger_scroll;
@@ -25,9 +30,9 @@ use zalor_model::{
     VideoFeed, VideoSource,
 };
 
-use crate::call_bar::{self, CallAction, RED, filled};
+use crate::call_bar::{self, CallAction, filled};
+use crate::calls::call_controls;
 use crate::components::icon_button::IconButton;
-use crate::platform_call::call_controls;
 use crate::{avatar, icons, input_mode, modal, theme};
 
 /// Height of the control row at the bottom of the stage.
@@ -40,339 +45,6 @@ const GAP: f32 = 8.0;
 /// Below this width of the stage the view switch and snapshot move into the control row, and
 /// below this width of the row its buttons shrink.
 const NARROW: f32 = 560.0;
-
-/// A button of the control row or of its overflow menu.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Control {
-    Camera,
-    Mute,
-    /// The loudspeaker, an icon-only toggle (platforms with [`call_controls`]).
-    Speaker,
-    /// The other camera (the same platforms).
-    Flip,
-    Hold,
-    Share,
-    Add,
-    Leave,
-    Chats,
-    Fullscreen,
-    View,
-    Snapshot,
-}
-
-impl Control {
-    /// Which buttons stay in the row when not all fit: the lowest first.
-    fn rank(self) -> u8 {
-        match self {
-            Self::Leave => 0,
-            Self::Mute => 1,
-            Self::Speaker => 2,
-            Self::Camera => 3,
-            Self::Chats => 4,
-            Self::Hold => 5,
-            Self::Share => 6,
-            Self::Add => 7,
-            Self::Fullscreen => 8,
-            Self::View => 9,
-            Self::Snapshot => 10,
-            Self::Flip => 11,
-        }
-    }
-}
-
-/// Which of the buttons `(rank, width)` stay in a row `room` wide with `gap` between them; the
-/// rest go into a menu behind a button `more` wide. All `true` when everything fits.
-fn inline(buttons: &[(u8, f32)], room: f32, gap: f32, more: f32) -> Vec<bool> {
-    let widths: f32 = buttons.iter().map(|b| b.1 + gap).sum();
-    if widths - gap <= room {
-        return vec![true; buttons.len()];
-    }
-    let mut order: Vec<usize> = (0..buttons.len()).collect();
-    order.sort_by_key(|&i| buttons[i].0);
-    let mut kept = vec![false; buttons.len()];
-    let mut used = more;
-    for i in order {
-        used += buttons[i].1 + gap;
-        if used > room {
-            break;
-        }
-        kept[i] = true;
-    }
-    kept
-}
-
-/// A button in the control row; the loudspeaker is an icon, `label` its name.
-fn control_button(
-    ui: &mut Ui,
-    control: Control,
-    label: &str,
-    fill: Color32,
-    size: Vec2,
-) -> egui::Response {
-    if control != Control::Speaker {
-        return ui.add(filled(label, fill).min_size(size));
-    }
-    let on = call_controls().is_some_and(|c| (c.speaker_on)());
-    ui.add(
-        IconButton::new(icons::SPEAKER_HIGH, label)
-            .size(32.0)
-            .overlay()
-            .round()
-            .active(on),
-    )
-}
-
-/// The button behind which the controls with no room in the row wait; returns the one clicked.
-fn overflow_menu(ui: &mut Ui, rest: &[(Control, &str)], height: f32) -> Option<Control> {
-    let mut clicked = None;
-    let more = ui
-        .add(
-            filled(icons::DOTS_THREE, Color32::from_white_alpha(40)).min_size(vec2(height, height)),
-        )
-        .on_hover_text(t("viewer.more"));
-    // The menu scrolls where the window is too short for it.
-    let above = more.rect.top() - ui.ctx().content_rect().top() - 24.0;
-    egui::Popup::menu(&more)
-        .align(egui::RectAlign::TOP_END)
-        .show(|ui| {
-            ui.set_min_width(160.0);
-            let scrolled = egui::ScrollArea::vertical()
-                .max_height(above.max(height))
-                .show(ui, |ui| {
-                    crate::components::touch_rows(ui);
-                    for &(control, label) in rest {
-                        if ui.button(label).clicked() {
-                            clicked = Some(control);
-                        }
-                    }
-                });
-            finger_scroll(ui, &scrolled);
-        });
-    clicked
-}
-
-/// The platform's own switches: nothing for the call engine to do.
-fn platform_switch(control: Control) {
-    let Some(c) = call_controls() else { return };
-    if control == Control::Speaker {
-        (c.set_speaker)(!(c.speaker_on)());
-    } else {
-        (c.flip_camera)();
-    }
-}
-
-/// A picture uploaded as a texture, and the feed generation it shows.
-#[derive(Default)]
-struct Tex {
-    generation: u64,
-    handle: Option<TextureHandle>,
-}
-
-impl Tex {
-    fn update(&mut self, ctx: &egui::Context, name: &str, feed: &VideoFeed, source: VideoSource) {
-        let (generation, image) = feed.latest(source);
-        if generation == self.generation {
-            return;
-        }
-        self.generation = generation;
-        let Some(image) = image else {
-            self.handle = None;
-            return;
-        };
-        if image.width == 0
-            || image.height == 0
-            || image.rgba.len() != image.width as usize * image.height as usize * 4
-        {
-            log::warn!("ignoring an empty video frame");
-            self.handle = None;
-            return;
-        }
-        let color = ColorImage::from_rgba_unmultiplied(
-            [image.width as usize, image.height as usize],
-            &image.rgba,
-        );
-        match &mut self.handle {
-            Some(h) if h.size() == color.size => h.set(color, TextureOptions::LINEAR),
-            _ => self.handle = crate::texture::load(ctx, name, color, TextureOptions::LINEAR),
-        }
-    }
-
-    fn size(&self) -> Option<Vec2> {
-        self.handle.as_ref().map(TextureHandle::size_vec2)
-    }
-}
-
-/// Where things go on the stage.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct StageLayout {
-    /// The peer's picture, fitted (letterboxed) into the area above the controls.
-    pub remote: Option<Rect>,
-    /// Our picture in the bottom-right corner, above the controls.
-    pub pip: Option<Rect>,
-    /// The control row.
-    pub controls: Rect,
-}
-
-/// Lays out a stage of `stage` for a peer picture of `remote` pixels and ours of `local`.
-pub fn layout(stage: Rect, remote: Option<Vec2>, local: Option<Vec2>) -> StageLayout {
-    let controls = Rect::from_min_max(
-        pos2(
-            stage.min.x,
-            (stage.max.y - CONTROLS_HEIGHT).max(stage.min.y),
-        ),
-        stage.max,
-    );
-    let area = Rect::from_min_max(stage.min, pos2(stage.max.x, controls.min.y));
-    let fit = |size: Vec2, into: Rect| -> Rect {
-        if size.x <= 0.0 || size.y <= 0.0 || into.width() <= 0.0 || into.height() <= 0.0 {
-            return Rect::from_center_size(into.center(), Vec2::ZERO);
-        }
-        let k = (into.width() / size.x).min(into.height() / size.y);
-        Rect::from_center_size(into.center(), size * k)
-    };
-    let remote = remote.map(|s| fit(s, area));
-    let pip = local.map(|s| {
-        let aspect = if s.x > 0.0 && s.y > 0.0 {
-            s.x / s.y
-        } else {
-            16.0 / 9.0
-        };
-        let mut w = (area.width() * 0.25).clamp(PIP_MIN, PIP_MAX);
-        let mut h = w / aspect;
-        // A tall window: keep the preview under half the height.
-        let max_h = (area.height() * 0.4).max(1.0);
-        if h > max_h {
-            h = max_h;
-            w = h * aspect;
-        }
-        let max = pos2(area.max.x - MARGIN, area.max.y - MARGIN);
-        Rect::from_min_max(pos2(max.x - w, max.y - h), max)
-    });
-    StageLayout {
-        remote,
-        pip,
-        controls,
-    }
-}
-
-/// Lays out `n` equal tiles (16:9) in `area`: as many columns as the square root rounded up,
-/// centred, with `GAP` between them. Empty for `n == 0`.
-#[allow(clippy::cast_precision_loss)] // a handful of tiles
-pub fn grid_layout(area: Rect, n: usize) -> Vec<Rect> {
-    if n == 0 || area.width() <= 0.0 || area.height() <= 0.0 {
-        return Vec::new();
-    }
-    // The column count that gives the biggest 16:9 tiles.
-    let mut best = (1usize, 0.0f32);
-    for cols in 1..=n {
-        let rows = n.div_ceil(cols);
-        let w = (area.width() - GAP * (cols as f32 - 1.0)) / cols as f32;
-        let h = (area.height() - GAP * (rows as f32 - 1.0)) / rows as f32;
-        let tile_w = w.min(h * 16.0 / 9.0).max(0.0);
-        if tile_w > best.1 {
-            best = (cols, tile_w);
-        }
-    }
-    let (cols, tile_w) = best;
-    let rows = n.div_ceil(cols);
-    let tile = vec2(tile_w, tile_w * 9.0 / 16.0);
-    let total_h = tile.y * rows as f32 + GAP * (rows as f32 - 1.0);
-    let top = area.center().y - total_h / 2.0;
-    (0..n)
-        .map(|i| {
-            let (r, c) = (i / cols, i % cols);
-            let in_row = if r + 1 == rows { n - r * cols } else { cols };
-            let row_w = tile.x * in_row as f32 + GAP * (in_row as f32 - 1.0);
-            let left = area.center().x - row_w / 2.0;
-            Rect::from_min_size(
-                pos2(
-                    left + c as f32 * (tile.x + GAP),
-                    top + r as f32 * (tile.y + GAP),
-                ),
-                tile,
-            )
-        })
-        .collect()
-}
-
-/// One big tile (the second of the `n`, the speaker) above a strip of the others, us first.
-#[allow(clippy::cast_precision_loss)] // a handful of tiles
-pub fn speaker_layout(area: Rect, n: usize) -> Vec<Rect> {
-    if n < 3 {
-        return grid_layout(area, n);
-    }
-    let strip_h = (area.height() * 0.25).min(140.0);
-    let main = Rect::from_min_max(area.min, pos2(area.max.x, area.max.y - strip_h - GAP));
-    let strip = Rect::from_min_max(pos2(area.min.x, area.max.y - strip_h), area.max);
-    let small = grid_row(strip, n - 1);
-    let big = grid_layout(main, 1);
-    let mut out = Vec::with_capacity(n);
-    out.extend(small.first());
-    out.extend(big);
-    out.extend(small.iter().skip(1));
-    out
-}
-
-/// `n` 16:9 tiles in one row, centred in `area`.
-#[allow(clippy::cast_precision_loss)] // a handful of tiles
-fn grid_row(area: Rect, n: usize) -> Vec<Rect> {
-    let count = n.max(1) as f32;
-    let w = ((area.width() - GAP * (count - 1.0)) / count).min(area.height() * 16.0 / 9.0);
-    let total = w * count + GAP * (count - 1.0);
-    (0..n)
-        .map(|i| {
-            Rect::from_min_size(
-                pos2(
-                    area.center().x - total / 2.0 + i as f32 * (w + GAP),
-                    area.center().y - w * 9.0 / 32.0,
-                ),
-                vec2(w, w * 9.0 / 16.0),
-            )
-        })
-        .collect()
-}
-
-/// The monitors and windows the screen share picker offers.
-#[cfg(all(
-    feature = "screenshot",
-    not(any(target_arch = "wasm32", target_os = "android"))
-))]
-pub fn screen_sources() -> Vec<ScreenSource> {
-    let mut out = Vec::new();
-    if let Ok(monitors) = xcap::Monitor::all() {
-        for (i, m) in monitors.iter().enumerate() {
-            let Ok(id) = m.id() else { continue };
-            let name = m
-                .friendly_name()
-                .or_else(|_| m.name())
-                .unwrap_or_else(|_| tf("call.screen_n", &[("n", &(i + 1).to_string())]));
-            out.push(ScreenSource::Monitor { id, name });
-        }
-    }
-    if let Ok(windows) = xcap::Window::all() {
-        for w in windows {
-            if w.is_minimized().unwrap_or(false) {
-                continue;
-            }
-            let (Ok(id), Ok(title)) = (w.id(), w.title()) else {
-                continue;
-            };
-            if !title.trim().is_empty() {
-                out.push(ScreenSource::Window { id, title });
-            }
-        }
-    }
-    out
-}
-
-/// No screen capture in this build: nothing to share.
-#[cfg(not(all(
-    feature = "screenshot",
-    not(any(target_arch = "wasm32", target_os = "android"))
-)))]
-pub fn screen_sources() -> Vec<ScreenSource> {
-    Vec::new()
-}
 
 /// The video call's view state: textures, minimized, full screen, the share picker.
 pub struct VideoView {
@@ -528,7 +200,7 @@ impl VideoView {
         now: Timestamp,
     ) -> Option<CallAction> {
         let stage = ui.max_rect();
-        ui.painter().rect_filled(stage, 0.0, Color32::from_gray(18));
+        ui.painter().rect_filled(stage, 0.0, overlay::STAGE);
         let controls = Rect::from_min_max(
             pos2(
                 stage.min.x,
@@ -564,12 +236,12 @@ impl VideoView {
             }
             if let (Some(tex), Some(rect)) = (&self.local.handle, l.pip) {
                 egui::Image::from_texture(tex)
-                    .corner_radius(CornerRadius::same(8))
+                    .corner_radius(CornerRadius::same(radius::CARD))
                     .paint_at(ui, rect);
                 ui.painter().rect_stroke(
                     rect,
-                    8.0,
-                    egui::Stroke::new(1.5, Color32::from_white_alpha(120)),
+                    radius::CARD,
+                    egui::Stroke::new(1.5, overlay::OUTLINE),
                     egui::StrokeKind::Outside,
                 );
                 // Where there is a front and a back camera, a tap on our picture switches.
@@ -644,7 +316,7 @@ impl VideoView {
         let painter = ui.painter();
         let me = model.account();
         for (i, rect) in rects.iter().enumerate() {
-            painter.rect_filled(*rect, 8.0, Color32::from_gray(38));
+            painter.rect_filled(*rect, radius::CARD, overlay::TILE);
             let (name, tex, muted, speaking, state, user, url) = if i == 0 {
                 (
                     t("group_call.you").to_owned(),
@@ -681,7 +353,7 @@ impl VideoView {
                     let k = (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
                     let r = Rect::from_center_size(rect.center(), size * k);
                     egui::Image::from_texture(tex)
-                        .corner_radius(CornerRadius::same(8))
+                        .corner_radius(CornerRadius::same(radius::CARD))
                         .paint_at(ui, r);
                 }
                 None => {
@@ -714,14 +386,14 @@ impl VideoView {
                 rect.left_bottom() + vec2(10.0, -10.0),
                 egui::Align2::LEFT_BOTTOM,
                 label,
-                theme::semibold(13.0),
-                Color32::WHITE,
+                theme::semibold(text::SMALL),
+                overlay::FG,
             );
             if speaking {
                 painter.rect_stroke(
                     *rect,
-                    8.0,
-                    egui::Stroke::new(3.0, call_bar::GREEN),
+                    radius::CARD,
+                    egui::Stroke::new(3.0, status::ACCEPT),
                     egui::StrokeKind::Inside,
                 );
             }
@@ -731,8 +403,8 @@ impl VideoView {
             area.center_top() + vec2(0.0, -MARGIN / 2.0),
             egui::Align2::CENTER_TOP,
             format!("{} · {}", g.title, call_bar::status_text(call, now)),
-            egui::FontId::proportional(13.0),
-            Color32::from_gray(200),
+            egui::FontId::proportional(text::SMALL),
+            overlay::FG_DIM,
         );
         action
     }
@@ -770,7 +442,7 @@ impl VideoView {
                 .max_rect(rect)
                 .layout(egui::Layout::right_to_left(egui::Align::Center)),
         );
-        let grey = Color32::from_white_alpha(40);
+        let grey = overlay::FILL_STRONG;
         let button = |label: &str| filled(label, grey).min_size(vec2(96.0, height));
         if child.add(button(label)).clicked() {
             self.alt_view = !self.alt_view;
@@ -791,8 +463,7 @@ impl VideoView {
             pos2(stage.center().x, stage.min.y + 8.0 + pill / 2.0),
             vec2(stage.width().min(520.0), pill),
         );
-        ui.painter()
-            .rect_filled(rect, pill / 2.0, Color32::from_rgb(0xd9, 0x77, 0x06));
+        ui.painter().rect_filled(rect, pill / 2.0, status::CAUTION);
         let mut child = ui.new_child(
             egui::UiBuilder::new()
                 .max_rect(rect.shrink2(vec2(14.0, 2.0)))
@@ -800,15 +471,15 @@ impl VideoView {
         );
         let mut action = None;
         if child
-            .add(filled(t("call.stop_sharing"), RED).min_size(vec2(96.0, height)))
+            .add(filled(t("call.stop_sharing"), status::DECLINE).min_size(vec2(96.0, height)))
             .clicked()
         {
             action = Some(CallAction::ShareScreen(None));
         }
         child.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
             let label = RichText::new(tf("call.sharing", &[("what", &what)]))
-                .color(Color32::WHITE)
-                .font(theme::semibold(13.0));
+                .color(overlay::FG)
+                .font(theme::semibold(text::SMALL));
             ui.add(egui::Label::new(label).truncate());
         });
         action
@@ -821,7 +492,7 @@ impl VideoView {
         call: &Call,
         stage_narrow: bool,
     ) -> Vec<(Control, &'static str, Option<&'static str>, Color32)> {
-        let grey = Color32::from_white_alpha(40);
+        let grey = overlay::FILL_STRONG;
         let connected = call.phase == CallPhase::Connected;
         let mut out = Vec::new();
         if call.video {
@@ -878,7 +549,7 @@ impl VideoView {
             } else {
                 t("call.hang_up")
             };
-            out.push((Control::Leave, leave, None, RED));
+            out.push((Control::Leave, leave, None, status::DECLINE));
         }
         out.push((
             Control::Chats,
@@ -917,8 +588,8 @@ impl VideoView {
                 }
                 let text = ui.painter().layout_no_wrap(
                     label.to_owned(),
-                    theme::semibold(14.0),
-                    Color32::WHITE,
+                    theme::semibold(text::BODY),
+                    overlay::FG,
                 );
                 let width = text.size().x + 2.0 * ui.spacing().button_padding.x;
                 (control.rank(), width.max(min_width))
@@ -1020,18 +691,18 @@ impl VideoView {
                         }
                         ui.label(
                             RichText::new(heading)
-                                .font(theme::semibold(14.0))
+                                .font(theme::semibold(text::BODY))
                                 .color(p.text),
                         );
                         for s in items {
-                            let share = Button::secondary(s.label()).full_width();
+                            let share = Button::secondary(s.label()).full_width().one_line();
                             if share.show(ui).clicked() {
                                 self.shared = Some(s.clone());
                                 action = Some(CallAction::ShareScreen(Some(s.clone())));
                                 close = true;
                             }
                         }
-                        ui.add_space(8.0);
+                        ui.add_space(space::M);
                     }
                     if Button::secondary(t("common.cancel")).show(ui).clicked() {
                         close = true;
@@ -1068,11 +739,11 @@ impl VideoView {
             .fixed_pos(pos)
             .show(ctx, |ui| {
                 let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-                ui.painter().rect_filled(rect, 8.0, Color32::from_gray(18));
+                ui.painter().rect_filled(rect, radius::CARD, overlay::STAGE);
                 match picture {
                     Some(tex) => {
                         egui::Image::from_texture(tex)
-                            .corner_radius(CornerRadius::same(8))
+                            .corner_radius(CornerRadius::same(radius::CARD))
                             .paint_at(ui, rect);
                     }
                     None => {
@@ -1080,8 +751,8 @@ impl VideoView {
                             rect.center(),
                             egui::Align2::CENTER_CENTER,
                             format!("{}\n{}", call.peer_name, call_bar::status_text(call, now)),
-                            theme::semibold(13.0),
-                            Color32::WHITE,
+                            theme::semibold(text::SMALL),
+                            overlay::FG,
                         );
                     }
                 }
@@ -1109,15 +780,15 @@ fn peer_placeholder(ui: &Ui, model: &State, stage: Rect, bottom: f32, call: &Cal
         center + vec2(0.0, size * 0.5 + 18.0),
         egui::Align2::CENTER_CENTER,
         &call.peer_name,
-        theme::semibold(18.0),
-        Color32::WHITE,
+        theme::semibold(text::HEADLINE),
+        overlay::FG,
     );
     painter.text(
         center + vec2(0.0, size * 0.5 + 42.0),
         egui::Align2::CENTER_CENTER,
         line,
-        egui::FontId::proportional(14.0),
-        Color32::from_gray(200),
+        egui::FontId::proportional(text::BODY),
+        overlay::FG_DIM,
     );
 }
 

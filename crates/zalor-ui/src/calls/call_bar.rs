@@ -7,9 +7,12 @@
 //! buttons.
 
 use crate::i18n::{t, tf};
-use egui::{Button, Color32, RichText, TextureHandle, Ui, vec2};
+use crate::tokens::{overlay, status};
+use crate::tokens::{pad, radius, size, space, text};
+use egui::{Button, Color32, Context, RichText, TextureHandle, Ui, vec2};
 use zalor_model::{
-    Call, CallLink, CallPhase, ConvId, ScreenSource, State, Timestamp, UserId, format_duration,
+    Call, CallLink, CallPhase, CallProblem, ConvId, ScreenSource, State, Timestamp, UserId,
+    format_duration,
 };
 
 use crate::{avatar, icons, input_mode, modal, theme};
@@ -49,9 +52,6 @@ pub enum CallAction {
     /// Send a picture of the peer's video to the chat.
     Snapshot,
 }
-
-pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
-pub(crate) const RED: Color32 = Color32::from_rgb(0xdc, 0x26, 0x26);
 
 /// The picture of the caller, from the profile the model knows.
 pub(crate) fn peer_picture<'a>(state: &'a State, call: &Call) -> Option<&'a str> {
@@ -112,11 +112,11 @@ pub fn status_text(call: &Call, now: Timestamp) -> String {
 pub(crate) fn filled(text: &str, fill: Color32) -> Button<'static> {
     Button::new(
         RichText::new(text.to_owned())
-            .color(Color32::WHITE)
-            .font(theme::semibold(14.0)),
+            .color(overlay::FG)
+            .font(theme::semibold(text::BODY)),
     )
     .fill(fill)
-    .corner_radius(16)
+    .corner_radius(radius::PILL)
     .min_size(vec2(96.0, 32.0))
 }
 
@@ -179,10 +179,10 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 } else {
                     icons::PHONE
                 };
-                ui.label(RichText::new(icon).size(18.0).color(on));
+                ui.label(RichText::new(icon).size(size::ICON).color(on));
                 ui.label(
                     RichText::new(&call.peer_name)
-                        .font(theme::semibold(15.0))
+                        .font(theme::semibold(text::SUBTITLE))
                         .color(on),
                 );
                 ui.label(RichText::new(status_text(call, now)).color(on));
@@ -199,7 +199,10 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     ui.spinner();
                     return;
                 }
-                if ui.add(call_button(ui, t("call.hang_up"), RED)).clicked() {
+                if ui
+                    .add(call_button(ui, t("call.hang_up"), status::DECLINE))
+                    .clicked()
+                {
                     action = Some(CallAction::HangUp);
                 }
                 if mute_button(ui, call) {
@@ -210,9 +213,9 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 }
                 if call.group.is_none() && call.phase == CallPhase::Connected {
                     let (label, fill) = if call.held {
-                        (t("call.resume"), Color32::from_black_alpha(90))
+                        (t("call.resume"), overlay::CONTROL_BG)
                     } else {
-                        (t("call.hold"), Color32::from_white_alpha(40))
+                        (t("call.hold"), overlay::FILL)
                     };
                     if ui.add(call_button(ui, label, fill)).clicked() {
                         action = Some(CallAction::Hold(!call.held));
@@ -221,20 +224,16 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 if call.group.is_some()
                     && call.phase == CallPhase::Connected
                     && ui
-                        .add(call_button(
-                            ui,
-                            t("group_call.add"),
-                            Color32::from_white_alpha(40),
-                        ))
+                        .add(call_button(ui, t("group_call.add"), overlay::FILL))
                         .clicked()
                 {
                     action = Some(CallAction::OpenAddMembers);
                 }
                 if call.video {
                     let (label, fill) = if call.camera_on {
-                        (t("call.camera_off"), Color32::from_white_alpha(40))
+                        (t("call.camera_off"), overlay::FILL)
                     } else {
-                        (t("call.camera_on"), Color32::from_black_alpha(90))
+                        (t("call.camera_on"), overlay::CONTROL_BG)
                     };
                     if ui
                         .add(call_button(ui, label, fill))
@@ -246,11 +245,8 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                 } else if call.group.is_none() {
                     // Zalo PC greys this out too: no voice-to-video switch is known on the
                     // wire (docs/re/calls.md §9.7).
-                    ui.add_enabled(
-                        false,
-                        call_button(ui, t("call.camera"), Color32::from_white_alpha(40)),
-                    )
-                    .on_disabled_hover_text(t("call.no_video_switch"));
+                    ui.add_enabled(false, call_button(ui, t("call.camera"), overlay::FILL))
+                        .on_disabled_hover_text(t("call.no_video_switch"));
                 }
             },
         );
@@ -282,16 +278,16 @@ fn sending_mark(ui: &mut Ui, what: Sending) {
         Sending::Screen => (icons::SELECTION, "call.lock_sharing_on"),
     };
     egui::Frame::new()
-        .fill(RED)
-        .corner_radius(10)
-        .inner_margin(egui::Margin::symmetric(8, 2))
+        .fill(status::DECLINE)
+        .corner_radius(radius::CARD)
+        .inner_margin(egui::Margin::symmetric(pad::M, pad::XXS))
         .show(ui, |ui| {
             ui.horizontal(|ui| {
-                ui.label(RichText::new(icon).color(Color32::WHITE));
+                ui.label(RichText::new(icon).color(overlay::FG));
                 ui.label(
                     RichText::new(t(key))
-                        .font(theme::semibold(14.0))
-                        .color(Color32::WHITE),
+                        .font(theme::semibold(text::BODY))
+                        .color(overlay::FG),
                 );
             });
         });
@@ -315,12 +311,12 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option
                 } else {
                     icons::PHONE
                 };
-                ui.label(RichText::new(icon).size(18.0).color(p.on_primary));
+                ui.label(RichText::new(icon).size(size::ICON).color(p.on_primary));
                 ui.label(RichText::new(status_text(call, now)).color(p.on_primary));
                 if waiting {
                     ui.label(
                         RichText::new(t("call.lock_waiting"))
-                            .font(theme::semibold(14.0))
+                            .font(theme::semibold(text::BODY))
                             .color(p.on_primary),
                     );
                 }
@@ -334,12 +330,18 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option
                     return;
                 }
                 if call.phase == CallPhase::Incoming {
-                    if ui.add(call_button(ui, t("call.decline"), RED)).clicked() {
+                    if ui
+                        .add(call_button(ui, t("call.decline"), status::DECLINE))
+                        .clicked()
+                    {
                         action = Some(CallAction::Decline);
                     }
                     return;
                 }
-                if ui.add(call_button(ui, t("call.hang_up"), RED)).clicked() {
+                if ui
+                    .add(call_button(ui, t("call.hang_up"), status::DECLINE))
+                    .clicked()
+                {
                     action = Some(CallAction::HangUp);
                 }
                 if mute_button(ui, call) {
@@ -350,7 +352,7 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option
                         Sending::Camera => ("call.camera_off", CallAction::Camera(false)),
                         Sending::Screen => ("call.stop_sharing", CallAction::ShareScreen(None)),
                     };
-                    if ui.add(call_button(ui, t(label), RED)).clicked() {
+                    if ui.add(call_button(ui, t(label), status::DECLINE)).clicked() {
                         action = Some(stop);
                     }
                 }
@@ -368,9 +370,9 @@ pub fn locked(ui: &mut Ui, call: &Call, now: Timestamp, waiting: bool) -> Option
 /// Mute or unmute our microphone. Returns whether it was clicked.
 fn mute_button(ui: &mut Ui, call: &Call) -> bool {
     let (label, fill) = if call.muted {
-        (t("call.unmute"), Color32::from_black_alpha(90))
+        (t("call.unmute"), overlay::CONTROL_BG)
     } else {
-        (t("call.mute"), Color32::from_white_alpha(40))
+        (t("call.mute"), overlay::FILL)
     };
     ui.add(call_button(ui, label, fill))
         .on_hover_text(t("call.mute_tip"))
@@ -379,14 +381,14 @@ fn mute_button(ui: &mut Ui, call: &Call) -> bool {
 
 /// The loudspeaker switch of a voice call, on platforms that have one.
 fn speaker_button(ui: &mut Ui) {
-    let Some(platform) = crate::platform_call::call_controls() else {
+    let Some(platform) = crate::calls::call_controls() else {
         return;
     };
     let on = (platform.speaker_on)();
     let (label, fill) = if on {
-        (t("call.speaker_off"), Color32::from_black_alpha(90))
+        (t("call.speaker_off"), overlay::CONTROL_BG)
     } else {
-        (t("call.speaker_on"), Color32::from_white_alpha(40))
+        (t("call.speaker_on"), overlay::FILL)
     };
     if ui.add(call_button(ui, label, fill)).clicked() {
         (platform.set_speaker)(!on);
@@ -400,11 +402,11 @@ const NARROW_STRIP: f32 = 640.0;
 /// draws (it is told which).
 fn strip(ui: &mut Ui, id: &'static str, body: impl FnOnce(&mut Ui, bool)) {
     let narrow = ui.available_width() < NARROW_STRIP;
-    let fill = theme::palette(ui).primary;
+    let fill = theme::palette(ui).primary_fill;
     let margin = if narrow {
-        egui::Margin::symmetric(8, 6)
+        egui::Margin::symmetric(pad::M, pad::S)
     } else {
-        egui::Margin::symmetric(16, 0)
+        egui::Margin::symmetric(pad::XL, 0)
     };
     let panel =
         egui::Panel::top((id, narrow)).frame(egui::Frame::new().fill(fill).inner_margin(margin));
@@ -460,7 +462,7 @@ fn incoming(
         false,
         |ui| {
             let p = theme::palette(ui);
-            ui.add_space(20.0);
+            ui.add_space(space::PAGE);
             ui.vertical_centered(|ui| {
                 // A video call keeps a 16:9 slot for our camera's preview (its first picture
                 // must not change the prompt's size); the avatar shows until it comes.
@@ -479,7 +481,7 @@ fn incoming(
                         let k =
                             (rect.width() / size.x.max(1.0)).min(rect.height() / size.y.max(1.0));
                         egui::Image::from_texture(tex)
-                            .corner_radius(8)
+                            .corner_radius(radius::CARD)
                             .paint_at(ui, egui::Rect::from_center_size(rect.center(), size * k));
                     }
                     None => {
@@ -494,13 +496,13 @@ fn incoming(
                             .paint(ui, state, rect.center(), avatar::size::XXL);
                     }
                 }
-                ui.add_space(10.0);
+                ui.add_space(space::M);
                 ui.label(
                     RichText::new(&call.peer_name)
-                        .font(theme::semibold(17.0))
+                        .font(theme::semibold(text::TITLE))
                         .color(p.text),
                 );
-                ui.add_space(4.0);
+                ui.add_space(space::XS);
                 if let Some(g) = &call.group {
                     if !g.inviter.is_empty() {
                         ui.label(
@@ -525,7 +527,7 @@ fn incoming(
                 } else {
                     ui.label(RichText::new(status_text(call, now)).color(p.text_secondary));
                 }
-                ui.add_space(20.0);
+                ui.add_space(space::PAGE);
                 ui.horizontal(|ui| {
                     let buttons = if call.video { 3.0 } else { 2.0 };
                     // A narrow window squeezes the three of a video call, inside a margin.
@@ -541,15 +543,12 @@ fn incoming(
                     ui.spacing_mut().item_spacing.x = gap;
                     let size = vec2(each, input_mode::target(ui.ctx(), 32.0));
                     let button = |text: &str, fill| filled(text, fill).min_size(size);
-                    if ui.add(button(t("call.decline"), RED)).clicked() {
+                    if ui.add(button(t("call.decline"), status::DECLINE)).clicked() {
                         action = Some(CallAction::Decline);
                     }
                     if call.video
                         && ui
-                            .add(button(
-                                t("call.voice_only"),
-                                Color32::from_rgb(0x47, 0x55, 0x69),
-                            ))
+                            .add(button(t("call.voice_only"), status::NEUTRAL))
                             .on_hover_text(t("call.voice_only_tip"))
                             .clicked()
                     {
@@ -560,11 +559,11 @@ fn incoming(
                     } else {
                         t("call.accept")
                     };
-                    if ui.add(button(accept, GREEN)).clicked() {
+                    if ui.add(button(accept, status::ACCEPT)).clicked() {
                         action = Some(CallAction::Answer);
                     }
                 });
-                ui.add_space(20.0);
+                ui.add_space(space::PAGE);
             });
         },
     );
@@ -589,13 +588,17 @@ pub fn ongoing(ui: &mut Ui, state: &State) -> Option<CallAction> {
                 } else {
                     icons::PHONE
                 };
-                ui.label(RichText::new(icon).size(18.0).color(on));
+                ui.label(RichText::new(icon).size(size::ICON).color(on));
                 let what = if o.video {
                     t("group_call.ongoing_video")
                 } else {
                     t("group_call.ongoing")
                 };
-                ui.label(RichText::new(what).font(theme::semibold(15.0)).color(on));
+                ui.label(
+                    RichText::new(what)
+                        .font(theme::semibold(text::SUBTITLE))
+                        .color(on),
+                );
                 if o.in_call > 0 {
                     ui.label(
                         RichText::new(tf("group_call.n_in_call", &[("n", &o.in_call.to_string())]))
@@ -606,7 +609,7 @@ pub fn ongoing(ui: &mut Ui, state: &State) -> Option<CallAction> {
             |ui| {
                 if o.video
                     && ui
-                        .add(call_button(ui, t("group_call.join_video"), GREEN))
+                        .add(call_button(ui, t("group_call.join_video"), status::ACCEPT))
                         .on_hover_text(t("group_call.join_video_tip"))
                         .clicked()
                 {
@@ -616,7 +619,7 @@ pub fn ongoing(ui: &mut Ui, state: &State) -> Option<CallAction> {
                     });
                 }
                 if ui
-                    .add(call_button(ui, t("group_call.join"), GREEN))
+                    .add(call_button(ui, t("group_call.join"), status::ACCEPT))
                     .on_hover_text(if o.video {
                         t("group_call.join_voice_tip")
                     } else {
@@ -648,7 +651,7 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
     let p = theme::palette(ui);
     strip(ui, "zalor-call-redial", |ui, narrow| {
         let mut buttons = |ui: &mut Ui| {
-            let plain = Color32::from_white_alpha(40);
+            let plain = overlay::FILL;
             if ui.add(call_button(ui, t("common.close"), plain)).clicked() {
                 action = Some(CallAction::DismissCallAgain);
             }
@@ -659,7 +662,7 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
                 action = Some(CallAction::LeaveVoiceMessage);
             }
             if ui
-                .add(call_button(ui, t("call.call_again"), GREEN))
+                .add(call_button(ui, t("call.call_again"), status::ACCEPT))
                 .clicked()
             {
                 action = Some(CallAction::CallAgain);
@@ -678,6 +681,47 @@ pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
         }
     });
     action
+}
+
+// The dialog for a call device that is missing or does not open
+// ([`zalor_model::CallProblem`]), as Zalo PC's `STR_CALL_NO_*` / `STR_CALL_CRASH` alerts.
+
+fn problem_text(problem: CallProblem) -> &'static str {
+    t(match problem {
+        CallProblem::NoMicrophone => "call.no_mic",
+        CallProblem::NoSpeaker => "call.no_speaker",
+        CallProblem::NoMicrophoneNorSpeaker => "call.no_mic_speaker",
+        CallProblem::NoCamera => "call.no_camera",
+        CallProblem::DeviceFailed => "call.device_failed",
+        CallProblem::MicrophoneDenied => "call.mic_denied",
+        CallProblem::CameraDenied => "call.camera_denied",
+    })
+}
+
+/// Draws the dialog. Returns whether the user closed it.
+pub(crate) fn show_problem(ctx: &Context, problem: CallProblem) -> bool {
+    let (ok, closed) = modal::show(
+        ctx,
+        "zalor-call-problem",
+        t("call.problem_title"),
+        360.0,
+        true,
+        |ui| {
+            let p = theme::palette(ui);
+            ui.add_space(space::XL);
+            ui.vertical_centered(|ui| {
+                ui.label(RichText::new(problem_text(problem)).color(p.text));
+                ui.add_space(space::XL);
+                let ok = ui
+                    .add(filled(t("call.problem_ok"), status::ACCEPT))
+                    .clicked();
+                ui.add_space(space::XL);
+                ok
+            })
+            .inner
+        },
+    );
+    ok || closed
 }
 
 #[cfg(test)]

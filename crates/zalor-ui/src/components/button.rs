@@ -23,6 +23,7 @@ pub struct Button<'a> {
     kind: ButtonKind,
     enabled: bool,
     full_width: bool,
+    one_line: bool,
 }
 
 impl<'a> Button<'a> {
@@ -32,6 +33,7 @@ impl<'a> Button<'a> {
             kind,
             enabled: true,
             full_width: false,
+            one_line: false,
         }
     }
 
@@ -62,6 +64,13 @@ impl<'a> Button<'a> {
         self
     }
 
+    /// A label that is somebody else's text and may be long: cut short on one line, with the
+    /// whole of it on hover.
+    pub fn one_line(mut self) -> Self {
+        self.one_line = true;
+        self
+    }
+
     pub fn show(self, ui: &mut Ui) -> Response {
         ui.add(self)
     }
@@ -74,7 +83,7 @@ impl Widget for Button<'_> {
             ButtonKind::Text if self.enabled => (Color32::TRANSPARENT, p.primary),
             ButtonKind::Text => (Color32::TRANSPARENT, p.text_secondary),
             _ if !self.enabled => (p.input_bg, p.text_secondary),
-            ButtonKind::Primary => (p.primary, p.on_primary),
+            ButtonKind::Primary => (p.primary_fill, p.on_primary),
             ButtonKind::Secondary => (p.input_bg, p.text),
             ButtonKind::Danger => (p.input_bg, p.error),
         };
@@ -98,10 +107,16 @@ impl Widget for Button<'_> {
         if !self.full_width {
             return ui.add_enabled(self.enabled, button);
         }
+        let (label, one_line) = (self.label, self.one_line);
         // Across a column the label stays in the middle.
         let centred = egui::Layout::centered_and_justified(egui::Direction::LeftToRight);
         ui.allocate_ui_with_layout(vec2(width, height), centred, |ui| {
-            ui.add_enabled(self.enabled, button.wrap())
+            if one_line {
+                ui.add_enabled(self.enabled, button.truncate())
+                    .on_hover_text(label)
+            } else {
+                ui.add_enabled(self.enabled, button.wrap())
+            }
         })
         .inner
     }

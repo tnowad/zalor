@@ -2,6 +2,7 @@
 //! leaving a conversation scrolled more than two screens up remembers the place; opening it again
 //! shows the newest messages and, for a while, a button that goes back there.
 
+use crate::tokens::size;
 use std::collections::HashMap;
 
 use egui::{Align2, CornerRadius, Pos2, Rect, Sense, Ui, vec2};
@@ -88,7 +89,7 @@ pub(crate) fn button(ui: &Ui, area: Rect) -> bool {
     let p = theme::palette(ui);
     let galley = ui.painter().layout_no_wrap(
         format!("{} {}", crate::icons::CARET_DOUBLE_UP, t("chat.last_pos")),
-        theme::regular(13.0),
+        theme::regular(size::ICON_SMALL),
         p.primary,
     );
     let rect = Rect::from_center_size(

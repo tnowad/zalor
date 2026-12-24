@@ -9,6 +9,7 @@
 use crate::components::scroll::finger_scroll;
 use crate::components::tabs;
 use crate::i18n::{t, tf};
+use crate::tokens::pad;
 use egui::{Context, RichText, Ui};
 use zalor_model::group_tools::{
     Poll, PollDraft, ReminderDraft, Repeat, TOPIC_MAX_TEXT, clean_note, weekday,
@@ -181,7 +182,7 @@ fn heading(ui: &mut Ui, text: &str) {
 fn error(ui: &mut Ui, error: Option<&String>) {
     if let Some(e) = error {
         let p = theme::palette(ui);
-        ui.label(RichText::new(e).size(13.0).color(p.error));
+        ui.label(RichText::new(e).size(text::SMALL).color(p.error));
     }
 }
 
@@ -197,7 +198,7 @@ fn footer(ui: &mut Ui, submit: &str) -> (bool, bool) {
 
 fn body<R>(ui: &mut Ui, f: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .inner_margin(egui::Margin::same(16))
+        .inner_margin(egui::Margin::same(pad::XL))
         .show(ui, |ui| {
             ui.spacing_mut().item_spacing.y = space::M;
             // Chips and the other egui widgets without a component.
@@ -381,7 +382,7 @@ fn not_voted(ui: &mut Ui, state: &State, conv: &ConvId, poll: &Poll) {
     if missing.is_empty() {
         return;
     }
-    ui.add_space(6.0);
+    ui.add_space(space::S);
     let title = tf("tools.not_voted", &[("n", &missing.len().to_string())]);
     egui::CollapsingHeader::new(title)
         .id_salt("poll-not-voted")
@@ -423,7 +424,7 @@ fn poll_details(
                     for o in &p.options {
                         ui.label(
                             RichText::new(format!("{} · {}", o.content, o.votes))
-                                .font(theme::semibold(13.0)),
+                                .font(theme::semibold(text::SMALL)),
                         );
                         if o.voters.is_empty() {
                             ui.weak(t("common.nobody"));

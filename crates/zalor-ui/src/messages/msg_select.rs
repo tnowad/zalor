@@ -9,6 +9,7 @@
 //! With a finger a drag scrolls the log, so dragging selects only in the bubble the message
 //! menu's "Select text" opened ([`text_mode`]), which a bar with Copy and Done ends.
 
+use crate::tokens::{radius, text};
 use std::ops::Range;
 use std::sync::Arc;
 
@@ -213,7 +214,7 @@ fn paint_selection(ui: &Ui, galley: &Galley, pos: Pos2, ends: (usize, usize)) {
                 Pos2::new(r1.min.x.max(r0.min.x + 1.0), r0.max.y),
             )
             .translate(pos.to_vec2());
-            ui.painter().rect_filled(rect, 2.0, color);
+            ui.painter().rect_filled(rect, radius::HAIR, color);
         }
         start += len + usize::from(row.ends_with_newline);
     }
@@ -398,13 +399,13 @@ pub(crate) fn row_overlay(ui: &Ui, uid: u64, rect: Rect, bubble: Rect) {
     }
     let centre = Pos2::new(rect.min.x + 14.0, bubble.min.y + 14.0);
     if on {
-        ui.painter().circle_filled(centre, 8.0, p.primary);
+        ui.painter().circle_filled(centre, 8.0, p.primary_fill);
         ui.painter().text(
             centre,
             egui::Align2::CENTER_CENTER,
             icons::CHECK,
-            FontId::proportional(11.0),
-            egui::Color32::WHITE,
+            FontId::proportional(text::BADGE),
+            crate::tokens::overlay::FG,
         );
     } else {
         ui.painter()

@@ -13,6 +13,7 @@
 //! `call_devices.json` in the config directory. The device lists are re-read every few seconds
 //! while the page is open, so a plugged or unplugged device shows up without reopening it.
 
+use crate::tokens::text;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -208,7 +209,7 @@ pub(crate) fn calls_page(ui: &mut Ui, state: &mut PageState) {
     });
     ui.label(
         RichText::new(t("calls.note"))
-            .size(12.0)
+            .size(text::CAPTION)
             .color(p.text_secondary),
     );
     if d != before {

@@ -26,7 +26,7 @@ pub(crate) fn width(painter: &Painter, u: Urgency) -> f32 {
             .layout_no_wrap(
                 label(u).to_owned(),
                 theme::semibold(TEXT),
-                egui::Color32::BLACK,
+                egui::Color32::PLACEHOLDER,
             )
             .size()
             .x

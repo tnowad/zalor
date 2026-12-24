@@ -146,14 +146,14 @@ impl MembersDialog {
             Tab::Requests => self.requests_tab(ui, state, out),
             Tab::Blocked => self.blocked_tab(ui, state, out),
         }
-        ui.add_space(8.0);
+        ui.add_space(space::M);
     }
 
     fn members_tab(&mut self, ui: &mut Ui, state: &State, out: &mut Out) {
         let p = theme::palette(ui);
         ui.add_space(space::S);
         picker::search_field(ui, &mut self.search, t("gadmin.search_members"));
-        ui.add_space(6.0);
+        ui.add_space(space::S);
         let (mut rows, hidden) = member_rows(state, &self.conv, &self.search);
         if self.tab == Tab::Admins {
             rows.retain(|r| r.role.is_admin());

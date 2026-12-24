@@ -9,6 +9,7 @@ use crate::components::scroll::finger_scroll;
 use crate::components::section::card;
 use crate::components::{loading, switch};
 use crate::i18n::{t, tf};
+use crate::tokens::pad;
 use egui::{Align2, Context, CornerRadius, Id, Pos2, Rect, RichText, Sense, Ui, Vec2, vec2};
 use zalor_model::{State, SyncPhase};
 
@@ -127,7 +128,7 @@ pub fn show(
                 true,
                 |ui| {
                     egui::Frame::new()
-                        .inner_margin(egui::Margin::same(16))
+                        .inner_margin(egui::Margin::same(pad::XL))
                         .show(ui, crate::settings_ui::shortcut_list);
                 },
             );
@@ -174,7 +175,7 @@ pub fn session_expired(ctx: &Context) -> Option<Expired> {
         |ui| {
             let p = theme::palette(ui);
             egui::Frame::new()
-                .inner_margin(egui::Margin::symmetric(16, 16))
+                .inner_margin(egui::Margin::symmetric(pad::XL, pad::XL))
                 .show(ui, |ui| {
                     ui.label(
                         RichText::new(t("expired_session.text"))
@@ -259,9 +260,9 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
     let (band, _) = ui.allocate_exact_size(vec2(width, 8.0), Sense::hover());
     ui.painter().rect_filled(band, 0.0, p.page_bg);
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(16, 12))
+        .inner_margin(egui::Margin::symmetric(pad::XL, pad::L))
         .show(ui, |ui| {
-            ui.spacing_mut().item_spacing.y = 8.0;
+            ui.spacing_mut().item_spacing.y = space::M;
             ui.label(
                 RichText::new(t("account.personal_info"))
                     .font(theme::semibold(text::SUBTITLE))
@@ -278,7 +279,7 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
     ui.painter()
         .hline(ui.max_rect().x_range(), ui.cursor().min.y, (1.0, p.divider));
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(16, 8))
+        .inner_margin(egui::Margin::symmetric(pad::XL, pad::M))
         .show(ui, |ui| {
             ui.horizontal_wrapped(|ui| {
                 let label = format!("{} {}", icons::GEAR_SIX, t("rail.settings"));
@@ -468,7 +469,7 @@ fn settings(
         )
     };
     let mut body = ui.new_child(egui::UiBuilder::new().max_rect(body_area));
-    body.spacing_mut().item_spacing.y = 8.0;
+    body.spacing_mut().item_spacing.y = space::M;
     let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-settings-body")
         .auto_shrink([false, false])

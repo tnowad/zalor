@@ -445,7 +445,7 @@ fn group_header_starts_a_group_call_and_the_grid_shows_members() {
     let screen = egui::Rect::from_min_size(Pos2::ZERO, size);
     assert!(rects.iter().all(|r| screen.contains_rect(*r)));
     // The speaker's tile has the green ring.
-    assert!(has_stroke(&out, crate::call_bar::GREEN));
+    assert!(has_stroke(&out, crate::tokens::status::ACCEPT));
 
     // An stops talking and turns the camera off: the avatar instead of a frozen picture.
     let mut an = member(101, "An", CallMemberState::InCall);
@@ -467,7 +467,7 @@ fn group_header_starts_a_group_call_and_the_grid_shows_members() {
     );
     let out = frames(&mut bench, 2);
     assert!(bench.app.video_view().member_textures().is_empty());
-    assert!(!has_stroke(&out, crate::call_bar::GREEN));
+    assert!(!has_stroke(&out, crate::tokens::status::ACCEPT));
 
     click(&mut bench, "Mute");
     assert_eq!(sent_now(&commands), [Command::SetCallMuted { muted: true }]);
@@ -768,7 +768,7 @@ fn named(bench: &mut Bench, name: &str) -> Option<egui::Rect> {
 
 #[test]
 fn a_320_wide_video_call_has_the_loudspeaker_in_reach_and_the_camera_switch_in_the_menu() {
-    crate::platform_call::set_test_call_controls(&PLATFORM);
+    crate::calls::set_test_call_controls(&PLATFORM);
     let size = vec2(320.0, 568.0);
     let (mut bench, commands, feed) = setup(size);
     connected_video_call(&bench);
@@ -793,7 +793,7 @@ fn a_320_wide_video_call_has_the_loudspeaker_in_reach_and_the_camera_switch_in_t
 
 #[test]
 fn a_320_wide_voice_call_bar_has_the_loudspeaker() {
-    crate::platform_call::set_test_call_controls(&PLATFORM);
+    crate::calls::set_test_call_controls(&PLATFORM);
     let size = vec2(320.0, 568.0);
     let (mut bench, _commands, _feed) = setup(size);
     for event in [

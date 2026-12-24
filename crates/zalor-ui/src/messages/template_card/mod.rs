@@ -11,6 +11,7 @@
 //! ([`crate::card_actions`]); the rest are drawn but do nothing. Layout happens once per row width ([`layout`]), painting from it.
 
 use crate::input_mode;
+use crate::tokens::{radius, text};
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
@@ -138,7 +139,7 @@ impl Builder<'_> {
         let g = text(
             self.painter,
             t,
-            theme::semibold(14.0),
+            theme::semibold(text::BODY),
             self.p.text,
             self.w,
             rows,
@@ -150,7 +151,7 @@ impl Builder<'_> {
         let g = text(
             self.painter,
             t,
-            theme::regular(13.0),
+            theme::regular(text::SMALL),
             self.p.text_secondary,
             self.w,
             rows,
@@ -171,7 +172,7 @@ impl Builder<'_> {
             let Some(g) = text(
                 self.painter,
                 &b.label,
-                theme::semibold(13.0),
+                theme::semibold(text::SMALL),
                 color,
                 self.w - 16.0,
                 1,
@@ -236,7 +237,7 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
                     let g = text(
                         painter,
                         &host(url),
-                        theme::regular(12.0),
+                        theme::regular(text::CAPTION),
                         p.text_secondary,
                         width,
                         1,
@@ -261,7 +262,7 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
                 let title = text(
                     painter,
                     &row.title,
-                    theme::regular(14.0),
+                    theme::regular(text::BODY),
                     p.text,
                     width - x,
                     2,
@@ -378,7 +379,7 @@ pub(crate) fn paint(
             }
             Part::Avatar { center, url } => {
                 let c = *center + origin;
-                painter.circle_filled(c, AVATAR / 2.0 + 2.0, Color32::WHITE);
+                painter.circle_filled(c, AVATAR / 2.0 + 2.0, crate::tokens::overlay::FG);
                 avatar::show(ui, state, c, AVATAR, ("", url), Some(url));
             }
             Part::Text { pos, galley } => {
@@ -394,7 +395,7 @@ pub(crate) fn paint(
                 let r = r.translate(origin);
                 let hover = hovered.is_some_and(|(h, _)| h.translate(origin) == r);
                 let fill = if hover { p.row_hover } else { p.input_bg };
-                painter.rect_filled(r, CornerRadius::same(6), fill);
+                painter.rect_filled(r, CornerRadius::same(radius::CONTROL), fill);
                 painter.galley(
                     r.center() - galley.size() / 2.0,
                     galley.clone(),

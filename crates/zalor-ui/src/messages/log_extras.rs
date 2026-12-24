@@ -100,7 +100,7 @@ pub fn paint_file_tile(painter: &egui::Painter, rect: Rect, (top, bottom): (Colo
     ];
     painter.add(egui::Shape::convex_polygon(
         flap.to_vec(),
-        Color32::from_white_alpha(70),
+        crate::tokens::overlay::FILL_HOVER,
         egui::Stroke::NONE,
     ));
 }
@@ -115,7 +115,7 @@ pub fn paint_divider(ui: &Ui, rect: Rect) {
     let p = theme::palette(ui);
     let galley = ui.painter().layout_no_wrap(
         t("chat.new_messages").to_owned(),
-        theme::regular(12.0),
+        theme::regular(text::CAPTION),
         p.primary,
     );
     let center = rect.center();
@@ -258,11 +258,15 @@ pub(crate) fn paint_count(ui: &Ui, p: &theme::Palette, count: u32, at: Pos2) {
     let galley = painter.layout_no_wrap(
         badge::label(count, badge::CAP_DEFAULT),
         theme::semibold(text::BADGE),
-        Color32::WHITE,
+        crate::tokens::overlay::FG,
     );
     let size = vec2((galley.size().x + 10.0).max(18.0), 18.0);
     let rect = Rect::from_center_size(at, size);
-    painter.rect_filled(rect, CornerRadius::from(9.0), p.badge);
+    painter.rect_filled(
+        rect,
+        CornerRadius::same(crate::tokens::radius::PILL),
+        p.badge,
+    );
     painter.galley(
         rect.center() - galley.size() / 2.0,
         galley,
@@ -494,7 +498,7 @@ mod tests {
             let galley = ui.painter().layout(
                 "Đi đà nẵng, rồi Đà Lạt".to_owned(),
                 theme::regular(15.0),
-                Color32::WHITE,
+                crate::tokens::overlay::FG,
                 400.0,
             );
             out = highlight_rects(&galley, "da");

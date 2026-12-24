@@ -3,6 +3,7 @@
 //! then "Undo" puts it back. Closing the app in that time keeps the conversation.
 
 use crate::components::button::Button;
+use crate::tokens::space;
 use egui::{Context, Ui};
 use zalor_model::{Command, ListCommand, State, UserId};
 
@@ -56,13 +57,13 @@ impl Held {
         }
         let p = theme::palette(ui);
         ui.horizontal(|ui| {
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             ui.label(egui::RichText::new(t("list.deleted")).color(p.text_secondary));
             if Button::text(t("list.undo")).show(ui).clicked() {
                 self.undo = true;
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
     }
 
     #[cfg(test)]

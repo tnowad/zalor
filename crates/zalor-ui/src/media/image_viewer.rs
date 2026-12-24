@@ -19,9 +19,10 @@
 use crate::components::button::Button;
 use crate::components::scroll::finger_scroll;
 use crate::i18n::{t, tf};
+use crate::tokens::{overlay, radius, size, text};
 use egui::{
-    Align2, Color32, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui,
-    Vec2, vec2,
+    Align2, Context, CornerRadius, FontId, Id, Key, Order, Pos2, Rect, Sense, Stroke, Ui, Vec2,
+    vec2,
 };
 use zalor_model::{ConvId, MsgId, State};
 
@@ -343,12 +344,12 @@ pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) ->
         &response,
         rect,
         CornerRadius::same(u8::MAX),
-        Color32::WHITE,
+        overlay::FG,
     );
     let fill = if response.hovered() {
-        Color32::from_white_alpha(60)
+        overlay::FILL_HOVER
     } else {
-        Color32::from_white_alpha(28)
+        overlay::FILL
     };
     ui.painter()
         .circle_filled(rect.center(), rect.width() / 2.0, fill);
@@ -356,8 +357,8 @@ pub(crate) fn button(ui: &Ui, rect: Rect, icon: &str, hint: &str, salt: &str) ->
         rect.center(),
         Align2::CENTER_CENTER,
         icon,
-        FontId::proportional(20.0),
-        Color32::WHITE,
+        FontId::proportional(text::LARGE),
+        overlay::FG,
     );
     response.clicked()
 }
@@ -370,358 +371,6 @@ pub(crate) fn fitted(tex: Vec2, area: Vec2, zoom: f32) -> Vec2 {
     }
     let fit = (area.x / tex.x).min(area.y / tex.y).min(1.0);
     tex * fit * zoom
-}
-
-/// One button of the footer.
-struct Tool {
-    icon: &'static str,
-    hint: &'static str,
-    salt: &'static str,
-    /// Drawn lit (the photo list toggle while the list shows).
-    on: bool,
-}
-
-const fn tool(icon: &'static str, hint: &'static str, salt: &'static str) -> Tool {
-    Tool {
-        icon,
-        hint,
-        salt,
-        on: false,
-    }
-}
-
-/// The footer's groups, as the PC lays them out: forward and download; rotate; zoom; the photo
-/// list toggle and "more".
-fn footer_groups(multi: bool, strip_on: bool, has_origin: bool) -> Vec<Vec<Tool>> {
-    let mut groups = Vec::new();
-    let mut share = Vec::new();
-    if has_origin {
-        share.push(tool(
-            crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
-            t("viewer.forward"),
-            "forward",
-        ));
-    }
-    share.push(tool(
-        icons::DOWNLOAD_SIMPLE,
-        t("viewer.download"),
-        "download",
-    ));
-    groups.push(share);
-    groups.push(vec![
-        tool(
-            xicons::ARROW_COUNTER_CLOCKWISE,
-            t("viewer.rotate_left"),
-            "rotate-left",
-        ),
-        tool(
-            icons::ARROW_CLOCKWISE,
-            t("viewer.rotate_right"),
-            "rotate-right",
-        ),
-    ]);
-    groups.push(vec![
-        tool(
-            icons::MAGNIFYING_GLASS_MINUS,
-            t("viewer.zoom_out"),
-            "zoom-out",
-        ),
-        tool(icons::MAGNIFYING_GLASS_PLUS, t("viewer.zoom_in"), "zoom-in"),
-        tool(
-            icons::ARROWS_OUT_SIMPLE,
-            t("viewer.original_size"),
-            "original",
-        ),
-    ]);
-    let mut other = Vec::new();
-    if multi {
-        other.push(Tool {
-            icon: icons::SIDEBAR_SIMPLE,
-            hint: if strip_on {
-                t("viewer.hide_list")
-            } else {
-                t("viewer.show_list")
-            },
-            salt: "strip",
-            on: strip_on,
-        });
-    }
-    other.push(tool(icons::DOTS_THREE, t("viewer.more"), "more"));
-    groups.push(other);
-    groups
-}
-
-/// A round button on the dark backdrop that can be lit.
-fn lit_button(ui: &Ui, rect: Rect, tool: &Tool) -> bool {
-    let response = ui
-        .interact(rect, id().with(tool.salt), Sense::click())
-        .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tool.hint);
-    let fill = match (response.hovered(), tool.on) {
-        (true, _) => Color32::from_white_alpha(60),
-        (false, true) => Color32::from_white_alpha(44),
-        (false, false) => Color32::from_white_alpha(28),
-    };
-    ui.painter()
-        .circle_filled(rect.center(), rect.width() / 2.0, fill);
-    ui.painter().text(
-        rect.center(),
-        Align2::CENTER_CENTER,
-        tool.icon,
-        FontId::proportional(20.0),
-        Color32::WHITE,
-    );
-    response.clicked()
-}
-
-/// How a footer is spaced: between the buttons of a group, and between groups.
-const GAPS: [(f32, f32); 2] = [(8.0, 28.0), (4.0, 10.0)];
-
-fn footer_width(groups: &[Vec<Tool>], size: f32, (gap, group_gap): (f32, f32)) -> f32 {
-    let count: usize = groups.iter().map(Vec::len).sum();
-    let inner_gaps: usize = groups.iter().map(|g| g.len().saturating_sub(1)).sum();
-    small(count) * size
-        + small(inner_gaps) * gap
-        + small(groups.len().saturating_sub(1)) * group_gap
-}
-
-/// The buttons that leave the footer for the "more" menu, first to last, when the window is too
-/// narrow. A finger pinches, so the zoom buttons go first.
-const OVERFLOW: [&str; 7] = [
-    "original",
-    "zoom-out",
-    "zoom-in",
-    "rotate-left",
-    "rotate-right",
-    "strip",
-    "forward",
-];
-
-/// Makes `groups` of buttons `size` wide fit in `width`: tighter spacing, then moving buttons
-/// out. Returns the spacing and the buttons moved out.
-fn fit_footer(groups: &mut Vec<Vec<Tool>>, size: f32, width: f32) -> ((f32, f32), Vec<Tool>) {
-    let room = width - 16.0;
-    let mut moved = Vec::new();
-    for gaps in GAPS {
-        if footer_width(groups, size, gaps) <= room {
-            return (gaps, moved);
-        }
-    }
-    for salt in OVERFLOW {
-        for group in groups.iter_mut() {
-            if let Some(i) = group.iter().position(|t| t.salt == salt) {
-                moved.push(group.remove(i));
-            }
-        }
-        groups.retain(|group| !group.is_empty());
-        if footer_width(groups, size, GAPS[1]) <= room {
-            break;
-        }
-    }
-    (GAPS[1], moved)
-}
-
-/// Draws the footer centred at the bottom of `screen`; returns the salt of the clicked button and
-/// the rect of "more".
-fn footer(
-    ui: &Ui,
-    screen: Rect,
-    groups: &[Vec<Tool>],
-    size: f32,
-    (gap, group_gap): (f32, f32),
-) -> (Option<&'static str>, Option<Rect>) {
-    let width = footer_width(groups, size, (gap, group_gap));
-    let y = screen.max.y - FOOTER + (FOOTER - size) / 2.0;
-    let mut x = screen.center().x - width / 2.0;
-    let (mut clicked, mut more) = (None, None);
-    for (g, group) in groups.iter().enumerate() {
-        if g > 0 {
-            let line_x = x - group_gap / 2.0;
-            ui.painter().line_segment(
-                [
-                    Pos2::new(line_x, y + 8.0),
-                    Pos2::new(line_x, y + size - 8.0),
-                ],
-                Stroke::new(1.0, Color32::from_white_alpha(40)),
-            );
-        }
-        for tool in group {
-            let rect = Rect::from_min_size(Pos2::new(x, y), Vec2::splat(size));
-            if tool.salt == "more" {
-                more = Some(rect);
-            }
-            if lit_button(ui, rect, tool) {
-                clicked = Some(tool.salt);
-            }
-            x += size + gap;
-        }
-        x += group_gap - gap;
-    }
-    (clicked, more)
-}
-
-/// The "more" menu above the button `more`, scrolling when the window is too short for it.
-/// Returns the clicked entry.
-fn menu_panel(
-    ui: &mut Ui,
-    screen: Rect,
-    more: Rect,
-    entries: &[(&'static str, &'static str, &'static str)],
-    row_h: f32,
-) -> Option<&'static str> {
-    let room = (more.min.y - 8.0 - screen.min.y - 8.0).max(row_h + 12.0);
-    let height = (small(entries.len()) * row_h + 12.0).min(room);
-    let width = 230.0_f32.min(screen.width() - 16.0);
-    let left = (more.max.x - width).clamp(screen.min.x + 8.0, screen.max.x - 8.0 - width);
-    let panel = Rect::from_min_size(
-        Pos2::new(left, more.min.y - 8.0 - height),
-        vec2(width, height),
-    );
-    ui.painter().rect(
-        panel,
-        CornerRadius::same(8),
-        Color32::from_rgb(38, 40, 44),
-        Stroke::new(1.0, Color32::from_white_alpha(40)),
-        egui::StrokeKind::Inside,
-    );
-    // The panel itself takes its clicks, so that they do not reach the picture.
-    ui.interact(panel, id().with("menu-panel"), Sense::click_and_drag());
-    let inner = panel.shrink(6.0);
-    let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
-    child.shrink_clip_rect(inner);
-    child.spacing_mut().item_spacing = Vec2::ZERO;
-    let mut clicked = None;
-    let scrolled = egui::ScrollArea::vertical()
-        .id_salt("viewer-menu")
-        .max_height(inner.height())
-        .auto_shrink([false, false])
-        .show(&mut child, |ui| {
-            for (icon, label, salt) in entries {
-                let (row, _) = ui.allocate_exact_size(vec2(inner.width(), row_h), Sense::hover());
-                let r = ui
-                    .interact(row, id().with(("menu", *salt)), Sense::click())
-                    .on_hover_cursor(egui::CursorIcon::PointingHand);
-                if r.hovered() {
-                    ui.painter().rect_filled(
-                        row,
-                        CornerRadius::same(6),
-                        Color32::from_white_alpha(28),
-                    );
-                }
-                ui.painter().text(
-                    row.left_center() + vec2(10.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    format!("{icon}  {label}"),
-                    theme::regular(14.0),
-                    Color32::WHITE,
-                );
-                if r.clicked() {
-                    clicked = Some(*salt);
-                }
-            }
-        });
-    finger_scroll(&child, &scrolled);
-    clicked
-}
-
-/// The drag, pinch and taps of a finger on the backdrop, over a picture that shows `picture`
-/// large in `area`. Returns whether a swipe down asked to close.
-fn touch_input(
-    ctx: &Context,
-    v: &mut Viewer,
-    backdrop: &egui::Response,
-    area: Rect,
-    picture: Vec2,
-) -> bool {
-    let (multi, down, now, origin, at) = ctx.input(|i| {
-        (
-            i.multi_touch(),
-            i.any_touches(),
-            i.time,
-            i.pointer.press_origin(),
-            i.pointer.interact_pos(),
-        )
-    });
-    // The first finger of a pinch may lift as a click: it is not a tap.
-    let pinched = v.touch.pinched || multi.is_some();
-    let mut close = false;
-    let cancelled = swipe::cancelled(ctx);
-    if cancelled {
-        v.touch.swipe = None;
-    }
-    if let Some(m) = multi {
-        v.touch.pinched = true;
-        v.touch.swipe = None;
-        v.touch.tap = None;
-        v.zoom_about(m.zoom_delta, m.center_pos - area.center());
-        v.pan += m.translation_delta;
-    } else if !v.touch.pinched {
-        if v.zoom > 1.0 {
-            v.touch.swipe = None;
-            if backdrop.dragged() {
-                v.pan = clamp_pan(v.pan + backdrop.drag_delta(), picture, area.size());
-            }
-        } else {
-            // Not `drag_started`: after a cancelled touch egui still counts the drag as running.
-            if v.touch.swipe.is_none()
-                && down
-                && backdrop.dragged()
-                && let Some(start) = origin.or(at)
-            {
-                v.touch.swipe = Some(Swipe::new(start, now));
-                v.touch.tap = None;
-            }
-            if let Some(swipe) = &mut v.touch.swipe
-                && let Some(pos) = at
-            {
-                swipe.update(pos);
-            }
-        }
-    }
-    if !down && (cancelled || !backdrop.is_pointer_button_down_on()) {
-        // Lifted: the pinch settles, or the swipe is judged.
-        if v.touch.pinched {
-            v.touch.pinched = false;
-            if v.zoom <= 1.0 {
-                v.zoom = 1.0;
-                v.pan = Vec2::ZERO;
-            } else {
-                v.pan = clamp_pan(v.pan, picture, area.size());
-            }
-        }
-        if let Some(swipe) = v.touch.swipe.take() {
-            let multi_picture = v.items.len() > 1;
-            match swipe.release(now) {
-                Some(Direction::Left) if multi_picture => v.step(1),
-                Some(Direction::Right) if multi_picture => v.step(-1),
-                Some(Direction::Down) => close = true,
-                _ => {}
-            }
-        }
-    }
-
-    if pinched {
-        v.touch.tap = None;
-    } else if backdrop.double_clicked() {
-        v.touch.tap = None;
-        if v.zoom > 1.0 {
-            v.zoom = 1.0;
-            v.pan = Vec2::ZERO;
-        } else if let Some(pos) = at {
-            let before = v.zoom;
-            v.zoom_about(TAP_ZOOM / before, pos - area.center());
-            v.pan = clamp_pan(v.pan, picture * (v.zoom / before), area.size());
-        }
-    } else if backdrop.clicked() {
-        if v.menu {
-            v.menu = false;
-        } else {
-            v.touch.tap = Some(now);
-        }
-    } else if swipe::single_tap_due(ctx, &mut v.touch.tap) {
-        v.touch.hidden = !v.touch.hidden;
-    }
-    close
 }
 
 /// The "more" menu's entries: copy the photo, view in folder (desktop), edit and send it (when
@@ -780,7 +429,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             ui.set_min_size(screen.size());
             let backdrop = ui.interact(screen, id().with("backdrop"), Sense::click_and_drag());
             ui.painter()
-                .rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(235));
+                .rect_filled(screen, CornerRadius::ZERO, overlay::BACKDROP);
             let item = v.items[v.index].clone();
             let blocked = item
                 .origin
@@ -894,20 +543,20 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         area.center(),
                         Align2::CENTER_CENTER,
                         format!("{} {}", icons::WARNING_CIRCLE, t("viewer.load_failed")),
-                        theme::regular(15.0),
-                        Color32::WHITE,
+                        theme::regular(size::ICON_SMALL),
+                        overlay::FG,
                     );
                 }
                 None => {
                     let transfer = state.transfer(&item.url);
-                    crate::transfer_ui::ring(ui, area.center(), 18.0, transfer, Color32::WHITE);
+                    crate::transfer_ui::ring(ui, area.center(), 18.0, transfer, overlay::FG);
                     if let Some(pct) = transfer.and_then(|t| t.percent()) {
                         ui.painter().text(
                             area.center() + vec2(0.0, 36.0),
                             Align2::CENTER_CENTER,
                             tf("viewer.loading_pct", &[("pct", &pct.to_string())]),
-                            theme::regular(13.0),
-                            Color32::WHITE,
+                            theme::regular(text::SMALL),
+                            overlay::FG,
                         );
                     }
                 }
@@ -926,11 +575,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         screen.max,
                     ),
                 ] {
-                    ui.painter().rect_filled(
-                        band,
-                        CornerRadius::ZERO,
-                        Color32::from_black_alpha(140),
-                    );
+                    ui.painter()
+                        .rect_filled(band, CornerRadius::ZERO, overlay::SHADE);
                 }
             }
             // Top bar: who sent it and when, the position and the name; close on the right.
@@ -946,8 +592,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         "viewer.sent_by",
                         &[("name", &origin.sender), ("time", &origin.time)],
                     ),
-                    theme::semibold(14.0),
-                    Color32::WHITE,
+                    theme::semibold(text::BODY),
+                    overlay::FG,
                 );
             }
             let label = if multi {
@@ -960,8 +606,8 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                     screen.min + vec2(20.0, if item.origin.is_some() { 40.0 } else { 28.0 }),
                     Align2::LEFT_CENTER,
                     label,
-                    theme::regular(12.0),
-                    Color32::from_white_alpha(180),
+                    theme::regular(text::CAPTION),
+                    overlay::FG_DIM,
                 );
                 if button(ui, close, icons::X, t("viewer.close"), "close") {
                     closed = true;
@@ -991,23 +637,23 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         None => {
                             ui.painter().rect_filled(
                                 rect,
-                                CornerRadius::same(4),
-                                Color32::from_white_alpha(24),
+                                CornerRadius::same(radius::SMALL),
+                                overlay::FILL,
                             );
                         }
                     }
                     if i == v.index {
                         ui.painter().rect_stroke(
                             rect.expand(1.0),
-                            CornerRadius::same(5),
-                            Stroke::new(2.0, Color32::WHITE),
+                            CornerRadius::same(radius::SMALL),
+                            Stroke::new(2.0, overlay::FG),
                             egui::StrokeKind::Outside,
                         );
                     } else if !thumb.hovered() {
                         ui.painter().rect_filled(
                             rect,
-                            CornerRadius::same(4),
-                            Color32::from_black_alpha(90),
+                            CornerRadius::same(radius::SMALL),
+                            overlay::CONTROL_BG,
                         );
                     }
                     if thumb.clicked() {
@@ -1168,259 +814,7 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
     action
 }
 
+mod toolbar;
+use toolbar::{fit_footer, footer, footer_groups, menu_panel, touch_input};
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn items(n: usize) -> Vec<ViewerItem> {
-        (0..n)
-            .map(|i| ViewerItem {
-                url: format!("https://p.test/{i}.jpg"),
-                name: format!("{i}.jpg"),
-                thumb_url: format!("https://p.test/{i}-t.jpg"),
-                origin: Some(Origin {
-                    conv: ConvId::new("a"),
-                    uid: i as u64 + 10,
-                    msg: Some(MsgId::new(format!("m{i}"))),
-                    sender: "Alice".into(),
-                    time: "14:05 17/12/2026".into(),
-                }),
-            })
-            .collect()
-    }
-
-    fn viewer_of(n: usize) -> Viewer {
-        Viewer {
-            turns: vec![0; n],
-            items: items(n),
-            index: 0,
-            zoom: 1.0,
-            pan: Vec2::ZERO,
-            menu: false,
-            touch: Gesture::default(),
-        }
-    }
-
-    #[test]
-    fn fit_keeps_the_ratio_and_does_not_enlarge() {
-        assert_eq!(
-            fitted(vec2(2000.0, 1000.0), vec2(1000.0, 1000.0), 1.0),
-            vec2(1000.0, 500.0)
-        );
-        assert_eq!(
-            fitted(vec2(200.0, 100.0), vec2(1000.0, 1000.0), 1.0),
-            vec2(200.0, 100.0)
-        );
-        assert_eq!(
-            fitted(vec2(200.0, 100.0), vec2(1000.0, 1000.0), 2.0),
-            vec2(400.0, 200.0)
-        );
-        assert_eq!(fitted(Vec2::ZERO, vec2(10.0, 10.0), 1.0), Vec2::ZERO);
-    }
-
-    #[test]
-    fn steps_wrap_and_reset_the_zoom() {
-        let mut v = viewer_of(3);
-        v.zoom = 3.0;
-        v.pan = vec2(5.0, 5.0);
-        v.step(-1);
-        assert_eq!((v.index, v.zoom, v.pan), (2, 1.0, Vec2::ZERO));
-        v.step(1);
-        assert_eq!(v.index, 0);
-        v.zoom_by(100.0);
-        assert!((v.zoom - MAX_ZOOM).abs() < f32::EPSILON);
-    }
-
-    #[test]
-    fn quarter_turns_cycle_and_swap_the_sides() {
-        assert_eq!(turn(0, true), 1);
-        assert_eq!(turn(3, true), 0);
-        assert_eq!(turn(0, false), 3);
-        assert_eq!(turn(1, false), 0);
-        // Four turns one way come back; left undoes right.
-        assert_eq!((0..4).fold(0, |t, _| turn(t, true)), 0);
-        assert_eq!(turn(turn(2, true), false), 2);
-        let size = vec2(300.0, 100.0);
-        assert_eq!(turned(size, 0), size);
-        assert_eq!(turned(size, 1), vec2(100.0, 300.0));
-        assert_eq!(turned(size, 2), size);
-        assert_eq!(turned(size, 3), vec2(100.0, 300.0));
-    }
-
-    #[test]
-    fn rotating_keeps_each_pictures_turns_and_resets_the_view() {
-        let mut v = viewer_of(3);
-        v.zoom = 2.0;
-        v.rotate(true);
-        assert_eq!((v.turns.clone(), v.zoom), (vec![1, 0, 0], 1.0));
-        v.step(1);
-        v.rotate(false);
-        assert_eq!(v.turns, vec![1, 3, 0]);
-        // Going back finds the first picture as it was left.
-        v.step(-1);
-        assert_eq!(v.turns[v.index], 1);
-    }
-
-    #[test]
-    fn a_rotated_picture_fits_by_its_turned_size() {
-        // A wide picture turned a quarter fits the tall window by its height.
-        let tex = vec2(400.0, 100.0);
-        let area = vec2(200.0, 1000.0);
-        let bbox = fitted(turned(tex, 1), area, 1.0);
-        assert_eq!(bbox, vec2(100.0, 400.0));
-        // The unrotated rect that egui rotates is the box turned back.
-        assert_eq!(turned(bbox, 1), vec2(400.0, 100.0));
-    }
-
-    #[test]
-    fn the_strip_shows_a_window_around_the_picture() {
-        assert_eq!(strip_range(5, 2, 10), 0..5);
-        assert_eq!(strip_range(20, 0, 7), 0..7);
-        assert_eq!(strip_range(20, 10, 7), 7..14);
-        assert_eq!(strip_range(20, 19, 7), 13..20);
-        assert_eq!(strip_range(0, 0, 7), 0..0);
-        assert_eq!(
-            strip_range(3, 1, 0),
-            1..2,
-            "room for at least the shown one"
-        );
-        // The shown picture is always inside.
-        for index in 0..20 {
-            assert!(strip_range(20, index, 6).contains(&index));
-        }
-    }
-
-    #[test]
-    fn the_strip_capacity_follows_the_window_width() {
-        assert_eq!(strip_capacity(1000.0), 13);
-        assert_eq!(strip_capacity(100.0), 1, "always at least one");
-    }
-
-    #[test]
-    fn selecting_a_thumbnail_moves_to_it_once() {
-        let mut v = viewer_of(4);
-        v.zoom = 2.0;
-        v.select(2);
-        assert_eq!((v.index, v.zoom), (2, 1.0));
-        v.zoom = 2.0;
-        v.select(2);
-        assert_eq!(v.zoom, 2.0, "the same picture keeps its view");
-        v.select(9);
-        assert_eq!(v.index, 2, "out of range is ignored");
-    }
-
-    #[test]
-    fn the_original_size_zoom_undoes_the_fit() {
-        // 2000x1000 fits 1000x1000 at half size: 2x brings it back.
-        let z = original_zoom(vec2(2000.0, 1000.0), vec2(1000.0, 1000.0));
-        assert!((z - 2.0).abs() < 1e-4);
-        // Already whole: nothing to undo.
-        assert!((original_zoom(vec2(200.0, 100.0), vec2(1000.0, 1000.0)) - 1.0).abs() < 1e-4);
-        assert!((original_zoom(Vec2::ZERO, vec2(10.0, 10.0)) - 1.0).abs() < 1e-4);
-    }
-
-    #[test]
-    fn the_footer_groups_follow_the_pc_and_the_list_toggle_needs_company() {
-        let salts = |multi, strip, origin| -> Vec<Vec<&str>> {
-            footer_groups(multi, strip, origin)
-                .iter()
-                .map(|g| g.iter().map(|t| t.salt).collect())
-                .collect()
-        };
-        assert_eq!(
-            salts(true, true, true),
-            vec![
-                vec!["forward", "download"],
-                vec!["rotate-left", "rotate-right"],
-                vec!["zoom-out", "zoom-in", "original"],
-                vec!["strip", "more"],
-            ]
-        );
-        // A lone picture has no list to hide, a picture without a message cannot be forwarded.
-        let alone = salts(false, true, false);
-        assert_eq!(alone[0], vec!["download"]);
-        assert_eq!(alone[3], vec!["more"]);
-        // The toggle says what it will do.
-        crate::i18n::with_lang(crate::i18n::Lang::En, || {
-            let hint = |strip| footer_groups(true, strip, true)[3][0].hint;
-            assert_eq!(hint(true), "Hide photo list");
-            assert_eq!(hint(false), "Show photo list");
-        });
-    }
-
-    #[test]
-    fn the_menu_offers_jump_only_for_a_known_message() {
-        let has = |entries: &[(&str, &str, &str)], salt: &str| entries.iter().any(|e| e.2 == salt);
-        let known = menu_entries(true, true);
-        let unknown = menu_entries(false, false);
-        assert!(has(&known, "jump") && !has(&unknown, "jump"));
-        assert!(has(&known, "browser") && has(&unknown, "browser"));
-    }
-
-    fn key(k: Key) -> egui::RawInput {
-        egui::RawInput {
-            events: vec![egui::Event::Key {
-                key: k,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: egui::Modifiers::NONE,
-            }],
-            ..Default::default()
-        }
-    }
-
-    fn frame(ctx: &Context, state: &State, input: egui::RawInput) -> Option<ViewerAction> {
-        let mut action = None;
-        ctx.run_ui(input, |ui| {
-            action = show(ui.ctx(), state);
-        })
-        .textures_delta
-        .clear();
-        action
-    }
-
-    /// Opens, draws headless (spinner while loading; keys move, rotate and close), and closes.
-    #[test]
-    fn draws_headless_and_follows_keys() {
-        let ctx = Context::default();
-        crate::fonts::install(&ctx);
-        let state = State::new();
-        open(&ctx, items(3), 1);
-        assert_eq!(frame(&ctx, &state, egui::RawInput::default()), None);
-        assert_eq!(current(&ctx).map(|i| i.name).as_deref(), Some("1.jpg"));
-        frame(&ctx, &state, key(Key::ArrowRight));
-        assert_eq!(current(&ctx).map(|i| i.name).as_deref(), Some("2.jpg"));
-        frame(&ctx, &state, key(Key::R));
-        assert_eq!(viewer(&ctx).unwrap().turns, vec![0, 0, 1]);
-        frame(&ctx, &state, key(Key::L));
-        frame(&ctx, &state, key(Key::L));
-        assert_eq!(viewer(&ctx).unwrap().turns, vec![0, 0, 3]);
-        frame(&ctx, &state, key(Key::Escape));
-        assert_eq!(current(&ctx), None);
-    }
-
-    /// The list toggle is remembered across opens, like the PC's.
-    #[test]
-    fn the_list_toggle_is_kept_for_the_session() {
-        let ctx = Context::default();
-        assert!(strip_shown(&ctx));
-        set_strip(&ctx, false);
-        open(&ctx, items(2), 0);
-        assert!(!strip_shown(&ctx));
-    }
-
-    /// A drawn frame with the list on and a menu open does not panic and keeps the viewer open.
-    #[test]
-    fn draws_the_list_and_the_menu() {
-        let ctx = Context::default();
-        crate::fonts::install(&ctx);
-        let state = State::new();
-        open(&ctx, items(12), 5);
-        let mut v = viewer(&ctx).unwrap();
-        v.menu = true;
-        ctx.data_mut(|d| d.insert_temp(id(), Some(v)));
-        assert_eq!(frame(&ctx, &state, egui::RawInput::default()), None);
-        assert!(current(&ctx).is_some());
-    }
-}
+mod tests;

@@ -348,7 +348,11 @@ pub fn tag_glyph(painter: &egui::Painter, center: egui::Pos2, size: f32, color: 
         center + vec2(-s, s * 0.7),
     ];
     painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-    painter.circle_filled(center + vec2(-s * 0.45, 0.0), s * 0.18, Color32::WHITE);
+    painter.circle_filled(
+        center + vec2(-s * 0.45, 0.0),
+        s * 0.18,
+        crate::tokens::overlay::FG,
+    );
 }
 
 /// The label colour as a [`Color32`]; grey for something that is not `#RRGGBB`.

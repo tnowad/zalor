@@ -1,6 +1,7 @@
 //! The end-to-end encryption marks of a conversation (`docs/re/e2ee.md`): a lock after the
 //! name in the header, and a notice under it when this computer cannot read or send yet.
 
+use crate::tokens::size;
 use egui::{Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::{ConvId, E2eeStatus, State};
 
@@ -29,9 +30,11 @@ pub(crate) fn header_lock(
     } else {
         p.warn
     };
-    let galley = ui
-        .painter()
-        .layout_no_wrap(icons::LOCK.to_owned(), theme::regular(15.0), color);
+    let galley = ui.painter().layout_no_wrap(
+        icons::LOCK.to_owned(),
+        theme::regular(size::ICON_SMALL),
+        color,
+    );
     let pos = Pos2::new(left + 6.0, center_y - galley.size().y / 2.0);
     let rect = Rect::from_min_size(pos, galley.size());
     ui.painter().galley(pos, galley, color);
@@ -148,7 +151,7 @@ pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
     egui::Panel::top("zalor-e2ee-notice").show(ui, |ui| {
         ui.add_space(space::XS);
         ui.horizontal_wrapped(|ui| {
-            ui.spacing_mut().item_spacing = vec2(space::S, 2.0);
+            ui.spacing_mut().item_spacing = vec2(space::S, space::XXS);
             ui.label(egui::RichText::new(icons::LOCK).color(theme::palette(ui).warn));
             ui.weak(text);
         });

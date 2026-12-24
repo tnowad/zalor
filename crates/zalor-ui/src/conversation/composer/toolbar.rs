@@ -2,6 +2,7 @@
 //! screenshot, voice, format, quick message, bank account and More. What does not fit a narrow
 //! window moves into More, the least used first.
 
+use crate::tokens::text;
 use egui::{Id, Ui};
 use zalor_model::group_admin::Action;
 use zalor_model::{ConvId, State, StickerInfo};
@@ -137,7 +138,7 @@ impl Toolbar<'_> {
             rule.min.y + 0.5,
             egui::Stroke::new(1.0, p.divider),
         );
-        ui.add_space(1.0);
+        ui.add_space(space::XXS);
     }
 
     /// One tool's button on the bar.
@@ -155,7 +156,7 @@ impl Toolbar<'_> {
                     c,
                     egui::Align2::CENTER_CENTER,
                     "HD",
-                    crate::theme::semibold(13.0),
+                    crate::theme::semibold(text::SMALL),
                     color,
                 );
             };

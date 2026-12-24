@@ -154,7 +154,7 @@ pub fn paint_file(painter: &egui::Painter, rect: Rect, ext: &str, folder: bool) 
         texture.id(),
         square,
         Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1.0, 1.0)),
-        Color32::WHITE,
+        crate::tokens::overlay::UNTINTED,
     );
     true
 }

@@ -502,7 +502,7 @@ POST aextra-wpa…/api/session/kickout-info  form token (15300)
 | Shared | `getServerInfo` (signed plain, same query names) and `getLoginInfo` (ParamCipher, same plaintext keys, `nretry`); `zpw_enk` from getLoginInfo; session cipher; host map from `zpw_service_map_v3` | same |
 | Trusted device | `trust-worker` wasm loaded, only `initWasm` | `trusted-device-bridge.html` iframe + `trusted_auth_bridge` wasm loaded; only `initWasm` (and `wmd5`, `parseBank` later); classic QR used |
 
-What `qr.rs` would need for a web flavour: a cookie-driven form client for `id.zalo.me`
+What `media/qr.rs` would need for a web flavour: a cookie-driven form client for `id.zalo.me`
 (no ParamCipher before getLoginInfo), following the 302 chain to collect `zpsid` and
 `zpw_sek`, then the existing `getServerInfo`/`getLoginInfo` steps with `type=30`.
 

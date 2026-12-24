@@ -5,12 +5,18 @@
 use crate::components::badge::{self, Badge};
 use crate::components::focus_ring;
 use crate::components::scroll::finger_scroll;
+use crate::composer::quick_manager::{Manager, QuickAction};
+use crate::composer::{ComposerOutput, Request};
 use crate::i18n::{t, tf};
+use crate::model::ModelCore;
+use crate::tokens::text;
 use crate::tokens::{radius, size, space};
 use egui::scroll_area::ScrollBarVisibility;
 use egui::{
     Align2, CornerRadius, FontId, Pos2, Rect, Role, ScrollArea, Sense, Ui, Vec2, WidgetInfo, vec2,
 };
+use egui::{Context, Response};
+use zalor_model::Command;
 use zalor_model::State;
 use zalor_model::zalo_icons::{CHAT_FILLED, CLOUD_Z};
 
@@ -51,7 +57,7 @@ pub enum RailAction {
     /// Collapse or expand the chat-list sidebar.
     ToggleSidebar,
     /// An entry of the Tools menu.
-    Tool(crate::tools_menu::Tool),
+    Tool(crate::rail::Tool),
 }
 
 fn is_cloud(c: &zalor_model::Conversation) -> bool {
@@ -117,7 +123,7 @@ fn tiles(
             // The busy badge the official client puts on an avatar (`fa-busy`).
             let dot = center + vec2(14.0, 14.0);
             ui.painter().circle_filled(dot, 7.0, p.rail_bg);
-            ui.painter().circle_filled(dot, 5.0, p.error);
+            ui.painter().circle_filled(dot, 5.0, p.badge);
             ui.painter()
                 .hline(dot.x - 3.0..=dot.x + 3.0, dot.y, (1.5, p.on_primary));
         }
@@ -190,7 +196,7 @@ fn tiles(
         false,
         0,
     );
-    if let Some(tool) = crate::tools_menu::popup(&response) {
+    if let Some(tool) = crate::rail::popup(&response) {
         action = Some(RailAction::Tool(tool));
     }
     let storage = tools.translate(step);
@@ -376,7 +382,7 @@ fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon,
             for (dy, w) in [(-3.0, 9.0), (1.0, 7.0)] {
                 painter.rect_filled(
                     Rect::from_min_size(at + vec2(-3.5, dy - 1.0), vec2(w, 2.0)),
-                    CornerRadius::same(1),
+                    CornerRadius::same(radius::HAIR),
                     p.rail_active,
                 );
             }
@@ -387,7 +393,7 @@ fn paint_icon(painter: &egui::Painter, p: &theme::Palette, at: Pos2, icon: Icon,
                 at + vec2(0.0, 2.0),
                 Align2::CENTER_CENTER,
                 "Z",
-                theme::semibold(12.0),
+                theme::semibold(text::CAPTION),
                 white,
             );
         }
@@ -442,4 +448,83 @@ fn tile_response(
     }
     focus_ring(ui, &response, rect, corner, p.rail_icon);
     response
+}
+
+// The rail's Tools menu, after the official "zBusiness Tool" popover (`STR_BUSINESS_TOOL`):
+// quick messages, conversation labels and auto reply. (Starred messages have their own rail tile; broadcast
+// is a business-plan tool and is not offered.)
+
+/// A menu entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Tool {
+    QuickMessages,
+    Labels,
+    AutoReply,
+}
+
+impl Tool {
+    pub const ALL: [Tool; 3] = [Tool::QuickMessages, Tool::Labels, Tool::AutoReply];
+
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Tool::QuickMessages => "tools.quick_messages",
+            Tool::Labels => "list.manage_labels",
+            Tool::AutoReply => "autoreply.title",
+        }
+    }
+}
+
+/// The menu on the rail's Tools tile; returns the entry that was clicked.
+pub fn popup(tile: &Response) -> Option<Tool> {
+    let mut picked = None;
+    egui::Popup::menu(tile).show(|ui| {
+        ui.set_min_width(200.0);
+        crate::components::menu_body(ui, |ui| {
+            for tool in Tool::ALL {
+                if ui.button(t(tool.label_key())).clicked() {
+                    picked = Some(tool);
+                    ui.close();
+                }
+            }
+        });
+    });
+    picked
+}
+
+/// The dialogs the menu opens (those that do not belong to the chat list).
+#[derive(Default)]
+pub struct ToolsUi {
+    quick: Manager,
+}
+
+impl ToolsUi {
+    pub fn open_quick_messages(&mut self, core: &mut ModelCore) {
+        self.quick.open(core.state());
+        let command = core.state_mut().request_quick_messages();
+        core.dispatch_all(command);
+    }
+
+    /// Draws the open dialogs.
+    pub fn show(&mut self, ctx: &Context, core: &mut ModelCore) {
+        let mut out = Vec::new();
+        egui::Area::new(egui::Id::unique("zalor-tools"))
+            .order(egui::Order::Background)
+            .interactable(false)
+            .show(ctx, |ui| self.quick.show(ui, core.state(), &mut out));
+        for output in out {
+            let command: Option<Command> = match output {
+                ComposerOutput::Quick(QuickAction::Save { id, keyword, text }) => {
+                    core.state_mut().save_quick_message(id, &keyword, &text)
+                }
+                ComposerOutput::Quick(QuickAction::Delete(id)) => {
+                    core.state_mut().delete_quick_message(id)
+                }
+                ComposerOutput::Request(Request::QuickMessages) => {
+                    core.state_mut().request_quick_messages()
+                }
+                _ => None,
+            };
+            core.dispatch_all(command);
+        }
+    }
 }

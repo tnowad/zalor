@@ -264,7 +264,7 @@ fn header(ui: &mut Ui, title: &str, count: usize, expanded: Option<bool>) -> Opt
         Pos2::new(rect.max.x - 12.0, rect.center().y),
         egui::Align2::RIGHT_CENTER,
         label,
-        theme::regular(13.0),
+        theme::regular(text::SMALL),
         p.primary,
     );
     response.clicked().then_some(!open)
@@ -383,7 +383,7 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
     let when = time_fmt::list_time_relative(hit.ts, time_fmt::now());
     let when = ui
         .painter()
-        .layout_no_wrap(when, theme::regular(12.0), p.text_secondary);
+        .layout_no_wrap(when, theme::regular(text::CAPTION), p.text_secondary);
     let right = rect.max.x - 12.0;
     ui.painter().galley(
         Pos2::new(right - when.size().x, rect.min.y + 12.0),

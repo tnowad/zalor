@@ -3,6 +3,7 @@
 //! outdent | undo, redo.
 
 use crate::i18n::t;
+use crate::tokens::space;
 use std::ops::Range;
 
 use egui::{Color32, Ui, vec2};
@@ -49,7 +50,7 @@ pub fn bar(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
 #[allow(clippy::too_many_lines)] // the bar, button by button, in the official order
 fn buttons(ui: &mut Ui, draft: &mut Draft, sel: &Range<usize>) -> bool {
     let mut changed = false;
-    ui.spacing_mut().item_spacing = vec2(2.0, 2.0);
+    ui.spacing_mut().item_spacing = vec2(space::XXS, space::XXS);
     {
         for (what, icon, hint) in [
             (Toggle::Bold, icons::TEXT_B, t("composer.fmt_bold")),

@@ -156,7 +156,7 @@ pub(super) fn paint_intro(
                 center,
                 Align2::CENTER_CENTER,
                 format!("+{more}"),
-                theme::regular(26.0),
+                theme::regular(text::DISPLAY),
                 p.text_secondary,
             );
         }
@@ -168,7 +168,7 @@ pub(super) fn paint_intro(
 /// the same either way, so the rows under it never move.
 fn paint_intro_name(ui: &Ui, name: &str, rect: Rect) {
     let p = theme::palette(ui);
-    let mut job = crate::emoji_art::single_line(name, theme::semibold(22.0), p.text);
+    let mut job = crate::emoji_art::single_line(name, theme::semibold(text::LARGE), p.text);
     job.wrap.max_width = rect.width() - 2.0 * EDGE;
     job.wrap.max_rows = 2;
     job.wrap.break_anywhere = false;

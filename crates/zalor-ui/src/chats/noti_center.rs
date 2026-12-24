@@ -26,9 +26,7 @@ use std::ops::Range;
 
 use chrono::NaiveDate;
 use egui::text::LayoutJob;
-use egui::{
-    Align2, Color32, CornerRadius, Pos2, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2,
-};
+use egui::{Align2, CornerRadius, Pos2, RichText, Role, ScrollArea, Sense, Ui, WidgetInfo, vec2};
 use zalor_model::notices::{MENTION_PAGE, MentionNotice, NoticeKind, ReactionNotice};
 use zalor_model::{ConvId, MsgId, State, Timestamp, UserId};
 
@@ -117,22 +115,22 @@ pub fn entry_shown(search_empty: bool, focused: bool, pointer_down: bool, held: 
 pub fn entry_chips(ui: &mut Ui) -> Option<NotiTab> {
     let p = theme::palette(ui);
     let mut opened = None;
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     ui.label(
         RichText::new(t("noti.filtering"))
-            .font(theme::semibold(13.0))
+            .font(theme::semibold(text::SMALL))
             .color(p.text_secondary),
     );
-    ui.add_space(8.0);
+    ui.add_space(space::M);
     ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 8.0;
+        ui.spacing_mut().item_spacing.x = space::M;
         for (tab, key) in [
             (NotiTab::Mention, "noti.mention"),
             (NotiTab::Emotion, "noti.emotion"),
         ] {
             let galley =
                 ui.painter()
-                    .layout_no_wrap(t(key).to_owned(), theme::regular(13.0), p.text);
+                    .layout_no_wrap(t(key).to_owned(), theme::regular(text::SMALL), p.text);
             let height = input_mode::target(ui.ctx(), size::CONTROL);
             let (rect, response) =
                 ui.allocate_exact_size(vec2(galley.size().x + 24.0, height), Sense::click());
@@ -142,7 +140,7 @@ pub fn entry_chips(ui: &mut Ui) -> Option<NotiTab> {
             } else {
                 p.input_bg
             };
-            let corner = CornerRadius::from(16.0);
+            let corner = CornerRadius::from(radius::PILL);
             ui.painter().rect_filled(rect, corner, fill);
             focus_ring(ui, &response, rect, corner, p.primary);
             ui.painter()
@@ -170,7 +168,7 @@ impl NotiCenter {
     pub fn show(&mut self, ui: &mut Ui, state: &State, now: Timestamp) -> Vec<NotiAction> {
         let p = theme::palette(ui);
         let mut out = Vec::new();
-        ui.add_space(2.0);
+        ui.add_space(space::XXS);
         ui.horizontal(|ui| {
             if IconButton::new(icons::CARET_LEFT, t("conv.back"))
                 .size(24.0)
@@ -187,7 +185,7 @@ impl NotiCenter {
         });
         ui.add_space(space::S);
         self.tabs(ui);
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         match self.tab {
             NotiTab::Mention => self.mention_tab(ui, state, &mut out),
             NotiTab::Emotion => self.emotion_tab(ui, state, now, &mut out),
@@ -379,7 +377,7 @@ impl NotiCenter {
         let painter = ui.painter();
         let time = painter.layout_no_wrap(
             time_fmt::clock(r.time),
-            theme::regular(12.0),
+            theme::regular(text::CAPTION),
             p.text_secondary,
         );
         let time_w = time.size().x;
@@ -390,15 +388,15 @@ impl NotiCenter {
         );
         let title = painter.layout(
             name,
-            theme::semibold(14.0),
+            theme::semibold(text::BODY),
             p.text,
             (right - left - time_w - 8.0).max(40.0),
         );
         painter.galley(Pos2::new(left, rect.min.y + 10.0), title, p.text);
         let (font, color) = if r.unread {
-            (theme::semibold(13.0), p.text)
+            (theme::semibold(text::SMALL), p.text)
         } else {
-            (theme::regular(13.0), p.text_secondary)
+            (theme::regular(text::SMALL), p.text_secondary)
         };
         let dot = if r.unread { 16.0 } else { 0.0 };
         let mut job: LayoutJob = emoji_art::single_line(&r.text, font, color);
@@ -465,19 +463,23 @@ impl Icon<'_> {
         let painter = ui.painter();
         match self {
             Self::Mention(kind) => {
-                painter.circle_filled(at, 9.0, p.primary);
+                painter.circle_filled(at, 9.0, p.primary_fill);
                 painter.text(
                     at,
                     Align2::CENTER_CENTER,
                     if *kind == NoticeKind::All { "@A" } else { "@" },
-                    theme::semibold(if *kind == NoticeKind::All { 8.0 } else { 11.0 }),
-                    Color32::WHITE,
+                    theme::semibold(if *kind == NoticeKind::All {
+                        8.0
+                    } else {
+                        text::BADGE
+                    }),
+                    crate::tokens::overlay::FG,
                 );
             }
             Self::Reaction(icon) => {
                 painter.circle_filled(at, 10.0, p.surface);
                 painter.circle_stroke(at, 10.0, egui::Stroke::new(1.0, p.divider));
-                let job = emoji_art::single_line(icon, theme::regular(12.0), p.text);
+                let job = emoji_art::single_line(icon, theme::regular(text::CAPTION), p.text);
                 let galley = painter.layout_job(job);
                 emoji_art::paint_galley(painter, at - galley.size() / 2.0, &galley, p.text);
             }
@@ -496,7 +498,7 @@ fn heading(ui: &mut Ui, date: Option<NaiveDate>) {
         rect.left_center() + vec2(8.0, 0.0),
         Align2::LEFT_CENTER,
         time_fmt::day_label(date, today),
-        theme::semibold(12.0),
+        theme::semibold(text::CAPTION),
         p.text_secondary,
     );
 }

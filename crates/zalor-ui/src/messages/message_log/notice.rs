@@ -2,6 +2,7 @@
 
 use crate::i18n::t;
 use crate::message_parts as parts;
+use crate::tokens::radius;
 use egui::Color32;
 use egui::CornerRadius;
 use egui::Pos2;
@@ -36,7 +37,7 @@ pub(super) fn paint_poll_icon(painter: &egui::Painter, left_centre: Pos2) {
         );
         painter.rect_stroke(
             bar,
-            CornerRadius::same(2),
+            CornerRadius::same(radius::HAIR),
             Stroke::new(1.2, green),
             egui::StrokeKind::Inside,
         );

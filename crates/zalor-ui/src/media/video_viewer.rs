@@ -11,14 +11,16 @@
 //! tap on the left or right third seeks, in the middle plays or pauses; a swipe down closes. A
 //! narrow window gives the seek bar its own row.
 
+use crate::tokens::overlay;
+use crate::tokens::{radius, text};
 use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
 
 use egui::{
-    Align2, Color32, ColorImage, Context, CornerRadius, Key, Order, Pos2, Rect, Sense,
-    TextureHandle, TextureOptions, Vec2, ViewportCommand, pos2, vec2,
+    Align2, ColorImage, Context, CornerRadius, Key, Order, Pos2, Rect, Sense, TextureHandle,
+    TextureOptions, Vec2, ViewportCommand, pos2, vec2,
 };
 use zalor_audio::Output;
 use zalor_model::media_hub::{self, MediaControl, MediaKind, NowPlaying};
@@ -512,7 +514,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             };
             let backdrop = ui.interact(screen, id().with("video-backdrop"), sense);
             ui.painter()
-                .rect_filled(screen, CornerRadius::ZERO, Color32::BLACK);
+                .rect_filled(screen, CornerRadius::ZERO, overlay::STAGE);
 
             // Keys. Read them first: the context is locked while `input` runs, so nothing that
             // sends a viewport command or touches the player may happen inside it.
@@ -602,8 +604,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     centre - vec2(0.0, 24.0),
                     Align2::CENTER_CENTER,
                     message,
-                    theme::regular(15.0),
-                    Color32::WHITE,
+                    theme::regular(text::SUBTITLE),
+                    overlay::FG,
                 );
                 // Beside where it was, or centred where that would leave a narrow window.
                 let left = if screen.width() < 400.0 { 0.0 } else { -96.0 };
@@ -640,8 +642,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     centre - vec2(0.0, 24.0),
                     Align2::CENTER_CENTER,
                     text,
-                    theme::regular(15.0),
-                    Color32::WHITE,
+                    theme::regular(text::SUBTITLE),
+                    overlay::FG,
                 );
                 let track = Rect::from_center_size(
                     centre + vec2(0.0, 8.0),
@@ -649,17 +651,20 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 );
                 ui.painter().rect_filled(
                     track,
-                    CornerRadius::same(3),
-                    Color32::from_white_alpha(40),
+                    CornerRadius::same(radius::HAIR),
+                    overlay::FILL_STRONG,
                 );
                 match fraction {
                     Some(f) => {
                         let fill = Rect::from_min_size(track.min, vec2(track.width() * f, 6.0));
-                        ui.painter()
-                            .rect_filled(fill, CornerRadius::same(3), Color32::WHITE);
+                        ui.painter().rect_filled(
+                            fill,
+                            CornerRadius::same(radius::HAIR),
+                            overlay::FG,
+                        );
                     }
                     None => {
-                        egui::Spinner::new().color(Color32::WHITE).paint_at(
+                        egui::Spinner::new().color(overlay::FG).paint_at(
                             ui,
                             Rect::from_center_size(centre + vec2(0.0, 40.0), Vec2::splat(24.0)),
                         );
@@ -679,7 +684,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     ui.painter().rect_filled(
                         Rect::from_min_size(screen.min, vec2(screen.width(), 56.0)),
                         CornerRadius::ZERO,
-                        Color32::from_black_alpha(140),
+                        overlay::SHADE,
                     );
                 }
                 let buttons = 2.0 * (size + 8.0) + 16.0;
@@ -692,8 +697,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                         screen.min + vec2(20.0, 28.0),
                         Align2::LEFT_CENTER,
                         &s.name,
-                        theme::regular(14.0),
-                        Color32::WHITE,
+                        theme::regular(text::BODY),
+                        overlay::FG,
                     );
                 let mut x = screen.max.x - 16.0 - size;
                 let mut next_button = |icon: &str, hint: &str, salt: &str| {
@@ -727,11 +732,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             if let Some(p) = &mut s.player
                 && chrome
             {
-                ui.painter().rect_filled(
-                    lay.bar,
-                    CornerRadius::ZERO,
-                    Color32::from_black_alpha(190),
-                );
+                ui.painter()
+                    .rect_filled(lay.bar, CornerRadius::ZERO, overlay::SHADE_STRONG);
                 let playing = p.is_playing();
                 let (icon, hint) = if playing {
                     (icons::PAUSE, t("video.pause"))
@@ -751,8 +753,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                         format_duration(u32::try_from(shown / 1000).unwrap_or(0)),
                         format_duration(u32::try_from(total / 1000).unwrap_or(0))
                     ),
-                    theme::regular(13.0),
-                    Color32::WHITE,
+                    theme::regular(text::SMALL),
+                    overlay::FG,
                 );
                 // The seek bar.
                 let seek = ui
@@ -768,12 +770,12 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                 let track = Rect::from_center_size(lay.seek.center(), vec2(lay.seek.width(), 4.0));
                 ui.painter().rect_filled(
                     track,
-                    CornerRadius::same(2),
-                    Color32::from_white_alpha(60),
+                    CornerRadius::same(radius::HAIR),
+                    overlay::FILL_HOVER,
                 );
                 let fill = Rect::from_min_size(track.min, vec2(track.width() * progress, 4.0));
                 ui.painter()
-                    .rect_filled(fill, CornerRadius::same(2), Color32::WHITE);
+                    .rect_filled(fill, CornerRadius::same(radius::HAIR), overlay::FG);
                 ui.painter().circle_filled(
                     pos2(fill.max.x, track.center().y),
                     if seek.hovered() || seek.dragged() {
@@ -781,7 +783,7 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     } else {
                         5.0
                     },
-                    Color32::WHITE,
+                    overlay::FG,
                 );
                 // Volume.
                 let (icon, hint) = if s.muted || s.volume <= 0.0 {
@@ -813,14 +815,14 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                     Rect::from_center_size(lay.volume.center(), vec2(lay.volume.width(), 4.0));
                 ui.painter().rect_filled(
                     track,
-                    CornerRadius::same(2),
-                    Color32::from_white_alpha(60),
+                    CornerRadius::same(radius::HAIR),
+                    overlay::FILL_HOVER,
                 );
                 let fill = Rect::from_min_size(track.min, vec2(track.width() * level, 4.0));
                 ui.painter()
-                    .rect_filled(fill, CornerRadius::same(2), Color32::WHITE);
+                    .rect_filled(fill, CornerRadius::same(radius::HAIR), overlay::FG);
                 ui.painter()
-                    .circle_filled(pos2(fill.max.x, track.center().y), 5.0, Color32::WHITE);
+                    .circle_filled(pos2(fill.max.x, track.center().y), 5.0, overlay::FG);
                 p.set_volume(level);
                 // Full screen.
                 let (icon, hint) = if s.fullscreen {
@@ -837,8 +839,8 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
                         pos2(lay.bar.center().x, lay.bar.min.y - 14.0),
                         Align2::CENTER_CENTER,
                         t("video.no_sound"),
-                        theme::regular(12.0),
-                        Color32::from_white_alpha(170),
+                        theme::regular(text::CAPTION),
+                        overlay::FG_DIM,
                     );
                 }
             } else if failed {
@@ -862,17 +864,18 @@ fn text_button(ui: &egui::Ui, rect: Rect, label: &str, salt: &str) -> bool {
         .interact(rect, id().with(salt), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand);
     let fill = if response.hovered() {
-        Color32::from_white_alpha(60)
+        overlay::FILL_HOVER
     } else {
-        Color32::from_white_alpha(28)
+        overlay::FILL
     };
-    ui.painter().rect_filled(rect, CornerRadius::same(8), fill);
+    ui.painter()
+        .rect_filled(rect, CornerRadius::same(radius::CARD), fill);
     ui.painter().text(
         rect.center(),
         Align2::CENTER_CENTER,
         label,
-        theme::regular(14.0),
-        Color32::WHITE,
+        theme::regular(text::BODY),
+        overlay::FG,
     );
     response.clicked()
 }

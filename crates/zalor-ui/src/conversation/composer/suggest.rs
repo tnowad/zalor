@@ -7,6 +7,7 @@
 use crate::i18n::t;
 use crate::input_mode;
 use crate::tokens::space;
+use crate::tokens::{radius, size, text};
 use std::ops::Range;
 
 use egui::{Sense, Ui, vec2};
@@ -245,17 +246,18 @@ pub fn popup(
                                 *selected = i;
                             }
                             if i == *selected {
-                                ui.painter().rect_filled(rect, 4.0, p.row_selected);
+                                ui.painter()
+                                    .rect_filled(rect, radius::SMALL, p.row_selected);
                                 r.scroll_to_me(None);
                             }
                             let center = egui::pos2(rect.min.x + 22.0, rect.center().y);
                             if c.kind == MentionKind::All {
-                                ui.painter().circle_filled(center, 16.0, p.primary);
+                                ui.painter().circle_filled(center, 16.0, p.primary_fill);
                                 ui.painter().text(
                                     center,
                                     egui::Align2::CENTER_CENTER,
                                     super::icons::AT,
-                                    egui::FontId::proportional(16.0),
+                                    egui::FontId::proportional(size::ICON),
                                     p.on_primary,
                                 );
                             } else if c.detail.is_empty() {
@@ -272,7 +274,7 @@ pub fn popup(
                                     center,
                                     egui::Align2::CENTER_CENTER,
                                     crate::icons::LIGHTNING,
-                                    egui::FontId::proportional(18.0),
+                                    egui::FontId::proportional(size::ICON),
                                     p.primary,
                                 );
                             }
@@ -293,13 +295,13 @@ pub fn popup(
                                 egui::pos2(x, name_y),
                                 egui::Align2::LEFT_CENTER,
                                 label,
-                                crate::theme::semibold(14.0),
+                                crate::theme::semibold(text::BODY),
                                 p.text,
                             );
                             if !c.detail.is_empty() {
                                 let mut job = egui::text::LayoutJob::simple_singleline(
                                     c.detail.lines().next().unwrap_or_default().to_owned(),
-                                    crate::theme::regular(12.0),
+                                    crate::theme::regular(text::CAPTION),
                                     p.text_secondary,
                                 );
                                 job.wrap =

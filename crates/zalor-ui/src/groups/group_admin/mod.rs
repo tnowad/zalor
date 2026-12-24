@@ -18,6 +18,7 @@ pub mod storage;
 #[cfg(test)]
 mod tests;
 
+use crate::tokens::pad;
 use std::path::PathBuf;
 use std::sync::mpsc::Receiver;
 
@@ -127,7 +128,7 @@ pub(crate) struct Out {
 /// The side margin of a dialog's body, around whatever `body` adds (long text wraps).
 pub(crate) fn pad<R>(ui: &mut Ui, body: impl FnOnce(&mut Ui) -> R) -> R {
     egui::Frame::new()
-        .inner_margin(egui::Margin::symmetric(16, 0))
+        .inner_margin(egui::Margin::symmetric(pad::XL, 0))
         .show(ui, |ui| {
             ui.set_width(ui.available_width());
             body(ui)

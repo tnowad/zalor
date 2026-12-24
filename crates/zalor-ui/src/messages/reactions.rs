@@ -11,6 +11,7 @@
 //! Zalo counts every tap, so one person can react many times and with several icons.
 
 use crate::i18n::{t, tf};
+use crate::tokens::{pad, size, space};
 use egui::{
     Align, Color32, CornerRadius, FontId, Id, Layout, Pos2, Rect, RichText, Sense, Stroke, Ui,
     Vec2, vec2,
@@ -143,7 +144,7 @@ fn grid(ui: &mut Ui) -> Option<Pick> {
     let all: Vec<&str> = extended().collect();
     for row in all.chunks(GRID_COLUMNS) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = space::XXS;
             for emoji in row {
                 let cell = emoji_cell(ui, emoji, t("react.pick_hint"));
                 if cell.clicked() {
@@ -190,7 +191,7 @@ fn row(ui: &mut Ui, has_mine: bool, more: Option<Id>) -> Option<Pick> {
     }
     for line in cells.chunks(per_line) {
         ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 2.0;
+            ui.spacing_mut().item_spacing.x = space::XXS;
             for entry in line {
                 if let Some(emoji) = entry {
                     if emoji_cell(ui, emoji, t("react.react")).clicked() {
@@ -221,7 +222,7 @@ fn remove_cell(ui: &mut Ui, side: f32) -> egui::Response {
         [side, side],
         egui::Button::new(
             RichText::new(icons::X)
-                .font(FontId::proportional(16.0))
+                .font(FontId::proportional(size::ICON))
                 .color(p.text_secondary),
         )
         .frame_when_inactive(false),
@@ -235,7 +236,8 @@ fn more_cell(ui: &mut Ui, side: f32, id: Id) {
     let plus = ui
         .add_sized(
             [side, side],
-            egui::Button::new(RichText::new(icons::PLUS).size(16.0)).frame_when_inactive(false),
+            egui::Button::new(RichText::new(icons::PLUS).size(size::ICON))
+                .frame_when_inactive(false),
         )
         .on_hover_cursor(egui::CursorIcon::PointingHand)
         .on_hover_text(t("react.more"));
@@ -311,8 +313,8 @@ pub fn react_button(
             .fixed_pos(at)
             .show(ui.ctx(), |ui| {
                 egui::Frame::popup(ui.style())
-                    .corner_radius(CornerRadius::same(20))
-                    .inner_margin(egui::Margin::symmetric(6, 4))
+                    .corner_radius(CornerRadius::same(radius::PILL))
+                    .inner_margin(egui::Margin::symmetric(pad::S, pad::XS))
                     .show(ui, |ui| row(ui, has_mine, Some(expanded_id)))
                     .inner
             });
@@ -383,9 +385,9 @@ impl WhoReacted {
         {
             self.tab = None;
         }
-        ui.add_space(8.0);
+        ui.add_space(space::M);
         ui.horizontal_wrapped(|ui| {
-            ui.add_space(12.0);
+            ui.add_space(space::L);
             let all = tf("react.all", &[("n", &count_text(r.total()))]);
             ui.spacing_mut().interact_size.y = input_mode::target(ui.ctx(), TAB_HEIGHT);
             if ui.selectable_label(self.tab.is_none(), all).clicked() {
@@ -402,11 +404,11 @@ impl WhoReacted {
                 }
             }
         });
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         let rule = ui.available_rect_before_wrap();
         ui.painter()
             .hline(rule.x_range(), rule.min.y, Stroke::new(1.0, p.divider));
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         let rows = people_rows(state, r, self.tab.as_deref());
         let scrolled = egui::ScrollArea::vertical()
             .max_height(360.0)
@@ -417,7 +419,7 @@ impl WhoReacted {
                 }
             });
         finger_scroll(ui, &scrolled);
-        ui.add_space(8.0);
+        ui.add_space(space::M);
     }
 }
 

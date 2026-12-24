@@ -1,6 +1,7 @@
 //! The profile dialog: picture, name, what the person shares (phone, birthday, status), the
 //! groups in common and the actions (message, friend request, block, diary).
 
+use crate::tokens::{pad, space, text};
 use egui::{RichText, Sense, Ui, vec2};
 use zalor_model::{ConvId, Gender, OfficialInfo, Relation, SpecialChat, State, UserId};
 
@@ -85,7 +86,7 @@ impl ProfileDialog {
             .and_then(|d| d.full_avatar.clone())
             .or_else(|| avatar_url.clone());
         let mut view_picture = false;
-        ui.add_space(16.0);
+        ui.add_space(space::XL);
         ui.vertical_centered(|ui| {
             let (rect, response) = ui.allocate_exact_size(vec2(88.0, 88.0), Sense::click());
             if full.is_some() {
@@ -102,10 +103,10 @@ impl ProfileDialog {
                 (&name, user.as_str()),
                 avatar_url.as_deref(),
             );
-            ui.add_space(8.0);
+            ui.add_space(space::M);
             ui.label(
                 RichText::new(&name)
-                    .font(theme::semibold(18.0))
+                    .font(theme::semibold(text::HEADLINE))
                     .color(p.text),
             );
             if let Some(status) = card.map(|c| c.status.as_str()).filter(|s| !s.is_empty()) {
@@ -116,10 +117,10 @@ impl ProfileDialog {
             crate::profile_media_ui::view(ui.ctx(), url, "zalo-avatar.jpg");
             return true;
         }
-        ui.add_space(12.0);
+        ui.add_space(space::L);
 
         egui::Frame::new()
-            .inner_margin(egui::Margin::symmetric(16, 0))
+            .inner_margin(egui::Margin::symmetric(pad::XL, 0))
             .show(ui, |ui| {
                 // The cover above spans the card; what follows keeps a gutter.
                 ui.set_width(ui.available_width());
@@ -170,13 +171,13 @@ impl ProfileDialog {
                     })
                     .unwrap_or_default();
                 if !mutual.is_empty() {
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     ui.label(
                         RichText::new(tf(
                             "profile.mutual_groups_n",
                             &[("count", &mutual.len().to_string())],
                         ))
-                        .font(theme::semibold(14.0))
+                        .font(theme::semibold(text::BODY))
                         .color(p.text),
                     );
                     for (conv, group) in mutual.iter().take(8) {
@@ -202,7 +203,7 @@ impl ProfileDialog {
                         ui, state, &user, &name, avatar_url, official, verified, actions,
                     );
                 }
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 let busy = contacts.is_busy(&user);
                 let relation = if contacts.is_sent(&user) {
                     Relation::RequestSent
@@ -284,12 +285,12 @@ impl ProfileDialog {
                     }
                 });
                 if let Some(code) = contacts.request_error(&user) {
-                    ui.label(RichText::new(request_error_text(code)).color(p.badge));
+                    ui.label(RichText::new(request_error_text(code)).color(p.error));
                 }
                 if relation == Relation::Stranger
                     && let Some(text) = &mut self.greeting
                 {
-                    ui.add_space(8.0);
+                    ui.add_space(space::M);
                     let name = t("contacts.greeting");
                     TextArea::new("zalor-profile-greeting", name, text).show(ui);
                     crate::profile_media_ui::activities_box(ui, state, &user, actions);
@@ -315,9 +316,9 @@ impl ProfileDialog {
                 }
 
                 // Privacy: block messages and calls; hide the diary.
-                ui.add_space(16.0);
+                ui.add_space(space::XL);
                 ui.separator();
-                ui.add_space(8.0);
+                ui.add_space(space::M);
                 let blocked = contacts.is_blocked(&user);
                 let feed = contacts.is_feed_blocked(&user);
                 ui.horizontal_wrapped(|ui| {
@@ -355,10 +356,10 @@ impl ProfileDialog {
                     close = true;
                 }
                 if blocked {
-                    ui.add_space(4.0);
+                    ui.add_space(space::XS);
                     ui.weak(t("profile.blocked_note"));
                 }
-                ui.add_space(12.0);
+                ui.add_space(space::L);
                 close
             })
             .inner
@@ -395,10 +396,10 @@ fn official_body(
             }
             ui.label(RichText::new(t(label)).color(p.text_secondary));
             ui.label(RichText::new(value).color(p.text));
-            ui.add_space(4.0);
+            ui.add_space(space::XS);
         }
     }
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     let contacts = state.contacts();
     let blocked = contacts.is_oa_blocked(user);
     let mut close = false;
@@ -428,9 +429,9 @@ fn official_body(
         }
     });
     if blocked {
-        ui.add_space(4.0);
+        ui.add_space(space::XS);
         ui.weak(t("profile.oa_blocked_note"));
     }
-    ui.add_space(12.0);
+    ui.add_space(space::L);
     close
 }

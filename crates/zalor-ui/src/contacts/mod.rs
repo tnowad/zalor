@@ -29,6 +29,7 @@ use crate::components::section;
 use crate::components::tabs;
 use crate::components::text_field::TextField;
 use crate::layout::{self, HeightClass};
+use crate::tokens::pad;
 use crate::tokens::{size, space, text};
 use egui::{Align2, Id, Pos2, ScrollArea, Sense, Ui, vec2};
 use zalor_model::text::{fold_vietnamese, matches_search};
@@ -396,7 +397,7 @@ impl ContactsView {
             // friends scroll away with it.
             let short =
                 HeightClass::for_height(ui.ctx().content_rect().height()) == HeightClass::Short;
-            ui.add_space(if short { space::M } else { 20.0 });
+            ui.add_space(if short { space::M } else { space::PAGE });
             section::page_card(ui, |ui| {
                 TextField::search("zalor-contacts-search", search)
                     .hint(t("chats.search"))
@@ -683,11 +684,11 @@ pub(crate) fn page(
         .frame(
             egui::Frame::new()
                 .fill(p.surface)
-                .inner_margin(egui::Margin::symmetric(16, 0)),
+                .inner_margin(egui::Margin::symmetric(pad::XL, 0)),
         )
         .show(ui, |ui| {
             ui.horizontal_centered(|ui| {
-                ui.label(egui::RichText::new(icon).size(20.0).color(p.text));
+                ui.label(egui::RichText::new(icon).size(text::LARGE).color(p.text));
                 ui.label(
                     egui::RichText::new(title)
                         .font(theme::semibold(text::TITLE))

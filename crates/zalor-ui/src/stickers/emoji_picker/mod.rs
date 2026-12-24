@@ -20,6 +20,7 @@ use crate::components::icon_button::IconButton;
 use crate::components::text_field::TextField;
 use crate::i18n::t;
 use crate::theme::{palette, semibold};
+use crate::tokens::{radius, text};
 use crate::tokens::{size, space};
 use crate::{components, input_mode, layout};
 use egui::{Align2, Rect, Response, RichText, Sense, Stroke, Ui, vec2};
@@ -221,7 +222,8 @@ fn cell(ui: &mut Ui, key: &str, name: &str, side: f32) -> Response {
     if ui.is_rect_visible(rect) {
         if response.hovered() {
             let p = palette(ui);
-            ui.painter().rect_filled(rect.shrink(1.0), 6.0, p.row_hover);
+            ui.painter()
+                .rect_filled(rect.shrink(1.0), radius::CONTROL, p.row_hover);
         }
         crate::emoji_art::sprite(ui, key, &fallback_of(key), rect, PICTURE);
     }
@@ -352,13 +354,19 @@ fn bar_buttons(ui: &mut Ui, sections: &[usize], active: usize) -> Option<usize> 
         let color = if on { p.primary } else { p.text_secondary };
         let painter = ui.painter();
         if response.hovered() {
-            painter.rect_filled(button.shrink2(vec2(1.0, 3.0)), 6.0, p.row_hover);
+            painter.rect_filled(button.shrink2(vec2(1.0, 3.0)), radius::CONTROL, p.row_hover);
         }
         let center = button.center();
         match bar_icon(*section) {
             BarIcon::Glyph(g) => crate::widgets::thin_glyph(painter, center, g, 22.0, color),
             BarIcon::Text(text) => {
-                painter.text(center, Align2::CENTER_CENTER, text, semibold(21.0), color);
+                painter.text(
+                    center,
+                    Align2::CENTER_CENTER,
+                    text,
+                    semibold(text::LARGE),
+                    color,
+                );
             }
             BarIcon::Drawn(icon) => icons::paint(painter, icon, center, 21.0, color),
         }
@@ -412,25 +420,25 @@ pub fn picker(ui: &mut Ui, state: &mut Picker) -> Option<String> {
                     if searching {
                         let found = search(&state.search);
                         if found.is_empty() {
-                            ui.add_space(12.0);
+                            ui.add_space(space::L);
                             ui.weak(t("emoji.search_none"));
                         }
                         grid(ui, found.iter().map(|e| (*e, "")), &mut picked);
                         return;
                     }
                     let mut heading = |ui: &mut Ui, section: usize| {
-                        ui.add_space(10.0);
+                        ui.add_space(space::M);
                         let p = palette(ui);
                         let r = ui.label(
                             RichText::new(section_title(section))
-                                .font(semibold(13.0))
+                                .font(semibold(text::SMALL))
                                 .color(p.text),
                         );
                         tops.push((section, r.rect.top()));
                         if jump == Some(section) {
                             r.scroll_to_me(Some(egui::Align::TOP));
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(space::S);
                     };
                     if has_recent {
                         heading(ui, RECENT);

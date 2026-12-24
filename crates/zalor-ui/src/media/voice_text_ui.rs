@@ -1,6 +1,7 @@
 //! "Voice to text" on a voice message: the button at the card's top right, and the text (or
 //! its progress) under the card.
 
+use crate::tokens::{radius, text};
 use std::sync::Arc;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Galley, Painter, Pos2, Rect, Sense, Ui, vec2};
@@ -40,7 +41,7 @@ pub(crate) fn layout(
         VoiceText::Failed { retry: false } => (t("voice_text.failed").to_owned(), p.text_secondary),
     };
     let width = width.min(crate::message_log::FILE_CARD_WIDTH);
-    Some(painter.layout(text, theme::regular(14.0), color, width))
+    Some(painter.layout(text, theme::regular(text::BODY), color, width))
 }
 
 /// Whether the voice card of `body` shows the "to text" button.
@@ -121,13 +122,13 @@ pub(crate) fn paint(
         .on_hover_text(t("voice_text.convert"));
     if response.hovered() {
         ui.painter()
-            .rect_filled(button, CornerRadius::same(6), p.row_hover);
+            .rect_filled(button, CornerRadius::same(radius::CONTROL), p.row_hover);
     }
     ui.painter().text(
         button.center(),
         Align2::CENTER_CENTER,
         crate::icons::TEXT_AA,
-        FontId::proportional(16.0),
+        FontId::proportional(size::ICON),
         p.text_secondary,
     );
     if response.clicked() {

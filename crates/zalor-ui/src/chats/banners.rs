@@ -3,8 +3,8 @@
 //! next retry), a stopped client, the last error, and the progress of "sync messages from phone".
 //! They replace the old top status bar.
 
-use crate::clock::Duration;
 use crate::i18n::{t, tf};
+use crate::time_fmt::Duration;
 
 use egui::{Align2, Color32, CornerRadius, FontId, Pos2, Rect, Sense, Ui, vec2};
 use zalor_model::maintenance::MaintenancePhase;
@@ -210,7 +210,7 @@ pub fn show(ui: &mut Ui, state: &State, client_gone: bool) -> Option<BannerActio
         if let Some(a) = draw(ui, &banner) {
             action = Some(a);
         }
-        ui.add_space(6.0);
+        ui.add_space(space::S);
     }
     action
 }
@@ -252,7 +252,7 @@ pub(crate) fn notifications_off(
         close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
     };
     let action = draw(ui, &banner);
-    ui.add_space(6.0);
+    ui.add_space(space::S);
     if action == Some(BannerAction::DismissInfo) {
         ui.ctx().data_mut(|d| d.insert_temp(dismissed_id(), true));
         return None;
@@ -271,13 +271,13 @@ pub(crate) fn sync_suggestion(ui: &mut Ui) -> Option<BannerAction> {
         close: Some((BannerAction::DismissSyncSuggestion, t("common.dismiss"))),
     };
     let action = draw(ui, &banner);
-    ui.add_space(6.0);
+    ui.add_space(space::S);
     action
 }
 
 fn now() -> Timestamp {
-    let ms = crate::clock::SystemTime::now()
-        .duration_since(crate::clock::UNIX_EPOCH)
+    let ms = crate::time_fmt::SystemTime::now()
+        .duration_since(crate::time_fmt::UNIX_EPOCH)
         .map_or(0, |d| d.as_millis());
     Timestamp::from_millis(i64::try_from(ms).unwrap_or(i64::MAX))
 }
@@ -342,7 +342,7 @@ fn draw(ui: &mut Ui, banner: &Banner) -> Option<BannerAction> {
             icon_center,
             Align2::CENTER_CENTER,
             icon,
-            FontId::proportional(15.0),
+            FontId::proportional(text::SUBTITLE),
             fg,
         );
     } else {

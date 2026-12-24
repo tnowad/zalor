@@ -350,7 +350,7 @@ pub(super) mod tests {
             self.rig.app.back_depth(&self.ctx)
         }
 
-        /// Back as `android.rs` and `web_back.rs` do it.
+        /// Back as `platform/android.rs` and `platform/web_back.rs` do it.
         pub(in crate::app) fn back(&mut self) -> Back {
             let back = self.rig.app.back(&self.ctx);
             if back == Back::Escape {
