@@ -535,7 +535,7 @@ fn an_export_holds_the_signed_in_accounts_data_only() {
     settings.sync_handled = ["me".to_owned(), "other".to_owned()].into();
     crate::settings::save(dirs.config.as_ref().unwrap(), &settings).unwrap();
 
-    let files = collect_files(&dirs, "me");
+    let files = collect_files(&dirs, "me").unwrap();
     let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
     let mut own = super::scope::account_files("me").to_vec();
     own.push("settings.json".to_owned());
@@ -544,7 +544,7 @@ fn an_export_holds_the_signed_in_accounts_data_only() {
     let exported: Settings = serde_json::from_slice(&files[3].1).unwrap();
     assert_eq!(exported.app_lock.0.keys().collect::<Vec<_>>(), ["me"]);
     assert_eq!(exported.sync_handled.iter().collect::<Vec<_>>(), ["me"]);
-    assert!(collect_files(&dirs, "../other").is_empty());
+    assert!(collect_files(&dirs, "../other").unwrap().is_empty());
     fs::remove_dir_all(&root).unwrap();
 }
 
@@ -655,5 +655,25 @@ fn restoring_keeps_messages_imported_after_the_backup() {
         .into_keys()
         .collect();
     assert_eq!(chats, ["1", "2"]);
+    let _ = fs::remove_dir_all(&root);
+}
+
+/// A file that is there but cannot be read must not be left out of a "successful" export.
+#[test]
+fn an_export_that_cannot_read_a_file_fails() {
+    let root = temp("unreadable");
+    let (runner, _model, data) = runner_in(&root);
+    // A directory where the drafts file should be: reading it is an error on every system.
+    fs::create_dir_all(data.join("drafts/me.json")).unwrap();
+    let file = root.join("export.zalorbak");
+    runner.start(BackupRequest::Export {
+        path: file.clone(),
+        password: zalor_ui::Password::default(),
+    });
+    assert!(matches!(
+        wait(&runner).outcome,
+        Some(BackupOutcome::Failed(_))
+    ));
+    assert!(!file.exists());
     let _ = fs::remove_dir_all(&root);
 }

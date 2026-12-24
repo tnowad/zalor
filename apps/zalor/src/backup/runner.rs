@@ -262,7 +262,7 @@ impl BackupRunner {
         // Not while a history file is being moved or written.
         let files = {
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-            collect_files(&self.dirs, &uid)
+            collect_files(&self.dirs, &uid)?
         };
         let created = chrono::Utc::now().timestamp_millis();
         let mut archive = write_archive(&files, created)?;

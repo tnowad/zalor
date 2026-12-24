@@ -145,36 +145,43 @@ impl Dirs {
     }
 }
 
-/// Reads from `dirs` the files of account `uid` an archive holds. Missing files are left out.
+/// Reads from `dirs` the files of account `uid` an archive holds. Missing files are left out; a
+/// file that is there and cannot be read is an error, so that no backup is silently incomplete.
 /// Nothing of another account is read, nor the files of earlier versions that name no account.
-pub fn collect_files(dirs: &Dirs, uid: &str) -> Vec<(String, Vec<u8>)> {
+pub fn collect_files(dirs: &Dirs, uid: &str) -> io::Result<Vec<(String, Vec<u8>)>> {
     let mut files = Vec::new();
     if crate::cache::path_for(Path::new(""), uid).is_none() {
-        return files;
+        return Ok(files);
     }
     if let Some(data) = &dirs.data {
-        files.extend(
-            super::scope::account_files(uid)
-                .into_iter()
-                .filter_map(|name| {
-                    let bytes = fs::read(data.join(&name)).ok()?;
-                    Some((name, bytes))
-                }),
-        );
-    }
-    if let Some(config) = &dirs.config
-        && let Ok(bytes) = fs::read(config.join("settings.json"))
-        && let Some(own) = super::scope::own_settings(&bytes, uid)
-    {
-        files.push(("settings.json".to_owned(), own));
+        for name in super::scope::account_files(uid) {
+            if let Some(bytes) = read_if_there(&data.join(&name))? {
+                files.push((name, bytes));
+            }
+        }
     }
     if let Some(config) = &dirs.config {
+        if let Some(bytes) = read_if_there(&config.join("settings.json"))? {
+            let own = super::scope::own_settings(&bytes, uid).ok_or_else(|| {
+                io::Error::new(io::ErrorKind::InvalidData, "settings.json cannot be read")
+            })?;
+            files.push(("settings.json".to_owned(), own));
+        }
         let name = super::scope::prefs_file(uid);
-        if let Ok(bytes) = fs::read(config.join(&name)) {
+        if let Some(bytes) = read_if_there(&config.join(&name))? {
             files.push((name, bytes));
         }
     }
-    files
+    Ok(files)
+}
+
+/// The bytes of `path`; `None` when there is no such file.
+fn read_if_there(path: &Path) -> io::Result<Option<Vec<u8>>> {
+    match fs::read(path) {
+        Ok(bytes) => Ok(Some(bytes)),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
+        Err(e) => Err(io::Error::new(e.kind(), format!("{}: {e}", path.display()))),
+    }
 }
 
 /// Writes unpacked archive files into `dirs`.
@@ -310,7 +317,7 @@ mod tests {
         // Drafts cannot be rebuilt, so they are archived.
         fs::create_dir_all(data.join("drafts")).unwrap();
         fs::write(data.join("drafts/1.json"), b"draft").unwrap();
-        let files = collect_files(&dirs, "1");
+        let files = collect_files(&dirs, "1").unwrap();
         let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
         assert_eq!(names, ["chat-cache/1.json", "drafts/1.json"]);
         let back = read_archive(&write_archive(&files, 1).unwrap()).unwrap();
