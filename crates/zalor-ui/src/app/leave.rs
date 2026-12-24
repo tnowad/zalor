@@ -331,6 +331,22 @@ mod tests {
         assert!(!painted(&mut s), "over a locked app");
     }
 
+    #[test]
+    fn picture_in_picture_keeps_a_hidden_chats_picture_to_itself() {
+        let s = Screen::with_chat(1000.0);
+        let model = s.rig.app.model().clone();
+        let conv = ConvId::new(CONV);
+        let private = |core: &ModelCore| s.rig.app.picture_private(core.state(), &conv);
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        assert!(!private(&model.lock()));
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv.clone()])));
+        assert!(private(&model.lock()));
+    }
+
     /// The click that starts a recording draws no bar in its own frame.
     #[test]
     fn the_frame_that_starts_a_recording_keeps_it() {

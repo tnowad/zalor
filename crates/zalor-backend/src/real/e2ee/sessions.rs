@@ -319,6 +319,9 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
         r
     };
     trust::deliver(&live, None, &[]);
+    if result.is_ok() {
+        super::pending::retry(&live, None, &item.uid_from);
+    }
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };

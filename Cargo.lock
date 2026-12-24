@@ -7833,6 +7833,7 @@ dependencies = [
  "base64 0.22.1",
  "cbc 0.2.1",
  "ctr",
+ "ghash",
  "hkdf",
  "hmac 0.12.1",
  "prost",

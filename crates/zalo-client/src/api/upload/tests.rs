@@ -405,7 +405,7 @@ async fn photo_chunks_match_the_encoded_bytes() {
                 .to_vec(),
         );
     }
-    assert_eq!(body, job.data.to_vec());
+    assert_eq!(body[..], job.data.read(0, job.data.len()).unwrap()[..]);
 }
 
 #[tokio::test(start_paused = true)]

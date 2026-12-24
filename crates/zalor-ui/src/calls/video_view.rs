@@ -71,6 +71,9 @@ pub struct VideoView {
     /// The call is in its own small window ([`crate::calls::pop_out`]).
     popped: bool,
     popped_call: Option<u32>,
+    /// Whether the chat was hidden when the small window was opened: asked for knowing that,
+    /// its picture shows.
+    popped_hidden: Option<bool>,
     fullscreen: bool,
     /// Group calls: one big speaker instead of the grid. 1-1 video: the two side by side.
     alt_view: bool,
@@ -97,6 +100,7 @@ impl Default for VideoView {
             minimized: false,
             popped: false,
             popped_call: None,
+            popped_hidden: None,
             fullscreen: false,
             alt_view: false,
             focus: None,
@@ -135,6 +139,7 @@ impl VideoView {
     pub fn pop_out(&mut self, call: &Call) {
         self.popped = true;
         self.popped_call = call.call_id;
+        self.popped_hidden = None;
     }
 
     /// Whether the small window is what shows the call.
@@ -143,7 +148,7 @@ impl VideoView {
     }
 
     /// The whole screen in picture in picture: the call and nothing else. `private` (the app
-    /// is locked) says neither who nor shows their picture.
+    /// is locked, or the chat is hidden) says neither who nor shows their picture.
     pub fn show_picture_in_picture(
         &mut self,
         ui: &mut Ui,
@@ -180,14 +185,25 @@ impl VideoView {
 
     /// The small window, while the call is popped out. Returns what was asked there;
     /// [`PopOut::Close`] asks for the main window back.
-    pub fn show_pop_out(&mut self, ctx: &egui::Context, call: &Call, now: Timestamp) -> PopOut {
+    /// `hidden` is whether the call's chat is hidden.
+    pub fn show_pop_out(
+        &mut self,
+        ctx: &egui::Context,
+        call: &Call,
+        now: Timestamp,
+        hidden: bool,
+    ) -> PopOut {
         if !self.popped || call.phase == CallPhase::Incoming {
             return PopOut::Stay;
         }
         if !self.minimized {
             self.leave_window(ctx);
         }
-        let out = pop_out::show(ctx, call, now, self.small_picture(call));
+        let opened_hidden = *self.popped_hidden.get_or_insert(hidden);
+        let picture = (!hidden || opened_hidden)
+            .then(|| self.small_picture(call))
+            .flatten();
+        let out = pop_out::show(ctx, call, now, picture);
         if matches!(out, PopOut::Close) {
             self.popped = false;
             self.minimized = false;
@@ -1032,4 +1048,64 @@ mod tests {
     }
 
     use egui::Pos2;
+
+    #[test]
+    fn a_hidden_chats_picture_shows_only_in_a_window_opened_knowing_it() {
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        theme::apply(&ctx);
+        ctx.set_embed_viewports(false);
+        let texture = ctx.load_texture(
+            "peer",
+            ColorImage::filled([4, 4], Color32::WHITE),
+            TextureOptions::default(),
+        );
+        let id = texture.id();
+        let mut view = VideoView::default();
+        view.remote.handle = Some(texture);
+        let call = Call {
+            call_id: Some(5),
+            conv: zalor_model::ConvId::new("a"),
+            peer: zalor_model::UserId::new("bob"),
+            peer_name: "Bob".into(),
+            outgoing: true,
+            video: true,
+            phase: CallPhase::Connected,
+            connected_at: None,
+            muted: false,
+            peer_muted: false,
+            camera_on: true,
+            peer_camera_on: true,
+            held: false,
+            peer_held: false,
+            link: CallLink::default(),
+            sharing: false,
+            group: None,
+        };
+        let drawn = |draw: &mut dyn FnMut(&mut Ui)| {
+            let mut out = ctx.run_ui(egui::RawInput::default(), |ui| draw(ui));
+            out.textures_delta.clear();
+            out.shapes.iter().any(|s| s.shape.texture_id() == id)
+        };
+        let now = Timestamp(0);
+        for (private, shows) in [(false, true), (true, false)] {
+            assert_eq!(
+                drawn(&mut |ui| view.show_picture_in_picture(ui, &call, now, private)),
+                shows
+            );
+        }
+        // Opened, then the chat is hidden: the picture goes. Opened from the hidden chat's
+        // call: it is there.
+        for (frames, shows) in [([false, true], false), ([true, true], true)] {
+            view.pop_out(&call);
+            let mut last = false;
+            for hidden in frames {
+                last = drawn(&mut |ui| {
+                    let ctx = ui.ctx().clone();
+                    view.show_pop_out(&ctx, &call, now, hidden);
+                });
+            }
+            assert_eq!(last, shows, "{frames:?}");
+        }
+    }
 }

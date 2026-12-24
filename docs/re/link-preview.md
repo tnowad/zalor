@@ -47,7 +47,7 @@ Nothing here was captured live: every request shape is read from the bundle (**u
      toId, clientId, mentionInfo ("")`.
    - group: `POST {group}/api/group/sendlink` (11193): same base keys then `grid, clientId, mentionInfo (JSON of the
      text's mentions), imei`.
-   - E2EE 1-1 uses `/api/e2ee/pc/message/link` (16002, signal-encrypted); not implemented (zalor sends the text).
+   - Encrypted chats use `/api/e2ee/pc/{message,group}/link` (16002 / 16102) with the card's fields encrypted (docs/re/e2ee.md §5.6), unverified.
 7. **How a sent link looks**: the server's message is `chat.recommended` / `recommened.link` with
    `{title: <the msg text>, description: <desc>, href, thumb, params: JSON {mediaTitle: <title>, src, type, ...}}`
    (seen in the cached history, `~/.local/share/zalor/history`). PC's card shows `params.mediaTitle` as title,

@@ -13,6 +13,13 @@
 //! | voice (`chat.voice`) | the key in `content.href`, `content.params`, `reference.data` |
 //! | video (`chat.video.msg`) | the key in `content.href`, `content.params`, the key in `content.thumb`, `content.title`, `reference.data` |
 //!
+//! | link (`chat.recommended`, `recommened.link`) | `content.href`, `params`, `title`, `thumb` (its key when it has one), `description`, `type`, `mentions[].gUid`, `reference.data` |
+//! | OA card / sticker set (`recommened.vip`, `recommened.stickerset`) | `content.title`, `thumb`, `href`, `description`, `reference.data` |
+//! | contact card (`chat.recommended`, other actions) | `content.title`, `thumb`, `description`, `href`, `reference.data` |
+//! | GIF (`chat.gif`) | `content.href`, `params`, `title`, `thumb`, `description`, `type`, `reference.data` |
+//! | location (`chat.location.new`) | `content.description`, `params`, `title`, `reference.data` |
+//! | doodle (`chat.doodle`) | the key in `content.href`, `content.params`, `reference.data` |
+//!
 //! "The key in" a URL is the value of its `e2esession` parameter ([`crate::media::key_param`]).
 //! `gUid` and `gOwnerId` decrypt to *global* user ids, which the server maps to the
 //! viewer's ids with `/api/gid/decrypt` ([`DecryptedMessage::global_ids`]).
@@ -119,7 +126,7 @@ pub fn decrypt_message(
                 c.insert("extInfo".into(), Value::String(v.to_string()));
             }
         }
-        "chat.voice" => {
+        "chat.voice" | "chat.doodle" => {
             let c = content_obj(o)?;
             url_key(c.entry("href").or_insert(Value::Null), &mut dec)?;
             field(c.entry("params").or_insert(Value::Null), &mut dec)?;
@@ -130,6 +137,53 @@ pub fn decrypt_message(
             field(c.entry("params").or_insert(Value::Null), &mut dec)?;
             url_key(c.entry("thumb").or_insert(Value::Null), &mut dec)?;
             field(c.entry("title").or_insert(Value::Null), &mut dec)?;
+        }
+        "chat.gif" => {
+            let c = content_obj(o)?;
+            for k in ["href", "params", "title", "thumb", "description", "type"] {
+                uri_field(c.entry(k).or_insert(Value::Null), &mut dec)?;
+            }
+        }
+        "chat.recommended" | "chat.link" => {
+            let c = content_obj(o)?;
+            let action = c.get("action").and_then(Value::as_str).unwrap_or("");
+            if action == "recommened.link" || msg_type == "chat.link" {
+                for k in ["href", "params", "title"] {
+                    uri_field(c.entry(k).or_insert(Value::Null), &mut dec)?;
+                }
+                let thumb = c.entry("thumb").or_insert(Value::Null);
+                if thumb
+                    .as_str()
+                    .is_some_and(|u| media::key_param(u).is_some())
+                {
+                    url_key(thumb, &mut dec)?;
+                } else {
+                    uri_field(thumb, &mut dec)?;
+                }
+                for k in ["description", "type"] {
+                    uri_field(c.entry(k).or_insert(Value::Null), &mut dec)?;
+                }
+                mentions(o, &mut dec, &mut out)?;
+            } else if matches!(
+                action,
+                "recommened.user" | "recommend.user" | "recommened.vip" | "recommened.stickerset"
+            ) {
+                // Other actions (call logs among them) are the server's own, not ciphertext.
+                let keys = if matches!(action, "recommened.vip" | "recommened.stickerset") {
+                    ["title", "thumb", "href", "description"]
+                } else {
+                    ["title", "thumb", "description", "href"]
+                };
+                for k in keys {
+                    field(c.entry(k).or_insert(Value::Null), &mut dec)?;
+                }
+            }
+        }
+        "chat.location.new" => {
+            let c = content_obj(o)?;
+            for k in ["description", "params", "title"] {
+                field(c.entry(k).or_insert(Value::Null), &mut dec)?;
+            }
         }
         _ => {
             // Text, plain or formatted.
@@ -170,6 +224,10 @@ pub fn decrypt_message(
             mentions(o, &mut dec, &mut out)?;
         }
     }
+    // The entries made above for fields the message does not have.
+    if let Some(Value::Object(c)) = o.get_mut("content") {
+        c.retain(|_, v| !v.is_null());
+    }
     if let Some(Value::Object(r)) = o.get_mut("reference") {
         field(r.entry("data").or_insert(Value::Null), &mut dec)?;
     }
@@ -177,8 +235,7 @@ pub fn decrypt_message(
 }
 
 /// Whether the fields of `msg_type` that must be ciphertexts are known from Zalo PC
-/// (`docs/re/e2ee.md` §5.5). For other kinds (links, cards, GIFs, locations, recalls) nothing is
-/// claimed either way.
+/// (`docs/re/e2ee.md` §5.5). For other kinds (recalls) nothing is claimed either way.
 pub fn is_checked_kind(msg_type: &str) -> bool {
     matches!(
         msg_type,
@@ -189,6 +246,10 @@ pub fn is_checked_kind(msg_type: &str) -> bool {
             | "chat.voice"
             | "chat.video.msg"
             | "chat.sticker"
+            | "chat.gif"
+            | "chat.recommended"
+            | "chat.location.new"
+            | "chat.doodle"
     )
 }
 
@@ -198,7 +259,8 @@ pub fn is_checked_kind(msg_type: &str) -> bool {
 fn shows_plaintext(msg: &Value, msg_type: &str) -> bool {
     let c = &msg["content"];
     match msg_type {
-        "chat.photo" | "chat.photo.2" | "share.file" | "chat.voice" | "chat.video.msg" => c["href"]
+        "chat.photo" | "chat.photo.2" | "share.file" | "chat.voice" | "chat.video.msg"
+        | "chat.doodle" => c["href"]
             .as_str()
             .is_some_and(|url| !url.is_empty() && media::key_param(url).is_none_or(str::is_empty)),
         "chat.sticker" => c["id"].as_i64().is_some_and(|id| id != 0),
@@ -330,18 +392,62 @@ mod tests {
         assert!(clear(
             json!({"msgType": "chat.sticker", "content": {"id": 5, "catId": 6}})
         ));
-        // Which fields of these are ciphertexts is not known.
-        for kind in [
-            "chat.gif",
-            "chat.recommended",
-            "chat.location.new",
-            "chat.undo",
-        ] {
-            assert!(!is_checked_kind(kind));
-            assert!(!clear(
-                json!({"msgType": kind, "content": {"href": "https://f/a", "title": "X:t"}})
-            ));
+        // A field that is not a ciphertext does not decrypt: the message is never shown.
+        for kind in ["chat.gif", "chat.recommended", "chat.location.new"] {
+            assert!(is_checked_kind(kind));
+            let mut m = json!({"msgType": kind,
+                "content": {"title": "plain", "action": "recommened.user"}});
+            assert!(decrypt_message(&mut m, dec).is_err());
         }
+        // Which fields of a recall are ciphertexts is not known.
+        assert!(!is_checked_kind("chat.undo"));
+        assert!(!clear(
+            json!({"msgType": "chat.undo", "content": {"href": "https://f/a", "title": "X:t"}})
+        ));
+    }
+
+    #[test]
+    fn links_cards_gifs_and_places() {
+        let read = |mut m: Value| {
+            decrypt_message(&mut m, dec).unwrap();
+            m["content"].clone()
+        };
+        let link = read(
+            json!({"msgType": "chat.recommended", "content": {"action": "recommened.link",
+            "href": "X:https://a", "params": "X:{}", "title": "X:T", "thumb": "X:https://t",
+            "description": ""}}),
+        );
+        assert_eq!(
+            link,
+            json!({"action": "recommened.link", "href": "https://a", "params": "{}", "title": "T",
+                   "thumb": "https://t", "description": ""})
+        );
+        let card = read(
+            json!({"msgType": "chat.recommended", "content": {"action": "recommened.user",
+            "title": "X:An", "thumb": "X:https://av", "description": "X:{}", "href": "X:https://z"}}),
+        );
+        assert_eq!(card["title"], "An");
+        assert_eq!(card["href"], "https://z");
+        let gif = read(
+            json!({"msgType": "chat.gif", "content": {"href": "X:https://g",
+            "thumb": "X:https://s", "params": "X:{}"}}),
+        );
+        assert_eq!(gif["href"], "https://g");
+        let place = read(json!({"msgType": "chat.location.new", "content": {
+            "description": "X:d", "title": "X:t", "params": "X:{}"}}));
+        assert_eq!(
+            (place["title"].as_str(), place["description"].as_str()),
+            (Some("t"), Some("d"))
+        );
+    }
+
+    #[test]
+    fn a_call_log_is_left_as_it_is() {
+        let mut m = json!({"msgType": "chat.recommended",
+            "content": {"action": "recommened.misscall", "params": "{\"calltype\":1}"}});
+        let before = m.clone();
+        decrypt_message(&mut m, dec).unwrap();
+        assert_eq!(m, before);
     }
 
     #[test]

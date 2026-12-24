@@ -136,9 +136,13 @@ zalo_redact::redacted_debug!(
 /// (`send_text`, `open_conversation`, ...) that return the [`Command`]s to dispatch. The desktop
 /// app keeps it behind a mutex shared by its model thread (which applies events) and the UI.
 #[derive(Clone, Default)]
+#[allow(clippy::struct_excessive_bools)] // unrelated facts, not one state
 pub struct State {
     session: Session,
     connection: ConnectionState,
+    /// Whether the client has said anything about the connection: until then, "offline" is
+    /// only where it starts.
+    connection_reported: bool,
     conversations: HashMap<ConvId, Conversation>,
     order: Vec<ConvId>,
     pub(crate) windows: HashMap<ConvId, MessageWindow>,
@@ -214,6 +218,8 @@ pub struct State {
     /// What a retry of an own send needs that the message does not keep.
     pending_quotes: HashMap<LocalId, Quote>,
     pending_stickers: HashMap<LocalId, (StickerInfo, crate::sticker::StickerSource)>,
+    /// The attachment sends not yet acknowledged, one item each.
+    pending_sends: HashMap<LocalId, crate::attach::AttachCommand>,
     /// The composers' link previews and what a retry of a link message needs.
     link_previews: crate::link_preview::LinkPreviews,
     /// The GIF tab's lists and what a retry of a GIF message needs.
@@ -311,6 +317,11 @@ impl State {
 
     pub fn connection(&self) -> ConnectionState {
         self.connection
+    }
+
+    /// Whether [`Self::connection`] is what the client found, not just where it starts.
+    pub fn connection_reported(&self) -> bool {
+        self.connection_reported
     }
 
     /// Conversations in chat-list order: pinned first, then by last activity, newest first.
