@@ -139,7 +139,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Recalled message line — ✅ — "Message recalled" — — `chat.undo`
 - [x] To-do message line — ✅ — a card with the task, its status, due time and assignees; a live line updates the board — — `chat.todo` (actions `todo.create/update/delete/remind/ding`); docs/re/todo.md
 - [x] E-card, Official Account templates (list, header, button), zinstant widget cards — ✅ — `template_card`, `widget_card` — — `chat.ecard`, `chat.list.action`, `chat.webcontent(.v2)`
-- [ ] Birthday e-card with greeting action — 🟡 — "Today is X's birthday" line only — S — STR_ECARD_BIRTHDAY_TODAY; Modal EVENT_ECARD @12652996
+- [x] Birthday e-card with greeting action — ✅ — "Today is X's birthday" card with "Send a birthday sticker", which opens the sticker panel; the PC's suggested birthday stickers and card designs (its EVENT_ECARD modal) come from an unmapped service and are not offered — — STR_ECARD_BIRTHDAY_TODAY; Modal EVENT_ECARD @12652996
 - [x] Unsupported message fallback line — ✅ — — — `Unsupported{msg_type}`
 - [ ] Forwarded label on forwarded messages — ⛔ — the bundle carries no forwarded flag on received messages — — docs/re/message-types.md
 - [ ] Edited label — ⛔ — Zalo PC has no message edit and no flag — — docs/re/message-actions.md §3

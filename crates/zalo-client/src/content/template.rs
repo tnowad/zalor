@@ -42,6 +42,9 @@ pub struct Template {
     pub preview: String,
     /// A widget's layout document (`params.item.data_url`); empty for other templates.
     pub data_url: String,
+    /// A birthday e-card (`type` 1): whose birthday (`params.descInfo[0].uid`), empty when the
+    /// card does not name them.
+    pub birthday: Option<String>,
 }
 
 impl Template {
@@ -54,6 +57,7 @@ impl Template {
             avatar: String::new(),
             preview: String::new(),
             data_url: String::new(),
+            birthday: None,
         }
     }
 
@@ -141,6 +145,10 @@ pub fn ecard(content: &Value, params: &Value) -> Template {
     t.avatar = pic(web(s(content, "thumb")));
     t.buttons = buttons(params.get("actions"), &["name", "actionLabel"]);
     t.preview = s(params, "previewTxt");
+    if s(content, "type") == "1" {
+        let who = params.get("descInfo").and_then(|d| d.get(0));
+        t.birthday = Some(who.map(|w| s(w, "uid")).unwrap_or_default());
+    }
     t
 }
 

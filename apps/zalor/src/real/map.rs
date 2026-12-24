@@ -4,6 +4,7 @@
 //! ids, which come from different number spaces, never collide in the model.
 
 use std::time::{SystemTime, UNIX_EPOCH};
+use zalor_ui::i18n::{t as translate, tf};
 
 use base64::Engine as _;
 use zalo_client::api::pins::{Topic, TopicParams};
@@ -287,13 +288,43 @@ pub fn body_named(m: &GroupMsg, mine: bool, names: content::Names<'_>) -> Messag
         }),
         Content::Todo(t) => MessageBody::Todo(t),
         Content::Task { action, item } => task_body(action, &item, &own),
-        Content::Template(t) => MessageBody::Template(Box::new(template(t))),
+        Content::Template(t) => {
+            MessageBody::Template(Box::new(template(birthday(m, mine, t, &own))))
+        }
         Content::Notice(t) => MessageBody::Notice(t),
         Content::Recalled => MessageBody::Recalled,
         Content::Unsupported { msg_type } => MessageBody::Unsupported { msg_type },
     };
     mark(&mut body, urgency);
     body
+}
+
+/// A birthday e-card says whose birthday it is and offers to greet them (PC
+/// `STR_ECARD_BIRTHDAY_TODAY`). In a 1-1 chat the card is about the other side.
+fn birthday(
+    m: &GroupMsg,
+    mine: bool,
+    mut t: zalo_client::content::Template,
+    names: content::Names<'_>,
+) -> zalo_client::content::Template {
+    let Some(uid) = t.birthday.clone() else {
+        return t;
+    };
+    let uid = if !uid.is_empty() {
+        uid
+    } else if mine {
+        m.id_to.to_string()
+    } else {
+        m.uid_from.to_string()
+    };
+    if let (Some(name), Some(header)) = (names(&uid), t.header.as_mut()) {
+        header.title = tf("birthday.today", &[("name", &name)]);
+    }
+    t.buttons = vec![zalo_client::content::TemplateButton {
+        label: translate("birthday.send").to_owned(),
+        url: zalor_ui::GREET_URL.to_owned(),
+    }];
+    t
 }
 
 /// A parsed template as the model's.
@@ -868,5 +899,26 @@ mod tests {
         assert_eq!(terminal_text(&TerminalReason::Shutdown), None);
         assert_eq!(reaction_emoji("/-heart", Some(5)).as_deref(), Some("❤"));
         assert_eq!(reaction_emoji("", Some(-1)), None);
+    }
+}
+
+#[cfg(test)]
+mod birthday_tests {
+    use super::*;
+
+    #[test]
+    fn a_birthday_card_names_who_and_offers_a_greeting() {
+        let m: GroupMsg = from_value_lenient(serde_json::json!({
+            "msgType": "chat.ecard", "uidFrom": "0", "idTo": "g",
+            "content": {"type": 1, "title": "x", "params": {"descInfo": [{"uid": "7"}]}}
+        }))
+        .unwrap_or_default();
+        let MessageBody::Template(t) =
+            body_named(&m, false, &|u| (u == "7").then(|| "Lan".to_owned()))
+        else {
+            panic!("a card");
+        };
+        assert!(t.header.is_some_and(|h| h.title.contains("Lan")));
+        assert_eq!(t.buttons[0].url.as_deref(), Some(zalor_ui::GREET_URL));
     }
 }

@@ -1484,3 +1484,5 @@ vanish.deleted = [Tin nhắn đã tự xóa]
 chat.last_pos = Trở lại vị trí rời hội thoại
 urgency.urgent = Khẩn cấp
 urgency.important = Quan trọng
+birthday.today = Hôm nay là sinh nhật của {name}
+birthday.send = Gửi sticker chúc mừng sinh nhật

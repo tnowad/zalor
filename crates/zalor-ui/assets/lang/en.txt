@@ -1484,3 +1484,5 @@ vanish.deleted = [Message was deleted]
 chat.last_pos = Pick up where you left off
 urgency.urgent = Urgent
 urgency.important = Important
+birthday.today = Today is {name}'s birthday
+birthday.send = Send a birthday sticker

@@ -941,6 +941,11 @@ fn toolbar(
             if button.clicked() {
                 picker.tab = crate::emoji_picker::Tab::Sticker;
             }
+            // A birthday card's "Send a greeting" asks for the sticker panel.
+            if crate::template_card::take_greet(ui.ctx()) {
+                picker.tab = crate::emoji_picker::Tab::Sticker;
+                egui::Popup::open_id(ui.ctx(), egui::Popup::default_response_id(&button));
+            }
             egui::Popup::menu(&button)
                 .close_behavior(egui::PopupCloseBehavior::CloseOnClickOutside)
                 .align(egui::RectAlign::TOP_START)
