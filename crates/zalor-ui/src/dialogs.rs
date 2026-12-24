@@ -5,6 +5,7 @@ use crate::components::button::Button;
 use crate::components::dropdown::Dropdown;
 use crate::components::icon_button::IconButton;
 use crate::components::list_row::ListRow;
+use crate::components::scroll::finger_scroll;
 use crate::components::section::card;
 use crate::components::{loading, switch};
 use crate::i18n::{t, tf};
@@ -456,7 +457,7 @@ fn settings(
     };
     let mut body = ui.new_child(egui::UiBuilder::new().max_rect(body_area));
     body.spacing_mut().item_spacing.y = 8.0;
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-settings-body")
         .auto_shrink([false, false])
         .show(&mut body, |body| match page {
@@ -488,6 +489,7 @@ fn settings(
             }
             Page::About => about(body),
         });
+    finger_scroll(&body, &scrolled);
 }
 
 /// The choice of page: a column of rows beside the page, or a dropdown above it.
@@ -506,7 +508,7 @@ fn nav(ui: &mut Ui, side: Rect, stacked: bool, page: &mut Page) {
         return;
     }
     nav.spacing_mut().item_spacing.y = 0.0;
-    egui::ScrollArea::vertical()
+    let scrolled = egui::ScrollArea::vertical()
         .id_salt("zalor-settings-nav")
         .show(&mut nav, |ui| {
             for (target, icon, label) in pages() {
@@ -517,6 +519,7 @@ fn nav(ui: &mut Ui, side: Rect, stacked: bool, page: &mut Page) {
                 }
             }
         });
+    finger_scroll(&nav, &scrolled);
 }
 
 /// The UI zoom: smaller, the percentage (click resets), larger. Ctrl +, Ctrl - and Ctrl 0 do

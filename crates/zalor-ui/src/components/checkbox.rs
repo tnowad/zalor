@@ -107,7 +107,8 @@ impl Mark<'_> {
         let width = if row {
             ui.available_width()
         } else if title.is_some() {
-            MARK + gap + title_size.x
+            // A one-letter label is narrower than a finger.
+            (MARK + gap + title_size.x).max(input_mode::target(ui.ctx(), 0.0))
         } else {
             input_mode::target(ui.ctx(), MARK)
         };
