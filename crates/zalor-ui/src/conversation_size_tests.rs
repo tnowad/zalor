@@ -9,6 +9,7 @@ use zalor_model::{
 use super::{Chrome, ConversationAction, ConversationView};
 use crate::i18n::t;
 use crate::input_mode::{self, InputMode};
+use crate::snapshot_tests::{Canvas, Textures};
 use crate::{icons, layout};
 
 const SIZES: [(f32, f32); 5] = [
@@ -28,6 +29,7 @@ struct Screen {
     touch: bool,
     actions: Vec<ConversationAction>,
     last: Vec<egui::epaint::ClippedShape>,
+    textures: Textures,
 }
 
 impl Screen {
@@ -80,6 +82,7 @@ impl Screen {
             touch,
             actions: Vec::new(),
             last: Vec::new(),
+            textures: Textures::default(),
         };
         screen.frames(4);
         screen
@@ -101,8 +104,27 @@ impl Screen {
         let mut out = self.ctx.run_ui(input, |ui| {
             actions.extend(view.show(ui, state, conv, chrome));
         });
+        self.textures.apply(
+            out.textures_delta
+                .set
+                .iter()
+                .map(|(id, ds)| (id, ds.as_slice())),
+        );
         out.textures_delta.clear();
         self.last = out.shapes;
+    }
+
+    /// Writes the last frame to `ZALOR_SNAPSHOT_DIR`, when that is set.
+    fn save(&self, name: &str) {
+        let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
+            return;
+        };
+        #[expect(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let size = [self.size.x as usize, self.size.y as usize];
+        let mut canvas = Canvas::new(size, crate::theme::palette_of(false).surface);
+        canvas.draw(&self.ctx.tessellate(self.last.clone(), 1.0), &self.textures);
+        let name = format!("{name}-{}x{}.png", size[0], size[1]);
+        canvas.save(&std::path::Path::new(&dir).join(name));
     }
 
     fn frames(&mut self, n: usize) {
@@ -296,5 +318,50 @@ fn the_emoji_panel_fits_the_window() {
             // The bottom bar of the emoji tab is on screen too.
             screen.on_screen("Z");
         }
+    }
+}
+
+/// Pictures of the screen and its menus under a finger, for looking at them.
+#[test]
+fn snapshot_phone_conversation() {
+    if std::env::var_os("ZALOR_SNAPSHOT_DIR").is_none() {
+        return;
+    }
+    for size in SIZES {
+        let mut screen = Screen::new(size, size.0 < 1000.0, true);
+        screen.save("conv");
+        if let Some(at) = screen.find(icons::SMILEY) {
+            screen.press(at.center());
+            screen.frames(8);
+            screen.save("conv-emoji");
+        }
+    }
+    for size in [(320.0, 568.0), (360.0, 800.0), (800.0, 360.0)] {
+        let mut screen = Screen::new(size, true, true);
+        screen.open_menu_holding(false);
+        screen.save("conv-more");
+        let mut screen = Screen::new(size, true, true);
+        if screen
+            .texts()
+            .iter()
+            .any(|(t, r)| t == icons::DOTS_THREE && r.center().y < 70.0)
+        {
+            screen.open_menu_holding(true);
+            screen.save("conv-header-more");
+        }
+        let mut screen = Screen::new(size, true, true);
+        screen.view.toggle_search();
+        screen.frames(4);
+        screen.save("conv-search");
+        let mut screen = Screen::new(size, true, false);
+        screen.open_menu_holding(false);
+        if let Some(at) = screen.find(t("composer.format_text")) {
+            screen.press(at.center());
+        } else {
+            screen.press(Pos2::new(1.0, 1.0));
+            let at = screen.on_screen(icons::TEXT_AA);
+            screen.press(at);
+        }
+        screen.save("conv-format");
     }
 }
