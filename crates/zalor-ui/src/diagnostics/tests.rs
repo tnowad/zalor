@@ -89,7 +89,9 @@ fn the_newer_log_lines_store_nothing_of_their_values() {
         for stored in [
             line(format_args!("a catalog change failed: {secret}")),
             line(format_args!("a product photo upload failed: {secret}")),
-            line(format_args!("a realtime event could not be handled: {secret}")),
+            line(format_args!(
+                "a realtime event could not be handled: {secret}"
+            )),
             line(format_args!("call: cannot open a UDP socket: {secret}")),
             line(format_args!("call check: microphone: {secret}")),
             line(format_args!("cannot write the vCard file: {secret}")),

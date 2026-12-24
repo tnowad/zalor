@@ -666,6 +666,18 @@ impl UiApp {
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
     }
 
+    /// The crash offer and "What's new", over the main window only.
+    fn main_notices(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        // Not over an open chat's composer, a dialog or a call.
+        let busy = self.dialog.is_some()
+            || core.state().active().is_some()
+            || core.state().call().is_some();
+        if let Some(view) = self.notices.over_main(ctx, busy) {
+            crate::diagnostics::page::open(ctx, view);
+            self.dialog = Some(Dialog::Settings(Page::Help));
+        }
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -702,14 +714,7 @@ impl UiApp {
             // What the main window just opened may be a chat that has its own.
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
-            // Not over an open chat's composer, a dialog or a call.
-            let busy = self.dialog.is_some()
-                || core.state().active().is_some()
-                || core.state().call().is_some();
-            if let Some(view) = self.notices.over_main(ui.ctx(), busy) {
-                crate::diagnostics::page::open(ui.ctx(), view);
-                self.dialog = Some(Dialog::Settings(Page::Help));
-            }
+            self.main_notices(ui.ctx(), &core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
