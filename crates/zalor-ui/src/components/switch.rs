@@ -164,6 +164,7 @@ pub fn setting(
     let mut response = Switch::new(id, *value)
         .enabled(enabled)
         .show_row(ui, label, hint);
+    crate::settings_search::scroll_here(ui.ctx(), label, &response);
     if response.clicked() {
         *value = !*value;
         response.mark_changed();

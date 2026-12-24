@@ -99,6 +99,7 @@ fn body(
     requests: &mut Vec<Request>,
 ) -> Option<GifItem> {
     search_row(ui, state, me, requests);
+    crate::e2ee::search_line(ui);
     let gifs = state.gifs();
     let (title, feed) = match gifs.search() {
         Some((_, feed)) => (None, feed),

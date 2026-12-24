@@ -218,7 +218,7 @@ fn menu_list(
     }
     if reactable
         && !blocked
-        && state.e2ee(conv).is_none()
+        && state.may_look_up(conv)
         && m.body
             .text()
             .is_some_and(|text| zalor_model::translate::detect(text).is_some())

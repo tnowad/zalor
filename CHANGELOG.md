@@ -88,6 +88,10 @@
 - A forwarded caption that fails is retried on its own, without sending the photo or video again.
 - Saving a file of an encrypted chat no longer leaves a partly decrypted hidden file in your
   folder after a crash: it is removed at the next start.
+- Nothing you type in an encrypted chat leaves your computer before you send it: no preview is
+  looked up for a typed link, stickers are suggested only from what is already here, and the
+  sticker and GIF search panels say that a search goes to Zalo. The same holds while it is not
+  yet known whether a chat is encrypted.
 ### Export
 - Recalled and deleted-for-me messages are also taken out of the history synced from the
   phone, so they do not come back after a restart or in an export.
@@ -102,6 +106,26 @@
 - CLI: `chats` and `history` now read what is on this device and connect only with `--online`.
   `chats --json` and `history --json` print zalor's own documented shape, no longer the
   server's answer.
+
+### Help and first start
+- Settings, Help, Diagnostics: self-checks (key protection, writable folders, notifications,
+  microphone, camera, background delivery, battery limits) and a report saved as one text file you
+  can read before sharing. It holds no message text, names, numbers, ids, addresses or file names
+  (your own notes on the live checks are included, with numbers and addresses masked), and zalor
+  never sends it.
+- A small log is kept on this device, also on Android, private to you and removed at sign-out. A
+  detailed level turns itself off after a day.
+- After a crash, the next start offers once to show where it happened.
+- The checks to do with a real account are a guided page under Diagnostics.
+- A welcome before the first sign-in, in Vietnamese or English, with the risks.
+- Search in Settings, in Vietnamese or English, with or without accents.
+- The start-up and tray settings are no longer shown on Android or the web, where they did
+  nothing.
+- Android: the checks in Settings > Calls wait for the system's permission question and go on
+  when you allow it. A call without the microphone says so, with a way to the system settings,
+  does not ask again when the sound devices reopen, and uses the microphone once it is allowed.
+- The sign-in screens and the lock are drawn in your accent colour from the start.
+- "What's new" after an update.
 
 ### Reliability
 - A recalled, deleted or disappeared message no longer stays in its notification or bubble.

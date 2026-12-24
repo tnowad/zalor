@@ -364,3 +364,73 @@ fn a_link_still_asks_with_a_chat_in_its_own_window() {
     );
     assert!(!matches!(bench.app.section, Section::Contacts));
 }
+
+/// Every line of text in a pass.
+fn texts(output: &egui::FullOutput) -> Vec<String> {
+    fn walk(shape: &egui::Shape, out: &mut Vec<String>) {
+        match shape {
+            egui::Shape::Text(text) => out.push(text.galley.text().to_owned()),
+            egui::Shape::Vec(shapes) => shapes.iter().for_each(|s| walk(s, out)),
+            _ => {}
+        }
+    }
+    let mut out = Vec::new();
+    output.shapes.iter().for_each(|s| walk(&s.shape, &mut out));
+    out
+}
+
+/// The crash offer and "What's new" are the main window's: a chat's own window, a real second
+/// one here, draws neither.
+#[test]
+fn a_chats_own_window_shows_no_offer() {
+    use std::cell::RefCell;
+    use std::rc::Rc;
+
+    use crate::diagnostics::{crash, save_in, welcome};
+    use crate::i18n::t;
+
+    for (name, offered) in [("crash", t("crash.title")), ("news", t("whatsnew.text"))] {
+        let dir = std::env::temp_dir().join(format!("zalor-popout-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).expect("a folder");
+        save_in(&dir, welcome::WELCOMED, "1");
+        if name == "crash" {
+            save_in(&dir, welcome::SEEN_VERSION, welcome::release());
+            crash::record(&dir, true, &crash::describe("main", None, "boom", ""));
+            crash::keep_previous(&dir);
+        } else {
+            save_in(&dir, welcome::SEEN_VERSION, "0.0.1");
+        }
+        let (model, _commands) = model_with(20);
+        model
+            .lock()
+            .apply(ClientEvent::List(ListEvent::HiddenSet(Vec::new())));
+        let mut bench = Bench::new(model, egui::vec2(1280.0, 800.0));
+        bench.app.keep_marks_in(dir.clone());
+        let in_window = Rc::new(RefCell::new(Vec::new()));
+        let seen = Rc::clone(&in_window);
+        bench.ctx.set_embed_viewports(false);
+        egui::Context::set_immediate_viewport_renderer(move |ctx, mut viewport| {
+            let id = viewport.ids.this;
+            let input = egui::RawInput {
+                viewport_id: id,
+                viewports: std::iter::once((id, egui::ViewportInfo::default())).collect(),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(520.0, 680.0),
+                )),
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| (viewport.viewport_ui_cb)(ui));
+            output.textures_delta.clear();
+            seen.borrow_mut().extend(texts(&output));
+        });
+        pop_out(&mut bench, &big_conv());
+        // The chat left the main window, so nothing keeps the offer back there.
+        let main = texts(&bench.run(Vec::new()).0);
+        assert!(main.iter().any(|l| l == offered), "{name}: {main:?}");
+        let window = in_window.borrow();
+        assert!(!window.is_empty(), "the second window was drawn");
+        assert!(!window.iter().any(|l| l == offered), "{name}: {window:?}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+}

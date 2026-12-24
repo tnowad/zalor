@@ -853,7 +853,8 @@ fn composing_a_link_makes_no_request_to_its_own_host() {
         h.http
             .requests_to(&url::<zalo_client::api::link::ParseLink>())
             .len(),
-        2 * links.len()
+        links.len(),
+        "the encrypted chat asks nothing at all"
     );
     let downloads = h.http.downloads();
     assert!(

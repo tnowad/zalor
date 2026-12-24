@@ -92,6 +92,19 @@ pub(super) fn call_int(method: &str) -> Result<i32, String> {
     })
 }
 
+/// `MediaBridge.permissionAccess`.
+pub(super) fn call_permission(device: i32, ask: bool) -> Result<i32, String> {
+    with(|env, bridge| {
+        env.call_method(
+            bridge,
+            jni_str!("permissionAccess"),
+            jni_sig!((jint, jboolean) -> jint),
+            &[JValue::Int(device), JValue::Bool(ask)],
+        )?
+        .i()
+    })
+}
+
 /// Calls a method that takes a session and returns nothing.
 pub(super) fn call_with_session(method: &str, session: i64) -> Result<(), String> {
     with(|env, bridge| {

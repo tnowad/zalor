@@ -721,6 +721,11 @@ fn publish_labels() {
         t("notify.channel_groups"),
         t("notify.channel_mentions"),
         t("notify.channel_other"),
+        // These four stay last: `Notify.configure` counts them from the end.
+        t("permission.continue"),
+        t("permission.notifications"),
+        t("permission.microphone"),
+        t("permission.camera"),
     ];
     call_java("configure", |env, object| {
         let labels = strings(env, &labels)?;

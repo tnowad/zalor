@@ -6,7 +6,6 @@ use std::fmt::Write as _;
 use std::fs;
 use std::hash::{DefaultHasher, Hasher};
 use std::io::{self, Write as _};
-use std::panic::catch_unwind;
 use std::path::{Path, PathBuf};
 use std::thread;
 
@@ -504,7 +503,7 @@ pub(super) fn read_part<T: DeserializeOwned>(
         }
     };
     // A file that makes the parser panic would do so at every start: it is damaged too.
-    let part = catch_unwind(|| serde_json::from_slice(&bytes).ok())
+    let part = zalo_redact::catching(|| serde_json::from_slice(&bytes).ok())
         .ok()
         .flatten();
     if part.is_none() {

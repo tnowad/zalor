@@ -14,9 +14,13 @@ pub type ErrorSink = Box<dyn Fn(String) + Send + Sync>;
 /// says so in its own language. `CallAudio.java` and `CameraFeed.java` send these very words.
 pub const MICROPHONE_DENIED: &str = "microphone permission denied";
 pub const CAMERA_DENIED: &str = "camera permission denied";
+/// Sent by a running call's device once the microphone it was refused is allowed after all.
+pub const MICROPHONE_ALLOWED: &str = "microphone permission granted";
 
 /// Opens capture and playback on the call's 16 kHz mono queues; dropping the result closes both.
-pub type AudioOpener = fn(mic: PcmQueue, speaker: PcmQueue, errors: ErrorSink) -> Box<dyn Send>;
+/// Without `ask` the user is not asked for the microphone: they refused it in this call.
+pub type AudioOpener =
+    fn(mic: PcmQueue, speaker: PcmQueue, errors: ErrorSink, ask: bool) -> Box<dyn Send>;
 
 static AUDIO: OnceLock<AudioOpener> = OnceLock::new();
 

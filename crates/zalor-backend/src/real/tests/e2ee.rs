@@ -897,3 +897,66 @@ fn a_computer_without_keys_remembers_the_groups_it_saw_encrypted() {
     let (mut h, _conn) = restored_with(Some(&stored));
     h.run_until("the lock", |s, _| s.e2ee(&g1()).is_some());
 }
+
+/// Without keys there is no list of encrypted groups to wait for: a group counts as plain,
+/// and its typed links get a preview, until something received from it says otherwise. That
+/// is stored, so the next start knows it before anything arrives.
+#[test]
+fn a_group_gets_link_previews_until_it_is_seen_encrypted() {
+    let (mut h, mut conn) = restored_with(None);
+    answer(&h, &mut conn, 563, &list_answer(7));
+    h.run_until("known", |s, _| s.may_look_up(&g1()));
+    let typed = |h: &mut Harness, conv: ConvId| {
+        h.state
+            .link_text_changed(&conv, "https://example.test/x", true, false)
+    };
+    assert!(typed(&mut h, g1()).is_some(), "a preview is asked for");
+    conn.push(
+        561,
+        0,
+        &session_push(561, "7", "u2", 0, &json!({"tId": "g1", "data": "x"})),
+    );
+    h.run_until("the group's lock", |s, _| s.e2ee(&g1()).is_some());
+    assert!(!h.state.may_look_up(&g1()));
+    assert!(typed(&mut h, g1()).is_none(), "nothing is asked for");
+    let stored = E2eeStore::load(&store_path(h.dir.path(), UID)).unwrap();
+    drop(h);
+    let (mut h, _conn) = restored_with(Some(&stored));
+    h.run_until("the lock and the word on the rest", |s, seen| {
+        s.e2ee(&g1()).is_some()
+            && seen
+                .iter()
+                .any(|e| matches!(e, ClientEvent::E2eeListed { groups: true, .. }))
+    });
+    assert!(!h.state.may_look_up(&g1()));
+    assert!(typed(&mut h, g1()).is_none());
+    let allowed = h
+        .seen
+        .iter()
+        .position(|e| matches!(e, ClientEvent::E2eeListed { groups: true, .. }));
+    let locked = h
+        .seen
+        .iter()
+        .position(|e| matches!(e, ClientEvent::E2eeStatus { conv, .. } if *conv == g1()));
+    assert!(locked < allowed, "the stored lock is told first");
+}
+
+/// A computer with keys follows the server's list of groups, and until that has arrived a
+/// group is not known to be plain.
+#[test]
+fn a_set_up_computer_waits_for_the_list_of_groups() {
+    let (phone, mine) = devices();
+    let (mut h, mut conn) = restored_with(Some(&mine));
+    h.http
+        .push_ok(&url::<GetE2eeGroups>(), 200, &ok(&json!({"groups": []})));
+    let group = g1();
+    assert!(!h.state.may_look_up(&group));
+    answer(&h, &mut conn, 563, &list_answer(reg(&phone)));
+    answer(
+        &h,
+        &mut conn,
+        564,
+        &json!({"err": 0, "keyId": reg(&mine), "submitTs": 1}),
+    );
+    h.run_until("the list of groups", |s, _| s.may_look_up(&group));
+}

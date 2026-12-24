@@ -11,7 +11,7 @@
 
 use crate::i18n::{t, tf};
 use crate::time_fmt::{Duration, Instant};
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -267,7 +267,7 @@ impl ModelCore {
         let pending = match &event {
             // A panic here costs the notification, not the message.
             ClientEvent::MessageReceived { conv, message } => {
-                catch_unwind(AssertUnwindSafe(|| {
+                zalo_redact::catching(AssertUnwindSafe(|| {
                     PendingNotice::check(&self.state, conv, message)
                 }))
                 .ok()
@@ -330,8 +330,8 @@ impl ModelCore {
             );
         }
         self.dispatch_all(follow_ups);
-        let message =
-            pending.and_then(|p| catch_unwind(AssertUnwindSafe(|| p.finish(&self.state))).ok());
+        let message = pending
+            .and_then(|p| zalo_redact::catching(AssertUnwindSafe(|| p.finish(&self.state))).ok());
         if let Some(notice) = &message {
             self.arrivals = (self.arrivals.0 + 1, Some(notice.conv.clone()));
         }
@@ -623,7 +623,7 @@ impl ModelCore {
     /// model is locked and stays usable, and a message that panics is undone and set aside by
     /// the state itself ([`State::take_rejected`]).
     fn apply_caught(&mut self, event: ClientEvent) -> Option<MessageNotice> {
-        catch_unwind(AssertUnwindSafe(|| self.apply_event(event))).unwrap_or_else(|_| {
+        zalo_redact::catching(AssertUnwindSafe(|| self.apply_event(event))).unwrap_or_else(|_| {
             log::warn!("an event could not be applied");
             self.state.repair();
             None

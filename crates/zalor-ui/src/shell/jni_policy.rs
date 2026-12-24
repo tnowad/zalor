@@ -3,7 +3,7 @@
 //! through `zalo_redact`. So every native method resolves with [`Quiet`].
 
 use std::any::Any;
-use std::panic::{AssertUnwindSafe, catch_unwind};
+use std::panic::AssertUnwindSafe;
 
 use jni::Env;
 use jni::errors::ErrorPolicy;
@@ -30,7 +30,7 @@ impl<T: Default, E: std::error::Error> ErrorPolicy<T, E> for Quiet {
         payload: Box<dyn Any + Send + 'static>,
     ) -> jni::errors::Result<T> {
         // A payload whose drop panics must not take the process with it.
-        if let Err(again) = catch_unwind(AssertUnwindSafe(|| drop(payload))) {
+        if let Err(again) = zalo_redact::catching(AssertUnwindSafe(|| drop(payload))) {
             std::mem::forget(again);
         }
         Ok(T::default())

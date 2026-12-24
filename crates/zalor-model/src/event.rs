@@ -464,6 +464,12 @@ pub enum ClientEvent {
         conv: ConvId,
         status: Option<crate::E2eeStatus>,
     },
+    /// Which chats without an [`Self::E2eeStatus`] are now known not to be encrypted: 1-1
+    /// chats (`peers`), groups (`groups`).
+    E2eeListed {
+        peers: bool,
+        groups: bool,
+    },
     /// A device of the contact in `conv` could not take an encrypted message: the user may
     /// turn encryption off for this chat ([`Command::DisableE2ee`]).
     E2eeDowngradeOffer {
@@ -626,6 +632,7 @@ zalo_redact::redacted_debug!(
         VoiceText,
         MyProfile,
         E2eeStatus,
+        E2eeListed,
         E2eeDowngradeOffer,
         Unencrypted,
         E2eeNotice,

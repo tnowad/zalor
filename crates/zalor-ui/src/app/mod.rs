@@ -217,6 +217,8 @@ pub struct UiApp {
     /// The "open this file?" question for unusual extensions.
     open_gate: crate::storage_ui::OpenGate,
     stats: FrameStats,
+    /// The welcome, the crash offer and "What's new".
+    notices: crate::diagnostics::welcome::Notices,
     section: Section,
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
@@ -364,6 +366,7 @@ impl UiApp {
             expired_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
+            notices: crate::diagnostics::welcome::Notices::new(crate::diagnostics::dir()),
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
@@ -423,6 +426,12 @@ impl UiApp {
         self.reported_prefs = self.prefs;
         self.info_open = self.prefs.info_open;
         self
+    }
+
+    /// The welcome, the crash offer and "What's new" with their marks in `dir`.
+    #[cfg(test)]
+    pub(crate) fn keep_marks_in(&mut self, dir: std::path::PathBuf) {
+        self.notices = crate::diagnostics::welcome::Notices::new(Some(dir));
     }
 
     /// Starts with the app preferences the app stored (the theme and language are already in
@@ -665,6 +674,26 @@ impl UiApp {
         crate::theme::use_accent(ctx, self.app_prefs.look.accent);
     }
 
+    /// The crash offer and "What's new", over the main window only.
+    fn main_notices(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        // Not over an open chat's composer, a dialog or a call.
+        let busy = self.dialog.is_some()
+            || core.state().active().is_some()
+            || core.state().call().is_some();
+        if let Some(view) = self.notices.over_main(ctx, busy) {
+            crate::diagnostics::page::open(ctx, view);
+            self.dialog = Some(Dialog::Settings(Page::Help));
+        }
+    }
+
+    /// What every screen needs, whichever is drawn.
+    fn before_screen(&mut self, ctx: &egui::Context, core: &ModelCore) {
+        self.follow_account(core);
+        // The sign-in screens and the lock have it too, not only what comes after them.
+        crate::theme::use_accent(ctx, self.app_prefs.look.accent);
+        crate::diagnostics::report::observe(core.state());
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
@@ -672,7 +701,7 @@ impl UiApp {
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
-        self.follow_account(&core);
+        self.before_screen(ui.ctx(), &core);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),
@@ -703,6 +732,7 @@ impl UiApp {
             // What the main window just opened may be a chat that has its own.
             self.keep_popouts_apart(&mut core);
             self.show_popouts(ui.ctx(), &mut core);
+            self.main_notices(ui.ctx(), &core);
         } else {
             self.popouts = popout::Popouts::default();
             self.announcer.clear();
@@ -872,10 +902,21 @@ impl UiApp {
         } else {
             LOGIN_BG
         };
+        self.notices.signed_out(ui, core.state(), fill);
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(fill))
             .show(ui, |ui| {
-                self.login_screen(ui, core);
+                // Only once it is sure a sign-in is needed, not while one is restored.
+                let asking = matches!(core.state().session(), Session::QrLogin(_));
+                let mut language = None;
+                if asking && self.notices.welcome(ui, &mut language) {
+                    if let Some(lang) = language {
+                        self.app_prefs.language = Some(lang);
+                        crate::i18n::set_language(lang);
+                    }
+                } else {
+                    self.login_screen(ui, core);
+                }
             });
     }
 
@@ -897,6 +938,8 @@ impl UiApp {
             self.conversation.composer_mut().drop_recording();
             self.leaving = None;
             self.gated = None;
+            // Its report and check notes are removed from the disk with the sign-out.
+            self.settings_page.help = crate::diagnostics::page::HelpState::default();
         }
         if let Some(account) = &account
             && self.last_account.as_ref() != Some(account)

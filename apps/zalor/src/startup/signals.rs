@@ -59,11 +59,13 @@ fn handle(policy: &mut Policy, name: &str, number: i32, shell: &ShellSender) {
             crate::service::stopping();
             if !shell.send(ShellRequest::Quit) {
                 // The window side is gone already; nothing would act on the request.
+                zalor_ui::diagnostics::crash::clean_exit();
                 std::process::exit(exit_status(number));
             }
         }
         Step::ExitNow => {
             log::warn!("{name} received again while quitting; exiting now");
+            zalor_ui::diagnostics::crash::clean_exit();
             std::process::exit(exit_status(number));
         }
     }

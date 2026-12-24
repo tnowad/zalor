@@ -75,12 +75,8 @@ pub(in crate::ui_tests::snapshot_tests) fn trust_off(size: [usize; 2]) -> Shell 
 }
 
 /// An encrypted chat with one message from somebody else, to copy text out of: a group, or
-/// with `direct` a chat with one person. `link` puts a link's card above the composer.
-pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(
-    direct: bool,
-    link: bool,
-    size: [usize; 2],
-) -> Shell {
+/// with `direct` a chat with one person.
+pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(direct: bool, size: [usize; 2]) -> Shell {
     Shell::build(
         |core| {
             main_shell(core);
@@ -101,29 +97,6 @@ pub(in crate::ui_tests::snapshot_tests) fn encrypted_hint(
                 )],
                 has_older: false,
             });
-            if link {
-                let url = "https://example.com/trip";
-                let Some(Command::Link(zalor_model::link_preview::LinkCommand::Load {
-                    url, ..
-                })) = core.state_mut().link_text_changed(&id, url, true, false)
-                else {
-                    panic!("no card to load");
-                };
-                core.apply(ClientEvent::Link(
-                    zalor_model::link_preview::LinkEvent::Loaded {
-                        conv: id,
-                        url,
-                        link: Some(zalor_model::link_preview::OutLink {
-                            href: "https://example.com/trip".into(),
-                            title: "Trip plan".into(),
-                            desc: "Where we meet and what to bring".into(),
-                            src: "example.com".into(),
-                            media: "{}".into(),
-                            ..Default::default()
-                        }),
-                    },
-                ));
-            }
         },
         &[],
         size,

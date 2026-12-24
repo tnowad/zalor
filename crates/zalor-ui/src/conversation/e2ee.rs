@@ -159,6 +159,26 @@ pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static
     }
 }
 
+const SEARCH_LEAVES: &str = "zalor-search-leaves-the-chat";
+
+/// Set as the composer of a chat is drawn: whether its sticker and GIF searches have to say
+/// that they go to Zalo.
+pub(crate) fn set_search_line(ctx: &egui::Context, say: bool) {
+    ctx.data_mut(|d| d.insert_temp(egui::Id::unique(SEARCH_LEAVES), say));
+}
+
+/// That a search goes to Zalo, where the chat may be encrypted: the search is the user's own,
+/// but the chat around it is not where it goes.
+pub(crate) fn search_line(ui: &mut Ui) {
+    let id = egui::Id::unique(SEARCH_LEAVES);
+    if ui.data(|d| d.get_temp::<bool>(id)) == Some(true) {
+        let line = egui::RichText::new(t("e2ee.search_goes"))
+            .weak()
+            .size(text::CAPTION);
+        ui.add(egui::Label::new(line).wrap());
+    }
+}
+
 /// An action that takes content of an encrypted chat to where Zalo keeps it unencrypted
 /// (`docs/re/e2ee.md` §13.4), held until the person says yes.
 pub(crate) struct Leaving {

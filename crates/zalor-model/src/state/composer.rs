@@ -56,13 +56,27 @@ impl State {
         self.composer.request_pack_info(id)
     }
 
+    /// Whether what is typed or read in `conv` may be sent somewhere to look it up (a link's
+    /// preview, sticker suggestions, a translation). Only where the chat is known not to be
+    /// end-to-end encrypted: nothing leaves an encrypted chat before the person sends it, nor
+    /// while it is not known which kind the chat is.
+    pub fn may_look_up(&self, conv: &ConvId) -> bool {
+        let group = self
+            .conversation(conv)
+            .is_none_or(crate::Conversation::is_group);
+        let (peers, groups) = self.e2ee_listed;
+        let listed = if group { groups } else { peers };
+        listed && self.e2ee(conv).is_none() && !self.security_notice(conv).is_some_and(|n| n.off)
+    }
+
     /// What the text typed in the input needs for sticker suggestions (see
     /// [`ComposerData::suggestion_keyword`] for the result).
-    pub fn suggest_stickers_for(&mut self, text: &str) -> Vec<Command> {
+    pub fn suggest_stickers_for(&mut self, conv: &ConvId, text: &str) -> Vec<Command> {
         if self.account().is_none() {
             return Vec::new();
         }
-        self.composer.suggest_for(text)
+        let ask = self.may_look_up(conv);
+        self.composer.suggest_for(text, ask)
     }
 
     /// Asks for the quick messages once.

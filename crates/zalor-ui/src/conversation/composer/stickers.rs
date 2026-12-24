@@ -173,6 +173,7 @@ impl StickerPanel {
         let mut requests = vec![Request::StickerPacks];
         ui.set_width(emoji_picker::panel_width(ui.ctx()));
         let results = self.search_row(ui, state, &mut requests);
+        crate::e2ee::search_line(ui);
         let picked = match results {
             Some(results) => self.results(ui, state, results),
             None => self.list(ui, state, &mut requests),
