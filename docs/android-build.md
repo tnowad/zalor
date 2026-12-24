@@ -203,7 +203,8 @@ DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backen
 ```
 
 The APK is signed with the local debug key, so an install over one built on another machine fails
-until the old one is removed (which also removes the login). Its only permission is `INTERNET`.
+until the old one is removed (which also removes the login). Besides `INTERNET` it declares the permissions for calls and
+recording (`android-media.md`).
 `versionCode` is the commit time of `HEAD` in minutes since 1970, so a build of a newer commit
 (a nightly, or the release after it) always installs over an older one. Building an older commit
 gives a lower code, which Android refuses to install over a newer one.
@@ -289,8 +290,8 @@ Not tried on a device or emulator: none of the above has run. Also open:
 - No notifications and no foreground service: nothing arrives once Android stops the process
   (§4 item 7).
 - Logging in may end the account's desktop or web session (§4 item 6).
-- Calls, camera and screen share are not built; recording a voice message fails without the
-  microphone permission, which is not asked for.
+- Calls, the camera and voice recording are described in `android-media.md`; screen sharing is
+  not built.
 - No folder picker ("Send folder" does nothing).
 - Settings (theme, language, app lock) are not saved between runs.
 - The `android check` CI job only type-checks `zalor-android`: it does not link it or build the APK.

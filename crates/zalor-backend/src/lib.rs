@@ -8,6 +8,7 @@
 pub mod backend;
 pub mod cache;
 pub mod call_media;
+pub mod platform_media;
 pub mod real;
 pub mod service;
 pub mod video;

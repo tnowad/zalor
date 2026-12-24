@@ -1,6 +1,6 @@
 //! The player: position, play/pause, seeking, and the [`Feed`] an [`Output`] pulls samples from.
 
-use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 
 use crate::decode::Pcm;
@@ -31,6 +31,8 @@ pub struct Feed {
     pub(crate) stream: Option<Stream>,
     /// The output volume, `f32` bits.
     volume: AtomicU32,
+    /// The device playing this went away: it has to be opened again.
+    lost: AtomicBool,
 }
 
 impl Feed {
@@ -47,7 +49,20 @@ impl Feed {
             }),
             stream,
             volume: AtomicU32::new(1.0_f32.to_bits()),
+            lost: AtomicBool::new(false),
         }
+    }
+
+    /// Called by an [`Output`] whose device went away (a headset unplugged): playback pauses
+    /// where it is, and the next [`Player::play`] opens the output again.
+    pub fn lose_output(&self) {
+        self.lost.store(true, Ordering::SeqCst);
+        self.lock().playing = false;
+    }
+
+    /// Whether the output was lost and not opened again since.
+    pub fn output_lost(&self) -> bool {
+        self.lost.load(Ordering::SeqCst)
     }
 
     /// The output volume, 0.0..=1.0.
@@ -276,6 +291,10 @@ impl Player {
         let Some(feed) = &self.feed else {
             return Ok(());
         };
+        if feed.lost.swap(false, Ordering::SeqCst) {
+            self.out.close();
+            self.open = false;
+        }
         if !self.open {
             self.out.open(feed.clone())?;
             self.open = true;
@@ -403,6 +422,22 @@ mod tests {
         assert_eq!(out.opens(), 1);
         let next = out.pull(2, 1000, 1);
         assert!((next[0] - 0.010).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_lost_output_pauses_and_is_opened_again() {
+        let out = FakeOutput::default();
+        let mut p = Player::new(Box::new(out.clone()));
+        p.load(ramp(1000, 1, 100));
+        p.play().unwrap();
+        out.pull(10, 1000, 1);
+        let feed = out.feed.lock().unwrap().clone().unwrap();
+        feed.lose_output();
+        assert!(!p.is_playing() && feed.output_lost());
+        p.play().unwrap();
+        assert_eq!(out.opens(), 2);
+        assert!(!feed.output_lost());
+        assert_eq!(p.position_ms(), 10, "resumes where it was");
     }
 
     #[test]
