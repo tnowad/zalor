@@ -195,7 +195,8 @@ impl LoginScreen {
                     );
                     if !state.other_accounts().is_empty() {
                         ui.add_space(space::L);
-                        let width = ui.available_width().min(380.0);
+                        // As wide as the card, and off the window's edges like it.
+                        let width = (ui.available_width() - 2.0 * space::M).min(380.0);
                         ui.allocate_ui(vec2(width, 0.0), |ui| {
                             ui.with_layout(Layout::top_down(Align::Min), |ui| {
                                 if let Some(asked) =

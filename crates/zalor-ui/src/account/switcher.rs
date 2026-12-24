@@ -50,6 +50,15 @@ pub(crate) fn show(ui: &mut Ui, state: &State, place: Place) -> Option<AccountsC
                 .color(p.text),
         );
     }
+    // Why the buttons below are off, next to them: the dialog scrolls.
+    if !free {
+        let why = if in_call {
+            "accounts.in_call"
+        } else {
+            "accounts.sending"
+        };
+        caption(ui, t(why));
+    }
     for other in others {
         let id = other.user_id.as_str();
         let name = if other.display_name.is_empty() {
@@ -96,16 +105,6 @@ pub(crate) fn show(ui: &mut Ui, state: &State, place: Place) -> Option<AccountsC
         if !others.is_empty() {
             caption(ui, t("accounts.receive_note"));
         }
-    }
-    if !free && (place == Place::Dialog || !others.is_empty()) {
-        caption(
-            ui,
-            t(if in_call {
-                "accounts.in_call"
-            } else {
-                "accounts.sending"
-            }),
-        );
     }
     asked
 }
