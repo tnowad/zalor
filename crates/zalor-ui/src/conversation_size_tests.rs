@@ -365,3 +365,223 @@ fn snapshot_phone_conversation() {
         screen.save("conv-format");
     }
 }
+
+
+/// A group whose members are known, so "@" has someone to offer.
+fn with_members(screen: &mut Screen) {
+    screen.state.apply(ClientEvent::GroupMembersLoaded {
+        conv: screen.conv.clone(),
+        members: zalor_model::GroupMembers {
+            members: vec![UserId::new("me"), UserId::new("lan")],
+            admins: vec![],
+            owner: Some(UserId::new("me")),
+        },
+        profiles: vec![zalor_model::Profile {
+            user_id: UserId::new("lan"),
+            display_name: "Lan Anh".into(),
+            avatar_url: None,
+        }],
+    });
+    screen.frames(2);
+}
+
+impl Screen {
+    fn focus_input(&mut self) {
+        self.ctx
+            .memory_mut(|m| m.request_focus(crate::composer::input_id()));
+        self.frames(3);
+    }
+
+    fn type_text(&mut self, text: &str) {
+        self.frame(vec![Event::Text(text.into())]);
+        self.frames(3);
+    }
+
+    fn key(&mut self, key: egui::Key, modifiers: egui::Modifiers) {
+        for pressed in [true, false] {
+            self.frame(vec![Event::Key {
+                key,
+                physical_key: None,
+                pressed,
+                repeat: false,
+                modifiers,
+            }]);
+        }
+        self.frames(3);
+    }
+
+    /// The messages the composer asked to send, as plain text.
+    fn sent(&self) -> Vec<String> {
+        self.actions
+            .iter()
+            .filter_map(|a| match a {
+                ConversationAction::Composer(out) => match &**out {
+                    crate::composer::ComposerOutput::Send { text, .. } => Some(text.text.clone()),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .collect()
+    }
+}
+
+#[test]
+fn shift_enter_breaks_the_line_and_enter_sends_once() {
+    for touch in [false, true] {
+        let mut screen = Screen::new((360.0, 800.0), touch, false);
+        screen.focus_input();
+        screen.type_text("một");
+        screen.key(egui::Key::Enter, egui::Modifiers::SHIFT);
+        screen.type_text("hai");
+        assert!(screen.sent().is_empty());
+        screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+        assert_eq!(screen.sent(), ["một\nhai"]);
+    }
+}
+
+#[test]
+fn a_mention_is_picked_by_keyboard_and_by_touch() {
+    for size in SIZES {
+        for touch in [false, true] {
+            for by_key in [false, true] {
+                let mut screen = Screen::new(size, touch, true);
+                with_members(&mut screen);
+                screen.focus_input();
+                screen.type_text("@Lan");
+                // The last one painted: the picker, over the log's sender name.
+                let at = screen
+                    .texts()
+                    .into_iter()
+                    .rfind(|(t, _)| t == "Lan Anh")
+                    .expect("the mention picker")
+                    .1
+                    .center();
+                if by_key {
+                    screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+                } else {
+                    screen.press(at);
+                }
+                assert!(screen.sent().is_empty(), "picking does not send");
+                screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+                let sent = screen.sent();
+                assert_eq!(sent.len(), 1, "{size:?} touch {touch} key {by_key}");
+                assert_eq!(sent[0].trim(), "@Lan Anh", "{size:?} {touch} {by_key}");
+            }
+        }
+    }
+}
+
+#[test]
+fn a_quick_message_from_more_goes_where_the_cursor_is() {
+    let mut screen = Screen::new((320.0, 568.0), true, false);
+    screen.state.apply(ClientEvent::QuickMessagesLoaded(vec![
+        zalor_model::QuickMessage {
+            id: 1,
+            keyword: "hi".into(),
+            text: "chào bạn".into(),
+            media: false,
+        },
+    ]));
+    screen.focus_input();
+    screen.type_text("ab");
+    screen.key(egui::Key::ArrowLeft, egui::Modifiers::NONE);
+    screen.open_menu_holding(false);
+    let at = screen.on_screen(t("composer.quick_messages"));
+    screen.press(at);
+    screen.frames(3);
+    let item = screen.on_screen("/hi  chào bạn");
+    screen.press(item);
+    screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(screen.sent(), ["achào bạnb"]);
+}
+
+#[test]
+fn the_format_bar_formats_the_selection() {
+    for size in SIZES {
+        for touch in [false, true] {
+            let mut screen = Screen::new(size, touch, false);
+            screen.focus_input();
+            screen.type_text("đậm");
+            screen.key(egui::Key::A, egui::Modifiers::COMMAND);
+            if screen.find(icons::TEXT_AA).is_none() {
+                screen.open_menu_holding(false);
+                let entry = screen.on_screen(t("composer.format_text"));
+                screen.press(entry);
+            } else {
+                let button = screen.on_screen(icons::TEXT_AA);
+                screen.press(button);
+            }
+            let bold = screen.on_screen(crate::composer::icons::TEXT_B);
+            screen.press(bold);
+            assert_eq!(
+                screen.ctx.memory(|m| m.focused()),
+                Some(crate::composer::input_id()),
+                "the input keeps typing: {size:?} touch {touch}"
+            );
+            screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+            let bolded = screen.actions.iter().any(|a| {
+                matches!(a, ConversationAction::Composer(out) if matches!(
+                    &**out,
+                    crate::composer::ComposerOutput::Send { text, .. } if !text.styles.is_empty()
+                ))
+            });
+            assert!(bolded, "{size:?} touch {touch}: {:?}", screen.actions);
+        }
+    }
+}
+
+/// Opening the bar, and its colour menu, take the focus: the selection they act on must stay.
+#[test]
+fn a_selection_outlives_the_buttons_that_format_it() {
+    for (size, touch) in [((320.0, 568.0), true), ((1280.0, 800.0), false)] {
+        let mut screen = Screen::new(size, touch, false);
+        screen.focus_input();
+        screen.type_text("abc");
+        screen.key(egui::Key::A, egui::Modifiers::COMMAND);
+        if screen.find(icons::TEXT_AA).is_none() {
+            screen.open_menu_holding(false);
+            let entry = screen.on_screen(t("composer.format_text"));
+            screen.press(entry);
+        } else {
+            let button = screen.on_screen(icons::TEXT_AA);
+            screen.press(button);
+        }
+        let menu = screen.on_screen(crate::composer::icons::TEXT_T);
+        screen.press(menu);
+        let choice = screen.on_screen(t("composer.fmt_xl"));
+        screen.press(choice);
+        screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+        let styled = screen.actions.iter().any(|a| {
+            matches!(a, ConversationAction::Composer(out) if matches!(
+                &**out,
+                crate::composer::ComposerOutput::Send { text, .. } if !text.styles.is_empty()
+            ))
+        });
+        assert!(styled, "{size:?}: {:?}", screen.actions);
+    }
+}
+
+/// A quick message picked from "More" replaces what was selected.
+#[test]
+fn a_quick_message_from_more_replaces_the_selection() {
+    let mut screen = Screen::new((320.0, 568.0), true, false);
+    screen.state.apply(ClientEvent::QuickMessagesLoaded(vec![
+        zalor_model::QuickMessage {
+            id: 1,
+            keyword: "hi".into(),
+            text: "chào bạn".into(),
+            media: false,
+        },
+    ]));
+    screen.focus_input();
+    screen.type_text("abc");
+    screen.key(egui::Key::A, egui::Modifiers::COMMAND);
+    screen.open_menu_holding(false);
+    let at = screen.on_screen(t("composer.quick_messages"));
+    screen.press(at);
+    screen.frames(3);
+    let item = screen.on_screen("/hi  chào bạn");
+    screen.press(item);
+    screen.key(egui::Key::Enter, egui::Modifiers::NONE);
+    assert_eq!(screen.sent(), ["chào bạn"]);
+}

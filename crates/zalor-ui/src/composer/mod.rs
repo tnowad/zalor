@@ -329,6 +329,9 @@ pub struct Composer {
     voice: crate::voice_rec::VoiceRecorder,
     /// The selection after the last frame, to notice caret moves.
     last_sel: Option<Range<usize>>,
+    /// The selection the input had when it was last typed in. A button or menu takes the focus,
+    /// and the text edit then drops the selection they are meant to act on.
+    held: Option<(ConvId, Range<usize>)>,
     next_image: u64,
     /// The choice between the text and the picture of pasted cells ([`sheet_paste`]).
     sheet: sheet_paste::State,
@@ -428,6 +431,15 @@ impl Composer {
         if self.last_sel.as_ref().is_some_and(|l| *l != sel) {
             draft.caret_moved();
         }
+        if focused {
+            self.held = Some((conv.clone(), sel.clone()));
+        }
+        // What the toolbar, its menus and the format bar act on.
+        let target = match &self.held {
+            Some((c, held)) if !focused && c == conv => held.start.min(n)..held.end.min(n),
+            _ => sel.clone(),
+        };
+        let format_was_open = self.format;
 
         // Suggestions for what the caret is typing.
         let raw = (focused && !composing && sel.is_empty())
@@ -646,12 +658,13 @@ impl Composer {
             };
         }
         if let Some(text) = quick_pick {
-            let at = sel.clone();
-            new_caret = Some(draft.replace(at, &text));
+            new_caret = Some(draft.replace(target.clone(), &text));
         }
-        if self.format && format::bar(ui, draft, &sel) {
-            ctx.memory_mut(|m| m.request_focus(id));
-        }
+        // The focus goes back after the input is drawn: before, the input takes this frame's
+        // click as one elsewhere and gives it up again.
+        let formatted = self.format && format::bar(ui, draft, &target);
+        // Opening the bar over a selection keeps the selection too.
+        let opened = self.format && !format_was_open && !target.is_empty();
 
         // The input row.
         let suggesting = trig.is_some() || cmd.is_some();
@@ -807,6 +820,17 @@ impl Composer {
                 });
         });
 
+        if formatted || opened {
+            let mut s = TextEditState::load(&ctx, id).unwrap_or_default();
+            s.cursor.set_char_range(Some(CCursorRange::two(
+                CCursor::new(target.start),
+                CCursor::new(target.end),
+            )));
+            s.store(&ctx, id);
+            ctx.memory_mut(|m| m.request_focus(id));
+            ctx.request_repaint();
+        }
+
         // Bring styles and mentions in step with what the text edit did.
         if let SyncOutcome::Rewritten { cursor } = draft.sync(&old) {
             new_caret = Some(cursor);
@@ -939,6 +963,7 @@ impl Composer {
             let (text, quote, images) = draft.take();
             self.notice = None;
             self.last_sel = None;
+            self.held = None;
             if !text.text.trim().is_empty() {
                 out.push(ComposerOutput::Send { text, quote });
             }
