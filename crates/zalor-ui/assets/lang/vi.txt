@@ -903,6 +903,7 @@ e2ee.setup_other_pc = Zalo PC trên máy tính khác đang đăng nhập tài kh
 e2ee.setup_older = Tin nhắn mã hóa gửi trước đó vẫn không đọc được ở đây. Hãy đọc trên điện thoại.
 e2ee.setup_contacts = Ứng dụng của những người trong các cuộc trò chuyện mã hóa có thể phải thiết lập lại mã hóa với bạn.
 e2ee.setup_phone = Điện thoại phải trực tuyến và đang mở Zalo cho đến khi trả lời.
+e2ee.setup_back = Để chuyển trò chuyện mã hóa về lại Zalo PC sau này, hãy mở Zalo PC và đăng nhập, nó sẽ đăng ký lại khóa của mình; việc này chưa từng được thử với Zalo thật.
 e2ee.setup_experimental = Thử nghiệm: tính năng này chưa từng được thử với Zalo thật. Tin nhắn trong trò chuyện mã hóa có thể không đến hoặc không đọc được.
 e2ee.setup_sending = Đang gửi khóa của thiết bị này tới Zalo…
 e2ee.setup_no_cancel = Không thể dừng lúc này. Đóng cửa sổ này không làm dừng việc thiết lập.

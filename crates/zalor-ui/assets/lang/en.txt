@@ -903,6 +903,7 @@ e2ee.setup_other_pc = Zalo PC on another computer, signed in to this account, ma
 e2ee.setup_older = Encrypted messages sent before this stay unreadable here. Read them on your phone.
 e2ee.setup_contacts = The apps of people in your encrypted chats may have to set up encryption with you again.
 e2ee.setup_phone = Your phone must be online with Zalo open until it has answered.
+e2ee.setup_back = To move encrypted chats back to Zalo PC later, open it and sign in, and it should register its own keys again; this has never been tried live.
 e2ee.setup_experimental = Experimental: this has never been tried with real Zalo. Messages in encrypted chats might not arrive or not be readable.
 e2ee.setup_sending = Sending this device's keys to Zalo…
 e2ee.setup_no_cancel = This cannot be stopped now. Closing this window does not stop it.

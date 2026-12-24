@@ -188,6 +188,7 @@ fn confirm(ctx: &egui::Context, state: &State, setup: &E2eeSetup) -> Option<Setu
             "e2ee.setup_older",
             "e2ee.setup_contacts",
             "e2ee.setup_phone",
+            "e2ee.setup_back",
         ] {
             ui.add(egui::Label::new(t(line)).wrap());
         }
