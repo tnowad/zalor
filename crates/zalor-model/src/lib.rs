@@ -31,6 +31,7 @@ pub mod group_create;
 pub mod group_invite;
 pub mod group_stats;
 pub mod group_tools;
+pub mod ics;
 mod ids;
 pub mod link_preview;
 pub mod list_actions;

@@ -74,7 +74,7 @@ assembled at runtime, so most evidence is string keys and action names; OA/catal
 - [x] ✅ Birthday hub actions (send sticker / message / wish from the list, recent birthdays, wishes received on own birthday) — 🟡 — zalor lists upcoming birthdays and offers the e-card sticker button in chat — S/M — yes — `str_birthday_hub_*`; zalor `contacts/pages.rs` `birthdays` — **Done:** Message and Send wishes (greeting typed in, not sent) on today's and recent birthdays; recent list was there; stickers via the chat's e-card button. Wishes received: not traced.
 - [ ] OA and community event lists (follow holidays/leagues into personal or group calendar) — ❌ — L — adapted — `str_oa_event_*`, `str_add_oa_event`, `str_community_calendar`
 - [ ] Calendar reminder row pinned in the chat list, hide/mute it — ❌ — S after the calendar — yes — `str_instruction_calendar_hide_thread_*`
-- [ ] Export a Zalo event to the phone calendar — ❌ — desktop: `.ics`; Android: calendar intent — S — adapted — `str_calendar_event_to_native_desc`
+- [x] ✅ Export a Zalo event to the phone calendar — ❌ — desktop: `.ics`; Android: calendar intent — S — adapted — `str_calendar_event_to_native_desc` — **Done:** "To calendar" on a reminder saves an .ics file (custom repeats write the first date only). No Android calendar intent yet.
 
 ## 8. Music
 

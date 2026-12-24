@@ -1907,3 +1907,5 @@ speech.read = Đọc tin nhắn
 speech.stop = Dừng đọc
 contacts.wish = Gửi lời chúc
 contacts.wish_text = Chúc mừng sinh nhật {name}!
+tools.export_ics = Thêm vào lịch
+tools.export_ics_hint = Lưu thành file lịch (.ics)

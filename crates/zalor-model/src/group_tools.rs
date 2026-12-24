@@ -378,6 +378,19 @@ fn days_in_month(y: i64, m: i64) -> i64 {
 
 /// The `n`th monthly occurrence of `start_local` (ms in local wall time): same day of month and
 /// time, on the month's last day when the month is shorter.
+/// `at` as `yyyymmddThhmmssZ`.
+pub(crate) fn utc_stamp(at: Timestamp) -> String {
+    let ms = at.millis();
+    let (y, m, d) = civil_from_days(ms.div_euclid(DAY_MS));
+    let s = ms.rem_euclid(DAY_MS) / 1000;
+    format!(
+        "{y:04}{m:02}{d:02}T{:02}{:02}{:02}Z",
+        s / 3600,
+        s / 60 % 60,
+        s % 60
+    )
+}
+
 fn add_months(start_local: i64, n: i64) -> i64 {
     let days = start_local.div_euclid(DAY_MS);
     let time = start_local.rem_euclid(DAY_MS);

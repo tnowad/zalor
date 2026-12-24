@@ -1907,3 +1907,5 @@ speech.read = Read aloud
 speech.stop = Stop reading
 contacts.wish = Send wishes
 contacts.wish_text = Happy birthday, {name}!
+tools.export_ics = To calendar
+tools.export_ics_hint = Save as a calendar file (.ics)
