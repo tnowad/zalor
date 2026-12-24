@@ -754,11 +754,55 @@ fn mark_read_and_reply_apply_without_a_frame() {
         text: "ok".into(),
     }));
     assert_eq!(rig.app.model().lock().state().total_unread(), 0);
-    assert!(
-        rig.commands
-            .try_iter()
-            .any(|c| matches!(c, Command::SendText { .. }))
+    let texts = rig
+        .commands
+        .try_iter()
+        .filter(|c| matches!(c, Command::SendText { .. }))
+        .count();
+    assert_eq!(texts, 1, "one reply, one send");
+}
+
+/// The share sheet's and dropped files' picker: each chosen chat gets each thing once, through
+/// the same commands as the composer's, which the queue takes.
+#[test]
+fn send_to_sends_to_each_chat_once() {
+    let mut rig = Rig::new();
+    rig.signed_in();
+    rig.events.send(nothing_hidden());
+    rig.events.send(ClientEvent::ConversationsLoaded(vec![
+        conv("a", 0),
+        conv("b", 0),
+    ]));
+    rig.pump();
+    rig.commands.try_iter().for_each(drop);
+    let dir = std::env::temp_dir().join(format!("zalor-sendto-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("ghi chu.txt");
+    std::fs::write(&file, b"abc").unwrap();
+    let model = rig.app.model().clone();
+    let targets = [ConvId::new("a"), ConvId::new("b")];
+    rig.app.send_to_chats(
+        &mut model.lock(),
+        &targets,
+        std::slice::from_ref(&file),
+        Some("xem nhé"),
     );
+    let _ = std::fs::remove_dir_all(&dir);
+    let sent: Vec<_> = rig.commands.try_iter().collect();
+    for target in &targets {
+        let texts = sent
+            .iter()
+            .filter(|c| matches!(c, Command::SendText { conv, .. } if conv == target))
+            .count();
+        let files = sent
+            .iter()
+            .filter(|c| {
+                matches!(c, Command::Attach(zalor_model::AttachCommand::SendFiles { conv, items })
+                    if conv == target && items.len() == 1)
+            })
+            .count();
+        assert_eq!((texts, files), (1, 1), "{sent:?}");
+    }
 }
 
 /// A second launch while the window is closed reopens it.

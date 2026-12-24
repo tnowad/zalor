@@ -2294,6 +2294,7 @@ notify.channel_background = Background connection
 notify.service_text = Connected, waiting for messages
 notify.you = You
 notify.failed = Not sent. Open zalor to try again.
+notify.unsent = Messages not sent: {n}. Open zalor.
 notify.decline = Decline
 notify.accept = Accept
 notify.in_call = Call in progress

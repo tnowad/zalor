@@ -231,9 +231,31 @@ pub struct Board {
     threads: BTreeMap<ConvId, Thread>,
     /// The conversations with unread messages at the last report, sorted.
     unread: Vec<ConvId>,
+    /// The messages that needed the user at the last report.
+    unsent: usize,
+}
+
+/// What a report of the queue does to the notification about unsent messages.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Unsent {
+    /// Say that this many were not sent.
+    Say(usize),
+    /// None is left.
+    TakeDown,
 }
 
 impl Board {
+    /// Takes how many queued messages need the user. It is said when the number grows while
+    /// the app is not on screen (on screen the app says it itself).
+    pub fn unsent(&mut self, count: usize, visible: bool) -> Option<Unsent> {
+        let before = std::mem::replace(&mut self.unsent, count);
+        match count {
+            0 if before > 0 => Some(Unsent::TakeDown),
+            _ if count > before && !visible => Some(Unsent::Say(count)),
+            _ => None,
+        }
+    }
+
     /// Adds `notice`. `preview`: its text may be shown; `locked`: the app lock is on.
     pub fn push(
         &mut self,
@@ -778,5 +800,17 @@ mod tests {
         ] {
             assert!(!post.named && post.avatar_url.is_none(), "{:?}", post.group);
         }
+    }
+
+    #[test]
+    fn unsent_messages_are_told_of_while_the_app_is_away_and_once() {
+        let mut board = Board::default();
+        assert_eq!(board.unsent(0, false), None);
+        assert_eq!(board.unsent(1, false), Some(Unsent::Say(1)));
+        assert_eq!(board.unsent(1, false), None, "not again");
+        assert_eq!(board.unsent(3, false), Some(Unsent::Say(3)));
+        assert_eq!(board.unsent(2, false), None);
+        assert_eq!(board.unsent(0, false), Some(Unsent::TakeDown));
+        assert_eq!(board.unsent(1, true), None, "on screen");
     }
 }

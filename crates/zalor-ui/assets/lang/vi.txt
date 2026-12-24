@@ -2294,6 +2294,7 @@ notify.channel_background = Kết nối nền
 notify.service_text = Đã kết nối, đang chờ tin nhắn
 notify.you = Bạn
 notify.failed = Chưa gửi được. Mở zalor để thử lại.
+notify.unsent = Tin nhắn chưa gửi: {n}. Hãy mở zalor.
 notify.decline = Từ chối
 notify.accept = Trả lời
 notify.in_call = Đang trong cuộc gọi
