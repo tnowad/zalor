@@ -92,6 +92,32 @@ fn maintenance_banner(state: &State, now: Timestamp) -> Option<Banner> {
     })
 }
 
+/// The line about the last failure and the one about the last thing done.
+fn result_banners(state: &State, out: &mut Vec<Banner>) {
+    if let Some(error) = state.last_error()
+        && state.terminated() != Some(error)
+    {
+        out.push(Banner {
+            icon: Some(icons::WARNING_CIRCLE),
+            text: crate::system_line::localize(error),
+            hover: Some(crate::system_line::localize(error)),
+            tone: Tone::Warn,
+            button: None,
+            close: Some((BannerAction::DismissError, t("common.dismiss"))),
+        });
+    }
+    if let Some(info) = state.info() {
+        out.push(Banner {
+            icon: Some(icons::CHECK),
+            text: crate::system_line::localize(info),
+            hover: Some(crate::system_line::localize(info)),
+            tone: Tone::Normal,
+            button: None,
+            close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
+        });
+    }
+}
+
 fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     let mut out = Vec::new();
     if client_gone {
@@ -106,8 +132,11 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
     } else if let Some(reason) = state.terminated() {
         out.push(Banner {
             icon: Some(icons::WIFI_SLASH),
-            text: tf("banners.disconnected", &[("reason", reason)]),
-            hover: Some(reason.to_owned()),
+            text: tf(
+                "banners.disconnected",
+                &[("reason", &crate::system_line::localize(reason))],
+            ),
+            hover: Some(crate::system_line::localize(reason)),
             tone: Tone::Error,
             button: Some((BannerAction::Reconnect, t("banners.reconnect"))),
             close: None,
@@ -145,28 +174,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
         }
     }
     out.extend(maintenance_banner(state, now));
-    if let Some(error) = state.last_error()
-        && state.terminated() != Some(error)
-    {
-        out.push(Banner {
-            icon: Some(icons::WARNING_CIRCLE),
-            text: error.to_owned(),
-            hover: Some(error.to_owned()),
-            tone: Tone::Warn,
-            button: None,
-            close: Some((BannerAction::DismissError, t("common.dismiss"))),
-        });
-    }
-    if let Some(info) = state.info() {
-        out.push(Banner {
-            icon: Some(icons::CHECK),
-            text: info.to_owned(),
-            hover: Some(info.to_owned()),
-            tone: Tone::Normal,
-            button: None,
-            close: Some((BannerAction::DismissInfo, t("common.dismiss"))),
-        });
-    }
+    result_banners(state, &mut out);
     if let Some(sync) = state.sync_status() {
         let active = sync.is_active();
         out.push(Banner {

@@ -42,7 +42,7 @@ impl<A: AudioIo> CallDriver<A> {
                         peer,
                         outgoing: true,
                         video,
-                        outcome: CallOutcome::Failed("already in a call".into()),
+                        outcome: CallOutcome::Failed(zalor_ui::i18n::t("err.in_a_call").to_owned()),
                         duration_s: 0,
                         ts: super::super::map::now(),
                     });

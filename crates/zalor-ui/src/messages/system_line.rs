@@ -4,6 +4,11 @@
 
 use std::borrow::Cow;
 
+use zalor_model::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
+use zalor_model::group_tools::{
+    DraftError, POLL_MAX_OPTION, POLL_MAX_OPTIONS, POLL_MAX_QUESTION, POLL_MIN_OPTIONS,
+    TOPIC_MAX_TEXT,
+};
 use zalor_model::{CallRecord, RECALLED_TEXT, VANISHED_TEXT, system_line as line};
 
 use crate::i18n::{Lang, t, t_dyn, tf, with_lang};
@@ -78,7 +83,23 @@ pub fn resolve(text: &str) -> Cow<'_, str> {
     }
 }
 
-/// The English markers that stand for a whole preview.
+/// What is wrong with a poll, note or reminder being written.
+pub(crate) fn draft_error(error: &DraftError) -> String {
+    let limit = |key, n: usize| tf(key, &[("n", &n.to_string())]);
+    match error {
+        DraftError::EmptyQuestion => t("draft.empty_question").to_owned(),
+        DraftError::QuestionTooLong => limit("draft.question_long", POLL_MAX_QUESTION),
+        DraftError::TooFewOptions => limit("draft.few_options", POLL_MIN_OPTIONS),
+        DraftError::TooManyOptions => limit("draft.many_options", POLL_MAX_OPTIONS),
+        DraftError::OptionTooLong => limit("draft.option_long", POLL_MAX_OPTION),
+        DraftError::DuplicateOption(o) => tf("draft.duplicate", &[("o", o)]),
+        DraftError::PastTime => t("draft.past").to_owned(),
+        DraftError::EmptyText => t("draft.empty").to_owned(),
+        DraftError::TextTooLong => limit("draft.long", TOPIC_MAX_TEXT),
+    }
+}
+
+/// The English sentences and markers that stand for a whole text.
 fn whole(text: &str) -> Option<&'static str> {
     let key = match text {
         "[Image]" => "preview.photo_tag",
@@ -98,6 +119,28 @@ fn whole(text: &str) -> Option<&'static str> {
         "Incoming call" => "callline.incoming",
         RECALLED_TEXT => "preview.recalled",
         VANISHED_TEXT => "vanish.deleted",
+        "Earlier messages of this chat are only on your phone. Use “Sync messages from phone” to copy them here. New messages appear as they arrive." => {
+            "fixed.history_one_to_one"
+        }
+        "Zalo's server does not return this group's earlier messages to this account. New messages appear here as they arrive." => {
+            "fixed.history_hidden"
+        }
+        "Zalo's server returned no earlier messages for this group. New messages appear here as they arrive." => {
+            "fixed.history_empty"
+        }
+        "another Zalo Web/PC session took over" => "fixed.taken_over",
+        "The group name has characters that are not allowed." => "fixed.group_name_chars",
+        "The group name is too long (50 characters at most)." => "fixed.group_name_long",
+        "Pick at least 2 people: a group has 3 or more members." => "fixed.group_few_members",
+        "Reply later" => "fixed.reply_later",
+        "the file is no longer on Zalo's server" => "err.file_gone",
+        "the video is no longer on Zalo's server" => "err.video_gone",
+        "Enter a valid phone number." => "err.phone_invalid",
+        // Device names that are also what the settings store.
+        "Front camera" => "calls.camera_front",
+        "Back camera" => "calls.camera_back",
+        UNREADABLE_TEXT => "fixed.unreadable",
+        GROUP_UNREADABLE_TEXT => "fixed.unreadable_group",
         _ => return None,
     };
     Some(t(key))
@@ -189,6 +232,21 @@ mod tests {
         assert_eq!(both("An joined the group")[1], "An joined the group");
         let newer = line::encode("Something new", "event.not_yet", &[]);
         assert_eq!(both(&newer), ["Something new", "Something new"]);
+    }
+
+    #[test]
+    fn sentences_kept_in_english_are_worded() {
+        use zalor_model::NewGroup;
+        let few = NewGroup::default().problem().unwrap();
+        for text in [UNREADABLE_TEXT, GROUP_UNREADABLE_TEXT, few, "Reply later"] {
+            let [en, vi] = both(text);
+            assert_eq!(en, text);
+            assert_ne!(vi, text);
+        }
+        with_lang(Lang::Vi, || {
+            let text = draft_error(&DraftError::TooFewOptions);
+            assert_eq!(text, "Thêm ít nhất 2 phương án.");
+        });
     }
 
     #[test]

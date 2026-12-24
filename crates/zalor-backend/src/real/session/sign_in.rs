@@ -39,7 +39,7 @@ impl<P: Platform> Runner<P> {
             Err(e) => {
                 self.forget_restored();
                 self.emit(ClientEvent::Error {
-                    message: format!("Cannot read the stored session: {e}"),
+                    message: zalor_ui::i18n::tf("err.session_read", &[("e", &e.clone())]),
                 });
                 self.start_qr();
             }
@@ -123,13 +123,19 @@ impl<P: Platform> Runner<P> {
         let transport = match self.platform.transport(&device.user_agent, jar) {
             Ok(t) => t,
             Err(e) => {
-                return self.sign_in_failed(restored, format!("Cannot build the HTTP client: {e}"));
+                return self.sign_in_failed(
+                    restored,
+                    zalor_ui::i18n::tf("err.http_client", &[("e", &e.clone())]),
+                );
             }
         };
         let codec = match SessionCodec::from_session(&session) {
             Ok(c) => c,
             Err(e) => {
-                return self.sign_in_failed(restored, format!("The session key is unusable: {e}"));
+                return self.sign_in_failed(
+                    restored,
+                    zalor_ui::i18n::tf("err.session_key", &[("e", &e.to_string())]),
+                );
             }
         };
         self.session_gen += 1;
@@ -147,8 +153,10 @@ impl<P: Platform> Runner<P> {
                 return self.session_expired();
             }
             Err(e) if restored && e.api_code().is_some() => {
-                return self
-                    .sign_in_failed(restored, format!("The stored session was rejected ({e})"));
+                return self.sign_in_failed(
+                    restored,
+                    zalor_ui::i18n::tf("err.session_rejected", &[("e", &e.to_string())]),
+                );
             }
             Err(e) => {
                 log::warn!("me-v2 failed, signing in with the uid only: {e}");
@@ -296,7 +304,7 @@ impl<P: Platform> Runner<P> {
             Ok(cfg) => cfg,
             Err(e) => {
                 self.emit(ClientEvent::Error {
-                    message: format!("Realtime updates are unavailable: {e}"),
+                    message: zalor_ui::i18n::tf("err.realtime", &[("e", &e.to_string())]),
                 });
                 return;
             }

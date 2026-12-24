@@ -328,7 +328,7 @@ fn set_flatpak(enabled: bool, minimized: bool) -> Result<(), String> {
     use ashpd::desktop::background::Background;
 
     let mut request = Background::request()
-        .reason("Start zalor when you log in to receive messages")
+        .reason(zalor_ui::i18n::t("system.autostart_reason"))
         .auto_start(enabled);
     if minimized {
         request = request.command([FLATPAK_BINARY, MINIMIZED_FLAG]);

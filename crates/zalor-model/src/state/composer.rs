@@ -5,6 +5,7 @@ use crate::compose::ComposerData;
 use crate::domain::Conversation;
 use crate::event::{ClientEvent, Command};
 use crate::ids::ConvId;
+use crate::system_line::encode;
 
 impl State {
     /// The composer's data: group members, stickers, quick messages.
@@ -109,7 +110,11 @@ impl State {
             ClientEvent::SearchWordsLoaded(words) => self.search_words_read(words),
             ClientEvent::ComposerLoadFailed { what, reason } => {
                 if what == crate::compose::ComposerLoad::PackEdit {
-                    self.set_error(format!("Could not change the sticker packs: {reason}"));
+                    self.set_error(encode(
+                        &format!("Could not change the sticker packs: {reason}"),
+                        "err.sticker_packs",
+                        &[("e", &reason)],
+                    ));
                 }
                 self.composer.load_failed(&what);
             }

@@ -73,6 +73,11 @@ pub fn expand(text: &str, word: impl Fn(&str) -> String) -> String {
         .collect()
 }
 
+/// The English plural ending for `n`, for a fallback.
+pub(crate) fn plural_s(n: usize) -> &'static str {
+    if n == 1 { "" } else { "s" }
+}
+
 /// What a one-line preview keeps of `text`: all of an encoded line, else its first line.
 pub fn preview(text: &str) -> String {
     if decode(text).is_some() {

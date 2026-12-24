@@ -54,7 +54,8 @@ pub(super) fn paint_header(
         paint_intro(ui, state, conv, &name, &kind, rect);
         return;
     }
-    let text = if let Some(notice) = window.notice() {
+    let notice = window.notice().map(crate::system_line::localize);
+    let text = if let Some(notice) = &notice {
         notice
     } else if window.is_loading_older() {
         t("conv.loading_older")

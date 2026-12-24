@@ -6,6 +6,7 @@ use super::msg_actions::forwardable;
 use crate::event::Command;
 use crate::ids::{ConvId, MsgId};
 use crate::recall::{MAX_PER_RECALL, RecallRefusal, recallable, refusal};
+use crate::system_line::encode;
 
 impl State {
     /// Whether the account may offer "Recall" for message `uid` of `conv` at `now_ms` (the
@@ -124,11 +125,21 @@ impl State {
     /// `STR_ERR_UNDO_UNSUCCESS` with the code.
     pub(in crate::state) fn recall_failed(&mut self, code: Option<i64>, reason: &str) {
         let text = match code {
-            Some(211) => "The current Zalo version of the recipient hasn't supported recalling \
-                          messages yet"
-                .to_owned(),
-            Some(code) => format!("Recall of messages failed ({code})"),
-            None => format!("Recall of messages failed: {reason}"),
+            Some(211) => encode(
+                "The current Zalo version of the recipient hasn't supported recalling messages yet",
+                "err.recall_old_version",
+                &[],
+            ),
+            Some(code) => encode(
+                &format!("Recall of messages failed ({code})"),
+                "err.recall_code",
+                &[("code", &code.to_string())],
+            ),
+            None => encode(
+                &format!("Recall of messages failed: {reason}"),
+                "err.recall",
+                &[("e", reason)],
+            ),
         };
         self.set_error(text);
     }

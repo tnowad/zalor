@@ -444,7 +444,10 @@ fn session_taken_over_is_a_terminal_error() {
     conn.take_over();
     h.run_until("terminated", |s, _| s.terminated().is_some());
     assert_eq!(h.state.terminated(), Some(TAKEN_OVER));
-    assert_eq!(h.state.last_error(), Some(TAKEN_OVER));
+    assert_eq!(
+        h.state.last_error().and_then(|t| t.lines().next()),
+        Some(TAKEN_OVER)
+    );
     assert_eq!(h.state.connection(), ConnectionState::Offline);
     assert!(h.state.account().is_some(), "still signed in");
     assert!(!h.state.session_expired(), "a takeover is not an expiry");

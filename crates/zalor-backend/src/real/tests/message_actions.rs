@@ -71,7 +71,10 @@ fn forwarding_goes_to_users_and_groups_in_two_calls_then_sends_the_note() {
     let note_user = h.requests_to(&url::<SendText>(), 1);
     assert_eq!(params(&note_user[0])["message"], "xem nhé");
     h.run_until("the result", |s, _| s.info().is_some());
-    assert_eq!(h.state.info(), Some("Forwarded to 2 conversations"));
+    assert_eq!(
+        h.state.info().and_then(|t| t.lines().next()),
+        Some("Forwarded to 2 conversations")
+    );
 }
 
 #[test]

@@ -134,10 +134,20 @@ fn picker(
     empty_text: &'static str,
 ) -> Option<Option<String>> {
     let mut options = Vec::new();
+    let names: Vec<String> = available
+        .iter()
+        .map(|n| crate::system_line::localize(n))
+        .collect();
     // With nothing to pick the field says so instead.
     if enabled {
         options.push((None, t("calls.default_device")));
-        options.extend(available.iter().map(|n| (Some(n.clone()), n.as_str())));
+        // A phone's cameras have the app's own names; a computer's devices keep theirs.
+        options.extend(
+            available
+                .iter()
+                .zip(&names)
+                .map(|(n, shown)| (Some(n.clone()), shown.as_str())),
+        );
     }
     // A saved device that is not listed stays chosen, under the default's name, so that picking
     // "Default device" forgets it.

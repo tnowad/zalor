@@ -161,7 +161,7 @@ impl<T: Transport + 'static> Live<T> {
     fn tool_error(&self, what: &str, e: &zalo_client::Error) {
         log::warn!("{what} failed: {e}");
         self.emit(ClientEvent::Error {
-            message: format!("Could not {what}: {e}"),
+            message: crate::real::phrases::could_not(what, e),
         });
     }
 
@@ -177,7 +177,11 @@ pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, comma
 
 fn not_group<T: Transport + 'static>(live: &Live<T>, what: &str) {
     live.emit(ClientEvent::Error {
-        message: format!("{what} are only available in groups."),
+        message: zalor_ui::i18n::t(match what {
+            "Polls" => "err.polls_group_only",
+            _ => "err.notes_group_only",
+        })
+        .to_owned(),
     });
 }
 

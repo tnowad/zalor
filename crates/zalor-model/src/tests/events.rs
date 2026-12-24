@@ -54,7 +54,10 @@ fn downloads_are_tracked_until_answered() {
         opened: false,
     });
     assert!(!s.is_downloading(url));
-    assert_eq!(s.info(), Some("Saved to /d/a.pdf"));
+    assert_eq!(
+        s.info().and_then(|t| t.lines().next()),
+        Some("Saved to /d/a.pdf")
+    );
     s.dismiss_info();
     assert!(matches!(
         s.open_file(url, "a.pdf"),
@@ -65,7 +68,10 @@ fn downloads_are_tracked_until_answered() {
         reason: "HTTP 404".into(),
     });
     assert_eq!(s.info(), None);
-    assert_eq!(s.last_error(), Some("Download failed: HTTP 404"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("Download failed: HTTP 404")
+    );
 }
 
 #[test]

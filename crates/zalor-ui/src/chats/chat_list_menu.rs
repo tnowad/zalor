@@ -373,7 +373,12 @@ pub(crate) fn label_entry(ui: &mut Ui, l: &Label, marked: bool, checked: bool) -
     let width = ui.available_width().max(170.0);
     let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
     response.widget_info(|| {
-        WidgetInfo::selected(Role::Button, true, marked || checked, l.display_name())
+        WidgetInfo::selected(
+            Role::Button,
+            true,
+            marked || checked,
+            crate::system_line::localize(&l.display_name()),
+        )
     });
     if response.hovered() || marked {
         ui.painter().rect_filled(rect, radius::SMALL, p.row_hover);
@@ -576,7 +581,10 @@ impl LabelManager {
                         self.editing = Some((l.id, l.display_name()));
                     }
                     ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.add(egui::Label::new(l.display_name()).truncate());
+                        ui.add(
+                            egui::Label::new(crate::system_line::localize(&l.display_name()))
+                                .truncate(),
+                        );
                     });
                 });
             }

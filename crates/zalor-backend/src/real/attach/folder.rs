@@ -38,7 +38,7 @@ pub(super) fn zip(root: &Path) -> Result<Folder, String> {
     let mut size = 0;
     walk(root, "", &mut files, &mut size)?;
     if files.is_empty() {
-        return Err("the folder is empty".into());
+        return Err(zalor_ui::i18n::t("err.folder_empty").to_owned());
     }
     let photos = files.iter().filter(|(_, path)| is_photo(path)).count();
     // `isPhotoAlBum`: more than 50 photos, or more than 80% of the files.
@@ -87,10 +87,13 @@ fn walk(
         } else if kind.is_file() {
             *size += entry.metadata().map_err(failed)?.len();
             if *size > MAX_MB * 1024 * 1024 {
-                return Err(format!("the folder is over {MAX_MB} MB"));
+                return Err(zalor_ui::i18n::tf(
+                    "err.folder_big",
+                    &[("mb", &MAX_MB.to_string())],
+                ));
             }
             if files.len() == MAX_FILES {
-                return Err("the folder has too many files".into());
+                return Err(zalor_ui::i18n::t("err.folder_files").to_owned());
             }
             files.push((name, entry.path()));
         }

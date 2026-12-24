@@ -233,5 +233,5 @@ fn a_failed_change_is_shown_as_the_states_error() {
         conv: ConvId::new("a"),
         reason: "nope".into(),
     }));
-    assert_eq!(s.last_error(), Some("nope"));
+    assert_eq!(s.last_error().and_then(|t| t.lines().next()), Some("nope"));
 }

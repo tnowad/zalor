@@ -9,6 +9,7 @@
 //! pending. The server's echo of an own reaction settles a pending one instead of counting twice;
 //! a failure (`ReactionFailed`) rolls it back.
 
+use crate::system_line::encode;
 use std::collections::BTreeMap;
 
 use crate::event::Command;
@@ -275,6 +276,10 @@ impl State {
                 }
             });
         }
-        self.set_error(format!("Could not react to the message: {reason}"));
+        self.set_error(encode(
+            &format!("Could not react to the message: {reason}"),
+            "err.react",
+            &[("e", reason)],
+        ));
     }
 }

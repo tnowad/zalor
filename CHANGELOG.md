@@ -8,6 +8,9 @@
   Lines cached by an earlier version stay as they were written.
 - Previews such as "[Image]", "Message recalled" and "Missed call" are translated in
   notifications, starred messages, the notification centre and copies.
+- Errors and results in banners, history notices, upload and call failures, poll and group-name
+  checks and the desktop's "keeps awake" reasons are in the app's language. The detail after the
+  colon still comes from the library or server in English.
 
 ### Security
 - Hidden chats no longer show at startup before the server says which they are: they are kept with

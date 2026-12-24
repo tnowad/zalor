@@ -338,7 +338,7 @@ fn read_image(path: &Path) -> Result<egui::ColorImage, String> {
         .to_rgba8();
     let size = [img.width() as usize, img.height() as usize];
     if size[0] == 0 || size[1] == 0 {
-        return Err("the picture is empty".into());
+        return Err(crate::i18n::t("err.picture_empty").to_owned());
     }
     Ok(egui::ColorImage::from_rgba_unmultiplied(size, img.as_raw()))
 }

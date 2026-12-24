@@ -465,7 +465,10 @@ fn logout_clears_account_data() {
     assert_eq!(s.session(), &Session::SignedOut);
     assert_eq!(s.conversations().len(), 0);
     assert!(s.active().is_none());
-    assert_eq!(s.last_error(), Some("kicked by another session"));
+    assert_eq!(
+        s.last_error().and_then(|t| t.lines().next()),
+        Some("kicked by another session")
+    );
 }
 
 #[test]

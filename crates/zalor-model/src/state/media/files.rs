@@ -6,6 +6,7 @@
 use super::State;
 use super::{Media, VideoLoad};
 use crate::event::{ClientEvent, Command};
+use crate::system_line::{encode, token};
 use std::sync::Arc;
 
 impl State {
@@ -144,7 +145,11 @@ impl State {
                 self.transfers.remove(&url);
                 self.downloaded.insert(url, path.clone());
                 if !opened {
-                    self.info = Some(format!("Saved to {path}"));
+                    self.info = Some(encode(
+                        &format!("Saved to {path}"),
+                        "info.saved_to",
+                        &[("path", &path)],
+                    ));
                 }
             }
             ClientEvent::FilesOnDevice { files } => self.downloaded.extend(files),
@@ -152,7 +157,17 @@ impl State {
                 self.note_gone(&url, &reason);
                 self.downloads.remove(&url);
                 self.transfers.remove(&url);
-                self.last_error = Some(format!("Download failed: {reason}"));
+                // The wording [`is_gone`] matches is the app's own, so it has a phrase.
+                let why = if reason == GONE_FILE {
+                    token("err.file_gone")
+                } else {
+                    reason.clone()
+                };
+                self.last_error = Some(encode(
+                    &format!("Download failed: {reason}"),
+                    "err.download_failed",
+                    &[("e", &why)],
+                ));
             }
             _ => {}
         }
@@ -174,6 +189,9 @@ impl State {
         }
     }
 }
+
+/// What the app says when a file has left the server.
+const GONE_FILE: &str = "the file is no longer on Zalo's server";
 
 /// Whether the failure `reason` of a fetch says the server no longer has the content (the HTTP
 /// statuses 404 and 410, or the app's wording for them).
