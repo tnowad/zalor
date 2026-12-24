@@ -38,6 +38,12 @@ pub fn is_locked() -> bool {
     LOCKED.load(Ordering::Relaxed)
 }
 
+/// Counts a stored passcode as locked before there is a window to say so: for a platform whose
+/// notifications start before its first frame. [`AppLock`] takes over from there.
+pub fn cover_from_start(store: &LockStore) {
+    publish(!store.is_empty());
+}
+
 /// Tells the rest of the process (notifier, tray, search). Tests skip it: they run in parallel in
 /// one process and the flag is global.
 fn publish(locked: bool) {

@@ -40,24 +40,19 @@ through `Permissions.java`, which needs nothing from the activity.
 The demo build (`DEMO=1`) has no calls: its fake backend is built without the `calls` feature.
 Recording and playback can be tried there.
 
-## Needed from the foreground service
+## The call service
 
-A call whose app goes to the background keeps its microphone only under a foreground service.
-The service has to:
+A call whose app goes to the background keeps its microphone only under a foreground service:
+`CallService`, of type `microphone|camera`, driven by `zalor_backend::call_media::set_hook` and
+by the model (a call that was placed or answered, so that it starts while the app is still in
+front). `Notify.java` starts it only from the foreground and only with the types whose
+permission is held (Android 14 throws otherwise), starts it again when a permission is granted
+mid-call, and stops it when the call ends. `phoneCall` as a type would need `MANAGE_OWN_CALLS`
+and the Telecom API. The camera is closed while the activity is paused, so the service does not
+keep video going.
 
-- declare `android:foregroundServiceType="microphone|camera"` and the permissions
-  `FOREGROUND_SERVICE`, `FOREGROUND_SERVICE_MICROPHONE` and `FOREGROUND_SERVICE_CAMERA`;
-- call `startForeground` while the app is still in the foreground (when the call starts or is
-  answered), and only with the types whose runtime permission is held, or Android 14 throws;
-- stop when the call ends.
-
-`zalor_backend::call_media::set_hook` is the place to start and stop it from: it runs when a
-call's audio starts and its result is dropped when the audio stops. It is not installed on
-Android yet. The hook runs before the user has necessarily answered the microphone question, so
-the service must check the permission. `phoneCall` as a type would instead need
-`MANAGE_OWN_CALLS` and the Telecom API.
-
-The camera is closed while the activity is paused, so the service does not keep video going.
+"Accept" on the incoming-call notification opens the app and answers once it is in front. With
+the app lock on, it answers only after unlocking: the lock screen has no call controls.
 
 ## Controls in the call views
 
@@ -69,7 +64,9 @@ Shown where `zalor_ui::call_controls()` is `Some`, which is Android:
 
 ## To confirm on a device
 
-None of the Java has run on a device or emulator. To check: both permission questions and their
+None of the Java has run on a device or emulator. A permission question dismissed once may make
+zalor say to turn it on in Android Settings until it restarts. To check: a call left in the
+background; answering from the notification; both permission questions and their
 refusals; playback and recording; echo on a loudspeaker call; each route and plugging a headset
 in mid-call (Android 12 and older versions differ); the screen at the ear; music resuming after
 a call; camera orientation for front and back in each rotation; pausing and resuming with the
