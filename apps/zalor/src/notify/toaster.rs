@@ -107,6 +107,8 @@ pub struct SystemToaster {
     /// Closes notifications and hears inline replies (XDG only), connected on first use.
     #[cfg(all(unix, not(target_os = "macos")))]
     bus: Option<crate::notify::dbus::Bus>,
+    #[cfg(all(unix, not(target_os = "macos")))]
+    hears_replies: bool,
     /// Activation tokens of clicked notifications (XDG only), filled by the bus listener.
     #[cfg(all(unix, not(target_os = "macos")))]
     tokens: Arc<crate::notify::dbus::TokenBook>,
@@ -134,6 +136,8 @@ impl SystemToaster {
             #[cfg(all(unix, not(target_os = "macos")))]
             bus: None,
             #[cfg(all(unix, not(target_os = "macos")))]
+            hears_replies: false,
+            #[cfg(all(unix, not(target_os = "macos")))]
             tokens: Arc::default(),
             warned: false,
             chime: None,
@@ -158,36 +162,45 @@ impl SystemToaster {
 }
 
 #[cfg(all(unix, not(target_os = "macos")))]
+fn remembered_caps(known: &mut Option<Caps>, ask: impl FnOnce() -> Option<Caps>) -> Caps {
+    if let Some(caps) = *known {
+        return caps;
+    }
+    // A server that cannot be asked now is asked again next time.
+    *known = ask();
+    log::debug!("notification server capabilities: {known:?}");
+    known.unwrap_or_else(Caps::unknown)
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
 impl SystemToaster {
-    /// What the server supports. Asked once; a server that cannot be asked gets the default
+    /// What the server supports. Asked until a server answers; until then it gets the default
     /// action only.
     fn caps(&mut self) -> Caps {
-        *self.caps.get_or_insert_with(|| {
-            let caps = crate::notify::dbus::capabilities();
-            log::debug!("notification server capabilities: {caps:?}");
-            caps.unwrap_or_else(Caps::unknown)
-        })
+        remembered_caps(&mut self.caps, crate::notify::dbus::capabilities)
     }
 
-    /// The session bus handle, with the inline-reply listener started on the first connect.
+    /// The session bus handle. The inline-reply listener starts once the server is known to
+    /// offer replies.
     fn bus(&mut self) -> Option<&crate::notify::dbus::Bus> {
         if self.bus.is_none() {
             let bus = crate::notify::dbus::Bus::session()?;
             bus.listen_tokens(Arc::clone(&self.tokens));
-            if self.caps().inline_reply {
-                let (shell, shown) = (self.shell.clone(), self.shown.clone());
-                bus.listen_replies(move |id, text| {
-                    let text = text.trim().to_owned();
-                    let conv = lock(&shown).by_id.get(&id).cloned();
-                    if let Some(conv) = conv
-                        && !text.is_empty()
-                        && !shell.reply(conv, text)
-                    {
-                        tell_reply_refused();
-                    }
-                });
-            }
             self.bus = Some(bus);
+        }
+        if !self.hears_replies && self.caps().inline_reply {
+            let (shell, shown) = (self.shell.clone(), self.shown.clone());
+            self.bus.as_ref()?.listen_replies(move |id, text| {
+                let text = text.trim().to_owned();
+                let conv = lock(&shown).by_id.get(&id).cloned();
+                if let Some(conv) = conv
+                    && !text.is_empty()
+                    && !shell.reply(conv, text)
+                {
+                    tell_reply_refused();
+                }
+            });
+            self.hears_replies = true;
         }
         self.bus.as_ref()
     }
@@ -503,5 +516,22 @@ mod tests {
         thread::sleep(Duration::from_secs(3));
         toaster.close_read(&[ConvId::new("g1")]);
         thread::sleep(Duration::from_secs(1));
+    }
+
+    /// zalor can start before the notification server (at login): what could not be asked then
+    /// is asked again, or replies, buttons and markup escaping would stay off for good.
+    #[cfg(all(unix, not(target_os = "macos")))]
+    #[test]
+    fn capabilities_are_asked_again_until_a_server_answers() {
+        let server = Caps {
+            actions: true,
+            inline_reply: true,
+            sound: true,
+            markup: true,
+        };
+        let mut known = None;
+        assert_eq!(remembered_caps(&mut known, || None), Caps::unknown());
+        assert_eq!(remembered_caps(&mut known, || Some(server)), server);
+        assert_eq!(remembered_caps(&mut known, || None), server);
     }
 }
