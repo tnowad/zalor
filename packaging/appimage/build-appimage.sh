@@ -20,7 +20,7 @@
 # loads its plugins and config (pulse, pipewire, dmix) from host paths, and a bundled copy that
 # does not match them loses audio. The check below fails if the binary starts linking anything
 # else, so a new dependency is noticed instead of silently relying on the host.
-# Build on an old distribution (CI uses Ubuntu 22.04, glibc 2.35) for wide compatibility.
+# Build on an old distribution (CI uses Ubuntu 24.04, glibc 2.39) for wide compatibility.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)

@@ -65,11 +65,11 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          # Ubuntu 22.04 (glibc 2.35) so the binaries and AppImage run on older distributions.
+          # Ubuntu 24.04 (glibc 2.39): the PipeWire of 22.04 is too old for the screen-capture crates.
           - arch: x86_64
-            runner: ubuntu-22.04
+            runner: ubuntu-24.04
           - arch: aarch64
-            runner: ubuntu-22.04-arm
+            runner: ubuntu-24.04-arm
     runs-on: ${{ matrix.runner }}
     env:
       VERSION: ${{ needs.meta.outputs.version }}
@@ -169,7 +169,7 @@ jobs:
   macos:
     name: macos (universal)
     needs: meta
-    runs-on: macos-14
+    runs-on: macos-15
     env:
       MACOS_CERTIFICATE: ${{ secrets.MACOS_CERTIFICATE }}
       MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}

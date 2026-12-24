@@ -125,7 +125,7 @@ packaging/appimage/build-appimage.sh BIN_DIR OUT_DIR  # explicit paths
 The script uses `appimagetool` from `PATH` or `$APPIMAGETOOL`, otherwise it downloads the
 continuous build into `~/.cache/zalor-packaging/`. It bundles only `zalor-desktop` (the host
 provides glibc, libdbus, libasound and the graphics stack), so build on an old distribution for
-wide compatibility; CI uses Ubuntu 22.04 (glibc 2.35). `libasound.so.2` is deliberately not
+wide compatibility; CI uses Ubuntu 24.04 (glibc 2.39). `libasound.so.2` is deliberately not
 bundled: it is on the AppImage
 [excludelist](https://github.com/AppImageCommunity/pkg2appimage/blob/master/excludelist), since it
 loads its plugins and configuration from the host and a bundled copy that does not match them
@@ -228,8 +228,8 @@ A semver pre-release cannot be used verbatim in an RPM `Version` (the `-` separa
 release), so the wrapper maps `0.2.0-rc.1` to the RPM version `0.2.0~rc.1`, which sorts before
 `0.2.0`. The `.deb` keeps the cargo version.
 
-**glibc baseline.** The release binaries, and therefore both packages, are built on Ubuntu 22.04
-with glibc 2.35, so the floor is Debian 12+, Ubuntu 22.04+, Fedora 36+ and equivalents. Do not
+**glibc baseline.** The release binaries, and therefore both packages, are built on Ubuntu 24.04
+with glibc 2.39, so the floor is Debian 13+, Ubuntu 24.04+, Fedora 40+ and equivalents. Do not
 build the packages on a newer distribution unless you intend to raise that floor. Both packages
 are architecture-specific (`amd64`/`arm64`, `x86_64`/`aarch64`), not `noarch`.
 
@@ -287,10 +287,10 @@ System Settings > Privacy & Security, or run `xattr -dr com.apple.quarantine /Ap
    a `<release>` to the metainfo.
 2. Tag and push: `git tag v0.2.0 && git push origin v0.2.0`.
 3. `release.yml` checks the tag against the workspace version, builds:
-   - Linux x86_64 (`ubuntu-22.04`) and aarch64 (`ubuntu-22.04-arm`): AppImage, tarball, `.deb`
+   - Linux x86_64 (`ubuntu-24.04`) and aarch64 (`ubuntu-24.04-arm`): AppImage, tarball, `.deb`
      and `.rpm`;
    - Flatpak bundle (x86_64; allowed to fail without blocking the release);
-   - macOS universal (`macos-14`): dmg and CLI tarball;
+   - macOS universal (`macos-15`): dmg and CLI tarball;
    - Windows x86_64: NSIS installer and zip;
    and creates a **draft** release with all files and `SHA256SUMS`, with generated notes.
    Versions with a `-` suffix (`0.2.0-rc.1`) are marked as pre-releases. Re-running the
