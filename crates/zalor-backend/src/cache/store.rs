@@ -20,7 +20,7 @@ use zalor_model::segments::CloudSegment;
 use zalor_model::starred::StarredMessage;
 use zalor_model::vanish::VanishSnapshot;
 use zalor_model::{
-    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MsgId, Profile,
+    Account, CachedMessages, ConvId, Conversation, IncomingMessage, MsgId, Profile, Rejected,
     SNAPSHOT_VERSION, Snapshot,
 };
 
@@ -103,17 +103,30 @@ struct Stub {
 /// Where the messages that could not be applied are kept, in the account's folder, for a
 /// later version to look at or try again.
 pub(super) const ASIDE: &str = "set-aside";
-/// The most of them kept.
-const MAX_ASIDE: u64 = 32;
+/// The most of them kept, by number and by size.
+const MAX_ASIDE: usize = 2048;
+const MAX_ASIDE_BYTES: u64 = 16 << 20;
 
-/// Writes one set-aside message into `dir`, the account's folder, and drops the oldest beyond
-/// [`MAX_ASIDE`].
-pub(super) fn keep_aside(dir: &Path, conv: &ConvId, message: &IncomingMessage) -> io::Result<()> {
+/// Writes one set-aside message into `dir`, the account's folder, drops the oldest beyond
+/// the limits and says how many those were.
+pub(super) fn keep_aside(dir: &Path, rejected: &Rejected) -> io::Result<u32> {
     #[derive(Serialize)]
-    struct Kept<'a> {
-        conv: &'a ConvId,
-        message: &'a IncomingMessage,
+    #[serde(untagged)]
+    enum Kept<'a> {
+        Live {
+            conv: &'a ConvId,
+            message: &'a IncomingMessage,
+        },
+        Unparsed {
+            conv: &'a ConvId,
+            msg: &'a MsgId,
+            raw: &'a str,
+        },
     }
+    let kept = match rejected {
+        Rejected::Live { conv, message } => Kept::Live { conv, message },
+        Rejected::Unparsed { conv, msg, raw } => Kept::Unparsed { conv, msg, raw },
+    };
     let aside = dir.join(ASIDE);
     private_dir(&aside)?;
     let mut numbers: Vec<u64> = fs::read_dir(&aside)?
@@ -122,14 +135,30 @@ pub(super) fn keep_aside(dir: &Path, conv: &ConvId, message: &IncomingMessage) -
         .collect();
     numbers.sort_unstable();
     let next = numbers.last().map_or(0, |n| n + 1);
-    write_file(
-        &aside.join(format!("{next}.json")),
-        &encode(&Kept { conv, message })?,
-    )?;
-    for old in numbers.iter().filter(|n| **n + MAX_ASIDE <= next) {
-        remove_path(&aside.join(format!("{old}.json")));
+    write_file(&aside.join(format!("{next}.json")), &encode(&kept)?)?;
+    numbers.push(next);
+    let dropped = trim_aside(&aside, &numbers, MAX_ASIDE, MAX_ASIDE_BYTES);
+    sync_dir(&aside)?;
+    Ok(dropped)
+}
+
+/// Removes the oldest of the set-aside files `numbers` (ascending) until at most `files` of
+/// them and `bytes` are left; the newest always stays.
+pub(super) fn trim_aside(aside: &Path, numbers: &[u64], files: usize, bytes: u64) -> u32 {
+    let path = |n: &u64| aside.join(format!("{n}.json"));
+    let mut kept = 0;
+    let mut size = 0;
+    let mut dropped = 0;
+    for n in numbers.iter().rev() {
+        size += fs::symlink_metadata(path(n)).map_or(0, |m| m.len());
+        if kept > 0 && (kept == files || size > bytes) {
+            remove_path(&path(n));
+            dropped += 1;
+        } else {
+            kept += 1;
+        }
     }
-    sync_dir(&aside)
+    dropped
 }
 
 /// What `<uid>.json` holds.

@@ -194,6 +194,9 @@ impl State {
                 self.message_recalled(&conv, &msg);
                 self.expired_in.insert(conv);
             }
+            ClientEvent::MessageUnreadable { conv, msg, raw } => {
+                self.reject(super::Rejected::Unparsed { conv, msg, raw });
+            }
             ClientEvent::NoticeUpdated { conv, msg, text } => {
                 self.notice_updated(&conv, &msg, text);
             }
@@ -303,6 +306,7 @@ impl State {
         self.save_marks.clear();
         self.recalled_early.clear();
         self.rejected.clear();
+        self.unshown = super::guard::Unshown::default();
         self.pins.clear();
         // These are merged with what the next account has stored, not replaced by it.
         self.drafts = crate::drafts::Drafts::default();
