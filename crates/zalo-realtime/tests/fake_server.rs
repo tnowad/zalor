@@ -1842,3 +1842,22 @@ async fn reconnect_now_before_the_save_pulls_again() {
     serve_pull(&mut conn, &[101]).await;
     assert_eq!(next_message(&mut h).await, "101");
 }
+
+/// A long backlog drains on one connection: the pulls do not stop after some pages.
+#[tokio::test(start_paused = true)]
+async fn a_long_backlog_drains_on_one_connection() {
+    let (cfg, store) = bounded(100_000, 1 << 30);
+    let mut h = start(cfg);
+    let auth = auth_data(&[queue::MSG_GROUP], &[]);
+    let mut conn = h.connected_with(&KEY, &auth).await;
+    for page in 1..=300 {
+        let (f, v) = conn.next_json().await;
+        assert_eq!(f.cmd, 511);
+        let data = queue_data(&[page], page, u8::from(page < 300), Some(&v["reqId"]));
+        conn.send(&push(511, 1, 2, &data, &KEY));
+        let (id, checkpoint) = frame(&mut h).await;
+        assert_eq!(id, page.to_string());
+        checkpoint.commit();
+    }
+    assert_eq!(store.last_id(queue::MSG_GROUP).as_deref(), Some("300"));
+}

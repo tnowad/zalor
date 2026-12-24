@@ -67,7 +67,9 @@ pub struct RealtimeConfig {
     pub request_timeout: Duration,
     /// Pull the AUTHEN queues after each handshake (official behaviour).
     pub pull_queues: bool,
-    /// Follow-up pulls per queue and connection while answers say `more`.
+    /// Follow-up pulls per queue and connection while answers say `more`. A pull
+    /// whose cursor does not move ends them anyway; this only bounds a server
+    /// that never ends, so it is far above any backlog.
     pub max_pull_rounds: u32,
     /// Queue cursors (`lastId`), shared across reconnects.
     pub queue_store: Arc<dyn QueueStore>,
@@ -155,7 +157,7 @@ impl RealtimeConfig {
             max_pending_bytes: 32 * 1024 * 1024,
             request_timeout: Duration::from_secs(10),
             pull_queues: true,
-            max_pull_rounds: 20,
+            max_pull_rounds: 10_000,
             queue_store: Arc::new(MemoryQueueStore::new()),
             session_check: None,
             auth_rejections_before_check: 3,

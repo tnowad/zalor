@@ -317,6 +317,7 @@ impl RealtimeClient {
             req_ids: req_ids.clone(),
             budget: Budget::new(config.max_pending_events, config.max_pending_bytes),
             cursors: Cursors::new(config.queue_store.clone()),
+            undecodable: 0,
             cfg: config,
             connector,
             events: ev_tx,
@@ -390,6 +391,8 @@ struct Driver<C> {
     events: mpsc::UnboundedSender<Queued>,
     budget: Arc<Budget>,
     cursors: Arc<Cursors>,
+    /// Frames that could not be decoded, so far.
+    undecodable: u64,
     cmds: mpsc::UnboundedReceiver<Command>,
     cmds_open: bool,
     /// Frames waiting for authentication.
@@ -900,6 +903,7 @@ impl<C: Connector> Driver<C> {
         let frame = match Frame::decode(bytes) {
             Ok(f) => f,
             Err(e) => {
+                self.note_undecodable(None, bytes.len());
                 self.emit(RealtimeEvent::FrameError {
                     cmd: None,
                     sub_cmd: None,
@@ -1001,7 +1005,10 @@ impl<C: Connector> Driver<C> {
         let (req_id, data) = match event::decode_body(frame, conn.key.as_ref()) {
             Ok(Body::Bare(v)) => (None, Ok(v)),
             Ok(Body::Data { req_id, data }) => (req_id, data),
-            Err(e) => return (!self.emit(error(&e))).then_some(End::Gone),
+            Err(e) => {
+                self.note_undecodable(Some((frame.cmd, frame.sub_cmd)), frame.payload.len());
+                return (!self.emit(error(&e))).then_some(End::Gone);
+            }
         };
         if let Some(reply) = req_id.as_ref().and_then(|r| conn.requests.remove(r)) {
             let _ = reply.send(data.map_err(|e| match e {
@@ -1015,7 +1022,13 @@ impl<C: Connector> Driver<C> {
         }
         let data = match data {
             Ok(d) => d,
-            Err(e) => return (!self.emit(error(&e))).then_some(End::Gone),
+            Err(e) => {
+                // A server error answer is decoded well enough.
+                if !matches!(e, WsError::Server { .. }) {
+                    self.note_undecodable(Some((frame.cmd, frame.sub_cmd)), frame.payload.len());
+                }
+                return (!self.emit(error(&e))).then_some(End::Gone);
+            }
         };
         for queue in event::evicted_queues(&data) {
             log::warn!("realtime: the server dropped items of queue {queue} (it was full)");
@@ -1054,6 +1067,17 @@ impl<C: Connector> Driver<C> {
         let bytes = delivery::weight(&data).saturating_mul(2);
         let events = event::classify(frame.cmd, frame.sub_cmd, data);
         (!self.emit_frame(events, bytes, cursors)).then_some(End::Gone)
+    }
+
+    /// A frame that is passed over: a later frame's cursor goes past what it held. Nothing
+    /// of its content is logged.
+    fn note_undecodable(&mut self, cmd: Option<(u16, u8)>, len: usize) {
+        self.undecodable += 1;
+        let cmd = cmd.map_or_else(|| "?".to_owned(), |(c, s)| format!("{c}/{s}"));
+        log::warn!(
+            "realtime: a frame could not be decoded (cmd {cmd}, {len} bytes); {} so far",
+            self.undecodable
+        );
     }
 
     async fn ping(&mut self, conn: &mut Conn<C::Socket>) -> Result<(), DisconnectReason> {
