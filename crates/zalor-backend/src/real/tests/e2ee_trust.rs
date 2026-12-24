@@ -4,7 +4,7 @@
 
 use rand_core::OsRng;
 use zalo_client::api::GetGroupInfo;
-use zalo_client::api::e2ee::SendE2eeText;
+use zalo_client::api::e2ee::{GetE2eeGroups, SendE2eeText};
 use zalo_client::api::unverified::SendText;
 use zalo_e2ee::{Address, E2eeStore, LocalIdentity};
 use zalor_model::LocalId;
@@ -22,7 +22,9 @@ const LONG_AGO: &str = "1600000000000";
 fn paired() -> (Harness, ServerConn, E2eeStore, E2eeStore) {
     let (phone, mut mine) = devices();
     pair(&mut mine, &phone);
-    let (h, conn) = ready(&mine, &phone);
+    let (mut h, conn) = ready(&mine, &phone);
+    // The last request of the connection: it must not come in the middle of a test.
+    h.requests_to(&url::<GetE2eeGroups>(), 1);
     (h, conn, mine, phone)
 }
 
@@ -279,7 +281,11 @@ fn encryption_turned_off_holds_every_kind_of_send_and_back_on_encrypts() {
     assert_eq!(
         h.http.requests().len(),
         before,
-        "nothing left this computer"
+        "nothing left this computer: {:?}",
+        h.http.requests()[before..]
+            .iter()
+            .map(|r| r.url.path().to_owned())
+            .collect::<Vec<_>>()
     );
 
     // A forward into the chat waits too.
@@ -755,4 +761,43 @@ fn change_during_upload(commands: &[u16]) -> String {
 fn encryption_changing_during_a_plain_upload_stops_the_send() {
     assert_eq!(change_during_upload(&[581]), "e2ee.turned_on");
     assert_eq!(change_during_upload(&[581, 580]), OFF_UNCONFIRMED);
+}
+
+#[test]
+fn agreeing_to_send_in_the_clear_is_for_one_chat_until_encryption_returns() {
+    let (mut h, mut conn, _mine, phone) = paired();
+    switch(&mut conn, 581, "1", "u2");
+    switch(&mut conn, 580, "2", "u2");
+    switch(&mut conn, 580, "3", PEER);
+    h.run_until("both notices", |s, _| {
+        s.security_notice(&u3()).is_some() && s.security_notice(&plain_chat()).is_some()
+    });
+    let held = say(&mut h, &u3(), "kept");
+    assert_eq!(failure(&mut h, held), OFF_UNCONFIRMED);
+
+    let command = h.state.acknowledge_security(&u3(), true).unwrap();
+    h.send(command);
+    h.http
+        .push_ok(&url::<SendText>(), 200, &ok(&json!({"msgId": "5"})));
+    say(&mut h, &u3(), "fine then");
+    acked(&mut h, "5");
+    // Nothing held was sent by itself, and the other chat still asks.
+    assert_eq!(h.http.requests_to(&url::<SendText>()).len(), 1);
+    let other = LocalId(1_800_000_000_700);
+    h.send(Command::SendText {
+        conv: plain_chat(),
+        local_id: other,
+        text: "me too?".into(),
+    });
+    assert_eq!(failure(&mut h, other), OFF_UNCONFIRMED);
+
+    // Back on, then off again: it asks again.
+    switch(&mut conn, 581, "6", PEER);
+    h.run_until("the lock", |s, _| s.e2ee(&u3()).is_some());
+    // The turn-on asks for the keys again; answer it so that the queue moves on.
+    answer(&h, &mut conn, 541, &bundles(PEER, &[&phone]));
+    switch(&mut conn, 580, "7", PEER);
+    h.run_until("asked again", |s, _| {
+        s.security_notice(&u3()).is_some_and(|n| n.off)
+    });
 }
