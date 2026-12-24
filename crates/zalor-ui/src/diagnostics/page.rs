@@ -72,7 +72,8 @@ impl HelpState {
             let _ = tx.send((super::checks::run(), data));
             ctx.request_repaint();
         };
-        #[cfg(not(target_arch = "wasm32"))]
+        // In tests in place, so that no test depends on how long the devices take to list.
+        #[cfg(not(any(target_arch = "wasm32", test)))]
         if std::thread::Builder::new()
             .name("zalor-self-checks".into())
             .spawn(work)
@@ -80,7 +81,7 @@ impl HelpState {
         {
             return;
         }
-        #[cfg(target_arch = "wasm32")]
+        #[cfg(any(target_arch = "wasm32", test))]
         work();
         self.running = Some(rx);
     }

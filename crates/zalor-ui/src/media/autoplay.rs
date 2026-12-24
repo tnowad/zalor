@@ -41,7 +41,7 @@ thread_local! {
 /// The log painted the video at `url` (`size` bytes, 0 unknown) in `rect`: remembers that it is
 /// on screen, and returns its moving picture if it is playing.
 pub(crate) fn tile(ui: &Ui, url: &str, size: u64, rect: Rect) -> Option<TextureId> {
-    if !crate::chat_prefs::get(ui.ctx()).autoplay_videos {
+    if !crate::chat_prefs::get(ui.ctx()).autoplay_videos || crate::look::reduced_motion(ui.ctx()) {
         return None;
     }
     // At least half of it must show.
@@ -139,6 +139,7 @@ mod player {
             downloads: Option<&FilePrefs>,
         ) -> Vec<Command> {
             let off = !crate::chat_prefs::get(ctx).autoplay_videos
+                || crate::look::reduced_motion(ctx)
                 || RESTRICTED.get().is_some_and(|f| f())
                 || state.account().is_none();
             if off {

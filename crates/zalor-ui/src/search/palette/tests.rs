@@ -37,8 +37,35 @@ fn state() -> State {
     state
 }
 
+/// A context that has drawn a frame: the keys' names are looked up in the fonts.
+fn drawn(os: egui::os::OperatingSystem) -> Context {
+    let ctx = Context::default();
+    ctx.set_os(os);
+    crate::fonts::install(&ctx);
+    ctx.run_ui(egui::RawInput::default(), |_| {})
+        .textures_delta
+        .clear();
+    ctx
+}
+
+/// The titles, the same with both desktops' keys beside them.
 fn titles(state: &State, query: &str, recent: &[Pick]) -> Vec<String> {
-    rows(state, query, recent, &Context::default())
+    let [nix, mac] = [
+        egui::os::OperatingSystem::Nix,
+        egui::os::OperatingSystem::Mac,
+    ]
+    .map(|os| titles_on(os, state, query, recent));
+    assert_eq!(nix, mac);
+    nix
+}
+
+fn titles_on(
+    os: egui::os::OperatingSystem,
+    state: &State,
+    query: &str,
+    recent: &[Pick],
+) -> Vec<String> {
+    rows(state, query, recent, &drawn(os))
         .into_iter()
         .map(|i| i.title)
         .collect()
@@ -68,7 +95,8 @@ fn settings_and_actions_are_listed() {
         assert!(titles(&state, "tao nhom", &[]).contains(&"Tạo nhóm".to_owned()));
     });
     with_lang(Lang::En, || {
-        let found = rows(&state, "privacy", &[], &Context::default());
+        let ctx = drawn(egui::os::OperatingSystem::Mac);
+        let found = rows(&state, "privacy", &[], &ctx);
         assert!(
             found
                 .iter()

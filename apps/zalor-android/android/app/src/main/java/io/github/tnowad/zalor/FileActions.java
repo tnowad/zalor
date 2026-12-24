@@ -21,6 +21,8 @@ import android.os.Parcelable;
 import android.os.PersistableBundle;
 import android.os.PowerManager;
 import android.os.Process;
+import android.view.DragAndDropPermissions;
+import android.view.DragEvent;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.system.ErrnoException;
@@ -78,7 +80,9 @@ public final class FileActions {
     /** False when nothing waits for the request any more. */
     private static native boolean nativePicked(int request, String[] paths);
 
-    private static native void nativeShared(String[] paths, String text);
+    private static native void nativeShared(String[] paths, String text, String target);
+
+    private static native void nativeDropped(String[] paths, String text);
 
     private static native void nativeNotice(int notice);
 
@@ -222,13 +226,70 @@ public final class FileActions {
             return;
         }
         String shared = text;
+        // The chat picked in the share sheet (Shortcuts.java); Rust checks that it may be.
+        String target;
+        try {
+            target = intent.getStringExtra("android.intent.extra.shortcut.ID");
+        } catch (RuntimeException e) {
+            target = null;
+        }
+        String chosen = target;
         worker.execute(() -> {
             String[] paths = copyAll(uris);
             // A share that is too large is dropped whole: its text alone would mislead.
             if (paths != null && (paths.length > 0 || shared != null)) {
-                nativeShared(paths, shared);
+                nativeShared(paths, shared, chosen);
             }
         });
+    }
+
+    /** For a hardware keyboard's paste; the soft keyboard pastes by itself. */
+    public String clipboardText() {
+        ClipboardManager clipboard = activity.getSystemService(ClipboardManager.class);
+        ClipData clip = clipboard.getPrimaryClip();
+        if (clip == null || clip.getItemCount() == 0) {
+            return null;
+        }
+        CharSequence text = clip.getItemAt(0).getText();
+        if (text == null) {
+            return null;
+        }
+        return text.subSequence(0, Math.min(text.length(), MAX_TEXT_CHARS)).toString();
+    }
+
+    // ---- Drag and drop from other apps (split screen, freeform windows) ----
+
+    boolean drag(DragEvent event) {
+        if (event.getAction() != DragEvent.ACTION_DROP) {
+            return event.getLocalState() == null;
+        }
+        ClipData clip = event.getClipData();
+        if (clip == null) {
+            return false;
+        }
+        // Held until the copies are made.
+        DragAndDropPermissions permissions = activity.requestDragAndDropPermissions(event);
+        List<Uri> uris = new ArrayList<>();
+        StringBuilder text = new StringBuilder();
+        for (int i = 0; i < clip.getItemCount(); i++) {
+            ClipData.Item item = clip.getItemAt(i);
+            if (item.getUri() != null) {
+                add(uris, item.getUri());
+            } else if (item.getText() != null && text.length() < MAX_TEXT_CHARS) {
+                CharSequence words = item.getText();
+                text.append(words, 0, Math.min(words.length(), MAX_TEXT_CHARS - text.length()));
+            }
+        }
+        worker.execute(() -> {
+            String[] paths = copyAll(uris);
+            if (permissions != null) {
+                permissions.release();
+            }
+            if (paths != null && (paths.length > 0 || text.length() > 0)) {
+                nativeDropped(paths, text.length() > 0 ? text.toString() : null);
+            }
+        });
+        return true;
     }
 
     private static void add(List<Uri> uris, Parcelable stream) {

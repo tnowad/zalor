@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- App shortcuts and the direct share target of the recent chats (Shortcuts.java). -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="new_message"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_message">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="zalor://new"
+            android:targetClass="io.github.tnowad.zalor.ZalorActivity"
+            android:targetPackage="io.github.tnowad.zalor" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="new_group"
+        android:enabled="true"
+        android:icon="@mipmap/ic_launcher"
+        android:shortcutShortLabel="@string/shortcut_new_group">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:data="zalo://creategroup"
+            android:targetClass="io.github.tnowad.zalor.ZalorActivity"
+            android:targetPackage="io.github.tnowad.zalor" />
+    </shortcut>
+    <share-target android:targetClass="io.github.tnowad.zalor.ZalorActivity">
+        <data android:mimeType="*/*" />
+        <category android:name="io.github.tnowad.zalor.CHAT" />
+    </share-target>
+</shortcuts>

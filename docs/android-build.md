@@ -204,7 +204,7 @@ DEMO=1 ANDROID_HOME=~/android-sdk apps/zalor-android/build-apk.sh  # fake backen
 
 The APK is signed with the local debug key, so an install over one built on another machine fails
 until the old one is removed (which also removes the login). Its permissions are `INTERNET`,
-`ACCESS_NETWORK_STATE`, the foreground service ones, `POST_NOTIFICATIONS` (asked once, after
+`ACCESS_NETWORK_STATE`, the foreground service ones, `USE_BIOMETRIC` and `POST_NOTIFICATIONS` (asked once, after
 signing in) and those for calls and recording (`android-media.md`).
 `versionCode` is the commit time of `HEAD` in minutes since 1970, so a build of a newer commit
 (a nightly, or the release after it) always installs over an older one. Building an older commit
@@ -360,3 +360,35 @@ To confirm on a device: delivery over hours with the screen off (Doze can delay 
 vendors kill foreground services anyway), battery use in the background (including that the
 suspended UI does not spin), reconnecting on a Wi-Fi to mobile switch, inline reply on the lock
 screen, the permission prompt, and Back leaving the app running.
+
+### App lock, home screen and large screens
+
+- **Biometric unlock** (`Guard.java`, `guard.rs`). A strong biometric only, bound to a Keystore
+  key with `setUserAuthenticationRequired` and `setInvalidatedByBiometricEnrollment`: the unlock
+  counts when the prompt's cipher opens what was sealed at enrolment. A newly enrolled finger or
+  face turns it off. The passcode always works. Android 9 and later; Android 9 only with
+  fingerprints. Weak face unlock is not offered.
+- **Privacy.** While the account has a passcode, `FLAG_SECURE` (a setting, on by default), no
+  names on the widget or in the launcher, no bubbles, and message notifications are
+  `VISIBILITY_SECRET`. A hidden chat is never in the widget or the shortcuts, and hiding one takes
+  away its notification, bubble and shortcuts; a pinned shortcut, which an app cannot remove,
+  loses the name and picture. Signing out or switching accounts does the same for every chat.
+- **Notifications** (`Notify.java`). Channels: messages, groups, mentions, other, silent, calls,
+  background, backup. A message that is recalled, deleted or disappears leaves the notification,
+  its earlier lines and the bubble; an emptied notification is cancelled. One whose every line
+  disappears also carries that time as its system timeout. Android's own notification history
+  (Settings) is the system's, and apps cannot edit it. Android 11 conversation shortcuts and bubbles (`BubbleActivity`, a small
+  native view: the app's screens draw into one window only).
+- **Home screen** (`Shortcuts.java`, `ChatsWidget.java`, `zalor_ui::home_view`): four recent
+  chats as dynamic shortcuts and direct share targets, an unread widget. Both show what the app
+  last wrote, so they can lag while the app is not running.
+- **Links.** `zalo:` and `zalo.me` links. Android 12 and later give `https` links to an app only
+  if the user allows it (Settings, Apps, zalor, "Open by default"). A phone or username link
+  asks before it sends it to Zalo, as on the desktop.
+- **Hardware keyboard and drag and drop.** winit reports no modifiers on Android, so
+  `ImeView.onKeyPreIme` does. Files or text dropped from another app open the send picker with the
+  chat in view chosen.
+- **Not possible with this winit:** it drops mouse hover, wheel and the secondary button
+  (`MotionAction` other than touch), so a mouse clicks and drags like a finger and a long press
+  opens menus.
+

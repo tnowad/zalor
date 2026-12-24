@@ -65,6 +65,9 @@ impl UiApp {
             self.lock.screen(ui, core.state(), entry.as_ref())
         {
             if let Some(user) = &user {
+                if let Some(device) = crate::platform::device::device() {
+                    device.set_biometric(user, false);
+                }
                 std::sync::Arc::make_mut(&mut self.app_prefs.app_lock).remove(user);
             }
             core.dispatch(Command::Logout);
@@ -223,6 +226,8 @@ impl UiApp {
             BannerAction::DismissSync => core.state_mut().dismiss_sync(),
             BannerAction::DismissInfo => core.state_mut().dismiss_info(),
             BannerAction::DismissUnshown => core.state_mut().dismiss_unshown(),
+            // `banners::show` opens the sheet itself.
+            BannerAction::ViewOutbox => {}
             BannerAction::CancelSync => {
                 if let Some(c) = core.state_mut().cancel_sync() {
                     core.dispatch(c);
@@ -387,25 +392,23 @@ impl UiApp {
     }
 
     /// In picture in picture a running call is all there is to draw.
-    pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) -> bool {
-        if !crate::calls::picture_in_picture() {
-            return false;
-        }
+    pub(super) fn picture_in_picture(&mut self, ui: &mut Ui, core: &mut ModelCore) {
         let Some(call) = core.state().call().cloned() else {
             // The call ended and the window is about to go: chats never float over other apps.
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(crate::tokens::overlay::STAGE))
                 .show(ui, |_| {});
-            return true;
+            return;
         };
         self.video.sync(ui.ctx(), Some(&call), core.video());
+        // It floats over other apps and the recent ones: a locked app and a hidden chat show
+        // neither who nor their picture there.
         let private = self.picture_private(core.state(), &call.conv);
         let call = call_bar::shown(core.state(), call);
         self.video
             .show_picture_in_picture(ui, &call, time_fmt::now(), private);
         ui.ctx()
             .request_repaint_after(std::time::Duration::from_millis(500));
-        true
     }
 
     /// Whether picture in picture, which opens by itself, keeps the call's picture to itself.

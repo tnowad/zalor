@@ -452,3 +452,45 @@ fn a_chat_hidden_meanwhile_takes_its_corner_video_with_it() {
     frames(&mut bench, 2);
     assert!(!video_viewer::is_mini() && video_viewer::with_player(|_| ()).is_none());
 }
+
+fn connect_call(bench: &Bench) {
+    apply(
+        bench,
+        ClientEvent::CallStarted {
+            call_id: 5,
+            conv: ConvId::new("u:lan"),
+            peer: UserId::new("lan"),
+            video: false,
+        },
+    );
+    apply(
+        bench,
+        ClientEvent::CallPhase {
+            call_id: 5,
+            phase: zalor_model::CallPhase::Connected,
+            at: Timestamp(1_700_000_000_000),
+        },
+    );
+}
+
+/// The call pauses what plays when it connects. A video still downloading then must not start
+/// playing, with sound, in the middle of the call.
+#[test]
+fn a_video_that_arrives_during_a_call_does_not_start_playing() {
+    let (mut bench, _commands, _out) = setup();
+    open_by_click(&mut bench);
+    connect_call(&bench);
+    frames(&mut bench, 3);
+    let clip = TempClip::new(&sample_clip(10, 100, 5, true));
+    apply(
+        &bench,
+        ClientEvent::VideoReady {
+            url: URL.into(),
+            path: clip.path().display().to_string(),
+        },
+    );
+    until(&mut bench, "the player", |_| {
+        video_viewer::with_player(|_| ()).is_some()
+    });
+    assert_eq!(video_viewer::with_player(|p| p.is_playing()), Some(false));
+}

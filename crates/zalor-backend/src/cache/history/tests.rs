@@ -747,3 +747,51 @@ fn a_deleted_chat_whose_folder_is_gone_stays_deleted() {
     history.apply(&[put(2, "two-")]).unwrap();
     assert_eq!(all(&history), Vec::<String>::new());
 }
+
+#[test]
+fn a_search_of_one_chat_lets_others_in_between_segments() {
+    let dir = tempfile::tempdir().unwrap();
+    let history = open(dir.path());
+    history
+        .apply(&(1..=1200).map(|n| put(n, "text")).collect::<Vec<_>>())
+        .unwrap();
+    assert_eq!(segments(dir.path()).len(), 3);
+    let (mut pauses, mut read) = (0, 0);
+    history
+        .scan_conv_pausing(
+            &conv(),
+            0,
+            &mut || {
+                pauses += 1;
+                Ok(())
+            },
+            |_, _, _| read += 1,
+        )
+        .unwrap();
+    assert_eq!((pauses, read), (2, 1200));
+}
+
+/// An error of the history, or of the synced copy, may name a conversation's file: the log
+/// says at most its kind.
+#[test]
+fn history_log_lines_carry_no_names() {
+    for source in [
+        include_str!("mod.rs"),
+        include_str!("segment.rs"),
+        include_str!("archive.rs"),
+        include_str!("../../real/scrub.rs"),
+        include_str!("../../real/chat/local_history.rs"),
+        include_str!("../../real/export_data.rs"),
+    ] {
+        for call in source.split("log::").skip(1) {
+            // The format string, and what follows it.
+            let mut parts = call.splitn(3, '"').skip(1);
+            let format = parts.next().unwrap_or_default();
+            let after = parts.next().unwrap_or_default();
+            assert!(
+                !format.contains('{') || after.starts_with(", e.kind())"),
+                "a log line with a value: {format}"
+            );
+        }
+    }
+}

@@ -34,7 +34,8 @@ use crate::real::download_index;
 /// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
 const CACHE_PER_ACCOUNT: [&str; 2] = ["search-index", "sticker-store"];
 /// Directories of `<data>` that hold one `<uid>.json` per account and are system data.
-const SYSTEM_PER_ACCOUNT: [&str; 7] = [
+const SYSTEM_PER_ACCOUNT: [&str; 8] = [
+    "auto-backup",
     "chat-cache",
     "list-cache",
     "settings-cache",

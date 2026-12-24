@@ -4,6 +4,7 @@
 //! |---|---|
 //! | the account's chat list and messages | `chat-cache/<uid>/` (and `<uid>.json`), `list-cache/`, `history/<uid>/` |
 //! | its search index, stickers, settings, drafts, to-dos, recent searches | `<folder>/<uid>.json` |
+//! | messages waiting to be sent, and their files | `outbox/<uid>.json`, `outbox/<uid>/` |
 //! | files opened or downloaded ahead (decrypted when end-to-end encrypted) | `media/<uid>/ZaloDownloads/`, `download-index/` |
 //! | queue cursors, the sync identity key when it is this account's | `queues/<uid>.json`, `sync2.json` |
 //! | pictures, avatars and the "not found" list, **of every account** (they are kept by URL, so whose they are is not known; they are downloaded again) | `<cache>/media/`, `<cache>/resp_cache/` |
@@ -35,7 +36,9 @@ use super::download_index;
 use crate::real::composer::sticker_store;
 use crate::real::e2ee;
 use crate::real::platform::Platform;
-use crate::real::stores::{draft_store, list_store, recent_store, search_index, versions_store};
+use crate::real::stores::{
+    draft_store, list_store, outbox_store, recent_store, search_index, versions_store,
+};
 use crate::real::todo::todo_store;
 
 fn is_real_dir(path: &Path) -> bool {
@@ -146,9 +149,14 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         sticker_store::path(root, uid),
         versions_store::path(root, uid),
         draft_store::path(root, uid),
+        outbox_store::path(root, uid),
+        outbox_store::path(root, uid).map(|p| p.with_extension("json.tmp")),
+        outbox_store::path(root, uid).map(|p| p.with_extension("json.bad")),
+        outbox_store::lock_path(root, uid),
         recent_store::path(root, uid),
         recent_store::words_path(root, uid),
         todo_store::path(root, uid),
+        crate::backup::auto::setup_path(root, uid),
         index.clone(),
     ];
     let mut paths = crate::cache::account_paths(root, uid);
@@ -164,7 +172,29 @@ fn account_paths(root: &Path, uid: &str) -> Vec<PathBuf> {
         paths.push(HistoryStore::dir_in(root, uid));
     }
     paths.extend(download_index::downloads_dir(root, uid));
+    paths.extend(outbox_store::files_dir(root, uid));
+    paths.extend(draft_store::files_dir(root, uid));
     paths
+}
+
+/// Removes `uid`'s backup key from the keyring or Keystore. False only when `setup` says one is
+/// stored there and it cannot be removed now.
+fn forget_backup_key<P: Platform>(platform: &P, setup: Option<&Path>, uid: &str) -> bool {
+    let Some(setup) = setup else {
+        return true;
+    };
+    if !setup.exists() {
+        return true;
+    }
+    let kept = crate::backup::auto::says_kept(setup);
+    let failed = match platform.e2ee_keyring() {
+        Some(secrets) => crate::backup::auto::forget_key(secrets.as_ref(), uid).is_err(),
+        None => true,
+    };
+    if failed && kept {
+        log::warn!("the backup key cannot be removed yet");
+    }
+    !(failed && kept)
 }
 
 /// Removes the files of account `uid`. Returns whether all are gone. A sync key that does not
@@ -174,8 +204,15 @@ fn remove_account<P: Platform>(platform: &P, root: &Path, uid: &str, unnamed_key
     // The cache writer may be writing this account from what the model held a moment ago.
     let _files = crate::cache::signing_out(root, uid);
     let _one = download_index::changing();
-    let mut all = each(account_paths(root, uid), |path| {
-        holds_saved(platform, &path) || remove_below(root, &path)
+    // The backup key first: while it cannot be removed, the file that says it is stored stays,
+    // and the next start tries again.
+    let backup = crate::backup::auto::setup_path(root, uid);
+    let key_left = !forget_backup_key(platform, backup.as_deref(), uid);
+    let mut all = !key_left;
+    all &= each(account_paths(root, uid), |path| {
+        (key_left && Some(&path) == backup.as_ref())
+            || holds_saved(platform, &path)
+            || remove_below(root, &path)
     });
     if plain(uid) {
         // Empty now, unless something else is in it.

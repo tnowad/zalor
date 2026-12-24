@@ -221,6 +221,8 @@ pub struct State {
     /// Ends of live locations whose message is not here yet, oldest first.
     live_ends: std::collections::VecDeque<(ConvId, message::live_location::LiveEnd)>,
     composer: ComposerData,
+    /// Messages not yet at the server ([`crate::outbox`]).
+    pub(crate) outbox: crate::outbox::Outbox,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
     /// [`crate::recent_search`].
@@ -303,6 +305,8 @@ pub struct State {
     signed_out: Option<UserId>,
     /// See [`State::expired_in`].
     expired_in: std::collections::BTreeSet<ConvId>,
+    /// See [`State::take_withdrawn`].
+    withdrawn: Vec<(ConvId, crate::MsgId)>,
     /// See [`State::on_change`].
     listener: Option<Arc<dyn Fn() + Send + Sync>>,
 }

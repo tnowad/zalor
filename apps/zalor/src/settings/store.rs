@@ -259,6 +259,10 @@ mod tests {
             },
             quick_reaction: "\u{2764}".into(),
             react_button: false,
+            emoji: zalor_ui::KeptEmoji {
+                recent: vec!["\u{1f600}".into()],
+                favorites: vec!["\u{2764}".into()],
+            },
             account: Some("7".into()),
             unowned_declined: "1.0.0.0".into(),
             accounts: [(

@@ -190,7 +190,13 @@ mod tests {
                 physical_key: None,
                 pressed: true,
                 repeat: false,
-                modifiers: egui::Modifiers::COMMAND,
+                // What the window system reports with the command key held.
+                modifiers: egui::Modifiers {
+                    ctrl: !ctx.os().is_mac(),
+                    mac_cmd: ctx.os().is_mac(),
+                    command: true,
+                    ..egui::Modifiers::NONE
+                },
             })
             .collect();
         let input = egui::RawInput {
@@ -204,7 +210,17 @@ mod tests {
 
     #[test]
     fn a_free_key_is_taken_and_one_in_use_is_refused_with_its_owner() {
+        for os in [
+            egui::os::OperatingSystem::Nix,
+            egui::os::OperatingSystem::Mac,
+        ] {
+            a_free_key_on(os);
+        }
+    }
+
+    fn a_free_key_on(os: egui::os::OperatingSystem) {
         let ctx = egui::Context::default();
+        ctx.set_os(os);
         crate::fonts::install(&ctx);
         crate::theme::apply(&ctx);
         let mut prefs = AppPrefs::default();
@@ -221,7 +237,13 @@ mod tests {
         frame(&ctx, &mut state, &mut prefs, &[Key::J]);
         assert_eq!(state.waiting, None);
         assert_eq!(prefs.access.keys.0["new_group"].key, "J");
-        assert_eq!(shortcuts::keys_text(&ctx, Action::NewGroup), "Ctrl+J");
+        let text = shortcuts::keys_text(&ctx, Action::NewGroup);
+        let written: &[&str] = if os.is_mac() {
+            &["⌘J", "Cmd+J"]
+        } else {
+            &["Ctrl+J"]
+        };
+        assert!(written.contains(&text.as_str()), "{os:?}: {text}");
     }
 
     #[test]

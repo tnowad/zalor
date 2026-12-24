@@ -44,6 +44,8 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.keyring", Page::General),
     ("applock.row", Page::General),
     ("applock.with_screen", Page::General),
+    ("applock.biometric", Page::General),
+    ("applock.hide_screen", Page::General),
     ("settings.messages", Page::General),
     ("settings.show_typing", Page::General),
     ("settings.react_button", Page::General),
@@ -76,6 +78,7 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.notify_birthdays", Page::Notifications),
     ("settings.notify_muted_mentions", Page::Notifications),
     ("settings.notify_calls", Page::Notifications),
+    ("settings.notify_lock_screen", Page::Notifications),
     ("settings.dnd", Page::Notifications),
     ("settings.follow_system_dnd", Page::Notifications),
     ("settings.background_delivery", Page::Notifications),
@@ -127,6 +130,11 @@ const ENTRIES: &[(&str, Page)] = &[
     ("settings.sync_suggest", Page::Sync),
     ("backup.import_title", Page::Sync),
     ("backup.own_title", Page::Sync),
+    ("backup.with_history", Page::Sync),
+    ("autobackup.title", Page::Sync),
+    ("autobackup.enabled", Page::Sync),
+    ("autobackup.wifi_only", Page::Sync),
+    ("autobackup.charging_only", Page::Sync),
     ("settings.page_help", Page::Help),
     ("help.diagnostics", Page::Help),
     ("help.whats_new", Page::Help),
@@ -154,8 +162,12 @@ fn drawn_on(key: &str, os: &str) -> bool {
         // A phone has no keyring to choose, and no file dialog to back up with.
         "settings.keyring" | "backup.import_title" | "backup.own_title" => os != "android",
         "applock.with_screen" | "settings.desktop" | "settings.desktop_search" => os == "linux",
-        "settings.background_delivery" => os == "android",
+        "settings.background_delivery"
+        | "settings.notify_lock_screen"
+        | "applock.biometric"
+        | "applock.hide_screen" => os == "android",
         "settings.detect_qr" | "export.title" => !os.is_empty(),
+        _ if key.starts_with("autobackup.") => !os.is_empty(),
         _ => true,
     }
 }
@@ -335,6 +347,7 @@ mod tests {
             include_str!("keys_ui.rs"),
             include_str!("../calls/device_test.rs"),
             include_str!("storage_ui.rs"),
+            include_str!("auto_backup.rs"),
             include_str!("dialogs.rs"),
             include_str!("../calls/call_devices_ui.rs"),
             include_str!("../account/account_security_ui.rs"),

@@ -11,11 +11,11 @@ use zalor_ui::{
     event_channel,
 };
 
-use super::archive::{collect_files, read_archive, write_archive};
 use super::history::{History, account_history_path, import_zalo, load_history, save_history};
 use super::testing::{backup_file, history, temp};
 use super::*;
 use crate::settings::{Settings, SharedSettings};
+use zalor_backend::backup::archive::{collect_files, read_archive, write_archive};
 
 fn signed_in_state() -> State {
     let mut state = State::new();
@@ -524,7 +524,7 @@ fn an_export_holds_the_signed_in_accounts_data_only() {
     };
     let data = dirs.data.as_ref().unwrap();
     for uid in ["me", "other"] {
-        for name in super::scope::account_files(uid) {
+        for name in zalor_backend::backup::archive::account_files(uid) {
             fs::create_dir_all(data.join(&name).parent().unwrap()).unwrap();
             fs::write(data.join(name), uid).unwrap();
         }
@@ -539,7 +539,7 @@ fn an_export_holds_the_signed_in_accounts_data_only() {
 
     let files = collect_files(&dirs, "me").unwrap();
     let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
-    let mut own = super::scope::account_files("me").to_vec();
+    let mut own = zalor_backend::backup::archive::account_files("me").to_vec();
     own.push("settings.json".to_owned());
     assert_eq!(names, own);
     assert!(files[..3].iter().all(|(_, bytes)| bytes == b"me"));
@@ -752,7 +752,7 @@ fn the_message_history_is_in_the_archive_only_when_asked() {
     let without = export("without.zalorbak", false);
     let with = export("with.zalorbak", true);
     let names = |path: &std::path::Path| -> Vec<String> {
-        super::archive::read_archive(&fs::read(path).unwrap())
+        zalor_backend::backup::archive::read_archive(&fs::read(path).unwrap())
             .unwrap()
             .into_iter()
             .map(|(name, _)| name)

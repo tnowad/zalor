@@ -96,4 +96,5 @@ the app or the server. With initials, ids are `null`. No media address is includ
   names that a person typed into a message or a file name in the text. A name that only the
   server's own sentence spells, of someone this device does not know, stays.
 - A poll is exported as its question and events, without the options and votes.
-- The history of `feat/local-history` is not read yet: it would be another `Source`.
+- The message history ([history.md](history.md)) is read too, over the synced copy; what was
+  removed or disappears is left out.

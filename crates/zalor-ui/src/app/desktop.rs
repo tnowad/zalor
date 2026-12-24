@@ -378,10 +378,7 @@ impl UiApp {
                     }
                     self.focus_search();
                 }
-                LaunchIntent::FindPhone(phone) => {
-                    self.section = Section::Contacts;
-                    self.contacts.find_phone(core, &phone);
-                }
+                LaunchIntent::FindPhone(who) => self.link_ask.push(who),
                 LaunchIntent::JoinGroup(link) => {
                     crate::group_admin::request(
                         ctx,
@@ -398,9 +395,20 @@ impl UiApp {
                 },
             }
         }
+        // One question at a time: after the "Send to..." picker, which would cover it.
+        if self.send_to.is_none()
+            && let Some(who) = self.link_ask.show(ctx)
+        {
+            self.section = Section::Contacts;
+            self.contacts.find_phone(core, &who);
+        }
         let (shares, expired) = crate::platform::take_shares(now);
         discard_copies(&expired);
-        for share in shares {
+        for mut share in shares {
+            // A target from the share sheet may be stale, or hidden since.
+            share.target = share
+                .target
+                .filter(|c| core.state().conversation(c).is_some() && !core.state().is_hidden(c));
             let files = share.files.clone();
             match &mut self.send_to {
                 Some(dialog) => dialog.add_share(share),

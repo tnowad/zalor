@@ -323,6 +323,10 @@ pub struct SendArgs {
     /// Message text (several words are joined with spaces)
     #[arg(required = true, num_args = 1.., value_name = "TEXT")]
     pub text: Vec<String>,
+    /// Send even when the chat's disappearing-message time cannot be read: the message then
+    /// has no time limit
+    #[arg(long)]
+    pub without_timer_check: bool,
     #[command(flatten)]
     pub out: OutputArgs,
 }

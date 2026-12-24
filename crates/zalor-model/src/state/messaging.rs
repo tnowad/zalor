@@ -3,6 +3,8 @@
 use super::{HISTORY_PAGE, HistoryOp, MAX_WINDOW_MESSAGES, Rejected, State};
 use crate::window::MessageWindow;
 
+/// The most withdrawn messages held until they are taken.
+const MAX_WITHDRAWN: usize = 256;
 /// Recalls remembered for messages that have not arrived.
 const MAX_RECALLED_EARLY: usize = 500;
 use crate::account::e2ee::{GROUP_UNREADABLE_TEXT, UNREADABLE_TEXT};
@@ -74,7 +76,23 @@ impl State {
             c.rev += 1;
         }
     }
+
+    /// The messages recalled, deleted or disappeared since the last call: what was already told
+    /// about them (a notification) is to go.
+    pub fn take_withdrawn(&mut self) -> Vec<(ConvId, MsgId)> {
+        std::mem::take(&mut self.withdrawn)
+    }
+
+    pub(in crate::state) fn withdraw(&mut self, conv: &ConvId, msg: &MsgId) {
+        // Where nothing takes them, only the latest are of use.
+        if self.withdrawn.len() >= MAX_WITHDRAWN {
+            self.withdrawn.remove(0);
+        }
+        self.withdrawn.push((conv.clone(), msg.clone()));
+    }
+
     pub(super) fn message_recalled(&mut self, conv: &ConvId, msg: &MsgId) {
+        self.withdraw(conv, msg);
         self.log_history(HistoryOp::Recall {
             conv: conv.clone(),
             msg: msg.clone(),
@@ -297,6 +315,10 @@ impl State {
 
     /// Re-sends a failed message of our own with the same local id.
     pub fn retry_send(&mut self, conv: &ConvId, local_id: LocalId) -> Option<Command> {
+        // A queued message is retried by whoever keeps the queue.
+        if self.outbox_entry(local_id).is_some() {
+            return self.retry_queued(local_id);
+        }
         let window = self.windows.get_mut(conv)?;
         let uid = window.uid_for_local(local_id)?;
         let message = window.by_uid(uid)?;
@@ -517,21 +539,12 @@ impl State {
         }
     }
 
-    pub(super) fn caption_failed(
-        &mut self,
-        conv: &ConvId,
-        text: String,
-        reason: String,
-        at: Timestamp,
-    ) {
+    pub(super) fn caption_failed(&mut self, reason: &str) {
         self.set_error(encode(
             &format!("The caption was not sent: {reason}"),
             "err.forward_caption",
-            &[("e", &reason)],
+            &[("e", reason)],
         ));
-        if let Some(local_id) = self.insert_pending(conv, MessageBody::Text(text), at) {
-            self.send_failed(conv, local_id, reason);
-        }
     }
 
     // ---- internals ---------------------------------------------------------------------------

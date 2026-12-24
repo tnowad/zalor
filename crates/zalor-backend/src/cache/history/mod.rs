@@ -960,6 +960,32 @@ impl History {
         })
     }
 
+    /// [`Self::scan_conv`], letting others in between two segments.
+    pub(crate) fn scan_conv_pausing(
+        &self,
+        conv: &ConvId,
+        now: i64,
+        pause: Pause,
+        mut f: impl FnMut(&ConvId, &IncomingMessage, bool),
+    ) -> io::Result<()> {
+        match self.conv(conv)? {
+            Some(mut open) => open.visit(now, pause, &mut f),
+            None => Ok(()),
+        }
+    }
+
+    /// The conversations that have messages stored.
+    pub fn convs(&self) -> io::Result<Vec<ConvId>> {
+        let mut found = Vec::new();
+        self.each_conv(false, &mut no_pause, |open, _| {
+            if open.segments.iter().any(|s| s.info.lines > 0) {
+                found.push(open.meta.conv);
+            }
+            Ok(())
+        })?;
+        Ok(found)
+    }
+
     /// Calls `f` with every stored message of `conv`.
     pub fn scan_conv(
         &self,

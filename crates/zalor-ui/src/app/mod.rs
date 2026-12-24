@@ -124,6 +124,7 @@ impl WindowSpec {
 
 mod back;
 mod leave;
+mod link_ask;
 mod popout;
 #[cfg(any(target_arch = "wasm32", test))]
 pub(crate) use back::Layer;
@@ -232,6 +233,8 @@ pub struct UiApp {
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
     expired_logout: bool,
+    /// Log out was asked for while messages wait to be sent.
+    unsent_logout: bool,
     lifecycle: Lifecycle,
     /// Hands focus to the window with an activation token (Wayland).
     activator: Box<dyn crate::activation::Activator>,
@@ -268,6 +271,8 @@ pub struct UiApp {
     add_members: AddPicker,
     /// Launch intents (links, files, desktop actions) waiting for a signed-in, drawn window.
     launches: Vec<LaunchIntent>,
+    /// Lookups that links asked for and the user has not yet allowed.
+    link_ask: link_ask::LinkAsk,
     /// The signed-in account of the last frame: what was shared to it does not outlive it.
     account: Option<String>,
     /// The latest account to be signed in, kept while nobody is: another one gets none of what
@@ -372,12 +377,14 @@ impl UiApp {
             backup_status: BackupStatus::default(),
             storage_status: crate::StorageStatus::default(),
             expired_logout: false,
+            unsent_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
             notices: crate::diagnostics::welcome::Notices::new(crate::diagnostics::dir()),
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
+            link_ask: link_ask::LinkAsk::default(),
             account: None,
             last_account: None,
             ownerless_later: false,
@@ -671,6 +678,10 @@ impl UiApp {
             self.app_prefs.quick_reaction = emoji;
         }
         crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+        if let Some(emoji) = crate::emoji_picker::take_changed(ctx) {
+            self.app_prefs.emoji = emoji;
+        }
+        crate::emoji_picker::hand_over(ctx, self.app_prefs.emoji.clone());
         crate::msg_menu::set_double_click_reply(ctx, self.app_prefs.double_click_reply);
         crate::composer::set_suggest_mentions(ctx, self.app_prefs.suggest_mentions);
         crate::chat_prefs::set(ctx, self.app_prefs.chat);
@@ -749,7 +760,8 @@ impl UiApp {
             &self.app_prefs.mute_exceptions,
             self.app_prefs.notify.muted_mentions,
         );
-        if self.picture_in_picture(ui, &mut core) {
+        if crate::calls::picture_in_picture() {
+            self.picture_in_picture(ui, &mut core);
             drop(core);
             self.end_frame(ui, started, lock_wait);
             return;
@@ -789,6 +801,7 @@ impl UiApp {
             self.signed_out_screen(ui, &mut core);
         }
         self.expired_prompt(ui.ctx(), &mut core);
+        self.unsent_logout_prompt(ui.ctx(), &mut core);
         if let Some(action) = image_viewer::show(ui.ctx(), core.state()) {
             self.viewer_action(action, &mut core);
         }
@@ -806,39 +819,42 @@ impl UiApp {
             self.run_launches(ui.ctx(), &mut core);
         }
         self.tidy_sent(ui.ctx(), &mut core);
-        self.load_account_settings(&mut core);
-        let fetches = media::after_frame(ui.ctx(), core.state_mut());
+        self.after_screen(ui.ctx(), &mut core);
+        self.popouts.show_main_for_dialogs(ui.ctx());
+        drop(core);
+        self.end_frame(ui, started, lock_wait);
+    }
+
+    /// What follows a drawn screen: what it asked for, and what it changed.
+    fn after_screen(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        self.load_account_settings(core);
+        let fetches = media::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
+        let fetches = crate::voice::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
+        let fetches = crate::sticker_view::after_frame(ctx, core.state_mut());
         core.dispatch_all(fetches);
-        self.push_chat_prefs(ui.ctx());
+        self.push_chat_prefs(ctx);
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
-        if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
+        if let Some(mode) = crate::composer::take_sheet_paste(ctx) {
             self.app_prefs.sheet_paste = mode;
         }
-        crate::composer::set_sheet_paste(ui.ctx(), self.app_prefs.sheet_paste);
-        let keys = self.media.frame(
-            ui.ctx(),
-            core.state_mut(),
-            self.app_prefs.pause_media_in_calls,
-        );
+        crate::composer::set_sheet_paste(ctx, self.app_prefs.sheet_paste);
+        let keys = self
+            .media
+            .frame(ctx, core.state_mut(), self.app_prefs.pause_media_in_calls);
         core.dispatch_all(keys);
         let widgets = crate::widget_card::revision();
         let fetches = crate::widget_card::after_frame(core.state_mut());
         if widgets != crate::widget_card::revision() {
             // A card's layout arrived: the rows with its fallback are measured again.
-            ui.ctx().request_repaint();
+            ctx.request_repaint();
         }
         core.dispatch_all(fetches);
         if let Some(sheet) = core.state_mut().take_emoji_sheet() {
-            crate::emoji_art::install(ui.ctx(), sheet);
+            crate::emoji_art::install(ctx, sheet);
         }
-        self.popouts.show_main_for_dialogs(ui.ctx());
-        drop(core);
-        self.end_frame(ui, started, lock_wait);
     }
 
     /// What waits for an owner; `history` is whether imported messages do.
@@ -895,6 +911,22 @@ impl UiApp {
         }
     }
 
+    /// Signing out deletes what waits to be sent, so it is asked about first.
+    fn unsent_logout_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
+        if !self.unsent_logout {
+            return;
+        }
+        let unsent = core.state().outbox().len();
+        match crate::app_lock_ui::confirm_logout(ctx, "zalor-unsent-logout-confirm", unsent) {
+            Some(crate::components::dialog::Choice::Confirm) => {
+                self.unsent_logout = false;
+                core.dispatch(Command::Logout);
+            }
+            Some(crate::components::dialog::Choice::Cancel) => self.unsent_logout = false,
+            None => {}
+        }
+    }
+
     /// Over everything once the server has ended the session: log in again, or log out, which
     /// removes the account's files.
     fn expired_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -912,7 +944,9 @@ impl UiApp {
             None => {}
         }
         if self.expired_logout {
-            match crate::app_lock_ui::confirm_logout(ctx, "zalor-expired-logout-confirm") {
+            let unsent = core.state().outbox().len();
+            let id = "zalor-expired-logout-confirm";
+            match crate::app_lock_ui::confirm_logout(ctx, id, unsent) {
                 Some(crate::components::dialog::Choice::Confirm) => {
                     self.expired_logout = false;
                     core.dispatch(Command::Logout);
@@ -1025,6 +1059,7 @@ impl UiApp {
         self.pending_jump = None;
         self.noti_open = false;
         self.dialog = None;
+        self.link_ask = link_ask::LinkAsk::default();
         self.call_history.close();
     }
 

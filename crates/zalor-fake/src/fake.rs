@@ -546,6 +546,8 @@ impl Backend for FakeBackend {
                 }),
                 Command::Invite(c) => crate::group_admin::invite(&shared, c),
                 Command::Shutdown => break,
+                // The demo sends at once: nothing is ever queued.
+                Command::Outbox(_) => {}
             }
         }
         #[cfg(feature = "calls")]

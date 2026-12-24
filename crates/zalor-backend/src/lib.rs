@@ -6,6 +6,7 @@
 #![allow(rustdoc::private_intra_doc_links)]
 
 pub mod backend;
+pub mod backup;
 pub mod cache;
 pub mod call_media;
 pub mod platform_media;

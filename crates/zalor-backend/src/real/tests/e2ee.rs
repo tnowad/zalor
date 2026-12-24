@@ -16,6 +16,14 @@ pub(super) const PEER: &str = "u3";
 
 /// `restored()` with `store` (when given) as this computer's E2EE store.
 pub(super) fn restored_with(store: Option<&E2eeStore>) -> (Harness, ServerConn) {
+    restored_over(store, |_| {})
+}
+
+/// [`restored_with`], with `more` in the data directory as an earlier run left it.
+pub(super) fn restored_over(
+    store: Option<&E2eeStore>,
+    more: impl FnOnce(&std::path::Path),
+) -> (Harness, ServerConn) {
     let device = device();
     let session = stored_session(&device);
     let mut h = Harness::start_with(
@@ -33,6 +41,7 @@ pub(super) fn restored_with(store: Option<&E2eeStore>) -> (Harness, ServerConn) 
             if let Some(store) = store {
                 store.save(&store_path(dir, UID)).unwrap();
             }
+            more(dir);
         },
     );
     h.run_until("the chat list", |s, _| s.conversations().len() == 2);
@@ -303,7 +312,16 @@ fn session_init_and_message_from_the_phone_are_decrypted() {
 
 /// A store with this computer registered and ready, its 563/564 answered.
 pub(super) fn ready(mine: &E2eeStore, phone: &E2eeStore) -> (Harness, ServerConn) {
-    let (mut h, mut conn) = restored_with(Some(mine));
+    ready_over(mine, phone, |_| {})
+}
+
+/// [`ready`] over what an earlier run left in the data directory.
+pub(super) fn ready_over(
+    mine: &E2eeStore,
+    phone: &E2eeStore,
+    more: impl FnOnce(&std::path::Path),
+) -> (Harness, ServerConn) {
+    let (mut h, mut conn) = restored_over(Some(mine), more);
     answer(&h, &mut conn, 563, &list_answer(reg(phone)));
     answer(
         &h,

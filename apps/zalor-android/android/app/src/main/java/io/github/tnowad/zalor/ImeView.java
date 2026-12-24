@@ -60,6 +60,28 @@ final class ImeView extends View {
         setFocusableInTouchMode(true);
     }
 
+    private static native void nativeModifiers(boolean ctrl, boolean shift, boolean alt);
+
+    /** Ahead of the native input queue, which does not say which modifiers are held. */
+    @Override
+    public boolean onKeyPreIme(int keyCode, KeyEvent event) {
+        boolean down = event.getAction() == KeyEvent.ACTION_DOWN;
+        boolean ctrl = event.isCtrlPressed() || down && KeyEvent.isModifierKey(keyCode)
+                && (keyCode == KeyEvent.KEYCODE_CTRL_LEFT
+                        || keyCode == KeyEvent.KEYCODE_CTRL_RIGHT);
+        nativeModifiers(ctrl, event.isShiftPressed(), event.isAltPressed());
+        return false;
+    }
+
+    /** A key let go in another window is never reported: nothing stays held. */
+    @Override
+    public void onWindowFocusChanged(boolean hasWindowFocus) {
+        super.onWindowFocusChanged(hasWindowFocus);
+        if (!hasWindowFocus) {
+            nativeModifiers(false, false, false);
+        }
+    }
+
     void start(int newEpoch, String text, int start, int end, boolean isPassword, int newKind) {
         epoch = newEpoch;
         password = isPassword;

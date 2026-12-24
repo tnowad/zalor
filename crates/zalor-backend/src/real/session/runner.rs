@@ -6,6 +6,7 @@ use crate::real::{
     RealtimeEvent, Runner, SyncPhase, SyncStatus, UnboundedReceiver, blocking, connection, emit_to,
     mpsc, t,
 };
+use zalor_model::VanishCommand;
 
 impl<P: Platform> Runner<P> {
     pub(in crate::real) fn new(platform: Arc<P>, events: EventSink) -> Self {
@@ -23,6 +24,7 @@ impl<P: Platform> Runner<P> {
             ended: Vec::new(),
             live: None,
             receipts_task: None,
+            outbox_task: None,
             login_task: None,
             password_login: None,
             realtime: None,
@@ -51,6 +53,11 @@ impl<P: Platform> Runner<P> {
                 crate::service::status("Signed out");
             }
             _ => {}
+        }
+        if let Some(live) = &self.live
+            && !live.outbox.observe(&event, &self.events, &live.fence)
+        {
+            return;
         }
         emit_to(&self.events, event);
     }
@@ -101,6 +108,9 @@ impl<P: Platform> Runner<P> {
         if let Some(task) = self.receipts_task.take() {
             task.abort();
         }
+        if let Some(task) = self.outbox_task.take() {
+            task.abort();
+        }
         self.stop_sync();
         self.temp_key = None;
         if let Some(live) = self.live.take() {
@@ -110,6 +120,7 @@ impl<P: Platform> Runner<P> {
                 live.list_writer.clone(),
                 live.versions_writer.clone(),
                 live.drafts.writer(),
+                live.outbox.writer(),
             ];
             self.ended.push((live.fence.clone(), writers));
         }
@@ -134,6 +145,22 @@ impl<P: Platform> Runner<P> {
         if self.connection != state {
             self.connection = state;
             self.emit(ClientEvent::Connection(state));
+        }
+        self.tell_outbox();
+    }
+
+    /// The queue sends only while the connection is up.
+    pub(in crate::real) fn tell_outbox(&self) {
+        if let Some(live) = &self.live {
+            let online = self.connection == ConnectionState::Online;
+            if live.outbox.set_online(online, &self.events, &live.fence) {
+                if !online {
+                    live.vanish.forget();
+                } else if live.vanish.was_forgotten() {
+                    // As the PC does after a reconnect.
+                    crate::real::vanish::command(live.clone(), VanishCommand::Load);
+                }
+            }
         }
     }
 
