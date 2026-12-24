@@ -22,6 +22,7 @@ use zalor_model::link_preview::url_with_protocol;
 use zalor_model::{ClientEvent, ConvId, LinkCommand, LinkEvent, LocalId, OutLink, RichText};
 
 use super::composer::{ack, client_id, e2ee_ack, wire_mentions};
+use super::e2ee::trust::plain_refusal;
 use super::{Live, map};
 
 /// The card PC builds from a `parselink` answer (`LinkParser.parse` of the server parser plus
@@ -110,7 +111,11 @@ pub fn command<T: Transport + 'static>(
         }),
         (Some(live), LinkCommand::Load { conv, url }) => {
             tokio::spawn(async move {
-                if let Some(link) = pdf_card(&live, &url).await {
+                // `HEAD` goes to the site itself. An encrypted chat was only told that Zalo
+                // gets the link, so there the site is not asked.
+                if plain_refusal(&live, &conv).is_none()
+                    && let Some(link) = pdf_card(&live, &url).await
+                {
                     let link = Some(link);
                     return live.emit(ClientEvent::Link(LinkEvent::Loaded { conv, url, link }));
                 }

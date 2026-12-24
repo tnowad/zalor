@@ -67,7 +67,8 @@ Nothing here was captured live: every request shape is read from the bundle (**u
   `title` when the card has a media title of its own.
 - A `.pdf` link: `pdf_card` asks the file with `HEAD` (through the download client, which refuses local addresses)
   for its size; the card gets the file name as title and the size as description, and `parselink` is the fallback
-  when no size comes back. **Unverified** against PC on the wire: which `media`/`type` PC sends for it (zalor
+  when no size comes back. Unlike `parselink`, the `HEAD` shows this computer's address to the site, so it is
+  asked only for a link in one's own draft, and not in an encrypted chat (nor while that is unknown). **Unverified** against PC on the wire: which `media`/`type` PC sends for it (zalor
   sends `{}` / 0).
 
 Not done: the delayed conversion at send time; E2EE link messages; the "link preview" settings toggles
