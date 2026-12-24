@@ -58,13 +58,15 @@ const MAX_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 // ---- imported history ------------------------------------------------------------------------
 
 /// One imported message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct StoredMessage {
     pub id: String,
     pub sender: String,
     pub ts_ms: i64,
     pub text: String,
 }
+
+zalo_redact::redacted_debug!(struct StoredMessage { ts_ms });
 
 /// The messages imported from backups, by conversation id.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -157,7 +159,11 @@ pub fn history_path(data_dir: &Path) -> PathBuf {
 pub fn load_history(path: &Path) -> History {
     match fs::read(path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::warn!("the imported history {} is not valid: {e}", path.display());
+            log::warn!(
+                "the imported history {} is not valid: {}",
+                path.display(),
+                zalo_redact::scrub(&e.to_string())
+            );
             History::default()
         }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => History::default(),
@@ -478,12 +484,14 @@ impl BackupRunner {
     fn run(&self, request: BackupRequest) -> BackupOutcome {
         match request {
             BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
-            BackupRequest::Export { path } => self.run_export(&path).map_or_else(
-                |e| BackupOutcome::Failed(e.to_string()),
-                |()| BackupOutcome::Exported,
-            ),
-            BackupRequest::Restore { path } => self
-                .run_restore(&path)
+            BackupRequest::Export { path, password } => {
+                self.run_export(&path, &password.0).map_or_else(
+                    |e| BackupOutcome::Failed(e.to_string()),
+                    |()| BackupOutcome::Exported,
+                )
+            }
+            BackupRequest::Restore { path, password } => self
+                .run_restore(&path, &password.0)
                 .unwrap_or_else(|e| BackupOutcome::Failed(e.to_string())),
         }
     }
@@ -514,18 +522,28 @@ impl BackupRunner {
         }
     }
 
-    fn run_export(&self, path: &Path) -> io::Result<()> {
+    fn run_export(&self, path: &Path, password: &str) -> io::Result<()> {
         self.step("backup.step_export", 0.3);
         let files = collect_files(&self.dirs);
         let created = chrono::Utc::now().timestamp_millis();
-        let archive = write_archive(&files, created)?;
+        let mut archive = write_archive(&files, created)?;
+        if !password.is_empty() {
+            archive = crate::backup_crypt::seal(&archive, password)
+                .ok_or_else(|| io::Error::other("the archive could not be encrypted"))?;
+        }
         self.step("backup.step_export", 0.8);
         zalo_client::session::write_private_with(path, &archive, true).map_err(io::Error::other)
     }
 
-    fn run_restore(&self, path: &Path) -> io::Result<BackupOutcome> {
+    fn run_restore(&self, path: &Path, password: &str) -> io::Result<BackupOutcome> {
         self.step("backup.step_restore", 0.2);
-        let bytes = fs::read(path)?;
+        let mut bytes = fs::read(path)?;
+        if crate::backup_crypt::is_sealed(&bytes) {
+            let Some(open) = crate::backup_crypt::open(&bytes, password) else {
+                return Ok(BackupOutcome::WrongPassword);
+            };
+            bytes = open;
+        }
         let files = match read_archive(&bytes) {
             Ok(files) => files,
             Err(ArchiveError::NotArchive) => return Ok(BackupOutcome::WrongKeyOrFile),
@@ -943,6 +961,7 @@ mod tests {
         let archive = root.join("stars.zalorbak");
         runner.start(BackupRequest::Export {
             path: archive.clone(),
+            password: zalor_ui::Password::default(),
         });
         assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
 
@@ -950,7 +969,10 @@ mod tests {
         fs::remove_dir_all(data.join("chat-cache")).unwrap();
         let (fresh_runner, fresh_model) = new_runner(&dirs, &settings);
         assert!(fresh_model.lock().state().starred().is_empty());
-        fresh_runner.start(BackupRequest::Restore { path: archive });
+        fresh_runner.start(BackupRequest::Restore {
+            path: archive,
+            password: zalor_ui::Password::default(),
+        });
         assert_eq!(wait(&fresh_runner).outcome, Some(BackupOutcome::Restored));
         let model = fresh_model.lock();
         let stars = model.state().starred();
@@ -1044,6 +1066,7 @@ mod tests {
         let archive = root.join("mine.zalorbak");
         runner.start(BackupRequest::Export {
             path: archive.clone(),
+            password: zalor_ui::Password::default(),
         });
         assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Exported));
         let bytes = fs::read(&archive).unwrap();
@@ -1068,7 +1091,10 @@ mod tests {
         fs::remove_dir_all(dirs.data.as_ref().unwrap().join("chat-cache")).unwrap();
         let fresh = SharedSettings::new(Settings::default(), dirs.config.clone());
         let (fresh_runner, fresh_model) = new_runner(&dirs, &fresh);
-        fresh_runner.start(BackupRequest::Restore { path: archive });
+        fresh_runner.start(BackupRequest::Restore {
+            path: archive,
+            password: zalor_ui::Password::default(),
+        });
         assert_eq!(wait(&fresh_runner).outcome, Some(BackupOutcome::Restored));
         assert_eq!(
             load_history(&history_path(dirs.data.as_ref().unwrap())).message_count(),
@@ -1094,7 +1120,10 @@ mod tests {
         // Not an archive: reported, nothing changes.
         let junk = root.join("junk.zalorbak");
         fs::write(&junk, b"junk").unwrap();
-        fresh_runner.start(BackupRequest::Restore { path: junk });
+        fresh_runner.start(BackupRequest::Restore {
+            path: junk,
+            password: zalor_ui::Password::default(),
+        });
         assert_eq!(
             wait(&fresh_runner).outcome,
             Some(BackupOutcome::WrongKeyOrFile)
@@ -1127,7 +1156,10 @@ mod tests {
         fs::write(&file, archive).unwrap();
         let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
         let (runner, _model) = new_runner(&dirs, &mine);
-        runner.start(BackupRequest::Restore { path: file });
+        runner.start(BackupRequest::Restore {
+            path: file,
+            password: zalor_ui::Password::default(),
+        });
         assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Restored));
         assert!(!mine.get().autostart && !mine.get().start_minimized);
         fs::remove_dir_all(&root).unwrap();

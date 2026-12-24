@@ -46,7 +46,7 @@ const MEMBERS_CAP: usize = 20_000;
 
 /// One group member's profile as `social/group/members` returned it, with the version it was read
 /// at (the `<version>` of the group's `memVerList` entry `"<uid>_<version>"`).
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MemberEntry {
     pub version: String,
@@ -54,13 +54,17 @@ pub struct MemberEntry {
     pub avatar: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct MemberEntry {}
+);
+
 /// Splits a `memVerList` entry `"<uid>_<version>"`.
 pub fn split_member_entry(entry: &str) -> (&str, &str) {
     entry.split_once('_').unwrap_or((entry, ""))
 }
 
 /// One non-friend's mini profile (`getminiprofiles`), as the chat list uses it.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct MiniEntry {
     pub name: String,
@@ -70,8 +74,10 @@ pub struct MiniEntry {
     pub fetched_ms: u64,
 }
 
+zalo_redact::redacted_debug!(struct MiniEntry { official, verified, fetched_ms });
+
 /// The persisted part of the chat-list load.
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct ListCache {
     pub version: u32,
@@ -104,6 +110,8 @@ pub struct ListCache {
     /// Member profiles by uid (`social/group/members`), each at the version it was read at.
     pub members: BTreeMap<String, MemberEntry>,
 }
+
+zalo_redact::redacted_debug!(struct ListCache { version, groups_listed_ms, friends_fetched_ms, friends_verified_ms });
 
 fn within(now_ms: u64, then_ms: u64, ttl_ms: u64) -> bool {
     // `Math.abs` in the PC client: a clock set back does not make an entry immortal.

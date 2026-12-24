@@ -10,15 +10,19 @@ use crate::hosts::DomainType;
 use crate::http::{ClientInfo, Method};
 
 /// The answer: `{reqId, text, metadata}`.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct Translated {
     pub text: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct Translated {}
+);
+
 /// `POST {ai_features}/api/aifeatures/translate/v1/manual`. `type` is 0 for a person, 1 for a
 /// group. Mentions and links are sent as plain text (no `immutableItems`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TranslateMessage {
     pub req_id: u64,
     pub thread_id: String,
@@ -27,6 +31,8 @@ pub struct TranslateMessage {
     pub target: String,
     pub text: String,
 }
+
+zalo_redact::redacted_debug!(struct TranslateMessage { req_id, group });
 
 impl ApiCall for TranslateMessage {
     const COMMAND_ID: u32 = 13397;

@@ -5,10 +5,10 @@ use egui::{RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{
     Conversation, ConversationKind, Date, FriendRequest, Lookup, PersonCard, Relation,
-    RequestSource, State,
+    RequestSource, State, UserId,
 };
 
-use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};
+use super::{Button, ContactsAction, MenuItem, Row, RowEvent, card, empty, page, section_title};
 use crate::i18n::{t, tf};
 use crate::{avatar, icons, theme};
 
@@ -43,7 +43,7 @@ impl GroupSort {
 pub fn group_list<'a>(state: &'a State, search: &str, sort: GroupSort) -> Vec<&'a Conversation> {
     let mut list: Vec<&Conversation> = state
         .conversations()
-        .filter(|c| c.is_group())
+        .filter(|c| c.is_group() && !state.is_hidden(&c.id))
         .filter(|c| search.trim().is_empty() || matches_search(&c.name, search))
         .collect();
     let members = |c: &Conversation| match c.kind {
@@ -234,6 +234,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         ],
                     }
                     .show(ui, state);
+                    crate::profile_media_ui::activities_box(ui, state, &r.user, actions);
                     match event {
                         RowEvent::Button(0) => {
                             actions.push(ContactsAction::Decline(r.user.clone()));
@@ -349,12 +350,14 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                     } else {
                         tf("contacts.invited_by", &[("name", &i.inviter)])
                     };
+                    let block = [MenuItem::new(t("contacts.decline_block")).danger(true)];
+                    let menu: &[MenuItem<'_>] = if busy { &[] } else { &block };
                     let event = Row {
                         id: &i.group,
                         name: &i.name,
                         avatar_url: i.avatar_url.as_deref(),
                         subtitle: Some(format!("{by} - {}", members_text(i.members))),
-                        menu: &[],
+                        menu,
                         buttons: &[
                             Button::new(t("contacts.decline"), false).enabled(!busy),
                             Button::new(t("contacts.join"), true).enabled(!busy),
@@ -367,6 +370,9 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                         }
                         RowEvent::Button(1) => {
                             actions.push(ContactsAction::AcceptInvite(i.group.clone()));
+                        }
+                        RowEvent::Menu(0) => {
+                            actions.push(ContactsAction::BlockInvite(i.group.clone()));
                         }
                         _ => {}
                     }
@@ -388,6 +394,8 @@ pub fn today() -> Date {
 
 /// How far ahead the birthdays page looks.
 pub const BIRTHDAY_DAYS: u32 = 30;
+/// How far back the birthdays page still lists one.
+const RECENT_BIRTHDAY_DAYS: u32 = 7;
 
 fn when(days: u32) -> String {
     match days {
@@ -397,13 +405,39 @@ fn when(days: u32) -> String {
     }
 }
 
+/// "Message", and "Send wishes" on the day and after it.
+fn birthday_buttons(may_wish: bool) -> Vec<Button> {
+    let mut buttons = vec![Button::new(t("contacts.message"), false)];
+    if may_wish {
+        buttons.push(Button::new(t("contacts.wish"), true));
+    }
+    buttons
+}
+
+fn birthday_action(
+    event: RowEvent,
+    user: &UserId,
+    name: String,
+    avatar: Option<String>,
+) -> Option<ContactsAction> {
+    let user = user.clone();
+    match event {
+        RowEvent::None => None,
+        RowEvent::Button(1) => Some(ContactsAction::Wish { user, name, avatar }),
+        _ => Some(ContactsAction::Message { user, name, avatar }),
+    }
+}
+
 pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     let title = t("contacts.birthdays");
     page(ui, icons::BELL, title, |ui, _| {
         let today = today();
         let list = state.contacts().upcoming_birthdays(today, BIRTHDAY_DAYS);
+        let recent = state
+            .contacts()
+            .recent_birthdays(today, RECENT_BIRTHDAY_DAYS);
         card(ui, |ui| {
-            if list.is_empty() {
+            if list.is_empty() && recent.is_empty() {
                 empty(
                     ui,
                     &tf(
@@ -440,15 +474,66 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                         avatar_url: avatar_url.as_deref(),
                         subtitle: Some(line),
                         menu: &[],
-                        buttons: &[Button::new(t("contacts.message"), e.days == 0)],
+                        buttons: &birthday_buttons(e.days == 0),
+                    }
+                    .show(ui, state);
+                    actions.extend(birthday_action(event, e.user, name, avatar_url));
+                }
+                if !recent.is_empty() {
+                    section_title(ui, t("contacts.recent_birthdays"));
+                }
+                for e in &recent {
+                    let name = state.display_name(e.user).to_owned();
+                    let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());
+                    let event = Row {
+                        id: e.user.as_str(),
+                        name: &name,
+                        avatar_url: avatar_url.as_deref(),
+                        subtitle: Some(e.birthday.text()),
+                        menu: &[],
+                        buttons: &birthday_buttons(true),
+                    }
+                    .show(ui, state);
+                    actions.extend(birthday_action(event, e.user, name, avatar_url));
+                }
+            });
+        });
+    });
+}
+
+/// The Official Accounts with a chat, by name; hidden chats stay out.
+fn official_chats(state: &State) -> Vec<&zalor_model::Conversation> {
+    let mut list: Vec<_> = state
+        .conversations()
+        .filter(|c| matches!(c.special, zalor_model::SpecialChat::Official { .. }))
+        .filter(|c| !state.is_hidden(&c.id))
+        .collect();
+    list.sort_by_cached_key(|c| c.name.to_lowercase());
+    list
+}
+
+pub(super) fn official(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
+    let title = t("contacts.official");
+    page(ui, icons::CHECK, title, |ui, _| {
+        let list = official_chats(state);
+        card(ui, |ui| {
+            if list.is_empty() {
+                empty(ui, t("contacts.no_official"));
+                return;
+            }
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                for c in list {
+                    let event = Row {
+                        id: c.id.as_str(),
+                        name: &c.name,
+                        avatar_url: c.avatar_url.as_deref(),
+                        subtitle: None,
+                        menu: &[],
+                        buttons: &[Button::new(t("contacts.message"), false)],
                     }
                     .show(ui, state);
                     if event != RowEvent::None {
-                        actions.push(ContactsAction::Message {
-                            user: e.user.clone(),
-                            name,
-                            avatar: avatar_url,
-                        });
+                        actions.push(ContactsAction::Open(c.id.clone()));
                     }
                 }
             });
@@ -555,6 +640,9 @@ pub(super) fn find(
             if *show_qr {
                 my_qr(ui, state);
             }
+            if crate::qr_scan::SCREEN && button(ui, t("qr.scan_screen"), false, true).clicked() {
+                crate::qr_scan::request_screen(ui.ctx());
+            }
             ui.add_space(12.0);
             match state.contacts().lookup() {
                 Lookup::Idle => {
@@ -593,7 +681,18 @@ fn my_qr(ui: &mut Ui, state: &State) {
         }
         Some(url) => match crate::media::texture(ui, state, url) {
             Some(texture) => {
-                ui.add(egui::Image::new(&texture).fit_to_exact_size(egui::vec2(SIDE, SIDE)));
+                // A click opens it large, where it can be saved or copied.
+                let code = egui::Image::new(&texture)
+                    .fit_to_exact_size(egui::vec2(SIDE, SIDE))
+                    .sense(egui::Sense::click());
+                if ui
+                    .add(code)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                    .on_hover_text(t("contacts.qr_open"))
+                    .clicked()
+                {
+                    crate::profile_media_ui::view(ui.ctx(), url, "zalo-qr.png");
+                }
                 ui.weak(t("contacts.my_qr_hint"));
             }
             None => {
@@ -738,6 +837,9 @@ fn result_card(
             }
         }
     });
+    if relation == Relation::RequestReceived && !is_me {
+        crate::profile_media_ui::activities_box(ui, state, &user, actions);
+    }
     if let Some(code) = state.contacts().request_error(&user) {
         ui.label(RichText::new(request_error_text(code)).color(p.badge));
     }
@@ -752,6 +854,7 @@ fn result_card(
                 .desired_rows(3)
                 .desired_width(360.0),
         );
+        crate::profile_media_ui::activities_box(ui, state, &user, actions);
         let mut cancel = false;
         ui.horizontal(|ui| {
             if button(ui, t("contacts.send_request"), true, !busy).clicked() {

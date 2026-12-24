@@ -6,13 +6,20 @@
 //! notice when this computer cannot read or send yet.
 
 /// What this computer can do in an end-to-end encrypted chat.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum E2eeStatus {
     /// Encrypted, and this computer has the keys: messages are decrypted and sent encrypted.
     Ready,
     /// Encrypted, but this computer cannot take part yet. The text says why and what to do.
     NotReady(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum E2eeStatus {
+        Ready,
+        NotReady,
+    }
+);
 
 impl E2eeStatus {
     pub fn is_ready(&self) -> bool {

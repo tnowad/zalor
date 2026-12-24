@@ -29,6 +29,7 @@ mod sheet_paste;
 pub(crate) mod shortcuts;
 mod sticker_suggest;
 mod stickers;
+pub(crate) use stickers::favorite_on_right_click;
 pub mod styled;
 mod suggest;
 mod urgency;
@@ -93,10 +94,16 @@ pub enum Request {
     /// The search box holds this text.
     GifSearch(String),
     GifMoreResults,
+    /// The sticker store's packs.
+    StickerStore,
+    /// Add, remove or move one of the account's sticker packs.
+    EditPacks(zalor_model::sticker::PackEdit),
+    /// Add (`true`) or remove a favourite sticker.
+    Favorite(Box<StickerInfo>, bool),
 }
 
 /// What the composer asks the app for.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum ComposerOutput {
     /// Send the draft (formatted text and/or a reply).
     Send {
@@ -132,6 +139,25 @@ pub enum ComposerOutput {
     /// Send a recorded voice message (MP3).
     Voice(zalor_audio::Recorded),
 }
+
+zalo_redact::redacted_debug!(
+    enum ComposerOutput {
+        Send,
+        Sticker,
+        Action,
+        Request,
+        Draft,
+        LinkText,
+        CloseLink,
+        Urgency,
+        Voice,
+    },
+    nested {
+        Gif,
+        Dispatch,
+        Quick
+    }
+);
 
 /// Runs `out` for conversation `conv` on the model; toolbar actions go to `features`. Returns a
 /// notice to show under the composer.
@@ -205,6 +231,9 @@ pub fn apply(
                 Request::GifMoreTrending => s.more_gif_trending(),
                 Request::GifSearch(text) => s.search_gifs(&text),
                 Request::GifMoreResults => s.more_gif_results(),
+                Request::StickerStore => s.request_sticker_store(),
+                Request::EditPacks(edit) => s.edit_sticker_packs(edit),
+                Request::Favorite(sticker, on) => s.set_favorite_sticker(&sticker, on),
             }
         }
     };
@@ -268,6 +297,15 @@ const INPUT_PAD_BOTTOM: i8 = 7;
 /// Lines the input shows before it scrolls.
 const MAX_LINES: f32 = 6.0;
 
+fn voice_request_id() -> egui::Id {
+    egui::Id::unique("zalor-voice-request")
+}
+
+/// Starts recording a voice message for `conv` when its composer is next drawn.
+pub(crate) fn request_voice(ctx: &egui::Context, conv: ConvId) {
+    ctx.data_mut(|d| d.insert_temp(voice_request_id(), conv));
+}
+
 #[derive(Default)]
 pub struct Composer {
     drafts: HashMap<ConvId, Draft>,
@@ -298,6 +336,26 @@ pub struct Composer {
     command_dismissed: bool,
     /// The text each conversation's link preview last saw.
     link_seen: HashMap<ConvId, String>,
+}
+
+fn prefill_id() -> egui::Id {
+    egui::Id::unique("zalor-composer-prefill")
+}
+
+/// Types `text` into `conv`'s composer the next time it is shown, if it is empty. Nothing is sent.
+pub fn request_prefill(ctx: &egui::Context, conv: ConvId, text: String) {
+    ctx.data_mut(|d| d.insert_temp(prefill_id(), (conv, text)));
+    ctx.memory_mut(|m| m.request_focus(input_id()));
+}
+
+fn apply_prefill(ctx: &egui::Context, conv: &ConvId, draft: &mut Draft) {
+    let pending: Option<(ConvId, String)> = ctx.data(|d| d.get_temp(prefill_id()));
+    if let Some((_, text)) = pending.filter(|(c, _)| c == conv) {
+        ctx.data_mut(|d| d.remove_temp::<(ConvId, String)>(prefill_id()));
+        if draft.text.is_empty() {
+            draft.replace(0..0, &text);
+        }
+    }
 }
 
 impl Composer {
@@ -347,6 +405,9 @@ impl Composer {
         let ctx = ui.ctx().clone();
         self.persist.fill(&mut self.drafts, state, conv);
         let draft = self.drafts.entry(conv.clone()).or_default();
+        if state.drafts_loaded() {
+            apply_prefill(&ctx, conv, draft);
+        }
         let focused = ui.memory(|m| m.has_focus(id));
         let te = TextEditState::load(&ctx, id);
         let composing = te.as_ref().is_some_and(|s| s.preedit().is_some());
@@ -419,6 +480,7 @@ impl Composer {
         let mut accept = None;
         let sheet_mode = sheet_paste::mode(&ctx);
         let mut new_caret = self.sheet.show(&ctx, conv, draft, &mut self.next_image);
+        let enter_sends = crate::chat_prefs::get(&ctx).enter_sends;
         if focused && !composing {
             ui.input_mut(|i| {
                 if let Some(image) = self.sheet.intercept(i, sheet_mode, conv, &sel) {
@@ -450,7 +512,14 @@ impl Composer {
                 if cmd.is_some() && take_key(i, Modifiers::NONE, Key::Escape) {
                     self.command_dismissed = true;
                 }
-                if accept.is_none() && take_key(i, Modifiers::NONE, Key::Enter) {
+                // With "Enter sends" off, Enter is the text edit's new line and Ctrl+Enter
+                // sends.
+                let send_key = if enter_sends || cmd.is_some() {
+                    Modifiers::NONE
+                } else {
+                    Modifiers::COMMAND
+                };
+                if accept.is_none() && take_key(i, send_key, Key::Enter) {
                     // In a command Enter picks a result; the command itself is not sent.
                     if cmd.is_some() {
                         command_enter = true;
@@ -523,7 +592,9 @@ impl Composer {
         if link_preview::show(ui, state, conv) {
             out.push(ComposerOutput::CloseLink);
         }
-        attachment_chips(ui, draft);
+        if let Some(edit) = attachment_chips(ui, draft) {
+            out.push(ComposerOutput::Action(edit));
+        }
         // Uploads in flight (photos, files, screenshots), with their cancel buttons.
         if let Some(cancel) = crate::attach::chips(ui, state, conv) {
             out.push(ComposerOutput::Dispatch(cancel));
@@ -553,6 +624,15 @@ impl Composer {
         if manage_quick {
             self.quick_manager.open(state);
             quick_manager::request(&mut out);
+        }
+        // "Voice message" on the bar of an unanswered call.
+        let asked = ui
+            .ctx()
+            .data_mut(|d| d.get_temp::<ConvId>(voice_request_id()));
+        if asked.as_ref() == Some(conv) {
+            ui.ctx()
+                .data_mut(|d| d.remove::<ConvId>(voice_request_id()));
+            record = true;
         }
         if record {
             // The toolbar's microphone button: open the microphone (the official client has no
@@ -967,11 +1047,18 @@ fn quote_chip(ui: &mut Ui, state: &State, draft: &mut Draft) {
 }
 
 /// Pasted images waiting to be sent, each with a remove button.
-fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
+fn attachment_chips(ui: &mut Ui, draft: &mut Draft) -> Option<ComposerAction> {
     if draft.attachments.is_empty() {
-        return;
+        return None;
+    }
+    // What the editor finished since the last pass.
+    for a in &mut draft.attachments {
+        if let Some(image) = crate::attach::take_edited(ui.ctx(), a.id) {
+            a.image = image;
+        }
     }
     let mut remove = None;
+    let mut edit = None;
     crate::widgets::chip_inset().show(ui, |ui| {
         ui.horizontal_wrapped(|ui| {
             for a in &draft.attachments {
@@ -985,7 +1072,14 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
                     )
                 );
                 ui.group(|ui| {
-                    ui.label(label);
+                    if ui
+                        .add(egui::Label::new(label).sense(egui::Sense::click()))
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text(t("editor.edit"))
+                        .clicked()
+                    {
+                        edit = Some(ComposerAction::EditPasted(a.clone()));
+                    }
                     if ui
                         .small_button(crate::icons::X)
                         .on_hover_text(t("common.remove"))
@@ -1000,6 +1094,7 @@ fn attachment_chips(ui: &mut Ui, draft: &mut Draft) {
     if let Some(id) = remove {
         draft.attachments.retain(|a| a.id != id);
     }
+    edit
 }
 
 /// The toolbar row and the divider under it.
@@ -1035,8 +1130,10 @@ fn toolbar(
         egui::Layout::left_to_right(egui::Align::Center),
         |ui| {
             ui.set_min_size(egui::vec2(width, TOOLBAR_HEIGHT));
-            ui.spacing_mut().item_spacing.x = 44.0 - B;
-            ui.add_space(8.0 - (44.0 - B) / 2.0);
+            // Closer together when a narrow window cannot hold all ten at that pitch.
+            let gap = ((width - 16.0 - 10.0 * B) / 9.0).clamp(0.0, 44.0 - B);
+            ui.spacing_mut().item_spacing.x = gap;
+            ui.add_space((8.0 - gap / 2.0).max(0.0));
             let button = thin(ui, crate::icons::STICKER, t("composer.stickers"), false);
             if button.clicked() {
                 picker.tab = crate::emoji_picker::Tab::Sticker;
@@ -1067,6 +1164,7 @@ fn toolbar(
             if thin(ui, crate::icons::IMAGE, t("attach.send_photos"), false).clicked() {
                 actions.push(ComposerAction::PickPhotos);
             }
+            hd_button(ui, B, actions);
             if thin(
                 ui,
                 crate::icons::PAPERCLIP,
@@ -1210,6 +1308,32 @@ fn toolbar(
                     {
                         actions.push(ComposerAction::SendFolder);
                     }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::FILE,
+                            t("docs.picker_title")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::MyDocuments);
+                    }
+                    if ui
+                        .button(format!(
+                            "{}  {}",
+                            crate::icons::IMAGE,
+                            t("editor.edit_and_send")
+                        ))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::EditPhotos);
+                    }
+                    if ui
+                        .button(format!("{}  {}", icons::NOTE_PENCIL, t("editor.doodle")))
+                        .clicked()
+                    {
+                        actions.push(ComposerAction::Doodle);
+                    }
                     urgency::menu(ui, state, conv, out);
                 });
         },
@@ -1221,6 +1345,28 @@ fn toolbar(
         egui::Stroke::new(1.0, p.divider),
     );
     ui.add_space(1.0);
+}
+
+/// The HD / Standard switch for photos, lit while HD is on.
+fn hd_button(ui: &mut Ui, size: f32, actions: &mut Vec<ComposerAction>) {
+    let on = crate::attach::hd_shown(ui.ctx());
+    let hint = if on {
+        t("composer.hd_on")
+    } else {
+        t("composer.hd_off")
+    };
+    let button = crate::widgets::thin_icon_button(ui, size, hint, on, &|p, c, color| {
+        p.text(
+            c,
+            egui::Align2::CENTER_CENTER,
+            "HD",
+            crate::theme::semibold(13.0),
+            color,
+        );
+    });
+    if button.clicked() {
+        actions.push(ComposerAction::ToggleHdPhotos);
+    }
 }
 
 /// The quick "like" button: Zalo's thumbs-up emoji when its sheet is installed, else the
@@ -1262,3 +1408,28 @@ fn send_locked(ui: &mut Ui) {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(test)]
+mod prefill_tests {
+    use super::*;
+
+    #[test]
+    fn a_greeting_fills_only_its_empty_composer_once() {
+        let ctx = egui::Context::default();
+        let conv = ConvId::new("a");
+        request_prefill(&ctx, conv.clone(), "Happy birthday!".into());
+        let mut other = Draft::default();
+        apply_prefill(&ctx, &ConvId::new("b"), &mut other);
+        assert!(other.text.is_empty());
+        let mut draft = Draft::default();
+        apply_prefill(&ctx, &conv, &mut draft);
+        assert_eq!(draft.text, "Happy birthday!");
+        let mut again = Draft::default();
+        apply_prefill(&ctx, &conv, &mut again);
+        assert!(again.text.is_empty());
+
+        request_prefill(&ctx, conv.clone(), "x".into());
+        apply_prefill(&ctx, &conv, &mut draft);
+        assert_eq!(draft.text, "Happy birthday!", "typed text stays");
+    }
+}

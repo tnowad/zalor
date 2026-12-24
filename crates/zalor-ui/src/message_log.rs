@@ -56,7 +56,7 @@ use crate::theme::{self, Palette};
 use crate::{avatar, icons, media, time_fmt};
 
 /// What the user asked for while the log was shown.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LogAction {
     LoadOlder,
     Retry(LocalId),
@@ -68,6 +68,11 @@ pub enum LogAction {
     },
     /// Show who reacted to the message with this row id.
     ShowReactions(u64),
+    /// Mentions of the account (row ids) and reactions on its messages came into view.
+    Seen {
+        mentions: Vec<u64>,
+        reactions: Vec<zalor_model::MsgId>,
+    },
     /// Translate the message with this row id ([`crate::translate_ui`]).
     Translate(u64),
     /// Pin (`true`) or unpin the message with this row id.
@@ -125,10 +130,16 @@ pub enum LogAction {
     Forward(u64),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// An admin asks to delete another member's message for everyone.
+    DeleteForAll(u64),
+    /// The member list is wanted (who is an admin).
+    LoadMembers,
     /// The "Message detail" dialog of this message.
     Details(u64),
     /// Report this message.
     Report(u64),
+    /// Copy this message to My Documents.
+    SaveToMyDocs(u64),
     /// Open the reminder dialog filled in from this message.
     Remind(u64),
     /// Open the "Assign task" dialog filled in from this message (`selected`: the selected text).
@@ -151,6 +162,43 @@ pub enum LogAction {
     /// Convert the voice message at this URL to text.
     VoiceToText(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum LogAction {
+        LoadOlder,
+        Retry,
+        React,
+        ShowReactions,
+        Seen,
+        Translate,
+        SetPinned,
+        SetStarred,
+        PlayVideo,
+        OpenFile,
+        SaveFile,
+        CancelDownload,
+        FileAction,
+        Reply,
+        ReplyToSelection,
+        Poll,
+        Forward,
+        DeleteForMe,
+        DeleteForAll,
+        LoadMembers,
+        Details,
+        Report,
+        SaveToMyDocs,
+        Remind,
+        AssignTask,
+        Recall,
+        RecallSelected,
+        DeleteSelected,
+        ForwardSelected,
+        ShowSeen,
+        ShowStickerPack,
+        VoiceToText,
+    }
+);
 
 // Geometry and type of the official client's message view (docs/ui-message-view.md §2, §3).
 
@@ -709,6 +757,8 @@ pub(crate) struct FrameInfo {
 #[derive(Default)]
 pub struct MessageLog {
     heights: HashMap<HeightKey, f32>,
+    /// The text scale [`Self::heights`] were measured with (its bits).
+    heights_scale: u32,
     rows: Option<Rows>,
     /// Per conversation, so switching back keeps the place.
     views: HashMap<ConvId, View>,
@@ -716,6 +766,9 @@ pub struct MessageLog {
     /// conversation shown last.
     last_pos: crate::last_pos::LastPos,
     shown: Option<ConvId>,
+    /// The conversation just switched to still has to be placed at its first unread message
+    /// ([`crate::chat_prefs::ChatPrefs::open_at_last_seen`]).
+    to_unread: Option<ConvId>,
     /// What the last frame painted, for tests.
     #[cfg(test)]
     pub(crate) frame: FrameInfo,
@@ -729,6 +782,8 @@ pub struct MessageLog {
     to_last_pos: bool,
     /// The scroll-to-bottom button was clicked: go to the bottom on the next frame.
     to_bottom: bool,
+    /// The buttons to the first unread message, mentions and reactions.
+    jumps: crate::jump_buttons::JumpButtons,
     /// The open search's matches, painted over the message text.
     highlight: Option<Arc<Highlight>>,
     /// Folded poll notices shown in full: the row ids of the last notice of each run, and a
@@ -784,6 +839,13 @@ impl MessageLog {
         let width = ui.available_width();
         let messages: Vec<&Message> = window.iter().collect();
 
+        let prefs = crate::chat_prefs::get(ui.ctx());
+        let scale = prefs.text_scale().to_bits();
+        if self.heights_scale != scale {
+            self.heights_scale = scale;
+            self.heights.clear();
+            self.rows = None;
+        }
         if self.heights.len() > MAX_CACHED_HEIGHTS {
             self.heights.clear();
         }
@@ -830,6 +892,9 @@ impl MessageLog {
         };
         let viewport_height = ui.available_height();
         if self.shown.as_ref() != Some(conv) {
+            self.to_unread = crate::chat_prefs::get(ui.ctx())
+                .open_at_last_seen
+                .then(|| conv.clone());
             // The conversation being left opens at its newest message next time, and offers
             // the place it was at.
             if let Some(old) = self.shown.replace(conv.clone())
@@ -871,6 +936,11 @@ impl MessageLog {
             // Keep measuring in the following frames.
             ui.ctx().request_repaint();
         }
+        // Once, on the first frame that has rows.
+        let unread_row = (self.to_unread.as_ref() == Some(conv) && !rows.uids.is_empty())
+            .then(|| self.to_unread.take())
+            .and(divider)
+            .and_then(|uid| rows.uids.iter().position(|u| *u == uid));
         let geometry = &rows.geometry;
         let content_height = geometry.total_height() + BOTTOM_PAD;
         let bottom = (content_height - viewport_height).max(0.0);
@@ -903,6 +973,10 @@ impl MessageLog {
         } else if let Some(offset) = restore {
             area = area
                 .vertical_scroll_offset(offset.min(bottom))
+                .stick_to_bottom(false);
+        } else if let Some(row) = unread_row.filter(|_| !sent) {
+            area = area
+                .vertical_scroll_offset(geometry.top(row).min(bottom))
                 .stick_to_bottom(false);
         } else if sent || (!geometry.is_empty() && (!view.placed || view.at_bottom)) {
             area = area.vertical_scroll_offset(bottom);
@@ -998,7 +1072,9 @@ impl MessageLog {
         });
 
         msg_select::apply_click(ui.ctx(), &rows.uids);
-        msg_select::copy_shortcut(ui.ctx());
+        if !state.sharing_blocked(conv) {
+            msg_select::copy_shortcut(ui.ctx());
+        }
         if let Some(bar) = msg_select::action_bar(ui.ctx(), state, &messages, output.inner_rect) {
             actions.push(match bar {
                 msg_select::BarAction::Forward(u) => LogAction::ForwardSelected(u),
@@ -1044,6 +1120,38 @@ impl MessageLog {
         }
         #[cfg(test)]
         let mut button = None;
+        // The first frame's place is not yet the real one: nothing counts as seen on it.
+        if settled {
+            let shown: Vec<u64> = geometry
+                .visible(offset, offset + viewport_height)
+                .filter_map(|row| rows.uids.get(row).copied())
+                .collect();
+            let divider = divider.and_then(|uid| {
+                let row = rows.uids.iter().position(|u| *u == uid)?;
+                Some((uid, geometry.top(row) < offset))
+            });
+            let outcome = self.jumps.show(
+                ui,
+                output.inner_rect,
+                &crate::jump_buttons::View {
+                    conv,
+                    targets: state.jump_targets(conv),
+                    divider,
+                    visible: &shown,
+                    above_scroll_button: extras::scroll_button_visible(offset, max_offset),
+                },
+            );
+            if let Some(uid) = outcome.jump {
+                self.jump = Some(uid);
+                ui.ctx().request_repaint();
+            }
+            if !outcome.seen_mentions.is_empty() || !outcome.seen_reactions.is_empty() {
+                actions.push(LogAction::Seen {
+                    mentions: outcome.seen_mentions,
+                    reactions: outcome.seen_reactions,
+                });
+            }
+        }
         if extras::scroll_button_visible(offset, max_offset) {
             let unread = extras::unread_below(&messages, view.seen_newest);
             #[cfg(test)]
@@ -1491,7 +1599,16 @@ fn body_text(body: &MessageBody) -> (String, bool) {
         MessageBody::Unsupported { msg_type } if msg_type == "chat.vanish" => {
             (t("vanish.deleted").to_owned(), true)
         }
-        MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
+        MessageBody::Unsupported { msg_type } => {
+            let known = match msg_type.as_str() {
+                "chat.sync.theme" => "msg.theme_changed",
+                "chat.video.memo" => "msg.video_memo",
+                "chat.video.live.msg" => "msg.live_video",
+                "chat.livelocation" => "msg.live_location",
+                _ => return (zalor_model::unsupported_text(msg_type), true),
+            };
+            (t(known).to_owned(), true)
+        }
         other => (other.preview_text(), false),
     }
 }
@@ -1567,6 +1684,18 @@ fn text_format(font: FontId, color: Color32) -> TextFormat {
         font_id: font,
         color,
         ..Default::default()
+    }
+}
+
+/// Applies the "Text size in conversations" setting: every section's font and line height.
+fn scale_text(job: &mut LayoutJob, scale: f32) {
+    if (scale - 1.0).abs() < f32::EPSILON {
+        return;
+    }
+    for section in &mut job.sections {
+        let f = &mut section.format;
+        f.font_id.size *= scale;
+        f.line_height = f.line_height.map(|h| h * scale);
     }
 }
 
@@ -1672,6 +1801,7 @@ fn layout_group(
     let m = group[0];
     let painter = ui.painter();
     let p = theme::palette(ui);
+    let scale = crate::chat_prefs::get(ui.ctx()).text_scale();
     let max_bubble = max_bubble_width(width);
     let inner_max = max_bubble - 2.0 * PAD.x;
 
@@ -1762,6 +1892,7 @@ fn layout_group(
         // many (`MessageTextContent._countEmoji`, docs/re/emoji.md).
         (Visual::Text, body) if let Some(mut job) = big_emoji_job(body, p, inner_max) => {
             css_lines(&mut job, p);
+            scale_text(&mut job, scale);
             (painter.layout_job(job), Vec::new())
         }
         // Text bodies, plain or formatted: styles, mentions, links and emoticons, drawn by the
@@ -1775,6 +1906,7 @@ fn layout_group(
             ) =>
         {
             css_lines(&mut job, p);
+            scale_text(&mut job, scale);
             (painter.layout_job(job), links)
         }
         (Visual::Text, body) => {
@@ -1782,28 +1914,32 @@ fn layout_group(
             if muted {
                 let mut job = parts::muted_job(&text, p, inner_max);
                 css_lines(&mut job, p);
+                scale_text(&mut job, scale);
                 (painter.layout_job(job), Vec::new())
             } else {
-                let (job, links) = body_job(&text, p, inner_max);
+                let (mut job, links) = body_job(&text, p, inner_max);
+                scale_text(&mut job, scale);
                 (painter.layout_job(job), links)
             }
         }
         // An album's caption, under the grid and as wide as it.
         (Visual::Album { size }, _) if let Some(text) = album_caption => {
-            let (job, links) = body_job(
+            let (mut job, links) = body_job(
                 text,
                 p,
                 (size.x.max(CAPTION_MIN_WIDTH) - 2.0 * CAPTION_PAD_X).min(inner_max),
             );
+            scale_text(&mut job, scale);
             (painter.layout_job(job), links)
         }
         // A photo's or video's caption, under the picture and as wide as it.
         (Visual::Picture { size, .. } | Visual::Video { size }, body) if caption => {
-            let (job, links) = body_job(
+            let (mut job, links) = body_job(
                 picture_caption(body).unwrap_or_default(),
                 p,
                 (size.x.max(CAPTION_MIN_WIDTH) - 2.0 * CAPTION_PAD_X).min(inner_max),
             );
+            scale_text(&mut job, scale);
             (painter.layout_job(job), links)
         }
         _ => (painter.layout_job(LayoutJob::default()), Vec::new()),
@@ -3183,15 +3319,19 @@ fn paint_file_card(
         .map_or(crate::voice::Look::Idle, |u| crate::voice::look(ui, u));
     let downloading = voice_look == crate::voice::Look::Loading
         || a.url.as_deref().is_some_and(|u| state.is_downloading(u));
+    // The original client's picture of the file type stands for tile and label; not under the
+    // progress ring, which is white.
+    let pictured =
+        !voice && !downloading && crate::zalo_icons::paint_file(painter, tile, &ext, a.folder);
     if voice {
         painter.circle_filled(tile.center(), tile.width() / 2.0, p.primary);
-    } else {
+    } else if !pictured {
         extras::paint_file_tile(painter, tile, file_tile_colors(&ext));
     }
     let progress = a.url.as_deref().and_then(|u| state.transfer(u));
     if downloading {
         crate::transfer_ui::ring(ui, tile.center(), 11.0, progress, Color32::WHITE);
-    } else {
+    } else if !pictured {
         let (label, font) = if voice {
             let icon = if voice_look == crate::voice::Look::Playing {
                 extras::icons::PAUSE
@@ -3226,7 +3366,12 @@ fn paint_file_card(
             tile,
             rect.max.x - 32.0,
             m.uid,
-            state.display_name(&m.sender),
+            // Kept for the desktop's media controls, which a hidden chat stays out of.
+            if state.active().is_some_and(|c| state.is_hidden(c)) {
+                ""
+            } else {
+                state.display_name(&m.sender)
+            },
             a,
         ));
     } else {
@@ -3251,18 +3396,52 @@ fn paint_file_card(
                     Some(u) if state.downloaded_path(u).is_some() => {
                         format!("{detail} · {}", t("parts.on_device"))
                     }
+                    Some(_) if !cloud && !a.folder => {
+                        match parts::expiry_note(m.ts, a.size, crate::time_fmt::now()) {
+                            // A narrow card keeps the date and drops the size.
+                            Some(note) => {
+                                let both = format!("{detail} · {note}");
+                                let font = theme::regular(13.0);
+                                let wide = painter
+                                    .layout_no_wrap(both.clone(), font, p.text_secondary)
+                                    .size()
+                                    .x;
+                                if wide > text_width { note } else { both }
+                            }
+                            None => detail,
+                        }
+                    }
                     _ => detail,
                 }
             });
-        let detail = painter.text(
-            Pos2::new(text_left, rect.max.y - 4.0),
-            Align2::LEFT_BOTTOM,
-            line,
-            theme::regular(13.0),
-            p.text_secondary,
-        );
+        let job = |size: f32| {
+            egui::text::LayoutJob::simple_singleline(
+                line.clone(),
+                theme::regular(size),
+                p.text_secondary,
+            )
+        };
+        // A line a little too long for a narrow card is set smaller before it is cut.
+        let fits = painter.layout_job(job(13.0)).size().x <= text_width;
+        let mut job = job(if fits { 13.0 } else { 11.0 });
+        job.wrap = egui::text::TextWrapping::truncate_at_width(text_width);
+        let line = painter.layout_job(job);
+        let detail =
+            Align2::LEFT_BOTTOM.anchor_size(Pos2::new(text_left, rect.max.y - 4.0), line.size());
+        painter.galley(detail.min, line, p.text_secondary);
         if cloud {
             paint_in_cloud(painter, detail, text_left + text_width, p.text_secondary);
+        } else if a
+            .url
+            .as_deref()
+            .is_some_and(|u| state.downloaded_path(u).is_none())
+            && response.hovered()
+            && ui.rect_contains_pointer(detail)
+        {
+            let days = zalor_model::retention::keep_days(a.size).to_string();
+            response
+                .clone()
+                .on_hover_text(tf("parts.expiry_tip", &[("days", &days)]));
         }
     }
     let Some(url) = &a.url else {
@@ -3532,6 +3711,7 @@ fn hover_actions(
     }
     let hovered = ui.rect_contains_pointer(area);
     if reactable
+        && crate::chat_prefs::react_button(ui.ctx())
         && (hovered
             || response.context_menu_opened()
             || reactions::palette_open(ui, m.uid)
@@ -3662,17 +3842,32 @@ fn menu_items(
         actions.push(LogAction::Reply(m.uid));
         ui.close();
     }
+    // Block sharing: forwarding shows disabled; nothing that copies or saves is offered.
+    let blocked = state.sharing_blocked(conv);
     if reactable
         && zalor_model::forwardable(&m.body)
         && ui
-            .button(format!(
-                "{} {}",
-                extras::icons::ARROW_BEND_UP_RIGHT,
-                t("chat.forward")
-            ))
+            .add_enabled(
+                !blocked,
+                egui::Button::new(format!(
+                    "{} {}",
+                    extras::icons::ARROW_BEND_UP_RIGHT,
+                    t("chat.forward")
+                )),
+            )
+            .on_disabled_hover_text(t("sharing.on"))
             .clicked()
     {
         actions.push(LogAction::Forward(m.uid));
+        ui.close();
+    }
+    if reactable
+        && !blocked
+        && zalor_model::forwardable(&m.body)
+        && zalor_model::my_docs::cloud_conv(state).is_some_and(|c| c != *conv)
+        && ui.button(t("msg.save_to_my_docs")).clicked()
+    {
+        actions.push(LogAction::SaveToMyDocs(m.uid));
         ui.close();
     }
     if let Some(url) = &found.link {
@@ -3680,24 +3875,37 @@ fn menu_items(
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();
         }
-        if ui.button(t("common.copy_link")).clicked() {
+        if !blocked && ui.button(t("common.copy_link")).clicked() {
             ui.ctx().copy_text(url.clone());
             ui.close();
         }
     }
     if let Some(text) = &found.selected
+        && !blocked
         && ui.button(t("msg.copy_selected")).clicked()
     {
         ui.ctx().copy_text(text.clone());
         ui.close();
     }
+    if let MessageBody::Attachment(a) = &m.body
+        && !blocked
+        && let Some(caption) = a.caption()
+        && ui.button(t("msg.copy_caption")).clicked()
+    {
+        ui.ctx().copy_text(caption.to_owned());
+        ui.close();
+    }
     if let Some(text) = m.body.text()
-        && ui.button(t("parts.copy_text")).clicked()
+        && ui
+            .add_enabled(!blocked, egui::Button::new(t("parts.copy_text")))
+            .on_disabled_hover_text(t("sharing.on"))
+            .clicked()
     {
         ui.ctx().copy_text(text.to_owned());
         ui.close();
     }
     if reactable
+        && !blocked
         && state.e2ee(conv).is_none()
         && m.body
             .text()
@@ -3712,7 +3920,7 @@ fn menu_items(
         msg_select::begin(ui.ctx(), conv.as_str(), m.uid);
         ui.close();
     }
-    attachment_items(ui, m, actions);
+    attachment_items(ui, m, blocked, actions);
     crate::msg_menu::items(ui, state, conv, m, found.selected.as_deref(), actions);
     if reactable {
         ui.separator();
@@ -3722,6 +3930,20 @@ fn menu_items(
             && ui.button(t("recall.menu")).clicked()
         {
             actions.push(LogAction::Recall(vec![m.uid]));
+            ui.close();
+        }
+        if !m.outgoing
+            && state
+                .conversation(conv)
+                .is_some_and(zalor_model::Conversation::is_group)
+            && state.composer().members(conv).is_none()
+        {
+            actions.push(LogAction::LoadMembers);
+        }
+        if state.can_delete_for_all(conv, m.uid, time_fmt::now().millis())
+            && ui.button(t("recall.delete_all")).clicked()
+        {
+            actions.push(LogAction::DeleteForAll(m.uid));
             ui.close();
         }
         if ui
@@ -3749,8 +3971,9 @@ fn sticker_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
     }
 }
 
-/// An attachment's menu items: Play / Open, Save, Open in the browser and Copy link.
-fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
+/// An attachment's menu items: Play / Open, Save, Open in the browser and Copy link. With
+/// block sharing a photo or video only plays, and no link is copied.
+fn attachment_items(ui: &mut Ui, m: &Message, blocked: bool, actions: &mut Vec<LogAction>) {
     let MessageBody::Attachment(a) = &m.body else {
         return;
     };
@@ -3767,8 +3990,12 @@ fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
     } else {
         a.name.clone()
     };
+    let kept = blocked && zalor_model::sharing::protected(a.kind);
     if matches!(a.kind, AttachmentKind::Video { .. }) {
-        video_menu(ui, url, &name, actions);
+        video_menu(ui, url, &name, !kept, actions);
+    }
+    if kept {
+        return;
     }
     if ui.button(t("common.save_downloads")).clicked() {
         actions.push(LogAction::SaveFile {
@@ -3783,7 +4010,7 @@ fn attachment_items(ui: &mut Ui, m: &Message, actions: &mut Vec<LogAction>) {
         ui.ctx().open_url(egui::OpenUrl::new_tab(url));
         ui.close();
     }
-    if ui.button(t("common.copy_link")).clicked() {
+    if !blocked && ui.button(t("common.copy_link")).clicked() {
         ui.ctx().copy_text(url.to_owned());
         ui.close();
     }
@@ -3806,6 +4033,7 @@ fn file_items(
     let mut items = vec![(FileAction::SaveAs, "files.save_as")];
     if copyable {
         items.push((FileAction::CopyImage, "files.copy_image"));
+        items.push((FileAction::ScanQr, "qr.scan"));
     }
     items.push((FileAction::ShowInFolder, "files.show_in_folder"));
     items.push((FileAction::OpenWith, "files.open_with"));
@@ -3822,7 +4050,7 @@ fn file_items(
 }
 
 /// A video's "Play" and "Open in system player" menu items.
-fn video_menu(ui: &mut Ui, url: &str, name: &str, actions: &mut Vec<LogAction>) {
+fn video_menu(ui: &mut Ui, url: &str, name: &str, external: bool, actions: &mut Vec<LogAction>) {
     if ui.button(t("video.play")).clicked() {
         actions.push(LogAction::PlayVideo {
             url: url.to_owned(),
@@ -3830,7 +4058,7 @@ fn video_menu(ui: &mut Ui, url: &str, name: &str, actions: &mut Vec<LogAction>) 
         });
         ui.close();
     }
-    if ui.button(t("video.open_system")).clicked() {
+    if external && ui.button(t("video.open_system")).clicked() {
         actions.push(LogAction::OpenFile {
             url: url.to_owned(),
             name: name.to_owned(),
@@ -4179,6 +4407,7 @@ mod tests {
                 ..Attachment::default()
             }),
             MessageBody::RichText(RichText {
+                quick_replies: Vec::new(),
                 text: "Chào @Lan, xem https://ví.dụ".into(),
                 styles: vec![TextStyle {
                     start: 0,
@@ -4443,6 +4672,17 @@ mod tests {
         );
         assert_eq!(link_url("www.zalor.io"), "https://www.zalor.io");
         assert!(find_links("no links, just https:// and awww.x").is_empty());
+    }
+
+    #[test]
+    fn the_text_size_setting_scales_fonts_and_line_heights() {
+        let (mut job, _) = body_job("hello", &theme::LIGHT, 300.0);
+        scale_text(&mut job, 1.0);
+        assert!((job.sections[0].format.font_id.size - BODY_SIZE).abs() < f32::EPSILON);
+        scale_text(&mut job, 1.4);
+        let f = &job.sections[0].format;
+        assert!((f.font_id.size - BODY_SIZE * 1.4).abs() < 1e-3);
+        assert!((f.line_height.unwrap_or_default() - BODY_LINE * 1.4).abs() < 1e-3);
     }
 
     #[test]
@@ -5373,6 +5613,26 @@ mod tests {
         for _ in 0..60 {
             frame(ctx, log, state, "a");
         }
+    }
+
+    #[test]
+    fn a_chat_can_open_at_its_first_unread_message() {
+        let ctx = harness();
+        crate::chat_prefs::set(
+            &ctx,
+            crate::chat_prefs::ChatPrefs {
+                open_at_last_seen: true,
+                ..Default::default()
+            },
+        );
+        let state = unread_state(0..60, 30);
+        let first = state.first_unread(&ConvId::new("a")).unwrap();
+        let mut log = MessageLog::default();
+        for _ in 0..11 {
+            frame(&ctx, &mut log, &state, "a");
+        }
+        assert!(log.frame.offset < log.frame.max_offset - 1.0);
+        assert_eq!(log.frame.painted.first(), Some(&first));
     }
 
     #[test]

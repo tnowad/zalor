@@ -89,6 +89,8 @@ pub struct ChatList {
     filter: Option<i64>,
     /// Only the unread conversations (the dropdown's "Unread"), on top of the label.
     unread_only: bool,
+    /// Only the groups that mentioned the account in the last so many days ("Mentions me").
+    mention_days: Option<i64>,
     /// The delete confirmation, while open.
     delete: Option<ConvId>,
     /// The "you can pin at most N" dialog.
@@ -113,10 +115,22 @@ pub struct ChatList {
     /// kept until the click that moved the focus is over ([`crate::noti_center`]).
     search_focused: bool,
     chips_held: bool,
+    /// The quick contacts, as the settings have them (set by the window each frame).
+    pub(crate) favorites: Arc<std::collections::BTreeSet<String>>,
+    /// The conversation to mark or unmark, until the window takes it.
+    favorite_toggle: Option<ConvId>,
+    /// The settings page picked from the search, until the window takes it.
+    open_settings: Option<crate::dialogs::Page>,
+    /// The number "Find friend via phone number" was clicked for, until the window takes it.
+    find_phone: Option<String>,
     /// The chip clicked; the window takes it and opens the notification center.
     noti_open: Option<crate::noti_center::NotiTab>,
     /// The dialogs of the row menu's extras and the hidden-chat PIN.
     dialogs: crate::row_dialogs::RowDialogs,
+    /// Several conversations picked for one action.
+    select: crate::chat_select::Selection,
+    /// Deletions that can still be undone.
+    undo: crate::undo_delete::Held,
     /// What the user did this frame; [`ChatList::drive`] hands it to the model.
     out: ListOutput,
 }
@@ -130,8 +144,16 @@ struct ListOutput {
     /// A conversation opened from the search results, and one to take off the recent list.
     searched: Option<ConvId>,
     forget: Option<ConvId>,
+    /// The keyword of a search whose result was opened, and a change to the history.
+    word: Option<String>,
+    history: Option<HistoryChange>,
     /// A person found by search with no chat yet: their id, name and picture.
     person: Option<(zalor_model::UserId, String, Option<String>)>,
+}
+
+enum HistoryChange {
+    Pause(bool),
+    Clear,
 }
 
 /// What a list line is: a conversation, or the folded strangers.
@@ -238,7 +260,11 @@ impl ChatList {
         }
         let search_panel_open = self.notification_chips(ui);
         ui.add_space(16.0);
-        if search_panel_open && crate::recent_panel::known(state).next().is_some() {
+        let favorite = crate::favorites::show(ui, state, &self.favorites);
+        let has_history = crate::recent_panel::known(state).next().is_some()
+            || !state.search_words().words.is_empty()
+            || state.search_words().paused;
+        if search_panel_open && has_history {
             return self.show_recent(ui, state);
         }
         let separate = state.privacy().separate_tabs();
@@ -250,8 +276,18 @@ impl ChatList {
             self.tab = tab;
             self.strangers = false;
         }
-        match label_filter(ui, state, self.filter, self.unread_only, tab_rect) {
-            Some(FilterPick::All) => (self.filter, self.unread_only) = (None, false),
+        match label_filter(
+            ui,
+            state,
+            self.filter,
+            self.unread_only,
+            self.mention_days,
+            tab_rect,
+        ) {
+            Some(FilterPick::All) => {
+                (self.filter, self.unread_only, self.mention_days) = (None, false, None);
+            }
+            Some(FilterPick::Mentions(days)) => self.mention_days = days,
             Some(FilterPick::Unread) => self.unread_only = !self.unread_only,
             Some(FilterPick::Label(id)) => self.filter = Some(id),
             Some(FilterPick::Manage) => self.labels.open(),
@@ -264,12 +300,31 @@ impl ChatList {
             }
             None => {}
         }
-        if self.strangers && strangers_header(ui) {
-            self.strangers = false;
+        if self.strangers {
+            match strangers_header(ui) {
+                Some(StrangersAction::Back) => self.strangers = false,
+                Some(StrangersAction::MarkAllRead) => self.out.intents.extend(
+                    state
+                        .strangers(self.tab)
+                        .filter(|c| c.has_unread())
+                        .map(|c| ListIntent::MarkUnread(c.id.clone(), false)),
+                ),
+                // Asks first, as "Delete" of a selection does.
+                Some(StrangersAction::DeleteAll) => self
+                    .select
+                    .ask_delete(state.strangers(self.tab).map(|c| c.id.clone()).collect()),
+                None => {}
+            }
         }
 
+        self.select.bar(ui, state, self.tab, &mut self.out.intents);
+        self.undo.bar(ui);
+
         let (filter, unread_only) = (self.filter, self.unread_only);
-        let wanted = |c: &Conversation| passes(state, filter, unread_only, c);
+        let mentions = self.mention_days;
+        let wanted = |c: &Conversation| {
+            passes(state, filter, unread_only, c) && mentioned_in(state, mentions, c)
+        };
         let rows: Vec<Line<'_>> = if self.strangers {
             state
                 .strangers(self.tab)
@@ -282,7 +337,7 @@ impl ChatList {
                 .into_iter()
                 .filter_map(|e| match e {
                     ListEntry::Conversation(c) => wanted(c).then_some(Line::Conv(c)),
-                    ListEntry::Strangers { .. } if filter.is_some() => None,
+                    ListEntry::Strangers { .. } if filter.is_some() || mentions.is_some() => None,
                     ListEntry::Strangers { unread: 0, .. } if unread_only => None,
                     ListEntry::Strangers {
                         count,
@@ -296,10 +351,12 @@ impl ChatList {
                 })
                 .collect()
         };
-        if rows.is_empty() {
+        if rows.is_empty() && favorite.is_none() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
-                ui.weak(if unread_only {
+                ui.weak(if mentions.is_some() {
+                    t("list.no_mention_conversations")
+                } else if unread_only {
                     t("list.no_unread_conversations")
                 } else if filter.is_some() {
                     t("list.no_label_conversations")
@@ -311,7 +368,7 @@ impl ChatList {
         }
 
         let now = time_fmt::now();
-        let mut clicked = None;
+        let mut clicked = favorite;
         ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
             ROW_HEIGHT,
@@ -322,8 +379,24 @@ impl ChatList {
                         Line::Conv(conv) => {
                             let selected = state.active() == Some(&conv.id);
                             let mut menu = MenuOutput::default();
-                            if row(ui, state, conv, selected, now, &mut menu) {
+                            let area = Rect::from_min_size(
+                                ui.cursor().min,
+                                vec2(ui.available_width(), ROW_HEIGHT),
+                            );
+                            let marked = self.favorites.contains(conv.id.as_str());
+                            let picked = row(ui, state, conv, selected, now, marked, &mut menu);
+                            if picked && self.select.active() {
+                                self.select.toggle(&conv.id);
+                            } else if picked {
                                 clicked = Some(conv.id.clone());
+                            }
+                            self.select
+                                .mark(ui, &conv.id, row_geometry(area).avatar_center);
+                            if menu.favorite.is_some() {
+                                self.favorite_toggle = menu.favorite.take();
+                            }
+                            if let Some(first) = menu.select.take() {
+                                self.select.start(first);
                             }
                             self.out.intents.append(&mut menu.intents);
                             self.mute_requests.append(&mut menu.mutes);
@@ -389,7 +462,34 @@ impl ChatList {
                 self.focus_search = true;
                 None
             }
+            crate::recent_panel::Pick::Search(word) => {
+                self.search = word;
+                self.focus_search = true;
+                None
+            }
+            crate::recent_panel::Pick::Pause(paused) => {
+                self.out.history = Some(HistoryChange::Pause(paused));
+                self.focus_search = true;
+                None
+            }
+            crate::recent_panel::Pick::ClearAll => {
+                self.out.history = Some(HistoryChange::Clear);
+                None
+            }
         }
+    }
+
+    pub(crate) fn take_favorite_toggle(&mut self) -> Option<ConvId> {
+        self.favorite_toggle.take()
+    }
+
+    pub(crate) fn take_open_settings(&mut self) -> Option<crate::dialogs::Page> {
+        self.open_settings.take()
+    }
+
+    /// The phone number the search asked to look up, once.
+    pub(crate) fn take_find_phone(&mut self) -> Option<String> {
+        self.find_phone.take()
     }
 
     /// The chip the user clicked, once.
@@ -448,6 +548,7 @@ impl ChatList {
             return state
                 .strangers(self.tab)
                 .filter(|c| passes(state, self.filter, self.unread_only, c))
+                .filter(|c| mentioned_in(state, self.mention_days, c))
                 .map(|c| c.id.clone())
                 .collect();
         }
@@ -455,9 +556,9 @@ impl ChatList {
             .chat_list(self.tab)
             .into_iter()
             .filter_map(|e| match e {
-                ListEntry::Conversation(c) => {
-                    passes(state, self.filter, self.unread_only, c).then(|| c.id.clone())
-                }
+                ListEntry::Conversation(c) => (passes(state, self.filter, self.unread_only, c)
+                    && mentioned_in(state, self.mention_days, c))
+                .then(|| c.id.clone()),
                 ListEntry::Strangers { .. } => None,
             })
             .collect()
@@ -517,10 +618,22 @@ impl ChatList {
             self.stored_for.clone_from(&query);
             self.out.commands.extend(state.search_stored(&query));
         }
+        if looks_like_phone(&query) && find_phone_row(ui, &query) {
+            self.find_phone = Some(query.clone());
+            self.search.clear();
+            return None;
+        }
+        if let Some(page) = crate::settings_search::show(ui, &query) {
+            self.open_settings = Some(page);
+            self.search.clear();
+            return None;
+        }
+        self.search_filter.conv = self.panel.only.clone();
         // The sender filters the "All results" tab, the type the "Files" tab; the date both.
         let mut filter = self.search_filter.clone();
         if self.panel.files {
             filter.sender = None;
+            filter.mention = None;
         } else {
             filter.file_type = None;
         }
@@ -550,12 +663,25 @@ impl ChatList {
             self.senders = Some((sender_key, list));
         }
         let senders = self.senders.as_ref().map_or(&[][..], |(_, l)| &l[..]);
+        let mut people = senders.to_vec();
+        if let Some(me) = state.account().map(|a| &a.user_id)
+            && !people.iter().any(|(id, _)| id == me)
+        {
+            people.insert(0, (me.clone(), t("search.you").to_owned()));
+        }
         self.search_filter_row
-            .show(ui, &mut self.search_filter, chips, senders);
+            .show(ui, &mut self.search_filter, chips, &people);
         let results = &self.cached.as_ref()?.1;
         let pick = self.panel.show(ui, state, results)?;
+        if let SearchPick::Narrow(conv) = pick {
+            self.panel.only = conv;
+            return None;
+        }
+        self.out.word = Some(query);
         self.search.clear();
+        self.panel.only = None;
         match pick {
+            SearchPick::Narrow(_) => None,
             SearchPick::Conv { conv, msg } => {
                 self.out.searched = Some(conv.clone());
                 if let Some(msg) = msg {
@@ -581,6 +707,13 @@ impl ChatList {
             self.out.intents.push(ListIntent::Delete(conv));
         }
         self.dialogs.show(ctx, core);
+        let selection = self.select.dialogs(ctx, core.state());
+        self.out.intents.extend(selection.intents);
+        for command in selection.admin {
+            if let Some(c) = core.state_mut().admin_command(command) {
+                core.dispatch(c);
+            }
+        }
         self.out
             .intents
             .extend(self.pin_limit.show(ctx, core.state()));
@@ -604,10 +737,13 @@ impl ChatList {
                 self.dialogs.open_pin(Some(conv.clone()));
                 continue;
             }
-            if let Some(c) = chat_list_menu::apply(core.state_mut(), intent, now) {
+            if let Some(c) = chat_list_menu::apply(core.state_mut(), intent, now)
+                && let Some(c) = self.undo.hold(ctx, core.state(), c)
+            {
                 core.dispatch(c);
             }
         }
+        self.undo.drive(ctx, core);
         core.dispatch_all(std::mem::take(&mut self.out.commands));
         if let Some((user, name, avatar)) = self.out.person.take()
             && let Some((_, commands)) =
@@ -622,6 +758,23 @@ impl ChatList {
         {
             core.dispatch(c);
         }
+        if let Some(word) = self.out.word.take()
+            && let Some(c) = core.state_mut().add_search_word(&word)
+        {
+            core.dispatch(c);
+        }
+        match self.out.history.take() {
+            Some(HistoryChange::Pause(paused)) => {
+                if let Some(c) = core.state_mut().pause_search_history(paused) {
+                    core.dispatch(c);
+                }
+            }
+            Some(HistoryChange::Clear) => {
+                let commands = core.state_mut().clear_search_history();
+                core.dispatch_all(commands);
+            }
+            None => {}
+        }
         if let Some(conv) = self.out.forget.take()
             && let Some(c) = core.state_mut().remove_recent_search(&conv)
         {
@@ -631,6 +784,10 @@ impl ChatList {
     }
 
     /// "Copy group": the dialog with the members of `conv` picked.
+    pub(crate) fn open_group_with(&mut self, user: zalor_model::UserId, name: String) {
+        self.new_group = Some(crate::new_group::NewGroupDialog::with_member(user, name));
+    }
+
     pub fn open_copy_group(&mut self, conv: ConvId) {
         self.new_group = Some(crate::new_group::NewGroupDialog::copy_of(conv));
     }
@@ -662,10 +819,42 @@ fn passes(state: &State, label: Option<i64>, unread_only: bool, conv: &Conversat
         && (!unread_only || conv.has_unread() || state.active() == Some(&conv.id))
 }
 
+/// Whether the search text is a phone number: 9 to 15 digits, with the usual separators.
+fn looks_like_phone(query: &str) -> bool {
+    let digits = query.chars().filter(char::is_ascii_digit).count();
+    (9..=15).contains(&digits)
+        && query
+            .chars()
+            .all(|c| c.is_ascii_digit() || " +.-()".contains(c))
+}
+
+/// "Find friend via phone number": the server is asked only on the click.
+fn find_phone_row(ui: &mut Ui, phone: &str) -> bool {
+    ui.horizontal(|ui| {
+        ui.add_space(12.0);
+        ui.button(tf("search.find_phone", &[("phone", phone)]))
+            .clicked()
+    })
+    .inner
+}
+
+/// Whether the "Mentions me" filter lets `conv` through; the open conversation stays.
+fn mentioned_in(state: &State, days: Option<i64>, conv: &Conversation) -> bool {
+    days.is_none_or(|days| {
+        let since = Timestamp(time_fmt::now().millis() - days * 86_400_000);
+        state.active() == Some(&conv.id) || state.mentioned_since(&conv.id, since)
+    })
+}
+
+/// The look-back choices of "Mentions me", in days; the first one is the default.
+const MENTION_DAYS: [i64; 3] = [7, 1, 30];
+
 /// What the label filter dropdown or the "…" menu picked.
 enum FilterPick {
     All,
     Unread,
+    /// "Mentions me" over this many days, or off.
+    Mentions(Option<i64>),
     Label(i64),
     Manage,
     MarkAllRead,
@@ -678,6 +867,7 @@ fn label_filter(
     state: &State,
     current: Option<i64>,
     unread_only: bool,
+    mention_days: Option<i64>,
     tab_row: Rect,
 ) -> Option<FilterPick> {
     let p = theme::palette(ui);
@@ -686,6 +876,7 @@ fn label_filter(
     let title = match selected {
         Some(l) => l.display_name(),
         None if unread_only => t("list.filter_unread").to_owned(),
+        None if mention_days.is_some() => t("list.filter_mentions").to_owned(),
         None => t("list.filter_title").to_owned(),
     };
     let centre_y = tab_row.center().y - 1.0;
@@ -744,7 +935,7 @@ fn label_filter(
         Color32::PLACEHOLDER,
     );
     egui::Popup::menu(&response)
-        .show(|ui| filter_menu(ui, state, current, unread_only, &mut picked));
+        .show(|ui| filter_menu(ui, state, current, unread_only, mention_days, &mut picked));
     picked
 }
 
@@ -754,11 +945,15 @@ fn filter_menu(
     state: &State,
     current: Option<i64>,
     unread_only: bool,
+    mention_days: Option<i64>,
     picked: &mut Option<FilterPick>,
 ) {
     ui.set_min_width(170.0);
     if ui
-        .selectable_label(current.is_none() && !unread_only, t("list.filter_all"))
+        .selectable_label(
+            current.is_none() && !unread_only && mention_days.is_none(),
+            t("list.filter_all"),
+        )
         .clicked()
     {
         *picked = Some(FilterPick::All);
@@ -770,6 +965,26 @@ fn filter_menu(
     {
         *picked = Some(FilterPick::Unread);
         ui.close();
+    }
+    if ui
+        .selectable_label(mention_days.is_some(), t("list.filter_mentions"))
+        .clicked()
+    {
+        *picked = Some(FilterPick::Mentions(
+            mention_days.is_none().then_some(MENTION_DAYS[0]),
+        ));
+        ui.close();
+    }
+    if let Some(current) = mention_days {
+        ui.horizontal(|ui| {
+            for days in MENTION_DAYS {
+                let label = tf("list.mention_days", &[("n", &days.to_string())]);
+                if ui.selectable_label(current == days, label).clicked() {
+                    *picked = Some(FilterPick::Mentions(Some(days)));
+                    ui.close();
+                }
+            }
+        });
     }
     ui.separator();
     for l in state.labels() {
@@ -880,8 +1095,14 @@ fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect)
     (clicked, rect)
 }
 
-/// "< Strangers" above the stranger conversations. Returns whether "back" was clicked.
-fn strangers_header(ui: &mut Ui) -> bool {
+enum StrangersAction {
+    Back,
+    MarkAllRead,
+    DeleteAll,
+}
+
+/// "< Strangers" above the stranger conversations, with the folder's "…" menu.
+fn strangers_header(ui: &mut Ui) -> Option<StrangersAction> {
     let p = theme::palette(ui);
     let (rect, response) =
         ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::click());
@@ -903,7 +1124,32 @@ fn strangers_header(ui: &mut Ui) -> bool {
         galley,
         Color32::PLACEHOLDER,
     );
-    response.clicked()
+    let mut action = response.clicked().then_some(StrangersAction::Back);
+    let dots = Rect::from_center_size(
+        Pos2::new(rect.max.x - HEADER_INSET - 12.0, rect.center().y),
+        vec2(24.0, 24.0),
+    );
+    let more = ui
+        .interact(dots, ui.scope_id().with("strangers-more"), Sense::click())
+        .on_hover_cursor(egui::CursorIcon::PointingHand)
+        .on_hover_text(t("common.more"));
+    for dx in [-6.0, 0.0, 6.0] {
+        ui.painter()
+            .circle_filled(dots.center() + vec2(dx, 0.0), 1.6, p.text);
+    }
+    egui::Popup::menu(&more).show(|ui| {
+        ui.set_min_width(170.0);
+        if ui.button(t("list.mark_all_read")).clicked() {
+            action = Some(StrangersAction::MarkAllRead);
+            ui.close();
+        }
+        let delete = egui::RichText::new(t("list.delete_all")).color(p.error);
+        if ui.button(delete).clicked() {
+            action = Some(StrangersAction::DeleteAll);
+            ui.close();
+        }
+    });
+    action
 }
 
 /// A filled, frameless search field with a magnifier and a clear button.
@@ -1073,6 +1319,7 @@ fn row(
     conv: &Conversation,
     selected: bool,
     now: Timestamp,
+    favorite: bool,
     menu: &mut MenuOutput,
 ) -> bool {
     let (rect, response) =
@@ -1081,7 +1328,9 @@ fn row(
         return false;
     }
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
-    response.context_menu(|ui| chat_list_menu::show_menu(ui, state, &conv.id, muted, menu));
+    response.context_menu(|ui| {
+        chat_list_menu::show_menu(ui, state, &conv.id, (muted, favorite), menu);
+    });
     let p = theme::palette(ui);
     let painter = ui.painter();
     let RowGeometry {
@@ -1205,6 +1454,20 @@ fn row(
             galley,
             Color32::PLACEHOLDER,
         );
+    } else if let Some(line) = state.reaction_line(&conv.id) {
+        let color = if unread { p.text } else { p.text_secondary };
+        let text = tf(
+            "list.reacted",
+            &[
+                ("name", state.display_name(&line.user)),
+                ("icon", &line.icon),
+            ],
+        );
+        let mut job = LayoutJob::default();
+        crate::emoji_art::append_text(&mut job, &text, 0.0, &format(theme::regular(14.0), color));
+        let galley = elided(ui, job, (preview_right - text_left).max(20.0));
+        let at = Pos2::new(text_left, line2 - galley.size().y / 2.0);
+        crate::emoji_art::paint_galley(painter, at, &galley, color);
     } else if let Some(preview) = &conv.last_message {
         let prefix = if state.account().is_some_and(|a| a.user_id == preview.sender) {
             format!("{}: ", t("chats.you"))

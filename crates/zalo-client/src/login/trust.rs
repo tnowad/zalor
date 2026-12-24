@@ -226,7 +226,7 @@ impl TrustStore {
 }
 
 /// The `enc*` values the client appends to the confirm URL (`genUrlWaitingConfirm`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ConfirmProof {
     /// `encLinkingMetaData`: base64 of the metadata with our platform.
     pub linking_metadata: String,
@@ -237,6 +237,10 @@ pub struct ConfirmProof {
     /// `encPK`: our tagged public identity key.
     pub public_key: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct ConfirmProof {}
+);
 
 impl ConfirmProof {
     /// `url` + `&encLinkingMetaData=&encAccountSign=&encDeviceSign=&encPK=`, URL-encoded.
@@ -298,7 +302,10 @@ impl LinkingState {
             match Self::from_record(&r) {
                 Ok(s) => return s,
                 Err(e) => {
-                    log::warn!("trust: dropping an unusable stored link: {e}");
+                    log::warn!(
+                        "trust: dropping an unusable stored link: {}",
+                        zalo_redact::scrub(&e.to_string())
+                    );
                     let _ = store.delete_uid(&r.uid);
                 }
             }

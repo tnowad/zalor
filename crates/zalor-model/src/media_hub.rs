@@ -29,7 +29,7 @@ pub enum MediaKind {
 }
 
 /// A snapshot of the thing the user would control with a media key.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NowPlaying {
     pub kind: MediaKind,
     /// Identifies the item (a hash of its URL, or the call id); changes with the track.
@@ -44,6 +44,8 @@ pub struct NowPlaying {
     pub playing: bool,
     pub can_seek: bool,
 }
+
+zalo_redact::redacted_debug!(struct NowPlaying { id, length_ms, position_ms, playing, can_seek });
 
 /// A request from a media key or a remote controller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

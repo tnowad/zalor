@@ -15,6 +15,7 @@ use std::io::Write;
 
 /// Starts logging. Call first thing in `main`.
 pub fn init() {
+    zalo_redact::install_panic_hook();
     let mut builder =
         env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("info"));
     if stderr_is_journal() {
@@ -28,7 +29,19 @@ pub fn init() {
             )
         });
     }
+    quiet_libraries(&mut builder);
     builder.init();
+}
+
+/// Caps the libraries that log payloads ([`zalo_redact::QUIET_TARGETS`]), unless `RUST_LOG`
+/// names them.
+fn quiet_libraries(builder: &mut env_logger::Builder) {
+    let named = std::env::var("RUST_LOG").unwrap_or_default();
+    for target in zalo_redact::QUIET_TARGETS {
+        if !named.contains(target) {
+            builder.filter_module(target, log::LevelFilter::Warn);
+        }
+    }
 }
 
 /// The syslog priority journald stores for a log level (`sd-daemon(3)`).

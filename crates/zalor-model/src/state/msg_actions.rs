@@ -7,7 +7,7 @@ use super::State;
 use crate::domain::{Conversation, MessageBody, Preview};
 use crate::event::Command;
 use crate::group_invite::{InviteReport, Refusal};
-use crate::ids::{ConvId, MsgId, UserId};
+use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::search;
 use crate::window::MessageWindow;
 
@@ -135,7 +135,7 @@ impl State {
         self.account()?;
         let m = self.windows.get(conv)?.by_uid(uid)?;
         let msg = m.server_id.clone()?;
-        if !forwardable(&m.body) {
+        if !forwardable(&m.body) || self.sharing_blocked(conv) {
             return None;
         }
         let mut seen = Vec::new();
@@ -153,6 +153,52 @@ impl State {
             msg,
             targets: seen,
             note: (!note.is_empty()).then(|| note.to_owned()),
+            drop_caption: false,
+        })
+    }
+
+    /// Loads `conv`'s history without opening it: the first page, or else the next older one.
+    pub fn load_history_of(&mut self, conv: &ConvId) -> Option<Command> {
+        if !self.conversations.contains_key(conv) {
+            return None;
+        }
+        let window = self.windows.entry(conv.clone()).or_default();
+        if window.requested {
+            return self.request_older(conv);
+        }
+        window.requested = true;
+        window.loading_older = true;
+        Some(Command::LoadHistory {
+            conv: conv.clone(),
+            before: None,
+            limit: super::HISTORY_PAGE,
+        })
+    }
+
+    /// "Send from My Documents": forwards the picked messages of the My Cloud chat to `conv`,
+    /// oldest first, at most [`crate::my_docs::MAX_SEND`].
+    pub fn send_from_my_docs(&mut self, conv: &ConvId, picks: &[MsgId]) -> Option<Command> {
+        self.account()?;
+        let cloud = crate::my_docs::cloud_conv(self)?;
+        if !self.conversations.contains_key(conv) {
+            return None;
+        }
+        let mut msgs: Vec<(Timestamp, MsgId)> = self
+            .windows
+            .get(&cloud)?
+            .iter()
+            .filter(|m| forwardable(&m.body))
+            .filter_map(|m| Some((m.ts, m.server_id.clone()?)))
+            .filter(|(_, id)| picks.contains(id))
+            .collect();
+        msgs.sort_by_key(|(ts, _)| *ts);
+        msgs.truncate(crate::my_docs::MAX_SEND);
+        (!msgs.is_empty()).then(|| Command::ForwardMany {
+            conv: cloud,
+            msgs: msgs.into_iter().map(|(_, id)| id).collect(),
+            targets: vec![conv.clone()],
+            note: None,
+            drop_caption: false,
         })
     }
 
@@ -165,6 +211,36 @@ impl State {
             conv: conv.clone(),
             msg: m.server_id.clone()?,
             only_me: true,
+        })
+    }
+
+    /// Whether the account, as an admin of group `conv`, may delete message `uid` of another
+    /// member for everyone at `now_ms` ([`crate::recall::admin_deletable`]).
+    pub fn can_delete_for_all(&self, conv: &ConvId, uid: u64, now_ms: i64) -> bool {
+        self.windows
+            .get(conv)
+            .and_then(|w| w.by_uid(uid))
+            .is_some_and(|m| {
+                crate::recall::admin_deletable(
+                    m,
+                    self.my_role(conv),
+                    self.role_of(conv, &m.sender),
+                    now_ms,
+                )
+            })
+    }
+
+    /// The command for that deletion; `None` when it is not allowed. The message turns into a
+    /// recalled one when the server confirms ([`crate::ClientEvent::MessageRecalled`]).
+    pub fn delete_for_all(&mut self, conv: &ConvId, uid: u64, now_ms: i64) -> Option<Command> {
+        self.account()?;
+        if !self.can_delete_for_all(conv, uid, now_ms) {
+            return None;
+        }
+        Some(Command::DeleteMessage {
+            conv: conv.clone(),
+            msg: self.windows.get(conv)?.by_uid(uid)?.server_id.clone()?,
+            only_me: false,
         })
     }
 
@@ -325,12 +401,25 @@ impl State {
         };
         window
             .iter()
-            .filter(|m| filter.allows(&m.sender, m.ts))
+            .filter(|m| filter.allows(&m.sender, m.ts) && filter.allows_mentions(&m.body))
             .filter_map(|m| {
                 let text = search::searchable_text(&m.body)?;
                 let ranges = search::find_matches(&text, query);
                 (!ranges.is_empty()).then_some(SearchHit { uid: m.uid, ranges })
             })
             .collect()
+    }
+}
+impl Command {
+    /// A forward that sends photos and videos without their captions when `drop` (the forward
+    /// dialog's "Show caption" switched off). Other commands are unchanged.
+    #[must_use]
+    pub fn drop_caption(mut self, drop: bool) -> Self {
+        if let Self::Forward { drop_caption, .. } | Self::ForwardMany { drop_caption, .. } =
+            &mut self
+        {
+            *drop_caption = drop;
+        }
+        self
     }
 }

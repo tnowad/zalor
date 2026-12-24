@@ -18,7 +18,7 @@ use crate::i18n::{t, tf};
 use crate::{icons, theme, time_fmt};
 
 /// The selection inside one text body.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 struct Sel {
     uid: u64,
     anchor: usize,
@@ -28,6 +28,8 @@ struct Sel {
     /// Where `text` starts in the message's text, in UTF-16 units.
     start: u32,
 }
+
+zalo_redact::redacted_debug!(struct Sel { uid, anchor, cursor, start });
 
 /// What a right-click on a bubble found under the pointer, for its menu.
 #[derive(Clone, Debug, Default)]
@@ -409,10 +411,14 @@ pub(crate) fn action_bar(
         cancel(ctx);
         return None;
     }
-    if !ctx.egui_wants_keyboard_input() && ctx.input(|i| i.events.contains(&egui::Event::Copy)) {
+    let conv = ConvId::new(&m.conv);
+    let blocked = state.sharing_blocked(&conv);
+    if !blocked
+        && !ctx.egui_wants_keyboard_input()
+        && ctx.input(|i| i.events.contains(&egui::Event::Copy))
+    {
         ctx.copy_text(multi_text(state, messages, &m.selected));
     }
-    let conv = ConvId::new(&m.conv);
     let now = time_fmt::now().millis();
     let any = !m.selected.is_empty();
     let can_share = state.can_forward_all(&conv, &m.selected);
@@ -469,7 +475,8 @@ pub(crate) fn action_bar(
                             out = Some(BarAction::Recall(m.selected.clone()));
                         }
                         if ui
-                            .add_enabled(any, egui::Button::new(t("msg.copy_multi")))
+                            .add_enabled(any && !blocked, egui::Button::new(t("msg.copy_multi")))
+                            .on_disabled_hover_text(if blocked { t("sharing.on") } else { "" })
                             .clicked()
                         {
                             ui.ctx().copy_text(multi_text(state, messages, &m.selected));

@@ -152,7 +152,7 @@ pub fn only_emoji(text: &str) -> Option<usize> {
 }
 
 /// A galley's text mapped back to the text it was made from.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Decoded {
     /// The source text: each emoticon marker with its fallback emoji replaced by the emoticon.
     pub text: String,
@@ -160,6 +160,10 @@ pub struct Decoded {
     /// chars stand on its picture).
     pub at: Vec<usize>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Decoded {}
+);
 
 /// Maps the characters of a galley made with [`append_text`] / [`append_emoticon`] back to the
 /// source text. Text without markers decodes to itself, one to one.

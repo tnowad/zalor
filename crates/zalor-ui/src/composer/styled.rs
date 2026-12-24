@@ -366,6 +366,7 @@ mod tests {
     fn rich() -> RichText {
         // "😀 Chào @An ơi :)" with bold "Chào", a mention and a bullet list.
         RichText {
+            quick_replies: Vec::new(),
             text: "😀 Chào @An ơi :)\nhai https://zalo.me".into(),
             styles: vec![
                 TextStyle {

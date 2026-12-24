@@ -174,7 +174,7 @@ pub fn merge_verified_friends(stored: &Value, resp: &VerifyFriendsResp) -> Value
 /// Every answer is stored with the version it came with, so the next start can skip the call
 /// when [`needs_fetch`] says the server has nothing newer, and can show the stored copy when
 /// the call fails (offline start).
-#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct VersionCache {
     pub version: u32,
@@ -191,6 +191,8 @@ pub struct VersionCache {
     /// When each profile was last requested (ms): `_lastRequestTime`.
     pub profile_requested_ms: BTreeMap<String, u64>,
 }
+
+zalo_redact::redacted_debug!(struct VersionCache { version });
 
 impl VersionCache {
     pub fn new() -> Self {

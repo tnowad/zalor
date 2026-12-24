@@ -132,13 +132,15 @@ impl<T: Transport + 'static> SessionCheck for ApiSessionCheck<T> {
 
 const QUEUE_FILE_VERSION: u32 = 1;
 
-#[derive(Debug, Default, Serialize, Deserialize)]
+#[derive(Default, Serialize, Deserialize)]
 struct QueueFile {
     version: u32,
     uid: String,
     /// `"<cmd>_<subCmd>"` -> `lastId`.
     cursors: BTreeMap<String, String>,
 }
+
+zalo_redact::redacted_debug!(struct QueueFile { version });
 
 /// A [`QueueStore`] backed by a JSON file (0600), keyed by account: cursors
 /// stored for another uid are ignored. Reads come from memory; each changed

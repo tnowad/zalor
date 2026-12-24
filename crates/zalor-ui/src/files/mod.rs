@@ -12,6 +12,22 @@
 
 pub mod last_dir;
 mod portal;
+
+/// Writes `ics` to a new file of this user's and opens it in the calendar app.
+pub(crate) fn open_calendar_file(ics: &str) -> std::io::Result<()> {
+    use std::io::Write as _;
+    let dir = std::env::var_os("XDG_RUNTIME_DIR").map_or_else(std::env::temp_dir, PathBuf::from);
+    let path = dir.join(format!("zalor-reminder-{}.ics", std::process::id()));
+    // `create_new` does not follow a link somebody else put there.
+    let _ = std::fs::remove_file(&path);
+    std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)?
+        .write_all(ics.as_bytes())?;
+    portal::open(&path);
+    Ok(())
+}
 pub mod uri;
 
 use std::path::{Path, PathBuf};
@@ -19,7 +35,7 @@ use std::sync::mpsc::{self, Receiver, TryRecvError};
 use std::time::Duration;
 
 use egui::Context;
-use zalor_model::{Command, State};
+use zalor_model::{AdminCommand, Command, ConvId, State};
 
 use crate::i18n::{t, tf};
 
@@ -30,6 +46,10 @@ pub enum FileAction {
     OpenWith,
     ShowInFolder,
     CopyImage,
+    /// Read the QR codes in the picture.
+    ScanQr,
+    /// Make the picture the open group's avatar.
+    GroupAvatar,
 }
 
 /// What to do with the file once it is on disk.
@@ -40,6 +60,10 @@ enum Job {
     OpenWith,
     ShowInFolder,
     CopyImage,
+    ScanQr,
+    GroupAvatar(ConvId),
+    /// Open the picture in the photo editor, to send it to this conversation.
+    Edit(ConvId),
 }
 
 struct Pending {
@@ -79,8 +103,22 @@ impl FileJobs {
             FileAction::OpenWith => Job::OpenWith,
             FileAction::ShowInFolder => Job::ShowInFolder,
             FileAction::CopyImage => Job::CopyImage,
+            FileAction::ScanQr => Job::ScanQr,
+            FileAction::GroupAvatar => Job::GroupAvatar(state.active()?.clone()),
         };
         self.begin(state, url, name, job)
+    }
+
+    /// Downloads the picture at `url` if needed, then hands it to the photo editor
+    /// ([`take_edit_request`]).
+    pub(crate) fn request_edit(
+        &mut self,
+        state: &mut State,
+        url: &str,
+        name: &str,
+        conv: ConvId,
+    ) -> Option<Command> {
+        self.begin(state, url, name, Job::Edit(conv))
     }
 
     fn begin(&mut self, state: &mut State, url: &str, name: &str, job: Job) -> Option<Command> {
@@ -129,6 +167,16 @@ impl FileJobs {
             let Some(path) = state.downloaded_path(&p.url).map(PathBuf::from) else {
                 continue;
             };
+            if let Job::GroupAvatar(conv) = &p.job {
+                match std::fs::read(&path) {
+                    Ok(image) => commands.extend(state.admin_command(AdminCommand::SetAvatar {
+                        conv: conv.clone(),
+                        image,
+                    })),
+                    Err(e) => state.set_info(tf("files.err", &[("e", &e.to_string())])),
+                }
+                continue;
+            }
             match run(ctx, &p, &path) {
                 Ok(Some(info)) => state.set_info(info),
                 Ok(None) => {}
@@ -141,6 +189,15 @@ impl FileJobs {
         self.pending = waiting;
         commands
     }
+}
+
+fn edit_request_id() -> egui::Id {
+    egui::Id::unique("zalor-edit-file")
+}
+
+/// The downloaded picture waiting to be opened in the photo editor, if any.
+pub(crate) fn take_edit_request(ctx: &Context) -> Option<(ConvId, PathBuf)> {
+    ctx.data_mut(|d| d.remove_temp(edit_request_id()))
 }
 
 /// Carries out `p.job` on the downloaded file; the banner text to show, if any.
@@ -161,9 +218,21 @@ fn run(ctx: &Context, p: &Pending, path: &Path) -> Result<Option<String>, String
             portal::show_in_folder(path);
             Ok(None)
         }
+        // Sent by [`FileJobs::poll`], which has the state.
+        Job::GroupAvatar(_) => Ok(None),
         Job::CopyImage => {
             ctx.copy_image(read_image(path)?);
             Ok(Some(t("files.image_copied").to_owned()))
+        }
+        Job::Edit(conv) => {
+            let request = (conv.clone(), path.to_path_buf());
+            ctx.data_mut(|d| d.insert_temp(edit_request_id(), request));
+            ctx.request_repaint();
+            Ok(None)
+        }
+        Job::ScanQr => {
+            crate::qr_scan::report(ctx, crate::qr_scan::ScanResult::of_file(path));
+            Ok(None)
         }
     }
 }
@@ -197,6 +266,7 @@ fn read_image(path: &Path) -> Result<egui::ColorImage, String> {
 }
 
 /// The native save dialog on a thread (empty answer when cancelled), starting in the last folder.
+#[cfg(not(target_os = "android"))]
 fn spawn_save(name: &str) -> Receiver<SaveAnswer> {
     let (tx, rx) = mpsc::channel();
     let name = name.to_owned();
@@ -215,6 +285,12 @@ fn spawn_save(name: &str) -> Receiver<SaveAnswer> {
         log::warn!("cannot open the save dialog: {e}");
     }
     rx
+}
+
+/// No save dialog on Android yet: the receiver is disconnected, so the request is dropped.
+#[cfg(target_os = "android")]
+fn spawn_save(_name: &str) -> Receiver<SaveAnswer> {
+    mpsc::channel().1
 }
 
 #[cfg(test)]

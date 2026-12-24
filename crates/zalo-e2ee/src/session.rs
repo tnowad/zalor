@@ -73,13 +73,17 @@ impl Drop for StoredSeed {
 }
 
 /// What the initiator remembers until the first reply (`pendingPreKey`).
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 struct PendingPreKey {
     pre_key_id: Option<u32>,
     signed_pre_key_id: u32,
     #[serde(with = "b64")]
     base_key: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(
+    struct PendingPreKey {}
+);
 
 /// One session with one device.
 #[derive(Clone, Serialize, Deserialize)]

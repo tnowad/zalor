@@ -8,6 +8,7 @@ mod act;
 mod chat;
 mod contacts;
 mod exit;
+mod icons;
 mod labels;
 mod login;
 mod qr;
@@ -67,6 +68,9 @@ enum Command {
     /// Follow realtime events (messages, receipts, controls), one line each.
     /// Takes over the realtime connection of an open Zalo Web/PC session
     Tail(tail::TailArgs),
+    /// Use the icons of your own Zalo PC in the app (nothing is bundled with zalor)
+    #[command(subcommand)]
+    Icons(icons::IconsCmd),
     /// Work with Zalo PC backup files
     #[command(subcommand)]
     Backup(BackupCmd),
@@ -127,7 +131,17 @@ fn main() -> std::process::ExitCode {
 
 fn run() -> anyhow::Result<()> {
     // Quiet by default; `RUST_LOG=zalo_client=debug` shows the sync steps.
-    env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn")).init();
+    zalo_redact::install_panic_hook();
+    let mut logger =
+        env_logger::Builder::from_env(env_logger::Env::default().default_filter_or("warn"));
+    // Libraries that log payloads stay at warn unless `RUST_LOG` names them.
+    let named = std::env::var("RUST_LOG").unwrap_or_default();
+    for target in zalo_redact::QUIET_TARGETS {
+        if !named.contains(target) {
+            logger.filter_module(target, log::LevelFilter::Warn);
+        }
+    }
+    logger.init();
     zalo_client::install_crypto_provider();
     match Cli::parse().command {
         Command::Login(args) => runtime()?.block_on(login::run(&args))?,
@@ -152,6 +166,7 @@ fn run() -> anyhow::Result<()> {
         Command::Recall(args) => runtime()?.block_on(act::recall(&chat::Ctx::open()?, &args))?,
         Command::Tail(args) => runtime()?.block_on(tail::run(&chat::Ctx::open()?, &args))?,
         Command::Sync(args) => runtime()?.block_on(sync::run(&chat::Ctx::open()?, &args))?,
+        Command::Icons(cmd) => icons::run(&cmd)?,
         Command::Backup(BackupCmd::Decrypt {
             input,
             out_dir,

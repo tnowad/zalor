@@ -68,15 +68,23 @@ pub fn detect(text: &str) -> Option<TransLang> {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum TranslationStatus {
     Translating,
     Done(String),
     Failed(String),
 }
 
+zalo_redact::redacted_debug!(
+    enum TranslationStatus {
+        Translating,
+        Done,
+        Failed,
+    }
+);
+
 /// The translation on screen.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Translation {
     pub req: u64,
     pub conv: ConvId,
@@ -86,7 +94,9 @@ pub struct Translation {
     pub status: TranslationStatus,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct Translation { req, conv });
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct TranslateCommand {
     pub req: u64,
     pub conv: ConvId,
@@ -95,11 +105,15 @@ pub struct TranslateCommand {
     pub target: TransLang,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct TranslateCommand { req, conv });
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct TranslateEvent {
     pub req: u64,
     pub result: Result<String, String>,
 }
+
+zalo_redact::redacted_debug!(struct TranslateEvent { req });
 
 #[derive(Clone, Debug, Default)]
 pub struct Translator {

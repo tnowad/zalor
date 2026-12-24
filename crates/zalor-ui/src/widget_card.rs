@@ -551,7 +551,7 @@ impl Themed {
 }
 
 /// One drawn piece, in card coordinates.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub enum Item {
     Fill {
         rect: Rect,
@@ -569,6 +569,14 @@ pub enum Item {
         color: Themed,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum Item {
+        Fill,
+        Image,
+        Text,
+    }
+);
 
 /// A laid out widget card.
 #[derive(Clone, Debug)]

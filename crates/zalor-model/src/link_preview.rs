@@ -17,7 +17,7 @@ pub const MAX_URL_CHARACTERS: usize = 500;
 
 /// A card PC would send: what `parselink` returned (`LinkParser.parse` of the server parser:
 /// `href, title, desc, thumb, src, media`).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct OutLink {
     /// `getUrlWithHttpProtocol(url)`: the URL with `https://` when it had no scheme.
     pub href: String,
@@ -31,6 +31,8 @@ pub struct OutLink {
     /// `media.type` (0 for a plain page).
     pub kind: i64,
 }
+
+zalo_redact::redacted_debug!(struct OutLink { kind });
 
 impl OutLink {
     /// The card as the log shows it: the same fields the receive side maps from a
@@ -55,7 +57,7 @@ impl OutLink {
 }
 
 /// What the link preview asks of the client.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LinkCommand {
     /// Fetch the card of `url` for `conv` (`parselink`; answer [`LinkEvent::Loaded`]).
     Load { conv: ConvId, url: String },
@@ -69,8 +71,15 @@ pub enum LinkCommand {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum LinkCommand {
+        Load,
+        Send,
+    }
+);
+
 /// What the client tells back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum LinkEvent {
     /// The answer to [`LinkCommand::Load`]; `None` when `parselink` failed or gave nothing to
     /// show (the draft then goes out as plain text).
@@ -81,19 +90,29 @@ pub enum LinkEvent {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum LinkEvent {
+        Loaded,
+    }
+);
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Slot {
     Loading,
     Ready(OutLink),
 }
 
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 struct ConvLink {
     /// The link being previewed and its card.
     current: Option<(String, Slot)>,
     /// PC `isLastCheckLinkOfConv`: the link last looked at; the same link is not fetched again.
     last_checked: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct ConvLink {}
+);
 
 /// The link previews of every conversation's composer.
 #[derive(Clone, Debug, Default)]

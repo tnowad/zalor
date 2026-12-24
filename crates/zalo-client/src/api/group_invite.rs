@@ -15,12 +15,14 @@ use crate::http::{ClientInfo, Method};
 pub const SRC_PROFILE: i64 = 0;
 
 /// `GET {group}/api/group/invite/multi` (12605): add `member` to each of `grids`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct InviteMulti {
     pub grids: Vec<String>,
     pub member: String,
     pub member_type: i64,
 }
+
+zalo_redact::redacted_debug!(struct InviteMulti { member_type });
 
 impl InviteMulti {
     pub fn new(grids: Vec<String>, member: impl Into<String>) -> Self {
@@ -53,7 +55,7 @@ impl ApiCall for InviteMulti {
 
 /// Group id -> `{error_code}`. The bundle reads it as `grid_message_map` in one place and logs
 /// it as `grid_error_map` in another, so both are accepted.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct InviteMultiResult {
     pub grid_message_map: Map<String, Value>,
@@ -61,6 +63,10 @@ pub struct InviteMultiResult {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct InviteMultiResult {}
+);
 
 impl InviteMultiResult {
     /// The error code of `grid`; `None` when the person was added (no entry, or code 0).

@@ -9,6 +9,7 @@ publish = false
 authors = ["ngxccc <https://github.com/ngxccc>", "Việt Nam Linux Family"]
 
 [dependencies]
+zalo-redact.workspace = true
 aes.workspace = true
 aes-gcm.workspace = true
 base64.workspace = true

@@ -115,6 +115,10 @@ async fn send<T: Transport + 'static>(
         let result = super::e2ee::send_styled(&live, &id, client_id, &text.text, None).await;
         return e2ee_ack(&live, conv, local_id, result);
     }
+    if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(&live, &id) {
+        let result = super::e2ee::group::send_encrypted(&live, &id, client_id, &text.text).await;
+        return e2ee_ack(&live, conv, local_id, result);
+    }
     let ttl = live.ttl_of(kind, &id);
     let result = match kind {
         ThreadKind::Group => {

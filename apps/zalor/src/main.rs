@@ -19,6 +19,7 @@
 mod autostart;
 mod backend;
 mod backup;
+mod backup_crypt;
 mod cache;
 mod call_media;
 mod dbus_extras;
@@ -33,12 +34,14 @@ mod mpris;
 mod network;
 mod notify;
 mod real;
+mod ringer;
 mod service;
 mod session;
 mod settings;
 mod signals;
 mod single_instance;
 mod sound;
+mod speech;
 mod start_guard;
 mod storage;
 mod system;
@@ -288,10 +291,13 @@ fn main() -> ExitCode {
     let chime = dirs
         .as_ref()
         .and_then(|d| sound::Chime::new(&d.runtime).ok());
+    let ringer = dirs.as_ref().map(|d| ringer::Ringer::new(&d.runtime));
     let notifier = Notifier::spawn(
         settings.clone(),
         CoalesceLimits::default(),
-        SystemToaster::new(shell.clone()).with_chime(chime),
+        SystemToaster::new(shell.clone())
+            .with_chime(chime)
+            .with_ringer(ringer),
     )
     .map_err(|e| log::warn!("notifications are off: cannot start their thread: {e}"))
     .ok();

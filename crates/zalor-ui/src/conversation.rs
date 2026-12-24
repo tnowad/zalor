@@ -30,6 +30,8 @@ pub enum ConversationAction {
     ToggleInfoPanel,
     /// Unpin the pinned message with this server id (from the pin banner).
     Unpin(MsgId),
+    /// Move a group's pin above the others.
+    PinToTop(MsgId),
     /// The header's back button (single-pane layout): back to the chat list.
     Back,
     /// The user edited the composer (the model throttles the typing call).
@@ -40,6 +42,8 @@ pub enum ConversationAction {
     Forward(ForwardRequest),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// Admin deletion of another member's message, confirmed.
+    DeleteForAll(u64),
     /// Recall these rows (own messages) for everyone.
     Recall(Vec<u64>),
     /// A message dialog's request (report).
@@ -208,7 +212,8 @@ fn header(ui: &mut Ui, state: &State, c: &Conversation, chrome: Chrome) -> Vec<C
         }
     }
 
-    actions.extend(header_buttons(ui, state, direct, calls, chrome));
+    let restricted = state.community_restricted(&c.id);
+    actions.extend(header_buttons(ui, state, direct, calls, restricted, chrome));
     actions
 }
 
@@ -251,6 +256,7 @@ fn header_buttons(
     state: &State,
     direct: bool,
     calls: bool,
+    restricted: bool,
     chrome: Chrome,
 ) -> Vec<ConversationAction> {
     use crate::widgets::{paint_panel_toggle, paint_users_plus, thin_glyph, thin_icon_button};
@@ -294,8 +300,9 @@ fn header_buttons(
         // A group call goes to the whole group (`docs/re/calls.md` §10).
         if calls {
             use crate::widgets::icon_button;
-            let idle = state.call().is_none();
+            let idle = state.call().is_none() && !restricted;
             let hint = match (idle, direct) {
+                (false, _) if restricted => t("conv.call_admins_only"),
                 (false, _) => t("conv.call_running"),
                 (true, true) => t("conv.voice_call"),
                 (true, false) => t("group_call.voice_call"),
@@ -304,6 +311,7 @@ fn header_buttons(
                 actions.push(ConversationAction::Call);
             }
             let hint = match (idle, direct) {
+                (false, _) if restricted => t("conv.call_admins_only"),
                 (false, _) => t("conv.call_running"),
                 (true, true) => t("conv.video_call"),
                 (true, false) => t("group_call.video_call"),
@@ -334,6 +342,7 @@ pub struct ConversationView {
     msg_dialog: Option<MsgDialog>,
     /// The sticker pack of a clicked sticker.
     sticker_pack: Option<StickerPackDialog>,
+    sticker_store: Option<crate::sticker_store_dialog::StickerStoreDialog>,
     /// The selection mode's Recall / Delete confirmation.
     confirm: Option<crate::multi_actions::Confirm>,
 }
@@ -425,6 +434,7 @@ impl ConversationView {
                 match action {
                     PinAction::Open(msg) => self.open_pin(state, conv, &msg),
                     PinAction::Unpin(msg) => actions.push(ConversationAction::Unpin(msg)),
+                    PinAction::ToTop(msg) => actions.push(ConversationAction::PinToTop(msg)),
                 }
             }
         }
@@ -440,6 +450,7 @@ impl ConversationView {
             .show(ui, |ui| {
                 ui.spacing_mut().item_spacing.y = 0.0;
                 crate::presence::typing_bar(ui, state, conv);
+                crate::card_actions::quick_reply_bar(ui, state, conv);
                 if crate::presence::composing(ui) {
                     actions.push(ConversationAction::Typing);
                 }
@@ -491,6 +502,10 @@ impl ConversationView {
                         LogAction::Forward(uid) => {
                             self.forward = Some(ForwardDialog::new(conv.clone(), uid));
                         }
+                        LogAction::DeleteForAll(uid) => {
+                            self.confirm = Some(crate::multi_actions::Confirm::DeleteForAll(uid));
+                        }
+                        LogAction::LoadMembers => actions.push(ConversationAction::LoadMembers),
                         LogAction::DeleteForMe(uid) => {
                             actions.push(ConversationAction::DeleteForMe(uid));
                         }
@@ -594,6 +609,47 @@ impl ConversationView {
         }
     }
 
+    /// The sticker store and the pack dialog.
+    fn sticker_dialogs(
+        &mut self,
+        ctx: &egui::Context,
+        state: &State,
+        actions: &mut Vec<ConversationAction>,
+    ) {
+        if crate::sticker_store_dialog::take_open(ctx) {
+            self.sticker_store = Some(crate::sticker_store_dialog::StickerStoreDialog::default());
+        }
+        if let Some(dialog) = &mut self.sticker_store {
+            let shown = dialog.show(ctx, state);
+            actions.extend(shown.requests.into_iter().map(|r| {
+                ConversationAction::Composer(Box::new(crate::composer::ComposerOutput::Request(r)))
+            }));
+            if let Some(pack) = shown.open_pack {
+                self.sticker_pack = Some(StickerPackDialog::new(pack));
+            }
+            if shown.closed {
+                self.sticker_store = None;
+            }
+        }
+        if let Some(dialog) = &self.sticker_pack {
+            let shown = dialog.show(ctx, state);
+            actions.extend(shown.requests.into_iter().map(|r| {
+                ConversationAction::Composer(Box::new(crate::composer::ComposerOutput::Request(r)))
+            }));
+            if let Some(sticker) = shown.send {
+                actions.push(ConversationAction::Composer(Box::new(
+                    crate::composer::ComposerOutput::Sticker(
+                        sticker,
+                        zalor_model::StickerSource::Panel,
+                    ),
+                )));
+            }
+            if shown.closed {
+                self.sticker_pack = None;
+            }
+        }
+    }
+
     /// The "who reacted" dialog and the pinned-message preview, for `conv`. Returns what the
     /// forward, add-members and "seen by" dialogs ask for.
     fn dialogs(
@@ -647,23 +703,7 @@ impl ConversationView {
                 self.msg_dialog = None;
             }
         }
-        if let Some(dialog) = &self.sticker_pack {
-            let shown = dialog.show(ctx, state);
-            actions.extend(shown.requests.into_iter().map(|r| {
-                ConversationAction::Composer(Box::new(crate::composer::ComposerOutput::Request(r)))
-            }));
-            if let Some(sticker) = shown.send {
-                actions.push(ConversationAction::Composer(Box::new(
-                    crate::composer::ComposerOutput::Sticker(
-                        sticker,
-                        zalor_model::StickerSource::Panel,
-                    ),
-                )));
-            }
-            if shown.closed {
-                self.sticker_pack = None;
-            }
-        }
+        self.sticker_dialogs(ctx, state, &mut actions);
         if let Some(confirm) = self.confirm.take() {
             match confirm.show(ctx) {
                 None => self.confirm = Some(confirm),
@@ -673,6 +713,9 @@ impl ConversationView {
                     match yes {
                         crate::multi_actions::Confirm::Recall(uids) => {
                             actions.push(ConversationAction::Recall(uids));
+                        }
+                        crate::multi_actions::Confirm::DeleteForAll(uid) => {
+                            actions.push(ConversationAction::DeleteForAll(uid));
                         }
                         crate::multi_actions::Confirm::DeleteForMe(uids) => {
                             actions.extend(uids.into_iter().map(ConversationAction::DeleteForMe));

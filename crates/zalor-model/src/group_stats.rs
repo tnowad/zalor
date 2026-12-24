@@ -2,7 +2,7 @@
 //! before, as the official client summarises them.
 
 /// One day of a community's activity.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct DayStats {
     /// Milliseconds since the epoch.
     pub time: i64,
@@ -16,6 +16,8 @@ pub struct DayStats {
     pub left_users: u64,
 }
 
+zalo_redact::redacted_debug!(struct DayStats { time, text, photo, sticker, file, total, active_users, new_users, left_users });
+
 /// One summary card: the daily average of the current week, and how the week's sum compares
 /// with the whole week before, in percent.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -25,7 +27,7 @@ pub struct Figure {
 }
 
 /// The five cards.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
 pub struct Summary {
     pub left: Figure,
     pub new: Figure,
@@ -33,6 +35,10 @@ pub struct Summary {
     pub active: Figure,
     pub messages: Figure,
 }
+
+zalo_redact::redacted_debug!(
+    struct Summary {}
+);
 
 const DAY: i64 = 86_400_000;
 /// Zalo's days are Vietnamese ones.

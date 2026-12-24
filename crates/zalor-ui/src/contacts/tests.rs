@@ -300,6 +300,7 @@ fn the_dialog_shows_phone_birthday_and_mutual_groups() {
                 relation: Relation::Friend,
                 loaded: true,
                 official: None,
+                ..zalor_model::Details::default()
             },
         },
     );
@@ -404,6 +405,7 @@ fn friend_requests_show_badges_and_act() {
     assert_eq!(
         drain(&commands),
         [ContactsCommand::Accept {
+            hide_activities: false,
             user: UserId::new("r1")
         }]
     );
@@ -599,10 +601,12 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     assert!(painted(&output, "Send request"), "{:?}", texts(&output));
     assert!(painted(&output, "Greeting"));
     drain(&commands);
+    assert!(painted(&output, "Allow them to view my activities"));
+    click(&mut bench, "Allow them to view my activities");
     click(&mut bench, "Send request");
     let sent = drain(&commands);
     assert!(
-        matches!(&sent[..], [ContactsCommand::SendRequest { user, message, .. }]
+        matches!(&sent[..], [ContactsCommand::SendRequest { user, message, hide_activities: true, .. }]
             if user.as_str() == "77" && message.starts_with("Hi, my name is Tôi")),
         "{sent:?}"
     );
@@ -790,4 +794,25 @@ fn an_official_account_profile_offers_block_not_friendship() {
             .any(|c| matches!(c, ContactsCommand::SetOaBlocked { blocked: true, .. })),
         "{sent:?}"
     );
+}
+
+#[test]
+fn official_accounts_page_lists_their_chats() {
+    let (mut bench, commands) = bench();
+    let mut conv = Conversation::new(
+        ConvId::new("oa-1"),
+        ConversationKind::Direct {
+            peer: UserId::new("oa-1"),
+        },
+        "Weather Office",
+    );
+    conv.special = zalor_model::SpecialChat::Official { verified: true };
+    bench
+        .app
+        .model()
+        .lock()
+        .apply(ClientEvent::ConversationsDiscovered(vec![conv]));
+    drain(&commands);
+    let output = click(&mut bench, "Official Accounts");
+    assert!(painted(&output, "Weather Office"), "{:?}", texts(&output));
 }

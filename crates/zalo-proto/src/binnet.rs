@@ -83,7 +83,7 @@ pub enum BinNetError {
 }
 
 /// A decoded `BinNet` message. Absent or undecodable fields are `None`/empty.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BinNet {
     pub property: Option<Property>,
     pub attachments: Vec<Attachment>,
@@ -95,8 +95,10 @@ pub struct BinNet {
     pub debug: Debug,
 }
 
+zalo_redact::redacted_debug!(struct BinNet { quote_status });
+
 /// Message property block (tag `0x05`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Property {
     pub size: Option<i32>,
     pub color: Option<i32>,
@@ -105,8 +107,10 @@ pub struct Property {
     pub ext: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct Property { size, color, kind, sub_type });
+
 /// One attachment (tag `0x06`, repeatable).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Attachment {
     pub kind: Option<String>,
     pub cat_id: Option<i32>,
@@ -131,8 +135,10 @@ pub struct Attachment {
     pub original_url: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct Attachment { cat_id, id, child_number });
+
 /// Quoted / referenced message (tag `0x07`).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Quote {
     pub owner_id: Option<i32>,
     pub cli_msg_id: Option<i64>,
@@ -145,6 +151,8 @@ pub struct Quote {
     pub quote_status: Option<String>,
     pub from_d: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct Quote { owner_id, cli_msg_id, global_msg_id, cli_msg_type, ts, ttl });
 
 /// One mention (tag `0x08`, repeatable).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -166,7 +174,7 @@ pub struct Debug {
     pub attach_candidates: Vec<AttachCandidate>,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AttachCandidate {
     pub len: usize,
     /// Whether the record decoded into an [`Attachment`].
@@ -174,6 +182,8 @@ pub struct AttachCandidate {
     /// Up to 16 decoded field names (original JS names), in tag order.
     pub keys: Vec<&'static str>,
 }
+
+zalo_redact::redacted_debug!(struct AttachCandidate { len, accepted });
 
 /// Parses a `BinNet` buffer.
 ///

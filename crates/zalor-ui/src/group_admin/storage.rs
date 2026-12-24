@@ -25,16 +25,18 @@ pub enum Tab {
     Media,
     Files,
     Links,
+    Voices,
 }
 
 impl Tab {
-    pub const ALL: [Self; 3] = [Self::Media, Self::Files, Self::Links];
+    pub const ALL: [Self; 4] = [Self::Media, Self::Files, Self::Links, Self::Voices];
 
     fn label(self) -> &'static str {
         match self {
             Self::Media => t("info.photos_videos"),
             Self::Files => t("info.files"),
             Self::Links => t("info.links"),
+            Self::Voices => t("info.voices"),
         }
     }
 
@@ -43,6 +45,7 @@ impl Tab {
             Self::Media => t("info.no_photos"),
             Self::Files => t("info.no_files"),
             Self::Links => t("info.no_links"),
+            Self::Voices => t("info.no_voices"),
         }
     }
 }
@@ -82,7 +85,7 @@ impl Range {
 }
 
 /// One shared item.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Item {
     /// The message's row in the window, to delete it by.
     pub uid: u64,
@@ -98,6 +101,8 @@ pub struct Item {
     pub thumb: Option<String>,
     pub video: bool,
 }
+
+zalo_redact::redacted_debug!(struct Item { uid, ts, sender, size, video });
 
 /// The shared items of `messages`, newest first: pictures and videos, files and voice
 /// messages, links (once each, at their newest message).
@@ -136,9 +141,19 @@ pub fn collect<'a>(messages: impl DoubleEndedIterator<Item = &'a Message>) -> Ve
                     a.preview_url().map(str::to_owned),
                     true,
                 ),
-                AttachmentKind::File | AttachmentKind::Voice => {
+                AttachmentKind::File => {
                     item(
                         Tab::Files,
+                        a.name.clone(),
+                        a.size,
+                        a.url.clone(),
+                        None,
+                        false,
+                    );
+                }
+                AttachmentKind::Voice => {
+                    item(
+                        Tab::Voices,
                         a.name.clone(),
                         a.size,
                         a.url.clone(),
@@ -347,7 +362,7 @@ impl StorageView {
             });
             match self.tab {
                 Tab::Media => media_grid(ui, state, &self.conv, &list, out),
-                Tab::Files => {
+                Tab::Files | Tab::Voices => {
                     for item in list {
                         file_row(ui, state, &self.conv, item, out);
                     }
@@ -445,7 +460,9 @@ fn media_grid(ui: &mut Ui, state: &State, conv: &ConvId, items: &[&Item], out: &
                     state.display_name(&item.sender),
                     item.name
                 ));
-            if let Some(url) = &item.url {
+            if state.sharing_blocked(conv) {
+                response.context_menu(|ui| delete_entry(ui, conv, item, out));
+            } else if let Some(url) = &item.url {
                 if response
                     .clone()
                     .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -538,10 +555,7 @@ fn file_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Ou
         });
     }
     if child.button(t("gadmin.open")).clicked() {
-        out.raw.push(Command::OpenFile {
-            url: url.clone(),
-            name: file_name(item),
-        });
+        out.open_file = Some((url.clone(), file_name(item)));
     }
 }
 
@@ -589,7 +603,7 @@ fn link_row(ui: &mut Ui, state: &State, conv: &ConvId, item: &Item, out: &mut Ou
             ui.ctx().open_url(egui::OpenUrl::new_tab(url));
             ui.close();
         }
-        if ui.button(t("gadmin.copy_link")).clicked() {
+        if !state.sharing_blocked(conv) && ui.button(t("gadmin.copy_link")).clicked() {
             ui.ctx().copy_text(url.clone());
             ui.close();
         }

@@ -34,7 +34,7 @@ pub struct Origin {
 }
 
 /// A picture the viewer can show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ViewerItem {
     /// The full-size picture.
     pub url: String,
@@ -45,7 +45,11 @@ pub struct ViewerItem {
     pub origin: Option<Origin>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct ViewerItem {}
+);
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum ViewerAction {
     /// Save the picture into the downloads folder.
     Save { url: String, name: String },
@@ -57,7 +61,27 @@ pub enum ViewerAction {
     Copy { url: String, name: String },
     /// Show the downloaded picture in the file manager (desktop).
     ShowInFolder { url: String, name: String },
+    /// Read the QR codes in the picture (desktop).
+    ScanQr { url: String, name: String },
+    /// Open the picture in the photo editor, to send it to `conv` (desktop).
+    Edit {
+        url: String,
+        name: String,
+        conv: ConvId,
+    },
 }
+
+zalo_redact::redacted_debug!(
+    enum ViewerAction {
+        Edit,
+        Save,
+        Forward,
+        Jump,
+        Copy,
+        ShowInFolder,
+        ScanQr,
+    }
+);
 
 #[derive(Clone, Debug, PartialEq)]
 struct Viewer {
@@ -408,20 +432,30 @@ fn footer(ui: &Ui, screen: Rect, groups: &[Vec<Tool>]) -> (Option<&'static str>,
     (clicked, more)
 }
 
-/// The "more" menu's entries: copy the photo, view in folder (desktop), jump to the message
-/// (when the message is known) and open in the browser.
-fn menu_entries(has_msg: bool) -> Vec<(&'static str, &'static str, &'static str)> {
+/// The "more" menu's entries: copy the photo, view in folder (desktop), edit and send it (when
+/// its chat is known), jump to the message (when the message is known) and open in the browser.
+#[cfg_attr(target_arch = "wasm32", expect(unused_variables))]
+fn menu_entries(has_msg: bool, has_conv: bool) -> Vec<(&'static str, &'static str, &'static str)> {
     let mut entries = Vec::new();
     #[cfg(not(target_arch = "wasm32"))]
     {
         entries.push((xicons::COPY, t("viewer.copy"), "copy"));
         entries.push((xicons::FOLDER_OPEN, t("viewer.show_in_folder"), "folder"));
+        entries.push((icons::MAGNIFYING_GLASS, t("qr.scan"), "scan-qr"));
+        if has_conv {
+            entries.push((icons::PENCIL_SIMPLE, t("viewer.edit"), "edit"));
+        }
     }
     if has_msg {
         entries.push((icons::CHAT_CIRCLE_TEXT, t("viewer.jump"), "jump"));
     }
     entries.push((icons::ARROW_SQUARE_OUT, t("common.open_browser"), "browser"));
     entries
+}
+
+/// The viewer's actions that take the picture out of its chat (block sharing hides them).
+fn shares(salt: &str) -> bool {
+    matches!(salt, "forward" | "download" | "copy" | "folder" | "browser")
 }
 
 /// Draws the viewer if it is open. Returns what the user asked for.
@@ -445,6 +479,10 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             ui.painter()
                 .rect_filled(screen, CornerRadius::ZERO, Color32::from_black_alpha(235));
             let item = v.items[v.index].clone();
+            let blocked = item
+                .origin
+                .as_ref()
+                .is_some_and(|o| state.sharing_blocked(&o.conv));
             let multi = v.items.len() > 1;
             let strip_h = if multi && strip_on { THUMB + 20.0 } else { 0.0 };
             let area = Rect::from_min_max(
@@ -634,11 +672,21 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
             }
 
             // The footer, and the "more" menu over it.
-            let groups = footer_groups(multi, strip_on, item.origin.is_some());
+            let mut groups = footer_groups(multi, strip_on, item.origin.is_some());
+            if blocked {
+                for group in &mut groups {
+                    group.retain(|tool| !shares(tool.salt));
+                }
+                groups.retain(|group| !group.is_empty());
+            }
             let (clicked, more) = footer(ui, screen, &groups);
             want = want.or(clicked);
             if let (true, Some(more)) = (v.menu, more) {
-                let entries = menu_entries(item.origin.as_ref().is_some_and(|o| o.msg.is_some()));
+                let mut entries = menu_entries(
+                    item.origin.as_ref().is_some_and(|o| o.msg.is_some()),
+                    item.origin.is_some(),
+                );
+                entries.retain(|(_, _, salt)| !(blocked && shares(salt)));
                 let height = small(entries.len()) * 34.0 + 12.0;
                 let panel = Rect::from_min_size(
                     Pos2::new(more.max.x - 230.0, more.min.y - 8.0 - height),
@@ -698,6 +746,28 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                 }
             }
 
+            // A code read in this photo: one click shows what it says.
+            #[cfg(not(target_arch = "wasm32"))]
+            if crate::chat_prefs::get(ctx).detect_qr {
+                let codes = crate::qr_scan::found(ctx, &item.url);
+                if !codes.is_empty() {
+                    let at = Rect::from_center_size(
+                        Pos2::new(area.center().x, area.max.y - 24.0),
+                        vec2(220.0, 34.0),
+                    );
+                    let label = t("viewer.qr_found");
+                    if ui.put(at, egui::Button::new(label)).clicked() {
+                        crate::qr_scan::report(ctx, crate::qr_scan::ScanResult::Codes(codes));
+                        // The result dialog is drawn under the viewer.
+                        closed = true;
+                    }
+                }
+            }
+            // Block sharing also stops the keys (Ctrl+C, Ctrl+S).
+            if blocked && want.is_some_and(shares) {
+                want = None;
+            }
+
             // What was asked for.
             let origin = item.origin.clone();
             match want {
@@ -736,6 +806,25 @@ pub fn show(ctx: &Context, state: &State) -> Option<ViewerAction> {
                         name: item.name.clone(),
                     });
                     v.menu = false;
+                }
+                Some("scan-qr") => {
+                    action = Some(ViewerAction::ScanQr {
+                        url: item.url.clone(),
+                        name: item.name.clone(),
+                    });
+                    // The result dialog is drawn under the viewer.
+                    closed = true;
+                }
+                Some("edit") => {
+                    if let Some(conv) = origin.clone().map(|o| o.conv) {
+                        action = Some(ViewerAction::Edit {
+                            url: item.url.clone(),
+                            name: item.name.clone(),
+                            conv,
+                        });
+                        // The editor is drawn under the viewer.
+                        closed = true;
+                    }
                 }
                 Some("jump") => {
                     if let Some((conv, msg)) = origin.and_then(|o| Some((o.conv, o.msg?))) {
@@ -943,8 +1032,8 @@ mod tests {
     #[test]
     fn the_menu_offers_jump_only_for_a_known_message() {
         let has = |entries: &[(&str, &str, &str)], salt: &str| entries.iter().any(|e| e.2 == salt);
-        let known = menu_entries(true);
-        let unknown = menu_entries(false);
+        let known = menu_entries(true, true);
+        let unknown = menu_entries(false, false);
         assert!(has(&known, "jump") && !has(&unknown, "jump"));
         assert!(has(&known, "browser") && has(&unknown, "browser"));
     }

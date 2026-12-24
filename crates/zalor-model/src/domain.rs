@@ -6,7 +6,7 @@ use crate::ids::{ConvId, LocalId, MsgId, Timestamp, UserId};
 use crate::reactions::Reactions;
 
 /// The signed-in account.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Account {
     pub user_id: UserId,
     pub display_name: String,
@@ -14,14 +14,18 @@ pub struct Account {
     pub avatar_url: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct Account { user_id });
+
 /// Another user as the account sees them.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Profile {
     pub user_id: UserId,
     /// The name to show: the account's alias for this user if set, else their Zalo name.
     pub display_name: String,
     pub avatar_url: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct Profile { user_id });
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum ConversationKind {
@@ -32,12 +36,14 @@ pub enum ConversationKind {
 }
 
 /// The last message of a conversation, as shown in the chat list.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Preview {
     pub sender: UserId,
     pub text: String,
     pub ts: Timestamp,
 }
+
+zalo_redact::redacted_debug!(struct Preview { sender, ts });
 
 /// The chat-list tab a conversation is in (Zalo's "Focused" / "Other", from
 /// `archivedchat/list`).
@@ -51,7 +57,7 @@ pub enum ChatTab {
 }
 
 #[allow(clippy::struct_excessive_bools)] // independent flags of one conversation
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Conversation {
     pub id: ConvId,
     pub kind: ConversationKind,
@@ -82,14 +88,18 @@ pub struct Conversation {
     pub rev: u64,
 }
 
+zalo_redact::redacted_debug!(struct Conversation { id, last_activity, unread, marked_unread, pin_ts, stranger, rev });
+
 /// A member shown in a group's avatar composite: who, and the picture to draw (`id`, `dName`
 /// and `avatar` of the official `topMember` entries).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct TopMember {
     pub user_id: UserId,
     pub name: String,
     pub avatar_url: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct TopMember { user_id });
 
 /// A conversation the official client draws differently.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -184,7 +194,7 @@ impl AttachmentKind {
     }
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Attachment {
     pub kind: AttachmentKind,
     /// File name, or the caption of a photo.
@@ -208,6 +218,8 @@ pub struct Attachment {
     #[serde(default)]
     pub urgency: Option<crate::urgency::Urgency>,
 }
+
+zalo_redact::redacted_debug!(struct Attachment { size, duration_ms, folder });
 
 /// What the official client cuts off a folder's zip name (`folderConfig.replaceSuffixs`).
 const FOLDER_SUFFIXES: [&str; 2] = ["[fromZaloPC]", "[ZaloPC_Folder]"];
@@ -249,14 +261,16 @@ impl Attachment {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Sticker {
     pub id: u64,
     pub category: u64,
     pub url: Option<String>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+zalo_redact::redacted_debug!(struct Sticker { id, category });
+
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum MessageBody {
     Text(String),
     /// Text with styles and/or mentions (`textProperties`, `mentions`), or a reply
@@ -290,6 +304,29 @@ pub enum MessageBody {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum MessageBody {
+        Text,
+        Todo,
+        Notice,
+        Recalled,
+        Unsupported,
+    },
+    nested {
+        RichText,
+        Attachment,
+        Sticker,
+        Call,
+        Link,
+        Contact,
+        Location,
+        Poll,
+        Task,
+        BankAccount,
+        Template
+    }
+);
+
 /// The text shown for a recalled message.
 pub const RECALLED_TEXT: &str = "Message recalled";
 
@@ -302,7 +339,13 @@ pub fn unsupported_text(msg_type: &str) -> String {
     if msg_type == "chat.vanish" {
         return VANISHED_TEXT.to_owned();
     }
-    format!("Unsupported message (type {msg_type})")
+    match msg_type {
+        "chat.sync.theme" => "The chat theme was changed".to_owned(),
+        "chat.video.memo" => "[Video message]".to_owned(),
+        "chat.video.live.msg" => "[Live video]".to_owned(),
+        "chat.livelocation" => "[Live location]".to_owned(),
+        _ => format!("Unsupported message (type {msg_type})"),
+    }
 }
 
 impl MessageBody {
@@ -368,6 +411,15 @@ impl MessageBody {
         }
     }
 
+    /// The chips an Official Account offers with the message.
+    pub fn quick_replies(&self) -> &[crate::QuickReply] {
+        match self {
+            Self::RichText(r) => &r.quick_replies,
+            Self::Template(t) => &t.quick_replies,
+            _ => &[],
+        }
+    }
+
     /// Centred system lines drawn without a bubble: notices, and poll votes and changes.
     pub fn is_notice(&self) -> bool {
         matches!(
@@ -377,7 +429,7 @@ impl MessageBody {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum DeliveryStatus {
     /// Sent optimistically, waiting for the server ack.
     Pending,
@@ -391,6 +443,16 @@ pub enum DeliveryStatus {
     Failed { reason: String },
 }
 
+zalo_redact::redacted_debug!(
+    enum DeliveryStatus {
+        Pending,
+        Sent,
+        Delivered,
+        Seen,
+        Failed,
+    }
+);
+
 impl DeliveryStatus {
     /// The server knows the message: `Pending` and `Failed` become `Sent`; receipts already
     /// applied are kept.
@@ -401,7 +463,7 @@ impl DeliveryStatus {
     }
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Message {
     /// Stable row id, assigned by the model. Unlike the server id it exists from the first
     /// optimistic insert, and unlike the order key it survives reconciliation.
@@ -421,8 +483,10 @@ pub struct Message {
     pub rev: u64,
 }
 
+zalo_redact::redacted_debug!(struct Message { uid, local_id, server_id, sender, outgoing, ts, rev });
+
 /// A message as it arrives from the server: realtime, history or the echo of an own send.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct IncomingMessage {
     pub server_id: MsgId,
     /// The `cliMsgId` the sender attached, if any. Used to reconcile own optimistic sends.
@@ -433,14 +497,23 @@ pub struct IncomingMessage {
     pub reactions: Reactions,
 }
 
+zalo_redact::redacted_debug!(struct IncomingMessage { server_id, local_id, sender, ts });
+
 /// Bytes of a login QR code.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum QrImage {
     /// An encoded image, as Zalo's `reqqr` returns it (base64 PNG, decoded).
     Png(Vec<u8>),
     /// A module matrix, row-major, `size * size` entries, `true` = dark.
     Modules { size: usize, dark: Vec<bool> },
 }
+
+zalo_redact::redacted_debug!(
+    enum QrImage {
+        Png,
+        Modules,
+    }
+);
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -468,12 +541,16 @@ pub enum SyncPhase {
 }
 
 /// The state of a "sync messages from phone" run, as the UI shows it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SyncStatus {
     pub phase: SyncPhase,
     /// One line for the user.
     pub text: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct SyncStatus {}
+);
 
 impl SyncStatus {
     pub fn is_active(&self) -> bool {
@@ -499,7 +576,7 @@ pub enum CallPhase {
 
 /// The running call (at most one).
 #[allow(clippy::struct_excessive_bools)] // independent flags of one call
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Call {
     /// The engine's call id; `None` for an outgoing call the client has not started yet.
     pub call_id: Option<u32>,
@@ -520,11 +597,18 @@ pub struct Call {
     pub camera_on: bool,
     /// Video call: the peer's camera is on (`onoff_camera`).
     pub peer_camera_on: bool,
+    /// We hold the call, or the peer does (1-1 calls).
+    pub held: bool,
+    pub peer_held: bool,
+    /// Connection notices (1-1 calls).
+    pub link: crate::call::CallLink,
     /// We share our screen in place of the camera.
     pub sharing: bool,
     /// A group call: the group and its members.
     pub group: Option<crate::call::GroupCall>,
 }
+
+zalo_redact::redacted_debug!(struct Call { call_id, conv, peer, outgoing, video, connected_at, muted, peer_muted, camera_on, peer_camera_on, held, peer_held, sharing });
 
 impl Call {
     /// Whole seconds connected at `now` (0 before it connected).
@@ -536,7 +620,7 @@ impl Call {
 }
 
 /// How a call ended.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum CallOutcome {
     /// It connected; the record has the duration.
     Completed,
@@ -555,8 +639,21 @@ pub enum CallOutcome {
     Failed(String),
 }
 
+zalo_redact::redacted_debug!(
+    enum CallOutcome {
+        Completed,
+        Missed,
+        Declined,
+        PeerDeclined,
+        NoAnswer,
+        Cancelled,
+        Busy,
+        Failed,
+    }
+);
+
 /// A finished call, as a chat line.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct CallRecord {
     pub outgoing: bool,
     pub video: bool,
@@ -564,6 +661,8 @@ pub struct CallRecord {
     /// Seconds connected; 0 if it never connected.
     pub duration_s: u32,
 }
+
+zalo_redact::redacted_debug!(struct CallRecord { outgoing, video, duration_s });
 
 /// `m:ss`, or `h:mm:ss` from an hour on.
 pub fn format_duration(secs: u32) -> String {

@@ -119,6 +119,18 @@ pub struct NotifyPrefs {
     pub dnd: DoNotDisturb,
     /// No message notifications while the desktop's own do-not-disturb is on (calls still ring).
     pub follow_system_dnd: bool,
+    /// Notify about messages in 1-1 chats (friend requests always follow [`Self::enabled`] only).
+    pub direct: bool,
+    /// Notify about messages in groups.
+    pub groups: bool,
+    /// With [`Self::preview`], put the text of 1-1 messages in the notification.
+    pub preview_direct: bool,
+    /// With [`Self::preview`], put the text of group messages in the notification.
+    pub preview_groups: bool,
+    /// "X reacted to your message".
+    pub reactions: bool,
+    /// Friends' birthdays.
+    pub birthdays: bool,
 }
 
 impl Default for NotifyPrefs {
@@ -126,6 +138,12 @@ impl Default for NotifyPrefs {
         Self {
             enabled: true,
             sound: true,
+            direct: true,
+            groups: true,
+            preview_direct: true,
+            preview_groups: true,
+            reactions: true,
+            birthdays: true,
             preview: true,
             calls: true,
             muted_mentions: true,
@@ -178,13 +196,21 @@ pub struct AppPrefs {
     pub double_click_reply: bool,
     /// Typing `@` in a group offers its members (PC's "Suggest mentions").
     pub suggest_mentions: bool,
+    /// Zalo Android's chat switches.
+    pub chat: crate::chat_prefs::ChatPrefs,
     /// The conversation's picture behind its messages (light theme).
     pub avatar_background: bool,
     /// The screenshot shortcuts.
     pub screenshot_keys: crate::screenshot_keys::ShotKeys,
     /// Conversations whose messages the user let Zalo AI translate.
     pub translate_allowed: std::sync::Arc<std::collections::BTreeSet<String>>,
+    /// Conversations in the quick contacts strip ([`crate::favorites`]).
+    pub favorites: std::sync::Arc<std::collections::BTreeSet<String>>,
     pub mutes: Arc<MuteList>,
+    /// What still notifies from muted conversations.
+    pub mute_exceptions: Arc<crate::mute::ExceptionList>,
+    /// Conversation ids of people whose calls make no ringtone and no notification.
+    pub muted_callers: Arc<std::collections::BTreeSet<String>>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
     pub mutes_synced: bool,
@@ -200,6 +226,10 @@ pub struct AppPrefs {
     pub app_lock: Arc<zalor_model::app_lock::LockStore>,
     /// Where files are saved, auto-download and the extensions that open without asking.
     pub files: zalor_model::storage::FilePrefs,
+    /// The react button's default icon (empty: a like).
+    pub quick_reaction: String,
+    /// The react button on a message bubble.
+    pub react_button: bool,
 }
 
 /// Where the login secrets are, for the Settings status line.
@@ -231,17 +261,23 @@ impl Default for AppPrefs {
             show_typing: true,
             double_click_reply: true,
             suggest_mentions: true,
+            chat: crate::chat_prefs::ChatPrefs::default(),
             avatar_background: false,
             screenshot_keys: crate::screenshot_keys::ShotKeys::default(),
             status_on_taskbar: false,
             sheet_paste: SheetPaste::Ask,
             translate_allowed: std::sync::Arc::default(),
+            favorites: std::sync::Arc::default(),
             desktop_search: true,
             mutes: Arc::default(),
+            mute_exceptions: Arc::default(),
+            muted_callers: Arc::default(),
             mutes_synced: false,
             sync_suggest: true,
             sync_handled: Arc::default(),
             keyring: false,
+            quick_reaction: String::new(),
+            react_button: true,
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),
             files: zalor_model::storage::FilePrefs::default(),

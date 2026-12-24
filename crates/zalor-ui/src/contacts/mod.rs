@@ -15,7 +15,8 @@
 //! ([`zalor_model::State::open_direct`]). The profile dialog ([`profile`]) can be opened from
 //! here and from the chat header.
 
-mod pages;
+pub(crate) mod pages;
+pub(crate) use pages::button;
 mod profile;
 pub(crate) mod strip;
 
@@ -42,10 +43,12 @@ pub enum ContactsTab {
     Birthdays,
     Blocked,
     Find,
+    /// The Official Accounts there are chats with.
+    Official,
 }
 
 impl ContactsTab {
-    const ALL: [Self; 7] = [
+    const ALL: [Self; 8] = [
         Self::Friends,
         Self::Groups,
         Self::Requests,
@@ -53,6 +56,7 @@ impl ContactsTab {
         Self::Birthdays,
         Self::Blocked,
         Self::Find,
+        Self::Official,
     ];
 
     pub(crate) fn label(self) -> &'static str {
@@ -64,6 +68,7 @@ impl ContactsTab {
             Self::Birthdays => t("contacts.birthdays"),
             Self::Blocked => t("contacts.blocked"),
             Self::Find => t("contacts.find"),
+            Self::Official => t("contacts.official"),
         }
     }
 
@@ -76,12 +81,13 @@ impl ContactsTab {
             Self::Birthdays => icons::BELL,
             Self::Blocked => icons::PHONE_X,
             Self::Find => icons::MAGNIFYING_GLASS,
+            Self::Official => icons::CHECK,
         }
     }
 }
 
 /// What the contacts screen (or the profile dialog, or the chat header) asks for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ContactsAction {
     /// Ask for requests, blocked list and birthdays.
     Load,
@@ -89,6 +95,12 @@ pub enum ContactsAction {
     Open(ConvId),
     /// Open the 1-1 chat with a person, making a local one if there is none.
     Message {
+        user: UserId,
+        name: String,
+        avatar: Option<String>,
+    },
+    /// Open the chat with a birthday greeting typed in, not sent.
+    Wish {
         user: UserId,
         name: String,
         avatar: Option<String>,
@@ -105,6 +117,11 @@ pub enum ContactsAction {
     Undo(UserId),
     DismissSuggestion(UserId),
     LoadMyQr,
+    /// The "Allow them to view my activities" box of the requests with a person.
+    HideActivities {
+        user: UserId,
+        hide: bool,
+    },
     BlockOa {
         user: UserId,
         blocked: bool,
@@ -124,11 +141,42 @@ pub enum ContactsAction {
     MarkSeen,
     AcceptInvite(String),
     DeclineInvite(String),
+    /// Decline and stop invitations from that group.
+    BlockInvite(String),
     /// Ask why, then report the chat (the chat list's dialog).
     Report(ConvId),
     /// Ask, then delete the chat (the chat list's dialog).
     DeleteChat(ConvId),
 }
+
+zalo_redact::redacted_debug!(
+    enum ContactsAction {
+        BlockInvite,
+        Wish,
+        Load,
+        Open,
+        Message,
+        Profile,
+        Find,
+        Send,
+        Accept,
+        Decline,
+        Undo,
+        DismissSuggestion,
+        LoadMyQr,
+        HideActivities,
+        BlockOa,
+        Label,
+        Block,
+        Unblock,
+        FeedBlock,
+        MarkSeen,
+        AcceptInvite,
+        DeclineInvite,
+        Report,
+        DeleteChat,
+    }
+);
 
 #[derive(Default)]
 pub struct ContactsView {
@@ -138,12 +186,15 @@ pub struct ContactsView {
     friends_filter: FriendFilter,
     owned_only: bool,
     show_qr: bool,
+    /// A greeting waiting for the composer of its chat ([`Self::take_wish`]).
+    wish: Option<(ConvId, String)>,
     groups_search: String,
     groups_sort: pages::GroupSort,
     phone: String,
     greeting: Option<String>,
     loaded: bool,
     profile: Option<profile::ProfileDialog>,
+    report: crate::row_dialogs::RowDialogs,
 }
 
 /// How the friends page sorts.
@@ -240,6 +291,29 @@ impl ContactsView {
         }
     }
 
+    /// The nav column's entries as a row of icons, for windows that do not draw the column.
+    pub fn tabs(&mut self, ui: &mut Ui, state: &State) {
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing.x = 4.0;
+            for tab in ContactsTab::ALL {
+                let waiting = match tab {
+                    ContactsTab::Requests => state.contacts().unseen_count(),
+                    ContactsTab::Invitations => state.contacts().invites_count(),
+                    _ => 0,
+                };
+                let mut label = egui::RichText::new(tab.icon()).size(20.0);
+                if waiting > 0 {
+                    label = label.color(theme::palette(ui).badge);
+                }
+                let tile = egui::Button::selectable(tab == self.tab, label)
+                    .min_size(egui::vec2(40.0, 36.0));
+                if ui.add(tile).on_hover_text(tab.label()).clicked() {
+                    self.tab = tab;
+                }
+            }
+        });
+    }
+
     /// The page of the chosen entry.
     pub fn show(&mut self, ui: &mut Ui, state: &State) -> Vec<ContactsAction> {
         let mut actions = Vec::new();
@@ -268,6 +342,7 @@ impl ContactsView {
             ContactsTab::Invitations => pages::invitations(ui, state, &mut actions),
             ContactsTab::Birthdays => pages::birthdays(ui, state, &mut actions),
             ContactsTab::Blocked => pages::blocked(ui, state, &mut actions),
+            ContactsTab::Official => pages::official(ui, state, &mut actions),
             ContactsTab::Find => {
                 pages::find(
                     ui,
@@ -456,6 +531,11 @@ impl ContactsView {
         self.profile = Some(profile::ProfileDialog::new(user));
     }
 
+    /// The birthday greeting to type into a chat, once.
+    pub(crate) fn take_wish(&mut self) -> Option<(ConvId, String)> {
+        self.wish.take()
+    }
+
     /// Applies what the screen, the dialog or the chat header asked for. Returns the
     /// conversation to show in Messages when one should open.
     pub fn handle(
@@ -487,6 +567,17 @@ impl ContactsView {
                     }
                     continue;
                 }
+                ContactsAction::Wish { user, name, avatar } => {
+                    if let Some((conv, commands)) =
+                        state.open_direct(&user, Some(&name), avatar.as_deref())
+                    {
+                        core.dispatch_all(commands);
+                        let text = tf("contacts.wish_text", &[("name", &name)]);
+                        self.wish = Some((conv.clone(), text));
+                        open = Some(conv);
+                    }
+                    continue;
+                }
                 ContactsAction::Profile(user) => {
                     let command = state.request_details(&user);
                     self.open_profile(user);
@@ -497,6 +588,10 @@ impl ContactsView {
                     state.send_friend_request(&user, &message)
                 }
                 ContactsAction::Accept(user) => state.accept_friend_request(&user),
+                ContactsAction::HideActivities { user, hide } => {
+                    state.set_hide_activities_from(&user, hide);
+                    None
+                }
                 ContactsAction::Decline(user) => state.decline_friend_request(&user),
                 ContactsAction::Undo(user) => state.undo_friend_request(&user),
                 ContactsAction::DismissSuggestion(user) => state.dismiss_suggestion(&user),
@@ -511,8 +606,15 @@ impl ContactsView {
                 ContactsAction::MarkSeen => state.mark_requests_seen(),
                 ContactsAction::AcceptInvite(group) => state.accept_invite(&group),
                 ContactsAction::DeclineInvite(group) => state.decline_invite(&group, false),
-                // The chat list owns those dialogs; the app routes them there.
-                ContactsAction::Report(_) | ContactsAction::DeleteChat(_) => continue,
+                ContactsAction::BlockInvite(group) => state.decline_invite(&group, true),
+                // Reported from the profile dialog: the chat list's report dialog, here.
+                ContactsAction::Report(chat) => {
+                    self.report
+                        .open(crate::row_dialogs::Extra::Report, &chat, state);
+                    continue;
+                }
+                // The chat list owns that dialog; the app routes it there.
+                ContactsAction::DeleteChat(_) => continue,
             };
             core.dispatch_all(command);
         }
@@ -521,6 +623,7 @@ impl ContactsView {
 
     /// The profile dialog, when open; call every frame. Returns a conversation to show.
     pub fn dialog(&mut self, ctx: &egui::Context, core: &mut ModelCore) -> Option<ConvId> {
+        self.report.show(ctx, core);
         let dialog = self.profile.as_mut()?;
         let (actions, closed) = dialog.show(ctx, core.state());
         if closed {

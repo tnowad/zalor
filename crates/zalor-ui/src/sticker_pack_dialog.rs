@@ -3,8 +3,8 @@
 //! PC's `_onClickStickerMessage` (compact-app-pc.js @3112500) calls `showStickerSet({stickerId,
 //! id: cateId})`: the sticker panel scrolls to the pack when the user has it, and otherwise the
 //! store opens on it, with a Download button and the pack's stickers to try (a click on one sends
-//! it). zalor has no store, so the pack opens in this dialog for both cases: its name, its size,
-//! whether it is in the user's list, and its stickers, which send on a click. A pack the server
+//! it). zalor opens the pack in this dialog for both cases: its name, its size,
+//! a button to add it or remove it, and its stickers, which send on a click. A pack the server
 //! does not know shows "Sticker set does not exist" (`STR_TOAST_STICKER_NOT_EXIST`).
 
 #![allow(
@@ -15,6 +15,7 @@
 )]
 
 use egui::{Context, RichText, ScrollArea, Ui, vec2};
+use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerInfo};
 
 use crate::composer::Request;
@@ -46,6 +47,7 @@ impl StickerPackDialog {
 
     pub fn show(&self, ctx: &Context, state: &State) -> Output {
         let mut out = Output::default();
+        out.requests.push(Request::StickerPacks);
         let title = state
             .composer()
             .sticker_pack(self.pack)
@@ -91,6 +93,20 @@ impl StickerPackDialog {
                 })
                 .color(if owned { p.primary } else { p.text_secondary }),
             );
+            // Only with the user's list at hand, so the button says what it does.
+            if composer.sticker_packs().is_some() {
+                let (label, edit) = if owned {
+                    ("sticker.remove", PackEdit::Remove(self.pack))
+                } else {
+                    ("sticker.add", PackEdit::Add(self.pack))
+                };
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.add_space(16.0);
+                    if ui.button(t(label)).clicked() {
+                        out.requests.push(Request::EditPacks(edit));
+                    }
+                });
+            }
         });
         ui.add_space(4.0);
         out.requests.push(Request::StickerPack(self.pack));
@@ -114,10 +130,12 @@ impl StickerPackDialog {
                 ui.allocate_space(vec2(width, rows as f32 * ROW));
                 for (i, s) in list.iter().enumerate() {
                     let cell = cell_rect(origin, width, i, 0.0);
-                    if ui.is_rect_visible(cell)
-                        && draw_cell(ui, state, cell, s, false, "pack").clicked()
-                    {
-                        out.send = Some(s.clone());
+                    if ui.is_rect_visible(cell) {
+                        let r = draw_cell(ui, state, cell, s, false, "pack");
+                        if r.clicked() {
+                            out.send = Some(s.clone());
+                        }
+                        crate::composer::favorite_on_right_click(&r, state, s, &mut out.requests);
                     }
                 }
             });

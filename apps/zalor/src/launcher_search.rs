@@ -44,7 +44,7 @@ const MAX_RESULTS: usize = 20;
 const SUBTITLE_CHARS: usize = 80;
 
 /// One result, before its picture is looked up on disk.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Hit {
     /// `c:<conversation id>` or `u:<user id>` (a friend with no conversation yet).
     pub id: String,
@@ -57,8 +57,10 @@ pub struct Hit {
     pub activity: i64,
 }
 
+zalo_redact::redacted_debug!(struct Hit { score, activity });
+
 /// A result as the shells get it.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct Found {
     pub id: String,
     pub name: String,
@@ -67,6 +69,8 @@ pub struct Found {
     pub icon: String,
     pub score: u32,
 }
+
+zalo_redact::redacted_debug!(struct Found { score });
 
 /// What the service needs of the app. A trait so the D-Bus side is tested without a model.
 pub trait Backend: Send + Sync + 'static {

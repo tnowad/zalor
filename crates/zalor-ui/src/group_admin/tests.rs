@@ -509,6 +509,7 @@ fn confirmations_send_the_right_command() {
                 conv: c.clone(),
                 silent: true,
                 busy: false,
+                successor: None,
             },
             AdminCommand::Leave {
                 conv: c.clone(),
@@ -520,7 +521,20 @@ fn confirmations_send_the_right_command() {
                 conv: c.clone(),
                 busy: false,
             },
-            AdminCommand::Disband { conv: c },
+            AdminCommand::Disband { conv: c.clone() },
+        ),
+        (
+            Confirm::Leave {
+                conv: c.clone(),
+                silent: false,
+                busy: false,
+                successor: Some(UserId::new("7")),
+            },
+            AdminCommand::HandOverAndLeave {
+                conv: c,
+                user: UserId::new("7"),
+                silent: false,
+            },
         ),
     ];
     for (confirm, command) in cases {

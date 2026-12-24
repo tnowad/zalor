@@ -58,7 +58,7 @@ enum Problem {
 }
 
 /// The "Assign task" dialog's input.
-#[derive(Debug, Default)]
+#[derive(Default)]
 struct Editor {
     conv: Option<ConvId>,
     text: String,
@@ -78,6 +78,8 @@ struct Editor {
     remind: String,
     repeat: TaskRepeat,
 }
+
+zalo_redact::redacted_debug!(struct Editor { conv, asked, seeded });
 
 /// The board's own state.
 #[derive(Debug)]
@@ -399,7 +401,7 @@ impl TodoUi {
             {
                 self.section = Section::Done;
             }
-            ui.menu_button("▾", |ui| {
+            ui.menu_button(crate::icons::CARET_DOWN, |ui| {
                 for (section, key, n) in [
                     (Section::Overdue, "todo.more.overdue", counts.overdue),
                     (Section::NotReceived, "todo.more.open", counts.not_received),
@@ -631,7 +633,11 @@ impl TodoUi {
             return;
         };
         if ed.conv.is_none() && ed.editing.is_none() {
-            ed.conv = core.state().conversations().next().map(|c| c.id.clone());
+            let state = core.state();
+            ed.conv = state
+                .conversations()
+                .find(|c| !state.is_hidden(&c.id))
+                .map(|c| c.id.clone());
         }
         if ed.asked != ed.conv {
             ed.asked.clone_from(&ed.conv);
@@ -663,6 +669,7 @@ impl TodoUi {
         let convs: Vec<(ConvId, String)> = core
             .state()
             .conversations()
+            .filter(|c| !core.state().is_hidden(&c.id))
             .take(100)
             .map(|c| (c.id.clone(), c.name.clone()))
             .collect();

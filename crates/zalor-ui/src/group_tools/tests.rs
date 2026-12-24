@@ -656,3 +656,47 @@ fn the_card_button_follows_the_polls_state() {
     p.closed = true;
     assert_eq!(card_button(&p), "View votes");
 }
+
+#[test]
+fn the_board_draws_each_tab_and_stays_open() {
+    use super::board::{BoardTab, BoardView};
+    let ctx = context();
+    let (model, _rx) = rig();
+    let mut core = model.lock();
+    core.apply(ClientEvent::GroupTools(ToolEvent::Loaded {
+        conv: group(),
+        polls: Some(vec![poll()]),
+        reminders: Some(vec![Reminder {
+            id: "1".into(),
+            conv: group(),
+            title: "Họp".into(),
+            start: time_fmt::now(),
+            repeat: Repeat::Daily,
+            ..Reminder::default()
+        }]),
+        notes: Some(Vec::new()),
+    }));
+    let mut ui = GroupToolsUi::default();
+    ui.handle(
+        &mut core,
+        Intent::Open(ToolDialog::Board {
+            conv: group(),
+            view: BoardView::default(),
+        }),
+    );
+    for tab in [
+        BoardTab::All,
+        BoardTab::Pinned,
+        BoardTab::Polls,
+        BoardTab::Notes,
+        BoardTab::Calendar,
+    ] {
+        if let Some(ToolDialog::Board { view, .. }) = ui.dialog_mut() {
+            view.tab = tab;
+        }
+        for _ in 0..2 {
+            frame(&ctx, Vec::new(), |u| ui.show(u.ctx(), &mut core));
+        }
+        assert!(matches!(ui.dialog(), Some(ToolDialog::Board { .. })));
+    }
+}

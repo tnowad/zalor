@@ -147,9 +147,12 @@ pub fn definitions() -> FontDefinitions {
     fonts
 }
 
-/// Installs [`definitions`] on `ctx`.
+/// Installs [`definitions`] on `ctx`, with the extracted Zalo icons when it has them
+/// ([`crate::zalo_icons`]).
 pub fn install(ctx: &egui::Context) {
-    ctx.set_fonts(definitions());
+    let mut fonts = definitions();
+    crate::zalo_icons::add_font(ctx, &mut fonts);
+    ctx.set_fonts(fonts);
 }
 
 #[cfg(test)]

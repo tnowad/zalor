@@ -107,7 +107,7 @@ pub enum EndReason {
 }
 
 /// Something for the UI.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum CallEvent {
     /// An incoming call to ring for; [`CallEngine::answer`] or
@@ -133,8 +133,17 @@ pub enum CallEvent {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum CallEvent {
+        Phase,
+        PeerMedia,
+        Ended,
+    },
+    nested { Incoming }
+);
+
 /// What the media session needs (the engine's `onNegotiated` params).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct MediaParams {
     pub role: Role,
     pub call_id: u32,
@@ -157,8 +166,10 @@ pub struct MediaParams {
     pub muted: bool,
 }
 
+zalo_redact::redacted_debug!(struct MediaParams { call_id, local_uid, peer_uid, muted });
+
 /// A command for the media session.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum MediaCommand {
     /// Set up for this call (keys, servers). Comes before [`Self::Prepare`].
@@ -172,19 +183,36 @@ pub enum MediaCommand {
         rtp_ser_ip: Option<String>,
     },
     Mute(bool),
+    /// Either side holds the call: send silence and no video, play nothing.
+    Hold(bool),
     Stop,
 }
 
+zalo_redact::redacted_debug!(
+    enum MediaCommand {
+        Prepare,
+        Start,
+        Mute,
+        Hold,
+        Stop,
+    },
+    nested { Negotiate }
+);
+
 /// The relay chosen by `InitZRTP`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PreparedRelay {
     pub server: RelayServer,
     /// Our address as the relay saw it, `"ip|port"`.
     pub public_addr: Option<String>,
 }
 
+zalo_redact::redacted_debug!(
+    struct PreparedRelay {}
+);
+
 /// Something the media session reports.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum MediaEvent {
     /// Before the answer: the first peer audio packet.
@@ -198,6 +226,16 @@ pub enum MediaEvent {
     ServerEnded,
     Failed(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum MediaEvent {
+        FirstPeerAudio,
+        PeerAudioStream,
+        Timeout,
+        ServerEnded,
+        Failed,
+    }
+);
 
 /// One queued output.
 #[derive(Debug, Clone, PartialEq)]
@@ -218,12 +256,16 @@ pub trait CallIo {
 }
 
 /// The other party, as the app knows them.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Peer {
     /// Zalo user id.
     pub id: String,
     pub name: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Peer {}
+);
 
 /// Errors of user actions.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -234,7 +276,6 @@ pub enum CallError {
     NoCall,
 }
 
-#[derive(Debug)]
 #[allow(clippy::struct_excessive_bools)]
 struct Call {
     role: Role,
@@ -258,9 +299,15 @@ struct Call {
     peer_p2p: Vec<P2pCandidate>,
     muted: bool,
     camera_on: bool,
+    /// We hold the call.
+    held: bool,
+    /// The peer holds it.
+    peer_held: bool,
     /// Caller of a video call: say the camera state again (12006) at this time.
     cam_repeat_at: Option<Instant>,
 }
+
+zalo_redact::redacted_debug!(struct Call { id, offered, negotiated, local_uid, peer_uid, muted, camera_on, held, peer_held });
 
 /// The caller says its camera state again this long after connecting: the phone missed the
 /// first 12006 and showed the camera as off (zcall, 2026-10).
@@ -364,6 +411,8 @@ impl CallEngine {
             peer_p2p: Vec::new(),
             muted: false,
             camera_on: kind == CallKind::Video,
+            held: false,
+            peer_held: false,
             cam_repeat_at: None,
         });
         self.phase_event();
@@ -417,10 +466,40 @@ impl CallEngine {
         let Some(c) = self.call.as_mut() else { return };
         c.muted = muted;
         let connected = c.phase == Phase::Connected;
+        // While on hold the peer goes on seeing us muted.
+        let held = c.held;
         self.media(MediaCommand::Mute(muted));
-        if connected {
+        if connected && !held {
             self.conf(Toggle::Keep, Toggle::Set(muted));
         }
+    }
+
+    /// Holds or resumes a connected call: 411 / 413, and 12006 so that the peer also sees us
+    /// muted and without a camera meanwhile. Returns whether anything changed.
+    pub fn set_held(&mut self, held: bool) -> bool {
+        let Some(c) = self
+            .call
+            .as_mut()
+            .filter(|c| c.phase == Phase::Connected && c.held != held)
+        else {
+            return false;
+        };
+        c.held = held;
+        let s = OutgoingSignal::Hold {
+            to_id: c.peer.id.clone(),
+            call_id: c.id,
+            on: held,
+        };
+        let cam = if c.kind == CallKind::Video {
+            Toggle::Set(c.camera_on && !held)
+        } else {
+            Toggle::Keep
+        };
+        let (mic, either) = (held || c.muted, held || c.peer_held);
+        self.signal(s);
+        self.conf(cam, Toggle::Set(mic));
+        self.media(MediaCommand::Hold(either));
+        true
     }
 
     /// Our camera on or off. Connected, the peer is told at once (12006 `isOnCam`); before
@@ -429,7 +508,7 @@ impl CallEngine {
     pub fn set_camera(&mut self, on: bool) {
         let Some(c) = self.call.as_mut() else { return };
         c.camera_on = on;
-        if c.phase == Phase::Connected {
+        if c.phase == Phase::Connected && !c.held {
             c.cam_repeat_at = None;
             self.conf(Toggle::Set(on), Toggle::Keep);
         }
@@ -519,9 +598,14 @@ impl CallEngine {
                 }
             }
             CallControl::PeerMedia { call_id, change } => {
-                let Some(c) = self.call.as_ref() else { return };
+                let Some(c) = self.call.as_mut() else { return };
                 if matches(c, call_id) {
                     let call_id = c.id;
+                    if let PeerMedia::Hold { on } = change {
+                        c.peer_held = on;
+                        let either = on || c.held;
+                        self.media(MediaCommand::Hold(either));
+                    }
                     self.event(CallEvent::PeerMedia { call_id, change });
                 }
             }
@@ -709,6 +793,8 @@ impl CallEngine {
             peer_p2p: inc.extend_data.p2p.clone(),
             muted: false,
             camera_on: inc.kind() == CallKind::Video,
+            held: false,
+            peer_held: false,
             cam_repeat_at: None,
         };
         self.signal(OutgoingSignal::RingRing {

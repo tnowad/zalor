@@ -8,7 +8,7 @@
 
 use crate::i18n::{t, tf};
 use egui::{Button, Color32, RichText, TextureHandle, Ui, vec2};
-use zalor_model::{Call, CallPhase, ScreenSource, State, Timestamp, format_duration};
+use zalor_model::{Call, CallLink, CallPhase, ScreenSource, State, Timestamp, format_duration};
 
 use crate::{avatar, icons, modal, theme};
 
@@ -21,6 +21,8 @@ pub enum CallAction {
     Decline,
     HangUp,
     Mute(bool),
+    /// Hold or resume the 1-1 call.
+    Hold(bool),
     /// Our camera on or off (video calls).
     Camera(bool),
     /// Join a group call that is going on (`video`: with the camera).
@@ -32,6 +34,18 @@ pub enum CallAction {
     ShareScreen(Option<ScreenSource>),
     /// Open the "add members" picker of a group call.
     OpenAddMembers,
+    /// Make the call that did not get through again.
+    CallAgain,
+    /// Close the "call again" bar and record a voice message instead.
+    LeaveVoiceMessage,
+    DismissCallAgain,
+    /// Mute a group member here, or stop.
+    Silence {
+        uid: u32,
+        on: bool,
+    },
+    /// Send a picture of the peer's video to the chat.
+    Snapshot,
 }
 
 pub(crate) const GREEN: Color32 = Color32::from_rgb(0x16, 0xa3, 0x4a);
@@ -74,7 +88,21 @@ pub fn status_text(call: &Call, now: Timestamp) -> String {
             (false, false) => t("call.incoming_voice").to_owned(),
         },
         CallPhase::Connecting => t("common.connecting").to_owned(),
-        CallPhase::Connected => format_duration(call.elapsed_secs(now)),
+        CallPhase::Connected => {
+            let time = format_duration(call.elapsed_secs(now));
+            let note = match (call.held, call.peer_held, call.link) {
+                (true, _, _) => Some("call.on_hold"),
+                (false, true, _) => Some("call.held_by_peer"),
+                (false, false, CallLink::Good) => None,
+                (false, false, CallLink::PeerUnstable) => Some("call.peer_unstable"),
+                (false, false, CallLink::OwnUnstable) => Some("call.own_unstable"),
+                (false, false, CallLink::Reconnecting) => Some("call.reconnecting"),
+            };
+            match note {
+                Some(key) => format!("{time} · {}", t(key)),
+                None => time,
+            }
+        }
         CallPhase::Ending => t("call.ending").to_owned(),
     }
 }
@@ -114,16 +142,12 @@ pub fn show(
 fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
     let mut action = None;
     let p = theme::palette(ui);
-    egui::Panel::top("zalor-call-bar")
-        .exact_size(44.0)
-        .frame(
-            egui::Frame::new()
-                .fill(p.primary)
-                .inner_margin(egui::Margin::symmetric(16, 0)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
-                let on = p.on_primary;
+    strip(ui, "zalor-call-bar", |ui, narrow| {
+        let on = p.on_primary;
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
                 let icon = if call.video {
                     icons::VIDEO_CAMERA
                 } else {
@@ -143,60 +167,115 @@ fn bar(ui: &mut Ui, call: &Call, now: Timestamp) -> Option<CallAction> {
                     )
                     .on_hover_text(t("call.peer_muted_tip"));
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if call.phase == CallPhase::Ending {
-                        ui.spinner();
-                        return;
-                    }
-                    if ui.add(filled(t("call.hang_up"), RED)).clicked() {
-                        action = Some(CallAction::HangUp);
-                    }
-                    let (label, fill) = if call.muted {
-                        (t("call.unmute"), Color32::from_black_alpha(90))
+            },
+            |ui| {
+                if call.phase == CallPhase::Ending {
+                    ui.spinner();
+                    return;
+                }
+                if ui.add(filled(t("call.hang_up"), RED)).clicked() {
+                    action = Some(CallAction::HangUp);
+                }
+                let (label, fill) = if call.muted {
+                    (t("call.unmute"), Color32::from_black_alpha(90))
+                } else {
+                    (t("call.mute"), Color32::from_white_alpha(40))
+                };
+                if ui
+                    .add(filled(label, fill))
+                    .on_hover_text(t("call.mute_tip"))
+                    .clicked()
+                {
+                    action = Some(CallAction::Mute(!call.muted));
+                }
+                // A narrow window's video bar is already full.
+                let fits = !call.video || ui.ctx().content_rect().width() >= 560.0;
+                if call.group.is_none() && call.phase == CallPhase::Connected && fits {
+                    let (label, fill) = if call.held {
+                        (t("call.resume"), Color32::from_black_alpha(90))
                     } else {
-                        (t("call.mute"), Color32::from_white_alpha(40))
+                        (t("call.hold"), Color32::from_white_alpha(40))
+                    };
+                    if ui.add(filled(label, fill)).clicked() {
+                        action = Some(CallAction::Hold(!call.held));
+                    }
+                }
+                if call.group.is_some()
+                    && call.phase == CallPhase::Connected
+                    && ui
+                        .add(filled(t("group_call.add"), Color32::from_white_alpha(40)))
+                        .clicked()
+                {
+                    action = Some(CallAction::OpenAddMembers);
+                }
+                if call.video {
+                    let (label, fill) = if call.camera_on {
+                        (t("call.camera_off"), Color32::from_white_alpha(40))
+                    } else {
+                        (t("call.camera_on"), Color32::from_black_alpha(90))
                     };
                     if ui
                         .add(filled(label, fill))
-                        .on_hover_text(t("call.mute_tip"))
+                        .on_hover_text(t("call.camera_tip"))
                         .clicked()
                     {
-                        action = Some(CallAction::Mute(!call.muted));
+                        action = Some(CallAction::Camera(!call.camera_on));
                     }
-                    if call.group.is_some()
-                        && call.phase == CallPhase::Connected
-                        && ui
-                            .add(filled(t("group_call.add"), Color32::from_white_alpha(40)))
-                            .clicked()
-                    {
-                        action = Some(CallAction::OpenAddMembers);
-                    }
-                    if call.video {
-                        let (label, fill) = if call.camera_on {
-                            (t("call.camera_off"), Color32::from_white_alpha(40))
-                        } else {
-                            (t("call.camera_on"), Color32::from_black_alpha(90))
-                        };
-                        if ui
-                            .add(filled(label, fill))
-                            .on_hover_text(t("call.camera_tip"))
-                            .clicked()
-                        {
-                            action = Some(CallAction::Camera(!call.camera_on));
-                        }
-                    } else if call.group.is_none() {
-                        // Zalo PC greys this out too: no voice-to-video switch is known on the
-                        // wire (docs/re/calls.md §9.7).
-                        ui.add_enabled(
-                            false,
-                            filled(t("call.camera"), Color32::from_white_alpha(40)),
-                        )
-                        .on_disabled_hover_text(t("call.no_video_switch"));
-                    }
-                });
-            });
-        });
+                } else if call.group.is_none() {
+                    // Zalo PC greys this out too: no voice-to-video switch is known on the
+                    // wire (docs/re/calls.md §9.7).
+                    ui.add_enabled(
+                        false,
+                        filled(t("call.camera"), Color32::from_white_alpha(40)),
+                    )
+                    .on_disabled_hover_text(t("call.no_video_switch"));
+                }
+            },
+        );
+    });
     action
+}
+
+/// Below this width a call strip puts its text above its buttons.
+const NARROW_STRIP: f32 = 640.0;
+
+/// A call's strip across the top of `ui`: one row, or in a narrow window as tall as what `body`
+/// draws (it is told which).
+fn strip(ui: &mut Ui, id: &'static str, body: impl FnOnce(&mut Ui, bool)) {
+    let narrow = ui.available_width() < NARROW_STRIP;
+    let fill = theme::palette(ui).primary;
+    let margin = if narrow {
+        egui::Margin::symmetric(8, 6)
+    } else {
+        egui::Margin::symmetric(16, 0)
+    };
+    let panel =
+        egui::Panel::top((id, narrow)).frame(egui::Frame::new().fill(fill).inner_margin(margin));
+    let panel = if narrow {
+        panel
+    } else {
+        panel.exact_size(44.0)
+    };
+    panel.show(ui, |ui| {
+        if narrow {
+            body(ui, true);
+        } else {
+            ui.horizontal_centered(|ui| body(ui, false));
+        }
+    });
+}
+
+/// `text` on the left and `buttons` (added right to left) on the right, or one above the other.
+fn two_parts(ui: &mut Ui, narrow: bool, text: impl FnOnce(&mut Ui), buttons: impl FnOnce(&mut Ui)) {
+    if narrow {
+        ui.horizontal_wrapped(text);
+        let row = egui::vec2(ui.available_width(), 30.0);
+        let layout = egui::Layout::right_to_left(egui::Align::Center).with_main_wrap(true);
+        ui.allocate_ui_with_layout(row, layout, buttons);
+    } else {
+        text(ui);
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), buttons);
+    }
 }
 
 /// The incoming-call prompt: who calls (for a group call: the group, who invites and who is in
@@ -329,15 +408,11 @@ pub fn ongoing(ui: &mut Ui, state: &State) -> Option<CallAction> {
     let o = state.ongoing_group_call(conv)?.clone();
     let mut action = None;
     let p = theme::palette(ui);
-    egui::Panel::top("zalor-group-call-ongoing")
-        .exact_size(44.0)
-        .frame(
-            egui::Frame::new()
-                .fill(p.primary)
-                .inner_margin(egui::Margin::symmetric(16, 0)),
-        )
-        .show(ui, |ui| {
-            ui.horizontal_centered(|ui| {
+    strip(ui, "zalor-group-call-ongoing", |ui, narrow| {
+        two_parts(
+            ui,
+            narrow,
+            |ui| {
                 let on = p.on_primary;
                 let icon = if o.video {
                     icons::VIDEO_CAMERA
@@ -357,35 +432,75 @@ pub fn ongoing(ui: &mut Ui, state: &State) -> Option<CallAction> {
                             .color(on),
                     );
                 }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    if o.video
-                        && ui
-                            .add(filled(t("group_call.join_video"), GREEN))
-                            .on_hover_text(t("group_call.join_video_tip"))
-                            .clicked()
-                    {
-                        action = Some(CallAction::Join {
-                            call_id: o.call_id,
-                            video: true,
-                        });
-                    }
-                    if ui
-                        .add(filled(t("group_call.join"), GREEN))
-                        .on_hover_text(if o.video {
-                            t("group_call.join_voice_tip")
-                        } else {
-                            t("group_call.join_tip")
-                        })
+            },
+            |ui| {
+                if o.video
+                    && ui
+                        .add(filled(t("group_call.join_video"), GREEN))
+                        .on_hover_text(t("group_call.join_video_tip"))
                         .clicked()
-                    {
-                        action = Some(CallAction::Join {
-                            call_id: o.call_id,
-                            video: false,
-                        });
-                    }
+                {
+                    action = Some(CallAction::Join {
+                        call_id: o.call_id,
+                        video: true,
+                    });
+                }
+                if ui
+                    .add(filled(t("group_call.join"), GREEN))
+                    .on_hover_text(if o.video {
+                        t("group_call.join_voice_tip")
+                    } else {
+                        t("group_call.join_tip")
+                    })
+                    .clicked()
+                {
+                    action = Some(CallAction::Join {
+                        call_id: o.call_id,
+                        video: false,
+                    });
+                }
+            },
+        );
+    });
+    action
+}
+
+/// The bar of a call that did not get through, in its conversation: call again, or leave a
+/// voice message. Drawn when there is no call.
+pub fn redial(ui: &mut Ui, state: &State) -> Option<CallAction> {
+    let r = state.redial().filter(|r| state.active() == Some(&r.conv))?;
+    let what = if r.weak_network {
+        t("call.ended_weak")
+    } else {
+        t("call.not_answered")
+    };
+    let mut action = None;
+    let p = theme::palette(ui);
+    strip(ui, "zalor-call-redial", |ui, narrow| {
+        let mut buttons = |ui: &mut Ui| {
+            let plain = Color32::from_white_alpha(40);
+            if ui.add(filled(t("common.close"), plain)).clicked() {
+                action = Some(CallAction::DismissCallAgain);
+            }
+            if ui.add(filled(t("call.leave_voice"), plain)).clicked() {
+                action = Some(CallAction::LeaveVoiceMessage);
+            }
+            if ui.add(filled(t("call.call_again"), GREEN)).clicked() {
+                action = Some(CallAction::CallAgain);
+            }
+        };
+        let label = egui::Label::new(RichText::new(what).color(p.on_primary));
+        if narrow {
+            two_parts(ui, true, |ui| drop(ui.add(label)), buttons);
+        } else {
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                buttons(ui);
+                ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| {
+                    ui.add(label.truncate());
                 });
             });
-        });
+        }
+    });
     action
 }
 
@@ -409,6 +524,9 @@ mod tests {
             peer_muted: false,
             camera_on: false,
             peer_camera_on: false,
+            held: false,
+            peer_held: false,
+            link: zalor_model::CallLink::default(),
             sharing: false,
             group: None,
         }

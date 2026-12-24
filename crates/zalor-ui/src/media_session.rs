@@ -102,10 +102,15 @@ fn video_control(_: &Context, _: &mut State, _: MediaControl) -> bool {
 /// What is on right now, by priority (see the module doc).
 fn now_playing(ctx: &Context, state: &State) -> Option<NowPlaying> {
     if let Some(call) = state.call().filter(|c| c.phase == CallPhase::Connected) {
-        let who = call
-            .group
-            .as_ref()
-            .map_or(call.peer_name.as_str(), |g| g.title.as_str());
+        // The desktop shows this outside the app (and on the lock screen): a hidden chat or a
+        // locked app gives no name.
+        let who = if crate::app_lock_ui::is_locked() || state.is_hidden(&call.conv) {
+            "Zalo"
+        } else {
+            call.group
+                .as_ref()
+                .map_or(call.peer_name.as_str(), |g| g.title.as_str())
+        };
         return Some(NowPlaying {
             kind: MediaKind::Call,
             id: call.call_id.map_or(1, u64::from),
@@ -118,8 +123,48 @@ fn now_playing(ctx: &Context, state: &State) -> Option<NowPlaying> {
         });
     }
     #[cfg(not(target_arch = "wasm32"))]
-    if let Some(video) = crate::video_viewer::now_playing() {
-        return Some(video);
+    let video = crate::video_viewer::now_playing();
+    #[cfg(target_arch = "wasm32")]
+    let video = None;
+    let mut playing = video.or_else(|| crate::voice::with_deck(ctx, |d| d.now_playing()))?;
+    if crate::app_lock_ui::is_locked() {
+        playing.artist.clear();
     }
-    crate::voice::with_deck(ctx, |d| d.now_playing())
+    Some(playing)
+}
+
+#[cfg(test)]
+mod privacy_tests {
+    use zalor_model::{ClientEvent, ConvId, ListEvent, Timestamp, UserId};
+
+    use super::*;
+
+    #[test]
+    fn a_hidden_chats_call_is_not_named_to_the_desktop() {
+        let ctx = Context::default();
+        let mut state = State::new();
+        let conv = ConvId::new("u:2");
+        state.apply(ClientEvent::LoggedIn(zalor_model::Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        state.apply(ClientEvent::CallIncoming {
+            call_id: 9,
+            conv: conv.clone(),
+            peer: UserId::new("2"),
+            peer_name: "Lan".into(),
+            video: false,
+        });
+        state.apply(ClientEvent::CallPhase {
+            call_id: 9,
+            phase: CallPhase::Connected,
+            at: Timestamp(1),
+        });
+        let title = |state: &State| now_playing(&ctx, state).map(|n| n.title).unwrap();
+        assert!(title(&state).contains("Lan"));
+        state.apply(ClientEvent::List(ListEvent::HiddenSet(vec![conv])));
+        assert!(!title(&state).contains("Lan"));
+    }
 }

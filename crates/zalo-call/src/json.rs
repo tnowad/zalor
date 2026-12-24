@@ -52,8 +52,14 @@ fn write_sorted(v: &Value, out: &mut String) {
 }
 
 /// A JSON object that serializes its keys in insertion order.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct Ordered(Vec<(&'static str, Value)>);
+
+impl std::fmt::Debug for Ordered {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Ordered(..)")
+    }
+}
 
 impl Ordered {
     pub fn new() -> Self {

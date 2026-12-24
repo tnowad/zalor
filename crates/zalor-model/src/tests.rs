@@ -2244,6 +2244,7 @@ fn snapshot_keeps_templates_and_special_chats_but_not_presence() {
             ..TemplateItem::default()
         }),
         buttons: vec![TemplateButton {
+            action: None,
             label: "Open".into(),
             url: Some("https://oa.test".into()),
         }],
@@ -2266,6 +2267,7 @@ fn snapshot_keeps_templates_and_special_chats_but_not_presence() {
         activity: Activity::Typing,
         client_id: None,
         at: Timestamp(5000),
+        on_pc: false,
     });
     s.apply(ClientEvent::LastOnline {
         users: vec![(UserId::new("bob"), Timestamp(4000))],

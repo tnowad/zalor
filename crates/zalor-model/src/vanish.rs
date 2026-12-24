@@ -146,7 +146,7 @@ pub enum VanishCommand {
 }
 
 /// What the client tells the model ([`crate::ClientEvent::Vanish`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum VanishEvent {
     /// `autodelete/getConvers`: every conversation that has a ttl.
     Loaded(Vec<(ConvId, i64)>),
@@ -157,6 +157,15 @@ pub enum VanishEvent {
     /// A [`VanishCommand::Set`] failed; `reason` is the text to show.
     SetFailed { conv: ConvId, reason: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum VanishEvent {
+        Loaded,
+        Changed,
+        MessageTtls,
+        SetFailed,
+    }
+);
 
 /// The ttl of a conversation and its messages.
 #[derive(Clone, Debug, Default)]
@@ -173,11 +182,15 @@ pub struct Vanish {
 
 /// The stored part ([`crate::Snapshot`]): conversation ttls and the ttl of messages by id, so a
 /// restart still knows which cached messages expire.
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct VanishSnapshot {
     pub conversations: Vec<(ConvId, i64)>,
     pub messages: Vec<(MsgId, i64)>,
 }
+
+zalo_redact::redacted_debug!(
+    struct VanishSnapshot {}
+);
 
 impl VanishSnapshot {
     pub fn is_empty(&self) -> bool {

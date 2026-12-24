@@ -61,6 +61,10 @@ pub enum DialogAction {
     PrivacyBlock(zalor_model::UserId),
     /// Look a phone number up, to block whoever has it.
     PrivacyFind(String),
+    /// Load the account security state, or a change the user confirmed.
+    Security(zalor_model::SecurityCommand),
+    /// Gives up on the two-step code.
+    SecurityDismiss,
     /// Online or busy (the account dialog's status row).
     SetUserMode(zalor_model::UserMode),
     /// Closes the account dialog for the profile editor, which was asked for already.
@@ -186,7 +190,21 @@ fn account(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>, settings
     // The cover, then the strip the avatar overhangs: the avatar's top 15 px sit on the cover.
     let (strip, _) = ui.allocate_exact_size(vec2(width, COVER_HEIGHT + 80.0), Sense::hover());
     let cover = strip.with_max_y(strip.min.y + COVER_HEIGHT);
-    brand::paint_gradient(ui.painter(), cover);
+    match &state.my_profile().profile().cover_url {
+        Some(url) => {
+            crate::profile_media_ui::paint_cover_picture(ui, state, cover, url);
+            if ui
+                .interact(cover, ui.scope_id().with("account-cover"), Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text(t("profile.view_cover"))
+                .clicked()
+            {
+                crate::profile_media_ui::view(ui.ctx(), url, "zalo-cover.jpg");
+                actions.push(DialogAction::EditProfile);
+            }
+        }
+        None => brand::paint_gradient(ui.painter(), cover),
+    }
     let center = Pos2::new(
         strip.min.x + 16.0 + AVATAR / 2.0,
         cover.max.y + AVATAR / 2.0 - 15.0,
@@ -311,11 +329,23 @@ fn profile_fields(ui: &mut Ui, state: &State, actions: &mut Vec<DialogAction>) {
         .birthday
         .map_or_else(|| t("myprofile.not_set").to_owned(), |b| b.text());
     field(ui, t("myprofile.birthday"), &birthday);
+    if !mine.username.is_empty() {
+        field(ui, t("profile.username"), &mine.username);
+    }
+    if ui.link(t("myprofile.old_pictures")).clicked() {
+        crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::AvatarHistory);
+        actions.push(DialogAction::EditProfile);
+    }
     if let Some(mode) = crate::my_profile_ui::mode_picker(ui, state) {
         actions.push(DialogAction::SetUserMode(mode));
     }
     if ui.link(t("myprofile.edit")).clicked() {
         crate::my_profile_ui::request(ui.ctx(), crate::my_profile_ui::Request::EditProfile);
+        actions.push(DialogAction::EditProfile);
+    }
+    if ui.link(t("catalog.title")).clicked() {
+        crate::catalog_ui::request(ui.ctx());
+        // Closes this dialog, as the editor's link does.
         actions.push(DialogAction::EditProfile);
     }
 }
@@ -346,6 +376,8 @@ const SETTINGS_HEIGHT: f32 = 800.0;
 const SIDEBAR_WIDTH: f32 = 228.0;
 const NAV_ROW_HEIGHT: f32 = 40.0;
 const NAV_ROW_GAP: f32 = 4.0;
+/// Between two tabs of the stacked settings.
+const TAB_GAP: f32 = 6.0;
 const NAV_TOP: f32 = 60.0;
 
 #[expect(
@@ -367,8 +399,47 @@ fn settings(
     // The title sits at the top of the sidebar; in the stacked layout it has its own row and the
     // tabs follow it.
     let title_at = rect.min + vec2(16.0, 30.0);
+    let pages = [
+        (icons::GEAR_SIX, t("settings.page_general"), Page::General),
+        (
+            icons::BELL,
+            t("settings.page_notifications"),
+            Page::Notifications,
+        ),
+        (icons::LOCK, t("settings.page_privacy"), Page::Privacy),
+        (
+            icons::LIGHTNING,
+            t("settings.page_shortcuts"),
+            Page::Shortcuts,
+        ),
+        (icons::PHONE, t("settings.page_calls"), Page::Calls),
+        (icons::FOLDER, t("settings.page_storage"), Page::Storage),
+        (icons::ARROW_CLOCKWISE, t("settings.page_sync"), Page::Sync),
+        (icons::INFO, t("settings.page_about"), Page::About),
+    ];
+    // Stacked, the tabs take as wide as their names and wrap onto as many rows as that needs.
+    let tab_widths: Vec<f32> = pages
+        .iter()
+        .map(|(_, label, _)| {
+            let galley =
+                ui.painter()
+                    .layout_no_wrap((*label).to_owned(), theme::regular(14.0), p.text);
+            galley.size().x + 46.0
+        })
+        .collect();
     let (side, content) = if stacked {
-        let side = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0 + 44.0));
+        let room = rect.width() - 2.0 * 8.0;
+        let (mut rows, mut used) = (1.0_f32, 0.0_f32);
+        for w in &tab_widths {
+            if used > 0.0 && used + TAB_GAP + w > room {
+                rows += 1.0;
+                used = *w;
+            } else {
+                used += if used > 0.0 { TAB_GAP + w } else { *w };
+            }
+        }
+        let tabs = rows * NAV_ROW_HEIGHT + (rows - 1.0) * NAV_ROW_GAP;
+        let side = Rect::from_min_size(rect.min, vec2(rect.width(), 52.0 + tabs + 4.0));
         (
             side,
             Rect::from_min_max(Pos2::new(rect.min.x, side.max.y), rect.max),
@@ -402,7 +473,7 @@ fn settings(
     }
 
     let layout = if stacked {
-        egui::Layout::left_to_right(egui::Align::Center)
+        egui::Layout::left_to_right(egui::Align::Min).with_main_wrap(true)
     } else {
         egui::Layout::top_down(egui::Align::Min)
     };
@@ -418,39 +489,16 @@ fn settings(
         )
     };
     let mut nav = ui.new_child(egui::UiBuilder::new().max_rect(nav_area).layout(layout));
-    // Rows 40 tall, 4 apart (tabs 12 apart when stacked).
+    // Rows 40 tall, 4 apart (tabs side by side when stacked).
     nav.spacing_mut().item_spacing = if stacked {
-        vec2(12.0, 0.0)
+        vec2(TAB_GAP, NAV_ROW_GAP)
     } else {
         vec2(0.0, NAV_ROW_GAP)
     };
-    let pages = [
-        (icons::GEAR_SIX, t("settings.page_general"), Page::General),
-        (
-            icons::BELL,
-            t("settings.page_notifications"),
-            Page::Notifications,
-        ),
-        (icons::LOCK, t("settings.page_privacy"), Page::Privacy),
-        (
-            icons::LIGHTNING,
-            t("settings.page_shortcuts"),
-            Page::Shortcuts,
-        ),
-        (icons::PHONE, t("settings.page_calls"), Page::Calls),
-        (icons::FOLDER, t("settings.page_storage"), Page::Storage),
-        (icons::ARROW_CLOCKWISE, t("settings.page_sync"), Page::Sync),
-        (icons::INFO, t("settings.page_about"), Page::About),
-    ];
-    #[expect(clippy::cast_precision_loss, reason = "five pages")]
-    let tab_width = if stacked {
-        (nav.available_width() - 12.0 * (pages.len() - 1) as f32) / pages.len() as f32
-    } else {
-        nav.available_width()
-    };
-    for (icon, label, target) in pages {
-        let (row, response) =
-            nav.allocate_exact_size(vec2(tab_width, NAV_ROW_HEIGHT), Sense::click());
+    let column_width = nav.available_width();
+    for ((icon, label, target), tab_width) in pages.into_iter().zip(tab_widths) {
+        let width = if stacked { tab_width } else { column_width };
+        let (row, response) = nav.allocate_exact_size(vec2(width, NAV_ROW_HEIGHT), Sense::click());
         if *page == target {
             nav.painter()
                 .rect_filled(row, CornerRadius::same(6), p.row_selected);
@@ -508,6 +556,7 @@ fn settings(
             }
             Page::Privacy => {
                 crate::privacy_ui::privacy(body, state, &mut extra.page.privacy, actions);
+                crate::account_security_ui::show(body, state, &mut extra.page.security, actions);
             }
             Page::Shortcuts => {
                 crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);

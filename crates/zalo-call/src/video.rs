@@ -281,7 +281,7 @@ impl BitReader<'_> {
 }
 
 /// One received video RTP packet, already decrypted.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VideoPacket {
     /// Extended sequence number, `roc << 16 | seq`.
     pub index: u64,
@@ -291,6 +291,8 @@ pub struct VideoPacket {
     pub ssrc: u32,
     pub payload: Vec<u8>,
 }
+
+zalo_redact::redacted_debug!(struct VideoPacket { index, ts, pt, marker, ssrc });
 
 /// One whole access unit, ready for the decoder.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -29,7 +29,7 @@ const VERSION: u32 = 2;
 /// Stickers kept that no pack of the user holds.
 const MAX_SINGLES: usize = 500;
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoredPack {
     pub id: u64,
@@ -38,7 +38,9 @@ pub struct StoredPack {
     pub total: usize,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+zalo_redact::redacted_debug!(struct StoredPack { id, total });
+
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct StoredSticker {
     pub id: u64,
@@ -53,6 +55,8 @@ pub struct StoredSticker {
     /// The MD5 the server gives the sprite sheet; empty when none.
     pub checksum: String,
 }
+
+zalo_redact::redacted_debug!(struct StoredSticker { id, cate_id, kind, total_frames, interval_ms });
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
@@ -75,6 +79,8 @@ pub struct StickerStore {
     singles: BTreeMap<u64, StoredSticker>,
     /// The recently used stickers, most recent first (PC keeps them per user in local storage).
     recent: Vec<StoredSticker>,
+    /// The favourite stickers, newest first (kept on this computer only).
+    favorites: Vec<StoredSticker>,
 }
 
 fn within(now_ms: u64, then_ms: u64) -> bool {
@@ -105,6 +111,11 @@ impl StickerStore {
         self.stickers.retain(|id, _| known.contains(id));
     }
 
+    /// Makes the next [`Self::packs_fresh`] read the list again.
+    pub fn forget_pack_list(&mut self) {
+        self.packs_ms = 0;
+    }
+
     /// The stored stickers of `pack` while under a day old.
     pub fn pack_fresh(&self, pack: u64, now_ms: u64) -> Option<&[StoredSticker]> {
         let p = self.stickers.get(&pack)?;
@@ -132,6 +143,15 @@ impl StickerStore {
 
     pub fn recent(&self) -> &[StoredSticker] {
         &self.recent
+    }
+
+    pub fn favorites(&self) -> &[StoredSticker] {
+        &self.favorites
+    }
+
+    pub fn set_favorites(&mut self, favorites: Vec<StoredSticker>) {
+        self.version = VERSION;
+        self.favorites = favorites;
     }
 
     pub fn set_recent(&mut self, recent: Vec<StoredSticker>) {

@@ -24,8 +24,14 @@ pub trait QueueStore: Send + Sync + 'static {
 
 /// In-memory [`QueueStore`] (the default): cursors survive reconnects but
 /// not the process.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MemoryQueueStore(Mutex<HashMap<QueueId, String>>);
+
+impl std::fmt::Debug for MemoryQueueStore {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("MemoryQueueStore(..)")
+    }
+}
 
 impl MemoryQueueStore {
     pub fn new() -> Self {
@@ -65,15 +71,22 @@ impl QueueStore for MemoryQueueStore {
 
 /// `lastId`: a decimal string once a cursor is known; the integer 0 before
 /// (518, which never returns a cursor, was sent as an integer in the capture).
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(untagged)]
 pub(crate) enum LastId {
     Cursor(String),
     None(i64),
 }
 
+zalo_redact::redacted_debug!(
+    enum LastId {
+        Cursor,
+        None,
+    }
+);
+
 /// Pull request body, in the captured key order.
-#[derive(Debug, Serialize)]
+#[derive(Serialize)]
 pub(crate) struct PullBody<'a> {
     /// `true` on the first pull of the queue on this connection, `false` on
     /// follow-ups while the answer says `more` [I: the value was redacted].
@@ -86,6 +99,8 @@ pub(crate) struct PullBody<'a> {
     #[serde(rename = "preIds")]
     pub pre_ids: [(); 0],
 }
+
+zalo_redact::redacted_debug!(struct PullBody<'a> { first });
 
 impl LastId {
     pub(crate) fn from_store(v: Option<String>) -> Self {

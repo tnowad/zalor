@@ -77,7 +77,7 @@ pub struct GroupRefusal {
 }
 
 /// What [`InviteCommand::ToGroups`] and [`InviteCommand::FindPhones`] ask for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum InviteCommand {
     /// Add `user` to each of `groups` (`group/invite/multi`).
     ToGroups { user: UserId, groups: Vec<ConvId> },
@@ -85,7 +85,14 @@ pub enum InviteCommand {
     FindPhones { phones: Vec<String> },
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    enum InviteCommand {
+        ToGroups,
+        FindPhones,
+    }
+);
+
+#[derive(Clone, PartialEq, Eq)]
 pub enum InviteEvent {
     PhonesFound {
         /// The numbers that were asked for.
@@ -108,6 +115,15 @@ pub enum InviteEvent {
         reason: String,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum InviteEvent {
+        PhonesFound,
+        AddedToGroups,
+        Refused,
+        Failed,
+    }
+);
 
 /// One line of the report: who or what, and why.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -145,12 +161,16 @@ impl InviteReport {
 }
 
 /// The answer of the last phone lookup.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PhoneLookup {
     pub asked: Vec<String>,
     pub found: Vec<UserId>,
     pub missing: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct PhoneLookup {}
+);
 
 /// The invitation part of [`crate::State`].
 #[derive(Clone, Debug, Default)]

@@ -8,19 +8,41 @@
 use std::path::PathBuf;
 
 /// A backup job the user asked for.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BackupRequest {
     /// Import the text messages of a Zalo PC backup (`ZDB4.0`). `key` is the backup's private
     /// key (the password the official app asks for); it is used once and not kept.
     ImportZalo { path: PathBuf, key: String },
     /// Write zalor's own data (chat cache, imported history, settings) to `path`.
-    Export { path: PathBuf },
+    Export { path: PathBuf, password: Password },
     /// Read an archive written by [`Self::Export`] back into zalor's data.
-    Restore { path: PathBuf },
+    Restore { path: PathBuf, password: Password },
 }
 
+/// The password of an archive; empty for none. Never printed.
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct Password(pub String);
+
+impl std::fmt::Debug for Password {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_empty() {
+            "Password(none)"
+        } else {
+            "Password(..)"
+        })
+    }
+}
+
+zalo_redact::redacted_debug!(
+    enum BackupRequest {
+        ImportZalo,
+        Export,
+        Restore,
+    }
+);
+
 /// What a finished job says, in words the dialog translates.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum BackupOutcome {
     /// `messages` messages in `conversations` conversations were imported.
     Imported {
@@ -31,6 +53,8 @@ pub enum BackupOutcome {
     Exported,
     /// The archive was restored; zalor must restart to use it.
     Restored,
+    /// The archive has a password and none or a wrong one was given.
+    WrongPassword,
     /// The backup is not a ZDB4.0 file, or the key is wrong.
     WrongKeyOrFile,
     /// The backup decrypted but holds no messages zalor can read.
@@ -38,6 +62,18 @@ pub enum BackupOutcome {
     /// An I/O or format problem, with the technical detail.
     Failed(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum BackupOutcome {
+        WrongPassword,
+        Imported,
+        Exported,
+        Restored,
+        WrongKeyOrFile,
+        NothingFound,
+        Failed,
+    }
+);
 
 /// What the app is doing for the backup page.
 #[derive(Clone, Debug, Default, PartialEq)]

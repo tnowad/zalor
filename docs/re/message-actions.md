@@ -87,8 +87,8 @@ bundle builds it in a different module].
 This is **not** a recall: recall is `message/undo` / `group/undomsg` (`unverified.rs`), removes
 the message for everyone and leaves a notice. A delete with `onlyMe` 0 is the official
 "delete for everyone" for group admins; the bundle's cache code treats it as an *edit* of the
-cached message to a deleted type (`MSG_DEL_EVERYONE`, `uidSenderDel`). zalor only sends
-`onlyMe` 1.
+cached message to a deleted type (`MSG_DEL_EVERYONE`, `uidSenderDel`). zalor sends `onlyMe` 0
+only for that admin deletion (`recall::admin_deletable`), `onlyMe` 1 otherwise.
 
 Realtime (other devices): the delete arrives as a **chat message** with `msgType` `chat.delete`
 (command 521/522 in the message list, not a control `act`; the phone sync carries the same type as
@@ -283,8 +283,8 @@ Bundle offsets are into `compact-app-pc.6ed8ac72dac5ca3df561.js`. **Nothing sent
 | Several: `{chat}/api/message/multi_undo` 12115 `{toid,msgs}`, `{group}/api/group/multi_undomsg` 12116 `{grid,msgs}`, `msgs[]` = `{cliMsgId (fresh), cliMsgIdUndo, globalMsgId}` | `undoMultiMessage` 15595619, `MultiRecall.recall` 3320300 |
 | Errors: code 211 -> `STR_ERR_UNDO_211`; other code -> `STR_ERR_UNDO_UNSUCCESS (code)`; offline -> `STR_CHECK_NET` | `_recallMessage` 5341500 |
 | Own side placeholder `STR_UNDO_MSG` "Message recalled" / "Tin nhắn đã được thu hồi" | lang files |
-| Groups: no admin condition for recalling your own message. Admin removal of others' messages is `canDFE` (creator, or admin vs. non-admin non-creator sender; flag `enable_DFE_admin`) via `deletemsg` `onlyMe` 0. **Not implemented.** | 21949873 |
-| E2EE chats use `/api/e2ee/pc/message/undo` 16007 etc. **Not implemented**; zalor reports a failure | `undoE2eeMessage` |
+| Groups: no admin condition for recalling your own message. Admin removal of others' messages is `canDFE` (creator, or admin vs. non-admin non-creator sender; flag `enable_DFE_admin`) via `deletemsg` `onlyMe` 0, within `expire_time_DFE_admin` (default 1800 s). Implemented; the flag is left to the server. | 21949873 |
+| E2EE chats use `/api/e2ee/pc/message/undo` 16007, `multi_undo` 16008, `group/undoMsg` 16107, `group/multiUndoMsg` 16108, and for deletes `delete` 16009, `deleteconver` 16010, `group/deleteMsg` 16109, `group/deleteConv` 16110: the plain params on the E2EE host, `destType` 3 added to the 1-1 forms. Implemented (`api::e2ee::e2ee_action`). The `cliMsgId` of our own encrypted sends is kept until zalor exits | `undoE2eeMessage`, `deleteOneOneE2eeMessageV2` |
 
 Selection mode (`SelectMessage`, chat list at 656300 and 579300): bar buttons Share
 (`STR_FORWARD`; enabled only when every selected message can be shared), Recall (enabled when

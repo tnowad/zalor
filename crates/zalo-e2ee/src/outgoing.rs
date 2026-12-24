@@ -101,7 +101,7 @@ pub fn sticker(
 }
 
 /// The quoted message of a 1-1 reply.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct QuoteFields {
     /// The quoted text (or a non-text message's summary).
     pub msg: String,
@@ -116,6 +116,8 @@ pub struct QuoteFields {
     pub msg_type: i64,
     pub ts: i64,
 }
+
+zalo_redact::redacted_debug!(struct QuoteFields { msg_type, ts });
 
 /// A 1-1 reply (`/api/e2ee/pc/message/quote`), for one device. Fields encrypted in PC's order
 /// `[text, qmsg, qmsgAttach, styles, ownerDName, owner global id]`; keys
@@ -167,7 +169,7 @@ pub fn quote(
 }
 
 /// An uploaded E2EE photo: the URLs carry `?e2esession=<key>`.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PhotoFields {
     pub photo_id: String,
     pub client_id: i64,
@@ -179,6 +181,8 @@ pub struct PhotoFields {
     pub normal_url: String,
     pub hd_url: String,
 }
+
+zalo_redact::redacted_debug!(struct PhotoFields { client_id, width, height });
 
 impl PhotoFields {
     /// `prmE2EE` (`sendMsgPhotoAsync`): the photo's params, with the keyed URLs.
@@ -225,7 +229,7 @@ pub fn photo(
 }
 
 /// An uploaded E2EE file.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FileFields {
     pub file_id: String,
     pub client_id: i64,
@@ -236,6 +240,8 @@ pub struct FileFields {
     /// MD5 of the plaintext, hex.
     pub checksum: String,
 }
+
+zalo_redact::redacted_debug!(struct FileFields { client_id, size });
 
 impl FileFields {
     /// `prmE2EE` (`_sendMsgFileAsync`).
@@ -299,6 +305,127 @@ pub fn group_text(
     Ok(e)
 }
 
+/// A mention in a group entry: `uid` is replaced by the member's *global* id, encrypted
+/// (`sendMentionMessage`, `getGlobalId`).
+#[derive(Clone, PartialEq, Eq)]
+pub struct GroupMention {
+    pub pos: u32,
+    pub len: u32,
+    /// 0 a member, 1 `@All`.
+    pub kind: i64,
+    pub global_id: String,
+}
+
+zalo_redact::redacted_debug!(struct GroupMention { pos, len, kind });
+
+/// `mentionInfo`: `[{pos, len, type, gUid}]`, each `gUid` encrypted.
+fn mention_info(
+    enc: &mut dyn FnMut(&[u8]) -> Result<String>,
+    mentions: &[GroupMention],
+) -> Result<String> {
+    let mut out = Vec::with_capacity(mentions.len());
+    for m in mentions {
+        let gid = enc_str(enc, &m.global_id)?;
+        out.push(format!(
+            r#"{{"pos":{},"len":{},"type":{},"gUid":{}}}"#,
+            m.pos,
+            m.len,
+            m.kind,
+            Value::String(gid)
+        ));
+    }
+    Ok(format!("[{}]", out.join(",")))
+}
+
+/// A group text with mentions (`/api/e2ee/pc/group/mention`): `message, mentionInfo,
+/// visibility, textProperties?, grid, clientId, e2eeExt, ttl`. Encrypted in PC's order: the
+/// text, the styles, then each mention's id.
+pub fn group_mention(
+    enc: &mut dyn FnMut(&[u8]) -> Result<String>,
+    text: &str,
+    styles: Option<&str>,
+    mentions: &[GroupMention],
+    grid: &str,
+    client_id: i64,
+) -> Result<Entry> {
+    let message = enc(text.as_bytes())?;
+    let props = enc_str(enc, styles.unwrap_or(""))?;
+    let info = mention_info(enc, mentions)?;
+    let mut e = Entry::new();
+    e.push("message", message)
+        .push("mentionInfo", info)
+        .push("visibility", 0);
+    if !props.is_empty() {
+        e.push("textProperties", props);
+    }
+    e.push("grid", grid).push("clientId", client_id);
+    e.group_tail();
+    Ok(e)
+}
+
+/// A group sticker (`/api/e2ee/pc/group/sticker`): the three encrypted numbers, `clientId,
+/// visibility, grid, e2eeExt, ttl`.
+pub fn group_sticker(
+    enc: &mut dyn FnMut(&[u8]) -> Result<String>,
+    id: i64,
+    cate_id: i64,
+    kind: i64,
+    grid: &str,
+    client_id: i64,
+) -> Result<Entry> {
+    let mut e = sticker(enc, id, cate_id, kind, client_id)?;
+    e.push("visibility", 0).push("grid", grid);
+    e.group_tail();
+    Ok(e)
+}
+
+/// A group reply (`/api/e2ee/pc/group/quote`). Encrypted in PC's order `[text, qmsg,
+/// qmsgAttach, styles, ownerDName, owner global id, mention ids…]`.
+pub fn group_quote(
+    enc: &mut dyn FnMut(&[u8]) -> Result<String>,
+    text: &str,
+    styles: Option<&str>,
+    q: &QuoteFields,
+    mentions: &[GroupMention],
+    grid: &str,
+    client_id: i64,
+) -> Result<Entry> {
+    let message = enc_str(enc, text)?;
+    let qmsg = enc_str(enc, &q.msg)?;
+    let attach = enc_str(enc, &q.attach)?;
+    let props = enc_str(enc, styles.unwrap_or(""))?;
+    let owner_name = enc_str(enc, &q.owner_name)?;
+    let owner = enc_str(enc, &q.owner_global_id)?;
+    let info = (!mentions.is_empty())
+        .then(|| mention_info(enc, mentions))
+        .transpose()?;
+    let mut e = Entry::new();
+    e.push("grid", grid)
+        .push("clientId", client_id)
+        .push("message", message)
+        .push("qmsgOwner", owner)
+        .push("qmsgOwnerDName", owner_name)
+        .push("qmsgId", q.msg_id.as_str())
+        .push("qmsgCliId", q.cli_msg_id.as_str())
+        .push("qmsgType", q.msg_type)
+        .push("qmsg", qmsg)
+        .push("qmsgTS", q.ts)
+        .push("qmsgTs", q.ts)
+        .push("visibility", 0);
+    if !props.is_empty() {
+        e.push("textProperties", props);
+    }
+    if !attach.is_empty() {
+        e.push("qmsgAttach", attach);
+    }
+    if let Some(info) = info {
+        e.push("mentionInfo", info);
+    }
+    e.push("qmsgTTL", 0);
+    e.group_tail();
+    Ok(e)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -352,6 +479,36 @@ mod tests {
         assert!(json.contains(r#""hdUrl":"https://f/h.jpg?e2esession=E(K2)""#));
         assert!(json.contains(r#""desc":"""#));
         assert_eq!(list_params(&[e.clone(), e]).matches("photoId").count(), 2);
+    }
+
+    #[test]
+    fn group_mentions_replies_and_stickers_encrypt_every_id() {
+        let mentions = [GroupMention {
+            pos: 0,
+            len: 3,
+            kind: 0,
+            global_id: "g7".into(),
+        }];
+        let m = group_mention(&mut fake, "@An hi", None, &mentions, "123", 8).unwrap();
+        assert_eq!(
+            m.get("mentionInfo").and_then(Value::as_str),
+            Some(r#"[{"pos":0,"len":3,"type":0,"gUid":"E(g7)"}]"#)
+        );
+        assert_eq!(m.get("message"), Some(&Value::from("E(@An hi)")));
+        let q = QuoteFields {
+            msg: "orig".into(),
+            owner_global_id: "g1".into(),
+            msg_id: "5".into(),
+            cli_msg_id: "77".into(),
+            ..QuoteFields::default()
+        };
+        let e = group_quote(&mut fake, "re", None, &q, &[], "123", 8).unwrap();
+        assert_eq!(e.get("qmsgOwner"), Some(&Value::from("E(g1)")));
+        assert_eq!(e.get("qmsg"), Some(&Value::from("E(orig)")));
+        assert!(e.get("toId").is_none() && e.get("mentionInfo").is_none());
+        let s = group_sticker(&mut |_: &[u8]| Ok("x".to_owned()), 65, 1, 7, "123", 3).unwrap();
+        assert_eq!(s.get("stickerId"), Some(&Value::from("x")));
+        assert_eq!(s.get("grid"), Some(&Value::from("123")));
     }
 
     #[test]

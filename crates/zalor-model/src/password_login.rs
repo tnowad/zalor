@@ -16,7 +16,7 @@ impl std::fmt::Debug for Secret {
 }
 
 /// [`Command::Password`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PasswordCommand {
     /// Fetch a (new) captcha.
     Captcha,
@@ -38,6 +38,16 @@ pub enum PasswordCommand {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum PasswordCommand {
+        Captcha,
+        SendCode,
+        CheckCode,
+        NewPassword,
+    },
+    nested { SignIn }
+);
+
 /// The page of the password recovery.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ResetStep {
@@ -46,7 +56,7 @@ pub enum ResetStep {
     NewPassword,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SignIn {
     pub phone: String,
     /// Country code of the number (`VN`).
@@ -59,7 +69,11 @@ pub struct SignIn {
     pub answer: Option<(Vec<String>, SecurityQuestion)>,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct SignIn {}
+);
+
+#[derive(Clone, PartialEq, Eq)]
 pub struct Choice {
     pub title: String,
     pub value: String,
@@ -67,7 +81,11 @@ pub struct Choice {
     pub thumb: String,
 }
 
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct Choice {}
+);
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SecurityQuestion {
     pub content: String,
     pub choices: Vec<Choice>,
@@ -78,8 +96,10 @@ pub struct SecurityQuestion {
     pub captcha_cert: String,
 }
 
+zalo_redact::redacted_debug!(struct SecurityQuestion { question_type, answer_type });
+
 /// [`crate::ClientEvent::Password`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum PasswordEvent {
     Captcha {
         png: Vec<u8>,
@@ -94,8 +114,18 @@ pub enum PasswordEvent {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum PasswordEvent {
+        Captcha,
+        CodeSent,
+        CodeAccepted,
+        Failed,
+    },
+    nested { Question }
+);
+
 /// The open form.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PasswordForm {
     /// The captcha picture (PNG) and its token.
     pub captcha: Option<(Vec<u8>, String)>,
@@ -108,6 +138,8 @@ pub struct PasswordForm {
     /// Set while recovering a forgotten password.
     pub reset: Option<ResetStep>,
 }
+
+zalo_redact::redacted_debug!(struct PasswordForm { generation, busy });
 
 impl State {
     /// The phone-and-password form, when it is open.

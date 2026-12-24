@@ -13,6 +13,9 @@ use crate::{modal, theme};
 pub struct LinkDialog {
     pub conv: ConvId,
     copied: bool,
+    /// The QR code of the link it was drawn from, once asked for.
+    qr: Option<(String, egui::TextureHandle, egui::ColorImage)>,
+    show_qr: bool,
 }
 
 impl LinkDialog {
@@ -20,6 +23,8 @@ impl LinkDialog {
         Self {
             conv,
             copied: false,
+            qr: None,
+            show_qr: false,
         }
     }
 
@@ -48,9 +53,9 @@ impl LinkDialog {
         let conv = self.conv.clone();
         ui.add_space(12.0);
         error_line(ui, error);
-        pad(ui, |ui| {
-            ui.set_max_width(ui.available_width() - 16.0);
-            match (info.is_some_and(|i| i.loaded), link) {
+        egui::Frame::new()
+            .inner_margin(egui::Margin::symmetric(16, 0))
+            .show(ui, |ui| match (info.is_some_and(|i| i.loaded), link) {
                 (false, None) => {
                     ui.weak(t("common.loading"));
                 }
@@ -64,8 +69,7 @@ impl LinkDialog {
                 _ => {
                     ui.label(RichText::new(t("gadmin.link_off")).color(p.text_secondary));
                 }
-            }
-        });
+            });
         ui.add_space(8.0);
         if let Some(url) = link.filter(|l| l.enabled).and_then(|l| l.url.as_deref()) {
             pad(ui, |ui| {
@@ -95,6 +99,7 @@ impl LinkDialog {
                     out.close = true;
                 }
             });
+            self.qr_section(ui, url);
             if self.copied {
                 pad(ui, |ui| {
                     ui.label(RichText::new(t("gadmin.copied")).color(p.primary));
@@ -136,6 +141,61 @@ impl LinkDialog {
         }
         ui.add_space(12.0);
     }
+}
+
+impl LinkDialog {
+    /// The toggle for the QR code, and the code while it is shown.
+    fn qr_section(&mut self, ui: &mut Ui, url: &str) {
+        pad(ui, |ui| {
+            let toggle = if self.show_qr {
+                "gadmin.hide_qr"
+            } else {
+                "gadmin.show_qr"
+            };
+            if ui.button(t(toggle)).clicked() {
+                self.show_qr = !self.show_qr;
+            }
+        });
+        if self.show_qr {
+            self.qr_code(ui, url);
+        }
+    }
+
+    /// The link as a QR code to scan, with a button that copies the picture.
+    fn qr_code(&mut self, ui: &mut Ui, url: &str) {
+        if self.qr.as_ref().is_none_or(|(of, ..)| of != url) {
+            self.qr = qr_image(url).map(|image| {
+                let texture = ui.ctx().load_texture(
+                    "group-link-qr",
+                    image.clone(),
+                    egui::TextureOptions::NEAREST,
+                );
+                (url.to_owned(), texture, image)
+            });
+        }
+        let Some((_, texture, image)) = &self.qr else {
+            return;
+        };
+        ui.vertical_centered(|ui| {
+            ui.add(egui::Image::new(texture).fit_to_exact_size(egui::vec2(220.0, 220.0)));
+            if ui.button(t("gadmin.copy_qr")).clicked() {
+                ui.ctx().copy_image(image.clone());
+                self.copied = true;
+            }
+        });
+    }
+}
+
+/// `url` as a QR picture, or `None` when it is too long for one.
+fn qr_image(url: &str) -> Option<egui::ColorImage> {
+    let code = qrcode::QrCode::new(url.as_bytes()).ok()?;
+    let size = code.width();
+    let dark = code
+        .to_colors()
+        .into_iter()
+        .map(|c| c == qrcode::Color::Dark)
+        .collect();
+    crate::qr::to_color_image(&zalor_model::QrImage::Modules { size, dark }).ok()
 }
 
 /// "Join a group by link".
@@ -263,4 +323,17 @@ fn pad(ui: &mut Ui, body: impl FnOnce(&mut Ui)) {
         ui.add_space(16.0);
         body(ui);
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_group_link_becomes_a_square_picture() {
+        let image = qr_image("https://zalo.me/g/abcdef123").unwrap();
+        assert_eq!(image.size[0], image.size[1]);
+        assert!(image.pixels.contains(&egui::Color32::BLACK));
+        assert_eq!(qr_image(&"x".repeat(5_000)), None);
+    }
 }

@@ -105,7 +105,8 @@ fn a_request_arrives_is_accepted_and_clears_the_badge() {
     assert_eq!(
         cmd,
         Some(Command::Contacts(ContactsCommand::Accept {
-            user: user.clone()
+            user: user.clone(),
+            hide_activities: false,
         }))
     );
     assert!(s.contacts().is_busy(&user));
@@ -362,6 +363,7 @@ fn details_are_asked_once() {
                 relation: Relation::Friend,
                 loaded: true,
                 official: None,
+                ..Details::default()
             },
         },
     );
@@ -467,4 +469,16 @@ fn a_friend_without_a_chat_can_be_labelled() {
     let conv = direct_conv_id(&UserId::new("7"));
     assert!(s.assign_label(&conv, Some(1)).is_some());
     assert_eq!(s.label_of(&conv).map(|l| l.id), Some(1));
+}
+
+#[test]
+fn a_passed_birthday_counts_back_across_the_new_year() {
+    let b = Birthday::parse("30/12/1990", 0).unwrap();
+    assert_eq!(b.days_since(Date::new(2027, 1, 2)), 3);
+    assert_eq!(b.days_since(Date::new(2026, 12, 31)), 1);
+    assert_eq!(
+        b.days_since(Date::new(2026, 12, 30)),
+        365,
+        "today is upcoming, not past"
+    );
 }

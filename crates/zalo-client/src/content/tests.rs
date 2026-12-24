@@ -883,3 +883,41 @@ fn a_sticker_set_card_names_its_pack_and_a_folder_is_marked() {
     );
     assert!(matches!(content(&folder), Content::File(f) if f.folder));
 }
+
+/// Types only the phone sends: shown when they carry what is needed, else named.
+#[test]
+fn phone_only_types() {
+    let memo = web("chat.video.memo", json!({"href": "https://v.test/m.mp4"}));
+    assert!(matches!(content(&memo), Content::Video(_)));
+    let live = web(
+        "chat.video.live.msg",
+        json!({"params": "{\"streamUrlPlayback\":\"https://live.test/p.m3u8\"}"}),
+    );
+    assert!(matches!(content(&live), Content::Link(l) if l.title == LIVE_VIDEO_LABEL));
+    // Not a web address: never offered to the browser.
+    let odd = web(
+        "chat.video.live.msg",
+        json!({"params": "{\"streamUrlPlayback\":\"file:///etc/passwd\"}"}),
+    );
+    assert!(matches!(content(&odd), Content::Unsupported { .. }));
+    let here = web(
+        "chat.livelocation",
+        json!({"params": "{\"lat\":21.0,\"long\":105.8}"}),
+    );
+    assert!(matches!(content(&here), Content::Location(l) if l.label == LIVE_LOCATION_LABEL));
+    for kind in [
+        "chat.video.memo",
+        "chat.video.live.msg",
+        "chat.livelocation",
+        "chat.sync.theme",
+    ] {
+        let empty = web(kind, json!({"title": "x", "params": "{}"}));
+        assert_eq!(
+            content(&empty),
+            Content::Unsupported {
+                msg_type: kind.into()
+            },
+            "{kind}"
+        );
+    }
+}

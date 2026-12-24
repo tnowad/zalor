@@ -10,6 +10,7 @@
 //! (`[patch.crates-io]`), for its Vietnamese IME patches and its windowless root, which is what
 //! lets the window close to the tray on Wayland.
 
+mod account_security_ui;
 mod activation;
 mod app;
 pub mod app_lock_ui;
@@ -25,9 +26,13 @@ mod call_bar;
 pub mod call_devices_ui;
 mod call_problem;
 mod call_text;
+mod card_actions;
+mod catalog_ui;
 mod chat_bg;
 mod chat_list;
 mod chat_list_menu;
+mod chat_prefs;
+mod chat_select;
 mod clock;
 mod composer;
 mod contacts;
@@ -38,8 +43,12 @@ mod emoji_art;
 mod emoji_data;
 mod emoji_picker;
 pub mod expired_ui;
+mod extra_notices;
+mod favorites;
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
+#[cfg(not(target_arch = "wasm32"))]
+pub use files::uri::path_from_uri;
 pub mod fonts;
 mod forward_dialog;
 mod frame_stats;
@@ -53,6 +62,7 @@ pub mod i18n;
 pub mod icons;
 mod image_viewer;
 mod info_panel;
+mod jump_buttons;
 mod last_pos;
 mod layout;
 mod lifecycle;
@@ -70,9 +80,13 @@ mod model;
 mod msg_dialogs;
 mod msg_menu;
 mod msg_select;
+mod speech_ui;
+pub use chat_prefs::ChatPrefs;
 pub use msg_menu::set_double_click_reply;
 mod multi_actions;
 pub mod mute;
+mod muted_callers_ui;
+mod my_docs_picker;
 mod my_docs_ui;
 mod my_profile_ui;
 mod new_group;
@@ -87,7 +101,9 @@ mod presence;
 mod privacy_ui;
 #[cfg(test)]
 mod privacy_ui_tests;
+mod profile_media_ui;
 mod qr;
+mod qr_scan;
 mod rail;
 mod reactions;
 mod recent_panel;
@@ -100,7 +116,9 @@ mod search_filter_ui;
 mod search_panel;
 mod seen_dialog;
 mod send_to;
+mod settings_search;
 mod settings_ui;
+mod sharing_ui;
 mod shell;
 pub mod shortcuts;
 #[cfg(test)]
@@ -108,6 +126,7 @@ mod snapshot_tests;
 mod special_chat;
 mod starred_list;
 mod sticker_pack_dialog;
+mod sticker_store_dialog;
 pub(crate) mod sticker_view;
 mod storage_job;
 mod storage_ui;
@@ -124,6 +143,7 @@ mod tools_menu;
 mod transfer_tests;
 mod transfer_ui;
 mod translate_ui;
+mod undo_delete;
 mod urgency_ui;
 mod vanish_ui;
 #[cfg(test)]
@@ -141,19 +161,21 @@ mod widget_card;
 mod widgets;
 mod window_state;
 mod wiring;
+pub mod zalo_icons;
 
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
-pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
+pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;
-pub use model::{ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
-pub use mute::{MuteChoice, MuteList};
+pub use model::{CallTone, ModelCore, ModelOptions, ModelThread, NoticeSink, Pump, SharedModel};
+pub use mute::{ExceptionList, MuteChoice, MuteExceptions, MuteList, exceptions_of};
 pub use shell::{
-    CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, ShellRequest, ShellSender,
-    ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
+    CallNotice, Desktop, DesktopHooks, LaunchIntent, MessageNotice, NoticeKind, ShellRequest,
+    ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
+pub use speech_ui::Speech;
 pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
 pub use template_card::GREET_URL;
 pub use window_state::WindowState;
@@ -166,7 +188,7 @@ use eframe::RootViewportMode;
 /// The error [`launch`] returns when the window cannot be created.
 pub type LaunchError = eframe::Error;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub struct LaunchOptions {
     /// Wayland app id / X11 WM class, matching the `.desktop` file.
     pub app_id: String,
@@ -178,6 +200,8 @@ pub struct LaunchOptions {
     /// The start guard found a previous crash (or `--safe-mode`): prefer a software adapter.
     pub safe_mode: bool,
 }
+
+zalo_redact::redacted_debug!(struct LaunchOptions { safe_mode });
 
 impl Default for LaunchOptions {
     fn default() -> Self {
@@ -305,6 +329,9 @@ fn build_app(
     prefs: UiPrefs,
     desktop: Option<Desktop>,
 ) -> UiApp {
+    // Zalo's own icons, when the user has extracted them (`zalor icons extract`).
+    #[cfg(not(target_arch = "wasm32"))]
+    zalo_icons::attach_user_set(&cc.egui_ctx);
     fonts::install(&cc.egui_ctx);
     // Segoe UI, the official client's face, when the system has it (never bundled). There is no
     // system font scan on the web.

@@ -1,7 +1,7 @@
 //! Picking a time for reminders and poll deadlines, the way PC's chips work: "In 15 minutes",
 //! "In 30 minutes" (the default), "9:00 tomorrow" or "Other" (a typed date and time).
 
-use crate::i18n::t;
+use crate::i18n::{t, tf};
 use chrono::{Datelike, Duration, Local, NaiveDate, NaiveDateTime, NaiveTime, TimeZone};
 use egui::{RichText, Ui};
 use zalor_model::Timestamp;
@@ -16,17 +16,20 @@ pub enum Quick {
     In30,
     TomorrowNine,
     Other,
+    /// Reminders only, as Zalo Android offers them.
+    In60,
+    LaterToday,
 }
 
 impl Quick {
-    const ALL: [Self; 4] = [Self::In15, Self::In30, Self::TomorrowNine, Self::Other];
-
     pub(super) fn label(self) -> &'static str {
         match self {
             Self::In15 => t("tools.in_15"),
             Self::In30 => t("tools.in_30"),
             Self::TomorrowNine => t("tools.tomorrow_9"),
             Self::Other => t("tools.other"),
+            Self::In60 => t("tools.in_60"),
+            Self::LaterToday => t("tools.later_today"),
         }
     }
 }
@@ -92,14 +95,24 @@ impl TimeInput {
                 let nine = (today + Duration::days(1)).and_hms_opt(9, 0, 0)?;
                 from_local(nine)
             }
+            Quick::In60 => Some(Timestamp(now.millis() + 60 * 60_000)),
+            Quick::LaterToday => later_today(local(now.millis())?).and_then(from_local),
             Quick::Other => from_local(parse(&self.date, &self.time)?),
         }
     }
 
     /// The chips, then the date and time fields for "Other".
     pub fn show(&mut self, ui: &mut Ui, id: &str) {
+        let chips = [
+            Quick::In15,
+            Quick::In30,
+            Quick::In60,
+            Quick::LaterToday,
+            Quick::TomorrowNine,
+            Quick::Other,
+        ];
         ui.horizontal_wrapped(|ui| {
-            for q in Quick::ALL {
+            for q in chips {
                 if ui.selectable_label(self.quick == q, q.label()).clicked() {
                     self.quick = q;
                 }
@@ -126,6 +139,27 @@ impl TimeInput {
             });
         }
     }
+}
+
+/// 18:00 today, or three hours from now once that is less than an hour away.
+fn later_today(now: NaiveDateTime) -> Option<NaiveDateTime> {
+    let evening = now.date().and_hms_opt(18, 0, 0)?;
+    Some(if now + Duration::hours(1) <= evening {
+        evening
+    } else {
+        now + Duration::hours(3)
+    })
+}
+
+/// Says that times are local when the zone is not Vietnam's (UTC+7), where Zalo's users are.
+pub fn zone_note(offset_s: i32) -> Option<String> {
+    if offset_s == 7 * 3600 {
+        return None;
+    }
+    let sign = if offset_s < 0 { '-' } else { '+' };
+    let minutes = offset_s.unsigned_abs() / 60;
+    let zone = format!("UTC{sign}{:02}:{:02}", minutes / 60, minutes % 60);
+    Some(tf("tools.zone_note", &[("zone", &zone)]))
 }
 
 /// The month `delta` months from `(year, month)`.

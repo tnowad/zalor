@@ -15,10 +15,14 @@ use crate::hosts::DomainType;
 use crate::http::{ClientInfo, Method};
 
 /// Ask for the text of the voice message at `url`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VoiceToText {
     pub url: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct VoiceToText {}
+);
 
 /// The answer: the request the later control names.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
@@ -40,7 +44,7 @@ impl ApiCall for VoiceToText {
 }
 
 /// The `data` of a `convert_finish` control.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VoiceTextResult {
     pub request_id: String,
     /// 0 is success.
@@ -49,6 +53,8 @@ pub struct VoiceTextResult {
     /// The server cut a long message's text short (`has_more`).
     pub truncated: bool,
 }
+
+zalo_redact::redacted_debug!(struct VoiceTextResult { error, truncated });
 
 /// Reads a `convert_finish` control's data; `None` without a `req_id` and `err`.
 pub fn parse_voice_text_result(data: &Value) -> Option<VoiceTextResult> {

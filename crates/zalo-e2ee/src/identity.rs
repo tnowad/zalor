@@ -115,7 +115,7 @@ impl std::fmt::Debug for StoredKeyPair {
 }
 
 /// The signed prekey.
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 pub struct SignedPreKey {
     pub id: u32,
     pub pair: StoredKeyPair,
@@ -124,6 +124,8 @@ pub struct SignedPreKey {
     /// Creation time (ms).
     pub ts: i64,
 }
+
+zalo_redact::redacted_debug!(struct SignedPreKey { id, ts });
 
 /// One one-time prekey.
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -392,7 +394,7 @@ pub fn zalo_pc_identity(uid: &str, device: u32) -> KeyPair {
 }
 
 /// A peer device's prekey bundle (one item of a 541 `GET_BUNDLE` answer).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PreKeyBundle {
     pub device_id: u32,
     /// `iKey.id`.
@@ -408,6 +410,8 @@ pub struct PreKeyBundle {
     /// `opKeys[0]`, when the server had one left.
     pub prekey: Option<(u32, PublicKey)>,
 }
+
+zalo_redact::redacted_debug!(struct PreKeyBundle { device_id, registration_id });
 
 impl PreKeyBundle {
     /// Whether the signed prekey carries the identity's signature.

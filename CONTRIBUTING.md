@@ -55,6 +55,12 @@ Beyond that:
   `cargo test -p zalor-ui --release perf_ -- --include-ignored --nocapture`.
   CI runs it with `--ignored`.
 
+## Keep contents out of logs
+
+A type that holds message text, a name, a phone number or a secret does not derive `Debug`; it
+lists what may be printed with `zalo_redact::redacted_debug!`. Do not format such a string into
+a log, error or panic message, and run serde errors over such data through `zalo_redact::scrub`.
+
 ## Ported code needs attribution
 
 Code ported from another project keeps its origin visible:

@@ -15,10 +15,44 @@ use crate::ids::ConvId;
 /// Photos, files, videos and voice messages up to this size are downloaded ahead of time when
 /// auto-download is on (`STR_FILES_CONF_SEC_AUTO_DOWNLOAD_ENABLE`: "under 30MB"; the bundle's
 /// `predownload_max_file_size` is 31457280).
+pub const AUTO_DOWNLOAD_SIZES_MB: [u32; 3] = [10, 30, 100];
+/// Android's rule: chats with one person and groups of at most this many members.
+pub const AUTO_DOWNLOAD_GROUP_MEMBERS: i64 = 20;
+/// The default size limit.
 pub const AUTO_DOWNLOAD_MAX_BYTES: u64 = 30 * 1024 * 1024;
 
 /// File types that are never downloaded ahead of time (`new_zrf.blacklist_file_extensions`).
 pub const AUTO_DOWNLOAD_SKIPPED: &[&str] = &["zip"];
+
+/// A character that reorders the text around it, so `fdp.exe` can read as `exe.pdf`.
+fn bidi(c: char) -> bool {
+    matches!(c, '\u{200e}' | '\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+}
+
+/// The file name a received file is saved and opened under. A sender picks `name`, so it must
+/// stay one path component and mean the same to the file system as to [`extension_of`]:
+/// separators, reserved and bidirectional-override characters are replaced, leading and
+/// trailing dots and spaces dropped (Windows drops trailing ones, turning `a.exe.` into
+/// `a.exe`), and the length capped.
+pub fn disk_name(name: &str) -> String {
+    let edge = |c: char| c == '.' || c.is_whitespace();
+    let cleaned: String = name
+        .chars()
+        .map(|c| match c {
+            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' => '_',
+            c if c.is_control() || bidi(c) => '_',
+            c => c,
+        })
+        .collect();
+    let capped: String = cleaned.trim_matches(edge).chars().take(150).collect();
+    // The cap can leave a dot or a space at the end again.
+    let capped = capped.trim_end_matches(edge);
+    if capped.is_empty() {
+        "download".to_owned()
+    } else {
+        capped.to_owned()
+    }
+}
 
 /// The lower-case extension of `name` without the dot; empty when there is none.
 pub fn extension_of(name: &str) -> String {
@@ -29,7 +63,7 @@ pub fn extension_of(name: &str) -> String {
 }
 
 /// What opening a file should do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum OpenCheck {
     /// Open it.
     Open,
@@ -38,23 +72,38 @@ pub enum OpenCheck {
     Confirm { ext: String },
 }
 
+zalo_redact::redacted_debug!(
+    enum OpenCheck {
+        Open,
+        Confirm,
+    }
+);
+
 /// The "Files" preferences of Settings, kept per installation in `settings.json`.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FilePrefs {
-    /// Download photos, files, videos and voice messages under 30 MB when they arrive
+    /// Download files and voice messages under [`Self::auto_download_max_mb`] when they arrive
     /// (`z_file_enable_auto_download`, on by default).
     pub auto_download: bool,
+    /// Videos too (Android's "Videos" choice); off by default.
+    pub auto_download_videos: bool,
+    /// The largest size downloaded ahead, in MiB (one of [`AUTO_DOWNLOAD_SIZES_MB`]).
+    pub auto_download_max_mb: u32,
     /// "Save file in folder": where "Save" puts files. `None` is the system's downloads folder.
     pub save_dir: Option<String>,
     /// Extensions the user chose to always open (`z_file_white_list`), lower case, no dot.
     pub trusted_extensions: Vec<String>,
 }
 
+zalo_redact::redacted_debug!(struct FilePrefs { auto_download, auto_download_videos, auto_download_max_mb });
+
 impl Default for FilePrefs {
     fn default() -> Self {
         Self {
             auto_download: true,
+            auto_download_videos: false,
+            auto_download_max_mb: 30,
             save_dir: None,
             trusted_extensions: Vec::new(),
         }
@@ -62,17 +111,22 @@ impl Default for FilePrefs {
 }
 
 impl FilePrefs {
+    /// The size limit in bytes.
+    pub fn auto_download_max_bytes(&self) -> u64 {
+        u64::from(self.auto_download_max_mb) * 1024 * 1024
+    }
+
     /// Whether an incoming attachment is downloaded ahead of time. An unknown size (0) only
     /// counts for pictures and voice messages, which are small.
     pub fn should_auto_download(&self, kind: &AttachmentKind, name: &str, size: u64) -> bool {
-        if !self.auto_download || size > AUTO_DOWNLOAD_MAX_BYTES {
+        if !self.auto_download || size > self.auto_download_max_bytes() {
             return false;
         }
         match kind {
             AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } | AttachmentKind::Voice => {
                 true
             }
-            AttachmentKind::Video { .. } => size > 0,
+            AttachmentKind::Video { .. } => self.auto_download_videos && size > 0,
             AttachmentKind::File => {
                 size > 0 && !AUTO_DOWNLOAD_SKIPPED.contains(&extension_of(name).as_str())
             }
@@ -82,7 +136,8 @@ impl FilePrefs {
     /// What opening the file `name` should do: no extension, a safe one or a trusted one opens;
     /// anything else asks.
     pub fn open_check(&self, name: &str) -> OpenCheck {
-        let ext = extension_of(name);
+        // Of the name the file gets on disk, not the one the sender wrote.
+        let ext = extension_of(&disk_name(name));
         if ext.is_empty() || file_types::is_safe(&ext) || self.is_trusted(&ext) {
             OpenCheck::Open
         } else {
@@ -139,6 +194,60 @@ impl ConvFilter {
     }
 }
 
+/// The kinds of downloaded media the clean-up page tells apart.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum MediaType {
+    /// Pictures and GIFs.
+    Photos,
+    Videos,
+    Files,
+    Voice,
+}
+
+impl MediaType {
+    pub const ALL: [Self; 4] = [Self::Photos, Self::Videos, Self::Files, Self::Voice];
+}
+
+impl From<AttachmentKind> for MediaType {
+    fn from(kind: AttachmentKind) -> Self {
+        match kind {
+            AttachmentKind::Image { .. } | AttachmentKind::Gif { .. } => Self::Photos,
+            AttachmentKind::Video { .. } => Self::Videos,
+            AttachmentKind::Voice => Self::Voice,
+            AttachmentKind::File => Self::Files,
+        }
+    }
+}
+
+/// The size limits of the "larger than" review list, in MiB; 0 lists everything.
+pub const ITEM_SIZES_MB: [u32; 4] = [0, 10, 30, 100];
+
+/// One downloaded file on this computer.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct MediaItem {
+    /// What it was downloaded from; names it in a delete job.
+    pub url: String,
+    pub conv: ConvId,
+    pub media: MediaType,
+    /// Its file name on disk.
+    pub name: String,
+    pub size: u64,
+}
+
+/// The disk zalor's data is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DiskSpace {
+    pub free: u64,
+    pub total: u64,
+}
+
+impl DiskSpace {
+    /// Under 1 GiB or under a twentieth of the disk is left.
+    pub fn is_low(self) -> bool {
+        self.free < 1024 * 1024 * 1024 || self.free.saturating_mul(20) < self.total
+    }
+}
+
 /// The downloaded media of one conversation on this computer, in bytes.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ConvUsage {
@@ -153,6 +262,15 @@ pub struct ConvUsage {
 impl ConvUsage {
     pub fn total(&self) -> u64 {
         self.photos + self.videos + self.files + self.voice
+    }
+
+    pub fn bytes(&self, media: MediaType) -> u64 {
+        match media {
+            MediaType::Photos => self.photos,
+            MediaType::Videos => self.videos,
+            MediaType::Files => self.files,
+            MediaType::Voice => self.voice,
+        }
     }
 }
 
@@ -176,6 +294,10 @@ pub struct StorageReport {
     pub other_account_count: usize,
     /// Per conversation, the largest first.
     pub conversations: Vec<ConvUsage>,
+    /// The files those bytes are in, the largest first.
+    pub items: Vec<MediaItem>,
+    /// `None` where the system does not say.
+    pub disk: Option<DiskSpace>,
 }
 
 impl StorageReport {
@@ -186,12 +308,22 @@ impl StorageReport {
 }
 
 /// The clean-up page's list: the filter, the search box and the ticked conversations.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct CleanupView {
     pub filter: ConvFilter,
     pub query: String,
     selected: Vec<ConvId>,
+    /// The media types the user unticked.
+    skipped: Vec<MediaType>,
+    /// The "larger than" limit of the item list, in MiB.
+    pub min_mb: u32,
+    /// Ticked items of the item list, by URL.
+    ticked: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct CleanupView {}
+);
 
 impl CleanupView {
     /// The conversations to list: the filter and the name search applied (`name` maps a
@@ -207,11 +339,15 @@ impl CleanupView {
         let mut shown: Vec<&ConvUsage> = report
             .conversations
             .iter()
-            .filter(|c| c.total() > 0 && !hidden(&c.conv))
+            .filter(|c| self.bytes_of(c) > 0 && !hidden(&c.conv))
             .filter(|c| self.filter.admits(c.kind.unwrap_or(ConvKind::Person)))
             .filter(|c| query.is_empty() || name(&c.conv).to_lowercase().contains(&query))
             .collect();
-        shown.sort_by(|a, b| b.total().cmp(&a.total()).then_with(|| a.conv.cmp(&b.conv)));
+        shown.sort_by(|a, b| {
+            self.bytes_of(b)
+                .cmp(&self.bytes_of(a))
+                .then_with(|| a.conv.cmp(&b.conv))
+        });
         shown
     }
 
@@ -251,8 +387,74 @@ impl CleanupView {
             .conversations
             .iter()
             .filter(|c| self.is_selected(&c.conv))
-            .map(ConvUsage::total)
+            .map(|c| self.bytes_of(c))
             .sum()
+    }
+
+    pub fn includes(&self, media: MediaType) -> bool {
+        !self.skipped.contains(&media)
+    }
+
+    pub fn set_includes(&mut self, media: MediaType, on: bool) {
+        self.skipped.retain(|m| *m != media);
+        if !on {
+            self.skipped.push(media);
+        }
+    }
+
+    /// The chosen media types.
+    pub fn types(&self) -> Vec<MediaType> {
+        MediaType::ALL
+            .into_iter()
+            .filter(|m| self.includes(*m))
+            .collect()
+    }
+
+    /// What `usage` holds of the chosen types.
+    pub fn bytes_of(&self, usage: &ConvUsage) -> u64 {
+        self.types().into_iter().map(|m| usage.bytes(m)).sum()
+    }
+
+    /// The item list: chosen types, at least `min_mb`, file or chat name matching the search.
+    pub fn items<'a>(
+        &self,
+        report: &'a StorageReport,
+        name: impl Fn(&ConvId) -> String,
+        hidden: impl Fn(&ConvId) -> bool,
+    ) -> Vec<&'a MediaItem> {
+        let query = self.query.trim().to_lowercase();
+        let min = u64::from(self.min_mb) * 1024 * 1024;
+        report
+            .items
+            .iter()
+            .filter(|i| self.includes(i.media) && i.size >= min && !hidden(&i.conv))
+            .filter(|i| {
+                query.is_empty()
+                    || i.name.to_lowercase().contains(&query)
+                    || name(&i.conv).to_lowercase().contains(&query)
+            })
+            .collect()
+    }
+
+    pub fn is_ticked(&self, url: &str) -> bool {
+        self.ticked.iter().any(|t| t == url)
+    }
+
+    pub fn tick(&mut self, url: &str, on: bool) {
+        self.ticked.retain(|t| t != url);
+        if on {
+            self.ticked.push(url.to_owned());
+        }
+    }
+
+    /// The ticked items that `shown` lists: what a delete covers, so nothing filtered out of
+    /// sight is deleted.
+    pub fn ticked_in(&self, shown: &[&MediaItem]) -> (Vec<String>, u64) {
+        let picked = shown.iter().filter(|i| self.is_ticked(&i.url));
+        (
+            picked.clone().map(|i| i.url.clone()).collect(),
+            picked.map(|i| i.size).sum(),
+        )
     }
 
     /// Forgets ticks of conversations that are gone from `report` (after a clean-up or a rescan).
@@ -263,6 +465,8 @@ impl CleanupView {
                 .iter()
                 .any(|c| &c.conv == s && c.total() > 0)
         });
+        self.ticked
+            .retain(|t| report.items.iter().any(|i| &i.url == t));
     }
 }
 
@@ -303,6 +507,28 @@ mod tests {
     }
 
     #[test]
+    fn a_crafted_name_cannot_slip_past_the_open_question() {
+        let prefs = FilePrefs::default();
+        let long = format!("{}.exe.pdf", "a".repeat(146));
+        for name in [
+            "evil.exe.",
+            "evil.exe . .",
+            long.as_str(),
+            "x.py",
+            "add.xll",
+        ] {
+            assert!(
+                matches!(prefs.open_check(name), OpenCheck::Confirm { .. }),
+                "{name}"
+            );
+        }
+        assert_eq!(disk_name("../../evil.exe."), "_.._evil.exe");
+        assert_eq!(disk_name("fdp\u{202e}.exe"), "fdp_.exe");
+        assert_eq!(disk_name(&long), format!("{}.exe", "a".repeat(146)));
+        assert_eq!(disk_name(" .. "), "download");
+    }
+
+    #[test]
     fn the_safe_list_is_sorted_for_the_binary_search() {
         assert!(file_types::SAFE_EXTENSIONS.windows(2).all(|w| w[0] < w[1]));
         assert!(file_types::is_safe("pdf") && file_types::is_safe("docx"));
@@ -340,6 +566,14 @@ mod tests {
             "v",
             0
         ));
+        let video = AttachmentKind::Video {
+            width: 1,
+            height: 1,
+        };
+        assert!(!p.should_auto_download(&video, "v", 10), "videos are off");
+        p.auto_download_videos = true;
+        p.auto_download_max_mb = 100;
+        assert!(p.should_auto_download(&video, "v", AUTO_DOWNLOAD_MAX_BYTES + 1));
         p.auto_download = false;
         assert!(!p.should_auto_download(&photo(), "a.jpg", 10));
     }
@@ -445,6 +679,50 @@ mod tests {
         v.toggle(&ConvId::new("gone"));
         v.retain_known(&r);
         assert!(v.selected().is_empty());
+    }
+
+    #[test]
+    fn types_and_sizes_narrow_the_clean_up() {
+        let mut r = report();
+        let item = |url: &str, media, size| MediaItem {
+            url: url.into(),
+            conv: ConvId::new("u:4"),
+            media,
+            name: url.into(),
+            size,
+        };
+        r.items = vec![
+            item("big.pdf", MediaType::Files, 40 * 1024 * 1024),
+            item("a.jpg", MediaType::Photos, 7),
+        ];
+        let mut v = CleanupView::default();
+        v.set_includes(MediaType::Photos, false);
+        let shown = v.visible(&r, names, |_| false);
+        assert_eq!(shown.len(), 2, "only chats with files are left");
+        assert_eq!(v.bytes_of(shown[0]), 100);
+        v.set_includes(MediaType::Photos, true);
+        v.min_mb = 30;
+        let items = v.items(&r, names, |_| false);
+        assert_eq!(items.len(), 1);
+        v.tick("big.pdf", true);
+        v.tick("a.jpg", true);
+        let (urls, bytes) = v.ticked_in(&items);
+        assert_eq!(urls, ["big.pdf"], "a hidden tick is not deleted");
+        assert_eq!(bytes, 40 * 1024 * 1024);
+        assert!(
+            DiskSpace {
+                free: 5,
+                total: 100
+            }
+            .is_low()
+        );
+        assert!(
+            !DiskSpace {
+                free: 50 << 30,
+                total: 100 << 30
+            }
+            .is_low()
+        );
     }
 
     #[test]

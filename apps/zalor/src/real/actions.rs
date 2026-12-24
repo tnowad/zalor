@@ -13,6 +13,7 @@
 use std::sync::Arc;
 
 use zalo_client::Transport;
+use zalo_client::api::e2ee::{E2eeAction, e2ee_action};
 use zalo_client::api::message_actions::{
     DeleteGroupMessage, DeleteTarget, DeleteUserMessage, ForwardGroups, ForwardItem, ForwardTarget,
     ForwardUsers, InviteMembers, MultiUndoGroup, MultiUndoUser, RecallTarget, forward_item,
@@ -33,16 +34,18 @@ pub fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: Command) {
             msg,
             targets,
             note,
+            drop_caption,
         } => {
-            tokio::spawn(forward(live, conv, msg, targets, note));
+            tokio::spawn(forward(live, conv, msg, targets, note, drop_caption));
         }
         Command::ForwardMany {
             conv,
             msgs,
             targets,
             note,
+            drop_caption,
         } => {
-            tokio::spawn(forward_many(live, conv, msgs, targets, note));
+            tokio::spawn(forward_many(live, conv, msgs, targets, note, drop_caption));
         }
         Command::Recall { conv, msgs } => {
             tokio::spawn(recall(live, conv, msgs));
@@ -106,8 +109,9 @@ async fn forward<T: Transport + 'static>(
     msg: MsgId,
     targets: Vec<ConvId>,
     note: Option<String>,
+    drop_caption: bool,
 ) {
-    let (sent, failed) = forward_one(&live, &conv, &msg, targets).await;
+    let (sent, failed) = forward_one(&live, &conv, &msg, targets, drop_caption).await;
     if let Some(note) = note {
         for c in &sent {
             send_note(&live, c, &note).await;
@@ -125,11 +129,12 @@ async fn forward_many<T: Transport + 'static>(
     msgs: Vec<MsgId>,
     targets: Vec<ConvId>,
     note: Option<String>,
+    drop_caption: bool,
 ) {
     let mut sent: Vec<ConvId> = Vec::new();
     let mut failed: Vec<(ConvId, String)> = Vec::new();
     for msg in &msgs {
-        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone()).await;
+        let (ok, bad) = forward_one(&live, &conv, msg, targets.clone(), drop_caption).await;
         for c in ok {
             if !sent.contains(&c) {
                 sent.push(c);
@@ -156,6 +161,7 @@ async fn forward_one<T: Transport + 'static>(
     conv: &ConvId,
     msg: &MsgId,
     targets: Vec<ConvId>,
+    drop_caption: bool,
 ) -> (Vec<ConvId>, Vec<(ConvId, String)>) {
     let source = live
         .known()
@@ -166,6 +172,7 @@ async fn forward_one<T: Transport + 'static>(
         });
     let item = source.as_ref().map_err(Clone::clone).and_then(item_of);
     let item = match item {
+        Ok(item) if drop_caption => item.without_caption(),
         Ok(item) => item,
         Err(reason) => {
             return (
@@ -339,8 +346,22 @@ pub(super) fn recall_call(
     })
 }
 
-/// A recall (`docs/re/message-actions.md` section 7). Unverified on the wire. E2EE chats use
-/// other endpoints (`undoE2eeMessage`, `/api/e2ee/pc/message/undo`), which are not mapped.
+/// Sends a recall or delete: to the E2EE host when `conv` is encrypted (`e2ee_action`), else
+/// to the plain one.
+pub(super) async fn send_action<T: Transport + 'static, C: E2eeAction>(
+    live: &Live<T>,
+    conv: &ConvId,
+    call: &C,
+) -> zalo_client::Result<()> {
+    if super::e2ee::is_e2ee_chat(live, conv) {
+        let request = e2ee_action(call, live.api.info());
+        live.api.call(&request, &live.codec).await.map(drop)
+    } else {
+        live.api.call_api_raw(call, &live.codec).await.map(drop)
+    }
+}
+
+/// A recall (`docs/re/message-actions.md` section 7). Unverified on the wire.
 async fn recall<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msgs: Vec<MsgId>) {
     let fail = |code: Option<i64>, reason: String| ClientEvent::RecallFailed {
         conv: conv.clone(),
@@ -351,16 +372,17 @@ async fn recall<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msgs: 
         live.emit(fail(None, "unknown conversation".into()));
         return;
     };
-    if super::e2ee::is_e2ee_chat(&live, &conv) {
-        live.emit(fail(
-            None,
-            "recalling in an end-to-end encrypted chat is not supported yet".into(),
-        ));
-        return;
-    }
     let mut targets = Vec::new();
     for msg in &msgs {
-        let Some(m) = live.known().get(&conv, msg.as_str()).cloned() else {
+        let known = live
+            .known()
+            .get(&conv, msg.as_str())
+            .map(|m| (m.msg_id.to_string(), m.cli_msg_id.to_string()));
+        let sent = || {
+            let client = live.e2ee.sent_client_id(msg.as_str())?;
+            Some((msg.as_str().to_owned(), client.to_string()))
+        };
+        let Some(target) = known.or_else(sent) else {
             live.emit(fail(
                 None,
                 "the message's details are not loaded; reload the conversation and try again"
@@ -368,16 +390,16 @@ async fn recall<T: Transport + 'static>(live: Arc<Live<T>>, conv: ConvId, msgs: 
             ));
             return;
         };
-        targets.push((m.msg_id.to_string(), m.cli_msg_id.to_string()));
+        targets.push(target);
     }
     let Some(call) = recall_call(thread, id, &targets, map::now().millis()) else {
         return;
     };
     let result = match &call {
-        RecallCall::UserOne(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
-        RecallCall::GroupOne(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
-        RecallCall::UserMany(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
-        RecallCall::GroupMany(c) => live.api.call_api_raw(c, &live.codec).await.map(drop),
+        RecallCall::UserOne(c) => send_action(&live, &conv, c).await,
+        RecallCall::GroupOne(c) => send_action(&live, &conv, c).await,
+        RecallCall::UserMany(c) => send_action(&live, &conv, c).await,
+        RecallCall::GroupMany(c) => send_action(&live, &conv, c).await,
     };
     match result {
         // The server also pushes the recall to every device; applying it here is idempotent.
@@ -414,34 +436,47 @@ async fn delete<T: Transport + 'static>(
         live.emit(fail("unknown conversation".into()));
         return;
     };
-    let Some(m) = live.known().get(&conv, msg.as_str()).cloned() else {
+    let known = live.known().get(&conv, msg.as_str()).map(|m| {
+        let owner = match m.uid_from.as_str() {
+            "" | "0" => live.uid.clone(),
+            other => other.to_owned(),
+        };
+        (m.cli_msg_id.to_string(), m.msg_id.to_string(), owner)
+    });
+    let sent = || {
+        let client = live.e2ee.sent_client_id(msg.as_str())?;
+        Some((
+            client.to_string(),
+            msg.as_str().to_owned(),
+            live.uid.clone(),
+        ))
+    };
+    let Some((cli_msg_id, global_msg_id, owner)) = known.or_else(sent) else {
         live.emit(fail(
             "the message's details are not loaded; reload the conversation and try again".into(),
         ));
         return;
     };
-    let owner = match m.uid_from.as_str() {
-        "" | "0" => live.uid.clone(),
-        other => other.to_owned(),
-    };
     let target = DeleteTarget {
-        cli_msg_id: m.cli_msg_id.to_string(),
-        global_msg_id: m.msg_id.to_string(),
+        cli_msg_id,
+        global_msg_id,
         owner_id: owner,
         dest_id: id.to_owned(),
     };
     let result = match thread {
         ThreadKind::Group => {
             let call = DeleteGroupMessage::new(id, vec![target], only_me);
-            live.api.call_api_raw(&call, &live.codec).await.map(drop)
+            send_action(&live, &conv, &call).await
         }
         ThreadKind::User => {
             let call = DeleteUserMessage::new(id, vec![target], only_me);
-            live.api.call_api_raw(&call, &live.codec).await.map(drop)
+            send_action(&live, &conv, &call).await
         }
     };
     match result {
-        Ok(()) => live.emit(ClientEvent::MessageDeleted { conv, msg }),
+        Ok(()) if only_me => live.emit(ClientEvent::MessageDeleted { conv, msg }),
+        // Deleted for everyone: the line stays, as other devices show it (`remote_delete.rs`).
+        Ok(()) => live.emit(ClientEvent::MessageRecalled { conv, msg }),
         Err(e) => live.emit(fail(format!("Could not delete the message: {e}"))),
     }
 }

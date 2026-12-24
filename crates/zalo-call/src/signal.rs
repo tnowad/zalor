@@ -295,7 +295,7 @@ impl Toggle {
 /// Field names follow the web bundle's API wrappers. Ids: `*_id` strings are
 /// Zalo user ids (18-19 digits); `call_id` is the caller's random id, which
 /// must stay below 2^31 (the server answers 114 "invalid parameters" above).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum OutgoingSignal {
     /// 401: `{calleeId, callId, codec, typeRequest, imei}`.
@@ -361,6 +361,12 @@ pub enum OutgoingSignal {
         mic_muted: Toggle,
         data: String,
     },
+    /// 411 `holdreq` / 413 `unholdreq`: the bundle's wrappers send `{toId}` only.
+    Hold {
+        to_id: String,
+        call_id: u32,
+        on: bool,
+    },
     /// 12064: `{uidTo, callId, status}`.
     ShareScreen {
         uid_to: String,
@@ -368,6 +374,22 @@ pub enum OutgoingSignal {
         sharing: bool,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum OutgoingSignal {
+        RequestCall,
+        Request,
+        RingRing,
+        Answer,
+        AnswerAck,
+        Cancel,
+        EndCall,
+        LogEndCall,
+        Conf,
+        Hold,
+        ShareScreen,
+    }
+);
 
 /// `logdata` of [`OutgoingSignal::LogEndCall`], as the native engine fills it.
 pub fn log_data(rx_packets: u64, tx_packets: u64) -> String {
@@ -395,6 +417,8 @@ impl OutgoingSignal {
             Self::LogEndCall { .. } => SignalCommand::LogEndCall,
             Self::Conf { .. } => SignalCommand::Conf,
             Self::ShareScreen { .. } => SignalCommand::ShareScreen,
+            Self::Hold { on: true, .. } => SignalCommand::HoldRequest,
+            Self::Hold { on: false, .. } => SignalCommand::UnholdRequest,
         }
     }
 
@@ -409,7 +433,8 @@ impl OutgoingSignal {
             | Self::EndCall { call_id, .. }
             | Self::LogEndCall { call_id, .. }
             | Self::Conf { call_id, .. }
-            | Self::ShareScreen { call_id, .. } => *call_id,
+            | Self::ShareScreen { call_id, .. }
+            | Self::Hold { call_id, .. } => *call_id,
         }
     }
 
@@ -525,6 +550,7 @@ impl OutgoingSignal {
                 .put("isOnCam", cam_on.code())
                 .put("isOnMic", mic_muted.code())
                 .put("data", data.as_str()),
+            Self::Hold { to_id, .. } => Ordered::new().put("toId", to_id.as_str()),
             Self::ShareScreen {
                 uid_to,
                 call_id,
@@ -611,10 +637,12 @@ impl OutgoingSignal {
                 call_id: id("callId")?,
                 sharing: int("status")? != 0,
             },
-            SignalCommand::HoldRequest
-            | SignalCommand::HoldResponse
-            | SignalCommand::UnholdRequest
-            | SignalCommand::UnholdResponse => {
+            SignalCommand::HoldRequest | SignalCommand::UnholdRequest => Self::Hold {
+                to_id: s("toId")?,
+                call_id: 0,
+                on: command == SignalCommand::HoldRequest,
+            },
+            SignalCommand::HoldResponse | SignalCommand::UnholdResponse => {
                 return Err(SignalError::UnknownCommand(command.code()));
             }
         })
@@ -625,13 +653,17 @@ impl OutgoingSignal {
 /// in `requestcall`'s `servers[]`, `rtp` / `rtcp` in `extendData.serverAddr[]`,
 /// `rtpAddress` / `rtcpAddress` in the incoming `request`. Addresses are
 /// `"ip:port"` (UDP; port 4200 in captures).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct RelayServer {
     pub rtp_addr: String,
     pub rtcp_addr: String,
     pub rtp_ipv6: String,
     pub rtcp_ipv6: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct RelayServer {}
+);
 
 impl RelayServer {
     pub(crate) fn from_map(m: &Map<String, Value>) -> Self {
@@ -672,7 +704,7 @@ pub fn parse_host_port(s: &str) -> Option<SocketAddr> {
 /// The answer to 401 `requestcall` (`recvSignal 401` data): the relay servers
 /// to try, the session (whose first 30 bytes are the SRTP master key and salt)
 /// and the media UIDs.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct RequestCallResponse {
     /// `status`; non-zero (or no servers) means the call cannot be made.
     pub status: i64,
@@ -686,6 +718,8 @@ pub struct RequestCallResponse {
     /// `zrtc_config`: media tuning (`srtpMode`, `minAudioDelayMs`, ...), kept raw.
     pub zrtc_config: Value,
 }
+
+zalo_redact::redacted_debug!(struct RequestCallResponse { status, from_uid, to_uid });
 
 impl RequestCallResponse {
     pub fn parse(data: &Value) -> Result<Self, SignalError> {
@@ -731,16 +765,18 @@ impl RequestCallResponse {
 
 /// A P2P candidate of `extendData.p2p[]`: `type` 0 a local address, 1 the
 /// public address the relay saw.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct P2pCandidate {
     pub ip: String,
     pub port: u16,
     pub kind: i64,
 }
 
+zalo_redact::redacted_debug!(struct P2pCandidate { port, kind });
+
 /// `extendData`: the media capabilities each side sends in 416 / 402 and
 /// receives in the `request` control. `JsonCpp` text on the wire.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct ExtendData {
     pub kind: CallKind,
     pub server_addr: Vec<RelayServer>,
@@ -748,6 +784,10 @@ pub struct ExtendData {
     /// Every other key (`gccMode`, `srtpMode`, `sP2P`, ...), as sent.
     pub other: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct ExtendData {}
+);
 
 impl ExtendData {
     /// The keys and values the native engine sends (captured from `ZaloCall`):
@@ -849,7 +889,7 @@ impl ExtendData {
 }
 
 /// An incoming 1-1 call (control `request`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct IncomingCall {
     pub call_id: u32,
     /// `uidN`: the caller's Zalo id.
@@ -873,6 +913,8 @@ pub struct IncomingCall {
     pub extend_data: ExtendData,
     pub zrtc_config: Value,
 }
+
+zalo_redact::redacted_debug!(struct IncomingCall { call_id, caller_uid, callee_uid });
 
 impl IncomingCall {
     pub fn kind(&self) -> CallKind {
@@ -953,12 +995,14 @@ pub enum PeerMedia {
     Camera { on: bool },
     /// `mute_audio`: `params.type` 1 muted.
     Mic { muted: bool },
+    /// The peer put the call on hold. The control's name on the PC session was not seen.
+    Hold { on: bool },
     /// `share_screen`: assumed 1 sharing (not captured).
     Screen { sharing: bool },
 }
 
 /// One `voip` control.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum CallControl {
     /// `request`: someone calls us.
@@ -998,6 +1042,19 @@ pub enum CallControl {
         data: Value,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum CallControl {
+        RingRing,
+        Answer,
+        AnswerAck,
+        Ended,
+        PeerMedia,
+        Group,
+        Other,
+    },
+    nested { Request }
+);
 
 /// A `voip` control with its timestamp.
 #[derive(Debug, Clone, PartialEq)]
@@ -1070,6 +1127,12 @@ impl VoipControl {
                     },
                 }
             }
+            "holdreq" | "unholdreq" => CallControl::PeerMedia {
+                call_id,
+                change: PeerMedia::Hold {
+                    on: !act.starts_with("un"),
+                },
+            },
             a if a.starts_with("group_") => CallControl::Group {
                 act: a.to_owned(),
                 data: data.clone(),
@@ -1106,6 +1169,8 @@ impl VoipControl {
             CallControl::Ended { call_id, reason } => (reason.act(), id_data(*call_id)),
             CallControl::PeerMedia { call_id, change } => {
                 let (act, t) = match change {
+                    PeerMedia::Hold { on: true } => ("holdreq", true),
+                    PeerMedia::Hold { on: false } => ("unholdreq", false),
                     PeerMedia::Camera { on } => ("onoff_camera", *on),
                     PeerMedia::Mic { muted } => ("mute_audio", *muted),
                     PeerMedia::Screen { sharing } => ("share_screen", *sharing),

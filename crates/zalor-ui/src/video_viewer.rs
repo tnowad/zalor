@@ -26,13 +26,20 @@ use crate::image_viewer::{BUTTON, button, id};
 use crate::{icons, theme};
 
 /// What the overlay asks the app to do.
-#[derive(Clone, Debug, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum VideoAction {
     /// Send this command (the download, again).
     Command(Box<Command>),
     /// Download the video and open it with the system's app.
     OpenExternally { url: String, name: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum VideoAction {
+        OpenExternally,
+    },
+    nested { Command }
+);
 
 /// How far the arrow keys seek.
 const SKIP_MS: u64 = 5_000;
@@ -527,11 +534,14 @@ pub fn show(ctx: &Context, state: &mut State) -> Option<VideoAction> {
             if next_button(icons::X, t("viewer.close"), "video-close") {
                 closed = true;
             }
-            if next_button(
-                icons::ARROW_SQUARE_OUT,
-                t("video.open_system"),
-                "video-external",
-            ) {
+            // Block sharing: no hand-over to another program, which could save it.
+            if !state.active().is_some_and(|c| state.sharing_blocked(c))
+                && next_button(
+                    icons::ARROW_SQUARE_OUT,
+                    t("video.open_system"),
+                    "video-external",
+                )
+            {
                 action = Some(VideoAction::OpenExternally {
                     url: s.url.clone(),
                     name: s.name.clone(),

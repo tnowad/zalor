@@ -52,7 +52,7 @@ pub enum NoticeKind {
 }
 
 /// A received message that mentions the account.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct MentionNotice {
     pub conv: ConvId,
     pub server_id: MsgId,
@@ -65,8 +65,10 @@ pub struct MentionNotice {
     pub unread: bool,
 }
 
+zalo_redact::redacted_debug!(struct MentionNotice { conv, server_id, sender, ts, unread });
+
 /// An own message somebody reacted to.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct ReactionNotice {
     pub conv: ConvId,
     pub server_id: MsgId,
@@ -80,6 +82,8 @@ pub struct ReactionNotice {
     pub updated: Timestamp,
     pub unread: bool,
 }
+
+zalo_redact::redacted_debug!(struct ReactionNotice { conv, server_id, ts, reactor, updated, unread });
 
 /// Whether `body` mentions the account (`me`) or `@All`, and which of them. The own uid wins
 /// over `@All` (`_labelForFocusedMsg`: `mentions.find(uid === me)` first).

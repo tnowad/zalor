@@ -19,11 +19,17 @@ pub trait ScreenCapture: Send + Sync {
 }
 
 /// All monitors through `xcap`, stitched at their desktop positions.
-#[cfg(all(feature = "screenshot", not(target_arch = "wasm32")))]
+#[cfg(all(
+    feature = "screenshot",
+    not(any(target_arch = "wasm32", target_os = "android"))
+))]
 #[derive(Debug, Default, Clone, Copy)]
 pub struct XcapCapture;
 
-#[cfg(all(feature = "screenshot", not(target_arch = "wasm32")))]
+#[cfg(all(
+    feature = "screenshot",
+    not(any(target_arch = "wasm32", target_os = "android"))
+))]
 impl ScreenCapture for XcapCapture {
     fn capture(&self) -> Result<RgbaImage, String> {
         // Wayland first: the portal already returns the whole desktop, so its image needs no
@@ -105,11 +111,17 @@ impl ScreenCapture for NoCapture {
 
 /// The capture backend of this build.
 pub fn default_capture() -> Box<dyn ScreenCapture> {
-    #[cfg(all(feature = "screenshot", not(target_arch = "wasm32")))]
+    #[cfg(all(
+        feature = "screenshot",
+        not(any(target_arch = "wasm32", target_os = "android"))
+    ))]
     {
         Box::new(XcapCapture)
     }
-    #[cfg(not(all(feature = "screenshot", not(target_arch = "wasm32"))))]
+    #[cfg(not(all(
+        feature = "screenshot",
+        not(any(target_arch = "wasm32", target_os = "android"))
+    )))]
     {
         Box::new(NoCapture)
     }

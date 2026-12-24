@@ -7,14 +7,14 @@
 //! - Widgets: the widget's own fallback text and its action buttons.
 //! - Anything else: the generic card, picture, title, text, the link's host and buttons.
 //!
-//! Every part with a web link opens it on click; parts and buttons for phone-only actions are
-//! drawn but do nothing. Layout happens once per row width ([`layout`]), painting from it.
+//! Every part with a web link opens it on click, and known `action.*` parts run in the app
+//! ([`crate::card_actions`]); the rest are drawn but do nothing. Layout happens once per row width ([`layout`]), painting from it.
 
 use std::sync::Arc;
 
 use egui::text::LayoutJob;
 use egui::{Color32, CornerRadius, Galley, Painter, Pos2, Rect, Stroke, Ui, Vec2, vec2};
-use zalor_model::{State, Template, TemplateKind};
+use zalor_model::{CardAction, State, Template, TemplateKind};
 
 use crate::theme::{self, Palette};
 use crate::{avatar, icons, media};
@@ -28,7 +28,7 @@ const GAP: f32 = 6.0;
 const AVATAR: f32 = 64.0;
 
 /// One drawn piece, in card coordinates.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 enum Part {
     Picture { rect: Rect, url: String },
     Avatar { center: Pos2, url: String },
@@ -37,13 +37,35 @@ enum Part {
     Button { rect: Rect, galley: Arc<Galley> },
 }
 
+zalo_redact::redacted_debug!(
+    enum Part {
+        Picture,
+        Avatar,
+        Text,
+        Divider,
+        Button,
+    }
+);
+
+/// What a click on a part of a card does.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Target {
+    Url(String),
+    Action(CardAction),
+}
+
+fn target(url: Option<&String>, action: Option<&CardAction>) -> Option<Target> {
+    url.map(|u| Target::Url(u.clone()))
+        .or_else(|| action.map(|a| Target::Action(a.clone())))
+}
+
 /// A measured template card.
 #[derive(Clone, Debug)]
 pub(crate) struct TemplateLayout {
     pub size: Vec2,
     parts: Vec<Part>,
     /// Click targets, in card coordinates.
-    links: Vec<(Rect, String)>,
+    links: Vec<(Rect, Target)>,
     /// A widget's downloaded layout ([`crate::widget_card`]), drawn at the card's top.
     widget: Option<crate::widget_card::Laid>,
 }
@@ -86,20 +108,17 @@ struct Builder<'a> {
     w: f32,
     y: f32,
     parts: Vec<Part>,
-    links: Vec<(Rect, String)>,
+    links: Vec<(Rect, Target)>,
     widget: Option<crate::widget_card::Laid>,
 }
 
 impl Builder<'_> {
-    fn picture(&mut self, url: &str, height: f32, link: Option<&String>) {
+    fn picture(&mut self, url: &str, height: f32) {
         let rect = Rect::from_min_size(Pos2::new(0.0, self.y), vec2(self.w, height));
         self.parts.push(Part::Picture {
             rect,
             url: url.to_owned(),
         });
-        if let Some(l) = link {
-            self.links.push((rect, l.clone()));
-        }
         self.y += height + GAP;
     }
 
@@ -141,7 +160,8 @@ impl Builder<'_> {
     fn buttons(&mut self, t: &Template) {
         for b in &t.buttons {
             self.y += 4.0;
-            let color = if b.url.is_some() {
+            let target = target(b.url.as_ref(), b.action.as_ref());
+            let color = if target.is_some() {
                 self.p.primary
             } else {
                 self.p.text
@@ -157,8 +177,8 @@ impl Builder<'_> {
                 continue;
             };
             let rect = Rect::from_min_size(Pos2::new(0.0, self.y), vec2(self.w, BUTTON_H));
-            if let Some(url) = &b.url {
-                self.links.push((rect, url.clone()));
+            if let Some(target) = target {
+                self.links.push((rect, target));
             }
             self.parts.push(Part::Button { rect, galley: g });
             self.y += BUTTON_H;
@@ -204,7 +224,7 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
                     } else {
                         0.52
                     };
-                    b.picture(url, (width * ratio).min(BANNER_MAX).round(), None);
+                    b.picture(url, (width * ratio).min(BANNER_MAX).round());
                 }
                 b.title(&h.title, 3);
                 b.body(&h.description, 8);
@@ -221,9 +241,9 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
                     );
                     b.line(0.0, g);
                 }
-                if let Some(url) = &h.url {
+                if let Some(target) = target(h.url.as_ref(), h.action.as_ref()) {
                     let rect = Rect::from_min_max(Pos2::new(0.0, start), Pos2::new(width, b.y));
-                    b.links.push((rect, url.clone()));
+                    b.links.push((rect, target));
                 }
             }
             for row in &t.rows {
@@ -263,9 +283,9 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
                     });
                 }
                 b.y = start + h + 2.0;
-                if let Some(url) = &row.url {
+                if let Some(target) = target(row.url.as_ref(), row.action.as_ref()) {
                     let rect = Rect::from_min_max(Pos2::new(0.0, start), Pos2::new(width, b.y));
-                    b.links.push((rect, url.clone()));
+                    b.links.push((rect, target));
                 }
             }
         }
@@ -273,7 +293,7 @@ pub(crate) fn layout(painter: &Painter, p: &Palette, t: &Template, width: f32) -
             if let Some(h) = header {
                 let banner = (width * 0.56).round();
                 if let Some(url) = &h.thumb_url {
-                    b.picture(url, banner, None);
+                    b.picture(url, banner);
                 }
                 if let Some(url) = &t.avatar_url {
                     let cy = if h.thumb_url.is_some() {
@@ -377,14 +397,19 @@ pub(crate) fn paint(
             }
         }
     }
-    if let Some((_, url)) = hovered {
+    if let Some((_, target)) = hovered {
         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);
         if response.clicked() {
-            if url == GREET_URL {
-                ui.ctx().data_mut(|d| d.insert_temp(greet_id(), true));
-                ui.ctx().request_repaint();
-            } else {
-                ui.ctx().open_url(egui::OpenUrl::new_tab(url));
+            match target {
+                Target::Url(url) if url == GREET_URL => {
+                    ui.ctx().data_mut(|d| d.insert_temp(greet_id(), true));
+                    ui.ctx().request_repaint();
+                }
+                Target::Url(url) => ui.ctx().open_url(egui::OpenUrl::new_tab(url)),
+                Target::Action(action) => {
+                    crate::card_actions::request(ui.ctx(), action.clone());
+                    ui.ctx().request_repaint();
+                }
             }
         }
     }

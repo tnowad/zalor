@@ -25,11 +25,15 @@ const SNIPPET_LEAD: usize = 24;
 const SNIPPET_LEN: usize = 90;
 
 /// A folded query: lowercase, no diacritics, split on spaces.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Query {
     folded: String,
     tokens: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Query {}
+);
 
 impl Query {
     /// `None` for a query with nothing to look for.
@@ -185,7 +189,7 @@ pub fn searchable_text(body: &MessageBody) -> Option<String> {
 }
 
 /// A person or a group found by name.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct NameHit {
     /// The conversation to open; `None` for a contact the account has not written to (opened
     /// with [`crate::State::open_direct`] through [`NameHit::user`]).
@@ -198,8 +202,10 @@ pub struct NameHit {
     pub score: u32,
 }
 
+zalo_redact::redacted_debug!(struct NameHit { conv, user, score });
+
 /// A message found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct MessageHit {
     pub conv: ConvId,
     pub conv_name: String,
@@ -217,13 +223,30 @@ pub struct MessageHit {
     pub file_name: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct MessageHit { conv, msg, sender, outgoing, ts, score });
+
 /// Everything a query found, best first within each group.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct SearchResults {
     pub contacts: Vec<NameHit>,
     pub groups: Vec<NameHit>,
     pub messages: Vec<MessageHit>,
+    /// How many messages matched in each conversation, most first (all of them, not only the
+    /// ones kept in [`Self::messages`]).
+    pub per_conv: Vec<ConvCount>,
 }
+
+/// A line of "Search in".
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ConvCount {
+    pub conv: ConvId,
+    pub name: String,
+    pub count: usize,
+}
+
+zalo_redact::redacted_debug!(
+    struct SearchResults {}
+);
 
 impl SearchResults {
     pub fn is_empty(&self) -> bool {
@@ -285,15 +308,19 @@ pub fn search_filtered(state: &State, raw: &str, filter: &Filter) -> SearchResul
     out.contacts.sort_by(by_score);
     out.groups.sort_by(by_score);
 
-    out.messages = message_hits(state, &q, filter);
+    (out.messages, out.per_conv) = message_hits(state, &q, filter);
     out
 }
 
-fn message_hits(state: &State, q: &Query, filter: &Filter) -> Vec<MessageHit> {
+fn message_hits(state: &State, q: &Query, filter: &Filter) -> (Vec<MessageHit>, Vec<ConvCount>) {
     let mut hits: Vec<MessageHit> = Vec::new();
     let mut push =
         |conv: &ConvId, conv_name: &str, id: MsgId, sender: &UserId, ts, body: &MessageBody| {
-            if body.is_notice() || !filter.allows(sender, ts) {
+            if body.is_notice()
+                || !filter.allows(sender, ts)
+                || !filter.allows_mentions(body)
+                || filter.conv.as_ref().is_some_and(|c| c != conv)
+            {
                 return;
             }
             let file_name = match body {
@@ -354,10 +381,22 @@ fn message_hits(state: &State, q: &Query, filter: &Filter) -> Vec<MessageHit> {
             push(&h.conv, name, m.server_id.clone(), &m.sender, m.ts, &m.body);
         }
     }
+    let mut counts: Vec<ConvCount> = Vec::new();
+    for h in &hits {
+        match counts.iter_mut().find(|c| c.conv == h.conv) {
+            Some(c) => c.count += 1,
+            None => counts.push(ConvCount {
+                conv: h.conv.clone(),
+                name: h.conv_name.clone(),
+                count: 1,
+            }),
+        }
+    }
+    counts.sort_by(|a, b| b.count.cmp(&a.count).then_with(|| a.name.cmp(&b.name)));
     // Best match first, then newest.
     hits.sort_by(|a, b| b.score.cmp(&a.score).then(b.ts.cmp(&a.ts)));
     hits.truncate(MAX_MESSAGE_HITS);
-    hits
+    (hits, counts)
 }
 
 /// A clipped one-line piece of `text` around the first match, and the matches inside it.

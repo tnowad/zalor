@@ -256,7 +256,7 @@ pub fn encode_twcc(
 }
 
 /// A parsed transport-cc feedback (`parseTwcc`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TwccFeedback {
     pub sender_ssrc: u32,
     pub media_ssrc: u32,
@@ -271,6 +271,8 @@ pub struct TwccFeedback {
     /// Receive deltas in 250 µs units, one per status 1 or 2.
     pub delta_q: Vec<i16>,
 }
+
+zalo_redact::redacted_debug!(struct TwccFeedback { sender_ssrc, media_ssrc, base, count, ref_units, fb_count });
 
 /// `parseTwcc`. The JS pushed `undefined` for a missing 1-byte delta and
 /// threw on a missing 2-byte one; both are [`RtcpError::Truncated`] here.
@@ -517,6 +519,38 @@ pub enum Feedback {
         media: u32,
         seqs: Vec<u16>,
     },
+}
+
+/// The loss share (of 256) a sender or receiver report of the compound gives about `ssrc`.
+pub fn reported_loss(buf: &[u8], ssrc: u32) -> Option<u8> {
+    let mut o = 0;
+    while o + 8 <= buf.len() && buf[o] >> 6 == 2 {
+        let len = (usize::from(be16(buf, o + 2)) + 1) * 4;
+        let pkt = buf.get(o..o + len)?;
+        // Sender reports carry 20 bytes of sender info before the blocks.
+        let start = match pkt[1] {
+            200 => Some(28),
+            201 => Some(8),
+            _ => None,
+        };
+        if let Some(start) = start {
+            let count = usize::from(pkt[0] & 0x1f);
+            for block in pkt
+                .get(start..)
+                .unwrap_or(&[])
+                .as_chunks::<24>()
+                .0
+                .iter()
+                .take(count)
+            {
+                if be32(block, 0) == ssrc {
+                    return Some(block[4]);
+                }
+            }
+        }
+        o += len;
+    }
+    None
 }
 
 /// The PLI, FIR and NACK messages of a compound RTCP packet (other types are skipped). Stops at
@@ -938,5 +972,21 @@ impl RtcpFeedback {
         }
         self.counters.pli += 1;
         Some(build_pli(self.local_ssrc, self.video.ssrc))
+    }
+}
+
+#[cfg(test)]
+mod loss_tests {
+    use super::*;
+
+    #[test]
+    fn a_receiver_report_about_us_is_read() {
+        // RR (PT 201), one block: ssrc 7, fraction lost 64.
+        let mut rr = vec![0x81, 201, 0, 7, 0, 0, 0, 9];
+        rr.extend([0, 0, 0, 7, 64]);
+        rr.extend([0; 19]);
+        assert_eq!(reported_loss(&rr, 7), Some(64));
+        assert_eq!(reported_loss(&rr, 8), None);
+        assert_eq!(reported_loss(&rr[..10], 7), None);
     }
 }

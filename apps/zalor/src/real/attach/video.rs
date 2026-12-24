@@ -84,7 +84,7 @@ async fn send_one<T: Transport + 'static>(
         // `send_one_file` words the refusal.
         return send_one_file(live, conv, item, cancel).await;
     }
-    let encrypted = super::super::e2ee::attach::peer(live, &dest).is_some();
+    let encrypted = super::super::e2ee::attach::encrypted(live, &dest);
     let prepared = if encrypted {
         Err("an encrypted chat".to_owned())
     } else {
@@ -96,7 +96,7 @@ async fn send_one<T: Transport + 'static>(
     let prepared = match prepared {
         Ok(p) => p,
         Err(why) => {
-            log::info!("{} is sent as a file: {why}", item.source.name());
+            log::info!("a video is sent as a file: {why}");
             return send_one_file(live, conv, item, cancel).await;
         }
     };

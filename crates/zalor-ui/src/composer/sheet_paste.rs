@@ -67,7 +67,7 @@ fn is_cells(text: &str) -> bool {
     text.contains('\t')
 }
 
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 fn system_picture() -> Option<Arc<ColorImage>> {
     let image = arboard::Clipboard::new().ok()?.get_image().ok()?;
     let size = [image.width, image.height];
@@ -75,7 +75,7 @@ fn system_picture() -> Option<Arc<ColorImage>> {
         .then(|| Arc::new(ColorImage::from_rgba_unmultiplied(size, &image.bytes)))
 }
 
-#[cfg(target_arch = "wasm32")]
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 fn system_picture() -> Option<Arc<ColorImage>> {
     None
 }

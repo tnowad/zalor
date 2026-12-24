@@ -44,10 +44,23 @@ pub struct Settings {
     pub notify_calls: bool,
     /// A message that mentions the account (or @All) in a muted group still notifies.
     pub notify_muted_mentions: bool,
+    /// What still notifies from muted conversations, where the user chose.
+    pub mute_exceptions: zalor_ui::ExceptionList,
+    /// People whose calls make no ringtone and no notification (conversation ids).
+    pub muted_callers: std::collections::BTreeSet<String>,
     /// No notifications during these hours.
     pub dnd: zalor_ui::DoNotDisturb,
     /// No message notifications while the desktop's own Do Not Disturb is on.
     pub follow_system_dnd: bool,
+    /// Notify about messages in 1-1 chats, and in groups.
+    pub notify_direct: bool,
+    pub notify_groups: bool,
+    /// With `show_preview`, the message text in 1-1 and in group notifications.
+    pub preview_direct: bool,
+    pub preview_groups: bool,
+    /// Notify about reactions to my messages, and friends' birthdays.
+    pub notify_reactions: bool,
+    pub notify_birthdays: bool,
     /// Do not disturb until this time (ms since the epoch), set from the tray: one hour, until
     /// tomorrow morning, or `mute::FOREVER` ("Mute all"). 0 is off.
     pub dnd_until_ms: i64,
@@ -73,12 +86,16 @@ pub struct Settings {
     pub double_click_reply: bool,
     /// `@` offers group members.
     pub suggest_mentions: bool,
+    /// Enter sends, HD photos, voice messages in sequence, voice to text.
+    pub chat: zalor_ui::ChatPrefs,
     /// The conversation's picture behind its messages.
     pub avatar_background: bool,
     /// The screenshot shortcuts.
     pub screenshot_keys: zalor_ui::screenshot_keys::ShotKeys,
     /// Conversations allowed to be translated by Zalo AI.
     pub translate_allowed: std::collections::BTreeSet<String>,
+    /// Conversations in the quick contacts strip.
+    pub favorites: std::collections::BTreeSet<String>,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -101,6 +118,9 @@ pub struct Settings {
     /// Where files are saved, auto-download and the extensions that open without asking
     /// (Settings → Data & storage).
     pub files: zalor_model::storage::FilePrefs,
+    /// The react button's default icon (empty: a like).
+    pub quick_reaction: String,
+    pub react_button: bool,
 }
 
 impl Settings {
@@ -128,6 +148,12 @@ impl Settings {
                 muted_mentions: self.notify_muted_mentions,
                 dnd: self.dnd,
                 follow_system_dnd: self.follow_system_dnd,
+                direct: self.notify_direct,
+                groups: self.notify_groups,
+                preview_direct: self.preview_direct,
+                preview_groups: self.preview_groups,
+                reactions: self.notify_reactions,
+                birthdays: self.notify_birthdays,
             },
             close_to_tray: self.close_to_tray,
             autostart: self.autostart,
@@ -141,10 +167,14 @@ impl Settings {
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
             suggest_mentions: self.suggest_mentions,
+            chat: self.chat,
             avatar_background: self.avatar_background,
             screenshot_keys: self.screenshot_keys,
             translate_allowed: std::sync::Arc::new(self.translate_allowed.clone()),
+            favorites: std::sync::Arc::new(self.favorites.clone()),
             mutes: std::sync::Arc::new(self.mutes.clone()),
+            mute_exceptions: std::sync::Arc::new(self.mute_exceptions.clone()),
+            muted_callers: std::sync::Arc::new(self.muted_callers.clone()),
             mutes_synced: self.mutes_synced,
             sync_suggest: self.sync_suggest,
             sync_handled: std::sync::Arc::new(self.sync_handled.clone()),
@@ -152,6 +182,8 @@ impl Settings {
             login_storage: login_storage(),
             app_lock: std::sync::Arc::new(self.app_lock.clone()),
             files: self.files.clone(),
+            quick_reaction: self.quick_reaction.clone(),
+            react_button: self.react_button,
         }
     }
 
@@ -169,6 +201,12 @@ impl Settings {
         self.notify_muted_mentions = prefs.notify.muted_mentions;
         self.dnd = prefs.notify.dnd;
         self.follow_system_dnd = prefs.notify.follow_system_dnd;
+        self.notify_direct = prefs.notify.direct;
+        self.notify_groups = prefs.notify.groups;
+        self.preview_direct = prefs.notify.preview_direct;
+        self.preview_groups = prefs.notify.preview_groups;
+        self.notify_reactions = prefs.notify.reactions;
+        self.notify_birthdays = prefs.notify.birthdays;
         self.close_to_tray = prefs.close_to_tray;
         self.autostart = prefs.autostart;
         self.start_minimized = prefs.start_minimized;
@@ -179,14 +217,20 @@ impl Settings {
         self.lock_with_screen = prefs.lock_with_screen;
         self.app_lock = (*prefs.app_lock).clone();
         self.files = prefs.files.clone();
+        self.quick_reaction.clone_from(&prefs.quick_reaction);
+        self.react_button = prefs.react_button;
         self.sticker_suggest = prefs.sticker_suggest;
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
         self.suggest_mentions = prefs.suggest_mentions;
+        self.chat = prefs.chat;
         self.avatar_background = prefs.avatar_background;
         self.screenshot_keys = prefs.screenshot_keys;
         self.translate_allowed.clone_from(&prefs.translate_allowed);
+        self.favorites.clone_from(&prefs.favorites);
         self.mutes = (*prefs.mutes).clone();
+        self.mute_exceptions.clone_from(&prefs.mute_exceptions);
+        self.muted_callers.clone_from(&prefs.muted_callers);
         self.mutes_synced = prefs.mutes_synced;
         self.sync_suggest = prefs.sync_suggest;
         self.sync_handled.clone_from(&prefs.sync_handled);
@@ -239,6 +283,12 @@ impl Default for Settings {
             close_to_tray: true,
             notifications: true,
             show_preview: true,
+            notify_direct: true,
+            notify_groups: true,
+            preview_direct: true,
+            preview_groups: true,
+            notify_reactions: true,
+            notify_birthdays: true,
             ui_zoom_percent: 100,
             chat_list_width: 345,
             sidebar_collapsed: false,
@@ -248,6 +298,8 @@ impl Default for Settings {
             notify_sound: true,
             notify_calls: true,
             notify_muted_mentions: true,
+            mute_exceptions: zalor_ui::ExceptionList::new(),
+            muted_callers: std::collections::BTreeSet::new(),
             dnd: zalor_ui::DoNotDisturb::default(),
             follow_system_dnd: true,
             dnd_until_ms: 0,
@@ -261,10 +313,12 @@ impl Default for Settings {
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,
+            chat: zalor_ui::ChatPrefs::default(),
             suggest_mentions: true,
             avatar_background: false,
             screenshot_keys: zalor_ui::screenshot_keys::ShotKeys::default(),
             translate_allowed: std::collections::BTreeSet::new(),
+            favorites: std::collections::BTreeSet::new(),
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             sync_suggest: true,
@@ -274,6 +328,8 @@ impl Default for Settings {
             store_in_keyring: true,
             app_lock: zalor_model::app_lock::LockStore::default(),
             files: zalor_model::storage::FilePrefs::default(),
+            quick_reaction: String::new(),
+            react_button: true,
         }
     }
 }
@@ -338,9 +394,10 @@ pub fn load(dir: &Path) -> Settings {
         Err(e) => {
             let aside = path.with_extension("json.bad");
             log::warn!(
-                "{} is not valid ({e}); moving it to {} and using default settings",
+                "{} is not valid ({}); moving it to {} and using default settings",
                 path.display(),
-                aside.display()
+                aside.display(),
+                zalo_redact::scrub(&e.to_string())
             );
             if let Err(e) = fs::rename(&path, &aside) {
                 log::warn!("cannot move {} aside: {e}", path.display());
@@ -424,6 +481,7 @@ mod tests {
     }
 
     #[test]
+    #[expect(clippy::too_many_lines, reason = "one literal with every preference")]
     fn round_trip() {
         let dir = temp_dir("round-trip");
         assert_eq!(load(&dir), Settings::default());
@@ -431,6 +489,12 @@ mod tests {
             close_to_tray: false,
             notifications: true,
             show_preview: false,
+            notify_direct: false,
+            notify_groups: true,
+            preview_direct: true,
+            preview_groups: false,
+            notify_reactions: false,
+            notify_birthdays: true,
             ui_zoom_percent: 120,
             chat_list_width: 360,
             sidebar_collapsed: true,
@@ -440,11 +504,25 @@ mod tests {
             notify_sound: false,
             notify_calls: false,
             notify_muted_mentions: false,
+            muted_callers: std::collections::BTreeSet::from(["u:7".to_owned()]),
+            mute_exceptions: [(
+                "u:1".to_owned(),
+                zalor_ui::MuteExceptions {
+                    me: true,
+                    all: false,
+                    reminders: true,
+                },
+            )]
+            .into(),
             pause_media_in_calls: false,
             lock_with_screen: false,
             sticker_suggest: false,
             show_typing: false,
             double_click_reply: false,
+            chat: zalor_ui::ChatPrefs {
+                enter_sends: false,
+                ..zalor_ui::ChatPrefs::default()
+            },
             suggest_mentions: false,
             avatar_background: true,
             screenshot_keys: {
@@ -453,6 +531,7 @@ mod tests {
                 keys
             },
             translate_allowed: std::collections::BTreeSet::new(),
+            favorites: std::collections::BTreeSet::new(),
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,
@@ -490,8 +569,12 @@ mod tests {
                 );
                 store
             },
+            quick_reaction: "\u{2764}".into(),
+            react_button: false,
             files: zalor_model::storage::FilePrefs {
                 auto_download: false,
+                auto_download_videos: true,
+                auto_download_max_mb: 100,
                 save_dir: Some("/srv/zalo files".into()),
                 trusted_extensions: vec!["appimage".into()],
             },

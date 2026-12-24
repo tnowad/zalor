@@ -19,7 +19,7 @@ use crate::hosts::DomainType;
 use crate::http::{ClientInfo, Method};
 
 /// A picture of a GIF: its URL, and its size where the server tells it.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GifPicture {
     pub url: String,
@@ -27,8 +27,10 @@ pub struct GifPicture {
     pub height: u32,
 }
 
+zalo_redact::redacted_debug!(struct GifPicture { width, height });
+
 /// One `data_list` item.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GifWire {
     pub id: NumStr,
@@ -40,14 +42,22 @@ pub struct GifWire {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct GifWire {}
+);
+
 /// The `data` of `giphy/trending` and `giphy/search`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct GifList {
     pub data_list: Vec<GifWire>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GifList {}
+);
 
 /// `GET {sticker}/api/message/giphy/trending` (11296): `getGifTrending(offset, limit)`.
 /// Params `{offset, limit, imei}`.
@@ -76,12 +86,14 @@ impl ApiCall for GifTrending {
 
 /// `GET {sticker}/api/message/giphy/search` (11297): `searchGif(keyword, offset, limit)`.
 /// Params `{keyword, offset, limit}` (no `imei`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GifSearch {
     pub keyword: String,
     pub offset: u32,
     pub limit: u32,
 }
+
+zalo_redact::redacted_debug!(struct GifSearch { offset, limit });
 
 impl ApiCall for GifSearch {
     const COMMAND_ID: u32 = 11297;
@@ -108,7 +120,7 @@ impl ApiCall for GifSearch {
 ///
 /// PC puts these in the query of an empty POST (`_post(url, null)`); zalor sends them as the form
 /// body like its other sends.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendGif {
     /// The peer's id, or the group's id without its `g` prefix.
     pub to: String,
@@ -125,6 +137,8 @@ pub struct SendGif {
     /// Where it was picked from (`SGG_SRC_*`; the floating panel is 1).
     pub source: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendGif { group, client_id, width, height, source });
 
 impl ApiCall for SendGif {
     const COMMAND_ID: u32 = 11292;

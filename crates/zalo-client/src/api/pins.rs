@@ -61,7 +61,7 @@ pub mod cli_msg_type {
 /// A board topic (`items[]` of the pin list, `data` of create, `topic` of realtime events).
 /// Keys from what PC reads: `id, type, params, emoji, color, startTime, duration, creatorId,
 /// editorId, createTime, editTime, action`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Topic {
     /// `id` (`topicId` in some events).
@@ -84,6 +84,8 @@ pub struct Topic {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct Topic { kind });
+
 impl Topic {
     /// Whether this is a pinned message with a message id.
     pub fn is_message(&self) -> bool {
@@ -97,7 +99,7 @@ impl Topic {
 
 /// A pinned message's description (`getTopicDataFromMessage`). Key order on the wire: the four
 /// ids, then type-specific keys, then `msg_type` (see [`TopicParams::to_params`]).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TopicParams {
     pub client_msg_id: NumStr,
@@ -118,6 +120,10 @@ pub struct TopicParams {
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct TopicParams {}
+);
 
 impl TopicParams {
     /// The params PC builds to pin `m` (a message in the `groupMsgs[]` shape). `self_uid`
@@ -242,13 +248,15 @@ impl TopicParams {
 }
 
 /// `{topicId, topicType}`: a topic reference for unpin and reorder.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct TopicRef {
     #[serde(rename = "topicId")]
     pub topic_id: String,
     #[serde(rename = "topicType")]
     pub topic_type: i64,
 }
+
+zalo_redact::redacted_debug!(struct TopicRef { topic_type });
 
 impl TopicRef {
     /// A pinned message's topic.
@@ -267,11 +275,13 @@ impl TopicRef {
 /// `GET {group_board}/api/board/pin/list` (12001): a group's pinned topics.
 /// Params (PC): `groupId` (no `g` prefix), `boardVersion` (the last known one, 0 at first),
 /// `imei`. Answers [`GroupPins`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetGroupPins {
     pub group_id: String,
     pub board_version: i64,
 }
+
+zalo_redact::redacted_debug!(struct GetGroupPins { board_version });
 
 impl GetGroupPins {
     pub fn new(group_id: impl Into<String>) -> Self {
@@ -301,7 +311,7 @@ impl ApiCall for GetGroupPins {
 
 /// `pin/list` data: `{items, boardVersion, pinLimit}`. `items` mixes pinned messages with
 /// notes, polls and reminders; see [`Topic::is_message`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct GroupPins {
     pub items: Vec<Topic>,
@@ -311,19 +321,23 @@ pub struct GroupPins {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct GroupPins { board_version, pin_limit });
+
 #[doc = "UNVERIFIED: from endpoints table / PC bundle"]
 ///
 /// `POST {group_board}/api/board/topic/createv2` (12007): pins a message by creating a message
 /// topic. Params (PC `createGroupTopicv2`, in this order): `grid, type (2), color, emoji,
 /// startTime (-1), duration (-1), params: json<TopicParams>, repeat (0), imei, pinAct (1)`
 /// (`src` is undefined for a message pin, so PC sends none). Answers the new [`Topic`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct PinGroupMessage {
     pub grid: String,
     pub params: TopicParams,
     pub emoji: String,
     pub color: i64,
 }
+
+zalo_redact::redacted_debug!(struct PinGroupMessage { color });
 
 impl PinGroupMessage {
     /// Pins `m` in group `grid`.
@@ -366,12 +380,14 @@ impl ApiCall for PinGroupMessage {
 ///
 /// `GET {group_board}/api/board/unpinv2` (12005): unpins one topic. Params (PC, in this order):
 /// `grid, imei, topic: {topicId, topicType}, boardVersion`. PC does not read the answer.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnpinGroupTopic {
     pub grid: String,
     pub topic: TopicRef,
     pub board_version: i64,
 }
+
+zalo_redact::redacted_debug!(struct UnpinGroupTopic { board_version });
 
 impl ApiCall for UnpinGroupTopic {
     const COMMAND_ID: u32 = 12005;
@@ -391,6 +407,37 @@ impl ApiCall for UnpinGroupTopic {
     }
 }
 
+#[doc = "UNVERIFIED: from endpoints table / PC bundle"]
+///
+/// `POST {group_board}/api/board/pin/update` (12002): sets the order of a group's pinned
+/// topics. Params (PC `reorderPinTopic`, in this order): `groupId` (no `g` prefix), `topics`
+/// (every pinned topic as `{topicId, topicType}`, first one on top), `boardVersion`.
+#[derive(Clone, PartialEq, Eq)]
+pub struct ReorderGroupPins {
+    pub group_id: String,
+    pub topics: Vec<TopicRef>,
+    pub board_version: i64,
+}
+
+zalo_redact::redacted_debug!(struct ReorderGroupPins { board_version });
+
+impl ApiCall for ReorderGroupPins {
+    const COMMAND_ID: u32 = 12002;
+    const DOMAIN: DomainType = DomainType::GroupBoard;
+    const PATH: &'static str = "/api/board/pin/update";
+    const METHOD: Method = Method::Post;
+    type Response = Value;
+
+    fn params(&self, _: &ClientInfo) -> Option<Params> {
+        Some(
+            Params::new()
+                .with("groupId", self.group_id.as_str())
+                .with_ordered("topics", &self.topics)
+                .with("boardVersion", self.board_version),
+        )
+    }
+}
+
 // --- 1-1 -------------------------------------------------------------------------------------
 
 #[doc = "UNVERIFIED: from endpoints table / PC bundle"]
@@ -398,11 +445,13 @@ impl ApiCall for UnpinGroupTopic {
 /// `GET {friend_board}/api/friendboard/list` (12065): a 1-1 chat's pinned topics.
 /// Params (PC): `conversationId` (the peer's uid), `version` (0 at first). Answers
 /// [`FriendPins`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetFriendPins {
     pub conversation_id: String,
     pub version: i64,
 }
+
+zalo_redact::redacted_debug!(struct GetFriendPins { version });
 
 impl GetFriendPins {
     pub fn new(peer: impl Into<String>) -> Self {
@@ -430,7 +479,7 @@ impl ApiCall for GetFriendPins {
 }
 
 /// `friendboard/list` data: `{data: [topic], version}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FriendPins {
     pub data: Vec<Topic>,
@@ -439,8 +488,10 @@ pub struct FriendPins {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct FriendPins { version });
+
 /// `friendboard/create` data: `{data: topic, version}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FriendPinCreated {
     pub data: Topic,
@@ -449,9 +500,11 @@ pub struct FriendPinCreated {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct FriendPinCreated { version });
+
 /// The `topic` object of `friendboard/create`, in PC's order: `color, duration, emoji, params
 /// (a JSON string), repeat, startTime, type, src (-1), pinAct (1)`.
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Clone, PartialEq, Serialize)]
 struct FriendTopic {
     color: i64,
     duration: i64,
@@ -467,12 +520,14 @@ struct FriendTopic {
     pin_act: i64,
 }
 
+zalo_redact::redacted_debug!(struct FriendTopic { color, duration, repeat, start_time, kind, src, pin_act });
+
 #[doc = "UNVERIFIED: from endpoints table / PC bundle"]
 ///
 /// `GET {friend_board}/api/friendboard/create` (12067): pins a message in a 1-1 chat.
 /// Params (PC): `conversationId, topic: {color, duration, emoji, params, repeat, startTime,
 /// type, src, pinAct}, version, lang` (`"vi"` or `"en"`). Answers [`FriendPinCreated`].
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct PinFriendMessage {
     pub conversation_id: String,
     pub params: TopicParams,
@@ -481,6 +536,8 @@ pub struct PinFriendMessage {
     pub version: i64,
     pub lang: String,
 }
+
+zalo_redact::redacted_debug!(struct PinFriendMessage { color, version });
 
 impl PinFriendMessage {
     /// Pins `m` in the 1-1 chat with `peer`.
@@ -530,13 +587,15 @@ impl ApiCall for PinFriendMessage {
 ///
 /// `GET {friend_board}/api/friendboard/multi_unpin` (12069): unpins topics of a 1-1 chat.
 /// Params (PC): `conversationId, topics: [{topicId, topicType}], version, lang`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnpinFriendTopics {
     pub conversation_id: String,
     pub topics: Vec<TopicRef>,
     pub version: i64,
     pub lang: String,
 }
+
+zalo_redact::redacted_debug!(struct UnpinFriendTopics { version });
 
 impl ApiCall for UnpinFriendTopics {
     const COMMAND_ID: u32 = 12069;
@@ -559,7 +618,7 @@ impl ApiCall for UnpinFriendTopics {
 // --- realtime --------------------------------------------------------------------------------
 
 /// A pin change from a realtime control.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub enum PinEvent {
     /// A topic was pinned in `thread` (a group id, or the peer's uid for 1-1).
     Pinned {
@@ -581,6 +640,14 @@ pub enum PinEvent {
     /// `threads` means every board of that kind is stale.
     Reload { group: bool, threads: Vec<String> },
 }
+
+zalo_redact::redacted_debug!(
+    enum PinEvent {
+        Pinned,
+        Unpinned,
+        Reload,
+    }
+);
 
 fn str_id(v: Option<&Value>) -> Option<String> {
     match v? {

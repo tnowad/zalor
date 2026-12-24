@@ -62,7 +62,7 @@ pub fn zpw_type_from_user_agent(ua: &str) -> Option<u32> {
 /// A device identity: the imei, the user agent it was derived from, the
 /// `computer_name` sent at login, and the `getServerInfo` hints stored for
 /// this device.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct DeviceId {
     pub imei: String,
     pub user_agent: String,
@@ -72,6 +72,10 @@ pub struct DeviceId {
     #[serde(default)]
     pub server_hints: ServerHints,
 }
+
+zalo_redact::redacted_debug!(
+    struct DeviceId {}
+);
 
 /// What [`DeviceId::for_user_agent`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]

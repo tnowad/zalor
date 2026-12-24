@@ -29,7 +29,7 @@ pub const SOURCE_CHATBAR: i64 = 1;
 
 /// One GIF of the server's list (`data_list` item): `{id, preview:{url}, normal:{url},
 /// original:{url, width, height}, hd:{url}}`.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct GifItem {
     pub id: String,
     /// A still frame: the tile until `normal_url` has loaded.
@@ -42,6 +42,8 @@ pub struct GifItem {
     pub height: u32,
 }
 
+zalo_redact::redacted_debug!(struct GifItem { width, height });
+
 impl GifItem {
     /// Whether the item can be shown and sent (PC draws only items with `normal.url`).
     pub fn usable(&self) -> bool {
@@ -50,7 +52,7 @@ impl GifItem {
 }
 
 /// What the GIF tab asks of the client.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum GifCommand {
     /// Load a page of the list: trending (`keyword` `None`) or a search.
     Feed {
@@ -66,8 +68,15 @@ pub enum GifCommand {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum GifCommand {
+        Feed,
+        Send,
+    }
+);
+
 /// What the client tells back.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum GifEvent {
     /// The answer to a [`GifCommand::Feed`]; `items` is `None` when the request failed.
     Feed {
@@ -76,6 +85,12 @@ pub enum GifEvent {
         items: Option<Vec<GifItem>>,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum GifEvent {
+        Feed,
+    }
+);
 
 /// One list (trending, or the results of one keyword) and what it is doing.
 #[derive(Clone, Debug, Default)]
@@ -144,7 +159,7 @@ impl Feed {
 }
 
 /// The GIF tab's data and what a retry of a GIF message needs.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct Gifs {
     trending: Feed,
     searches: HashMap<String, Feed>,
@@ -152,6 +167,10 @@ pub struct Gifs {
     current: Option<String>,
     sent: HashMap<LocalId, GifItem>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Gifs {}
+);
 
 impl Gifs {
     pub fn trending(&self) -> &Feed {

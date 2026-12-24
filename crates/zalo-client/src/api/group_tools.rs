@@ -119,7 +119,7 @@ fn lenient_i64<'de, D: Deserializer<'de>>(d: D) -> Result<i64, D::Error> {
 
 /// The settings of a new poll, in the order PC's creation dialog builds them.
 #[allow(clippy::struct_excessive_bools, reason = "independent wire flags")]
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct PollSettings {
     pub question: String,
     pub options: Vec<String>,
@@ -134,6 +134,8 @@ pub struct PollSettings {
     pub pin: bool,
 }
 
+zalo_redact::redacted_debug!(struct PollSettings { allow_multi_choices, allow_add_new_option, hide_vote_preview, is_anonymous, expired_time });
+
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `POST {group_poll}/api/poll/create` (12080): a poll in a group.
@@ -142,13 +144,15 @@ pub struct PollSettings {
 /// allow_multi_choices, allow_add_new_option, is_hide_vote_preview,
 /// is_anonymous, poll_type, src, imei`. PC pins the poll with a separate
 /// [`PinTopic`] after the create succeeds when `pinAct` is set.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CreatePoll {
     pub group_id: String,
     pub settings: PollSettings,
     /// [`SRC_CHAT_BAR`] from the toolbar.
     pub src: i64,
 }
+
+zalo_redact::redacted_debug!(struct CreatePoll { src });
 
 impl CreatePoll {
     pub fn new(group_id: impl Into<String>, settings: PollSettings) -> Self {
@@ -243,12 +247,14 @@ impl ApiCall for VotePoll {
 }
 
 /// One new option of [`AddPollOptions`]: `{voted, content}`.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 pub struct NewPollOption {
     /// Vote for it right away.
     pub voted: bool,
     pub content: String,
 }
+
+zalo_redact::redacted_debug!(struct NewPollOption { voted });
 
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
@@ -333,7 +339,7 @@ impl ApiCall for SharePoll {
 /// A poll (`poll/create`, `poll/detail`, `board/list` items of type
 /// [`BOARD_POLL`]).
 #[allow(clippy::struct_excessive_bools, reason = "mirrors the wire shape")]
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PollDetail {
     #[serde(deserialize_with = "lenient_i64")]
@@ -369,8 +375,10 @@ pub struct PollDetail {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct PollDetail { poll_id, joined, closed, allow_multi_choices, allow_add_new_option, is_anonymous, is_hide_vote_preview, poll_type, created_time, updated_time, expired_time, num_vote });
+
 /// One option of a [`PollDetail`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PollOption {
     #[serde(deserialize_with = "lenient_i64")]
@@ -387,8 +395,10 @@ pub struct PollOption {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct PollOption { option_id, votes, voted });
+
 /// `poll/vote` and `poll/option/add` data: `{options}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PollOptionsResp {
     pub options: Vec<PollOption>,
@@ -396,10 +406,14 @@ pub struct PollOptionsResp {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct PollOptionsResp {}
+);
+
 // ---- board topics (group notes and group reminders) -------------------------------------------
 
 /// `params` of a topic: `{title}` (plus whatever else PC put there).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct TopicParams {
     pub title: String,
@@ -407,9 +421,32 @@ pub struct TopicParams {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct TopicParams {}
+);
+
+/// `repeatRule` on the wire: `["RRULE:..."]` as a string, `""` without a rule.
+fn rule_list(rule: &str) -> String {
+    if rule.is_empty() {
+        String::new()
+    } else {
+        Value::from(vec![rule]).to_string()
+    }
+}
+
+/// `{title}`, plus `onlyMe: 1` for a reminder that is only the creator's.
+fn topic_params(title: &str, reminder: Option<&(String, bool)>) -> Params {
+    let p = Params::new().with("title", title);
+    if reminder.is_some_and(|(_, only_me)| *only_me) {
+        p.with("onlyMe", 1)
+    } else {
+        p
+    }
+}
+
 /// A topic to create or update on a group board: a note (`start_time` -1)
 /// or a reminder (`start_time` set).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TopicDraft {
     /// [`TOPIC_TEXT`] for notes and group reminders alike.
     pub kind: i64,
@@ -422,7 +459,11 @@ pub struct TopicDraft {
     pub repeat: i64,
     /// `pinAct`: see [`PIN_NONE`], [`PIN_YES`], [`PIN_KEEP`].
     pub pin_act: i64,
+    /// Reminders only: `(repeatRule, onlyMe)`, sent as PC does.
+    pub reminder: Option<(String, bool)>,
 }
+
+zalo_redact::redacted_debug!(struct TopicDraft { kind, color, start_time, duration, repeat, pin_act });
 
 impl TopicDraft {
     /// A board note (ghi chú).
@@ -436,6 +477,7 @@ impl TopicDraft {
             title: title.into(),
             repeat: REPEAT_NONE,
             pin_act: if pin { PIN_YES } else { PIN_NONE },
+            reminder: None,
         }
     }
 
@@ -455,11 +497,29 @@ impl TopicDraft {
             title: title.into(),
             repeat,
             pin_act: PIN_NONE,
+            reminder: Some((String::new(), false)),
         }
     }
 
+    /// The `repeatRule` (a JSON list, empty for none) and audience of a reminder.
+    #[must_use]
+    pub fn with_rule(mut self, rule: &str, only_me: bool) -> Self {
+        self.reminder = Some((rule_list(rule), only_me));
+        self
+    }
+
     fn params_json(&self) -> String {
-        Params::new().with("title", self.title.as_str()).to_json()
+        topic_params(&self.title, self.reminder.as_ref()).to_json()
+    }
+
+    /// Adds `repeatRule, onlyMe` of a reminder.
+    fn rule_params(&self, p: Params) -> Params {
+        match &self.reminder {
+            Some((rule, only_me)) => p
+                .with("repeatRule", rule.as_str())
+                .with("onlyMe", i64::from(*only_me)),
+            None => p,
+        }
     }
 }
 
@@ -468,12 +528,14 @@ impl TopicDraft {
 /// `POST {group_board}/api/board/topic/createv2` (12007): a note or a
 /// reminder in a group. Params: `grid, type, color, emoji, startTime,
 /// duration, params: json<{title}>, repeat, src, imei, pinAct`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CreateTopic {
     pub group_id: String,
     pub draft: TopicDraft,
     pub src: i64,
 }
+
+zalo_redact::redacted_debug!(struct CreateTopic { src });
 
 impl CreateTopic {
     pub fn new(group_id: impl Into<String>, draft: TopicDraft) -> Self {
@@ -495,18 +557,20 @@ impl ApiCall for CreateTopic {
     fn params(&self, info: &ClientInfo) -> Option<Params> {
         let d = &self.draft;
         Some(
-            Params::new()
-                .with("grid", self.group_id.as_str())
-                .with("type", d.kind)
-                .with("color", d.color)
-                .with("emoji", d.emoji.as_str())
-                .with("startTime", d.start_time)
-                .with("duration", d.duration)
-                .with("params", d.params_json())
-                .with("repeat", d.repeat)
-                .with("src", self.src)
-                .with("imei", info.imei.as_str())
-                .with("pinAct", d.pin_act),
+            d.rule_params(
+                Params::new()
+                    .with("grid", self.group_id.as_str())
+                    .with("type", d.kind)
+                    .with("color", d.color)
+                    .with("emoji", d.emoji.as_str())
+                    .with("startTime", d.start_time)
+                    .with("duration", d.duration)
+                    .with("params", d.params_json())
+                    .with("repeat", d.repeat)
+                    .with("src", self.src)
+                    .with("imei", info.imei.as_str()),
+            )
+            .with("pinAct", d.pin_act),
         )
     }
 }
@@ -516,12 +580,16 @@ impl ApiCall for CreateTopic {
 /// `POST {group_board}/api/board/topic/updatev2` (12008): edit a note or a
 /// reminder. Params: `grid, type, color, emoji, startTime, duration, params,
 /// topicId, repeat, imei, pinAct`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UpdateTopic {
     pub group_id: String,
     pub topic_id: String,
     pub draft: TopicDraft,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateTopic {}
+);
 
 impl ApiCall for UpdateTopic {
     const COMMAND_ID: u32 = 12008;
@@ -533,18 +601,20 @@ impl ApiCall for UpdateTopic {
     fn params(&self, info: &ClientInfo) -> Option<Params> {
         let d = &self.draft;
         Some(
-            Params::new()
-                .with("grid", self.group_id.as_str())
-                .with("type", d.kind)
-                .with("color", d.color)
-                .with("emoji", d.emoji.as_str())
-                .with("startTime", d.start_time)
-                .with("duration", d.duration)
-                .with("params", d.params_json())
-                .with("topicId", self.topic_id.as_str())
-                .with("repeat", d.repeat)
-                .with("imei", info.imei.as_str())
-                .with("pinAct", d.pin_act),
+            d.rule_params(
+                Params::new()
+                    .with("grid", self.group_id.as_str())
+                    .with("type", d.kind)
+                    .with("color", d.color)
+                    .with("emoji", d.emoji.as_str())
+                    .with("startTime", d.start_time)
+                    .with("duration", d.duration)
+                    .with("params", d.params_json())
+                    .with("topicId", self.topic_id.as_str())
+                    .with("repeat", d.repeat)
+                    .with("imei", info.imei.as_str()),
+            )
+            .with("pinAct", d.pin_act),
         )
     }
 }
@@ -552,11 +622,15 @@ impl ApiCall for UpdateTopic {
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `POST {group_board}/api/board/topic/remove` (12143): `{grid, topicId, imei}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RemoveTopic {
     pub group_id: String,
     pub topic_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct RemoveTopic {}
+);
 
 impl ApiCall for RemoveTopic {
     const COMMAND_ID: u32 = 12143;
@@ -579,7 +653,7 @@ impl ApiCall for RemoveTopic {
 /// messages of a group. Params: `group_id, board_type, page, count, last_id,
 /// last_type, imei`. **Verified** live (2026-12-06, read-only):
 /// the request is accepted and answers `{count, items:[{boardType, data}]}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListBoard {
     pub group_id: String,
     pub board_type: i64,
@@ -588,6 +662,8 @@ pub struct ListBoard {
     pub last_id: i64,
     pub last_type: i64,
 }
+
+zalo_redact::redacted_debug!(struct ListBoard { board_type, page, count, last_id, last_type });
 
 impl ListBoard {
     /// The first `count` items of every type.
@@ -625,7 +701,7 @@ impl ApiCall for ListBoard {
 }
 
 /// `board/list` data: `{items:[{boardType, data}], count}`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BoardList {
     pub items: Vec<BoardItem>,
@@ -635,15 +711,19 @@ pub struct BoardList {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct BoardList { count });
+
 /// One `board/list` item. `data` is a [`PollDetail`] for [`BOARD_POLL`],
 /// else a [`Topic`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BoardItem {
     #[serde(deserialize_with = "lenient_i64")]
     pub board_type: i64,
     pub data: Value,
 }
+
+zalo_redact::redacted_debug!(struct BoardItem { board_type });
 
 /// The polls, notes and pinned-message topics of a [`BoardList`].
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -698,7 +778,7 @@ pub struct ResponseCounts {
 /// A group board topic: a note, a group reminder or a pinned message
 /// (`topic/createv2`, `topic/updatev2`, `board/list`, `listReminder`,
 /// `getReminder`, the `update_board` group event).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Topic {
     pub id: NumStr,
@@ -729,6 +809,8 @@ pub struct Topic {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct Topic { kind, color, start_time, duration, create_time, edit_time, repeat });
 
 impl Topic {
     pub fn title(&self) -> &str {
@@ -764,12 +846,14 @@ pub const REMINDER_PAGE: i64 = 99;
 /// last_type:0}>, imei}` (**verified**, capture `web-1`, count 99). `data` is
 /// a JSON string of a list; an empty list comes as `error_code` -1
 /// ([`is_empty_list`]).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListGroupReminders {
     pub group_id: String,
     pub page: i64,
     pub count: i64,
 }
+
+zalo_redact::redacted_debug!(struct ListGroupReminders { page, count });
 
 impl ListGroupReminders {
     pub fn new(group_id: impl Into<String>) -> Self {
@@ -804,12 +888,14 @@ impl ApiCall for ListGroupReminders {
 /// accepted; only the empty answer was seen): reminders of a 1-1
 /// chat. Params: `{objectData: json<{uid, board_type:1, page, count, last_id,
 /// last_type}>}` (no `imei`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListUserReminders {
     pub uid: String,
     pub page: i64,
     pub count: i64,
 }
+
+zalo_redact::redacted_debug!(struct ListUserReminders { page, count });
 
 impl ListUserReminders {
     pub fn new(uid: impl Into<String>) -> Self {
@@ -837,7 +923,7 @@ impl ApiCall for ListUserReminders {
 }
 
 /// A reminder of a 1-1 chat (`board/oneone/*`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct UserReminder {
     pub reminder_id: NumStr,
@@ -864,8 +950,10 @@ pub struct UserReminder {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct UserReminder { color, start_time, end_time, create_time, edit_time, repeat, kind });
+
 /// A 1-1 reminder to create or update.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UserReminderDraft {
     /// The other user.
     pub to_uid: String,
@@ -874,7 +962,12 @@ pub struct UserReminderDraft {
     pub start_time: i64,
     pub title: String,
     pub repeat: i64,
+    /// `repeatRule`'s one rule, empty for none.
+    pub rule: String,
+    pub only_me: bool,
 }
+
+zalo_redact::redacted_debug!(struct UserReminderDraft { color, start_time, repeat });
 
 /// `objectData` of a 1-1 reminder: `{toUid, creatorUid, type, color, emoji,
 /// startTime, duration, params:{title}, needPin, repeat, ...tail}` (`params`
@@ -888,9 +981,14 @@ fn user_reminder_object(d: &UserReminderDraft, creator_uid: &str, tail: &Params)
         .with("emoji", d.emoji.as_str())
         .with("startTime", d.start_time)
         .with("duration", NO_TIME)
-        .with_ordered("params", &Params::new().with("title", d.title.as_str()))
+        .with_ordered(
+            "params",
+            &topic_params(&d.title, Some(&(String::new(), d.only_me))),
+        )
         .with("needPin", false)
-        .with("repeat", d.repeat);
+        .with("repeat", d.repeat)
+        .with("repeatRule", rule_list(&d.rule))
+        .with("onlyMe", i64::from(d.only_me));
     for key in tail.keys().map(str::to_owned).collect::<Vec<_>>() {
         if let Some(v) = tail.get(&key) {
             p.set(key, v.clone());
@@ -904,13 +1002,15 @@ fn user_reminder_object(d: &UserReminderDraft, creator_uid: &str, tail: &Params)
 /// `POST {group_board}/api/board/oneone/create` (12429): a reminder in a 1-1
 /// chat. Params: `{objectData: json<{toUid, creatorUid, type, color, emoji,
 /// startTime, duration, params:{title}, needPin, repeat, src}>, imei}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CreateUserReminder {
     pub draft: UserReminderDraft,
     /// The signed-in account.
     pub creator_uid: String,
     pub src: i64,
 }
+
+zalo_redact::redacted_debug!(struct CreateUserReminder { src });
 
 impl ApiCall for CreateUserReminder {
     const COMMAND_ID: u32 = 12429;
@@ -938,13 +1038,17 @@ impl ApiCall for CreateUserReminder {
 /// reminder. Params: `{objectData: json<{toUid, creatorUid, type, color,
 /// emoji, startTime, duration, params:{title}, needPin, repeat,
 /// reminderId}>}` (no `imei`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UpdateUserReminder {
     pub reminder_id: String,
     /// The reminder's creator (kept on edit).
     pub creator_uid: String,
     pub draft: UserReminderDraft,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateUserReminder {}
+);
 
 impl ApiCall for UpdateUserReminder {
     const COMMAND_ID: u32 = 12430;
@@ -965,11 +1069,15 @@ impl ApiCall for UpdateUserReminder {
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `POST {group_board}/api/board/oneone/remove` (12431): `{uid, reminderId}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RemoveUserReminder {
     pub uid: String,
     pub reminder_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct RemoveUserReminder {}
+);
 
 impl ApiCall for RemoveUserReminder {
     const COMMAND_ID: u32 = 12431;
@@ -992,12 +1100,14 @@ impl ApiCall for RemoveUserReminder {
 /// `POST {group_board}/api/board/topic/updateEventResponse` (12087): join
 /// (`type` [`EVENT_ACCEPT`]) or decline ([`EVENT_REJECT`]) a group reminder.
 /// Params: `{grid, type, eventId, imei}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RespondReminder {
     pub group_id: String,
     pub response: i64,
     pub event_id: String,
 }
+
+zalo_redact::redacted_debug!(struct RespondReminder { response });
 
 impl ApiCall for RespondReminder {
     const COMMAND_ID: u32 = 12087;
@@ -1021,10 +1131,14 @@ impl ApiCall for RespondReminder {
 ///
 /// `GET {group_board}/api/board/topic/listResponseEvent` (12086):
 /// `{eventId}` (no `imei`). Who joined and who declined a group reminder.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListReminderResponses {
     pub event_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct ListReminderResponses {}
+);
 
 impl ApiCall for ListReminderResponses {
     const COMMAND_ID: u32 = 12086;
@@ -1039,7 +1153,7 @@ impl ApiCall for ListReminderResponses {
 }
 
 /// `listResponseEvent` data: member uids.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ReminderResponses {
     pub accept_member: Vec<NumStr>,
@@ -1048,13 +1162,21 @@ pub struct ReminderResponses {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct ReminderResponses {}
+);
+
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `GET {group_board}/api/board/topic/getReminder` (12088): `{eventId, imei}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetReminder {
     pub event_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetReminder {}
+);
 
 impl ApiCall for GetReminder {
     const COMMAND_ID: u32 = 12088;
@@ -1077,11 +1199,13 @@ impl ApiCall for GetReminder {
 /// `GET {group_board}/api/board/pin/list` (12001): `{groupId, boardVersion,
 /// imei}` (**verified** request, capture `web-1`). Data:
 /// `{pinLimit, groupId, boardVersion, items:[]}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListPinTopics {
     pub group_id: String,
     pub board_version: i64,
 }
+
+zalo_redact::redacted_debug!(struct ListPinTopics { board_version });
 
 impl ApiCall for ListPinTopics {
     const COMMAND_ID: u32 = 12001;
@@ -1101,7 +1225,7 @@ impl ApiCall for ListPinTopics {
 }
 
 /// `board/pin/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct PinTopics {
     #[serde(deserialize_with = "lenient_i64")]
@@ -1116,17 +1240,21 @@ pub struct PinTopics {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct PinTopics { pin_limit, board_version });
+
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `GET {group_board}/api/board/pinv2` (12004): `{grid, topicId, type}` (no
 /// `imei`). Pins a topic ([`TOPIC_TEXT`] note, [`TOPIC_POLL`] poll, ...) to
 /// the top of the group.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PinTopic {
     pub group_id: String,
     pub topic_id: String,
     pub kind: i64,
 }
+
+zalo_redact::redacted_debug!(struct PinTopic { kind });
 
 impl ApiCall for PinTopic {
     const COMMAND_ID: u32 = 12004;
@@ -1146,23 +1274,27 @@ impl ApiCall for PinTopic {
 }
 
 /// The `topic` of [`UnpinTopic`].
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TopicRef {
     pub topic_id: String,
     pub topic_type: i64,
 }
 
+zalo_redact::redacted_debug!(struct TopicRef { topic_type });
+
 #[doc = "UNVERIFIED: from the PC bundle / prior art"]
 ///
 /// `GET {group_board}/api/board/unpinv2` (12005): `{grid, imei, topic,
 /// boardVersion}`. `topic` is sent as `{topicId, topicType}` (inferred).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnpinTopic {
     pub group_id: String,
     pub topic: TopicRef,
     pub board_version: i64,
 }
+
+zalo_redact::redacted_debug!(struct UnpinTopic { board_version });
 
 impl ApiCall for UnpinTopic {
     const COMMAND_ID: u32 = 12005;
@@ -1292,6 +1424,8 @@ mod tests {
                 "topicId",
                 "repeat",
                 "imei",
+                "repeatRule",
+                "onlyMe",
                 "pinAct"
             ]
         );
@@ -1305,6 +1439,22 @@ mod tests {
             }),
             ["grid", "topicId", "imei"]
         );
+    }
+
+    #[test]
+    fn custom_repeats_and_only_me_go_as_pc_sends_them() {
+        let draft = TopicDraft::reminder("Họp", "⏰", 1_700_000_000_000, REPEAT_WEEKLY)
+            .with_rule("RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR;", true);
+        let params = CreateTopic::new("9", draft).params(&info()).unwrap();
+        assert_eq!(
+            params.get("params"),
+            Some(&json!(r#"{"title":"Họp","onlyMe":1}"#))
+        );
+        assert_eq!(
+            params.get("repeatRule"),
+            Some(&json!(r#"["RRULE:FREQ=WEEKLY;INTERVAL=1;BYDAY=MO,FR;"]"#))
+        );
+        assert_eq!(params.get("onlyMe"), Some(&json!(1)));
     }
 
     #[test]
@@ -1339,6 +1489,8 @@ mod tests {
             start_time: 1_700_000_000_000,
             title: "Gọi mẹ".into(),
             repeat: REPEAT_DAILY,
+            rule: String::new(),
+            only_me: false,
         };
         let create = CreateUserReminder {
             draft: draft.clone(),
@@ -1347,7 +1499,7 @@ mod tests {
         };
         assert_eq!(
             json(&create),
-            r#"{"objectData":"{\"toUid\":\"7\",\"creatorUid\":\"1\",\"type\":0,\"color\":-16245706,\"emoji\":\"⏰\",\"startTime\":1700000000000,\"duration\":-1,\"params\":{\"title\":\"Gọi mẹ\"},\"needPin\":false,\"repeat\":1,\"src\":1}","imei":"imei-test"}"#
+            r#"{"objectData":"{\"toUid\":\"7\",\"creatorUid\":\"1\",\"type\":0,\"color\":-16245706,\"emoji\":\"⏰\",\"startTime\":1700000000000,\"duration\":-1,\"params\":{\"title\":\"Gọi mẹ\"},\"needPin\":false,\"repeat\":1,\"repeatRule\":\"\",\"onlyMe\":0,\"src\":1}","imei":"imei-test"}"#
         );
         let update = UpdateUserReminder {
             reminder_id: "r1".into(),
@@ -1357,7 +1509,7 @@ mod tests {
         let object = update.params(&info()).unwrap();
         let object = object.get("objectData").and_then(Value::as_str).unwrap();
         assert!(
-            object.ends_with(r#""repeat":1,"reminderId":"r1"}"#),
+            object.ends_with(r#""repeat":1,"repeatRule":"","onlyMe":0,"reminderId":"r1"}"#),
             "{object}"
         );
         assert_eq!(

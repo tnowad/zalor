@@ -28,7 +28,7 @@ use zalor_model::text::fold_vietnamese;
 const VERSION: u32 = 1;
 
 /// One indexed message.
-#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct Doc {
     /// The store's message key (`SyncedMessage::key`).
     pub key: String,
@@ -36,6 +36,8 @@ pub(super) struct Doc {
     /// The searchable text.
     pub text: String,
 }
+
+zalo_redact::redacted_debug!(struct Doc { ts });
 
 /// What is known of one conversation: the stored copy it was built from, and its messages.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -46,13 +48,15 @@ struct ConvEntry {
 }
 
 /// A message the index found.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub(super) struct Found {
     pub group: bool,
     pub thread: String,
     pub key: String,
     pub ts: u64,
 }
+
+zalo_redact::redacted_debug!(struct Found { group, ts });
 
 #[derive(Debug, Default, Serialize, Deserialize)]
 pub(super) struct SearchIndex {
@@ -210,7 +214,11 @@ pub(super) fn load(root: &Path, uid: &str) -> SearchIndex {
             Ok(i) if i.version == VERSION => i,
             Ok(_) => SearchIndex::new(),
             Err(e) => {
-                log::warn!("the search index {} is not valid: {e}", path.display());
+                log::warn!(
+                    "the search index {} is not valid: {}",
+                    path.display(),
+                    zalo_redact::scrub(&e.to_string())
+                );
                 SearchIndex::new()
             }
         },

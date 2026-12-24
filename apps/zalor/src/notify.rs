@@ -18,7 +18,11 @@ use std::time::{Duration, Instant};
 
 use zalor_model::ConvId;
 use zalor_ui::i18n::{t, tf};
-use zalor_ui::{CallNotice, MessageNotice, NoticeSink, ShellSender, ShellStatus};
+use zalor_ui::{
+    CallNotice, CallTone, MessageNotice, NoticeKind, NoticeSink, ShellSender, ShellStatus,
+};
+
+use crate::ringer::{Ringer, Tone};
 
 use crate::dbus_extras::Caps;
 use crate::settings::{Settings, SharedSettings};
@@ -57,13 +61,36 @@ impl Clock {
 ///
 /// A muted group still notifies for a message that mentions the account or everyone (the
 /// official client checks `isGroupMentionMeMuted` / `isGroupMentionAllMuted` for muted groups),
-/// unless that is switched off.
+/// unless that is switched off. A conversation with its own choice
+/// ([`zalor_ui::MuteExceptions`]) follows that instead, reminders included.
 pub fn notice_allowed(settings: &Settings, notice: &MessageNotice, clock: Clock) -> bool {
     let muted = settings.mutes.is_muted(notice.conv.as_str(), clock.now_ms);
-    let mention_breaks_mute = notice.mention && settings.notify_muted_mentions;
+    let through = zalor_ui::exceptions_of(
+        &settings.mute_exceptions,
+        notice.conv.as_str(),
+        settings.notify_muted_mentions,
+    );
+    let breaks_mute = (notice.mention
+        && if notice.everyone {
+            through.all
+        } else {
+            through.me
+        })
+        || (notice.reminder && through.reminders);
     // The tray's timed do-not-disturb (one hour, until tomorrow, mute all).
     let timed_dnd = settings.dnd_until_ms > clock.now_ms;
-    (!muted || mention_breaks_mute)
+    // The 1-1 and group switches; a friend request is neither.
+    let kind_on = if notice.kind == NoticeKind::Birthday {
+        settings.notify_birthdays
+    } else if notice.request {
+        true
+    } else if notice.group {
+        settings.notify_groups && (notice.kind != NoticeKind::Reaction || settings.notify_reactions)
+    } else {
+        settings.notify_direct && (notice.kind != NoticeKind::Reaction || settings.notify_reactions)
+    };
+    kind_on
+        && (!muted || breaks_mute)
         && !settings.dnd.active_at(clock.minute_of_day)
         && !settings.paused_at(clock.now_ms)
         && !timed_dnd
@@ -86,7 +113,25 @@ pub fn call_allowed(settings: &Settings, notice: &CallNotice, clock: Clock) -> b
         CallNotice::Incoming {
             conv, group: true, ..
         } => !settings.mutes.is_muted(conv.as_str(), clock.now_ms),
-        CallNotice::Incoming { .. } | CallNotice::Over { .. } => true,
+        CallNotice::Incoming { conv, .. } => !settings.muted_callers.contains(conv.as_str()),
+        CallNotice::Over { .. } => true,
+    }
+}
+
+/// The sound to loop for a call. The ringtone follows the call notifications and the sound
+/// switch (and a muted group stays silent); the ringback of our own call always plays.
+pub fn tone_allowed(settings: &Settings, tone: &CallTone, clock: Clock) -> Option<Tone> {
+    match tone {
+        CallTone::Ringback => Some(Tone::Ringback),
+        CallTone::Ringtone { conv, group } => {
+            let muted = if *group {
+                settings.mutes.is_muted(conv.as_str(), clock.now_ms)
+            } else {
+                settings.muted_callers.contains(conv.as_str())
+            };
+            (settings.notifications && settings.notify_calls && settings.notify_sound && !muted)
+                .then_some(Tone::Ringtone)
+        }
     }
 }
 
@@ -113,13 +158,20 @@ impl Default for CoalesceLimits {
 }
 
 /// One notification to show.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Toast {
     /// `count` messages in one conversation; `latest` is the newest.
     Conversation { latest: MessageNotice, count: u32 },
     /// Messages in several conversations, merged because of the rate limit.
     Summary { messages: u32, conversations: u32 },
 }
+
+zalo_redact::redacted_debug!(
+    enum Toast {
+        Conversation,
+        Summary,
+    }
+);
 
 impl Toast {
     /// The conversation a click should open.
@@ -143,6 +195,11 @@ impl Toast {
         matches!(self, Self::Conversation { latest, .. } if latest.request)
     }
 
+    /// About a hidden chat: no picture, mark-as-read or inline reply.
+    pub fn is_private(&self) -> bool {
+        matches!(self, Self::Conversation { latest, .. } if latest.private)
+    }
+
     /// Who a reply goes to: the group, or the person.
     pub fn reply_target(&self) -> Option<&str> {
         match self {
@@ -155,6 +212,10 @@ impl Toast {
     pub fn content(&self, show_preview: bool) -> (String, String) {
         // Locked: the original replaces title and text (`STR_PASS_CODE_NOTIFY_MESSAGE`).
         if zalor_ui::app_lock_ui::is_locked() {
+            return ("Zalo".to_owned(), t("notify.locked").to_owned());
+        }
+        // A hidden chat: no sender, group or text, whatever the preview setting.
+        if matches!(self, Self::Conversation { latest, .. } if latest.private) {
             return ("Zalo".to_owned(), t("notify.locked").to_owned());
         }
         match self {
@@ -176,6 +237,8 @@ impl Toast {
                 } else {
                     latest.sender_name.clone()
                 };
+                // Reactions and birthdays carry no message text.
+                let show_preview = show_preview || latest.kind != NoticeKind::Message;
                 let text = if show_preview {
                     latest.preview.clone()
                 } else if latest.mention {
@@ -378,6 +441,9 @@ pub trait Toaster: Send + 'static {
 
     /// A call rings (with accept and decline) or stopped ringing.
     fn call(&mut self, notice: &CallNotice);
+
+    /// Starts looping `tone`, or silences it (`None`).
+    fn ring(&mut self, _tone: Option<Tone>) {}
 }
 
 /// `(summary, body)` of a call notification.
@@ -405,6 +471,7 @@ pub fn call_content(notice: &CallNotice) -> (String, String) {
 enum Msg {
     Notice(MessageNotice, ShellStatus),
     Call(CallNotice),
+    Tone(Option<CallTone>),
     /// The window is attended; drop pending notifications.
     Attended,
     /// The conversations with unread messages, sorted. A conversation that left the list was
@@ -455,6 +522,10 @@ impl NoticeSink for Notifier {
     /// too), as long as notifications are on.
     fn call(&mut self, notice: CallNotice, _status: &ShellStatus) {
         let _ = self.tx.send(Msg::Call(notice));
+    }
+
+    fn call_tone(&mut self, tone: Option<CallTone>) {
+        let _ = self.tx.send(Msg::Tone(tone));
     }
 }
 
@@ -517,6 +588,10 @@ fn run(
                 }
                 coalescer.poll(now)
             }
+            Some(Msg::Tone(tone)) => {
+                toaster.ring(tone.and_then(|t| tone_allowed(&settings, &t, Clock::now())));
+                coalescer.poll(now)
+            }
             Some(Msg::Notice(..)) | None => coalescer.poll(now),
         };
         if !settings.notifications {
@@ -526,14 +601,24 @@ fn run(
         if !toasts.is_empty() && settings.notify_sound {
             toaster.sound();
         }
-        let options = ShowOptions {
-            preview: settings.show_preview,
-            sound: settings.notify_sound,
-        };
         for toast in &toasts {
+            let options = ShowOptions {
+                preview: preview_for(&settings, toast),
+                sound: settings.notify_sound,
+            };
             toaster.show(toast, options);
         }
     }
+}
+
+/// Whether `toast` may show the message text: previews are on, and on for its kind of chat.
+fn preview_for(settings: &Settings, toast: &Toast) -> bool {
+    settings.show_preview
+        && match toast {
+            Toast::Conversation { latest, .. } if latest.group => settings.preview_groups,
+            Toast::Conversation { .. } => settings.preview_direct,
+            Toast::Summary { .. } => true,
+        }
 }
 
 /// Escapes `text` for a server that renders the body as markup (`body-markup`).
@@ -617,6 +702,8 @@ pub struct SystemToaster {
     warned: bool,
     /// The notification sound, if its file could be written.
     chime: Option<crate::sound::Chime>,
+    /// The call tones.
+    ringer: Option<Ringer>,
 }
 
 impl SystemToaster {
@@ -638,6 +725,7 @@ impl SystemToaster {
             tokens: Arc::default(),
             warned: false,
             chime: None,
+            ringer: None,
         }
     }
 
@@ -646,6 +734,13 @@ impl SystemToaster {
     #[must_use]
     pub fn with_chime(mut self, chime: Option<crate::sound::Chime>) -> Self {
         self.chime = chime;
+        self
+    }
+
+    /// Plays ringtone and ringback for calls.
+    #[must_use]
+    pub fn with_ringer(mut self, ringer: Option<Ringer>) -> Self {
+        self.ringer = ringer;
         self
     }
 }
@@ -686,6 +781,12 @@ impl SystemToaster {
 }
 
 impl Toaster for SystemToaster {
+    fn ring(&mut self, tone: Option<Tone>) {
+        if let Some(ringer) = &mut self.ringer {
+            ringer.set(tone);
+        }
+    }
+
     fn sound(&mut self) {
         #[cfg(all(unix, not(target_os = "macos")))]
         if self.caps().sound {
@@ -754,7 +855,7 @@ impl Toaster for SystemToaster {
                     "x-canonical-private-synchronous".into(),
                     conv.as_str().to_owned(),
                 ));
-                if !toast.is_request() && !locked {
+                if !toast.is_request() && !toast.is_private() && !locked {
                     if caps.actions {
                         n.action(ACTION_MARK_READ, t("notify.mark_read"));
                     }
@@ -946,8 +1047,63 @@ mod tests {
             ts: Timestamp(0),
             request: false,
             mention: false,
+            everyone: false,
+            reminder: false,
             avatar_url: None,
+            kind: NoticeKind::Message,
+            private: false,
         }
+    }
+
+    #[test]
+    fn a_muted_chat_lets_through_only_its_chosen_exceptions() {
+        let mut settings = Settings::default();
+        settings.mutes.mute("g1", i64::MAX);
+        let clock = Clock {
+            now_ms: 0,
+            minute_of_day: 0,
+        };
+        let me = MessageNotice {
+            mention: true,
+            ..notice("g1", "@me")
+        };
+        let all = MessageNotice {
+            everyone: true,
+            ..me.clone()
+        };
+        let reminder = MessageNotice {
+            reminder: true,
+            ..notice("g1", "họp")
+        };
+        let allowed = |s: &Settings| [&me, &all, &reminder].map(|n| notice_allowed(s, n, clock));
+        assert_eq!(allowed(&settings), [true, true, false]);
+        settings.mute_exceptions.insert(
+            "g1".into(),
+            zalor_ui::MuteExceptions {
+                me: true,
+                all: false,
+                reminders: true,
+            },
+        );
+        assert_eq!(allowed(&settings), [true, false, true]);
+    }
+
+    #[test]
+    fn a_hidden_chat_is_announced_without_who_or_what() {
+        let toast = Toast::Conversation {
+            latest: MessageNotice {
+                private: true,
+                ..notice("d1", "mật khẩu là 1234")
+            },
+            count: 2,
+        };
+        for preview in [true, false] {
+            assert_eq!(
+                toast.content(preview),
+                ("Zalo".into(), "You have a new message".into())
+            );
+        }
+        assert!(toast.is_private());
     }
 
     fn limits() -> CoalesceLimits {
@@ -1046,6 +1202,59 @@ mod tests {
         c.clear();
         assert!(c.poll(t0 + secs(6)).is_empty());
         assert_eq!(c.next_deadline(), None);
+    }
+
+    #[test]
+    fn direct_and_group_chats_have_their_own_switches() {
+        let direct = notice("d", "hi");
+        let group = MessageNotice {
+            group: true,
+            ..notice("g", "hi")
+        };
+        let toast = |n: &MessageNotice| Toast::Conversation {
+            latest: n.clone(),
+            count: 1,
+        };
+        let mut s = Settings {
+            preview_groups: false,
+            ..Settings::default()
+        };
+        assert!(preview_for(&s, &toast(&direct)) && !preview_for(&s, &toast(&group)));
+        s.show_preview = false;
+        assert!(!preview_for(&s, &toast(&direct)));
+        s.notify_groups = false;
+        assert!(notice_allowed(&s, &direct, NOON) && !notice_allowed(&s, &group, NOON));
+        s.notify_direct = false;
+        assert!(!notice_allowed(&s, &direct, NOON));
+        let request = MessageNotice {
+            request: true,
+            ..direct
+        };
+        assert!(notice_allowed(&s, &request, NOON));
+    }
+
+    #[test]
+    fn reactions_and_birthdays_have_switches_and_need_no_preview() {
+        let reaction = MessageNotice {
+            kind: NoticeKind::Reaction,
+            ..notice("d", "reacted 👍 to your message")
+        };
+        let birthday = MessageNotice {
+            kind: NoticeKind::Birthday,
+            ..notice("d", "Lan")
+        };
+        let mut s = Settings::default();
+        assert!(notice_allowed(&s, &reaction, NOON) && notice_allowed(&s, &birthday, NOON));
+        let toast = Toast::Conversation {
+            latest: reaction.clone(),
+            count: 1,
+        };
+        assert_eq!(toast.content(false).1, "reacted 👍 to your message");
+        s.notify_reactions = false;
+        s.notify_direct = false;
+        assert!(!notice_allowed(&s, &reaction, NOON) && notice_allowed(&s, &birthday, NOON));
+        s.notify_birthdays = false;
+        assert!(!notice_allowed(&s, &birthday, NOON));
     }
 
     #[test]
@@ -1395,6 +1604,44 @@ mod tests {
         thread::sleep(Duration::from_secs(3));
         toaster.close_read(&[ConvId::new("g1")]);
         thread::sleep(Duration::from_secs(1));
+    }
+
+    #[test]
+    fn a_muted_caller_neither_rings_nor_notifies() {
+        let clock = Clock::now();
+        let mut settings = Settings::default();
+        settings.muted_callers.insert("u:7".to_owned());
+        for (conv, allowed) in [("u:7", false), ("u:8", true)] {
+            let conv = ConvId::new(conv);
+            let notice = CallNotice::Incoming {
+                call_id: 1,
+                conv: conv.clone(),
+                peer_name: "A".to_owned(),
+                video: false,
+                group: false,
+            };
+            assert_eq!(call_allowed(&settings, &notice, clock), allowed);
+            let tone = CallTone::Ringtone { conv, group: false };
+            assert_eq!(tone_allowed(&settings, &tone, clock).is_some(), allowed);
+        }
+    }
+
+    #[test]
+    fn call_tones_follow_the_settings() {
+        let clock = Clock::now();
+        let ring = CallTone::Ringtone {
+            conv: ConvId::new("g1"),
+            group: true,
+        };
+        let mut settings = Settings::default();
+        assert_eq!(tone_allowed(&settings, &ring, clock), Some(Tone::Ringtone));
+        settings.notify_sound = false;
+        assert_eq!(tone_allowed(&settings, &ring, clock), None);
+        // Our own call's ringback is call audio, not a notification.
+        assert_eq!(
+            tone_allowed(&settings, &CallTone::Ringback, clock),
+            Some(Tone::Ringback)
+        );
     }
 
     #[test]

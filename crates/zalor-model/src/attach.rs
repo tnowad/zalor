@@ -13,7 +13,7 @@ use std::sync::Arc;
 use crate::ids::{ConvId, LocalId, UserId};
 
 /// Where an outgoing photo or file comes from.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MediaSource {
     /// A file on disk (file dialog, drag and drop).
     Path(PathBuf),
@@ -21,6 +21,13 @@ pub enum MediaSource {
     /// name to upload them under.
     Bytes { name: String, data: Arc<[u8]> },
 }
+
+zalo_redact::redacted_debug!(
+    enum MediaSource {
+        Path,
+        Bytes,
+    }
+);
 
 impl MediaSource {
     /// The file name shown in the chip and sent as `fileName`.
@@ -44,7 +51,7 @@ pub struct OutgoingItem {
 }
 
 /// A bank account, as the official bank card (`transfer/card`) carries it.
-#[derive(Clone, Debug, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Default, serde::Serialize, serde::Deserialize)]
 pub struct BankCard {
     /// The bank's BIN (NAPAS acquirer id, 6 digits, for example `970436` for Vietcombank).
     pub bin: String,
@@ -55,14 +62,22 @@ pub struct BankCard {
     pub holder: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct BankCard {}
+);
+
 /// An entry of the bank list (`transfer/conf`).
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct Bank {
     pub bin: String,
     pub short_name: String,
     pub name: String,
     pub logo_url: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Bank {}
+);
 
 /// Attachment requests from the UI.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -71,7 +86,7 @@ pub enum AttachCommand {
     SendPhotos {
         conv: ConvId,
         items: Vec<OutgoingItem>,
-        /// Send the original size ("HD") instead of the resized copy.
+        /// Send the larger "HD" copy instead of the standard one.
         hd: bool,
     },
     /// Send files to `conv`, one message each.
@@ -110,7 +125,7 @@ pub enum AttachCommand {
 }
 
 /// Attachment reports from the client.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AttachEvent {
     /// `sent` of `total` bytes of `local_id` are uploaded.
     Progress {
@@ -134,8 +149,16 @@ pub enum AttachEvent {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum AttachEvent {
+        Progress,
+        BanksLoaded,
+        PhotoUploaded,
+    }
+);
+
 /// What the chip of an upload in flight shows.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Upload {
     pub conv: ConvId,
     pub local_id: LocalId,
@@ -143,6 +166,8 @@ pub struct Upload {
     pub sent: u64,
     pub total: u64,
 }
+
+zalo_redact::redacted_debug!(struct Upload { conv, local_id, sent, total });
 
 impl Upload {
     /// 0.0 ..= 1.0.

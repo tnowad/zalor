@@ -35,12 +35,16 @@ pub fn number_from(bytes: &[u8]) -> Option<i64> {
 }
 
 /// What decrypting a message left to do.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct DecryptedMessage {
     /// Global user ids found (mentions, the quoted message's owner): map them with
     /// `/api/gid/decrypt` and call [`apply_user_ids`].
     pub global_ids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct DecryptedMessage {}
+);
 
 fn text(bytes: Vec<u8>) -> String {
     String::from_utf8(bytes).unwrap_or_else(|e| String::from_utf8_lossy(e.as_bytes()).into_owned())

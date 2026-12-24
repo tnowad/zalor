@@ -8,7 +8,7 @@ use crate::ids::{ConvId, Timestamp, UserId};
 use crate::notices::mention_kind;
 
 /// One chat's share.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct BusyChat {
     /// Messages that are neither photos nor files.
     pub messages: u32,
@@ -19,6 +19,8 @@ pub struct BusyChat {
     /// The newest of them.
     pub last: Timestamp,
 }
+
+zalo_redact::redacted_debug!(struct BusyChat { messages, photos, files, mentioned_by, last });
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct BusyStats {

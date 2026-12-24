@@ -73,13 +73,17 @@ impl UserMode {
 }
 
 /// What the profile modal edits: name, gender and birthday.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ProfileEdit {
     pub name: String,
     pub gender: Option<Gender>,
     /// A full date; the server stores `YYYY-MM-DD`.
     pub birthday: Option<Date>,
 }
+
+zalo_redact::redacted_debug!(
+    struct ProfileEdit {}
+);
 
 /// Why a [`ProfileEdit`] cannot be sent (checked before the request, as the modal does).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -228,7 +232,7 @@ pub fn check_avatar(file_bytes: u64, width: u32, height: u32) -> Option<AvatarPr
 }
 
 /// What the client is asked to do with the account's own profile.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MyProfileCommand {
     /// Save name, gender and birthday (`profile/update`), then reload the profile.
     Update(ProfileEdit),
@@ -236,7 +240,21 @@ pub enum MyProfileCommand {
     SetAvatar { file: Vec<u8>, crop: Crop },
     /// Change the online mode (`profile/mode`).
     SetMode(UserMode),
+    /// One page of earlier pictures; `None` is the first.
+    LoadAvatarHistory(Option<AvatarCursor>),
+    /// Make an earlier picture the current one.
+    ReuseAvatar { id: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum MyProfileCommand {
+        SetAvatar,
+        SetMode,
+        LoadAvatarHistory,
+        ReuseAvatar,
+    },
+    nested { Update }
+);
 
 /// Why an edit failed, for the dialog to word (`handleUpdateProfileError`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -267,28 +285,77 @@ pub enum MyProfileEvent {
     /// The account's name and picture, refreshed (after a change).
     Account(crate::Account),
     /// An [`MyProfileCommand::Update`] or [`MyProfileCommand::SetAvatar`] was accepted.
-    Saved { avatar: bool },
+    Saved {
+        avatar: bool,
+    },
     /// It was refused or failed.
     Failed(EditFailure),
     /// A mode change was accepted.
     ModeSet(UserMode),
     /// The mode change failed (`STR_ERROR_UPDATE_USER_MODE`): back to the last confirmed mode.
     ModeFailed,
+    AvatarHistory {
+        photos: Vec<OldAvatar>,
+        next: Option<AvatarCursor>,
+    },
+    AvatarHistoryFailed,
 }
 
 /// The account's profile fields the dialogs edit and show.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct MyProfile {
     pub gender: Option<Gender>,
     pub birthday: Option<Birthday>,
     pub mode: UserMode,
     /// The status line (shown nowhere by the PC client either).
     pub status: String,
+    /// Empty when the account has none.
+    pub username: String,
+    /// The profile cover; `None` for Zalo's default one.
+    pub cover_url: Option<String>,
+}
+
+zalo_redact::redacted_debug!(
+    struct MyProfile {}
+);
+
+/// One of the account's earlier profile pictures.
+#[derive(Clone, PartialEq, Eq)]
+pub struct OldAvatar {
+    pub id: String,
+    pub thumb_url: String,
+    pub url: String,
+}
+
+zalo_redact::redacted_debug!(
+    struct OldAvatar {}
+);
+
+/// Where the next page of earlier pictures starts.
+#[derive(Clone, PartialEq, Eq)]
+pub struct AvatarCursor {
+    pub page: u32,
+    pub album_id: String,
+    pub photo_id: String,
+}
+
+zalo_redact::redacted_debug!(struct AvatarCursor { page });
+
+/// The earlier pictures as loaded so far.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct AvatarHistory {
+    pub photos: Vec<OldAvatar>,
+    pub next: Option<AvatarCursor>,
+    pub loading: bool,
+    pub failed: bool,
+    /// A page has arrived.
+    pub loaded: bool,
 }
 
 /// The model's state for the account's own profile.
 #[derive(Clone, Debug, Default)]
 pub struct MyProfileState {
+    avatar_history: AvatarHistory,
     profile: MyProfile,
     /// The mode the server last confirmed (`profile.mode` is ahead of it while a change is out).
     confirmed_mode: UserMode,
@@ -302,6 +369,28 @@ pub struct MyProfileState {
 }
 
 impl MyProfileState {
+    pub fn avatar_history(&self) -> &AvatarHistory {
+        &self.avatar_history
+    }
+
+    /// Starts loading a page (`first`: from the start) and returns the command; `None` while
+    /// one is running or when there is no more.
+    pub(crate) fn begin_history(&mut self, first: bool) -> Option<MyProfileCommand> {
+        let history = &mut self.avatar_history;
+        if history.loading {
+            return None;
+        }
+        if first {
+            *history = AvatarHistory::default();
+        }
+        if history.loaded && history.next.is_none() {
+            return None;
+        }
+        history.loading = true;
+        history.failed = false;
+        Some(MyProfileCommand::LoadAvatarHistory(history.next.clone()))
+    }
+
     pub fn profile(&self) -> &MyProfile {
         &self.profile
     }
@@ -381,6 +470,18 @@ impl MyProfileState {
             MyProfileEvent::ModeSet(mode) => {
                 self.profile.mode = mode;
                 self.confirmed_mode = mode;
+            }
+            MyProfileEvent::AvatarHistory { photos, next } => {
+                let history = &mut self.avatar_history;
+                history.loading = false;
+                history.failed = false;
+                history.loaded = true;
+                history.next = next;
+                history.photos.extend(photos);
+            }
+            MyProfileEvent::AvatarHistoryFailed => {
+                self.avatar_history.loading = false;
+                self.avatar_history.failed = true;
             }
             MyProfileEvent::ModeFailed => {
                 self.profile.mode = self.confirmed_mode;

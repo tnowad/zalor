@@ -13,8 +13,12 @@
 //!
 //! `imei` is filled from [`ClientInfo`], never by callers.
 
+// Login password and two-step verification; unverified (shapes from the PC bundle).
+#[cfg(feature = "unverified-api")]
+pub mod account_security;
 #[cfg(feature = "unverified-api")]
 pub mod autoreply;
+pub mod block_sharing;
 pub mod chat_actions;
 #[cfg(feature = "unverified-api")]
 pub mod composer;
@@ -58,6 +62,9 @@ mod presence;
 // Privacy settings, `setting/me` and `setting/update`; unverified (shapes from the PC bundle).
 pub mod privacy;
 mod profile;
+// Full-size and earlier profile pictures; unverified (shapes from the PC bundle).
+#[cfg(feature = "unverified-api")]
+pub mod profile_media;
 #[cfg(feature = "unverified-api")]
 pub mod quick_messages;
 #[cfg(feature = "unverified-api")]
@@ -73,6 +80,9 @@ mod types;
 // Zalo AI translation of one message; unverified.
 #[cfg(feature = "unverified-api")]
 pub mod translate;
+// The account's own product catalogs, read only; unverified.
+#[cfg(feature = "unverified-api")]
+pub mod catalog;
 #[cfg(feature = "unverified-api")]
 pub mod unverified;
 pub mod upload;

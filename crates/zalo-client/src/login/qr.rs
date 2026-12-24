@@ -138,7 +138,7 @@ impl Default for QrOptions {
 }
 
 /// The code to show to the user.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct QrCode {
     /// PNG, base64 (no `data:` prefix), when the server rendered it.
     pub image_base64: Option<String>,
@@ -151,8 +151,12 @@ pub struct QrCode {
     pub expires_in: Duration,
 }
 
+zalo_redact::redacted_debug!(
+    struct QrCode {}
+);
+
 /// What happened, for the UI.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum QrEvent {
     /// A code is ready to display.
     QrReady(QrCode),
@@ -168,6 +172,16 @@ pub enum QrEvent {
     /// The user declined on the phone. Terminal.
     Declined,
 }
+
+zalo_redact::redacted_debug!(
+    enum QrEvent {
+        Scanned,
+        Confirmed,
+        Expired,
+        Declined,
+    },
+    nested { QrReady, SecondQr }
+);
 
 /// Where the state machine is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

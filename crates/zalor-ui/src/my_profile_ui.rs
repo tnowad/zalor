@@ -32,6 +32,8 @@ use crate::{modal, theme};
 pub enum Request {
     EditProfile,
     ChangeAvatar,
+    /// The earlier profile pictures.
+    AvatarHistory,
 }
 
 const BUS: &str = "zalor-my-profile-requests";
@@ -62,6 +64,9 @@ const PREVIEW_SIDE: u32 = 640;
 pub struct MyProfileUi {
     edit: Option<EditDialog>,
     avatar: Option<AvatarDialog>,
+    history: Option<crate::profile_media_ui::HistoryDialog>,
+    /// Waiting for an earlier picture to become the current one: the count of saves before.
+    reusing: Option<u32>,
     toast: Option<(String, f64)>,
 }
 
@@ -74,6 +79,11 @@ impl MyProfileUi {
             }
             match r {
                 Request::EditProfile => self.edit = Some(EditDialog::new(core.state())),
+                Request::AvatarHistory => {
+                    self.history = Some(crate::profile_media_ui::HistoryDialog::default());
+                    let command = core.state_mut().load_avatar_history(true);
+                    core.dispatch_all(command);
+                }
                 Request::ChangeAvatar => {
                     self.avatar = Some(AvatarDialog::new(core.state().my_profile().avatar_saved()));
                 }
@@ -82,6 +92,8 @@ impl MyProfileUi {
         if core.state().account().is_none() {
             self.edit = None;
             self.avatar = None;
+            self.history = None;
+            self.reusing = None;
         }
         let now = ctx.input(|i| i.time);
         if let Some(text) = self.show_edit(ctx, core) {
@@ -89,6 +101,25 @@ impl MyProfileUi {
         }
         if let Some(text) = self.show_avatar(ctx, core) {
             self.toast = Some((text, now + TOAST_SECS));
+        }
+        if let Some(dialog) = &mut self.history {
+            let saved = core.state().my_profile().avatar_saved();
+            if !dialog.show(ctx, core) {
+                if core.state().my_profile().saving() {
+                    self.reusing = Some(saved);
+                }
+                self.history = None;
+            }
+        }
+        if let Some(before) = self.reusing {
+            if core.state().my_profile().avatar_saved() != before {
+                self.reusing = None;
+                self.toast = Some((t("myprofile.avatar_changed").to_owned(), now + TOAST_SECS));
+            } else if core.state().my_profile().failure().is_some() {
+                self.reusing = None;
+                core.state_mut().my_profile_mut().clear_failure();
+                self.toast = Some((t("myprofile.avatar_failed").to_owned(), now + TOAST_SECS));
+            }
         }
         if core.state_mut().my_profile_mut().take_mode_failed() {
             self.toast = Some((t("myprofile.mode_failed").to_owned(), now + TOAST_SECS));
@@ -815,7 +846,7 @@ pub fn mode_picker(ui: &mut Ui, state: &State) -> Option<UserMode> {
             ),
             (UserMode::Busy, "myprofile.mode_busy", p.error),
         ] {
-            let text = RichText::new(format!("\u{25CF} {}", t(key)));
+            let text = RichText::new(format!("\u{2022} {}", t(key)));
             let text = if current == mode {
                 text.color(colour)
             } else {

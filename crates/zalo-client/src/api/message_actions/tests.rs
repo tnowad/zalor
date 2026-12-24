@@ -203,3 +203,18 @@ fn multi_recall_payloads_follow_the_bundle() {
         Target::Domain(DomainType::Group, "/api/group/multi_undomsg".into())
     );
 }
+
+#[test]
+fn a_caption_is_dropped_from_photos_and_videos_only() {
+    let item = |kind| ForwardItem {
+        kind,
+        info: serde_json::json!({"title": "hello", "href": "u"}),
+    };
+    for kind in [ForwardKind::Photo, ForwardKind::Video] {
+        let got = item(kind).without_caption();
+        assert_eq!(got.info["title"], "");
+        assert_eq!(got.info["href"], "u");
+    }
+    let file = item(ForwardKind::File);
+    assert_eq!(file.clone().without_caption(), file);
+}

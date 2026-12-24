@@ -19,7 +19,7 @@ use crate::pins::PinnedMessage;
 use crate::state::presence::Activity;
 
 /// Something the client (network side) reports. Applied with [`crate::State::apply`].
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ClientEvent {
     /// A new login QR code is ready to be scanned.
     QrReady {
@@ -140,6 +140,8 @@ pub enum ClientEvent {
         /// The `clientId` of a file send, to match [`ClientEvent::TypingStopped`].
         client_id: Option<String>,
         at: Timestamp,
+        /// From Zalo on a computer (`isPC`).
+        on_pc: bool,
     },
     /// `user` cancelled the file send `client_id` (any send when `None`) in `conv`.
     TypingStopped {
@@ -254,6 +256,11 @@ pub enum ClientEvent {
         url: String,
         reason: String,
     },
+    /// Files of earlier sessions that are still on this computer (url, path), sent after
+    /// signing in.
+    FilesOnDevice {
+        files: Vec<(String, String)>,
+    },
     /// `done` of `total` bytes (when the server said) of a [`Command::OpenFile`] or
     /// [`Command::SaveFile`] download have arrived.
     FileProgress {
@@ -338,6 +345,10 @@ pub enum ClientEvent {
     },
     /// The recently used stickers saved for this account, most recent first.
     RecentStickersLoaded(Vec<StickerInfo>),
+    /// The favourite stickers saved on this computer.
+    FavoriteStickersLoaded(Vec<StickerInfo>),
+    /// The packs the sticker store offers ([`Command::LoadStickerStore`]).
+    StickerStoreLoaded(Vec<StickerPack>),
     /// The user's quick messages ([`Command::LoadQuickMessages`]).
     QuickMessagesLoaded(Vec<QuickMessage>),
     /// A quick message was saved or deleted (or the attempt failed); the refreshed list comes as
@@ -350,6 +361,8 @@ pub enum ClientEvent {
     DraftsLoaded(Vec<(ConvId, crate::drafts::StoredDraft)>),
     /// The stored recent searches ([`crate::recent_search`]).
     RecentSearchesLoaded(Vec<ConvId>),
+    /// The stored search keywords (at sign-in).
+    SearchWordsLoaded(crate::recent_search::SearchWords),
     /// A composer load failed; it is asked for again on the next request.
     ComposerLoadFailed {
         what: ComposerLoad,
@@ -367,10 +380,14 @@ pub enum ClientEvent {
     Link(crate::link_preview::LinkEvent),
     /// The GIF tab's lists ([`crate::gif`]).
     Gif(crate::gif::GifEvent),
+    /// The account's own product catalogs ([`crate::catalog`]).
+    Catalog(crate::catalog::CatalogEvent),
     /// The server's settings for important and urgent messages.
     UrgencyConfig(crate::urgency::UrgencyConfig),
     /// The privacy settings ([`crate::privacy`]).
     Privacy(crate::privacy::PrivacyEvent),
+    /// The login password and two-step verification.
+    Security(crate::account_security::SecurityEvent),
     /// A message was translated ([`crate::translate`]).
     Translate(crate::translate::TranslateEvent),
     /// What the server says about maintenance ([`crate::maintenance`]).
@@ -379,6 +396,8 @@ pub enum ClientEvent {
     Todo(crate::todo::TodoEvent),
     /// Disappearing messages ([`crate::vanish`]).
     Vanish(crate::vanish::VanishEvent),
+    /// Where block sharing is on ([`crate::sharing`]).
+    Sharing(crate::sharing::SharingEvent),
     /// The text of a voice message, or that it did not come ([`crate::voice_text`]).
     VoiceText {
         url: String,
@@ -451,8 +470,117 @@ pub enum ClientEvent {
     Invite(crate::group_invite::InviteEvent),
 }
 
+zalo_redact::redacted_debug!(
+    enum ClientEvent {
+        SearchWordsLoaded,
+        Sharing,
+        QrReady,
+        QrScanned,
+        QrExpired,
+        LoginFailed,
+        LoggedOut,
+        Connection,
+        ProfilesLoaded,
+        ConversationsLoaded,
+        ConversationsDiscovered,
+        HistoryLoaded,
+        CloudPageLoaded,
+        CloudSegmentsReset,
+        MessageReceived,
+        SendAcked,
+        SendFailed,
+        ReactionChanged,
+        ReactionFailed,
+        PinsLoaded,
+        PinAdded,
+        PinRemoved,
+        PinFailed,
+        Receipt,
+        Typing,
+        TypingStopped,
+        SeenBy,
+        LastOnline,
+        UnreadCleared,
+        HistoryUnavailable,
+        Terminated,
+        SessionExpired,
+        Error,
+        CallStarted,
+        CallIncoming,
+        CallPhase,
+        CallPeerMuted,
+        CallPeerCamera,
+        MediaLoaded,
+        MediaFailed,
+        MessageRecalled,
+        NoticeUpdated,
+        FileDownloaded,
+        FileFailed,
+        FilesOnDevice,
+        FileProgress,
+        MediaProgress,
+        FileCancelled,
+        VideoProgress,
+        VideoReady,
+        VideoFailed,
+        CallEnded,
+        GroupMembersLoaded,
+        StickerPacksLoaded,
+        StickersLoaded,
+        StickerSearchLoaded,
+        SuggestKeywordsLoaded,
+        StickerSuggestionsLoaded,
+        RecentStickersLoaded,
+        FavoriteStickersLoaded,
+        StickerStoreLoaded,
+        QuickMessagesLoaded,
+        QuickMessageChanged,
+        DraftsLoaded,
+        RecentSearchesLoaded,
+        ComposerLoadFailed,
+        Contacts,
+        UrgencyConfig,
+        Maintenance,
+        VoiceText,
+        MyProfile,
+        E2eeStatus,
+        E2eeDowngradeOffer,
+        EmojiSheetLoaded,
+        GroupCreated,
+        GroupTopMembers,
+        MessageDeleted,
+        Forwarded,
+        RecallFailed,
+        DeleteFailed,
+        MembersAdded,
+    },
+    nested {
+        Restored,
+        LoggedIn,
+        SyncProgress,
+        CallUpdate,
+        StickerPackLoaded,
+        StickerLoaded,
+        Attach,
+        GroupTools,
+        GroupAdmin,
+        Link,
+        Gif,
+        Catalog,
+        Privacy,
+        Security,
+        Translate,
+        Todo,
+        Vanish,
+        AutoReply,
+        Password,
+        List,
+        Invite
+    }
+);
+
 /// Something the UI asks the client to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Command {
     /// Request a new login QR code (also used to refresh an expired one).
     StartQrLogin,
@@ -502,6 +630,13 @@ pub enum Command {
     },
     /// Load the user's sticker packs (answer: [`ClientEvent::StickerPacksLoaded`]).
     LoadStickerPacks,
+    /// Save the favourite stickers on this computer.
+    SetFavoriteStickers(Vec<StickerInfo>),
+    /// Load the sticker store's packs (answer: [`ClientEvent::StickerStoreLoaded`]).
+    LoadStickerStore,
+    /// Add, remove or move one of the account's sticker packs (answer: the new list as
+    /// [`ClientEvent::StickerPacksLoaded`]).
+    EditStickerPacks(crate::sticker::PackEdit),
     /// Load the stickers of `pack` (answer: [`ClientEvent::StickersLoaded`]).
     LoadStickers {
         pack: u64,
@@ -539,6 +674,8 @@ pub enum Command {
     },
     /// Persist the recent searches, newest first; no answer.
     SaveRecentSearches(Vec<ConvId>),
+    /// Persist the search keywords; no answer.
+    SaveSearchWords(crate::recent_search::SearchWords),
     /// Persist (or with `None` delete) the unsent text of `conv`; no answer.
     SaveDraft {
         conv: ConvId,
@@ -556,6 +693,12 @@ pub enum Command {
         emoji: Option<String>,
     },
     /// Load the pinned messages of `conv` ([`ClientEvent::PinsLoaded`]).
+    /// Moves the pinned message `msg` of group `conv` above the other pins, for everyone.
+    /// Answered with [`ClientEvent::PinAdded`] or [`ClientEvent::PinFailed`].
+    PinToTop {
+        conv: ConvId,
+        msg: MsgId,
+    },
     LoadPins {
         conv: ConvId,
     },
@@ -655,9 +798,12 @@ pub enum Command {
     Link(crate::link_preview::LinkCommand),
     /// Load a page of GIFs or send one ([`crate::gif`]).
     Gif(crate::gif::GifCommand),
+    /// Read the account's own product catalogs ([`crate::catalog`]).
+    Catalog(crate::catalog::CatalogCommand),
     /// Read or change a privacy setting ([`crate::privacy`]); send it through
     /// [`crate::State::set_privacy`].
     Privacy(crate::privacy::PrivacyCommand),
+    Security(crate::account_security::SecurityCommand),
     /// Translate a message ([`crate::translate`]); send it through [`crate::State::translate`].
     Translate(crate::translate::TranslateCommand),
     /// Read or change the To-do board ([`crate::todo`]); send it through the `State` methods
@@ -688,11 +834,13 @@ pub enum Command {
     List(crate::list_actions::ListCommand),
     /// Forward message `msg` of `conv` to each conversation of `targets`, then send `note` (if
     /// any) as a text message to each. Answered with [`ClientEvent::Forwarded`].
+    /// `drop_caption` sends a photo or video without its caption.
     Forward {
         conv: ConvId,
         msg: MsgId,
         targets: Vec<ConvId>,
         note: Option<String>,
+        drop_caption: bool,
     },
     /// Forward the messages `msgs` of `conv` (oldest first) to each conversation of
     /// `targets`, one forward per message, then send `note` once to each. Answered with
@@ -702,6 +850,7 @@ pub enum Command {
         msgs: Vec<MsgId>,
         targets: Vec<ConvId>,
         note: Option<String>,
+        drop_caption: bool,
     },
     /// Recall (delete for everyone) the own messages `msgs` of `conv`: one message goes
     /// through `undo`, several through `multi_undo`. Each one that worked is answered with
@@ -711,9 +860,9 @@ pub enum Command {
         msgs: Vec<MsgId>,
     },
     /// Delete message `msg` of `conv`. `only_me` removes it for this account only ("delete for
-    /// me"); otherwise it is the delete-for-everyone action (not offered yet; a recall is a
-    /// separate action). Answered with [`ClientEvent::MessageDeleted`] or
-    /// [`ClientEvent::DeleteFailed`].
+    /// me", answered with [`ClientEvent::MessageDeleted`]); otherwise a group admin deletes
+    /// another member's message for everyone (a recall is a separate action), answered with
+    /// [`ClientEvent::MessageRecalled`]. A failure is [`ClientEvent::DeleteFailed`].
     DeleteMessage {
         conv: ConvId,
         msg: MsgId,
@@ -729,3 +878,87 @@ pub enum Command {
     /// The app is closing.
     Shutdown,
 }
+
+zalo_redact::redacted_debug!(
+    enum Command {
+        SaveSearchWords,
+        StartQrLogin,
+        CancelQrLogin,
+        Logout,
+        LogInAgain,
+        LoadConversations,
+        LoadHistory,
+        SendText,
+        SendRich,
+        SendUrgent,
+        SendSticker,
+        LoadGroupMembers,
+        LoadStickerPacks,
+        SetFavoriteStickers,
+        LoadStickerStore,
+        EditStickerPacks,
+        LoadStickers,
+        SearchStickers,
+        LoadStickerPackInfo,
+        LoadSticker,
+        LoadSuggestKeywords,
+        SuggestStickers,
+        LoadQuickMessages,
+        SaveQuickMessage,
+        DeleteQuickMessage,
+        SaveRecentSearches,
+        SaveDraft,
+        MarkRead,
+        React,
+        PinToTop,
+        LoadPins,
+        Pin,
+        Unpin,
+        SyncFromPhone,
+        CancelSync,
+        StartCall,
+        AnswerCall,
+        DeclineCall,
+        HangUpCall,
+        SetCallMuted,
+        SetCallCamera,
+        Call,
+        Reconnect,
+        NetworkChanged,
+        SendTyping,
+        LoadLastOnline,
+        FetchMedia,
+        OpenFile,
+        FetchVideo,
+        SaveFile,
+        CancelDownload,
+        Attach,
+        Vanish,
+        DisableE2ee,
+        VoiceToText,
+        Forward,
+        ForwardMany,
+        Recall,
+        DeleteMessage,
+        AddMembers,
+        Shutdown,
+    },
+    nested {
+        GroupTools,
+        GroupAdmin,
+        Contacts,
+        Link,
+        Gif,
+        Catalog,
+        Privacy,
+        Security,
+        Translate,
+        Todo,
+        Password,
+        MyProfile,
+        AutoReply,
+        CreateGroup,
+        List,
+        Invite
+    }
+);

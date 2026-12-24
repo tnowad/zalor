@@ -265,6 +265,9 @@ impl Backend for FakeBackend {
                 | Command::SendSticker { .. }
                 | Command::LoadGroupMembers { .. }
                 | Command::LoadStickerPacks
+                | Command::SetFavoriteStickers(_)
+                | Command::LoadStickerStore
+                | Command::EditStickerPacks(_)
                 | Command::LoadStickers { .. }
                 | Command::SearchStickers { .. }
                 | Command::LoadSticker { .. }
@@ -274,7 +277,9 @@ impl Backend for FakeBackend {
                 | Command::LoadQuickMessages
                 | Command::SaveQuickMessage { .. }
                 | Command::DeleteQuickMessage { .. }) => fake_composer_command(&shared, c),
-                Command::SaveDraft { .. } | Command::SaveRecentSearches(_) => {}
+                Command::SaveDraft { .. }
+                | Command::SaveRecentSearches(_)
+                | Command::SaveSearchWords(_) => {}
                 Command::MarkRead { conv, up_to } => {
                     log::info!("fake: read {conv} up to {up_to}");
                 }
@@ -310,7 +315,10 @@ impl Backend for FakeBackend {
                         emoji,
                     });
                 }
-                c @ (Command::LoadPins { .. } | Command::Pin { .. } | Command::Unpin { .. }) => {
+                c @ (Command::LoadPins { .. }
+                | Command::Pin { .. }
+                | Command::Unpin { .. }
+                | Command::PinToTop { .. }) => {
                     fake_pin_command(&shared, c);
                 }
                 Command::SyncFromPhone => {
@@ -331,7 +339,10 @@ impl Backend for FakeBackend {
                 | Command::DeclineCall
                 | Command::HangUpCall
                 | Command::SetCallMuted { .. }
-                | Command::SetCallCamera { .. }) => fake_call_command(&shared, &call, c),
+                | Command::SetCallCamera { .. }
+                | Command::Call(zalor_model::CallCommand::Hold { .. })) => {
+                    fake_call_command(&shared, &call, c);
+                }
                 #[cfg(not(feature = "calls"))]
                 Command::StartCall { conv, peer, video } => shared.emit(ClientEvent::CallEnded {
                     call_id: None,
@@ -412,10 +423,12 @@ impl Backend for FakeBackend {
                     rt::spawn(send_flow(shared.clone(), conv, local_id, "[GIF]".into()));
                 }
                 Command::Attach(c) => crate::attach::command(&shared, c),
+                Command::Catalog(c) => shared.emit(crate::catalog::reply(c)),
                 Command::GroupTools(c) => shared.emit(group_tools_reply(c)),
                 Command::GroupAdmin(c) => crate::group_admin::command(&shared, c),
                 Command::Contacts(c) => crate::contacts::command(&shared, c),
                 Command::Privacy(c) => crate::privacy::command(&shared, &c),
+                Command::Security(c) => crate::account_security::command(&shared, c),
                 Command::Translate(c) => crate::translate::command(&shared, &c),
                 Command::Todo(c) => crate::todo::command(&shared, c),
                 Command::AutoReply(c) => crate::auto_reply::command(&shared, c),
@@ -434,10 +447,19 @@ impl Backend for FakeBackend {
                     use zalor_model::{MyProfileCommand, MyProfileEvent};
                     shared.emit(ClientEvent::MyProfile(match c {
                         MyProfileCommand::Update(_) => MyProfileEvent::Saved { avatar: false },
-                        MyProfileCommand::SetAvatar { .. } => {
+                        MyProfileCommand::SetAvatar { .. }
+                        | MyProfileCommand::ReuseAvatar { .. } => {
                             MyProfileEvent::Saved { avatar: true }
                         }
                         MyProfileCommand::SetMode(mode) => MyProfileEvent::ModeSet(mode),
+                        MyProfileCommand::LoadAvatarHistory(_) => MyProfileEvent::AvatarHistory {
+                            photos: vec![zalor_model::OldAvatar {
+                                id: "1".into(),
+                                thumb_url: String::new(),
+                                url: String::new(),
+                            }],
+                            next: None,
+                        },
                     }));
                 }
                 Command::CreateGroup(group) => {
@@ -479,8 +501,12 @@ impl Backend for FakeBackend {
                         });
                     }
                 }
-                Command::DeleteMessage { conv, msg, .. } => {
-                    shared.emit(ClientEvent::MessageDeleted { conv, msg });
+                Command::DeleteMessage { conv, msg, only_me } => {
+                    shared.emit(if only_me {
+                        ClientEvent::MessageDeleted { conv, msg }
+                    } else {
+                        ClientEvent::MessageRecalled { conv, msg }
+                    });
                 }
                 Command::AddMembers { conv, users } => shared.emit(ClientEvent::MembersAdded {
                     conv,
@@ -562,6 +588,30 @@ fn fake_composer_command(shared: &Arc<Shared>, command: Command) {
                 })
                 .collect(),
         )),
+        Command::LoadStickerStore => shared.emit(ClientEvent::StickerStoreLoaded(
+            (1..=6)
+                .map(|id| zalor_model::StickerPack {
+                    id,
+                    name: format!("Demo pack {id}"),
+                    icon_url: None,
+                    total: DEMO_PACK_STICKERS,
+                })
+                .collect(),
+        )),
+        Command::EditStickerPacks(edit) => {
+            let mut ids = vec![1, 2];
+            edit.apply(&mut ids);
+            shared.emit(ClientEvent::StickerPacksLoaded(
+                ids.into_iter()
+                    .map(|id| zalor_model::StickerPack {
+                        id,
+                        name: format!("Demo pack {id}"),
+                        icon_url: None,
+                        total: DEMO_PACK_STICKERS,
+                    })
+                    .collect(),
+            ));
+        }
         Command::LoadStickers { pack } => shared.emit(ClientEvent::StickersLoaded {
             pack,
             stickers: (0..DEMO_PACK_STICKERS)
@@ -1003,6 +1053,9 @@ async fn call_flow(shared: Arc<Shared>, call: FakeCall, mut rx: UnboundedReceive
             Some(Command::SetCallMuted { muted }) => {
                 log::info!("fake call: muted {muted}");
             }
+            Some(Command::Call(zalor_model::CallCommand::Hold { on })) => {
+                log::info!("fake call: held {on}");
+            }
             Some(Command::SetCallCamera { on }) => {
                 log::info!("fake call: camera {on}");
                 if let Some(v) = &mut video {
@@ -1212,14 +1265,16 @@ fn fake_pin_command(shared: &Shared, command: Command) {
             let pins = fake_pin(&conv, shared.epoch).into_iter().collect();
             ClientEvent::PinsLoaded { conv, pins }
         }
-        Command::Pin { conv, msg } => match pin_for(&conv, &msg, shared.epoch) {
-            Some(pin) => ClientEvent::PinAdded { conv, pin },
-            None => ClientEvent::PinFailed {
-                conv,
-                msg,
-                reason: "Could not pin the message: unknown in the demo.".into(),
-            },
-        },
+        Command::Pin { conv, msg } | Command::PinToTop { conv, msg } => {
+            match pin_for(&conv, &msg, shared.epoch) {
+                Some(pin) => ClientEvent::PinAdded { conv, pin },
+                None => ClientEvent::PinFailed {
+                    conv,
+                    msg,
+                    reason: "Could not pin the message: unknown in the demo.".into(),
+                },
+            }
+        }
         Command::Unpin { conv, msg } => ClientEvent::PinRemoved { conv, msg },
         _ => return,
     };

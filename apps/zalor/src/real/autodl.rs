@@ -4,7 +4,8 @@
 //! It goes where "open" puts files, `<data>/media/<uid>/ZaloDownloads/`, and into the download
 //! index, so [`super::files::download`] reuses it, the 7-day shelf life applies and the storage
 //! page counts it under the conversation. Pictures need nothing here (they are fetched to be
-//! shown), and videos are fetched by the player's own path when played.
+//! shown), videos are only prefetched when
+//! turned on (the player then copies that file). Groups of more than 20 members are left alone.
 //!
 //! Only messages from others that arrive live are fetched: history loaded when a conversation
 //! opens, and the account's own sends, are not.
@@ -14,7 +15,8 @@ use std::sync::{Arc, OnceLock};
 
 use tokio::sync::Semaphore;
 use zalo_client::Transport;
-use zalor_model::storage::FilePrefs;
+use zalo_realtime::ThreadKind;
+use zalor_model::storage::{AUTO_DOWNLOAD_GROUP_MEMBERS, FilePrefs};
 use zalor_model::{AttachmentKind, MessageBody};
 
 use super::{Live, download_index, file_prefs, files};
@@ -27,7 +29,10 @@ pub(super) fn wanted(prefs: &FilePrefs, body: &MessageBody) -> Option<(String, S
     let MessageBody::Attachment(a) = body else {
         return None;
     };
-    if !matches!(a.kind, AttachmentKind::File | AttachmentKind::Voice) {
+    if !matches!(
+        a.kind,
+        AttachmentKind::File | AttachmentKind::Voice | AttachmentKind::Video { .. }
+    ) {
         return None;
     }
     let url = a.url.clone().filter(|u| u.starts_with("http"))?;
@@ -40,6 +45,7 @@ fn name_for(a: &zalor_model::Attachment) -> String {
     if a.name.trim().is_empty() {
         match a.kind {
             AttachmentKind::Voice => "voice.m4a".to_owned(),
+            AttachmentKind::Video { .. } => "video.mp4".to_owned(),
             _ => "file".to_owned(),
         }
     } else {
@@ -47,8 +53,26 @@ fn name_for(a: &zalor_model::Attachment) -> String {
     }
 }
 
+/// Whether the chat is one auto-download applies to: not a group known to be large.
+fn small_chat<T: Transport + 'static>(live: &Live<T>, thread: ThreadKind, id: &str) -> bool {
+    thread == ThreadKind::User
+        || live
+            .list_cache()
+            .groups
+            .get(id)
+            .is_none_or(|g| g.total_member <= AUTO_DOWNLOAD_GROUP_MEMBERS)
+}
+
 /// Starts the download of an incoming message, when auto-download wants it.
-pub(super) fn consider<T: Transport + 'static>(live: &Arc<Live<T>>, body: &MessageBody) {
+pub(super) fn consider<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    thread: ThreadKind,
+    id: &str,
+    body: &MessageBody,
+) {
+    if !small_chat(live, thread, id) {
+        return;
+    }
     let Some((url, name)) = wanted(&file_prefs::current(), body) else {
         return;
     };
@@ -66,7 +90,7 @@ pub(super) fn consider<T: Transport + 'static>(live: &Arc<Live<T>>, body: &Messa
             return;
         };
         if let Err(reason) = prefetch(&live, &url, &name).await {
-            log::debug!("auto-download of {name} failed: {reason}");
+            log::debug!("an auto-download failed: {reason}");
         }
     });
 }
@@ -82,7 +106,7 @@ async fn prefetch<T: Transport + 'static>(
         return Ok(());
     }
     let bytes = files::fetch(live, url).await?;
-    if bytes.len() as u64 > zalor_model::storage::AUTO_DOWNLOAD_MAX_BYTES {
+    if bytes.len() as u64 > file_prefs::current().auto_download_max_bytes() {
         return Err(format!("{} bytes is over the limit", bytes.len()));
     }
     let (live, url, name) = (live.clone(), url.to_owned(), files::safe_name(name));

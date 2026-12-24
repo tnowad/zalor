@@ -22,8 +22,10 @@ const HEADER_HEIGHT: f32 = 30.0;
 const COLLAPSED: usize = 5;
 
 /// What a click on a result opens.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SearchPick {
+    /// "Search in": narrow the messages to this conversation (`None` shows all again).
+    Narrow(Option<ConvId>),
     /// A conversation, and the message to scroll to for a message hit.
     Conv { conv: ConvId, msg: Option<MsgId> },
     /// A person with no chat yet: [`zalor_model::State::open_direct`] makes one.
@@ -34,14 +36,27 @@ pub enum SearchPick {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum SearchPick {
+        Narrow,
+        Conv,
+        Person,
+    }
+);
+
 /// Which sections the user expanded.
 #[derive(Default)]
+#[expect(clippy::struct_excessive_bools, reason = "independent section states")]
 pub struct SearchPanel {
     contacts_open: bool,
     groups_open: bool,
     /// The "Files" tab is selected (`STR_SEARCH_RESULTS_TAB_FILE`): only file messages, with the
     /// type filter; otherwise "All results".
     pub files: bool,
+    /// The conversation the messages are narrowed to.
+    pub only: Option<ConvId>,
+    /// "Search in" shows every conversation.
+    places_open: bool,
 }
 
 impl SearchPanel {
@@ -56,7 +71,7 @@ impl SearchPanel {
         if self.files {
             return Self::show_files(ui, state, results);
         }
-        if results.is_empty() {
+        if results.is_empty() && self.only.is_none() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| ui.weak(t("search.no_results")));
             return None;
@@ -89,6 +104,9 @@ impl SearchPanel {
                         }
                     }
                 }
+                if let Some(pick) = self.places(ui, results) {
+                    picked = Some(pick);
+                }
                 if !results.messages.is_empty() {
                     header(ui, t("search.messages"), results.messages.len(), None);
                     for hit in &results.messages {
@@ -106,6 +124,56 @@ impl SearchPanel {
 }
 
 impl SearchPanel {
+    /// "Search in": how many messages matched per conversation; a click narrows to it.
+    fn places(&mut self, ui: &mut Ui, results: &SearchResults) -> Option<SearchPick> {
+        if let Some(only) = &self.only {
+            let name = results
+                .per_conv
+                .iter()
+                .find(|c| &c.conv == only)
+                .map_or("", |c| c.name.as_str());
+            let back = ui
+                .horizontal(|ui| {
+                    ui.add_space(12.0);
+                    ui.label(tf("search.in_one", &[("name", name)]));
+                    ui.button(t("search.in_all")).clicked()
+                })
+                .inner;
+            return back.then_some(SearchPick::Narrow(None));
+        }
+        if results.per_conv.len() < 2 {
+            return None;
+        }
+        let more = results.per_conv.len() > COLLAPSED;
+        if let Some(toggle) = header(
+            ui,
+            t("search.in"),
+            results.per_conv.len(),
+            more.then_some(self.places_open),
+        ) {
+            self.places_open = toggle;
+        }
+        let shown = if self.places_open {
+            results.per_conv.len()
+        } else {
+            COLLAPSED
+        };
+        let mut picked = None;
+        for place in results.per_conv.iter().take(shown) {
+            let text = tf(
+                "search.in_count",
+                &[("name", &place.name), ("n", &place.count.to_string())],
+            );
+            ui.horizontal(|ui| {
+                ui.add_space(12.0);
+                if ui.selectable_label(false, text).clicked() {
+                    picked = Some(SearchPick::Narrow(Some(place.conv.clone())));
+                }
+            });
+        }
+        picked
+    }
+
     /// "All results" and "Files (n)": the tabs of the original's global search.
     fn tabs(&mut self, ui: &mut Ui, results: &SearchResults) {
         let files = results

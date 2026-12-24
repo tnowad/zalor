@@ -129,7 +129,7 @@ pub enum MentionKind {
 }
 
 /// One `mentionInfo[]` entry: `len` UTF-16 units from `pos` mention `uid`.
-#[derive(Clone, Debug, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct Mention {
     /// The member's uid, or [`Mention::ALL_UID`] for `@All`.
     pub uid: String,
@@ -137,6 +137,8 @@ pub struct Mention {
     pub len: u32,
     pub kind: MentionKind,
 }
+
+zalo_redact::redacted_debug!(struct Mention { pos, len });
 
 impl Mention {
     /// The uid Zalo uses for `@All`.
@@ -152,7 +154,7 @@ impl Mention {
 }
 
 /// Text with styles and mentions, and for a received (or pending) reply the quoted message.
-#[derive(Clone, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct RichText {
     pub text: String,
     pub styles: Vec<TextStyle>,
@@ -163,7 +165,14 @@ pub struct RichText {
     /// The sender marked the message important or urgent.
     #[serde(default)]
     pub urgency: Option<crate::urgency::Urgency>,
+    /// Chips an Official Account offers with the message; received only.
+    #[serde(default)]
+    pub quick_replies: Vec<crate::QuickReply>,
 }
+
+zalo_redact::redacted_debug!(
+    struct RichText {}
+);
 
 impl RichText {
     pub fn plain(text: impl Into<String>) -> Self {
@@ -192,7 +201,7 @@ impl RichText {
 }
 
 /// The message a reply quotes (the send API's `qmsg*` fields).
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct Quote {
     /// `qmsgId`: the quoted message's server id.
     pub msg: MsgId,
@@ -214,10 +223,12 @@ pub struct Quote {
     pub partial: Option<crate::partial_quote::PartialQuote>,
 }
 
+zalo_redact::redacted_debug!(struct Quote { msg, cli_msg_id, owner, ts, msg_type });
+
 // ---- stickers and quick messages ---------------------------------------------------------------
 
 /// A sticker pack (category) of the user's sticker panel.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StickerPack {
     pub id: u64,
     pub name: String,
@@ -228,8 +239,10 @@ pub struct StickerPack {
     pub total: usize,
 }
 
+zalo_redact::redacted_debug!(struct StickerPack { id, total });
+
 /// A catalogue sticker: what sending it needs and where its picture is.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct StickerInfo {
     pub id: u64,
     pub cate_id: u64,
@@ -249,8 +262,10 @@ pub struct StickerInfo {
     pub fkey: u32,
 }
 
+zalo_redact::redacted_debug!(struct StickerInfo { id, cate_id, kind, total_frames, interval_ms });
+
 /// A saved quick message ("tin nhắn nhanh"), inserted by typing `/keyword`.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct QuickMessage {
     pub id: u64,
     pub keyword: String,
@@ -258,6 +273,8 @@ pub struct QuickMessage {
     /// A picture is attached (kept as is when the text is edited; this client cannot add one).
     pub media: bool,
 }
+
+zalo_redact::redacted_debug!(struct QuickMessage { id, media });
 
 /// Members of a group, for `@` suggestions.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -268,7 +285,11 @@ pub struct GroupMembers {
 }
 
 /// The composer's data in [`crate::State`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
+#[expect(
+    clippy::struct_excessive_bools,
+    reason = "one 'asked already' flag per list"
+)]
 pub struct ComposerData {
     members: HashMap<ConvId, GroupMembers>,
     members_requested: HashSet<ConvId>,
@@ -290,9 +311,14 @@ pub struct ComposerData {
     /// Suggested stickers by keyword (`None` while loading).
     suggestions: HashMap<String, Option<Vec<u64>>>,
     recent: Vec<StickerInfo>,
+    favorites: Vec<StickerInfo>,
+    store: Option<Vec<StickerPack>>,
+    store_requested: bool,
     quick: Option<Vec<QuickMessage>>,
     quick_requested: bool,
 }
+
+zalo_redact::redacted_debug!(struct ComposerData { packs_requested, store_requested, quick_requested });
 
 impl ComposerData {
     /// Members of group `conv`, once loaded.
@@ -499,6 +525,50 @@ impl ComposerData {
         crate::sticker::push_recent(&mut self.recent, sticker);
     }
 
+    /// The favourite stickers, newest first.
+    pub fn favorite_stickers(&self) -> &[StickerInfo] {
+        &self.favorites
+    }
+
+    pub fn is_favorite_sticker(&self, id: u64) -> bool {
+        self.favorites.iter().any(|s| s.id == id)
+    }
+
+    /// Adds or removes a favourite; the new list when it changed.
+    pub(crate) fn set_favorite(
+        &mut self,
+        sticker: &StickerInfo,
+        on: bool,
+    ) -> Option<Vec<StickerInfo>> {
+        if self.is_favorite_sticker(sticker.id) == on {
+            return None;
+        }
+        if on {
+            self.favorites.insert(0, sticker.clone());
+            self.favorites.truncate(crate::sticker::MAX_FAVORITES);
+        } else {
+            self.favorites.retain(|s| s.id != sticker.id);
+        }
+        Some(self.favorites.clone())
+    }
+
+    pub(crate) fn favorites_loaded(&mut self, list: Vec<StickerInfo>) {
+        self.favorites = list;
+    }
+
+    /// The store's packs, once loaded.
+    pub fn sticker_store(&self) -> Option<&[StickerPack]> {
+        self.store.as_deref()
+    }
+
+    pub(crate) fn request_store(&mut self) -> Option<Command> {
+        (!std::mem::replace(&mut self.store_requested, true)).then_some(Command::LoadStickerStore)
+    }
+
+    pub(crate) fn store_loaded(&mut self, packs: Vec<StickerPack>) {
+        self.store = Some(packs);
+    }
+
     pub(crate) fn quick_loaded(&mut self, list: Vec<QuickMessage>) {
         self.quick = Some(list);
     }
@@ -516,6 +586,8 @@ impl ComposerData {
                 self.members_requested.remove(conv);
             }
             ComposerLoad::StickerPacks => self.packs_requested = false,
+            ComposerLoad::StickerStore => self.store_requested = false,
+            ComposerLoad::PackEdit => {}
             ComposerLoad::Stickers(pack) => {
                 self.pack_requested.remove(pack);
             }
@@ -540,7 +612,7 @@ impl ComposerData {
 }
 
 /// What a [`crate::ClientEvent::ComposerLoadFailed`] was loading.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ComposerLoad {
     Members(ConvId),
     StickerPacks,
@@ -553,7 +625,26 @@ pub enum ComposerLoad {
     PackInfo(u64),
     SuggestKeywords,
     Suggest(String),
+    StickerStore,
+    /// A change to the pack list did not go through.
+    PackEdit,
 }
+
+zalo_redact::redacted_debug!(
+    enum ComposerLoad {
+        Members,
+        StickerPacks,
+        Stickers,
+        Search,
+        QuickMessages,
+        Sticker,
+        PackInfo,
+        SuggestKeywords,
+        Suggest,
+        StickerStore,
+        PackEdit,
+    }
+);
 
 #[cfg(test)]
 mod tests {
@@ -605,6 +696,7 @@ mod tests {
     fn rich_send_retry_keeps_styles_and_quote() {
         let (mut s, g) = state();
         let text = RichText {
+            quick_replies: Vec::new(),
             text: "@An ơi".into(),
             styles: vec![TextStyle {
                 start: 4,
@@ -883,6 +975,7 @@ mod tests {
     #[test]
     fn sanitize_drops_out_of_range_entries() {
         let r = RichText {
+            quick_replies: Vec::new(),
             text: "abc".into(),
             styles: vec![
                 TextStyle {

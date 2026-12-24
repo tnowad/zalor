@@ -9,7 +9,7 @@ use crate::i18n::{t, tf};
 use crate::{modal, theme, time_fmt};
 
 /// What a dialog asks of the app.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum MsgRequest {
     Report {
         uid: u64,
@@ -19,6 +19,13 @@ pub enum MsgRequest {
     /// The report dialog was closed: forget how the report went.
     ReportClosed,
 }
+
+zalo_redact::redacted_debug!(
+    enum MsgRequest {
+        Report,
+        ReportClosed,
+    }
+);
 
 enum Kind {
     Details,

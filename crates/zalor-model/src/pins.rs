@@ -9,7 +9,7 @@ use crate::ids::{ConvId, MsgId, Timestamp, UserId};
 use crate::state::State;
 
 /// A pinned message, as the pin list describes it. The message itself may not be loaded.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PinnedMessage {
     /// The message's server id.
     pub msg: MsgId,
@@ -25,6 +25,8 @@ pub struct PinnedMessage {
     /// Who pinned it, when known.
     pub pinned_by: Option<UserId>,
 }
+
+zalo_redact::redacted_debug!(struct PinnedMessage { msg, sender, ts, pinned_at, pinned_by });
 
 /// The pinned messages of one conversation, newest pin first.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -122,6 +124,30 @@ impl State {
                 conv: conv.clone(),
                 msg: msg.clone(),
             }
+        })
+    }
+
+    /// Moves a group's pinned message above the other pins. `None` when not signed in, `conv`
+    /// is not a group, `msg` is not pinned or already first, a change is in flight, or the
+    /// account may not pin.
+    pub fn pin_to_top(&mut self, conv: &ConvId, msg: &MsgId) -> Option<Command> {
+        self.account()?;
+        if !self
+            .conversation(conv)
+            .is_some_and(crate::Conversation::is_group)
+            || !self.may(conv, crate::group_admin::Action::PinMessage)
+        {
+            return None;
+        }
+        let board = self.pins.get_mut(conv)?;
+        if !board.is_pinned(msg) || board.is_busy(msg) || board.items[0].msg == *msg {
+            return None;
+        }
+        board.busy.push(msg.clone());
+        board.touch();
+        Some(Command::PinToTop {
+            conv: conv.clone(),
+            msg: msg.clone(),
         })
     }
 

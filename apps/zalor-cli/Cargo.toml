@@ -12,11 +12,16 @@ name = "zalor"
 path = "src/main.rs"
 
 [dependencies]
+zalo-redact.workspace = true
 zalo-backup.workspace = true
 # `unverified-api`: 1-1 send, typing, read receipts, reactions and recall
 # (`send --user`, `typing`, `read`, `react`, `recall`).
 zalo-client = { workspace = true, features = ["unverified-api"] }
 zalo-realtime.workspace = true
+zalor-model.workspace = true
+# Draws the coloured file-type icons of `zalor icons extract` (MIT/Apache-2.0); no text or
+# raster images in those SVGs.
+resvg = { version = "0.47", default-features = false }
 anyhow.workspace = true
 chrono = { workspace = true, features = ["clock", "std"] }
 base64.workspace = true

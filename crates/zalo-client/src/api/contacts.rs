@@ -55,12 +55,14 @@ pub fn normalize_phone(input: &str) -> Option<String> {
 /// language, imei}`; `reqSrc` is added when the caller gives one.
 ///
 /// Error 216 = invalid phone number (verified, PC toast).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FindUser {
     /// Already normalised ([`normalize_phone`]).
     pub phone: String,
     pub req_src: Option<i64>,
 }
+
+zalo_redact::redacted_debug!(struct FindUser { req_src });
 
 impl FindUser {
     pub fn new(phone: impl Into<String>) -> Self {
@@ -93,7 +95,7 @@ impl ApiCall for FindUser {
 
 /// `profile/get` data. `uid` is verified (the PC reads `data.uid`); the rest
 /// is zca-js and the PC's profile shape.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct FoundUser {
     pub uid: NumStr,
@@ -117,6 +119,8 @@ pub struct FoundUser {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct FoundUser { gender, is_fr, is_blocked });
+
 impl FoundUser {
     /// `display_name`, else `zalo_name`, else the uid.
     pub fn name(&self) -> &str {
@@ -130,10 +134,14 @@ impl FoundUser {
 /// `GET {friend}/api/friend/search/by-user-name` (10004): the profile behind a Zalo
 /// username. Params (PC `getUserByUsername`): `{user_name, avatar_size}`. The data is read
 /// as `profile/get`'s (the PC takes `data.uid`). Unverified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct FindByUsername {
     pub username: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct FindByUsername {}
+);
 
 impl ApiCall for FindByUsername {
     const COMMAND_ID: u32 = 10004;
@@ -153,12 +161,14 @@ impl ApiCall for FindByUsername {
 
 /// `POST {friend}/api/friend/recommendsv2/remove` (11438): dismisses a suggestion.
 /// Params (PC `removeRecommendedFriendV2`): `{uid, src, type}`. Unverified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DismissRecommendation {
     pub uid: String,
     pub src: i64,
     pub kind: i64,
 }
+
+zalo_redact::redacted_debug!(struct DismissRecommendation { src, kind });
 
 impl ApiCall for DismissRecommendation {
     const COMMAND_ID: u32 = 11438;
@@ -194,7 +204,7 @@ impl ApiCall for ListOnlineFriends {
     }
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct OnlineFriends {
     pub onlines: Vec<OnlineFriend>,
@@ -202,7 +212,11 @@ pub struct OnlineFriends {
     pub extra: Map<String, Value>,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+zalo_redact::redacted_debug!(
+    struct OnlineFriends {}
+);
+
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct OnlineFriend {
     pub user_id: NumStr,
@@ -210,12 +224,20 @@ pub struct OnlineFriend {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct OnlineFriend {}
+);
+
 /// `POST {friend}/api/friend/mget-qr` (12128): QR code pictures of users. Params
 /// `{fids: [uid]}`; data is a map `uid -> picture URL` (as the PC keeps it). Unverified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetQrCodes {
     pub uids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetQrCodes {}
+);
 
 impl ApiCall for GetQrCodes {
     const COMMAND_ID: u32 = 12128;
@@ -232,10 +254,14 @@ impl ApiCall for GetQrCodes {
 
 /// `POST {profile}/api/social/oa/block` (12681) or `unblock` (12682): messages and
 /// notifications of an Official Account. Params `{oaid}` (PC `setBlockOA`). Unverified.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BlockOa {
     pub oaid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct BlockOa {}
+);
 
 impl ApiCall for BlockOa {
     const COMMAND_ID: u32 = 12681;
@@ -250,10 +276,14 @@ impl ApiCall for BlockOa {
 }
 
 /// See [`BlockOa`]; same params.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnblockOa {
     pub oaid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct UnblockOa {}
+);
 
 impl ApiCall for UnblockOa {
     const COMMAND_ID: u32 = 12682;
@@ -286,7 +316,7 @@ impl ApiCall for ListSentRequests {
 
 /// One sent request (`userId`, `avatar`, `displayName`, `zaloName` and
 /// `fReqInfo.message/time` are read by the PC's sent-requests row).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct SentRequest {
     pub user_id: NumStr,
@@ -298,8 +328,12 @@ pub struct SentRequest {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct SentRequest {}
+);
+
 /// `fReqInfo`: the greeting and when it was sent (seconds; `-1` unknown).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RequestInfo {
     pub message: String,
@@ -309,6 +343,8 @@ pub struct RequestInfo {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct RequestInfo { time });
 
 /// `GET {friend}/api/friend/recommendsv2/list` (11437): the contact-tab
 /// suggestions *and* the requests received (`recommType == 2`). Params
@@ -329,13 +365,17 @@ impl ApiCall for ListRecommendations {
 }
 
 /// `recommendsv2/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct Recommendations {
     pub recomm_items: Vec<RecommItem>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Recommendations {}
+);
 
 /// `dataInfo.recommType` of a "people you may know" suggestion.
 pub const RECOMM_SUGGESTION: i64 = 1;
@@ -366,7 +406,7 @@ impl Recommendations {
 }
 
 /// One `recommItems[]` entry.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RecommItem {
     pub recomm_item_type: i64,
@@ -375,8 +415,10 @@ pub struct RecommItem {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct RecommItem { recomm_item_type });
+
 /// `recommItems[].dataInfo`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct RecommInfoData {
     pub user_id: NumStr,
@@ -394,8 +436,10 @@ pub struct RecommInfoData {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct RecommInfoData { recomm_type, recomm_src });
+
 /// `dataInfo.recommInfo`: the greeting of a request received.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct RecommMessage {
     pub message: String,
@@ -404,15 +448,21 @@ pub struct RecommMessage {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct RecommMessage {}
+);
+
 /// `POST {friend}/api/friend/sendreq` (11424): sends a friend request.
 /// Params (PC `sendFriendRequest`): `{toid, msg, reqsrc, imei, language}`.
 /// Error 224 = the target's friend list is full (PC log).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendFriendRequest {
     pub to: String,
     pub message: String,
     pub req_src: i64,
 }
+
+zalo_redact::redacted_debug!(struct SendFriendRequest { req_src });
 
 impl ApiCall for SendFriendRequest {
     const COMMAND_ID: u32 = 11424;
@@ -434,10 +484,14 @@ impl ApiCall for SendFriendRequest {
 }
 
 /// `POST {friend}/api/friend/accept` (11427): `{fid, language}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AcceptFriend {
     pub from: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct AcceptFriend {}
+);
 
 impl ApiCall for AcceptFriend {
     const COMMAND_ID: u32 = 11427;
@@ -456,10 +510,14 @@ impl ApiCall for AcceptFriend {
 }
 
 /// `POST {friend}/api/friend/reject` (11428): `{fid}` (decline a request).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RejectFriend {
     pub from: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct RejectFriend {}
+);
 
 impl ApiCall for RejectFriend {
     const COMMAND_ID: u32 = 11428;
@@ -475,10 +533,14 @@ impl ApiCall for RejectFriend {
 
 /// `POST {friend}/api/friend/undo` (11441): `{fid}` (take back a request
 /// the account sent).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UndoFriendRequest {
     pub to: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct UndoFriendRequest {}
+);
 
 impl ApiCall for UndoFriendRequest {
     const COMMAND_ID: u32 = 11441;
@@ -493,10 +555,14 @@ impl ApiCall for UndoFriendRequest {
 }
 
 /// `POST {friend}/api/friend/remove` (11423): unfriend. `{fid, imei}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RemoveFriend {
     pub uid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct RemoveFriend {}
+);
 
 impl ApiCall for RemoveFriend {
     const COMMAND_ID: u32 = 11423;
@@ -516,10 +582,14 @@ impl ApiCall for RemoveFriend {
 
 /// `POST {friend}/api/friend/block` (11422) or `unblock` (11433):
 /// "Block messages and calls". `{fid, imei}` (PC `setBlockFriend`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BlockUser {
     pub uid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct BlockUser {}
+);
 
 impl ApiCall for BlockUser {
     const COMMAND_ID: u32 = 11422;
@@ -538,10 +608,14 @@ impl ApiCall for BlockUser {
 }
 
 /// See [`BlockUser`]; same params.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UnblockUser {
     pub uid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct UnblockUser {}
+);
 
 impl ApiCall for UnblockUser {
     const COMMAND_ID: u32 = 11433;
@@ -562,11 +636,13 @@ impl ApiCall for UnblockUser {
 /// `POST {friend}/api/friend/feed/block` (12204): "Do not allow this user
 /// to view my feed" (the diary). `{fid, isBlockFeed, imei}`; `isBlockFeed`
 /// is 1 to block, 0 to allow again.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BlockFeed {
     pub uid: String,
     pub block: bool,
 }
+
+zalo_redact::redacted_debug!(struct BlockFeed { block });
 
 impl ApiCall for BlockFeed {
     const COMMAND_ID: u32 = 12204;
@@ -625,7 +701,7 @@ impl ApiCall for ListBlocked {
 }
 
 /// `blocklistv2` data. Profile items are decoded as [`BlockedUser`].
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BlockedList {
     pub profiles: Vec<BlockedUser>,
@@ -636,9 +712,11 @@ pub struct BlockedList {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct BlockedList { version, has_more });
+
 /// One blocked person (the PC's profile shape; both `userId` and `uid`
 /// are accepted).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct BlockedUser {
     #[serde(alias = "uid")]
@@ -650,13 +728,21 @@ pub struct BlockedUser {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct BlockedUser {}
+);
+
 /// `GET {friend}/api/friend/reqstatus` (11430): where a request with `uid`
 /// stands. `{fid, imei}`; data `{addFriendPrivacy, is_friend, is_requested,
 /// is_requesting, isSeenFriendReq}` (names verified in the PC reader).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetRequestStatus {
     pub uid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetRequestStatus {}
+);
 
 impl ApiCall for GetRequestStatus {
     const COMMAND_ID: u32 = 11430;
@@ -692,10 +778,14 @@ pub struct RequestStatus {
 /// `POST {friend}/api/friend/group/related` (11439): groups shared with
 /// friends. `{friend_ids: "<json array string>", imei}` (PC
 /// `getRelatedGroup`). The response shape is not known: kept raw.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct RelatedGroups {
     pub friend_ids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct RelatedGroups {}
+);
 
 impl ApiCall for RelatedGroups {
     const COMMAND_ID: u32 = 11439;

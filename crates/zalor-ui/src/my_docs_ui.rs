@@ -20,7 +20,7 @@ use std::collections::BTreeSet;
 use std::ops::Range;
 
 use egui::{Align2, Color32, Rect, RichText, ScrollArea, Sense, Ui, vec2};
-use zalor_model::my_docs::{self, DocItem, DocKind, DocSort, DocView, PAGE};
+use zalor_model::my_docs::{self, DocItem, DocKind, DocSort, DocView, PAGE, TypeFilter};
 use zalor_model::{ConvId, MsgId, State};
 
 use crate::i18n::{t, tf};
@@ -39,12 +39,16 @@ pub enum DocsAction {
     Jump(ConvId, MsgId),
     /// Delete these messages (row uids) for this account.
     Delete(Vec<u64>),
+    /// Use it as a conversation: open the My Cloud chat.
+    OpenChat(ConvId),
 }
 
 /// The page's own state.
-#[derive(Debug, Default)]
+#[derive(Default)]
 pub struct MyDocs {
     kind: Option<DocKind>,
+    filter: TypeFilter,
+    query: String,
     sort: DocSort,
     view: DocView,
     page: usize,
@@ -54,6 +58,8 @@ pub struct MyDocs {
     /// How many messages were loaded when older history was last asked for.
     asked_at: Option<usize>,
 }
+
+zalo_redact::redacted_debug!(struct MyDocs { page, confirming, asked_at });
 
 /// How many pages `len` items make (at least one), `Math.max(1, Math.ceil(count / 60))`.
 pub fn page_count(len: usize) -> usize {
@@ -73,6 +79,8 @@ fn kind_key(kind: DocKind) -> &'static str {
         DocKind::Video => "docs.videos",
         DocKind::File => "docs.files",
         DocKind::Voice => "docs.voice",
+        DocKind::Text => "docs.texts",
+        DocKind::Link => "docs.links",
     }
 }
 
@@ -93,6 +101,8 @@ impl MyDocs {
     /// Called when the page is opened: back to the first page, nothing selected.
     pub fn enter(&mut self) {
         self.kind = None;
+        self.filter = TypeFilter::All;
+        self.query.clear();
         self.page = 0;
         self.selected.clear();
         self.confirming = false;
@@ -121,7 +131,8 @@ impl MyDocs {
             .map_or_else(|| t("docs.title").to_owned(), |c| c.name.clone());
         let all = my_docs::items(state, None, DocSort::TimeDesc);
         let usage = my_docs::usage(state);
-        let items = my_docs::items(state, self.kind, self.sort);
+        let mut items = my_docs::items(state, self.kind, self.sort);
+        my_docs::narrow(&mut items, self.filter, &self.query);
         // Rows deleted elsewhere leave the selection.
         self.selected.retain(|u| items.iter().any(|i| i.uid == *u));
         if all.is_empty() && my_docs::has_older(state) {
@@ -149,9 +160,23 @@ impl MyDocs {
                             ))
                             .color(p.text_secondary),
                         );
+                        if let Some(conv) = &conv
+                            && ui.button(t("docs.open_chat")).clicked()
+                        {
+                            out.push(DocsAction::OpenChat(conv.clone()));
+                        }
                         ui.add_space(16.0);
                         self.tiles(ui, usage);
                         ui.add_space(16.0);
+                        if crate::my_docs_picker::search_row(
+                            ui,
+                            "my-docs-type",
+                            &mut self.filter,
+                            &mut self.query,
+                        ) {
+                            self.page = 0;
+                        }
+                        ui.add_space(8.0);
                         self.toolbar(ui, state, &name, &items, &mut out);
                         ui.add_space(8.0);
                         if items.is_empty() {
@@ -186,10 +211,16 @@ impl MyDocs {
         );
         ui.add_space(6.0);
         let gap = 12.0;
-        let width = ((ui.available_width() - 3.0 * gap) / 4.0).max(80.0);
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = gap;
-            for kind in DocKind::ALL {
+        // Four in a row, two rows of two when narrow.
+        let per_row = if ui.available_width() < 520.0 {
+            2.0
+        } else {
+            4.0
+        };
+        let width = ((ui.available_width() - (per_row - 1.0) * gap) / per_row).floor();
+        ui.horizontal_wrapped(|ui| {
+            ui.spacing_mut().item_spacing = vec2(gap, gap);
+            for kind in DocKind::MEDIA {
                 let (rect, response) =
                     ui.allocate_exact_size(vec2(width, TILE_HEIGHT), Sense::click());
                 let active = self.kind == Some(kind);
@@ -294,7 +325,7 @@ impl MyDocs {
     fn view_buttons(&mut self, ui: &mut Ui) {
         // Right to left: the grid button first.
         for (view, key, glyph) in [
-            (DocView::Grid, "docs.view_grid", "\u{25A6}"),
+            (DocView::Grid, "docs.view_grid", crate::icons::SQUARES_FOUR),
             (DocView::List, "docs.view_list", "\u{2630}"),
         ] {
             let active = self.view == view;
@@ -371,7 +402,12 @@ impl MyDocs {
         let p = theme::palette(ui);
         let width = ui.available_width();
         // Columns: check + thumb 56, name flexible, size 110, conversation 160, date 140.
-        let (size_w, conv_w, date_w) = (110.0, 160.0, 140.0);
+        // Narrow windows drop the conversation and the date, so the name keeps its room.
+        let (size_w, conv_w, date_w) = if width < 620.0 {
+            (90.0, 0.0, 0.0)
+        } else {
+            (110.0, 160.0, 140.0)
+        };
         let name_w = (width - 56.0 - size_w - conv_w - date_w).max(80.0);
         let (head, _) = ui.allocate_exact_size(vec2(width, 28.0), Sense::hover());
         let mut x = head.min.x + 56.0;
@@ -381,6 +417,9 @@ impl MyDocs {
             ("docs.col_conv", conv_w, false),
             ("docs.col_date", date_w, true),
         ] {
+            if w <= 0.0 {
+                continue;
+            }
             let (pos, align) = if right {
                 (
                     egui::pos2(x + w - 12.0, head.center().y),
@@ -420,18 +459,15 @@ impl MyDocs {
             paint_thumb(ui, state, item, thumb, 4.0);
             let mut x = rect.min.x + 56.0;
             let cy = rect.center().y;
-            let name = file_name(item);
-            let shown = ui.painter().layout(
-                name,
+            let mut job = egui::text::LayoutJob::simple_singleline(
+                file_name(item),
                 egui::FontId::proportional(13.0),
                 p.text,
-                name_w - 12.0,
             );
-            ui.painter().galley(
-                egui::pos2(x, cy - shown.size().y.min(16.0) / 2.0),
-                shown,
-                p.text,
-            );
+            job.wrap = egui::text::TextWrapping::truncate_at_width(name_w - 12.0);
+            let shown = ui.painter().layout_job(job);
+            ui.painter()
+                .galley(egui::pos2(x, cy - shown.size().y / 2.0), shown, p.text);
             x += name_w;
             ui.painter().text(
                 egui::pos2(x + size_w - 12.0, cy),
@@ -445,25 +481,27 @@ impl MyDocs {
                 p.text,
             );
             x += size_w;
-            let conv = ui.painter().layout(
-                conv_name.to_owned(),
-                egui::FontId::proportional(13.0),
-                p.text_secondary,
-                conv_w - 12.0,
-            );
-            ui.painter().galley(
-                egui::pos2(x, cy - conv.size().y.min(16.0) / 2.0),
-                conv,
-                p.text_secondary,
-            );
-            x += conv_w;
-            ui.painter().text(
-                egui::pos2(x + date_w - 12.0, cy),
-                Align2::RIGHT_CENTER,
-                date_text(item),
-                egui::FontId::proportional(13.0),
-                p.text_secondary,
-            );
+            if conv_w > 0.0 {
+                let conv = ui.painter().layout(
+                    conv_name.to_owned(),
+                    egui::FontId::proportional(13.0),
+                    p.text_secondary,
+                    conv_w - 12.0,
+                );
+                ui.painter().galley(
+                    egui::pos2(x, cy - conv.size().y.min(16.0) / 2.0),
+                    conv,
+                    p.text_secondary,
+                );
+                x += conv_w;
+                ui.painter().text(
+                    egui::pos2(x + date_w - 12.0, cy),
+                    Align2::RIGHT_CENTER,
+                    date_text(item),
+                    egui::FontId::proportional(13.0),
+                    p.text_secondary,
+                );
+            }
             if response
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .clicked()
@@ -633,7 +671,7 @@ fn file_name(item: &DocItem) -> String {
         DocKind::Photo => t("docs.photo_name").to_owned(),
         DocKind::Voice => t("docs.voice_name").to_owned(),
         DocKind::Video => t("docs.video_name").to_owned(),
-        DocKind::File => name.to_owned(),
+        DocKind::File | DocKind::Text | DocKind::Link => name.to_owned(),
     }
 }
 
@@ -667,8 +705,9 @@ fn paint_thumb(ui: &Ui, state: &State, item: &DocItem, rect: Rect, radius: f32) 
     let glyph = match item.kind {
         DocKind::Photo => crate::icons::IMAGE,
         DocKind::Video => crate::icons::VIDEO,
-        DocKind::File => crate::icons::FILE,
+        DocKind::File | DocKind::Text => crate::icons::FILE,
         DocKind::Voice => crate::icons::MICROPHONE,
+        DocKind::Link => crate::icons::LINK,
     };
     ui.painter().text(
         rect.center(),

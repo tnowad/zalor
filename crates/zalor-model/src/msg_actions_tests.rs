@@ -164,6 +164,7 @@ fn forward_command_shape() {
             msg: MsgId::new("1"),
             targets: vec![ConvId::new("b")],
             note: Some("look".into()),
+            drop_caption: false,
         }
     );
     let cmd = s.forward(&a, uid, &[ConvId::new("b")], " ").unwrap();

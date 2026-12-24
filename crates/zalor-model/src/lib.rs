@@ -9,6 +9,7 @@
 //! events to [`ClientEvent`] (and from [`Command`] to client calls) lives in the desktop app
 //! (`apps/zalor/src/real`).
 
+mod account_security;
 pub mod app_lock;
 pub mod attach;
 pub mod auto_reply;
@@ -45,9 +46,13 @@ pub mod quick;
 mod reactions;
 pub mod recall;
 pub mod recent_search;
+#[cfg(test)]
+mod redaction_tests;
+pub mod retention;
 pub mod search;
 pub mod search_filter;
 pub mod segments;
+pub mod sharing;
 pub mod starred;
 mod state;
 pub mod sticker;
@@ -63,14 +68,15 @@ pub mod video;
 pub mod viewer;
 pub mod voice_text;
 mod window;
+pub mod zalo_icons;
 
 pub use attach::{AttachCommand, AttachEvent, Bank, BankCard, MediaSource, OutgoingItem, Upload};
 pub use auto_reply::{
     AutoReplies, AutoReplyCommand, AutoReplyEvent, ReplyRule, ReplyScope, RuleProblem,
 };
 pub use call::{
-    CallCommand, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
-    MAX_GROUP_CALL_USERS, OngoingGroupCall, ScreenSource,
+    CallCommand, CallLink, CallMember, CallMemberState, CallProblem, CallUpdate, GroupCall,
+    MAX_GROUP_CALL_USERS, OngoingGroupCall, Redial, ScreenSource,
 };
 pub use compose::{
     ComposerData, ComposerLoad, GroupMembers, Mention, MentionKind, QuickMessage, Quote, RichText,
@@ -82,6 +88,7 @@ pub use contacts::{
     RequestSource, Resolution, Suggestion,
 };
 pub mod partial_quote;
+pub use account_security::{Security, SecurityCommand, SecurityEvent, SecurityOutcome};
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{
     Account, Attachment, AttachmentKind, Call, CallOutcome, CallPhase, CallRecord, ChatTab,
@@ -104,6 +111,7 @@ pub use list_actions::{
     HiddenPin, Label, LastRef, ListCommand, ListEvent, MUTE_FOREVER, MuteEntry, MuteUpdate,
     ReportReason, ReportState, StoredHit, is_valid_pin, pin_hash,
 };
+pub use my_profile::{AvatarCursor, AvatarHistory, OldAvatar};
 pub use my_profile::{
     AvatarProblem, Crop, EditFailure, EditProblem, MyProfile, MyProfileCommand, MyProfileEvent,
     MyProfileState, ProfileEdit, UserMode,
@@ -115,19 +123,27 @@ pub use pins::{PinBoard, PinnedMessage};
 pub use privacy::{Privacy, PrivacyCommand, PrivacyEvent, PrivacyKey};
 pub use quick::{QuickError, QuickOp, QuickOutcome};
 pub use reactions::Reactions;
+pub use recent_search::SearchWords;
 pub use segments::{CloudSegment, SegmentLog};
+pub use state::ReactionLine;
 pub use state::contacts::direct_conv_id;
 pub use state::presence::{
     ACTIVE_MS, Activity, FILE_TTL_MS, LAST_ONLINE_REFRESH_MS, MAX_GROUP_SEEN_MEMBERS, OnlineStatus,
     ReceiptLabel, TYPING_SEND_EVERY_MS, TYPING_TTL_MS, Typer,
 };
 pub use state::{
-    CachedMessages, HISTORY_PAGE, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES, Media,
-    PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, SNAPSHOT_VERSION, SearchHit,
+    CachedMessages, HISTORY_PAGE, JumpTargets, MAX_CACHED_CONVERSATIONS, MAX_WINDOW_MESSAGES,
+    Media, PickedPhoto, PickedVideo, QrLogin, QrPhase, ReceiptRoster, SNAPSHOT_VERSION, SearchHit,
     SendState, Session, Snapshot, State, VideoLoad, forwardable,
 };
 pub use sticker::StickerSource;
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
+pub mod card_action;
+pub mod catalog;
+pub mod links;
+pub use card_action::{CardAction, QuickReply};
+pub use catalog::{Catalog, CatalogCommand, CatalogEvent, Catalogs, Fetched, Product};
+pub use sharing::SharingEvent;
 pub use todo::{
     Assignee, LineKind, NewTask, NewTaskProblem, Schedule, Task, TaskCard, TaskDraft, TaskRepeat,
     TodoCommand, TodoEvent, TodoNotice, TodoState, TodoStatus, line_kind,

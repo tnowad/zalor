@@ -94,25 +94,25 @@ pub trait Platform: Send + Sync + 'static {
     }
 }
 
-/// Hands `path` to the desktop's opener (`xdg-open`, `open`, `start`) without waiting for it.
+/// Hands `path` to the desktop's opener (`ShellExecute`, `open`, `xdg-open`) without waiting for
+/// it. The path is a received file's name: it must never pass through a command interpreter
+/// (`cmd /C start` would run `a&calc.pdf`).
 pub fn open_with_system(path: &Path) -> Result<(), String> {
-    let mut command = if cfg!(target_os = "windows") {
-        let mut c = std::process::Command::new("cmd");
-        c.args(["/C", "start", ""]);
-        c
-    } else if cfg!(target_os = "macos") {
-        std::process::Command::new("open")
+    #[cfg(target_os = "windows")]
+    let opened = open::that_detached(path);
+    #[cfg(not(target_os = "windows"))]
+    let opened = std::process::Command::new(if cfg!(target_os = "macos") {
+        "open"
     } else {
-        std::process::Command::new("xdg-open")
-    };
-    command
-        .arg(path)
-        .stdin(std::process::Stdio::null())
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .spawn()
-        .map(drop)
-        .map_err(|e| format!("cannot open the file: {e}"))
+        "xdg-open"
+    })
+    .arg(path)
+    .stdin(std::process::Stdio::null())
+    .stdout(std::process::Stdio::null())
+    .stderr(std::process::Stdio::null())
+    .spawn()
+    .map(drop);
+    opened.map_err(|e| format!("cannot open the file: {e}"))
 }
 
 /// The real thing: the default session store (keyring when available), the device file, reqwest

@@ -28,6 +28,31 @@ impl State {
         self.list.mentions.contains(conv)
     }
 
+    /// Whether a message of group `conv` sent at or after `since` mentions the account or
+    /// everyone, among the loaded messages (the chat list's "Mentions me" filter).
+    pub fn mentioned_since(&self, conv: &ConvId, since: Timestamp) -> bool {
+        if self.has_mention(conv) {
+            return true;
+        }
+        let Some(me) = self.my_id() else {
+            return false;
+        };
+        let group = self
+            .conversations
+            .get(conv)
+            .is_some_and(crate::domain::Conversation::is_group);
+        group
+            && self.windows.get(conv).is_some_and(|w| {
+                w.iter().any(|m| {
+                    m.ts >= since
+                        && !m.outgoing
+                        && matches!(&m.body, MessageBody::RichText(r) if r.mentions.iter().any(
+                            |x| x.kind == MentionKind::All || x.uid == me.as_str()
+                        ))
+                })
+            })
+    }
+
     /// Whether `conv` is hidden from the list.
     pub fn is_hidden(&self, conv: &ConvId) -> bool {
         self.list.hidden.contains(conv)
@@ -273,6 +298,14 @@ impl State {
         }))
     }
 
+    /// Takes back a [`Self::delete_conversation`] whose command was not sent; `ticket` is the
+    /// command's.
+    pub fn undo_delete(&mut self, ticket: u64) {
+        if let Some(undo @ Undo::Delete { .. }) = self.list.undo.remove(&ticket) {
+            self.roll_back(undo);
+        }
+    }
+
     fn bump(&mut self, conv: &ConvId) {
         if let Some(c) = self.conversations.get_mut(conv) {
             c.rev += 1;
@@ -313,7 +346,21 @@ impl State {
         if !self.conversations.contains_key(conv) && !conv.as_str().starts_with("u:") {
             return None;
         }
-        let conv = conv.clone();
+        self.assign_label_to(std::slice::from_ref(conv), label)
+    }
+
+    /// [`Self::assign_label`] for several conversations in one save: the server takes the whole
+    /// label list with its version, so one save per conversation would conflict.
+    pub fn assign_label_many(&mut self, convs: &[ConvId], label: Option<i64>) -> Option<Command> {
+        let known: Vec<ConvId> = convs
+            .iter()
+            .filter(|c| self.conversations.contains_key(c))
+            .cloned()
+            .collect();
+        self.assign_label_to(&known, label)
+    }
+
+    fn assign_label_to(&mut self, convs: &[ConvId], label: Option<i64>) -> Option<Command> {
         let cmd = self.edit_labels(|labels| {
             if label.is_some_and(|id| !labels.iter().any(|l| l.id == id)) {
                 return false;
@@ -321,18 +368,22 @@ impl State {
             let mut changed = false;
             for l in labels.iter_mut() {
                 let wanted = Some(l.id) == label;
-                let has = l.conversations.contains(&conv);
-                if has && !wanted {
-                    l.conversations.retain(|c| *c != conv);
-                    changed = true;
-                } else if wanted && !has {
-                    l.conversations.push(conv.clone());
-                    changed = true;
+                for conv in convs {
+                    let has = l.conversations.contains(conv);
+                    if has && !wanted {
+                        l.conversations.retain(|c| c != conv);
+                        changed = true;
+                    } else if wanted && !has {
+                        l.conversations.push(conv.clone());
+                        changed = true;
+                    }
                 }
             }
             changed
         });
-        self.bump(&conv);
+        for conv in convs {
+            self.bump(conv);
+        }
         cmd
     }
 

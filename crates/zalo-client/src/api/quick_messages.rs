@@ -29,7 +29,7 @@ fn id_value(id: &str) -> Value {
 }
 
 /// A change's answer.
-#[derive(Debug, Clone, Default, PartialEq, Deserialize)]
+#[derive(Clone, Default, PartialEq, Deserialize)]
 #[serde(default)]
 pub struct QuickMessageChange {
     pub item: Option<QuickMessageItem>,
@@ -39,14 +39,22 @@ pub struct QuickMessageChange {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct QuickMessageChange {}
+);
+
 /// `GET {quick_message}/api/quickmessage/create` (12029). Params
 /// `{keyword, message:{title, params:""}, type, imei}`; `type` is 0 for text (1 with media,
 /// which this client does not create).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CreateQuickMessage {
     pub keyword: String,
     pub content: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct CreateQuickMessage {}
+);
 
 impl ApiCall for CreateQuickMessage {
     const COMMAND_ID: u32 = 12029;
@@ -69,13 +77,17 @@ impl ApiCall for CreateQuickMessage {
 /// `GET .../api/quickmessage/update` (12026). Params
 /// `{itemId, keyword, message, media, type}` (no `imei`). `media` is the item's own media sent
 /// back as it came (`null` without), so editing the text of a message with a picture keeps it.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct UpdateQuickMessage {
     pub id: String,
     pub keyword: String,
     pub content: String,
     pub media: Option<Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateQuickMessage {}
+);
 
 impl ApiCall for UpdateQuickMessage {
     const COMMAND_ID: u32 = 12026;
@@ -97,10 +109,14 @@ impl ApiCall for UpdateQuickMessage {
 }
 
 /// `GET .../api/quickmessage/delete` (12032). Params `{itemIds:[id, ...]}` (no `imei`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteQuickMessages {
     pub ids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct DeleteQuickMessages {}
+);
 
 impl ApiCall for DeleteQuickMessages {
     const COMMAND_ID: u32 = 12032;

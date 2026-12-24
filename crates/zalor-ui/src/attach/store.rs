@@ -45,6 +45,8 @@ pub struct Prefs {
     /// Minimise the zalor window while a screenshot is taken (Zalo PC's "capture without Zalo",
     /// localStorage `z_capzalo` = false; its default keeps the window).
     pub hide_window_on_capture: bool,
+    /// Send photos in HD (Android's HD / Standard choice); remembered until switched off.
+    pub hd_photos: bool,
 }
 
 impl Prefs {
@@ -124,7 +126,11 @@ impl PrefsStore {
         };
         match fs::read(path) {
             Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-                log::warn!("ignoring unreadable {}: {e}", path.display());
+                log::warn!(
+                    "ignoring unreadable {}: {}",
+                    path.display(),
+                    zalo_redact::scrub(&e.to_string())
+                );
                 Prefs::default()
             }),
             Err(_) => Prefs::default(),
@@ -207,6 +213,7 @@ mod tests {
                 is_default: true,
             }],
             hide_window_on_capture: true,
+            hd_photos: true,
         };
         store.save(&prefs).unwrap();
         assert_eq!(store.load(), prefs);

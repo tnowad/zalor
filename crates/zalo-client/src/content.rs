@@ -9,11 +9,13 @@ use serde_json::{Map, Value};
 
 use crate::api::GroupMsg;
 
+pub mod action;
 mod template;
+pub use action::{CardAction, QuickReply};
 pub use template::{Template, TemplateButton, TemplateItem, TemplateKind};
 
 /// What a message shows.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Content {
     /// Text, with styled and mentioned ranges.
     Text {
@@ -55,12 +57,43 @@ pub enum Content {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum Content {
+        Text,
+        Call,
+        Poll,
+        Todo,
+        Task,
+        Notice,
+        Recalled,
+        Unsupported,
+    },
+    nested {
+        Photo,
+        Video,
+        Gif,
+        Voice,
+        File,
+        Sticker,
+        Link,
+        Contact,
+        Location,
+        Template
+    }
+);
+
 /// A message's content and its reply quote.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Parsed {
     pub content: Content,
     pub quote: Option<Quote>,
+    /// Chips an Official Account offers with the message.
+    pub quick_replies: Vec<QuickReply>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Parsed {}
+);
 
 /// A styled or mentioned range of a text, in `char`s (converted from Zalo's UTF-16 units).
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -70,7 +103,7 @@ pub struct Span {
     pub style: SpanStyle,
 }
 
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum SpanStyle {
     Bold,
     Italic,
@@ -83,8 +116,20 @@ pub enum SpanStyle {
     Mention(Option<String>),
 }
 
+zalo_redact::redacted_debug!(
+    enum SpanStyle {
+        Bold,
+        Italic,
+        Underline,
+        Strike,
+        Color,
+        Size,
+        Mention,
+    }
+);
+
 /// A photo, video, GIF or voice message.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Media {
     /// The content (for photos the picture shown inline, as JPEG).
     pub url: String,
@@ -102,15 +147,19 @@ pub struct Media {
     pub album: Option<AlbumPos>,
 }
 
+zalo_redact::redacted_debug!(struct Media { width, height, duration_ms, size });
+
 /// A photo's place in an album.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AlbumPos {
     pub id: String,
     pub index: u32,
     pub total: u32,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct AlbumPos { index, total });
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct FileInfo {
     pub name: String,
     pub size: u64,
@@ -121,15 +170,19 @@ pub struct FileInfo {
     pub folder: bool,
 }
 
+zalo_redact::redacted_debug!(struct FileInfo { size, folder });
+
 /// A sticker. `url` is the picture to show.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct StickerRef {
     pub id: u64,
     pub cat_id: u64,
     pub url: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct StickerRef { id, cat_id });
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Link {
     pub url: String,
     pub title: String,
@@ -141,7 +194,9 @@ pub struct Link {
     pub sticker_pack: u64,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(struct Link { sticker_pack });
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Contact {
     pub uid: String,
     pub name: String,
@@ -149,12 +204,20 @@ pub struct Contact {
     pub detail: String,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+zalo_redact::redacted_debug!(
+    struct Contact {}
+);
+
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Location {
     pub lat: String,
     pub lng: String,
     pub label: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Location {}
+);
 
 /// A call log line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -166,13 +229,17 @@ pub struct CallLog {
 }
 
 /// The message a reply quotes.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Quote {
     pub owner: String,
     pub msg_id: String,
     pub text: String,
     pub thumb: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct Quote {}
+);
 
 // ---- JSON helpers ------------------------------------------------------------------------------
 
@@ -638,6 +705,26 @@ fn location(c: &Value, p: &Value) -> Location {
     }
 }
 
+/// The title of a live location or live video that has none of its own.
+pub const LIVE_LOCATION_LABEL: &str = "Live location";
+pub const LIVE_VIDEO_LABEL: &str = "Live video";
+
+/// `chat.video.live.msg`: a link to the stream's playback (or, while it runs, live) address.
+fn live_video(c: &Value, p: &Value) -> Option<Content> {
+    let pick = |key: &str| or(first(p, &[key]), s(c, key));
+    let url = or(pick("streamUrlPlayback"), pick("streamUrlLive"));
+    // The address is opened in a browser: only web ones.
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    Some(Content::Link(Link {
+        url,
+        title: or(s(c, "title"), LIVE_VIDEO_LABEL.to_owned()),
+        thumb: s(c, "thumb"),
+        ..Link::default()
+    }))
+}
+
 fn call_log(p: &Value, action: &str) -> CallLog {
     CallLog {
         // `calltype` 1 is video (`recommened.calltime` / `.misscall` params).
@@ -937,7 +1024,15 @@ fn known_name(names: Names<'_>, uid: &str) -> String {
 pub fn parse_named(m: &GroupMsg, names: Names<'_>) -> Parsed {
     let quote = quote(m);
     let content = parse_content(m, names);
-    Parsed { content, quote }
+    let quick_replies = action::quick_replies(m.extra.get("quickReply").or_else(|| {
+        // Some shapes keep it with the content's params.
+        m.content.get("quickReply")
+    }));
+    Parsed {
+        content,
+        quote,
+        quick_replies,
+    }
 }
 
 /// The uids a system line of `m` mentions without a name in the message itself
@@ -1032,6 +1127,29 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value, names: Names<'_>) -> 
         "share.file" | "chat.file" => Content::File(file(content, &params)),
         "chat.sticker" | "chat.sticker.ext" => Content::Sticker(sticker(content)),
         "chat.location.new" | "chat.location" => Content::Location(location(content, &params)),
+        // Android's round video message: a video when it names a file.
+        "chat.video.memo" => {
+            let v = video(content, &params);
+            if v.url.is_empty() {
+                unsupported(kind)
+            } else {
+                Content::Video(v)
+            }
+        }
+        "chat.video.live.msg" => live_video(content, &params).unwrap_or_else(|| unsupported(kind)),
+        // Where someone sharing their live location is; `action` also reports the end.
+        "chat.livelocation" => {
+            let mut l = location(content, &params);
+            if l.lat.is_empty() || l.lng.is_empty() {
+                return unsupported(kind);
+            }
+            if l.label.is_empty() {
+                LIVE_LOCATION_LABEL.clone_into(&mut l.label);
+            }
+            Content::Location(l)
+        }
+        // A new shared chat theme: nothing to show but the fact (no card of its picture).
+        "chat.sync.theme" => unsupported(kind),
         "chat.todo" => {
             let item = params.get("item").cloned().unwrap_or(Value::Null);
             let has_id = item.get("id").is_some_and(|i| match i {

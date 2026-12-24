@@ -13,7 +13,7 @@ use std::process::{Command, Stdio};
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-const SAMPLE_RATE: u32 = 44_100;
+pub(crate) const SAMPLE_RATE: u32 = 44_100;
 /// Two notes, each this long, the second starting as the first fades.
 const NOTE_MS: u32 = 170;
 const NOTES_HZ: [f32; 2] = [660.0, 880.0];
@@ -41,6 +41,11 @@ pub fn chime_wav() -> Vec<u8> {
             }
         }
     }
+    wav(&samples)
+}
+
+/// `samples` (-1..=1, at [`SAMPLE_RATE`]) as a 16-bit mono WAV file.
+pub(crate) fn wav(samples: &[f32]) -> Vec<u8> {
     let data: Vec<u8> = samples
         .iter()
         .flat_map(|s| {

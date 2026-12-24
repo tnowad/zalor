@@ -291,6 +291,10 @@ impl Harness {
             &url::<zalo_client::api::vanish::GetAutoDeleteConvers>(),
             |_| Ok(reply(encrypted(&json!({"convers": []})))),
         );
+        http.route(
+            &url::<zalo_client::api::block_sharing::GetBlockSharingConvers>(),
+            |_| Ok(reply(encrypted(&json!({"convers": []})))),
+        );
         let (connector, server) = fake_connector();
         let store = Arc::new(Mutex::new(stored));
         let dir = TempDir::new("zalor-desktop");
@@ -2109,6 +2113,40 @@ fn group_open_fetches_the_pin_board_once() {
     assert_eq!(h.http.requests_to(&url::<GetGroupPins>()).len(), 1);
 }
 
+/// "Pin to top" saves the whole board with that pin first and the others behind it.
+#[test]
+fn pin_to_top_sends_every_pin_with_the_chosen_one_first() {
+    use zalo_client::api::pins::ReorderGroupPins;
+    let (mut h, _conn) = restored();
+    *h.group_pins.lock().unwrap() = json!({
+        "items": [topic("t1", "48", "first"),
+                  {"id": 5, "type": 0, "params": "{\"title\":\"a note\"}"},
+                  topic("t2", "49", "second")],
+        "boardVersion": 7, "pinLimit": 10
+    });
+    h.http
+        .push_ok(&url::<ReorderGroupPins>(), 200, &encrypted(&json!({})));
+    h.send(Command::PinToTop {
+        conv: g1(),
+        msg: MsgId::new("49"),
+    });
+    let sent = h.requests_to(&url::<ReorderGroupPins>(), 1);
+    let p = params(&sent[0]);
+    assert_eq!(p["boardVersion"], 7);
+    let order: Vec<_> = p["topics"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|t| t["topicId"].as_str().unwrap().to_owned())
+        .collect();
+    assert_eq!(order, ["t2", "t1", "5"]);
+    h.run_until("on top", |s, _| {
+        s.pins(&g1())
+            .and_then(|b| b.items().first())
+            .is_some_and(|p| p.msg.as_str() == "49")
+    });
+}
+
 /// A 1-1 text goes out through `message/sms` (`SendText`); a refusal fails the row, and the
 /// retry sends the same `clientId` again and is acknowledged.
 #[test]
@@ -2245,6 +2283,7 @@ mod list_cache;
 mod media_rules;
 mod message_actions;
 mod password_login;
+mod profile_social;
 mod row_sync;
 mod versions;
 

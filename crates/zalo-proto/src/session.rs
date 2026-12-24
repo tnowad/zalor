@@ -32,7 +32,7 @@ pub enum SessionKeyError {
 }
 
 /// Errors from decoding an API response envelope.
-#[derive(Debug, thiserror::Error)]
+#[derive(thiserror::Error)]
 pub enum ResponseError {
     /// The body is not JSON.
     #[error("invalid response JSON: {0}")]
@@ -51,6 +51,15 @@ pub enum ResponseError {
         data: Option<Value>,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum ResponseError {
+        Json,
+        Envelope,
+        Cipher,
+        Server,
+    }
+);
 
 /// AES-CBC cipher for every post-login request (`params=`) and response (`data`).
 #[derive(Clone)]

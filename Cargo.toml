@@ -11,6 +11,7 @@ license = "BSD-3-Clause"
 [workspace.dependencies]
 zalo-backup = { path = "crates/zalo-backup" }
 zalo-proto = { path = "crates/zalo-proto" }
+zalo-redact = { path = "crates/zalo-redact" }
 zalo-client = { path = "crates/zalo-client" }
 zalo-realtime = { path = "crates/zalo-realtime" }
 zalo-sync = { path = "crates/zalo-sync" }

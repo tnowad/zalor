@@ -176,7 +176,11 @@ pub(super) fn load(root: &Path, uid: &str) -> Stored {
     };
     match fs::read(&path) {
         Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|e| {
-            log::warn!("the to-do cache {} is not valid: {e}", path.display());
+            log::warn!(
+                "the to-do cache {} is not valid: {}",
+                path.display(),
+                zalo_redact::scrub(&e.to_string())
+            );
             Stored::default()
         }),
         Err(e) if e.kind() == io::ErrorKind::NotFound => Stored::default(),

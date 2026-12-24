@@ -156,7 +156,7 @@ impl MemberStateWire {
 }
 
 /// The call's display data that the caller hands the server (12433 / 12434 / 12435).
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct GroupInfo {
     /// The Zalo group id (the conversation's id without its prefix).
     pub group_id: String,
@@ -166,11 +166,13 @@ pub struct GroupInfo {
     pub max_users: u32,
 }
 
+zalo_redact::redacted_debug!(struct GroupInfo { max_users });
+
 /// The default `maxUsers`.
 pub const DEFAULT_MAX_USERS: u32 = 8;
 
 /// One group signal.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum GroupSignal {
     /// 12433. `invitees` are the Zalo ids of the members to ring.
@@ -249,10 +251,12 @@ pub enum GroupSignal {
     Ping(MemberStateWire),
     /// 12098.
     Broadcast(MemberStateWire),
-    /// 12043, with the keys of the bundle. The values the official helper puts in them are
-    /// not known, so zalor does not send it (`docs/re/calls.md` §10.3).
+    /// 12043: join a call from its chat card (`docs/re/calls.md` §10.8). The keys are the PC
+    /// bundle's, the values those of Zalo Android's socket command 457.
     Join {
         state: MemberStateWire,
+        /// Our own Zalo id (`userId`).
+        user: String,
         status: i64,
         src_join_call: i64,
         data: String,
@@ -264,6 +268,24 @@ pub enum GroupSignal {
         share_screen_id: u32,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum GroupSignal {
+        RequestCall,
+        Request,
+        AddUser,
+        Answer,
+        Cancel,
+        EndCall,
+        RingRing,
+        State,
+        Finish,
+        Ping,
+        Broadcast,
+        Join,
+        ShareScreen,
+    }
+);
 
 fn ids_jsoncpp(ids: &[String]) -> String {
     jsoncpp(&json!(ids))
@@ -472,11 +494,17 @@ impl GroupSignal {
                 .put("videostate", s.video_state()),
             Self::Join {
                 state,
+                user,
                 status,
                 src_join_call,
                 data,
             } => Ordered::new()
-                .put("userId", state.user_id)
+                // A number when it is one, as Android sends it.
+                .put(
+                    "userId",
+                    user.parse::<u64>()
+                        .map_or_else(|_| json!(user), |n| json!(n)),
+                )
                 .put("callId", state.call_id)
                 .put("hostCall", state.host_call)
                 .put("status", *status)
@@ -530,7 +558,7 @@ fn request_data(
 }
 
 /// The SFU, session and media config of a group call (`callSetting`).
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct GroupCallSetting {
     /// The SFU candidates (`servers[]`, `"ip:port"`, port 3000 in captures).
     pub servers: Vec<RelayServer>,
@@ -540,6 +568,10 @@ pub struct GroupCallSetting {
     /// (spatial layers), `maxWidth` / `maxHeight`, `maxShrScreenBr`, ...
     pub zrtc_config: Value,
 }
+
+zalo_redact::redacted_debug!(
+    struct GroupCallSetting {}
+);
 
 impl GroupCallSetting {
     /// From a `callSetting` object or JSON text of one.
@@ -594,7 +626,7 @@ pub fn interval_ms(v: Option<&Value>) -> Option<u64> {
 }
 
 /// The answer to 12433. The fields come in `data` and / or in a nested `data` / `params`.
-#[derive(Debug, Clone, PartialEq, Default)]
+#[derive(Clone, PartialEq, Default)]
 pub struct GroupRequestCallResponse {
     pub status: i64,
     pub msg: String,
@@ -612,6 +644,8 @@ pub struct GroupRequestCallResponse {
     /// `noise`: the Zalo ids, as sent (a list in `toId` order or a map).
     pub noise: Value,
 }
+
+zalo_redact::redacted_debug!(struct GroupRequestCallResponse { status, call_id, host_call, group_id, ping_interval_ms });
 
 fn merged(data: &Value) -> Map<String, Value> {
     let mut m = data.as_object().cloned().unwrap_or_default();
@@ -715,7 +749,7 @@ pub fn ping_error(data: &Value) -> i64 {
 }
 
 /// A member as `group_request.partnerInfo` and `group_broadcast` describe it.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct MemberInfo {
     /// Media UID.
     pub uid: u32,
@@ -727,8 +761,10 @@ pub struct MemberInfo {
     pub camera_on: bool,
 }
 
+zalo_redact::redacted_debug!(struct MemberInfo { uid, in_call, muted, camera_on });
+
 /// Someone's group call (control `group_request`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct GroupInvite {
     /// `id`.
     pub call_id: u32,
@@ -747,6 +783,8 @@ pub struct GroupInvite {
     /// `Dname`, when sent.
     pub inviter_name: String,
 }
+
+zalo_redact::redacted_debug!(struct GroupInvite { call_id, host_call, receiver_uid, ping_interval_ms });
 
 impl GroupInvite {
     fn parse(d: &Map<String, Value>) -> Result<Self, SignalError> {
@@ -841,7 +879,7 @@ impl GroupInvite {
 }
 
 /// One `group_*` control.
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 #[non_exhaustive]
 pub enum GroupControl {
     /// `group_request`: a group call rings us.
@@ -879,6 +917,18 @@ pub enum GroupControl {
         data: Value,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum GroupControl {
+        Answer,
+        RingRing,
+        EndCall,
+        Cancel,
+        Broadcast,
+        Other,
+    },
+    nested { Request }
+);
 
 impl GroupControl {
     /// Parse a `group_*` control from its `act` and `data` object.

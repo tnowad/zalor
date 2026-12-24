@@ -4,11 +4,13 @@ mod attach;
 #[cfg(test)]
 mod busy_tests;
 mod call_group;
+mod catalog;
 pub(crate) mod contacts;
 mod expired;
 mod gif;
 mod group_admin;
 mod group_invite;
+mod jumps;
 mod link;
 mod list_actions;
 mod msg_actions;
@@ -17,14 +19,17 @@ mod notices;
 #[cfg(test)]
 mod notices_tests;
 mod privacy;
+mod reaction_line;
 mod recall;
 mod report;
 mod row_extras;
 mod segments;
+mod sharing;
 mod snapshot;
 mod starred;
 #[cfg(test)]
 mod starred_tests;
+mod stickers;
 mod todo;
 #[cfg(test)]
 mod todo_tests;
@@ -36,6 +41,7 @@ mod vanish;
 mod vanish_tests;
 mod voice_text;
 pub use msg_actions::{ReceiptRoster, SearchHit, forwardable};
+pub use reaction_line::ReactionLine;
 pub use snapshot::{CachedMessages, MAX_CACHED_CONVERSATIONS, SNAPSHOT_VERSION, Snapshot};
 
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -55,6 +61,7 @@ use crate::reactions::Reactions;
 use crate::window::MessageWindow;
 
 pub use attach::{PickedPhoto, PickedVideo};
+pub use jumps::JumpTargets;
 pub use list_actions::SendState;
 #[path = "presence.rs"]
 pub(crate) mod presence;
@@ -84,7 +91,7 @@ pub struct QrLogin {
     pub phase: QrPhase,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum QrPhase {
     /// Waiting for the client to produce a QR code.
     Requesting,
@@ -101,6 +108,16 @@ pub enum QrPhase {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum QrPhase {
+        Requesting,
+        Waiting,
+        Scanned,
+        Expired,
+        Failed,
+    }
+);
+
 /// A picture asked for with [`State::request_media`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Media {
@@ -111,7 +128,7 @@ pub enum Media {
 }
 
 /// Where a video fetched for the in-app player ([`State::request_video`]) is.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum VideoLoad {
     Downloading {
         done: u64,
@@ -122,10 +139,18 @@ pub enum VideoLoad {
     Failed(String),
 }
 
+zalo_redact::redacted_debug!(
+    enum VideoLoad {
+        Downloading,
+        Ready,
+        Failed,
+    }
+);
+
 /// The whole app model. Changed by [`State::apply`] for client events and by the intent methods
 /// (`send_text`, `open_conversation`, ...) that return the [`Command`]s to dispatch. The desktop
 /// app keeps it behind a mutex shared by its model thread (which applies events) and the UI.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct State {
     session: Session,
     connection: ConnectionState,
@@ -147,6 +172,8 @@ pub struct State {
     kept_account: Option<Account>,
     sync: Option<SyncStatus>,
     call: Option<Call>,
+    /// The last call that did not get through ([`State::redial`]).
+    pub(crate) redial: Option<crate::call::Redial>,
     /// Group calls rung here and not taken, still joinable.
     ongoing_calls: Vec<crate::call::OngoingGroupCall>,
     /// The call device problem being shown ([`State::call_problem`]).
@@ -180,6 +207,7 @@ pub struct State {
     pub(crate) drafts: crate::drafts::Drafts,
     /// [`crate::recent_search`].
     pub(crate) recent_searches: Vec<crate::ids::ConvId>,
+    pub(crate) search_words: crate::recent_search::SearchWords,
     /// Quick-message manager bookkeeping ([`crate::quick`]).
     pub(crate) quick: crate::quick::QuickManage,
     /// What a retry of an own send needs that the message does not keep.
@@ -189,6 +217,7 @@ pub struct State {
     link_previews: crate::link_preview::LinkPreviews,
     /// The GIF tab's lists and what a retry of a GIF message needs.
     gifs: crate::gif::Gifs,
+    catalogs: crate::catalog::Catalogs,
     next_uid: u64,
     last_local_id: u64,
     /// Photo and file uploads in flight (`crate::attach`).
@@ -199,12 +228,15 @@ pub struct State {
     invites: crate::group_invite::Invites,
     contacts: crate::contacts::Contacts,
     privacy: crate::privacy::Privacy,
+    pub(crate) security: crate::account_security::Security,
     translator: crate::translate::Translator,
     maintenance: crate::maintenance::Maintenance,
     /// The personal To-do board ([`crate::todo`]).
     todo: crate::todo::TodoState,
     /// Disappearing messages ([`crate::vanish`]).
     vanish: crate::vanish::Vanish,
+    /// The conversations with block sharing on ([`crate::sharing`]).
+    sharing_blocked: std::collections::HashSet<ConvId>,
     /// Important / urgent marks ([`crate::urgency`]).
     urgency: crate::urgency::Urgencies,
     /// Auto-reply rules ([`crate::auto_reply`]).
@@ -234,6 +266,8 @@ pub struct State {
     /// See [`State::changes`].
     changes: u64,
 }
+
+zalo_redact::redacted_debug!(struct State { active, away, voice_text_rev, qr_generation, next_uid, last_local_id, e2ee_offer, clock, changes });
 
 impl State {
     pub fn new() -> Self {
@@ -658,6 +692,7 @@ impl State {
                     self.info = Some(format!("Saved to {path}"));
                 }
             }
+            ClientEvent::FilesOnDevice { files } => self.downloaded.extend(files),
             ClientEvent::FileFailed { url, reason } => {
                 self.note_gone(&url, &reason);
                 self.downloads.remove(&url);
@@ -1079,11 +1114,17 @@ impl State {
                 self.composer.suggestions_loaded(keyword, stickers);
             }
             ClientEvent::RecentStickersLoaded(list) => self.composer.recent_loaded(list),
+            ClientEvent::FavoriteStickersLoaded(list) => self.composer.favorites_loaded(list),
+            ClientEvent::StickerStoreLoaded(packs) => self.composer.store_loaded(packs),
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
             ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
-            ClientEvent::ComposerLoadFailed { what, reason: _ } => {
+            ClientEvent::SearchWordsLoaded(words) => self.search_words_read(words),
+            ClientEvent::ComposerLoadFailed { what, reason } => {
+                if what == crate::compose::ComposerLoad::PackEdit {
+                    self.set_error(format!("Could not change the sticker packs: {reason}"));
+                }
                 self.composer.load_failed(&what);
             }
             _ => {}
@@ -1187,6 +1228,9 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            held: false,
+            peer_held: false,
+            link: crate::call::CallLink::default(),
             sharing: false,
             group: None,
         });
@@ -1308,6 +1352,7 @@ impl State {
                 self.sync = None;
                 self.call = None;
                 self.call_problem = None;
+                self.redial = None;
                 self.session = Session::SignedOut;
                 self.password_form = None;
                 self.connection = ConnectionState::Offline;
@@ -1399,7 +1444,8 @@ impl State {
                 activity,
                 client_id,
                 at,
-            } => self.typing_started(&conv, user, activity, client_id, at),
+                on_pc,
+            } => self.typing_started(&conv, user, activity, client_id, at, on_pc),
             ClientEvent::TypingStopped {
                 conv,
                 user,
@@ -1416,6 +1462,7 @@ impl State {
             event @ (ClientEvent::MediaLoaded { .. }
             | ClientEvent::MediaFailed { .. }
             | ClientEvent::FileDownloaded { .. }
+            | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
@@ -1447,23 +1494,29 @@ impl State {
             | ClientEvent::SuggestKeywordsLoaded { .. }
             | ClientEvent::StickerSuggestionsLoaded { .. }
             | ClientEvent::RecentStickersLoaded(_)
+            | ClientEvent::FavoriteStickersLoaded(_)
+            | ClientEvent::StickerStoreLoaded(_)
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
             | ClientEvent::RecentSearchesLoaded(_)
+            | ClientEvent::SearchWordsLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::Link(event) => self.apply_link(event),
             ClientEvent::Gif(event) => self.gifs.apply(event),
+            ClientEvent::Catalog(event) => self.catalogs.apply(event),
             ClientEvent::GroupTools(event) => self.group_tools.apply(event),
             ClientEvent::GroupAdmin(event) => self.apply_group_admin(event),
             ClientEvent::Contacts(event) => self.apply_contacts(event),
             ClientEvent::Privacy(event) => self.privacy.apply(event),
+            ClientEvent::Security(event) => self.apply_security(event),
             ClientEvent::Translate(event) => self.translator.apply(event),
             ClientEvent::Maintenance(m) => self.maintenance = m,
             ClientEvent::Todo(event) => self.apply_todo(event),
             ClientEvent::AutoReply(event) => self.auto_replies.apply(event),
             ClientEvent::Vanish(event) => self.apply_vanish(event),
+            ClientEvent::Sharing(event) => self.apply_sharing(event),
             ClientEvent::UrgencyConfig(config) => self.urgency.config = config,
             ClientEvent::MyProfile(event) => self.apply_my_profile(event),
             ClientEvent::E2eeDowngradeOffer { conv } => self.e2ee_offer = Some(conv),
@@ -1599,6 +1652,9 @@ impl State {
                     peer_muted: false,
                     camera_on: video,
                     peer_camera_on: video,
+                    held: false,
+                    peer_held: false,
+                    link: crate::call::CallLink::default(),
                     sharing: false,
                     group: None,
                 });
@@ -1640,6 +1696,9 @@ impl State {
             peer_muted: false,
             camera_on: video,
             peer_camera_on: video,
+            held: false,
+            peer_held: false,
+            link: crate::call::CallLink::default(),
             sharing: false,
             group: None,
         });
@@ -1659,6 +1718,15 @@ impl State {
         });
         if ours {
             self.call = None;
+            // Not for group calls (no single peer).
+            self.redial = (record.outgoing
+                && !peer.as_str().is_empty()
+                && matches!(record.outcome, CallOutcome::NoAnswer | CallOutcome::Busy))
+            .then(|| crate::call::Redial {
+                conv: conv.clone(),
+                video: record.video,
+                weak_network: false,
+            });
         }
         if self.account().is_none() {
             return;
@@ -1892,16 +1960,19 @@ impl State {
         self.pending_stickers.clear();
         self.link_previews.clear();
         self.gifs.clear();
+        self.catalogs.clear();
         self.uploads.clear();
         self.group_tools.clear();
         self.group_admin = crate::group_admin::GroupAdmin::default();
         self.invites = crate::group_invite::Invites::default();
         self.contacts.clear();
         self.privacy.clear();
+        self.security = crate::account_security::Security::default();
         self.translator.clear();
         self.maintenance = crate::maintenance::Maintenance::default();
         self.todo.clear();
         self.vanish.clear();
+        self.sharing_blocked.clear();
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;
@@ -1935,6 +2006,7 @@ impl State {
                 | ClientEvent::Contacts(_)
                 | ClientEvent::Link(_)
                 | ClientEvent::Privacy(_)
+                | ClientEvent::Security(_)
                 | ClientEvent::Translate(_)
                 | ClientEvent::Maintenance(_)
                 | ClientEvent::Todo(_)
@@ -1944,6 +2016,7 @@ impl State {
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::DraftsLoaded(_)
                 | ClientEvent::RecentSearchesLoaded(_)
+                | ClientEvent::SearchWordsLoaded(_)
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }
@@ -1958,6 +2031,7 @@ impl State {
         let convs = &self.conversations;
         let drafts_at = &self.drafts;
         let drafts = &self.contacts.drafts;
+        let lines = &self.list.reaction_lines;
         self.order = convs
             .iter()
             .filter(|(id, c)| !(c.last_message.is_none() && drafts.contains(*id)))
@@ -1967,7 +2041,10 @@ impl State {
             let (a, b) = (&convs[a], &convs[b]);
             // A draft counts like a message from when it was started (the original sorts by
             // `max(messageTime, draftTime)`).
-            let key = |c: &Conversation| c.last_activity.max(drafts_at.sort_time(&c.id));
+            let key = |c: &Conversation| {
+                let reacted = lines.get(&c.id).map(|l| l.bumped).unwrap_or_default();
+                c.last_activity.max(drafts_at.sort_time(&c.id)).max(reacted)
+            };
             b.pin_ts
                 .cmp(&a.pin_ts)
                 .then(key(b).cmp(&key(a)))

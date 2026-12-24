@@ -146,7 +146,7 @@ pub struct GroupSettings {
 }
 
 /// The join link of a group.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GroupLink {
     pub enabled: bool,
     /// `https://zalo.me/g/...`, while the link is on.
@@ -154,8 +154,10 @@ pub struct GroupLink {
     pub expires: Option<Timestamp>,
 }
 
+zalo_redact::redacted_debug!(struct GroupLink { enabled, expires });
+
 /// Someone waiting for an admin's approval.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct JoinRequest {
     pub user: UserId,
     /// Empty when unknown.
@@ -163,13 +165,17 @@ pub struct JoinRequest {
     pub avatar_url: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct JoinRequest { user });
+
 /// Someone blocked from rejoining.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BlockedMember {
     pub user: UserId,
     pub name: String,
     pub avatar_url: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct BlockedMember { user });
 
 /// What the dialogs know about one group besides its roster.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -194,7 +200,7 @@ pub struct GroupAdminInfo {
 }
 
 /// The per-group store of [`crate::State`].
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct GroupAdmin {
     groups: HashMap<ConvId, GroupAdminInfo>,
     /// Joining by link, until it answers.
@@ -205,6 +211,8 @@ pub struct GroupAdmin {
     pub(crate) last_failure: Option<AdminFailure>,
     pub(crate) revision: u64,
 }
+
+zalo_redact::redacted_debug!(struct GroupAdmin { revision });
 
 impl GroupAdmin {
     pub fn info(&self, conv: &ConvId) -> Option<&GroupAdminInfo> {
@@ -247,7 +255,7 @@ impl GroupAdmin {
 }
 
 /// The group a link leads to.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct LinkPreview {
     pub link: String,
     pub name: String,
@@ -255,6 +263,8 @@ pub struct LinkPreview {
     pub members: u32,
     pub avatar_url: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct LinkPreview { members });
 
 /// What joining by link came to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -287,12 +297,14 @@ pub enum AdminWhat {
 }
 
 /// A failed command: shown in the dialog that sent it.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct AdminFailure {
     pub conv: Option<ConvId>,
     pub what: AdminWhat,
     pub reason: String,
 }
+
+zalo_redact::redacted_debug!(struct AdminFailure { conv });
 
 /// The group link out of whatever the user pasted: the bare `https://zalo.me/g/<id>` form, with
 /// or without the scheme, `www.`, a trailing slash or query. `None` for anything else.
@@ -313,7 +325,7 @@ pub fn parse_group_link(text: &str) -> Option<String> {
 }
 
 /// What the UI asks of the client (wrapped in [`crate::Command::GroupAdmin`]).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AdminCommand {
     /// Settings, description, link, join requests and blocked people of `conv`.
     Load {
@@ -384,11 +396,41 @@ pub enum AdminCommand {
     Disband {
         conv: ConvId,
     },
+    /// The owner makes `user` the owner, then leaves; nothing is left if the handover fails.
+    HandOverAndLeave {
+        conv: ConvId,
+        user: UserId,
+        silent: bool,
+    },
     /// The community analyzer's figures.
     Analyze {
         conv: ConvId,
     },
 }
+
+zalo_redact::redacted_debug!(
+    enum AdminCommand {
+        HandOverAndLeave,
+        Load,
+        Rename,
+        SetDescription,
+        SetAvatar,
+        SetDeputy,
+        TransferOwner,
+        Remove,
+        Block,
+        Unblock,
+        UpdateSettings,
+        Review,
+        EnableLink,
+        DisableLink,
+        PreviewLink,
+        JoinLink,
+        Leave,
+        Disband,
+        Analyze,
+    }
+);
 
 impl AdminCommand {
     /// The group it concerns; `None` for the join-by-link ones.
@@ -409,6 +451,7 @@ impl AdminCommand {
             | Self::DisableLink { conv }
             | Self::Leave { conv, .. }
             | Self::Disband { conv }
+            | Self::HandOverAndLeave { conv, .. }
             | Self::Analyze { conv } => Some(conv),
             Self::PreviewLink { .. } | Self::JoinLink { .. } => None,
         }
@@ -432,7 +475,7 @@ impl AdminCommand {
                 AdminWhat::Link
             }
             Self::JoinLink { .. } => AdminWhat::Join,
-            Self::Leave { .. } => AdminWhat::Leave,
+            Self::Leave { .. } | Self::HandOverAndLeave { .. } => AdminWhat::Leave,
             Self::Disband { .. } => AdminWhat::Disband,
         }
     }
@@ -440,7 +483,7 @@ impl AdminCommand {
 
 /// What the client reports: answers to [`AdminCommand`]s, and what other admins did
 /// (realtime group controls).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum AdminEvent {
     /// Whether the group is a community (`type` 2 of `getmg-v2`).
     Community {
@@ -531,3 +574,30 @@ pub enum AdminEvent {
     },
     Failed(AdminFailure),
 }
+
+zalo_redact::redacted_debug!(
+    enum AdminEvent {
+        Community,
+        Analyzed,
+        Loaded,
+        Renamed,
+        DescriptionChanged,
+        AvatarChanged,
+        RoleChanged,
+        OwnerChanged,
+        MembersJoined,
+        MembersRemoved,
+        Unblocked,
+        SettingsChanged,
+        LinkChanged,
+        JoinRequested,
+        RequestsReviewed,
+        Left,
+        Disbanded,
+        Joined,
+    },
+    nested {
+        LinkPreviewed,
+        Failed
+    }
+);

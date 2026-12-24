@@ -17,7 +17,7 @@ use std::thread::{self, JoinHandle};
 
 use zalor_model::{ClientEvent, Command, State, VideoFeed};
 
-use crate::shell::{CallNotice, MessageNotice, PendingNotice, ShellStatus};
+use crate::shell::{CallNotice, MessageNotice, NoticeKind, PendingNotice, ShellStatus};
 use crate::wiring::{CommandSink, Waker};
 
 /// The longest one batch holds the model lock applying queued events (the first event of a batch
@@ -63,10 +63,41 @@ pub trait NoticeSink: Send {
 
     /// A call rings, or stopped ringing.
     fn call(&mut self, _notice: CallNotice, _status: &ShellStatus) {}
+
+    /// The call's tone changed (`None`: silence).
+    fn call_tone(&mut self, _tone: Option<CallTone>) {}
+}
+
+/// What should be heard about the call: a ringtone while one rings us, a ringback tone while
+/// ours rings the other side.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum CallTone {
+    Ringtone {
+        conv: zalor_model::ConvId,
+        group: bool,
+    },
+    Ringback,
+}
+
+impl CallTone {
+    /// The tone the model's call asks for.
+    pub fn of(state: &State) -> Option<Self> {
+        let call = state.call()?;
+        match call.phase {
+            zalor_model::CallPhase::Incoming => Some(Self::Ringtone {
+                conv: call.conv.clone(),
+                group: call.group.is_some(),
+            }),
+            zalor_model::CallPhase::Ringing if call.outgoing => Some(Self::Ringback),
+            _ => None,
+        }
+    }
 }
 
 /// The model plus what the model and UI threads share around it.
 pub struct ModelCore {
+    /// The day whose birthdays were announced.
+    birthdays_noticed: Option<zalor_model::contacts::Date>,
     state: State,
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
@@ -163,7 +194,9 @@ impl ModelCore {
             ..
         }) = &event
         {
-            let notice = self.reminder_notice(conv, title, emoji, *at);
+            let notice = self
+                .reminder_notice(conv, title, emoji, *at)
+                .redacted_if_hidden(&self.state);
             self.state.apply(event);
             return Some((notice, self.status()));
         }
@@ -175,6 +208,7 @@ impl ModelCore {
             self.dispatch_all(follow_ups);
             return Some((notice, self.status()));
         }
+        let extra = self.extra_notice(&event);
         let ringing = self.ringing_call_id();
         self.collect_call_notice(&event, ringing);
         let follow_ups = self.state.apply(event);
@@ -189,7 +223,33 @@ impl ModelCore {
             );
         }
         self.dispatch_all(follow_ups);
-        pending.map(|p| (p.finish(&self.state), self.status()))
+        pending
+            .map(|p| p.finish(&self.state))
+            .or(extra)
+            .map(|notice| (notice, self.status()))
+    }
+
+    /// The notice of a reaction or of today's birthdays ([`crate::extra_notices`]). Birthdays
+    /// are announced once a day.
+    fn extra_notice(&mut self, event: &ClientEvent) -> Option<MessageNotice> {
+        match event {
+            ClientEvent::ReactionChanged {
+                conv,
+                msg,
+                user,
+                emoji: Some(emoji),
+            } => crate::extra_notices::reaction(&self.state, conv, msg, user, emoji),
+            ClientEvent::Contacts(zalor_model::ContactsEvent::BirthdaysLoaded(list)) => {
+                let today = crate::extra_notices::today();
+                if self.birthdays_noticed == Some(today) {
+                    return None;
+                }
+                let notice = crate::extra_notices::birthdays(&self.state, list, today)?;
+                self.birthdays_noticed = Some(today);
+                Some(notice)
+            }
+            _ => None,
+        }
     }
 
     /// The desktop notice of a due reminder (shown through the same path as messages).
@@ -217,7 +277,11 @@ impl ModelCore {
             ts: at,
             request: false,
             mention: false,
+            everyone: false,
+            reminder: true,
             avatar_url: c.and_then(|c| c.avatar_url.clone()),
+            kind: NoticeKind::Message,
+            private: false,
         }
     }
 
@@ -237,7 +301,11 @@ impl ModelCore {
             ts: request.at.unwrap_or_else(crate::time_fmt::now),
             request: true,
             mention: false,
+            everyone: false,
+            reminder: false,
             avatar_url: None,
+            kind: NoticeKind::Message,
+            private: false,
         }
     }
 
@@ -328,6 +396,15 @@ impl ModelCore {
             }
             _ => return,
         };
+        let mut notice = notice;
+        // A hidden chat rings without saying who calls.
+        if let CallNotice::Incoming {
+            conv, peer_name, ..
+        } = &mut notice
+            && self.state.is_hidden(conv)
+        {
+            "Zalo".clone_into(peer_name);
+        }
         self.call_notices.push(notice);
     }
 
@@ -395,6 +472,7 @@ impl SharedModel {
             state: State::new(),
             commands,
             max_events_per_batch: options.max_events_per_batch,
+            birthdays_noticed: None,
             client_gone: false,
             visible: false,
             focused: false,
@@ -443,6 +521,7 @@ impl ModelThread {
             .name("zalor-model".into())
             .spawn(move || {
                 let mut batch = Vec::new();
+                let mut tone = None;
                 loop {
                     let Ok(first) = events.recv() else {
                         model.lock().client_gone = true;
@@ -450,10 +529,11 @@ impl ModelThread {
                         log::debug!("model thread finished");
                         return;
                     };
-                    let (pump, calls, status) = {
+                    let (pump, calls, status, now_tone) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(Some(first), &events, &mut batch);
-                        (pump, core.take_call_notices(), core.status())
+                        let now_tone = CallTone::of(core.state());
+                        (pump, core.take_call_notices(), core.status(), now_tone)
                     };
                     if let Some(sink) = &mut notices {
                         for (notice, status) in batch.drain(..) {
@@ -461,6 +541,12 @@ impl ModelThread {
                         }
                         for notice in calls {
                             sink.call(notice, &status);
+                        }
+                        // A call placed or answered in the window changes the state before
+                        // the client says anything; its next event brings us here.
+                        if now_tone != tone {
+                            tone.clone_from(&now_tone);
+                            sink.call_tone(now_tone);
                         }
                     }
                     batch.clear();

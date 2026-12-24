@@ -24,13 +24,17 @@ use crate::list_cache::{ListCache, MemberEntry};
 pub const MEMBERS_PER_CALL: usize = 100;
 
 /// What a refresh changed.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Default, PartialEq, Eq)]
 pub struct Refreshed {
     /// Groups whose info was read again.
     pub fetched: Vec<String>,
     /// Groups that are gone (left the list, or `removedsGroup`).
     pub removed: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct Refreshed {}
+);
 
 /// The background version check: reads the group list and fetches only changed groups.
 ///

@@ -16,7 +16,7 @@ use crate::http::{ClientInfo, Method};
 pub const DAILY: &str = "RRULE:FREQ=DAILY;";
 
 /// A rule as `list` answers it.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AutoReplyRule {
     pub id: String,
     pub content: String,
@@ -29,6 +29,8 @@ pub struct AutoReplyRule {
     pub scope: i64,
     pub uids: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(struct AutoReplyRule { enable, start_time, end_time, scope });
 
 fn text(v: &Value) -> String {
     match v {
@@ -154,10 +156,14 @@ impl ApiCall for UpdateAutoReply {
 }
 
 /// `POST .../api/autoreply/delete` (12051): `{cliLang, id}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteAutoReply {
     pub id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct DeleteAutoReply {}
+);
 
 impl ApiCall for DeleteAutoReply {
     const COMMAND_ID: u32 = 12051;

@@ -19,7 +19,7 @@ pub enum CallMemberState {
 }
 
 /// One member of a group call (never us).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct CallMember {
     /// The member's media UID; 0 while only the Zalo id is known.
     pub uid: u32,
@@ -33,15 +33,23 @@ pub struct CallMember {
     pub speaking: bool,
 }
 
+zalo_redact::redacted_debug!(struct CallMember { uid, user, muted, camera_on, speaking });
+
 /// The group part of a running call.
-#[derive(Clone, Debug, PartialEq, Eq, Default)]
+#[derive(Clone, PartialEq, Eq, Default)]
 pub struct GroupCall {
     /// The group's name.
     pub title: String,
     /// Who invited us (incoming calls).
     pub inviter: String,
     pub members: Vec<CallMember>,
+    /// Members (media UIDs) muted on this computer only.
+    pub silenced: Vec<u32>,
 }
+
+zalo_redact::redacted_debug!(
+    struct GroupCall {}
+);
 
 impl GroupCall {
     /// The members in the call.
@@ -60,7 +68,7 @@ impl GroupCall {
 }
 
 /// A group call we are not in that can still be joined.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct OngoingGroupCall {
     pub call_id: u32,
     pub conv: ConvId,
@@ -70,14 +78,23 @@ pub struct OngoingGroupCall {
     pub in_call: u32,
 }
 
+zalo_redact::redacted_debug!(struct OngoingGroupCall { call_id, conv, video, in_call });
+
 /// What to share in a call.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum ScreenSource {
     /// A whole monitor (`xcap::Monitor::id`).
     Monitor { id: u32, name: String },
     /// One window (`xcap::Window::id`).
     Window { id: u32, title: String },
 }
+
+zalo_redact::redacted_debug!(
+    enum ScreenSource {
+        Monitor,
+        Window,
+    }
+);
 
 impl ScreenSource {
     pub fn label(&self) -> &str {
@@ -104,6 +121,10 @@ pub enum CallCommand {
     ShareScreen { source: Option<ScreenSource> },
     /// Ring more members of the group into the running group call.
     InviteToGroupCall { invitees: Vec<UserId> },
+    /// Stop (or resume) playing one member of the group call here.
+    SilenceMember { uid: u32, on: bool },
+    /// Hold or resume the running 1-1 call.
+    Hold { on: bool },
 }
 
 /// The most people in a group call, us included.
@@ -122,8 +143,30 @@ pub enum CallProblem {
     DeviceFailed,
 }
 
-/// Call events beyond the 1-1 ones of [`crate::ClientEvent`].
+/// How the connection of a running 1-1 call is doing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum CallLink {
+    #[default]
+    Good,
+    /// The other side's connection is unstable.
+    PeerUnstable,
+    /// Ours is.
+    OwnUnstable,
+    /// Nothing arrives.
+    Reconnecting,
+}
+
+/// A 1-1 call that did not get through, offered again in its conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Redial {
+    pub conv: ConvId,
+    pub video: bool,
+    /// It dropped for lack of media (else: not answered, or busy).
+    pub weak_network: bool,
+}
+
+/// Call events beyond the 1-1 ones of [`crate::ClientEvent`].
+#[derive(Clone, PartialEq, Eq)]
 pub enum CallUpdate {
     /// The client started the group call the user asked for (or joined one).
     GroupStarted {
@@ -152,9 +195,31 @@ pub enum CallUpdate {
     Ongoing(OngoingGroupCall),
     /// It can no longer be joined.
     OngoingGone { call_id: u32 },
+    /// The peer of the 1-1 call put it on hold, or resumed it.
+    PeerHold { call_id: u32, on: bool },
+    /// The connection of the 1-1 call got worse or recovered.
+    Link { call_id: u32, link: CallLink },
+    /// The 1-1 call with `conv` was dropped because the media stopped arriving.
+    WeakNetwork { conv: ConvId, video: bool },
     /// Our screen share started or stopped (or could not start).
     Sharing { call_id: u32, on: bool },
     /// A device problem to tell the user about. `refused`: the call they just asked for was
     /// not made.
     Problem { problem: CallProblem, refused: bool },
 }
+
+zalo_redact::redacted_debug!(
+    enum CallUpdate {
+        GroupStarted,
+        GroupIncoming,
+        Members,
+        Speaking,
+        OngoingGone,
+        PeerHold,
+        Link,
+        WeakNetwork,
+        Sharing,
+        Problem,
+    },
+    nested { Ongoing }
+);

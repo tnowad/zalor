@@ -14,7 +14,7 @@ pub(crate) const CALL_LINE_WINDOW_MS: i64 = 120_000;
 type OrderKey = (Timestamp, u64);
 
 /// Messages of one conversation in time order, with lookups by row uid, server id and local id.
-#[derive(Clone, Debug, Default)]
+#[derive(Clone, Default)]
 pub struct MessageWindow {
     items: BTreeMap<OrderKey, Message>,
     by_uid: HashMap<u64, OrderKey>,
@@ -31,6 +31,8 @@ pub struct MessageWindow {
     pub(crate) rev: u64,
     pub(crate) notice: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct MessageWindow { has_older, loading_older, requested, restored_tip, rev });
 
 impl MessageWindow {
     /// Messages, oldest first.

@@ -8,6 +8,10 @@ license.workspace = true
 publish = false
 
 [dependencies]
+zalo-redact.workspace = true
+# Reading QR codes from chat pictures and the screen (pure Rust).
+rqrr = { version = "0.11", default-features = false }
+qrcode.workspace = true
 zalor-model.workspace = true
 zalor-audio.workspace = true
 # zalor-video (video message playback) depends on zalo-call-media (OpenH264, a native C build) and
@@ -28,6 +32,8 @@ chrono = { workspace = true, features = ["clock", "std", "wasmbind"] }
 # PNG for the QR code and the zalor icon; JPEG, WebP and GIF (first frame) for avatars and
 # pictures fetched with Command::FetchMedia.
 image = { workspace = true, features = ["png", "jpeg", "webp", "gif"] }
+# Checks the extracted Zalo icon font before egui gets it (the parser epaint uses).
+skrifa = "0.44"
 serde.workspace = true
 serde_json.workspace = true
 
@@ -36,19 +42,26 @@ serde_json.workspace = true
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Random salt for the app-lock passcode.
 getrandom = "0.2"
+zalor-video.workspace = true
+directories.workspace = true
+# Finds Segoe UI among the installed fonts (src/system_font.rs); it is never bundled.
+fontdb = "0.24"
+
+# Desktop only: none of rfd, arboard or xcap has an Android implementation (docs/android-build.md).
+[target.'cfg(not(any(target_arch = "wasm32", target_os = "android")))'.dependencies]
 # The picture of pasted spreadsheet cells (the same clipboard egui-winit uses).
 arboard = "3.7"
-zalor-video.workspace = true
 eframe = { workspace = true, features = ["wgpu", "x11", "wayland", "default_fonts", "accesskit", "clipboard", "links"] }
 # Attachments (src/attach): the native file dialog (xdg-desktop-portal on Linux, no GTK), the
 # saved bank accounts file, and screen capture (X11, Wayland via the portal / GNOME / wlroots,
 # Windows, macOS). xcap needs libpipewire, libxcb and libclang at build time on Linux; build with
 # `--no-default-features` on zalor-ui to leave the screenshot tool out.
 rfd = { version = "0.18", default-features = false, features = ["xdg-portal", "wayland"] }
-directories.workspace = true
 xcap = { version = "0.9", default-features = false, optional = true }
-# Finds Segoe UI among the installed fonts (src/system_font.rs); it is never bundled.
-fontdb = "0.24"
+
+# No `accesskit` here: eframe only allows it on Android with the game-activity backend.
+[target.'cfg(target_os = "android")'.dependencies]
+eframe = { workspace = true, features = ["wgpu", "default_fonts"] }
 
 # Wayland screen capture comes from the xdg-desktop-portal (src/attach/capture.rs); these are the
 # same versions xcap already pulls in, so the dependency graph does not grow.
@@ -76,8 +89,13 @@ web-time = "1"
 [features]
 default = ["screenshot"]
 screenshot = ["dep:xcap", "dep:url"]
+# The activity backend of an Android build; the app crate picks one. Without either,
+# android-activity does not compile.
+android-native-activity = ["eframe/android-native-activity"]
+android-game-activity = ["eframe/android-game-activity"]
 
 [dev-dependencies]
+qrcode.workspace = true
 zalor-video = { workspace = true, features = ["testing"] }
 
 [lints]

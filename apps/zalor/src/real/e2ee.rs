@@ -152,6 +152,9 @@ pub(super) struct E2ee {
     global_ids: Mutex<std::collections::HashMap<String, String>>,
     /// Contacts already asked about turning encryption off ([`off`]).
     offered: Mutex<std::collections::HashSet<String>>,
+    /// Server id to `cliMsgId` of what this computer sent encrypted: those are not echoed
+    /// back, and a recall or delete has to name them.
+    sent: Mutex<std::collections::HashMap<String, i64>>,
 }
 
 impl E2ee {
@@ -199,7 +202,24 @@ impl E2ee {
             work: tokio::sync::Mutex::new(()),
             global_ids: Mutex::new(std::collections::HashMap::new()),
             offered: Mutex::default(),
+            sent: Mutex::default(),
         }
+    }
+
+    /// The `cliMsgId` of an encrypted message this computer sent since it started.
+    pub(super) fn sent_client_id(&self, msg_id: &str) -> Option<i64> {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(msg_id)
+            .copied()
+    }
+
+    fn note_sent(&self, msg_id: &MsgId, client_id: i64) {
+        self.sent
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(msg_id.as_str().to_owned(), client_id);
     }
 
     fn store(&self) -> MutexGuard<'_, E2eeStore> {
@@ -1206,6 +1226,7 @@ pub(super) async fn send_to_peer<T: Transport + 'static>(
     match live.api.call(&call.request(), &live.codec).await {
         Ok(data) => sent_msg_id(&data)
             .map(|id| MsgId::new(id.as_str()))
+            .inspect(|id| live.e2ee.note_sent(id, client_id))
             .ok_or_else(|| "the server returned no message id".into()),
         Err(e) => Err(on_plain_send_error(live, peer, &e)),
     }

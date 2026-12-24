@@ -60,11 +60,15 @@ const NAV_GAP: f32 = 7.0;
 const READY_FRAMES: u8 = 3;
 
 /// Title, app id and size of the window.
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(crate) struct WindowSpec {
     pub title: String,
     pub app_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct WindowSpec {}
+);
 
 impl WindowSpec {
     const DEFAULT_SIZE: Vec2 = Vec2::new(1280.0, 760.0);
@@ -135,6 +139,9 @@ pub struct UiApp {
     tools: GroupToolsUi,
     admin: GroupAdminUi,
     invite: GroupInviteUi,
+    card_actions: crate::card_actions::CardActions,
+    qr_scan: crate::qr_scan::QrScan,
+    catalog_ui: crate::catalog_ui::CatalogUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -259,6 +266,9 @@ impl UiApp {
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
             invite: GroupInviteUi::default(),
+            card_actions: crate::card_actions::CardActions::default(),
+            qr_scan: crate::qr_scan::QrScan::default(),
+            catalog_ui: crate::catalog_ui::CatalogUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -664,8 +674,12 @@ impl UiApp {
         }
         if let Some(conv) = open {
             let mut core = self.model.lock();
-            let follow_ups = core.state_mut().open_conversation(&conv);
-            core.dispatch_all(follow_ups);
+            // A notification click only shows the window for a hidden chat: opening it would
+            // get past its PIN.
+            if !core.state().is_hidden(&conv) {
+                let follow_ups = core.state_mut().open_conversation(&conv);
+                core.dispatch_all(follow_ups);
+            }
         }
         // Also when only `open` changed: the next full root pass (un)declares the document.
         if !effects.is_empty() || self.lifecycle.is_open() != was_open {
@@ -778,11 +792,29 @@ impl UiApp {
         self.draw(ui);
     }
 
+    /// The composer's and the message log's preferences, and what they changed last frame.
+    fn push_chat_prefs(&mut self, ctx: &egui::Context) {
+        if crate::chat_prefs::take_suggestions_off(ctx) {
+            self.app_prefs.sticker_suggest = false;
+        }
+        crate::composer::set_sticker_suggest(ctx, self.app_prefs.sticker_suggest);
+        crate::chat_prefs::set_react_button(ctx, self.app_prefs.react_button);
+        if let Some(emoji) = crate::reactions::take_quick_choice(ctx) {
+            self.app_prefs.quick_reaction = emoji;
+        }
+        crate::reactions::set_quick(ctx, &self.app_prefs.quick_reaction);
+    }
+
     /// Draws the whole window.
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
+        crate::mute::publish_exceptions(
+            ui.ctx(),
+            &self.app_prefs.mute_exceptions,
+            self.app_prefs.notify.muted_mentions,
+        );
         let model = self.model.clone();
         let mut core = model.lock();
         let lock_wait = started.elapsed();
@@ -825,8 +857,11 @@ impl UiApp {
         match crate::video_viewer::show(ui.ctx(), core.state_mut()) {
             Some(crate::video_viewer::VideoAction::Command(command)) => core.dispatch(*command),
             Some(crate::video_viewer::VideoAction::OpenExternally { url, name }) => {
-                let command = core.state_mut().open_file(&url, &name);
-                core.dispatch_all(command);
+                // A video is named by its sender: the same question as any other file.
+                if self.open_gate.allows(&self.app_prefs.files, &url, &name) {
+                    let command = core.state_mut().open_file(&url, &name);
+                    core.dispatch_all(command);
+                }
             }
             None => {}
         }
@@ -843,11 +878,12 @@ impl UiApp {
         core.dispatch_all(fetches);
         let fetches = crate::sticker_view::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
-        crate::composer::set_sticker_suggest(ui.ctx(), self.app_prefs.sticker_suggest);
+        self.push_chat_prefs(ui.ctx());
         core.state_mut()
             .set_typing_shown(self.app_prefs.show_typing);
         crate::msg_menu::set_double_click_reply(ui.ctx(), self.app_prefs.double_click_reply);
         crate::composer::set_suggest_mentions(ui.ctx(), self.app_prefs.suggest_mentions);
+        crate::chat_prefs::set(ui.ctx(), self.app_prefs.chat);
         crate::screenshot_keys::set(ui.ctx(), self.app_prefs.screenshot_keys);
         crate::chat_bg::set(ui.ctx(), self.app_prefs.avatar_background);
         if let Some(mode) = crate::composer::take_sheet_paste(ui.ctx()) {
@@ -971,7 +1007,7 @@ impl UiApp {
                 let files = dialog.files().to_vec();
                 self.send_to = None;
                 for conv in &targets {
-                    AttachUi::send_paths(core, conv, files.clone());
+                    AttachUi::send_paths(core, conv, files.clone(), self.attach.hd_photos());
                 }
                 if let [conv] = targets.as_slice() {
                     self.section = Section::Messages;
@@ -1087,6 +1123,11 @@ impl UiApp {
                     core.dispatch(c);
                 }
             }
+            BannerAction::TurnOnNotifications => {
+                prefs.notify.enabled = true;
+                prefs.notify.calls = true;
+                prefs.notify.groups = true;
+            }
             BannerAction::DismissSyncSuggestion => {
                 crate::sync_suggest::dismiss(core.state(), prefs);
             }
@@ -1120,6 +1161,14 @@ impl UiApp {
             DialogAction::PrivacyUnblock(user) => core.state_mut().unblock_user(user),
             DialogAction::PrivacyBlock(user) => core.state_mut().block_user(user),
             DialogAction::PrivacyFind(phone) => core.state_mut().find_by_phone(phone),
+            DialogAction::Security(zalor_model::SecurityCommand::Load) => {
+                core.state_mut().load_security()
+            }
+            DialogAction::Security(c) => core.state_mut().change_security(c.clone()),
+            DialogAction::SecurityDismiss => {
+                core.state_mut().dismiss_security();
+                None
+            }
             DialogAction::SetUserMode(mode) => core.state_mut().set_user_mode(*mode),
             // The profile dialogs were asked for already (`my_profile_ui::request`).
             DialogAction::Backup(_)
@@ -1141,9 +1190,16 @@ impl UiApp {
                 time_fmt::now(),
                 self.video.preview(),
             ),
-            None => call_bar::ongoing(ui, core.state()),
+            None => {
+                call_bar::ongoing(ui, core.state()).or_else(|| call_bar::redial(ui, core.state()))
+            }
         };
         if let Some(action) = action {
+            if action == CallAction::LeaveVoiceMessage
+                && let Some(conv) = core.state().active().cloned()
+            {
+                crate::composer::request_voice(ui.ctx(), conv);
+            }
             self.call_action(core, action);
         }
     }
@@ -1157,6 +1213,10 @@ impl UiApp {
             }
             return;
         }
+        if action == CallAction::Snapshot {
+            send_snapshot(core);
+            return;
+        }
         if action == CallAction::AnswerVoiceOnly {
             core.call_intent(|state| state.set_call_camera(false));
         }
@@ -1165,10 +1225,17 @@ impl UiApp {
             CallAction::Decline => state.decline_call(),
             CallAction::HangUp => state.hang_up(),
             CallAction::Mute(muted) => state.set_call_muted(muted),
+            CallAction::Hold(on) => state.set_call_held(on),
             CallAction::Camera(on) => state.set_call_camera(on),
             CallAction::Join { call_id, video } => state.join_group_call(call_id, video),
             CallAction::ShareScreen(source) => state.share_screen(source),
-            CallAction::OpenAddMembers => None,
+            CallAction::OpenAddMembers | CallAction::Snapshot => None,
+            CallAction::Silence { uid, on } => state.silence_member(uid, on),
+            CallAction::CallAgain => state.call_again(),
+            CallAction::LeaveVoiceMessage | CallAction::DismissCallAgain => {
+                state.dismiss_redial();
+                None
+            }
         });
     }
 
@@ -1223,8 +1290,28 @@ impl UiApp {
                 );
                 core.dispatch_all(command);
             }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::ScanQr { url, name } => {
+                let command = self.file_jobs.request(
+                    core.state_mut(),
+                    &url,
+                    &name,
+                    crate::files::FileAction::ScanQr,
+                );
+                core.dispatch_all(command);
+            }
+            #[cfg(not(target_arch = "wasm32"))]
+            ViewerAction::Edit { url, name, conv } => {
+                let command = self
+                    .file_jobs
+                    .request_edit(core.state_mut(), &url, &name, conv);
+                core.dispatch_all(command);
+            }
             #[cfg(target_arch = "wasm32")]
-            ViewerAction::Copy { .. } | ViewerAction::ShowInFolder { .. } => {}
+            ViewerAction::Copy { .. }
+            | ViewerAction::ShowInFolder { .. }
+            | ViewerAction::ScanQr { .. }
+            | ViewerAction::Edit { .. } => {}
         }
     }
 
@@ -1250,8 +1337,12 @@ impl UiApp {
         if requests.is_empty() {
             return;
         }
-        let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
         for request in requests {
+            if let Some(exceptions) = request.exceptions {
+                Arc::make_mut(&mut self.app_prefs.mute_exceptions).insert(request.conv, exceptions);
+                continue;
+            }
+            let mutes = Arc::make_mut(&mut self.app_prefs.mutes);
             match request.choice {
                 Some(choice) => mutes.mute(&request.conv, choice.until(chrono::Local::now())),
                 None => mutes.unmute(&request.conv),
@@ -1420,6 +1511,9 @@ impl UiApp {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
         }
+        if let Some(desktop) = &mut self.desktop {
+            crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
+        }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
@@ -1455,11 +1549,32 @@ impl UiApp {
         }
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
+        // Before the dialogs that take `zalo.me` links, so a link opened from a scanned code
+        // reaches them this frame.
+        self.qr_scan.show(&ctx);
         self.admin.show(&ctx, core);
+        if let Some((url, name)) = self.admin.take_open_file()
+            && self.open_gate.allows(&self.app_prefs.files, &url, &name)
+        {
+            let command = core.state_mut().open_file(&url, &name);
+            core.dispatch_all(command);
+        }
+        let mutes = self.admin.take_mutes();
+        self.apply_mutes(mutes);
         self.invite.show(&ctx, core);
         if let Some(conv) = self.invite.take_copy() {
             self.chat_list.open_copy_group(conv);
         }
+        if let Some(user) = self.invite.take_create_with() {
+            let name = core.state().display_name(&user).to_owned();
+            self.chat_list.open_group_with(user, name);
+        }
+        match self.card_actions.show(&ctx, core, &mut self.contacts) {
+            Some(crate::card_actions::Nav::Messages) => self.section = Section::Messages,
+            Some(crate::card_actions::Nav::Contacts) => self.section = Section::Contacts,
+            None => {}
+        }
+        self.catalog_ui.show(&ctx, core);
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core
@@ -1523,10 +1638,12 @@ impl UiApp {
         }
         let gone = core.client_gone();
         if let Some(action) = banners::show(ui, core.state(), gone)
+            .or_else(|| banners::notifications_off(ui, &self.app_prefs.notify))
             .or_else(|| crate::sync_suggest::show(ui, core.state(), &self.app_prefs))
         {
             Self::banner_action(core, &mut self.app_prefs, action);
         }
+        self.chat_list.favorites = self.app_prefs.favorites.clone();
         if let Some(conv) = self.chat_list.show(ui, core.state()) {
             let commands = core.state_mut().open_conversation(&conv);
             core.dispatch_all(commands);
@@ -1611,6 +1728,19 @@ impl UiApp {
 
     /// What the list header's buttons ask for: the add-friend page, and the new-group dialog.
     fn header_effects(&mut self, ui: &Ui, core: &mut ModelCore) {
+        if let Some(conv) = self.chat_list.take_favorite_toggle() {
+            let marked = std::sync::Arc::make_mut(&mut self.app_prefs.favorites);
+            if !marked.remove(conv.as_str()) {
+                marked.insert(conv.as_str().to_owned());
+            }
+        }
+        if let Some(page) = self.chat_list.take_open_settings() {
+            self.dialog = Some(Dialog::Settings(page));
+        }
+        if let Some(phone) = self.chat_list.take_find_phone() {
+            self.contacts.find_phone(core, &phone);
+            self.section = Section::Contacts;
+        }
         if self.chat_list.take_add_friend() {
             self.contacts.open_find();
             self.section = Section::Contacts;
@@ -1776,6 +1906,25 @@ impl UiApp {
                             }
                             None
                         }
+                        ConversationAction::Log(LogAction::Seen {
+                            mentions,
+                            reactions,
+                        }) => {
+                            let state = core.state_mut();
+                            for uid in mentions {
+                                let msg = state
+                                    .messages(conv)
+                                    .and_then(|w| w.by_uid(uid))
+                                    .and_then(|m| m.server_id.clone());
+                                if let Some(msg) = msg {
+                                    state.dismiss_mention(conv, &msg);
+                                }
+                            }
+                            for msg in reactions {
+                                state.dismiss_reaction(conv, &msg);
+                            }
+                            None
+                        }
                         ConversationAction::Log(LogAction::LoadOlder) => {
                             core.state_mut().request_older_at(conv, time_fmt::now())
                         }
@@ -1797,6 +1946,10 @@ impl UiApp {
                         ConversationAction::Log(LogAction::VoiceToText(url)) => {
                             core.state_mut().request_voice_text(&url)
                         }
+                        ConversationAction::Log(LogAction::SaveToMyDocs(uid)) => {
+                            zalor_model::my_docs::cloud_conv(core.state())
+                                .and_then(|cloud| core.state_mut().forward(conv, uid, &[cloud], ""))
+                        }
                         ConversationAction::Log(LogAction::Translate(uid)) => {
                             self.translate_ui.open(core, conv, uid, &self.app_prefs);
                             None
@@ -1811,6 +1964,8 @@ impl UiApp {
                             | LogAction::Report(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
+                            | LogAction::DeleteForAll(_)
+                            | LogAction::LoadMembers
                             | LogAction::Recall(_)
                             | LogAction::RecallSelected(_)
                             | LogAction::DeleteSelected(_)
@@ -1848,13 +2003,12 @@ impl UiApp {
                         },
                         ConversationAction::Forward(request) if request.uids.len() > 1 => core
                             .state_mut()
-                            .forward_many(conv, &request.uids, &request.targets, &request.note),
-                        ConversationAction::Forward(request) => core.state_mut().forward(
-                            conv,
-                            request.uid,
-                            &request.targets,
-                            &request.note,
-                        ),
+                            .forward_many(conv, &request.uids, &request.targets, &request.note)
+                            .map(|c| c.drop_caption(request.drop_caption)),
+                        ConversationAction::Forward(request) => core
+                            .state_mut()
+                            .forward(conv, request.uid, &request.targets, &request.note)
+                            .map(|c| c.drop_caption(request.drop_caption)),
                         ConversationAction::Recall(uids) => {
                             let now = crate::time_fmt::now().millis();
                             match core.state_mut().recall(conv, &uids, now) {
@@ -1867,6 +2021,10 @@ impl UiApp {
                                     None
                                 }
                             }
+                        }
+                        ConversationAction::DeleteForAll(uid) => {
+                            core.state_mut()
+                                .delete_for_all(conv, uid, time_fmt::now().millis())
                         }
                         ConversationAction::DeleteForMe(uid) => {
                             core.state_mut().delete_for_me(conv, uid)
@@ -1905,6 +2063,9 @@ impl UiApp {
                             self.tools.handle(core, intent);
                             None
                         }
+                        ConversationAction::PinToTop(msg) => {
+                            core.state_mut().pin_to_top(conv, &msg)
+                        }
                         ConversationAction::Unpin(msg) => {
                             core.state_mut().set_pinned_id(conv, &msg, false)
                         }
@@ -1919,7 +2080,13 @@ impl UiApp {
                                     &url,
                                     &name,
                                 );
-                                if let Some(c) = core.state().conversation(conv) {
+                                // Not for a hidden chat: the desktop's media controls
+                                // show the name outside the app.
+                                if let Some(c) = core
+                                    .state()
+                                    .conversation(conv)
+                                    .filter(|_| !core.state().is_hidden(conv))
+                                {
                                     crate::video_viewer::set_artist(&c.name);
                                 }
                                 command
@@ -2020,6 +2187,11 @@ impl UiApp {
         };
         for action in actions {
             match action {
+                DocsAction::OpenChat(conv) => {
+                    self.section = Section::Messages;
+                    let commands = core.state_mut().open_conversation(&conv);
+                    core.dispatch_all(commands);
+                }
                 DocsAction::Download(files) => {
                     for (url, name) in files {
                         if let Some(command) = core.state_mut().save_file(&url, &name) {
@@ -2046,8 +2218,15 @@ impl UiApp {
     }
 
     fn contacts_section(&mut self, ui: &mut Ui, core: &mut ModelCore, mode: LayoutMode) {
-        // The nav column has one working entry so far; narrow windows go straight to it.
-        if !mode.single_pane() && !self.prefs.sidebar_collapsed {
+        // Without the nav column (narrow windows, a folded sidebar) its entries sit above the page.
+        let column = !mode.single_pane() && !self.prefs.sidebar_collapsed;
+        if !column {
+            let fill = crate::theme::palette(ui).surface;
+            egui::Panel::top("zalor-contacts-tabs")
+                .frame(egui::Frame::new().fill(fill).inner_margin(6))
+                .show(ui, |ui| self.contacts.tabs(ui, core.state()));
+        }
+        if column {
             let panel = self.left_column(ui, "zalor-left-column", mode);
             let width = panel
                 .show(ui, |ui| {
@@ -2072,6 +2251,9 @@ impl UiApp {
             .inner;
         if self.contacts.handle(core, actions).is_some() {
             self.section = Section::Messages;
+            if let Some((conv, text)) = self.contacts.take_wish() {
+                crate::composer::request_prefill(ui.ctx(), conv, text);
+            }
         }
     }
 }
@@ -2166,7 +2348,8 @@ fn counted_unread_with(
             continue;
         }
         total = total.saturating_add(c.unread);
-        if c.unread > 0 {
+        // The tray names no hidden chat.
+        if c.unread > 0 && !state.is_hidden(&c.id) {
             convs.push((
                 c.last_activity,
                 crate::UnreadConv {
@@ -2190,6 +2373,30 @@ fn counted_unread_with(
 
 /// How many unread conversations the tray menu lists.
 const TRAY_UNREAD_LIST: usize = 5;
+
+/// Sends the peer's current video picture to the call's chat as a photo.
+fn send_snapshot(core: &mut ModelCore) {
+    let Some(conv) = core.state().call().map(|c| c.conv.clone()) else {
+        return;
+    };
+    let Some(picture) = core.video().latest(zalor_model::VideoSource::Remote).1 else {
+        return;
+    };
+    let size = [picture.width as usize, picture.height as usize];
+    let image = egui::ColorImage::from_rgba_unmultiplied(size, &picture.rgba);
+    let (png, dims) = match crate::attach::pick::color_image_png(&image) {
+        Ok(x) => x,
+        Err(e) => {
+            log::warn!("call: cannot encode the snapshot: {e}");
+            return;
+        }
+    };
+    let photo = crate::attach::pick::photo_from_png("call-snapshot.png", png, dims);
+    let command = core
+        .state_mut()
+        .send_photos(&conv, vec![photo], false, crate::time_fmt::now());
+    core.dispatch_all(command);
+}
 
 #[cfg(test)]
 mod tests {
@@ -2696,7 +2903,7 @@ mod tests {
         rig.pump();
         rig.app.shell_logic(&h.ctx);
         let model = rig.app.model.clone();
-        let core = model.lock();
+        let mut core = model.lock();
         let mut mutes = crate::mute::MuteList::default();
         mutes.mute("b", crate::mute::FOREVER);
         mutes.mute("g", crate::mute::FOREVER);
@@ -2710,6 +2917,13 @@ mod tests {
         let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |c| c.as_str() == "g");
         assert_eq!(count, 28 - 2);
         assert_eq!(top[0].conv.as_str(), "g");
+        // A hidden chat still counts, but the tray does not name it.
+        core.state_mut().apply(zalor_model::ClientEvent::List(
+            zalor_model::ListEvent::HiddenSet(vec![ConvId::new("f")]),
+        ));
+        let (count, top) = counted_unread_with(core.state(), &mutes, 1_000, |_| false);
+        assert_eq!(count, 28 - 2 - 7);
+        assert!(top.iter().all(|u| u.conv.as_str() != "f"));
     }
 
     fn last_status(seen: &Rc<RefCell<Recorded>>) -> ShellStatus {

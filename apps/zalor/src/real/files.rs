@@ -117,22 +117,20 @@ pub(super) fn reporter<T: Transport + 'static>(
 
 /// `name` made safe as a file name: no path separators or control characters, not empty.
 pub(super) fn safe_name(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| {
-            if c.is_control() || matches!(c, '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
-                '_'
-            } else {
-                c
-            }
-        })
-        .collect();
-    let cleaned = cleaned.trim().trim_start_matches('.').trim();
-    if cleaned.is_empty() {
-        "download".to_owned()
-    } else {
-        cleaned.chars().take(150).collect()
-    }
+    zalor_model::storage::disk_name(name)
+}
+
+/// Whether the copy downloaded before may be opened or saved for a file now called `name`. The
+/// same link can come again under another name, and only the name was checked before opening
+/// ([`zalor_model::storage::FilePrefs::open_check`]): an `x.exe` must not open as `x.pdf`.
+fn same_type(path: &Path, name: &str) -> bool {
+    let kept = path
+        .file_name()
+        .map(|n| n.to_string_lossy())
+        .unwrap_or_default();
+    zalor_model::storage::extension_of(&kept) == zalor_model::storage::extension_of(name)
+        || zalor_model::storage::FilePrefs::default().open_check(&kept)
+            == zalor_model::storage::OpenCheck::Open
 }
 
 /// `dir/name`, or `dir/stem (n).ext` for the first `n` that does not exist yet.
@@ -216,7 +214,7 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
         // and copies one kept elsewhere.
         let reuse = known
             .clone()
-            .filter(|p| open || p.parent() == Some(dir.as_path()));
+            .filter(|p| (open || p.parent() == Some(dir.as_path())) && same_type(p, &name));
         let bytes = match (&reuse, known) {
             (Some(_), _) => None,
             (None, Some(from)) => {
@@ -267,6 +265,30 @@ pub(super) async fn download<T: Transport + 'static, P: Platform>(
 
 fn now_ms() -> u64 {
     u64::try_from(super::map::now().millis()).unwrap_or(0)
+}
+
+/// Tells the UI which downloads of earlier sessions are still there.
+pub(super) async fn announce_known<T: Transport + 'static>(live: Arc<Live<T>>) {
+    let Some(root) = live.sync_root.clone() else {
+        return;
+    };
+    let uid = live.uid.clone();
+    let found = tokio::task::spawn_blocking(move || {
+        let index = download_index::load(&root, &uid);
+        let now = now_ms();
+        index
+            .entries()
+            .filter_map(|(url, _)| {
+                let path = index.lookup(url, now)?;
+                Some((url.to_owned(), path.display().to_string()))
+            })
+            .collect::<Vec<_>>()
+    })
+    .await
+    .unwrap_or_default();
+    if !found.is_empty() {
+        live.emit(ClientEvent::FilesOnDevice { files: found });
+    }
 }
 
 /// The file `url` was downloaded to before, if the index still has it. Expired kept files are
@@ -331,6 +353,13 @@ pub(super) async fn fetch_video<T: Transport + 'static, P: Platform>(
         std::fs::create_dir_all(&dir)
             .map_err(|e| format!("cannot create {}: {e}", dir.display()))?;
         let path = video_path(&dir, &url);
+        // A video already downloaded (auto-download) is copied, as closing the player deletes
+        // its file.
+        if let Some(kept) = known_file(&live, &url).await
+            && std::fs::copy(&kept, &path).is_ok()
+        {
+            return Ok(path);
+        }
         // A fetch cancelled half way drops this guard and takes the partial file with it.
         let partial = Partial(Some(path.clone()));
         let report = reporter(&live, 0, |done, total| ClientEvent::VideoProgress {
@@ -440,6 +469,15 @@ mod tests {
         }
         assert!(!stop(&url));
         assert!(path.exists());
+    }
+
+    #[test]
+    fn a_copy_is_not_opened_under_a_name_of_another_type() {
+        let kept = Path::new("/d/invoice.exe");
+        assert!(!same_type(kept, "invoice.pdf"));
+        assert!(same_type(kept, "other.exe"));
+        // A harmless copy may be reused whatever it is now called.
+        assert!(same_type(Path::new("/d/a.jpg"), "photo"));
     }
 
     #[test]

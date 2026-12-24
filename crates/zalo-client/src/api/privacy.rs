@@ -53,11 +53,13 @@ impl ApiCall for GetPrivacySettings {
 }
 
 /// `GET {auth}/api/setting/update` (12033): sets one setting.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SetPrivacySetting {
     pub key: String,
     pub value: i64,
 }
+
+zalo_redact::redacted_debug!(struct SetPrivacySetting { value });
 
 impl ApiCall for SetPrivacySetting {
     const COMMAND_ID: u32 = 12033;

@@ -17,7 +17,7 @@ use zalor_model::{ConvId, PrivacyKey, State};
 use crate::app_prefs::{
     AppPrefs, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice, format_minute, parse_minute,
 };
-use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus};
+use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
 use crate::dialogs::{DialogAction, card, zoom_row};
 use crate::i18n::{Lang, t, tf};
 use crate::screenshot_keys::{self, ShotKeys};
@@ -33,6 +33,11 @@ pub(crate) struct SettingsState {
     key: String,
     /// An archive the user picked to restore, until confirmed.
     restore_path: Option<PathBuf>,
+    /// The password for the next export, typed twice; empty for none.
+    export_password: String,
+    export_again: String,
+    /// The password typed for the archive being restored.
+    restore_password: String,
     /// A file dialog that is open.
     pending: Option<(Pick, Receiver<Option<PathBuf>>)>,
     /// The do-not-disturb fields as typed.
@@ -42,6 +47,8 @@ pub(crate) struct SettingsState {
     shortcut_taken: bool,
     /// The Privacy page: whether the block list is open.
     pub(crate) privacy: crate::privacy_ui::PrivacyView,
+    /// The Privacy page's "Account security" card.
+    pub(crate) security: crate::account_security_ui::SecurityView,
     /// The Calls page: the device lists.
     pub(crate) calls: crate::call_devices_ui::PageState,
     /// The Data & storage page: the clean-up list and the question being asked.
@@ -61,7 +68,7 @@ pub const ARCHIVE_EXTENSION: &str = "zalorbak";
 
 impl SettingsState {
     /// Opens a native file dialog on its own thread; the answer arrives in [`Self::poll`].
-    #[cfg(not(target_arch = "wasm32"))]
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     fn pick(&mut self, ctx: &egui::Context, what: Pick) {
         if self.pending.is_some() {
             return;
@@ -97,10 +104,10 @@ impl SettingsState {
     }
 
     /// No native file dialog on the web: nothing to open.
-    #[cfg(target_arch = "wasm32")]
+    #[cfg(any(target_arch = "wasm32", target_os = "android"))]
     #[expect(
         clippy::unused_self,
-        reason = "matches the native signature; the web has no dialog"
+        reason = "matches the native signature; no dialog on the web or Android"
     )]
     fn pick(&mut self, _ctx: &egui::Context, _what: Pick) {}
 
@@ -124,7 +131,13 @@ impl SettingsState {
                 self.restore_path = Some(path);
                 None
             }
-            Pick::ExportTo => Some(BackupRequest::Export { path }),
+            Pick::ExportTo => {
+                self.export_again.clear();
+                Some(BackupRequest::Export {
+                    path,
+                    password: Password(std::mem::take(&mut self.export_password)),
+                })
+            }
         }
     }
 }
@@ -364,6 +377,13 @@ fn messages_card(
         );
         switch(
             ui,
+            &mut prefs.react_button,
+            t("settings.react_button"),
+            None,
+            true,
+        );
+        switch(
+            ui,
             &mut prefs.double_click_reply,
             t("settings.double_click_reply"),
             None,
@@ -376,6 +396,55 @@ fn messages_card(
             Some(t("settings.suggest_mentions_hint")),
             true,
         );
+        switch(
+            ui,
+            &mut prefs.chat.enter_sends,
+            t("settings.enter_sends"),
+            Some(t("settings.enter_sends_hint")),
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.chat.play_voices_in_sequence,
+            t("settings.voice_sequence"),
+            None,
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.chat.auto_voice_text,
+            t("settings.auto_voice_text"),
+            Some(t("settings.auto_voice_text_hint")),
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.chat.open_at_last_seen,
+            t("settings.open_at_last_seen"),
+            Some(t("settings.open_at_last_seen_hint")),
+            true,
+        );
+        #[cfg(not(target_arch = "wasm32"))]
+        switch(
+            ui,
+            &mut prefs.chat.detect_qr,
+            t("settings.detect_qr"),
+            None,
+            true,
+        );
+        switch(
+            ui,
+            &mut prefs.chat.undo_delete,
+            t("settings.undo_delete"),
+            Some(t("settings.undo_delete_hint")),
+            true,
+        );
+        ui.horizontal(|ui| {
+            ui.label(t("settings.text_size"));
+            for (size, (key, _)) in (0u8..).zip(crate::chat_prefs::TEXT_SIZES) {
+                ui.radio_value(&mut prefs.chat.text_size, size, t(key));
+            }
+        });
         // Like the PC, not offered in the dark theme, which has no picture behind messages.
         let light = !ui.visuals().dark_mode;
         switch(
@@ -452,6 +521,109 @@ fn zalo_lock_row(ui: &mut Ui, prefs: &AppPrefs, state: &State) {
 
 // ---- notifications ---------------------------------------------------------------------------
 
+/// The first card of the Notifications page.
+fn notification_switches(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    page: &mut SettingsState,
+) {
+    if state.user_mode().is_busy() {
+        // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
+        ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
+    }
+    if ui.button(t("autoreply.manage")).clicked() {
+        crate::autoreply_ui::request(ui.ctx());
+    }
+    let NotifyPrefs {
+        enabled,
+        sound,
+        preview,
+        calls,
+        muted_mentions,
+        dnd,
+        follow_system_dnd,
+        direct,
+        groups,
+        preview_direct,
+        preview_groups,
+        reactions,
+        birthdays,
+    } = &mut prefs.notify;
+    switch(
+        ui,
+        enabled,
+        t("settings.notify_enabled"),
+        Some(t("settings.notify_enabled_hint")),
+        true,
+    );
+    let on = *enabled;
+    switch(ui, direct, t("settings.notify_direct"), None, on);
+    switch(ui, groups, t("settings.notify_groups"), None, on);
+    switch(ui, sound, t("settings.notify_sound"), None, on);
+    switch(
+        ui,
+        preview,
+        t("settings.notify_preview"),
+        Some(t("settings.notify_preview_hint")),
+        on,
+    );
+    let previews = on && *preview;
+    switch(
+        ui,
+        preview_direct,
+        t("settings.notify_preview_direct"),
+        None,
+        previews && *direct,
+    );
+    switch(
+        ui,
+        preview_groups,
+        t("settings.notify_preview_groups"),
+        None,
+        previews && *groups,
+    );
+    switch(ui, reactions, t("settings.notify_reactions"), None, on);
+    switch(ui, birthdays, t("settings.notify_birthdays"), None, on);
+    switch(
+        ui,
+        muted_mentions,
+        t("settings.notify_muted_mentions"),
+        Some(t("settings.notify_muted_mentions_hint")),
+        on,
+    );
+    switch(
+        ui,
+        calls,
+        t("settings.notify_calls"),
+        Some(t("settings.notify_calls_hint")),
+        true,
+    );
+    ui.separator();
+    switch(
+        ui,
+        &mut dnd.enabled,
+        t("settings.dnd"),
+        Some(t("settings.dnd_hint")),
+        on,
+    );
+    ui.add_enabled_ui(on && dnd.enabled, |ui| {
+        ui.horizontal(|ui| {
+            ui.label(t("settings.dnd_from"));
+            time_field(ui, &mut page.dnd_start, &mut dnd.start_minute);
+            ui.label(t("settings.dnd_to"));
+            time_field(ui, &mut page.dnd_end, &mut dnd.end_minute);
+        });
+    });
+    switch(
+        ui,
+        follow_system_dnd,
+        t("settings.follow_system_dnd"),
+        Some(t("settings.follow_system_dnd_hint")),
+        on,
+    );
+}
+
 pub(crate) fn notifications(
     ui: &mut Ui,
     prefs: &mut AppPrefs,
@@ -459,75 +631,7 @@ pub(crate) fn notifications(
     page: &mut SettingsState,
 ) {
     card(ui, t("settings.notifications"), |ui| {
-        if state.user_mode().is_busy() {
-            // Busy mode mutes message notifications and their sound (`STR_YOU_ARE_IN_BUSY_MODE`).
-            ui.colored_label(theme::palette(ui).error, t("myprofile.busy_note"));
-        }
-        if ui.button(t("autoreply.manage")).clicked() {
-            crate::autoreply_ui::request(ui.ctx());
-        }
-        let NotifyPrefs {
-            enabled,
-            sound,
-            preview,
-            calls,
-            muted_mentions,
-            dnd,
-            follow_system_dnd,
-        } = &mut prefs.notify;
-        switch(
-            ui,
-            enabled,
-            t("settings.notify_enabled"),
-            Some(t("settings.notify_enabled_hint")),
-            true,
-        );
-        let on = *enabled;
-        switch(ui, sound, t("settings.notify_sound"), None, on);
-        switch(
-            ui,
-            preview,
-            t("settings.notify_preview"),
-            Some(t("settings.notify_preview_hint")),
-            on,
-        );
-        switch(
-            ui,
-            muted_mentions,
-            t("settings.notify_muted_mentions"),
-            Some(t("settings.notify_muted_mentions_hint")),
-            on,
-        );
-        switch(
-            ui,
-            calls,
-            t("settings.notify_calls"),
-            Some(t("settings.notify_calls_hint")),
-            true,
-        );
-        ui.separator();
-        switch(
-            ui,
-            &mut dnd.enabled,
-            t("settings.dnd"),
-            Some(t("settings.dnd_hint")),
-            on,
-        );
-        ui.add_enabled_ui(on && dnd.enabled, |ui| {
-            ui.horizontal(|ui| {
-                ui.label(t("settings.dnd_from"));
-                time_field(ui, &mut page.dnd_start, &mut dnd.start_minute);
-                ui.label(t("settings.dnd_to"));
-                time_field(ui, &mut page.dnd_end, &mut dnd.end_minute);
-            });
-        });
-        switch(
-            ui,
-            follow_system_dnd,
-            t("settings.follow_system_dnd"),
-            Some(t("settings.follow_system_dnd_hint")),
-            on,
-        );
+        notification_switches(ui, prefs, state, page);
     });
     card(ui, t("settings.muted"), |ui| {
         let now = crate::time_fmt::now().millis();
@@ -556,6 +660,9 @@ pub(crate) fn notifications(
             });
         }
         note(ui, t("settings.muted_hint"));
+    });
+    card(ui, t("callmute.title"), |ui| {
+        crate::muted_callers_ui::show(ui, prefs, state);
     });
 }
 
@@ -779,9 +886,15 @@ pub(crate) fn backup(
 
     card(ui, t("backup.own_title"), |ui| {
         note(ui, t("backup.own_hint"));
+        password_field(ui, &mut page.export_password, t("backup.password"));
+        if !page.export_password.is_empty() {
+            password_field(ui, &mut page.export_again, t("backup.password_again"));
+            note(ui, t("backup.password_warning"));
+        }
+        let matching = page.export_password.is_empty() || page.export_password == page.export_again;
         ui.horizontal(|ui| {
             if ui
-                .add_enabled(idle, egui::Button::new(t("backup.export")))
+                .add_enabled(idle && matching, egui::Button::new(t("backup.export")))
                 .clicked()
             {
                 page.pick(ui.ctx(), Pick::ExportTo);
@@ -807,22 +920,37 @@ pub(crate) fn backup(
                 ))
                 .color(p.warn),
             );
+            password_field(ui, &mut page.restore_password, t("backup.password_if_any"));
             ui.horizontal(|ui| {
                 if ui
                     .add_enabled(idle, egui::Button::new(t("backup.restore_now")))
                     .clicked()
                 {
                     page.restore_path = None;
-                    actions.push(DialogAction::Backup(BackupRequest::Restore { path }));
+                    let password = Password(std::mem::take(&mut page.restore_password));
+                    actions.push(DialogAction::Backup(BackupRequest::Restore {
+                        path,
+                        password,
+                    }));
                 }
                 if ui.button(t("common.cancel")).clicked() {
                     page.restore_path = None;
+                    page.restore_password.clear();
                 }
             });
         }
     });
 
     progress(ui, status);
+}
+
+fn password_field(ui: &mut Ui, value: &mut String, hint: &str) {
+    ui.add(
+        egui::TextEdit::singleline(value)
+            .password(true)
+            .hint_text(hint)
+            .desired_width(260.0),
+    );
 }
 
 /// The running job's progress, or how the last one ended.
@@ -862,6 +990,7 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
         ),
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
         BackupOutcome::Restored => (t("backup.done_restored").to_owned(), p.text),
+        BackupOutcome::WrongPassword => (t("backup.err_password").to_owned(), p.error),
         BackupOutcome::WrongKeyOrFile => (t("backup.err_key").to_owned(), p.error),
         BackupOutcome::NothingFound => (t("backup.err_nothing").to_owned(), p.warn),
         BackupOutcome::Failed(detail) => (tf("backup.err_failed", &[("detail", detail)]), p.error),
@@ -911,7 +1040,7 @@ mod tests {
             self.time += 0.05;
             let input = egui::RawInput {
                 events,
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 800.0))),
+                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(1000.0, 900.0))),
                 time: Some(self.time),
                 ..Default::default()
             };
@@ -1044,6 +1173,7 @@ mod tests {
                 files: 3 * 1024 * 1024,
                 ..ConvUsage::default()
             }],
+            ..StorageReport::default()
         }
     }
 
@@ -1119,9 +1249,10 @@ mod tests {
             h.click("Delete");
             assert_eq!(
                 storage_jobs(&h),
-                [crate::StorageJob::ClearConversations(vec![
-                    zalor_model::ConvId::new("g:7")
-                ])]
+                [crate::StorageJob::ClearConversations {
+                    convs: vec![zalor_model::ConvId::new("g:7")],
+                    types: zalor_model::storage::MediaType::ALL.to_vec(),
+                }]
             );
         });
     }
@@ -1133,7 +1264,7 @@ mod tests {
         h.prefs.files.trust("appimage");
         with_lang(Lang::En, || {
             assert!(h.prefs.files.auto_download);
-            h.click("Download files and voice messages under 30 MB when they arrive");
+            h.click("Download files and voice messages when they arrive");
             assert!(!h.prefs.files.auto_download);
             h.click(".appimage  ×");
             assert!(h.prefs.files.trusted_extensions.is_empty());
@@ -1234,6 +1365,8 @@ mod tests {
     #[test]
     fn the_shortcuts_page_lists_the_registry() {
         let mut h = Harness::new(Page::Shortcuts);
+        // Key names differ on macOS (checked in `shortcuts`).
+        h.ctx.set_os(egui::os::OperatingSystem::Nix);
         let shapes = with_lang(Lang::En, || {
             h.frame(Vec::new());
             h.frame(Vec::new())
@@ -1253,6 +1386,7 @@ mod tests {
     #[test]
     fn the_shortcut_list_covers_the_registry() {
         let ctx = egui::Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Nix);
         crate::fonts::install(&ctx);
         let mut output = ctx.run_ui(
             egui::RawInput {
@@ -1338,7 +1472,8 @@ mod tests {
         assert_eq!(
             h.actions,
             [DialogAction::Backup(BackupRequest::Restore {
-                path: PathBuf::from("/tmp/mine.zalorbak")
+                path: PathBuf::from("/tmp/mine.zalorbak"),
+                password: Password::default(),
             })]
         );
         assert!(h.page.restore_path.is_none());

@@ -26,6 +26,11 @@ const SEEN_CHIP_GAP: f32 = 2.0;
 
 // ---- texts -----------------------------------------------------------------------------------
 
+/// "Typing…" as "Typing on computer…".
+fn on_computer(text: &str) -> String {
+    format!("{} {}…", text.trim_end_matches('…'), t("typing.on_pc"))
+}
+
 /// What `typers` are doing, e.g. "Lan is typing…", "Lan and Minh are typing…" or "Lan and 2
 /// others are typing…". `names` is false for a 1-1 chat's header, where the name is the title.
 pub fn typing_text(state: &State, conv: &ConvId, now: Timestamp, names: bool) -> Option<String> {
@@ -42,6 +47,9 @@ pub fn typing_text(state: &State, conv: &ConvId, now: Timestamp, names: bool) ->
     // Mixed activities: say what the first one does.
     let activity = first.activity;
     if !names {
+        if first.on_pc && activity == Activity::Typing {
+            return Some(on_computer(t("typing.typing")));
+        }
         return Some(
             match activity {
                 Activity::Typing => t("typing.typing"),
@@ -63,7 +71,11 @@ pub fn typing_text(state: &State, conv: &ConvId, now: Timestamp, names: bool) ->
             &[("a", &name(&first.user)), ("n", &(n - 1).to_string())],
         ),
     };
-    Some(format!("{who} {}", what(activity, typers.len() > 1)))
+    let mut text = format!("{who} {}", what(activity, typers.len() > 1));
+    if typers.len() == 1 && first.on_pc && activity == Activity::Typing {
+        text = on_computer(&text);
+    }
+    Some(text)
 }
 
 /// "Active now", "Active 5 minutes ago", "Active 2 hours ago", "Active yesterday" or "Active on
@@ -433,6 +445,7 @@ mod tests {
             activity,
             client_id: None,
             at: t(1_000),
+            on_pc: false,
         });
     }
 
@@ -682,6 +695,7 @@ mod tests {
             activity: Activity::Typing,
             client_id: None,
             at: time_fmt::now(),
+            on_pc: false,
         });
         let (_, texts) = painted(|ui| typing_bar(ui, &s, &g));
         assert_eq!(texts, ["Bob is typing…"]);
@@ -723,5 +737,12 @@ mod tests {
         });
         assert_eq!(painted(|ui| dot_for(ui, &s, &direct, at, 48.0)).0, 2);
         assert_eq!(painted(|ui| dot_for(ui, &s, &group, at, 48.0)).0, 0);
+    }
+
+    #[test]
+    fn typing_on_a_computer_says_so() {
+        crate::i18n::with_lang(crate::i18n::Lang::En, || {
+            assert_eq!(on_computer("Lan is typing…"), "Lan is typing on computer…");
+        });
     }
 }

@@ -42,15 +42,17 @@ pub const MAX_CONTENT: usize = 2000;
 pub const MAX_DESCRIPTION: usize = 100;
 
 /// One assignee of a task and where they are with it.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct TodoAssignee {
     pub user_id: String,
     /// [`STATUS_WAITING`], [`STATUS_IN_PROCESS`] or [`STATUS_DONE`].
     pub status: i64,
 }
 
+zalo_redact::redacted_debug!(struct TodoAssignee { status });
+
 /// A task as the board service holds it.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct TodoItem {
     pub id: String,
     pub creator: String,
@@ -75,6 +77,8 @@ pub struct TodoItem {
     /// The repeat schedule, as sent (`{startTime, repeat, endTime}`).
     pub schedule: Option<Value>,
 }
+
+zalo_redact::redacted_debug!(struct TodoItem { due_date, date_default_type, status, update_time, is_group });
 
 fn text(v: Option<&Value>) -> String {
     match v {
@@ -199,13 +203,15 @@ impl<'de> Deserialize<'de> for TodoItem {
 
 /// What `todo/verify` answers: the tasks changed and removed since the last sync, and the cursor
 /// to continue from (`scrollId`). Both lists empty means the sync is complete.
-#[derive(Debug, Clone, Default, PartialEq)]
+#[derive(Clone, Default, PartialEq)]
 pub struct TodoSync {
     pub scroll_id: String,
     pub timestamp: i64,
     pub updated: Vec<TodoItem>,
     pub deleted: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(struct TodoSync { timestamp });
 
 impl<'de> Deserialize<'de> for TodoSync {
     fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
@@ -241,11 +247,13 @@ impl<'de> Deserialize<'de> for TodoSync {
 /// Params `{scrollId, lastUpdatedTime, imei}`. The PC client starts with `("", 0)` and calls
 /// again with the answer's `scrollId` until `updated` and `deleted` are both empty
 /// (`__verifyTodoInternal`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct VerifyTodos {
     pub scroll_id: String,
     pub last_updated: i64,
 }
+
+zalo_redact::redacted_debug!(struct VerifyTodos { last_updated });
 
 impl ApiCall for VerifyTodos {
     const COMMAND_ID: u32 = 12603;
@@ -265,7 +273,7 @@ impl ApiCall for VerifyTodos {
 }
 
 /// A task to create (`createTodoFromRawObject`).
-#[derive(Debug, Clone, PartialEq)]
+#[derive(Clone, PartialEq)]
 pub struct NewTodo {
     pub content: String,
     pub description: String,
@@ -286,6 +294,8 @@ pub struct NewTodo {
     pub schedule: Option<Value>,
     pub src: i64,
 }
+
+zalo_redact::redacted_debug!(struct NewTodo { due_date, date_default_type, status, is_group, src });
 
 impl NewTodo {
     /// `extra` as the PC client builds it (`processSendMessageAndCreateTask`).
@@ -385,11 +395,13 @@ impl ApiCall for UpdateTodo {
 /// `GET .../api/board/personal/todo/status` (12418): the account's own status on a task (accept,
 /// complete, reopen). Params `{id, status, imei}`. The answer is not read. Error 166 is "not
 /// yours", 212 "the task is gone".
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SetTodoStatus {
     pub id: String,
     pub status: i64,
 }
+
+zalo_redact::redacted_debug!(struct SetTodoStatus { status });
 
 impl ApiCall for SetTodoStatus {
     const COMMAND_ID: u32 = 12418;
@@ -410,10 +422,14 @@ impl ApiCall for SetTodoStatus {
 
 /// `GET .../api/board/personal/delete` (12415): deletes a task (its creator only). Params
 /// `{id}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DeleteTodo {
     pub id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct DeleteTodo {}
+);
 
 impl ApiCall for DeleteTodo {
     const COMMAND_ID: u32 = 12415;
@@ -428,10 +444,14 @@ impl ApiCall for DeleteTodo {
 }
 
 /// `GET .../api/board/personal/get` (12417): one task. Params `{id, imei}`. Answers the task.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetTodo {
     pub id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetTodo {}
+);
 
 impl ApiCall for GetTodo {
     const COMMAND_ID: u32 = 12417;
@@ -451,10 +471,14 @@ impl ApiCall for GetTodo {
 
 /// `GET .../api/board/personal/todo/ding` (12426): asks the assignees to update a task ("Remind",
 /// the creator's button). Params `{taskIds: [id]}`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct DingTodo {
     pub id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct DingTodo {}
+);
 
 impl ApiCall for DingTodo {
     const COMMAND_ID: u32 = 12426;

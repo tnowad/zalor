@@ -123,7 +123,9 @@ pub fn spawn_discovery(ctx: &Context) {
         .spawn(move || {
             if let Some(segoe) = discover(&SystemFonts::load()) {
                 log::info!("using the system's {FAMILY}");
-                ctx.set_fonts(definitions_with(Some(&segoe)));
+                let mut fonts = definitions_with(Some(&segoe));
+                crate::zalo_icons::add_font(&ctx, &mut fonts);
+                ctx.set_fonts(fonts);
                 ctx.request_repaint();
             }
         });

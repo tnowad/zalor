@@ -21,11 +21,13 @@ pub enum PickKind {
     Photos,
     Files,
     Folder,
+    /// Photos to open in the editor before sending.
+    EditPhotos,
 }
 
 /// Opens the native dialog on a thread; the answer (empty when cancelled) arrives on the
 /// receiver.
-#[cfg(not(target_arch = "wasm32"))]
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
 pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
     let (tx, rx) = mpsc::channel();
     let spawned = std::thread::Builder::new()
@@ -36,7 +38,7 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
                 dialog = dialog.set_directory(dir);
             }
             let picked = match kind {
-                PickKind::Photos => dialog
+                PickKind::Photos | PickKind::EditPhotos => dialog
                     .set_title(t("attach.send_photos"))
                     .add_filter(t("attach.pick_images"), PHOTO_EXTENSIONS)
                     .pick_files(),
@@ -57,9 +59,9 @@ pub fn spawn_dialog(kind: PickKind) -> Receiver<Vec<PathBuf>> {
     rx
 }
 
-/// There is no native file dialog on the web; the receiver is disconnected so the caller drops the
-/// pending dialog at once (a real browser file input would live in the web app, not here).
-#[cfg(target_arch = "wasm32")]
+/// There is no native file dialog on the web or (yet) on Android; the receiver is disconnected so
+/// the caller drops the pending dialog at once (a real file input would live in the app, not here).
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
 pub fn spawn_dialog(_kind: PickKind) -> Receiver<Vec<PathBuf>> {
     let (tx, rx) = mpsc::channel();
     drop(tx);

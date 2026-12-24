@@ -40,7 +40,7 @@ pub const ERR_NEEDS_APPROVAL: i64 = 240;
 
 /// The join link of a group: answer of `link/detail` and `link/new` (zca-js
 /// `GetGroupLinkDetailResponse`). `link` is absent while the link is off.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LinkDetail {
     pub link: Option<String>,
@@ -51,11 +51,17 @@ pub struct LinkDetail {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct LinkDetail { enabled });
+
 /// `GET {group}/api/group/link/detail` (11821): `{grid, imei}`. Read-only.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GetGroupLink {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetGroupLink {}
+);
 
 impl ApiCall for GetGroupLink {
     const COMMAND_ID: u32 = 11821;
@@ -75,10 +81,14 @@ impl ApiCall for GetGroupLink {
 
 /// `GET {group}/api/group/link/new` (11822): `{grid, imei}`. Turns the link on, or makes a new
 /// one (PC `renewGroupLink`): the old link stops working.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct NewGroupLink {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct NewGroupLink {}
+);
 
 impl ApiCall for NewGroupLink {
     const COMMAND_ID: u32 = 11822;
@@ -97,10 +107,14 @@ impl ApiCall for NewGroupLink {
 }
 
 /// `GET {group}/api/group/link/disable` (11823): `{grid}`. Answers `""`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct DisableGroupLink {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct DisableGroupLink {}
+);
 
 impl ApiCall for DisableGroupLink {
     const COMMAND_ID: u32 = 11823;
@@ -116,10 +130,14 @@ impl ApiCall for DisableGroupLink {
 
 /// `GET {group}/api/group/link/ginfo` (11824): what a link points at, before joining.
 /// `{link, avatar_size, member_avatar_size, mpage}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct GetLinkGroupInfo {
     pub link: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct GetLinkGroupInfo {}
+);
 
 impl ApiCall for GetLinkGroupInfo {
     const COMMAND_ID: u32 = 11824;
@@ -143,10 +161,14 @@ impl ApiCall for GetLinkGroupInfo {
 /// `GET {group}/api/group/link/join` (11825): `{link, clientLang}`. Answers `""`; error 240
 /// means the request waits for an admin ([`ERR_NEEDS_APPROVAL`]), 166 and 175 that the account
 /// is blocked.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct JoinGroupLink {
     pub link: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct JoinGroupLink {}
+);
 
 impl ApiCall for JoinGroupLink {
     const COMMAND_ID: u32 = 11825;
@@ -167,7 +189,7 @@ impl ApiCall for JoinGroupLink {
 // ---- join requests --------------------------------------------------------------------------------
 
 /// One person waiting to be approved (`pending-mems/list` `users[]`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PendingUser {
     pub uid: NumStr,
@@ -178,8 +200,12 @@ pub struct PendingUser {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct PendingUser {}
+);
+
 /// `pending-mems/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct PendingList {
     pub time: i64,
@@ -188,11 +214,17 @@ pub struct PendingList {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct PendingList { time });
+
 /// `GET {group}/api/group/pending-mems/list` (10064): `{grid, imei}`. Read-only.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ListPendingMembers {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct ListPendingMembers {}
+);
 
 impl ApiCall for ListPendingMembers {
     const COMMAND_ID: u32 = 10064;
@@ -213,12 +245,14 @@ impl ApiCall for ListPendingMembers {
 /// `GET {group}/api/group/pending-mems/review` (10065): `{grid, members, isApprove}`
 /// (`isApprove` 1 approve, 0 reject). Answers `{<uid>: status}` (0 done, 170 not pending, 178
 /// already a member, 166 not allowed).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ReviewPendingMembers {
     pub grid: String,
     pub members: Vec<String>,
     pub approve: bool,
 }
+
+zalo_redact::redacted_debug!(struct ReviewPendingMembers { approve });
 
 impl ApiCall for ReviewPendingMembers {
     const COMMAND_ID: u32 = 10065;
@@ -241,11 +275,15 @@ impl ApiCall for ReviewPendingMembers {
 
 /// `GET {group}/api/group/admins/add` (11814) or `.../remove` (11815): `{grid, members, imei}`.
 /// Makes the members deputies, or takes it away. Answers `""`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AddDeputies {
     pub grid: String,
     pub members: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct AddDeputies {}
+);
 
 impl ApiCall for AddDeputies {
     const COMMAND_ID: u32 = 11814;
@@ -260,11 +298,15 @@ impl ApiCall for AddDeputies {
 }
 
 /// See [`AddDeputies`].
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct RemoveDeputies {
     pub grid: String,
     pub members: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct RemoveDeputies {}
+);
 
 impl ApiCall for RemoveDeputies {
     const COMMAND_ID: u32 = 11815;
@@ -287,11 +329,15 @@ fn members_params(grid: &str, members: &[String], info: &ClientInfo) -> Params {
 
 /// `GET {group}/api/group/change-owner` (10063): `{grid, newAdminId, imei, language}`. The
 /// account becomes a normal member. Answers `{time}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct ChangeGroupOwner {
     pub grid: String,
     pub new_owner: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct ChangeGroupOwner {}
+);
 
 impl ApiCall for ChangeGroupOwner {
     const COMMAND_ID: u32 = 10063;
@@ -313,20 +359,28 @@ impl ApiCall for ChangeGroupOwner {
 
 /// `POST {group}/api/group/kickout` (11187): `{grid, members, imei}`. Answers
 /// `{errorMembers}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct KickMembers {
     pub grid: String,
     pub members: Vec<String>,
 }
 
+zalo_redact::redacted_debug!(
+    struct KickMembers {}
+);
+
 /// `kickout` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct KickResult {
     pub error_members: Vec<NumStr>,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct KickResult {}
+);
 
 impl ApiCall for KickMembers {
     const COMMAND_ID: u32 = 11187;
@@ -342,11 +396,15 @@ impl ApiCall for KickMembers {
 
 /// `GET {group}/api/group/blockedmems/add` (11812): `{grid, members}` (no imei). A blocked
 /// person cannot rejoin until an admin unblocks them. Answers `""`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct BlockMembers {
     pub grid: String,
     pub members: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct BlockMembers {}
+);
 
 impl ApiCall for BlockMembers {
     const COMMAND_ID: u32 = 11812;
@@ -366,11 +424,15 @@ impl ApiCall for BlockMembers {
 
 /// `GET {group}/api/group/blockedmems/remove` (11813): `{grid, members}`. **I**: the keys are
 /// those of `add` (PC `unblockMember` takes `(grid, members)` too; its body was not read).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct UnblockMembers {
     pub grid: String,
     pub members: Vec<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct UnblockMembers {}
+);
 
 impl ApiCall for UnblockMembers {
     const COMMAND_ID: u32 = 11813;
@@ -389,7 +451,7 @@ impl ApiCall for UnblockMembers {
 }
 
 /// One blocked person (`blockedmems/list` `blocked_members[]`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BlockedUser {
     pub id: NumStr,
@@ -402,8 +464,12 @@ pub struct BlockedUser {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct BlockedUser {}
+);
+
 /// `blockedmems/list` data.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct BlockedList {
     pub blocked_members: Vec<BlockedUser>,
@@ -412,13 +478,17 @@ pub struct BlockedList {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(struct BlockedList { has_more });
+
 /// `GET {group}/api/group/blockedmems/list` (11811): `{grid, page, count, imei}`. Read-only.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ListBlockedMembers {
     pub grid: String,
     pub page: u32,
     pub count: u32,
 }
+
+zalo_redact::redacted_debug!(struct ListBlockedMembers { page, count });
 
 impl ListBlockedMembers {
     /// The first page of 50, as PC asks.
@@ -497,11 +567,15 @@ impl SettingsWire {
 /// `bannFeature` 0, `dirtyMedia` 0, `banDuration` 0, `blocked_members` `[]`, `grid`, `imei`.
 /// (PC passes its settings object through and appends `grid`, `imei`: **I** for the order of
 /// the first twelve keys.) Answers `""`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct UpdateGroupSettings {
     pub grid: String,
     pub settings: SettingsWire,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateGroupSettings {}
+);
 
 impl ApiCall for UpdateGroupSettings {
     const COMMAND_ID: u32 = 11816;
@@ -538,13 +612,17 @@ impl ApiCall for UpdateGroupSettings {
 /// `POST {group}/api/group/updateinfo` (11188): `{grid, gname, imei}` renames (PC
 /// `updateGroupName`, zca-js `changeGroupName`). With a description: `{grid, gname, gdesc,
 /// imei}`; PC has no description editor, `gdesc` is the key `group/create/v2` uses (**I**).
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct UpdateGroupInfo {
     pub grid: String,
     pub name: String,
     /// `Some` sends `gdesc` (**I**).
     pub description: Option<String>,
 }
+
+zalo_redact::redacted_debug!(
+    struct UpdateGroupInfo {}
+);
 
 impl ApiCall for UpdateGroupInfo {
     const COMMAND_ID: u32 = 11188;
@@ -567,11 +645,13 @@ impl ApiCall for UpdateGroupInfo {
 /// `POST {group}/api/group/leave` (11189): `{grids: [grid], imei, silent, language}`.
 /// `silent` 1 tells only the owner and deputies (PC `leaveGroup(id, silent)`). Answers
 /// `{memberError}`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct LeaveGroup {
     pub grid: String,
     pub silent: bool,
 }
+
+zalo_redact::redacted_debug!(struct LeaveGroup { silent });
 
 impl ApiCall for LeaveGroup {
     const COMMAND_ID: u32 = 11189;
@@ -593,10 +673,14 @@ impl ApiCall for LeaveGroup {
 
 /// `POST {group}/api/group/disperse` (11832): `{imei, grid}` (PC key order). Owner only. All
 /// members are removed and the group ends. Answers `""`.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct DisperseGroup {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct DisperseGroup {}
+);
 
 impl ApiCall for DisperseGroup {
     const COMMAND_ID: u32 = 11832;
@@ -619,10 +703,14 @@ mod tests;
 
 /// `GET {group}/api/group/analyse` (12407, PC `getGroupAnalyze`): `{grid}`. The answer is a
 /// JSON string `{data: [day, ...]}`. Read-only.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct AnalyzeGroup {
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct AnalyzeGroup {}
+);
 
 impl ApiCall for AnalyzeGroup {
     const COMMAND_ID: u32 = 12407;

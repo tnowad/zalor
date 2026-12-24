@@ -115,6 +115,18 @@ impl Birthday {
         u32::try_from(target - now).unwrap_or(0)
     }
 
+    /// Days since the last occurrence before `today`: 1 = yesterday (today counts as a year ago).
+    pub fn days_since(&self, today: Date) -> u32 {
+        let on = |year: i32| {
+            let day = self.day.min(days_in_month(year, self.month));
+            Date::new(year, self.month, day).ordinal()
+        };
+        let now = today.ordinal();
+        let this = on(today.year);
+        let last = if this < now { this } else { on(today.year - 1) };
+        u32::try_from(now - last).unwrap_or(0)
+    }
+
     /// The age they turn at the next occurrence, when the year is known.
     pub fn turning(&self, today: Date) -> Option<u32> {
         let year = i32::from(self.year?);
@@ -175,7 +187,7 @@ impl RequestSource {
 }
 
 /// A friend request, received or sent.
-#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FriendRequest {
     pub user: UserId,
     pub name: String,
@@ -188,8 +200,10 @@ pub struct FriendRequest {
     pub source: Option<RequestSource>,
 }
 
+zalo_redact::redacted_debug!(struct FriendRequest { user, at });
+
 /// A "people you may know" suggestion.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Suggestion {
     pub user: UserId,
     pub name: String,
@@ -199,16 +213,20 @@ pub struct Suggestion {
     pub kind: i64,
 }
 
+zalo_redact::redacted_debug!(struct Suggestion { user, src, kind });
+
 /// A person on the block list.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct BlockedUser {
     pub user: UserId,
     pub name: String,
     pub avatar_url: Option<String>,
 }
 
+zalo_redact::redacted_debug!(struct BlockedUser { user });
+
 /// A group invitation received (the invitation box).
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GroupInvitation {
     /// The bare group id.
     pub group: String,
@@ -220,6 +238,8 @@ pub struct GroupInvitation {
     /// When the invitation lapses, if the server said.
     pub expires: Option<Timestamp>,
 }
+
+zalo_redact::redacted_debug!(struct GroupInvitation { members, expires });
 
 /// How the account relates to a person it looked up.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -234,7 +254,7 @@ pub enum Relation {
 }
 
 /// The card of a phone-number lookup, or the head of a profile dialog.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct PersonCard {
     pub user: UserId,
     pub name: String,
@@ -245,6 +265,8 @@ pub struct PersonCard {
     pub status: String,
 }
 
+zalo_redact::redacted_debug!(struct PersonCard { user });
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Gender {
     Male,
@@ -252,7 +274,7 @@ pub enum Gender {
 }
 
 /// Where a phone lookup stands.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub enum Lookup {
     #[default]
     Idle,
@@ -269,8 +291,18 @@ pub enum Lookup {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum Lookup {
+        Idle,
+        Searching,
+        NotFound,
+        Failed,
+    },
+    nested { Found }
+);
+
 /// What an Official Account says about itself (the profile's `oaInfo`); empty when unsaid.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct OfficialInfo {
     pub description: String,
     pub category: String,
@@ -280,8 +312,12 @@ pub struct OfficialInfo {
     pub open_time: String,
 }
 
+zalo_redact::redacted_debug!(
+    struct OfficialInfo {}
+);
+
 /// What is known about a person beyond the profile: for the profile dialog.
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Default, PartialEq, Eq)]
 pub struct Details {
     pub card: Option<PersonCard>,
     /// Groups the account and the person share.
@@ -291,7 +327,15 @@ pub struct Details {
     pub loaded: bool,
     /// `Some` for an Official Account.
     pub official: Option<OfficialInfo>,
+    /// The profile cover; `None` for Zalo's default one.
+    pub cover_url: Option<String>,
+    /// The picture at full size.
+    pub full_avatar: Option<String>,
+    /// Empty when the person has none.
+    pub username: String,
 }
+
+zalo_redact::redacted_debug!(struct Details { loaded });
 
 /// What came of a request action ([`ContactsEvent::RequestResolved`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -308,6 +352,7 @@ pub enum Resolution {
 
 /// Something about contacts the client reports.
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[allow(clippy::large_enum_variant)] // one event at a time, never stored in bulk
 pub enum ContactsEvent {
     /// Both request lists (the whole lists).
     RequestsLoaded {
@@ -408,7 +453,7 @@ pub enum ContactsEvent {
 }
 
 /// Something about contacts the UI asks the client to do.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum ContactsCommand {
     /// Load both request lists, the block list and the friends' birthdays.
     Load,
@@ -438,9 +483,13 @@ pub enum ContactsCommand {
         user: UserId,
         message: String,
         source: RequestSource,
+        /// Do not let them see the account's activities.
+        hide_activities: bool,
     },
     Accept {
         user: UserId,
+        /// Do not let them see the account's activities.
+        hide_activities: bool,
     },
     Decline {
         user: UserId,
@@ -485,6 +534,31 @@ pub enum ContactsCommand {
     },
 }
 
+zalo_redact::redacted_debug!(
+    enum ContactsCommand {
+        Load,
+        LoadBlocked,
+        FindByPhone,
+        LoadMyQr,
+        SetOaBlocked,
+        FindByUsername,
+        DismissSuggestion,
+        SendRequest,
+        Accept,
+        Decline,
+        Undo,
+        Block,
+        Unblock,
+        SetFeedBlocked,
+        LoadDetails,
+        Unfriend,
+        MarkRequestsSeen,
+        LoadInvites,
+        AcceptInvite,
+        DeclineInvite,
+    }
+);
+
 /// The contacts part of the state.
 #[derive(Clone, Debug, Default)]
 #[allow(clippy::struct_excessive_bools)] // independent loaded marks
@@ -495,6 +569,9 @@ pub struct Contacts {
     blocked: Vec<BlockedUser>,
     blocked_loaded: bool,
     feed_blocked: HashSet<UserId>,
+    /// People who are not to see the account's activities once the request to or from them
+    /// goes out (the "Allow them to view my activities" box unticked).
+    hide_from: HashSet<UserId>,
     birthdays: HashMap<UserId, Birthday>,
     lookup: Lookup,
     lookup_relation: Relation,
@@ -610,6 +687,19 @@ impl Contacts {
     }
 
     /// Whether the account hides its diary from `user`.
+    /// Whether the next request to (or acceptance of) `user` keeps them from the activities.
+    pub fn hides_activities_from(&self, user: &UserId) -> bool {
+        self.hide_from.contains(user)
+    }
+
+    pub fn set_hide_activities_from(&mut self, user: &UserId, hide: bool) {
+        if hide {
+            self.hide_from.insert(user.clone());
+        } else {
+            self.hide_from.remove(user);
+        }
+    }
+
     pub fn is_feed_blocked(&self, user: &UserId) -> bool {
         self.feed_blocked.contains(user)
     }
@@ -645,6 +735,23 @@ impl Contacts {
                 user,
                 birthday: *b,
                 days: b.days_until(today),
+            })
+            .filter(|e| e.days <= within_days)
+            .collect();
+        list.sort_by(|a, b| a.days.cmp(&b.days).then_with(|| a.user.cmp(b.user)));
+        list
+    }
+
+    /// Friends whose birthday passed in the last `within_days` days, latest first; `days` is
+    /// how long ago.
+    pub fn recent_birthdays(&self, today: Date, within_days: u32) -> Vec<BirthdayEntry<'_>> {
+        let mut list: Vec<BirthdayEntry<'_>> = self
+            .birthdays
+            .iter()
+            .map(|(user, b)| BirthdayEntry {
+                user,
+                birthday: *b,
+                days: b.days_since(today),
             })
             .filter(|e| e.days <= within_days)
             .collect();
@@ -950,9 +1057,17 @@ pub const NOW_FRIENDS: i64 = 222;
 pub const ALREADY_FRIENDS: i64 = 225;
 
 /// What `Contacts::apply` wants the user told.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Notice {
     None,
     Info(String),
     Error(String),
 }
+
+zalo_redact::redacted_debug!(
+    enum Notice {
+        None,
+        Info,
+        Error,
+    }
+);

@@ -33,12 +33,14 @@
 //! Every group message that arrives over the websocket (own echoes included) is acknowledged
 //! with `group/deliveredv2` (`seen` 0) about 250 ms later, batched per group, as Zalo Web does.
 
+mod account_security;
 mod actions;
 mod attach;
 mod auto_reply;
 mod autodl;
 mod avatar_renew;
 mod call;
+mod catalog;
 mod chat_list;
 mod cloud_segments;
 mod composer;
@@ -55,6 +57,7 @@ mod gif;
 mod group_admin;
 mod group_avatars;
 mod group_cache;
+mod group_cards;
 mod group_create;
 mod group_invite;
 mod group_tools;
@@ -96,7 +99,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 use zalor_ui::i18n::{t, tf};
 
-use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
+use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender, WeakUnboundedSender};
 use tokio::sync::watch;
 use tokio::task::JoinHandle;
 use zalo_client::api::pins::pin_event;
@@ -237,6 +240,8 @@ struct Live<T> {
     tools: group_tools::Tools,
     /// End-to-end encrypted chats ([`e2ee`]).
     e2ee: e2ee::E2ee,
+    /// The call task, for the group call lines ([`group_cards`]).
+    call_task: group_cards::CallTask,
     /// People found by phone number ([`group_invite`]): invitations say so.
     phone_found: Mutex<std::collections::HashSet<String>>,
     /// The disappearing-message time of each conversation ([`vanish`]).
@@ -557,6 +562,16 @@ impl<T: Transport + 'static> Live<T> {
         });
     }
 
+    /// Tells the call task about the group calls the lines of group `group_id` announce.
+    fn group_call_cards(&self, group_id: &str, msgs: &[GroupMsg]) {
+        let Some(tx) = self.call_task.get().and_then(WeakUnboundedSender::upgrade) else {
+            return;
+        };
+        for input in group_cards::inputs(&self.uid, group_id, msgs, map::now().millis()) {
+            let _ = tx.send(call::CallInput::Group(input));
+        }
+    }
+
     /// A realtime message: model event, sender name, delivery receipt.
     fn message(self: &Arc<Self>, thread: ThreadKind, thread_id: &str, g: GroupMsg) {
         let conv = map::conv_id(thread, thread_id);
@@ -568,13 +583,16 @@ impl<T: Transport + 'static> Live<T> {
         );
         self.learn_senders([&g]);
         self.know(&conv, [&g]);
+        if thread == ThreadKind::Group {
+            self.group_call_cards(thread_id, std::slice::from_ref(&g));
+        }
         let uid = g.uid_from.to_string();
         if !is_self(&uid, &self.uid) && self.names().user(&uid).is_none() {
             tokio::spawn(resolve_users(self.clone(), vec![uid]));
         }
         let message = self.to_incoming(&g);
         if !is_self(g.uid_from.as_str(), &self.uid) {
-            autodl::consider(self, &message.body);
+            autodl::consider(self, thread, thread_id, &message.body);
         }
         self.emit(ClientEvent::MessageReceived {
             conv: conv.clone(),
@@ -869,6 +887,9 @@ async fn load_group_history<T: Transport + 'static>(
             live.learn_senders(&page.group_msgs);
             live.remember(&page.group_msgs);
             live.know(&conv, &page.group_msgs);
+            if before.is_none() {
+                live.group_call_cards(&group, &page.group_msgs);
+            }
             live.emit(cloud_segments::page_event(
                 &conv,
                 before.as_ref(),
@@ -1739,6 +1760,7 @@ impl<P: Platform> Runner<P> {
             tools: group_tools::Tools::default(),
             e2ee,
             vanish: vanish::Ttls::default(),
+            call_task: group_cards::CallTask::default(),
         });
         group_tools::spawn_timer(&live);
         live.names()
@@ -1758,6 +1780,13 @@ impl<P: Platform> Runner<P> {
                     .await
                     .unwrap_or_default();
                 self.emit(ClientEvent::RecentSearchesLoaded(stored));
+                let root = live.sync_root.clone().unwrap_or_default();
+                let uid = live.uid.clone();
+                let words =
+                    tokio::task::spawn_blocking(move || recent_store::load_words(&root, &uid))
+                        .await
+                        .unwrap_or_default();
+                self.emit(ClientEvent::SearchWordsLoaded(words));
             }
         }
         if let Some(me) = &me {
@@ -1815,6 +1844,7 @@ impl<P: Platform> Runner<P> {
         .with_video(self.video.clone(), crate::video::SystemCamera);
         let signals = Arc::new(call::LiveSignals { live: live.clone() });
         tokio::spawn(driver.run(signals, rx));
+        let _ = live.call_task.set(tx.downgrade());
         self.calls = Some(tx);
     }
 
@@ -1988,6 +2018,7 @@ impl<P: Platform> Runner<P> {
             Command::LogInAgain => self.log_in_again().await,
             Command::LoadConversations => {
                 if let Some(live) = live {
+                    tokio::spawn(files::announce_known(live.clone()));
                     tokio::spawn(load_conversations(live));
                 }
             }
@@ -2089,7 +2120,8 @@ impl<P: Platform> Runner<P> {
             c @ (Command::React { .. }
             | Command::LoadPins { .. }
             | Command::Pin { .. }
-            | Command::Unpin { .. }) => match live {
+            | Command::Unpin { .. }
+            | Command::PinToTop { .. }) => match live {
                 Some(live) => social::command(live, c),
                 None => self.emit(social::signed_out(c)),
             },
@@ -2126,6 +2158,12 @@ impl<P: Platform> Runner<P> {
             },
             Command::Link(c) => link::command(live, |e| emit_to(&self.events, e), c),
             Command::Gif(c) => gif::command(live, |e| emit_to(&self.events, e), c),
+            Command::Catalog(c) => match live {
+                Some(live) => catalog::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: t("sync.not_signed_in").into(),
+                }),
+            },
             Command::MyProfile(c) => match live {
                 Some(live) => my_profile::command(live, c),
                 None => self.emit(ClientEvent::Error {
@@ -2173,6 +2211,12 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::Security(c) => match live {
+                Some(live) => account_security::command(live, c),
+                None => self.emit(ClientEvent::Error {
+                    message: "Not signed in.".into(),
+                }),
+            },
             Command::Privacy(c) => match live {
                 Some(live) => privacy::command(live, c),
                 None => self.emit(ClientEvent::Error {
@@ -2216,6 +2260,20 @@ impl<P: Platform> Runner<P> {
                     }
                 }
             }
+            Command::SaveSearchWords(words) => {
+                if let Some(live) = live
+                    && let Some(root) = live.sync_root.clone()
+                {
+                    let uid = live.uid.clone();
+                    let written = tokio::task::spawn_blocking(move || {
+                        recent_store::save_words(&root, &uid, &words);
+                    })
+                    .await;
+                    if let Err(e) = written {
+                        log::warn!("the search keywords were not written: {e}");
+                    }
+                }
+            }
             Command::Shutdown => {}
             c @ (Command::Forward { .. }
             | Command::ForwardMany { .. }
@@ -2230,6 +2288,9 @@ impl<P: Platform> Runner<P> {
             | Command::SendSticker { .. }
             | Command::LoadGroupMembers { .. }
             | Command::LoadStickerPacks
+            | Command::SetFavoriteStickers(_)
+            | Command::LoadStickerStore
+            | Command::EditStickerPacks(_)
             | Command::LoadStickers { .. }
             | Command::SearchStickers { .. }
             | Command::LoadSticker { .. }
@@ -2341,6 +2402,15 @@ impl<P: Platform> Runner<P> {
                     call_id,
                     video,
                 }));
+            }
+            CallCommand::SilenceMember { uid, on } => {
+                self.call_input(call::CallInput::Group(call::GroupInput::Silence {
+                    uid,
+                    on,
+                }));
+            }
+            CallCommand::Hold { on } => {
+                self.call_input(call::CallInput::Hold(on));
             }
             CallCommand::ShareScreen { source } => {
                 self.call_input(call::CallInput::ShareScreen(source));

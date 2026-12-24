@@ -111,7 +111,7 @@ pub fn encode_frames(hex: &str, msg_id: u64) -> Vec<String> {
 }
 
 /// One event from [`FrameParser::push`].
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub enum Frame {
     /// The token line.
     Token(String),
@@ -125,6 +125,15 @@ pub enum Frame {
     /// arriving later start a new message.
     Dropped { msg_id: String, error: CallV2Error },
 }
+
+zalo_redact::redacted_debug!(
+    enum Frame {
+        Token,
+        Message,
+        Error,
+        Dropped,
+    }
+);
 
 /// Resource limits of a [`FrameParser`].
 ///
@@ -167,7 +176,7 @@ impl Default for FrameParserLimits {
 }
 
 /// An incomplete split message.
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 struct Partial {
     /// Insertion order, for evicting the oldest.
     serial: u64,
@@ -177,6 +186,8 @@ struct Partial {
     bytes: usize,
     parts: BTreeMap<u32, String>,
 }
+
+zalo_redact::redacted_debug!(struct Partial { serial, first_ms, total, bytes });
 
 /// Incremental parser for one direction of one socket (`FrameParser`).
 #[derive(Debug, Clone)]

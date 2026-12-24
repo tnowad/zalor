@@ -53,13 +53,15 @@ pub const MAX_SEEN_ITEMS: usize = 50;
 ///
 /// `POST {chat}/api/message/sms` (11151), query `nretry`: a 1-1 text.
 /// Params (zca-js): `message, clientId, imei, ttl, toid`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendText {
     pub message: String,
     pub client_id: i64,
     pub ttl: i64,
     pub toid: String,
 }
+
+zalo_redact::redacted_debug!(struct SendText { client_id, ttl });
 
 impl SendText {
     pub fn new(toid: impl Into<String>, message: impl Into<String>) -> Self {
@@ -97,11 +99,13 @@ impl ApiCall for SendText {
 /// `POST {chat}/api/message/typing` (11144): 1-1 typing.
 /// Params (PC `sendIsTyping`): `toid, destType, imei`. `destType` is
 /// [`DEST_TYPE_USER`] for people, [`DEST_TYPE_PAGE`] for OA/page threads.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct UserTyping {
     pub toid: String,
     pub dest_type: i64,
 }
+
+zalo_redact::redacted_debug!(struct UserTyping { dest_type });
 
 impl UserTyping {
     /// Typing to user `toid` ([`DEST_TYPE_USER`]).
@@ -141,12 +145,14 @@ pub struct StickerRef {
 /// Where a sent sticker came from: PC's tracking transform (`transform`, PC@4063153) adds the
 /// source as `zsource` and, for a suggested sticker, the typed keyword as `suggestKeyword`
 /// (between `zsource` and `ttl`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct StickerSource {
     /// `zsource`: the sticker-source enum of PC (`Anfm`, 100 + n).
     pub zsource: i64,
     pub suggest_keyword: Option<String>,
 }
+
+zalo_redact::redacted_debug!(struct StickerSource { zsource });
 
 impl Default for StickerSource {
     /// A suggestion without detail (`SUGGESTION_DEFAULT`, 101), what zca-js sends.
@@ -183,13 +189,15 @@ fn sticker_params(
 /// `POST {chat}/api/message/sticker` (11154), query `nretry`.
 /// Params (PC `sendSticker`): `stickerId, cateId, type, clientId, imei,
 /// zsource, ttl, toid` (zca-js omits `ttl`).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendSticker {
     pub sticker: StickerRef,
     pub source: StickerSource,
     pub client_id: i64,
     pub toid: String,
 }
+
+zalo_redact::redacted_debug!(struct SendSticker { client_id });
 
 impl ApiCall for SendSticker {
     const COMMAND_ID: u32 = 11154;
@@ -212,13 +220,15 @@ impl ApiCall for SendSticker {
 /// `POST {group}/api/group/sticker` (11165), query `nretry`.
 /// Params (PC `sendSticker`): `stickerId, cateId, type, clientId, imei,
 /// zsource, ttl, grid`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct SendGroupSticker {
     pub sticker: StickerRef,
     pub source: StickerSource,
     pub client_id: i64,
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(struct SendGroupSticker { client_id });
 
 impl ApiCall for SendGroupSticker {
     const COMMAND_ID: u32 = 11165;
@@ -238,12 +248,14 @@ impl ApiCall for SendGroupSticker {
 
 /// A reaction: icon text plus zca-js' `rType` (e.g. 3 = like, 5 = heart)
 /// and `source` (6).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Reaction {
     pub icon: String,
     pub r_type: i64,
     pub source: i64,
 }
+
+zalo_redact::redacted_debug!(struct Reaction { r_type, source });
 
 /// The client message type of a reaction target (`rMsg[].msgType`): PC's
 /// numeric type, not the wire `msgType` string.
@@ -287,13 +299,15 @@ impl ClientMsgType {
 }
 
 /// The message reacted to.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct ReactTarget {
     /// The server `msgId`, sent as a string (`""` if not acked yet).
     pub msg_id: String,
     pub cli_msg_id: u64,
     pub msg_type: ClientMsgType,
 }
+
+zalo_redact::redacted_debug!(struct ReactTarget { cli_msg_id });
 
 impl ReactTarget {
     /// The target for `m`, if its `cliMsgId` is numeric and its `msgType`
@@ -353,13 +367,15 @@ fn react_list(target: &ReactTarget, reaction: &Reaction, client_id: i64) -> [Par
 /// Params (PC `sendReactionMessage`): `react_list: [{message: json<{rMsg:
 /// [{gMsgID, cMsgID, msgType}], rIcon, rType, source}>, clientId}], toid`; no
 /// `imei`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct React {
     pub target: ReactTarget,
     pub reaction: Reaction,
     pub client_id: i64,
     pub toid: String,
 }
+
+zalo_redact::redacted_debug!(struct React { client_id });
 
 impl ApiCall for React {
     const COMMAND_ID: u32 = 12410;
@@ -384,13 +400,15 @@ impl ApiCall for React {
 ///
 /// `POST {reaction}/api/group/reaction` (12411).
 /// Params (PC): `react_list, grid, imei`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GroupReact {
     pub target: ReactTarget,
     pub reaction: Reaction,
     pub client_id: i64,
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(struct GroupReact { client_id });
 
 impl ApiCall for GroupReact {
     const COMMAND_ID: u32 = 12411;
@@ -415,7 +433,7 @@ impl ApiCall for GroupReact {
 #[doc = "UNVERIFIED: from endpoints table / prior art"]
 ///
 /// Reaction answer (zca-js: `{msgIds}`, sometimes a JSON string).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]
 pub struct ReactResult {
     pub msg_ids: Value,
@@ -423,18 +441,24 @@ pub struct ReactResult {
     pub extra: Map<String, Value>,
 }
 
+zalo_redact::redacted_debug!(
+    struct ReactResult {}
+);
+
 #[doc = "UNVERIFIED: from endpoints table / prior art"]
 ///
 /// `POST {chat}/api/message/undo` (11281): recall a 1-1 message.
 /// Params (PC `undoMessage`): `msgId, toid, clientId, cliMsgIdUndo`; no
 /// `imei`. Error [`UNDO_REFUSED`] means the recall is not allowed or expired.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Undo {
     pub msg_id: String,
     pub client_id: i64,
     pub cli_msg_id_undo: String,
     pub toid: String,
 }
+
+zalo_redact::redacted_debug!(struct Undo { client_id });
 
 impl ApiCall for Undo {
     const COMMAND_ID: u32 = 11281;
@@ -458,13 +482,15 @@ impl ApiCall for Undo {
 ///
 /// `POST {group}/api/group/undomsg` (11192): recall a group message.
 /// Params (PC): `msgId, grid, clientId, visibility, cliMsgIdUndo, imei`.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GroupUndo {
     pub msg_id: String,
     pub client_id: i64,
     pub cli_msg_id_undo: String,
     pub grid: String,
 }
+
+zalo_redact::redacted_debug!(struct GroupUndo { client_id });
 
 impl ApiCall for GroupUndo {
     const COMMAND_ID: u32 = 11192;
@@ -489,13 +515,15 @@ impl ApiCall for GroupUndo {
 #[doc = "UNVERIFIED: from endpoints table / prior art"]
 ///
 /// Recall answer (zca-js: `{status}`).
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UndoResult {
     pub status: i64,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(struct UndoResult { status });
 
 /// The [`ReactTarget`] for a message's `msgId`, `cliMsgId` and client type,
 /// if `cliMsgId` is numeric.
@@ -533,13 +561,17 @@ fn receipt_item(m: &UserMsg, di: String) -> DeliveredItem {
 }
 
 /// `msgInfos` of 1-1 `seenv2` (a JSON string, keys in this order).
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SeenInfo {
     pub data: Vec<DeliveredItem>,
     /// The peer's uid.
     #[serde(rename = "senderId")]
     pub sender_id: String,
 }
+
+zalo_redact::redacted_debug!(
+    struct SeenInfo {}
+);
 
 #[doc = "UNVERIFIED: from endpoints table / prior art"]
 ///

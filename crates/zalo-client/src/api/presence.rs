@@ -22,11 +22,13 @@ pub const LAST_ONLINE_OA: i64 = 2;
 /// Read-only. The shape is from the official bundle; the web capture has no
 /// such request, so the response (`{lastOnline, settings}`) is decoded
 /// leniently.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct GetLastOnline {
     pub uid: String,
     pub conv_type: i64,
 }
+
+zalo_redact::redacted_debug!(struct GetLastOnline { conv_type });
 
 impl GetLastOnline {
     /// A person ([`LAST_ONLINE_USER`]).
@@ -57,7 +59,7 @@ impl ApiCall for GetLastOnline {
 
 /// `lastOnline` data: `lastOnline` in ms (0 or absent when the user hides
 /// it) and the conversation `settings`.
-#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct LastOnline {
     #[serde(rename = "lastOnline")]
@@ -66,6 +68,10 @@ pub struct LastOnline {
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }
+
+zalo_redact::redacted_debug!(
+    struct LastOnline {}
+);
 
 impl LastOnline {
     /// The last-online time in ms, if the server gave a positive one.

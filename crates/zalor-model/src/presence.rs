@@ -50,14 +50,18 @@ impl Activity {
 }
 
 /// Someone who is doing something in a conversation right now.
-#[derive(Clone, Debug, PartialEq, Eq)]
+#[derive(Clone, PartialEq, Eq)]
 pub struct Typer {
     pub user: UserId,
     pub activity: Activity,
     /// The `clientId` of the file send, to match its cancellation.
     pub client_id: Option<String>,
     pub expires: Timestamp,
+    /// Typing on a computer.
+    pub on_pc: bool,
 }
+
+zalo_redact::redacted_debug!(struct Typer { user, expires });
 
 /// How active a user is, as the header and the avatar dot show it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -175,6 +179,7 @@ impl State {
         activity: Activity,
         client_id: Option<String>,
         at: Timestamp,
+        on_pc: bool,
     ) {
         if self.my_id() == Some(&user) {
             // The official client drops typing from its own account (another device).
@@ -186,6 +191,7 @@ impl State {
             activity,
             client_id,
             expires: Timestamp(at.millis() + activity.ttl_ms()),
+            on_pc,
         };
         let typers = self.presence.typing.entry(conv.clone()).or_default();
         match typers.iter_mut().find(|t| t.user == typer.user) {
@@ -500,6 +506,7 @@ mod tests {
             activity,
             client_id: None,
             at: t(at),
+            on_pc: false,
         });
     }
 
@@ -537,6 +544,7 @@ mod tests {
             activity: Activity::SendingFile,
             client_id: Some("c1".into()),
             at: t(0),
+            on_pc: false,
         });
         assert_eq!(s.typers(&conv("u:alice"), t(19_999)).len(), 1);
         assert!(s.typers(&conv("u:alice"), t(20_000)).is_empty());

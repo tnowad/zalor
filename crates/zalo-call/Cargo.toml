@@ -9,6 +9,7 @@ publish = false
 authors = ["doandat943", "Việt Nam Linux Family"]
 
 [dependencies]
+zalo-redact.workspace = true
 aes.workspace = true
 cbc.workspace = true
 ctr = "0.10"
