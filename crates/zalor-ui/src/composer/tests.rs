@@ -203,6 +203,15 @@ fn at_mention_popup_inserts_an_atomic_token() {
 }
 
 #[test]
+fn suggest_mentions_off_shows_no_popup() {
+    let mut rig = Rig::new();
+    set_suggest_mentions(&rig.ctx, false);
+    rig.type_text("g:1", "chào @ng");
+    rig.frame("g:1", vec![key(Key::Enter, Modifiers::NONE)]);
+    assert!(!rig.text("g:1").contains("@Nguyễn"), "{}", rig.text("g:1"));
+}
+
+#[test]
 fn mention_all_and_escape() {
     let mut rig = Rig::new();
     rig.type_text("g:1", "@a");

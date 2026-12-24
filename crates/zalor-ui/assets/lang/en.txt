@@ -1474,3 +1474,5 @@ privacy.block = Block
 privacy.block_already = Blocked
 privacy.block_find_phone = Find this number
 privacy.block_none = No one found with this number
+settings.suggest_mentions = Suggest mentions
+settings.suggest_mentions_hint = Typing @ in a group lists its members.

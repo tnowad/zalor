@@ -55,6 +55,20 @@ pub fn set_sticker_suggest(ctx: &egui::Context, on: bool) {
     sticker_suggest::set_enabled(ctx, on);
 }
 
+fn suggest_mentions_id() -> egui::Id {
+    egui::Id::unique("zalor-suggest-mentions")
+}
+
+/// The "Suggest mentions" setting, handed in by the app each frame (on by default).
+pub fn set_suggest_mentions(ctx: &egui::Context, on: bool) {
+    ctx.data_mut(|d| d.insert_temp(suggest_mentions_id(), on));
+}
+
+fn suggest_mentions(ctx: &egui::Context) -> bool {
+    ctx.data(|d| d.get_temp(suggest_mentions_id()))
+        .unwrap_or(true)
+}
+
 /// Something the composer needs loaded.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Request {
@@ -330,7 +344,8 @@ impl Composer {
         // Suggestions for what the caret is typing.
         let raw = (focused && !composing && sel.is_empty())
             .then(|| suggest::trigger(&draft.text, sel.end, draft.mentions(), group))
-            .flatten();
+            .flatten()
+            .filter(|t| t.kind != TriggerKind::Mention || suggest_mentions(ui.ctx()));
         if raw.is_none() {
             self.dismissed = None;
         }

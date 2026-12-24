@@ -67,6 +67,8 @@ pub struct Settings {
     pub show_typing: bool,
     /// Double-clicking a message replies to it.
     pub double_click_reply: bool,
+    /// `@` offers group members.
+    pub suggest_mentions: bool,
     /// Muted conversations and when each mute ends.
     pub mutes: zalor_ui::MuteList,
     /// The mutes were reconciled with the server's list once.
@@ -122,6 +124,7 @@ impl Settings {
             sticker_suggest: self.sticker_suggest,
             show_typing: self.show_typing,
             double_click_reply: self.double_click_reply,
+            suggest_mentions: self.suggest_mentions,
             mutes: std::sync::Arc::new(self.mutes.clone()),
             mutes_synced: self.mutes_synced,
             keyring: self.store_in_keyring,
@@ -156,6 +159,7 @@ impl Settings {
         self.sticker_suggest = prefs.sticker_suggest;
         self.show_typing = prefs.show_typing;
         self.double_click_reply = prefs.double_click_reply;
+        self.suggest_mentions = prefs.suggest_mentions;
         self.mutes = (*prefs.mutes).clone();
         self.mutes_synced = prefs.mutes_synced;
         self.store_in_keyring = prefs.keyring;
@@ -227,6 +231,7 @@ impl Default for Settings {
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,
+            suggest_mentions: true,
             mutes: zalor_ui::MuteList::default(),
             mutes_synced: false,
             muted_until_ms: 0,
@@ -405,6 +410,7 @@ mod tests {
             sticker_suggest: false,
             show_typing: false,
             double_click_reply: false,
+            suggest_mentions: false,
             dnd: zalor_ui::DoNotDisturb {
                 enabled: true,
                 start_minute: 23 * 60,

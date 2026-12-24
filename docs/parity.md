@@ -359,7 +359,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [x] Privacy: how others find me (phone, QR, group, name card) and friend-request sources — ✅ — Settings > Privacy — — STR_PRIVACY_SEARCH_SOURCE_TITLE @8723611, STR_PRIVACY_ALLOW_FR_REQ_TITLE
 - [x] Privacy: "people you may know" suggestions on/off — ✅ — Settings > Privacy — — STR_PRIVACY_RECCOMEND
 - [x] Privacy: blocked-messages list and add to block list — ✅ — Settings > Privacy > Block messages; add by a friend's name or by phone number — — STR_PRIVACY_BLOCK_MSG_LIST, Modal ADD_BLOCK_LIST
-- [x] Typing indicator toggle, double-click reply, sticker suggestions — ✅ — Settings > General; mention suggestions and link previews have no switch in Zalo PC 26.12.10 either — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY
+- [x] Typing indicator toggle, double-click reply, mention suggestions, sticker suggestions — ✅ — Settings > General; link previews have no switch (dismissed per message) — — STR_SETTING_TITLE_SHOW_TYPING_TAB_MESSAGE, STR_DOUBLE_CLICK_REPLY, STR_SETTING_SUGGEST_MENTION_TITLE
 - [x] "Separate Focused and Other tabs" setting — ✅ — Settings > General, stored on the account (`archived_chat_status`, unverified) — — STR_SETTING_TITLE_ARCHIVED_CHAT @8639700
 - [x] App lock / passcode (Zalo Lock, lock screen shortcut) — ✅ — docs/re/app-lock.md — — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
 - [ ] Two-factor authentication on / off (OTP) — ❌ — turn-off is not supported on Zalo PC either — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`

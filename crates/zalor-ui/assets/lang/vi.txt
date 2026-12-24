@@ -1474,3 +1474,5 @@ privacy.block = Chặn
 privacy.block_already = Đã chặn
 privacy.block_find_phone = Tìm số này
 privacy.block_none = Không tìm thấy ai với số này
+settings.suggest_mentions = Gợi ý nhắc tên
+settings.suggest_mentions_hint = Gõ @ trong nhóm để hiện danh sách thành viên.

@@ -162,6 +162,8 @@ pub struct AppPrefs {
     pub show_typing: bool,
     /// Double-clicking a message replies to it (PC's `STR_DOUBLE_CLICK_REPLY`).
     pub double_click_reply: bool,
+    /// Typing `@` in a group offers its members (PC's "Suggest mentions").
+    pub suggest_mentions: bool,
     pub mutes: Arc<MuteList>,
     /// The local mutes were reconciled with the server's list once (mutes made before the
     /// server list was read are pushed up at that point).
@@ -204,6 +206,7 @@ impl Default for AppPrefs {
             sticker_suggest: true,
             show_typing: true,
             double_click_reply: true,
+            suggest_mentions: true,
             desktop_search: true,
             mutes: Arc::default(),
             mutes_synced: false,

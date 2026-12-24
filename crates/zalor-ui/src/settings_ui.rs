@@ -312,6 +312,13 @@ pub(crate) fn general(
             None,
             true,
         );
+        switch(
+            ui,
+            &mut prefs.suggest_mentions,
+            t("settings.suggest_mentions"),
+            Some(t("settings.suggest_mentions_hint")),
+            true,
+        );
         // Stored on the account, not on this computer (`archived_chat_status`).
         ui.add_enabled_ui(state.privacy().loaded(), |ui| {
             let mut on = state.privacy().separate_tabs();
