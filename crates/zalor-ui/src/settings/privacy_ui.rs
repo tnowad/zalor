@@ -9,7 +9,9 @@
 //!    boxes: my QR code, mutual groups, Zalo name card, "People you may know".
 //!
 //! A control shows its new value at once and sends it; the model rolls back when the server
-//! refuses ([`zalor_model::Privacy`]). Until the settings load, the controls are disabled.
+//! refuses ([`zalor_model::Privacy`]). One change is on its way at a time. Until the settings
+//! load, and while a change waits, the controls are disabled. A failed read is not repeated
+//! by itself: the page offers to try again.
 
 use egui::{Id, RichText, Ui};
 use zalor_model::{ConversationKind, Lookup, PrivacyKey, SpecialChat, State, UserId};
@@ -40,6 +42,8 @@ pub(crate) struct PrivacyView {
     pub(crate) adding: Option<String>,
     /// The number last looked up, so an old answer is not offered for a new search.
     pub(crate) searched: Option<String>,
+    /// The "Data on this device" card ([`crate::privacy_hub`]).
+    pub(crate) data: crate::privacy_hub::DataState,
 }
 
 /// One choice of a dropdown.
@@ -108,7 +112,7 @@ pub(crate) fn privacy(
     actions: &mut Vec<DialogAction>,
 ) {
     // The app asks once; this repeats until the answer is in.
-    if !state.privacy().loaded() {
+    if !state.privacy().loaded() && !state.privacy().load_failed() {
         actions.push(DialogAction::PrivacyLoad);
     }
     if view.blocked {
@@ -116,7 +120,14 @@ pub(crate) fn privacy(
         return;
     }
     let settings = state.privacy();
-    ui.add_enabled_ui(settings.loaded(), |ui| {
+    let editable = settings.loaded() && !settings.busy();
+    if let Some(error) = settings.error() {
+        ui.colored_label(theme::palette(ui).error, error);
+    }
+    if settings.load_failed() && Button::secondary(t("common.retry")).show(ui).clicked() {
+        actions.push(DialogAction::PrivacyRetry);
+    }
+    ui.add_enabled_ui(editable, |ui| {
         card(ui, t("privacy.personal"), |ui| {
             choice_row(
                 ui,
@@ -172,10 +183,7 @@ pub(crate) fn privacy(
             view.blocked = true;
         }
     });
-    ui.add_enabled_ui(settings.loaded(), |ui| find_me(ui, state, actions));
-    if let Some(error) = settings.error() {
-        ui.colored_label(theme::palette(ui).error, error);
-    }
+    ui.add_enabled_ui(editable, |ui| find_me(ui, state, actions));
 }
 
 /// "Search source" and "Allow strangers to add you as friend" (modules `Va` and `Ha`).
@@ -252,7 +260,7 @@ fn choice_row(
 fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec<DialogAction>) {
     let p = theme::palette(ui);
     let contacts = state.contacts();
-    if !contacts.blocked_loaded() {
+    if !contacts.blocked_loaded() && !contacts.blocked_failed() {
         actions.push(DialogAction::PrivacyLoadBlocked);
     }
     let back = format!("{} {}", icons::CARET_LEFT, t("privacy.back"));
@@ -267,6 +275,11 @@ fn blocked(ui: &mut Ui, state: &State, view: &mut PrivacyView, actions: &mut Vec
             if contacts.blocked_loaded() {
                 EmptyState::new(t("privacy.block_empty")).show(ui);
                 ui.add_space(space::XXL);
+            } else if contacts.blocked_failed() {
+                ui.label(t("privacy.block_failed"));
+                if Button::secondary(t("common.retry")).show(ui).clicked() {
+                    actions.push(DialogAction::PrivacyRetryBlocked);
+                }
             } else {
                 loading::show(ui, Some(t("privacy.loading")));
             }

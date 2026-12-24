@@ -12,6 +12,8 @@ pub(crate) mod dialogs;
 pub mod keys_ui;
 pub(crate) mod maintenance_ui;
 pub(crate) mod muted_callers_ui;
+pub(crate) mod outside;
+pub(crate) mod privacy_hub;
 pub(crate) mod privacy_ui;
 pub mod screenshot_keys;
 pub(crate) mod settings_search;

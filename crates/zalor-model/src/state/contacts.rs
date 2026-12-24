@@ -67,6 +67,18 @@ impl State {
         Some(Command::Contacts(ContactsCommand::Load))
     }
 
+    /// Asks for the block list; `None` when signed out, loaded, on its way or failed.
+    pub fn request_blocked(&mut self) -> Option<Command> {
+        self.account()?;
+        self.contacts.request_blocked().map(Command::Contacts)
+    }
+
+    /// Reads the block list again after a failure.
+    pub fn retry_blocked(&mut self) -> Option<Command> {
+        self.contacts.retry_blocked();
+        self.request_blocked()
+    }
+
     /// Looks `phone` up; text with letters and no spaces is a username. `None` when the text
     /// is neither (the lookup then says so).
     pub fn find_by_phone(&mut self, phone: &str) -> Option<Command> {

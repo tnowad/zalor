@@ -51,7 +51,7 @@ fn look_card(ui: &mut Ui, prefs: &mut AppPrefs) {
 }
 
 /// The line under the login's storage: where it is, in the words of the device.
-pub(super) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
+pub(crate) fn login_status(storage: LoginStorage, phone: bool) -> &'static str {
     t(match storage {
         LoginStorage::None => "settings.keyring_status_none",
         LoginStorage::Keyring if phone => "settings.phone_status_protected",

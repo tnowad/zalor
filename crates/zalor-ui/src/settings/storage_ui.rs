@@ -559,7 +559,7 @@ fn clock(at_ms: u64) -> String {
         .map_or_else(String::new, |t| t.format("%H:%M - %d/%m/%Y").to_string())
 }
 
-fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
+pub(crate) fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
     let p = theme::palette(ui);
     match &status.outcome {
         Some(StorageOutcome::Cleared { job, bytes }) => {
@@ -567,6 +567,7 @@ fn outcome_line(ui: &mut Ui, status: &StorageStatus) {
                 StorageJobKind::Cache => "storage.cache_cleared",
                 StorageJobKind::Conversations => "storage.data_deleted",
                 StorageJobKind::OtherAccounts => "storage.others_removed",
+                StorageJobKind::History => "storage.history_deleted",
             };
             ui.label(RichText::new(tf(key, &[("size", &format_bytes(*bytes))])).color(p.primary));
         }

@@ -130,10 +130,12 @@ pub struct Privacy {
     shown: HashMap<PrivacyKey, i64>,
     /// What the server confirmed.
     confirmed: HashMap<PrivacyKey, i64>,
-    /// Updates sent and not answered, per key.
-    in_flight: HashMap<PrivacyKey, u32>,
+    /// The update sent and not answered. One at a time.
+    in_flight: Option<PrivacyKey>,
     loaded: bool,
     requested: bool,
+    /// The read failed: it is not asked again until the user says so.
+    failed: bool,
     /// The last failure, for the page to show.
     error: Option<String>,
 }
@@ -168,9 +170,25 @@ impl Privacy {
         self.error = None;
     }
 
-    /// Asks for the settings once; `None` when they are loaded or being loaded.
+    /// Whether a change is waiting for the server's answer; no other can be made until then.
+    pub fn busy(&self) -> bool {
+        self.in_flight.is_some()
+    }
+
+    /// Whether the settings could not be read.
+    pub fn load_failed(&self) -> bool {
+        self.failed
+    }
+
+    /// Lets a failed read be asked again.
+    pub fn retry(&mut self) {
+        self.failed = false;
+        self.error = None;
+    }
+
+    /// Asks for the settings once; `None` when they are loaded, being loaded or failed to.
     pub fn request(&mut self) -> Option<PrivacyCommand> {
-        if self.loaded || self.requested {
+        if self.loaded || self.requested || self.failed {
             return None;
         }
         self.requested = true;
@@ -178,13 +196,13 @@ impl Privacy {
     }
 
     /// Shows `value` at once and returns the update to send. `None` for a value the setting does
-    /// not take, or one that is already shown.
+    /// not take, one that is already shown, or while another change waits for its answer.
     pub fn set(&mut self, key: PrivacyKey, value: i64) -> Option<PrivacyCommand> {
-        if !key.accepts(value) || self.get(key) == value {
+        if self.busy() || !key.accepts(value) || self.get(key) == value {
             return None;
         }
         self.shown.insert(key, value);
-        *self.in_flight.entry(key).or_default() += 1;
+        self.in_flight = Some(key);
         self.error = None;
         Some(PrivacyCommand::Set { key, value })
     }
@@ -194,6 +212,7 @@ impl Privacy {
             PrivacyEvent::Loaded(values) => {
                 self.loaded = true;
                 self.requested = false;
+                self.failed = false;
                 for (key, value) in values {
                     self.confirmed.insert(key, value);
                     // A change still being sent keeps its shown value until it is answered.
@@ -204,35 +223,32 @@ impl Privacy {
             }
             PrivacyEvent::LoadFailed(reason) => {
                 self.requested = false;
+                self.failed = true;
                 self.error = Some(reason);
             }
             PrivacyEvent::Updated { key, value } => {
                 self.confirmed.insert(key, value);
                 self.answered(key);
-                if !self.pending(key) {
-                    self.shown.insert(key, value);
-                }
+                self.shown.insert(key, value);
             }
             PrivacyEvent::UpdateFailed { key, reason } => {
                 self.answered(key);
-                if !self.pending(key) {
-                    match self.confirmed.get(&key) {
-                        Some(v) => self.shown.insert(key, *v),
-                        None => self.shown.remove(&key),
-                    };
-                }
+                match self.confirmed.get(&key) {
+                    Some(v) => self.shown.insert(key, *v),
+                    None => self.shown.remove(&key),
+                };
                 self.error = Some(reason);
             }
         }
     }
 
     fn pending(&self, key: PrivacyKey) -> bool {
-        self.in_flight.get(&key).is_some_and(|n| *n > 0)
+        self.in_flight == Some(key)
     }
 
     fn answered(&mut self, key: PrivacyKey) {
-        if let Some(n) = self.in_flight.get_mut(&key) {
-            *n = n.saturating_sub(1);
+        if self.pending(key) {
+            self.in_flight = None;
         }
     }
 
@@ -272,8 +288,6 @@ mod tests {
         assert_eq!(p.get(PrivacyKey::ViewBirthday), 0);
         assert_eq!(p.request(), Some(PrivacyCommand::Load));
         assert_eq!(p.request(), None);
-        p.apply(PrivacyEvent::LoadFailed("offline".into()));
-        assert_eq!(p.request(), Some(PrivacyCommand::Load));
         p.apply(PrivacyEvent::Loaded(vec![
             (PrivacyKey::ShowOnlineStatus, 1),
             (PrivacyKey::ViewBirthday, 2),
@@ -327,22 +341,35 @@ mod tests {
     }
 
     #[test]
-    fn rollback_waits_for_the_last_answer() {
+    fn one_change_at_a_time() {
         let mut p = Privacy::default();
-        p.apply(PrivacyEvent::Loaded(vec![(PrivacyKey::ViewBirthday, 0)]));
+        p.apply(PrivacyEvent::Loaded(vec![
+            (PrivacyKey::ViewBirthday, 0),
+            (PrivacyKey::DisplaySeenStatus, 1),
+        ]));
         p.set(PrivacyKey::ViewBirthday, 1).unwrap();
-        p.set(PrivacyKey::ViewBirthday, 2).unwrap();
-        // The first fails while the second is still out: the second value stays shown.
+        assert!(p.busy());
+        assert_eq!(p.set(PrivacyKey::DisplaySeenStatus, 0), None);
+        assert!(p.flag(PrivacyKey::DisplaySeenStatus));
         p.apply(PrivacyEvent::UpdateFailed {
             key: PrivacyKey::ViewBirthday,
             reason: "x".into(),
         });
-        assert_eq!(p.get(PrivacyKey::ViewBirthday), 2);
-        p.apply(PrivacyEvent::Updated {
-            key: PrivacyKey::ViewBirthday,
-            value: 2,
-        });
-        assert_eq!(p.get(PrivacyKey::ViewBirthday), 2);
+        assert!(!p.busy());
+        assert_eq!(p.get(PrivacyKey::ViewBirthday), 0);
+        assert!(p.set(PrivacyKey::DisplaySeenStatus, 0).is_some());
+    }
+
+    #[test]
+    fn a_failed_read_waits_for_the_user() {
+        let mut p = Privacy::default();
+        p.request().unwrap();
+        p.apply(PrivacyEvent::LoadFailed("offline".into()));
+        assert!(p.load_failed());
+        assert_eq!(p.request(), None);
+        p.retry();
+        assert_eq!(p.error(), None);
+        assert_eq!(p.request(), Some(PrivacyCommand::Load));
     }
 
     #[test]

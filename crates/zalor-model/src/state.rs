@@ -329,6 +329,16 @@ impl State {
     }
 
     /// Whether `conv` is end-to-end encrypted, and what this computer can do there.
+    /// How many chats are end-to-end encrypted, and in how many of them this device cannot yet
+    /// read or send. `None` while Zalo has not said which chats are encrypted.
+    pub fn e2ee_summary(&self) -> Option<(usize, usize)> {
+        let listed = self.e2ee_listed == (true, true);
+        (listed || !self.e2ee.is_empty()).then(|| {
+            let waiting = self.e2ee.values().filter(|s| !s.is_ready()).count();
+            (self.e2ee.len(), waiting)
+        })
+    }
+
     pub fn e2ee(&self, conv: &ConvId) -> Option<&crate::E2eeStatus> {
         self.e2ee.get(conv)
     }

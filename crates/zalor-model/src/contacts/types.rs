@@ -401,6 +401,8 @@ pub enum ContactsEvent {
     },
     /// The whole block list.
     BlockedLoaded(Vec<BlockedUser>),
+    /// The block list could not be read.
+    BlockedFailed,
     /// `user` was blocked or unblocked (here or elsewhere). `user` stays in the list with its
     /// name when known.
     BlockChanged {

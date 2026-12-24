@@ -479,7 +479,10 @@ async fn load_blocked<T: Transport + 'static>(live: &Arc<Live<T>>) {
                     .collect(),
             ));
         }
-        Err(e) => log::warn!("cannot load the block list: {e}"),
+        Err(e) => {
+            log::warn!("cannot load the block list: {e}");
+            live.contact(ContactsEvent::BlockedFailed);
+        }
     }
 }
 

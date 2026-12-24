@@ -28,7 +28,7 @@ use zalor_model::storage::{
 use zalor_model::{AttachmentKind, ConvId, MessageBody, SpecialChat};
 use zalor_ui::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus, Waker};
 
-use crate::cache::history::History;
+use crate::cache::history::{History, Limits};
 use crate::real::download_index;
 
 /// Directories of `<data>` that hold one `<uid>.json` per account and nothing but cache.
@@ -185,6 +185,57 @@ fn account_paths(dirs: &Dirs, uid: &str) -> Vec<PathBuf> {
     paths
 }
 
+/// The message history of `account`: the long history, and what was synced from the phone or
+/// imported, which search and the history read from.
+fn history_paths(data: &Path, account: &str) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = crate::cache::history::path_for(data, account)
+        .into_iter()
+        .collect();
+    if plain(account) {
+        paths.push(HistoryStore::dir_in(data, account));
+        paths.push(data.join("imported-history").join(format!("{account}.json")));
+    }
+    paths
+}
+
+/// Deletes the message history of `account` on this device. What was recalled or deleted stays
+/// remembered, and nothing as old as what went is stored again. The newest messages of each
+/// chat stay in the chat cache. Returns the bytes freed.
+pub fn clear_history(dirs: &Dirs, account: &str, now_ms: i64) -> io::Result<u64> {
+    if !plain(account) {
+        return Ok(0);
+    }
+    let paths = history_paths(&dirs.data, account);
+    let before: u64 = paths.iter().map(|p| size_of(p)).sum();
+    let mut files = crate::cache::files(&dirs.data);
+    files.removing();
+    if let Some(history) = History::open(&dirs.data, account).filter(History::exists) {
+        // Everything older than a day from now: all of it, whatever the clocks say.
+        let all = Limits {
+            max_bytes: 0,
+            max_age_ms: 1,
+        };
+        history.enforce(all, now_ms.saturating_add(24 * 60 * 60 * 1000))?;
+    }
+    let long = crate::cache::history::path_for(&dirs.data, account);
+    for path in paths.iter().filter(|p| Some(*p) != long.as_ref()) {
+        remove_counted(path)?;
+    }
+    drop(files);
+    let after: u64 = history_paths(&dirs.data, account).iter().map(|p| size_of(p)).sum();
+    Ok(before.saturating_sub(after))
+}
+
+/// Deletes every file downloaded or opened from chats for `account`; saved files stay.
+pub fn clear_downloads(dirs: &Dirs, account: &str) -> io::Result<u64> {
+    let urls: Vec<String> = download_index::load(&dirs.data, account)
+        .entries()
+        .filter(|(_, e)| !e.saved)
+        .map(|(url, _)| url.to_owned())
+        .collect();
+    delete_items(dirs, account, &urls)
+}
+
 /// What the cache is: pictures and avatars, the "not found" list, temporary videos, and the
 /// search index and sticker store of `account`. Other accounts' files count as theirs.
 fn cache_paths(dirs: &Dirs, account: &str) -> Vec<PathBuf> {
@@ -275,8 +326,7 @@ pub fn scan(dirs: &Dirs, account: &str, now_ms: u64) -> StorageReport {
         .filter(|p| p.starts_with(data))
         .map(|p| size_of(p))
         .sum();
-    let history = crate::cache::history::path_for(data, account);
-    report.history = history.map_or(0, |dir| size_of(&dir));
+    report.history = history_paths(data, account).iter().map(|p| size_of(p)).sum();
     report.history_ask = history_ask(data, account);
     report.system = size_of(data)
         .saturating_sub(report.history)
@@ -574,6 +624,14 @@ impl StorageRunner {
             StorageJob::DeleteItems(urls) => Some((
                 StorageJobKind::Conversations,
                 delete_items(dirs, account, urls),
+            )),
+            StorageJob::ClearHistory => Some((
+                StorageJobKind::History,
+                clear_history(dirs, account, i64::try_from(now_ms()).unwrap_or(i64::MAX)),
+            )),
+            StorageJob::ClearDownloads => Some((
+                StorageJobKind::Conversations,
+                clear_downloads(dirs, account),
             )),
             StorageJob::ClearOtherAccounts => Some((
                 StorageJobKind::OtherAccounts,

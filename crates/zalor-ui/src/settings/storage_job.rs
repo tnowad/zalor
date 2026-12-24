@@ -30,6 +30,11 @@ pub enum StorageJob {
     DeleteItems(Vec<String>),
     /// Remove the data of the accounts that signed in here before (`STR_RESMGMT_CLEAN_OTHER_*`).
     ClearOtherAccounts,
+    /// Delete the message history kept on this device, with the copies synced from the phone.
+    /// The newest messages of each chat stay in the chat cache.
+    ClearHistory,
+    /// Delete every file downloaded or opened from chats; files the user saved stay.
+    ClearDownloads,
     /// The user chose these limits for the message history.
     HistoryLimits(zalor_model::storage::HistoryKeep),
 }
@@ -49,6 +54,7 @@ pub enum StorageJobKind {
     Cache,
     Conversations,
     OtherAccounts,
+    History,
 }
 
 /// What the app is doing for the page.
