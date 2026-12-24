@@ -178,6 +178,8 @@ pub struct UiApp {
     /// window is ready (after the first few frames; see [`UiApp::note_window_frame`]).
     drawn_since_open: u8,
     window_ready_sent: bool,
+    /// The account settings were asked for since this sign-in.
+    settings_asked: bool,
     /// Desktop integration (tray, close-to-tray, requests), if the app wired it.
     desktop: Option<Desktop>,
     started: bool,
@@ -271,6 +273,7 @@ impl UiApp {
             reported_window_state: WindowState::default(),
             drawn_since_open: 0,
             window_ready_sent: false,
+            settings_asked: false,
             desktop: None,
             started: false,
             last_status: None,
@@ -398,6 +401,18 @@ impl UiApp {
             }
         }
         ctx.request_repaint_of(ViewportId::ROOT);
+    }
+
+    /// The chat list needs one of the account's settings (the Focused / Other split), so they
+    /// are asked for once per sign-in; the Settings pages ask again after a failure.
+    fn load_account_settings(&mut self, core: &mut ModelCore) {
+        if !matches!(core.state().session(), Session::SignedIn(_)) {
+            self.settings_asked = false;
+        } else if !self.settings_asked {
+            self.settings_asked = true;
+            let load = core.state_mut().request_privacy();
+            core.dispatch_all(load);
+        }
     }
 
     /// Puts the app preferences into effect: the theme and the language of the whole process.
@@ -812,6 +827,7 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.run_launches(ui.ctx(), &mut core);
         }
+        self.load_account_settings(&mut core);
         let fetches = media::after_frame(ui.ctx(), core.state_mut());
         core.dispatch_all(fetches);
         let fetches = crate::voice::after_frame(ui.ctx(), core.state_mut());
@@ -2112,8 +2128,12 @@ mod tests {
         rig.signed_in();
         h.frame(&mut rig, Vec::new());
         assert!(rig.app.model().lock().state().account().is_some());
+        // The account settings are asked for after the chat list.
         assert_eq!(
-            rig.commands.try_iter().last(),
+            rig.commands
+                .try_iter()
+                .filter(|c| !matches!(c, Command::Privacy(_)))
+                .last(),
             Some(Command::LoadConversations)
         );
     }
@@ -2883,7 +2903,14 @@ mod tests {
             // The open chat's board loads too (group tools).
             rig.commands
                 .try_iter()
-                .filter(|c| !matches!(c, Command::GroupTools(_) | Command::LoadLastOnline { .. }))
+                .filter(|c| {
+                    !matches!(
+                        c,
+                        Command::GroupTools(_)
+                            | Command::LoadLastOnline { .. }
+                            | Command::Privacy(_)
+                    )
+                })
                 .collect::<Vec<_>>(),
             [Command::StartCall {
                 conv: lan.clone(),

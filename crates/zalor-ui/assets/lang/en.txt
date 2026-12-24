@@ -1466,3 +1466,5 @@ settings.messages = Messages
 settings.show_typing = Typing indicator from your friends
 settings.show_typing_hint = You can see who is typing in your current conversations.
 settings.double_click_reply = Double-click a message to reply
+settings.separate_tabs = Separate Focused and Other tabs
+settings.separate_tabs_hint = Off shows every conversation in one list.

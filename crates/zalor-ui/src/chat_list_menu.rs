@@ -117,16 +117,18 @@ pub fn menu_items(state: &State, conv: &ConvId, muted: bool) -> Vec<MenuItem> {
         items.push(MenuItem::Extra(Extra::AddToGroup));
     }
     items.push(MenuItem::Mute { muted });
-    items.push(match c.tab {
-        ChatTab::Focused => action(
-            t("list.move_other"),
-            ListIntent::Archive(conv.clone(), true),
-        ),
-        ChatTab::Other => action(
-            t("list.move_focused"),
-            ListIntent::Archive(conv.clone(), false),
-        ),
-    });
+    if state.privacy().separate_tabs() {
+        items.push(match c.tab {
+            ChatTab::Focused => action(
+                t("list.move_other"),
+                ListIntent::Archive(conv.clone(), true),
+            ),
+            ChatTab::Other => action(
+                t("list.move_focused"),
+                ListIntent::Archive(conv.clone(), false),
+            ),
+        });
+    }
     if state.is_hidden(conv) {
         items.push(action(
             t("list.unhide"),

@@ -231,6 +231,10 @@ impl ChatList {
         }
         self.notification_chips(ui);
         ui.add_space(16.0);
+        let separate = state.privacy().separate_tabs();
+        if !separate {
+            self.tab = ChatTab::Focused;
+        }
         let (picked, tab_rect) = tabs(ui, state, self.tab);
         if let Some(tab) = picked {
             self.tab = tab;
@@ -711,10 +715,15 @@ fn tabs(ui: &mut Ui, state: &State, current: ChatTab) -> (Option<ChatTab>, Rect)
     let (rect, _) = ui.allocate_exact_size(vec2(ui.available_width(), TAB_HEIGHT), Sense::hover());
     let mut clicked = None;
     let mut x = rect.min.x + HEADER_INSET;
-    for (tab, label) in [
+    let mut shown = vec![
         (ChatTab::Focused, t("chats.focused")),
         (ChatTab::Other, t("chats.other")),
-    ] {
+    ];
+    // Without the split there is nothing to switch between; the row keeps the label filter.
+    if !state.privacy().separate_tabs() {
+        shown.clear();
+    }
+    for (tab, label) in shown {
         let active = tab == current;
         let color = if active { p.primary } else { p.text_secondary };
         let galley = ui

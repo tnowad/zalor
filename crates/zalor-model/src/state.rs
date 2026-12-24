@@ -250,7 +250,7 @@ impl State {
         let mut folded: Option<usize> = None;
         for c in self
             .conversations()
-            .filter(|c| c.tab == tab && !self.is_hidden(&c.id))
+            .filter(|c| self.in_tab(c, tab) && !self.is_hidden(&c.id))
         {
             if !c.stranger || c.is_pinned() {
                 out.push(ListEntry::Conversation(c));
@@ -279,15 +279,26 @@ impl State {
     /// The unpinned stranger conversations of `tab` (behind its [`ListEntry::Strangers`]
     /// line), newest first.
     pub fn strangers(&self, tab: ChatTab) -> impl Iterator<Item = &Conversation> {
-        self.conversations()
-            .filter(move |c| c.tab == tab && c.stranger && !c.is_pinned() && !self.is_hidden(&c.id))
+        self.conversations().filter(move |c| {
+            self.in_tab(c, tab) && c.stranger && !c.is_pinned() && !self.is_hidden(&c.id)
+        })
+    }
+
+    /// Whether `c` is listed under `tab`. With the tabs switched off, "Focused" is the whole
+    /// list and "Other" is empty.
+    fn in_tab(&self, c: &Conversation, tab: ChatTab) -> bool {
+        if self.privacy.separate_tabs() {
+            c.tab == tab
+        } else {
+            tab == ChatTab::Focused
+        }
     }
 
     /// Conversations of `tab` with something unread (for the tab's dot).
     pub fn unread_in(&self, tab: ChatTab) -> usize {
         self.conversations
             .values()
-            .filter(|c| c.tab == tab && c.has_unread())
+            .filter(|c| self.in_tab(c, tab) && c.has_unread())
             .count()
     }
 

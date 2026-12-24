@@ -12,7 +12,7 @@ use std::sync::mpsc::{Receiver, TryRecvError};
 
 use chrono::{Local, TimeZone};
 use egui::{RichText, Ui};
-use zalor_model::{ConvId, State};
+use zalor_model::{ConvId, PrivacyKey, State};
 
 use crate::app_prefs::{
     AppPrefs, LoginStorage, NotifyPrefs, ThemeChoice, format_minute, parse_minute,
@@ -203,7 +203,16 @@ fn sticker_card(ui: &mut Ui, prefs: &mut AppPrefs) {
     });
 }
 
-pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
+pub(crate) fn general(
+    ui: &mut Ui,
+    prefs: &mut AppPrefs,
+    state: &State,
+    actions: &mut Vec<DialogAction>,
+) {
+    // Asked for at sign-in; again while the page is open if that failed.
+    if !state.privacy().loaded() {
+        actions.push(DialogAction::PrivacyLoad);
+    }
     card(ui, t("settings.language"), |ui| {
         ui.horizontal(|ui| {
             ui.set_min_height(DROPDOWN_HEIGHT);
@@ -303,6 +312,17 @@ pub(crate) fn general(ui: &mut Ui, prefs: &mut AppPrefs, state: &State) {
             None,
             true,
         );
+        // Stored on the account, not on this computer (`archived_chat_status`).
+        ui.add_enabled_ui(state.privacy().loaded(), |ui| {
+            let mut on = state.privacy().separate_tabs();
+            if ui.checkbox(&mut on, t("settings.separate_tabs")).changed() {
+                actions.push(DialogAction::PrivacySet(
+                    PrivacyKey::ArchivedChatStatus,
+                    on.into(),
+                ));
+            }
+            note(ui, t("settings.separate_tabs_hint"));
+        });
     });
     // Only Linux has a desktop search to join (KRunner, GNOME Shell).
     if cfg!(target_os = "linux") {

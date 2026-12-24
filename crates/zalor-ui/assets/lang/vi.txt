@@ -1466,3 +1466,5 @@ settings.messages = Tin nhắn
 settings.show_typing = Hiển thị trạng thái đang soạn tin của bạn bè
 settings.show_typing_hint = Bạn thấy được ai đang soạn tin trong các cuộc trò chuyện.
 settings.double_click_reply = Nhấp đúp tin nhắn để trả lời
+settings.separate_tabs = Tách tab Ưu tiên và Khác
+settings.separate_tabs_hint = Tắt để hiện mọi cuộc trò chuyện trong một danh sách.

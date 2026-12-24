@@ -21,7 +21,7 @@ use crate::hosts::DomainType;
 use crate::http::{ClientInfo, Method};
 
 /// The setting names the Privacy page reads and writes (`PrivacySettingsConfig.*.keyName`).
-pub const PRIVACY_KEYS: [&str; 10] = [
+pub const PRIVACY_KEYS: [&str; 11] = [
     "show_online_status",
     "view_birthday",
     "display_seen_status",
@@ -32,6 +32,8 @@ pub const PRIVACY_KEYS: [&str; 10] = [
     "add_friend_via_group",
     "add_friend_via_contact",
     "display_on_recommend_friend",
+    // Not a privacy switch, but read and written the same way (`ArchivedChatStatus`).
+    "archived_chat_status",
 ];
 
 /// `GET {auth}/api/setting/me` (12113).
