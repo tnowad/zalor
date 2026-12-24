@@ -162,8 +162,8 @@ pub fn restore(model: &SharedModel, data_dir: &Path) -> Option<String> {
 struct Kept {
     /// [`zalor_model::MessageWindow::stamp`] of the messages `json` was made from.
     stamp: u64,
-    /// Its [`CachedMessages`] as written.
-    json: Box<RawValue>,
+    /// Its [`CachedMessages`] as written; `None` when it has nothing to cache.
+    json: Option<Box<RawValue>>,
 }
 
 /// The state of the background writer. The file is one JSON document, rewritten whole; only the
@@ -204,16 +204,19 @@ impl Writer {
                     break;
                 }
                 let stamp = window.stamp();
-                if self.kept.get(conv).is_none_or(|kept| kept.stamp != stamp) {
-                    // Nothing to cache costs nothing to find out again.
-                    let Some(messages) =
-                        CachedMessages::newest(conv, window, MESSAGES_PER_CONVERSATION)
-                    else {
-                        continue;
-                    };
-                    fresh.push((stamp, messages));
+                let cached = match self.kept.get(conv) {
+                    Some(kept) if kept.stamp == stamp => kept.json.is_some(),
+                    _ => {
+                        let messages =
+                            CachedMessages::newest(conv, window, MESSAGES_PER_CONVERSATION);
+                        let cached = messages.is_some();
+                        fresh.push((conv.clone(), stamp, messages));
+                        cached
+                    }
+                };
+                if cached {
+                    order.push(conv.clone());
                 }
-                order.push(conv.clone());
             }
             (state.changes(), state.snapshot_with(()))
         };
@@ -250,18 +253,22 @@ impl Writer {
         path: &Path,
         head: Snapshot<()>,
         order: &[ConvId],
-        fresh: Vec<(u64, CachedMessages)>,
+        fresh: Vec<(ConvId, u64, Option<CachedMessages>)>,
     ) -> io::Result<()> {
-        for (stamp, messages) in fresh {
-            let json = serde_json::value::to_raw_value(&messages).map_err(io::Error::other)?;
-            self.kept.insert(messages.conv, Kept { stamp, json });
+        for (conv, stamp, messages) in fresh {
+            let json = messages
+                .map(|m| serde_json::value::to_raw_value(&m))
+                .transpose()
+                .map_err(io::Error::other)?;
+            self.kept.insert(conv, Kept { stamp, json });
         }
         // What is no longer cached is not kept in memory either.
         let listed: HashSet<&ConvId> = order.iter().collect();
-        self.kept.retain(|conv, _| listed.contains(conv));
+        self.kept
+            .retain(|conv, kept| kept.json.is_none() || listed.contains(conv));
         let messages: Vec<&RawValue> = order
             .iter()
-            .filter_map(|conv| Some(&*self.kept.get(conv)?.json))
+            .filter_map(|conv| self.kept.get(conv)?.json.as_deref())
             .collect();
         let document = Snapshot {
             version: head.version,
@@ -571,8 +578,10 @@ mod tests {
         let mut writer = Writer::new(None);
         writer.tick(&model, &d);
         assert_eq!(fs::read(&path).unwrap(), full());
-        let kept =
-            |writer: &Writer, conv: &str| writer.kept[&ConvId::new(conv)].json.get().as_ptr();
+        let kept = |writer: &Writer, conv: &str| {
+            let json = writer.kept[&ConvId::new(conv)].json.as_ref().unwrap();
+            json.get().as_ptr()
+        };
         let (team, other) = (kept(&writer, "g1"), kept(&writer, "u:2"));
         receive(&model, "u:2", "b");
         writer.tick(&model, &d);
