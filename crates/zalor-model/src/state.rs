@@ -261,6 +261,8 @@ pub struct State {
     data_epoch: u64,
     /// See [`State::take_rejected`].
     rejected: Vec<guard::Rejected>,
+    /// See [`State::unshown`].
+    unshown: guard::Unshown,
     /// See [`State::signed_out_by_user`].
     signed_out: Option<UserId>,
     /// See [`State::expired_in`].

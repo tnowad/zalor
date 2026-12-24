@@ -136,6 +136,28 @@ fn a_cursor_is_saved_only_after_the_message() {
     assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
 }
 
+/// A message whose parsing panics does not stop the backend: it is set aside as it came, the
+/// user is told, and what follows arrives and is acknowledged.
+#[test]
+fn a_message_that_panics_while_read_is_set_aside() {
+    let disk = Disk::default();
+    let (mut h, conn) = run(&disk);
+    push_messages(
+        &conn,
+        &[text("71", zalor_model::PANIC_SEAM), text("72", "hai")],
+        "900",
+    );
+    save(&received(&mut h, "72"));
+    assert_eq!(texts(&h), ["hai"]);
+    assert_eq!(h.state.unshown(), Some((1, 0)));
+    assert!(matches!(
+        &h.state.take_rejected()[..],
+        [zalor_model::Rejected::Unparsed { msg, raw, .. }]
+            if msg.as_str() == "71" && raw.contains(zalor_model::PANIC_SEAM)
+    ));
+    assert_eq!(disk.queues.last_id(MSG).as_deref(), Some("900"));
+}
+
 #[test]
 fn a_kill_before_the_save_leaves_the_cursor_behind() {
     let disk = Disk::default();

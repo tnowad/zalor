@@ -135,11 +135,15 @@ message again, or the cache hands it back. It is caught where it happens
 (`zalor-model/src/state/guard.rs`): what the message changed is undone and the other messages go
 on as usual, so their queue cursor is saved.
 
-- A message that arrived is written to `set-aside/<n>.json` in the account's folder (the newest
-  32 are kept) before anything is acknowledged. Nothing reads it back yet. It goes away with the
-  account, and when a message of its conversation is recalled, deleted or disappears.
-- A cached conversation that panics while it is restored, or a file that panics the parser, is
-  renamed (`.unreadable`), like any damaged file.
+- A message that arrived, or a cached one that panics while it is restored, is written to
+  `set-aside/<n>.json` in the account's folder (at most 2048 files and 16 MiB, the newest)
+  before anything is acknowledged. One that panics while the client still parses it is kept
+  there as it came. Nothing reads them back yet. They go away with the account, and when a
+  message of their conversation is recalled, deleted or disappears.
+- A banner says how many messages could not be shown, and how many older ones were dropped to
+  stay within those limits.
+- One in a page of history is left out and counted; the server still has it.
+- A cache file that panics the parser is renamed (`.unreadable`), like any damaged file.
 - A row that panics while the chat is drawn says "This message can't be shown". The chat list,
   search results, pinned and starred messages and notifications have no such guard.
 

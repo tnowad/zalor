@@ -135,9 +135,15 @@ These two checks show that it really does.
 - [ ] Leave zalor closed for a few hours while messages keep coming, then start it: they all
       arrive, in order, once each, without a flood of old notifications.
 
+After a long time offline, "every message" has a limit: zalor caches only the newest 68
+messages of a chat (`docs/re/delivery.md`). Older ones of a long burst are not kept on this
+computer: for a group they are on the server, for a one-to-one chat on the phone (sync messages
+from the phone).
+
 ## A message that could not be shown
 
-Not something to provoke. If a chat says "This message can't be shown", or the log says
+Not something to provoke. If a chat says "This message can't be shown", zalor says that a
+message couldn't be shown, or the log says
 `a message could not be applied and was set aside`, tell us. The message is kept in
 `chat-cache/<account>/set-aside/` in zalor's data folder. That file holds its text: send it only
 if you are happy to.
