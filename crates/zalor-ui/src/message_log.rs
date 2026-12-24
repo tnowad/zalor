@@ -2869,6 +2869,12 @@ fn paint_picture(
     }
     let p = theme::palette(ui);
     let url = media_url(&m.body);
+    if let Some(url) = url
+        && state.is_expired(url)
+    {
+        crate::expired_ui::picture(ui, rect, radius, response);
+        return None;
+    }
     // A GIF plays at once and for good, with no click action (`gif_anim`); the still (the
     // thumbnail) shows until the file is loaded and decoded.
     let animated = match &m.body {
@@ -3041,6 +3047,13 @@ fn paint_file_card(
         .unwrap_or_default();
     // A 38×48 file-type tile, as tall as the card.
     let tile = Rect::from_min_size(rect.min, vec2(38.0, rect.height()));
+    if let Some(url) = &a.url
+        && state.is_expired(url)
+        && state.downloaded_path(url).is_none()
+    {
+        crate::expired_ui::file_card(ui, a, rect, tile, response);
+        return actions;
+    }
     let voice_look = a
         .url
         .as_deref()

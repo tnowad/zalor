@@ -327,6 +327,11 @@ pub(crate) fn paint_video(
     let MessageBody::Attachment(a) = &m.body else {
         return Vec::new();
     };
+    // A video whose own download said it is gone; a lost poster alone does not.
+    if a.url.as_deref().is_some_and(|u| state.is_expired(u)) {
+        crate::expired_ui::video(ui, rect, response);
+        return Vec::new();
+    }
     match a.preview_url().and_then(|u| media::texture(ui, state, u)) {
         Some(texture) => paint_cover(ui, &texture, rect, 6.0),
         None => {

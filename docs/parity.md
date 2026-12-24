@@ -122,8 +122,8 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Voice-to-text on a voice message — ❌ — needs the Zalo AI endpoint, not mapped — M — STR_VOICE_TO_TEXT_* @19776153
 - [x] Files (icon, name, size, download, open, save as, show in folder, open with) — ✅ — `files/` — — `share.file`
 - [x] Folder messages (folder icon, "Folder" label) — ✅ — folder tile, name without `.zip`, "Folder · size"; the download saves the zip, it is not unpacked — — STR_FOLDER_MSG; `fType` 2
-- [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — ❌ — download fails with a generic error — M — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
-- [ ] Expired photo / video placeholder ("content unavailable on this device") — ❌ — — S — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
+- [ ] File status: expired ("no longer available"), "available on device", auto-downloaded, zCloud storage states — 🟡 — a file or voice message whose download answers 404 shows "File is expired" / "Voice message expired" without a download button; no "available on device" or auto-downloaded label, zCloud states are paid-only — S — STR_FILE_STATUS_EXPIRED_*, STR_FILE_DOWNLOAD_SUCCESS_STATUS, STR_TIP_RULE_*
+- [x] Expired photo / video placeholder ("content unavailable on this device") — ✅ — once a fetch answers 404/410: "Photo unavailable" / "Video unavailable on device" with the explanation on hover; known only after the first try (`state/expired.rs`) — — STR_IMG_EXPIRED_*, STR_VIDEO_EXPIRED, STR_PHOTO_UNAVAILABLE
 - [x] Stickers (static and animated) — ✅ — sprite animation five rounds and again on hover; a click opens the pack — — `chat.sticker`; docs/re/sticker.md
 - [x] "View sticker set" / download a pack from a received sticker (`recommened.stickerset`) — ✅ — a click on a received sticker or a sticker-set card opens the pack dialog — — PC@12416151 (ViewStickerSet), Modal STICKER_SET_PREVIEW
 - [x] Link preview card (title, description, thumb, site) — ✅ — `recommened.link` — — `chat.recommended`
