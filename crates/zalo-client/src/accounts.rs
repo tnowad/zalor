@@ -44,11 +44,16 @@ fn read_json(path: &Path) -> Option<Value> {
     serde_json::from_slice(&fs::read(path).ok()?).ok()
 }
 
+/// Stands for the accounts of a list that cannot be read: with it, no account is the only one.
+const LOST: &str = "unknown";
+
 fn listed(root: &Path) -> BTreeSet<String> {
-    fs::read(root.join(ACCOUNTS_FILE))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
+    let lost = || BTreeSet::from([LOST.to_owned()]);
+    match fs::read(root.join(ACCOUNTS_FILE)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).unwrap_or_else(|_| lost()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => BTreeSet::new(),
+        Err(_) => lost(),
+    }
 }
 
 /// Notes that the accounts `uids` have had data below `root`.
@@ -139,6 +144,18 @@ mod tests {
         let known = known_accounts(root);
         assert_eq!(known.iter().collect::<Vec<_>>(), ["111", "222"]);
         assert_eq!(sole_account(&known), None);
+    }
+
+    #[test]
+    fn a_damaged_list_leaves_no_account_the_only_one() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        put(root, ACCOUNTS_FILE, "[\"11");
+        put(root, "drafts/222.json", "{}");
+        assert_eq!(sole_account(&known_accounts(root)), None);
+        remember_accounts(root, ["222"]).unwrap();
+        fs::remove_dir_all(root.join("drafts")).unwrap();
+        assert_eq!(sole_account(&known_accounts(root)), None);
     }
 
     #[test]
