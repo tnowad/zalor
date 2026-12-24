@@ -44,6 +44,7 @@ mod emoji_data;
 mod emoji_picker;
 pub mod expired_ui;
 mod extra_notices;
+mod favorites;
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
 pub mod fonts;

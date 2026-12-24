@@ -115,6 +115,10 @@ pub struct ChatList {
     /// kept until the click that moved the focus is over ([`crate::noti_center`]).
     search_focused: bool,
     chips_held: bool,
+    /// The quick contacts, as the settings have them (set by the window each frame).
+    pub(crate) favorites: Arc<std::collections::BTreeSet<String>>,
+    /// The conversation to mark or unmark, until the window takes it.
+    favorite_toggle: Option<ConvId>,
     /// The settings page picked from the search, until the window takes it.
     open_settings: Option<crate::dialogs::Page>,
     /// The number "Find friend via phone number" was clicked for, until the window takes it.
@@ -256,6 +260,7 @@ impl ChatList {
         }
         let search_panel_open = self.notification_chips(ui);
         ui.add_space(16.0);
+        let favorite = crate::favorites::show(ui, state, &self.favorites);
         let has_history = crate::recent_panel::known(state).next().is_some()
             || !state.search_words().words.is_empty()
             || state.search_words().paused;
@@ -346,7 +351,7 @@ impl ChatList {
                 })
                 .collect()
         };
-        if rows.is_empty() {
+        if rows.is_empty() && favorite.is_none() {
             ui.add_space(16.0);
             ui.vertical_centered(|ui| {
                 ui.weak(if mentions.is_some() {
@@ -363,7 +368,7 @@ impl ChatList {
         }
 
         let now = time_fmt::now();
-        let mut clicked = None;
+        let mut clicked = favorite;
         ScrollArea::vertical().auto_shrink(false).show_rows(
             ui,
             ROW_HEIGHT,
@@ -378,7 +383,8 @@ impl ChatList {
                                 ui.cursor().min,
                                 vec2(ui.available_width(), ROW_HEIGHT),
                             );
-                            let picked = row(ui, state, conv, selected, now, &mut menu);
+                            let marked = self.favorites.contains(conv.id.as_str());
+                            let picked = row(ui, state, conv, selected, now, marked, &mut menu);
                             if picked && self.select.active() {
                                 self.select.toggle(&conv.id);
                             } else if picked {
@@ -386,6 +392,9 @@ impl ChatList {
                             }
                             self.select
                                 .mark(ui, &conv.id, row_geometry(area).avatar_center);
+                            if menu.favorite.is_some() {
+                                self.favorite_toggle = menu.favorite.take();
+                            }
                             if let Some(first) = menu.select.take() {
                                 self.select.start(first);
                             }
@@ -468,6 +477,10 @@ impl ChatList {
                 None
             }
         }
+    }
+
+    pub(crate) fn take_favorite_toggle(&mut self) -> Option<ConvId> {
+        self.favorite_toggle.take()
     }
 
     pub(crate) fn take_open_settings(&mut self) -> Option<crate::dialogs::Page> {
@@ -1302,6 +1315,7 @@ fn row(
     conv: &Conversation,
     selected: bool,
     now: Timestamp,
+    favorite: bool,
     menu: &mut MenuOutput,
 ) -> bool {
     let (rect, response) =
@@ -1310,7 +1324,9 @@ fn row(
         return false;
     }
     let muted = crate::mute::is_muted(ui.ctx(), conv.id.as_str(), now.millis());
-    response.context_menu(|ui| chat_list_menu::show_menu(ui, state, &conv.id, muted, menu));
+    response.context_menu(|ui| {
+        chat_list_menu::show_menu(ui, state, &conv.id, (muted, favorite), menu);
+    });
     let p = theme::palette(ui);
     let painter = ui.painter();
     let RowGeometry {

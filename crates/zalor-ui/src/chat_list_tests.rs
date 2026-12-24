@@ -393,7 +393,13 @@ fn the_row_menu_draws_its_items() {
     let mut menu = MenuOutput::default();
     let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
         let core = model.lock();
-        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("a"), false, &mut menu);
+        chat_list_menu::show_menu(
+            ui,
+            core.state(),
+            &ConvId::new("a"),
+            (false, false),
+            &mut menu,
+        );
     });
     out.textures_delta.clear();
     let all = texts(&out);
@@ -422,7 +428,13 @@ fn a_group_row_menu_has_no_person_entries_but_can_report() {
     let mut menu = MenuOutput::default();
     let mut out = rig.ctx.run_ui(egui::RawInput::default(), |ui| {
         let core = model.lock();
-        chat_list_menu::show_menu(ui, core.state(), &ConvId::new("g"), false, &mut menu);
+        chat_list_menu::show_menu(
+            ui,
+            core.state(),
+            &ConvId::new("g"),
+            (false, false),
+            &mut menu,
+        );
     });
     out.textures_delta.clear();
     let all = texts(&out);
@@ -692,4 +704,17 @@ fn a_delete_waits_for_undo_when_the_setting_is_on() {
         matches!(sent.as_slice(), [Command::List(ListCommand::Delete { .. })]),
         "{sent:?}"
     );
+}
+
+#[test]
+fn quick_contacts_show_above_the_rows_without_hidden_chats() {
+    let rig = Rig::new();
+    load(&rig);
+    let marked = ["b", "a", "gone"].map(String::from).into_iter().collect();
+    let core = rig.model.lock();
+    let names: Vec<&str> = crate::favorites::listed(core.state(), &marked)
+        .iter()
+        .map(|c| c.name.as_str())
+        .collect();
+    assert_eq!(names, ["Bình", "Trần Văn An"]);
 }
