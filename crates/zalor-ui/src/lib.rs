@@ -68,6 +68,7 @@ mod image_viewer;
 #[cfg(any(target_os = "android", test))]
 mod ime_bridge;
 mod info_panel;
+mod input_mode;
 mod jump_buttons;
 mod last_pos;
 mod layout;
@@ -144,6 +145,7 @@ mod texture;
 pub mod theme;
 mod time_fmt;
 mod todo_ui;
+mod tokens;
 mod tools_menu;
 #[cfg(test)]
 mod transfer_tests;

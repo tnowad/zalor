@@ -1,12 +1,13 @@
 //! The shared modal frame (docs/ui-reference.md §5 step 11): a centred card with an 8 px radius
-//! and a soft shadow over a dark scrim, a 48 px header with the title and a close button.
+//! and a soft shadow over a dark scrim, a 48 px header with the title and a close button. In a
+//! window narrower than [`crate::layout::PHONE_DIALOG_BELOW`] it is a full-screen sheet.
 //! Some modals (Settings) own their title and only borrow the close button, at the card's
 //! top-right corner: see [`Header::Hidden`].
 
 use crate::i18n::t;
 use egui::{Align2, Context, CornerRadius, Frame, Id, Margin, Sense, Ui, vec2};
 
-use crate::{icons, theme};
+use crate::{icons, input_mode, layout, theme};
 
 /// What the top of a modal looks like.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -45,21 +46,25 @@ pub fn show_with<T>(
 ) -> (T, bool) {
     let style = ctx.style_of(ctx.theme());
     let p = theme::palette_of(style.visuals.dark_mode);
-    let frame = Frame::new()
-        .fill(p.surface)
-        .corner_radius(CornerRadius::same(8))
-        .shadow(style.visuals.window_shadow)
-        .inner_margin(Margin::ZERO);
     let mut close_button = false;
-    // Small windows: the card shrinks to the window and its body scrolls.
+    // Small windows: the card shrinks to the window and its body scrolls. Phones: it is the
+    // window.
     let screen = ctx.content_rect();
+    let sheet = layout::is_phone_dialog(screen.width());
+    let mut frame = Frame::new().fill(p.surface).inner_margin(Margin::ZERO);
+    if !sheet {
+        frame = frame
+            .corner_radius(CornerRadius::same(8))
+            .shadow(style.visuals.window_shadow);
+    }
     let width = fit_width(width, screen.width());
     let header_height = if header_kind == Header::Hidden {
         0.0
     } else {
         HEADER
     };
-    let max_body = (screen.height() - 2.0 * MARGIN - header_height).max(120.0);
+    let margin = if sheet { 0.0 } else { MARGIN };
+    let max_body = (screen.height() - 2.0 * margin - header_height).max(120.0);
     let response = egui::Modal::new(Id::unique(id))
         .backdrop_color(p.scrim)
         .frame(frame)
@@ -68,17 +73,28 @@ pub fn show_with<T>(
             // The area offers only what its last size was, so a tall body never got the room it
             // asked for and scrolled inside a short card. Say how much there is.
             ui.set_max_height(max_body + header_height);
+            if sheet {
+                ui.set_min_height(screen.height());
+            }
             ui.spacing_mut().item_spacing.y = 0.0;
             let top = ui.cursor().min;
             if header_kind != Header::Hidden {
                 let (header, _) = ui.allocate_exact_size(vec2(width, HEADER), Sense::hover());
-                ui.painter().text(
-                    header.left_center() + vec2(16.0, 0.0),
-                    Align2::LEFT_CENTER,
-                    title,
+                // A long title is cut short of the close button.
+                let mut job = egui::text::LayoutJob::simple_singleline(
+                    title.to_owned(),
                     theme::semibold(16.0),
                     p.text,
                 );
+                job.wrap = egui::text::TextWrapping {
+                    max_width: width - 16.0 - if closable { 2.0 * CLOSE_INSET } else { 16.0 },
+                    max_rows: 1,
+                    break_anywhere: true,
+                    overflow_character: Some('\u{2026}'),
+                };
+                let galley = ui.painter().layout_job(job);
+                let at = header.left_center() + vec2(16.0, -galley.size().y / 2.0);
+                ui.painter().galley(at, galley, p.text);
                 if closable {
                     close_button = close(ui, header.right_center() - vec2(CLOSE_INSET, 0.0));
                 }
@@ -107,11 +123,12 @@ pub fn show_with<T>(
 /// Distance of the × button's centre from the card's top and right edges.
 const CLOSE_INSET: f32 = 24.0;
 
-/// The × button, centred on `centre`: a 32 px target with a thin 18 px cross. Returns whether
-/// it was clicked.
+/// The × button, centred on `centre`: a 32 px target (44 in touch mode) with a thin 18 px cross.
+/// Returns whether it was clicked.
 fn close(ui: &mut Ui, centre: egui::Pos2) -> bool {
     let p = theme::palette(ui);
-    let rect = egui::Rect::from_center_size(centre, vec2(32.0, 32.0));
+    let side = input_mode::target(ui.ctx(), 32.0);
+    let rect = egui::Rect::from_center_size(centre, vec2(side, side));
     let response = ui
         .interact(rect, ui.scope_id().with("modal-close"), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
@@ -135,7 +152,17 @@ const HEADER: f32 = 48.0;
 
 /// The width of a modal that wants `width` in a window `screen` wide.
 pub fn fit_width(width: f32, screen: f32) -> f32 {
-    width.min(screen - 2.0 * MARGIN).max(240.0)
+    if layout::is_phone_dialog(screen) {
+        screen
+    } else {
+        width.min(screen - 2.0 * MARGIN)
+    }
+}
+
+/// `ui.set_max_width` for a modal body: never wider than the room there is, so a fixed text
+/// column does not run off a narrow sheet.
+pub fn max_width(ui: &mut Ui, width: f32) {
+    ui.set_max_width(width.min(ui.available_width()));
 }
 
 #[cfg(test)]
@@ -146,7 +173,9 @@ mod tests {
     #[allow(clippy::float_cmp, reason = "exact constants and clamped values")]
     fn modals_fit_small_windows() {
         assert_eq!(fit_width(400.0, 1280.0), 400.0);
-        assert_eq!(fit_width(720.0, 480.0), 480.0 - 2.0 * MARGIN);
-        assert_eq!(fit_width(720.0, 100.0), 240.0);
+        assert_eq!(fit_width(720.0, 640.0), 640.0 - 2.0 * MARGIN);
+        // Sheets: the whole window, whatever the card wanted.
+        assert_eq!(fit_width(720.0, 480.0), 480.0);
+        assert_eq!(fit_width(400.0, 599.0), 599.0);
     }
 }
