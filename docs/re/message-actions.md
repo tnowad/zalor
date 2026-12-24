@@ -25,13 +25,15 @@ reactions and pins). The backend is `crates/zalor-backend/src/real/chat/actions.
 | Several 1-1 targets | `POST {file}/api/message/mforward`, command 12440 [V] |
 | Several group targets | `POST {file}/api/group/mforward`, command 12442 [V] |
 | One target (not used by zalor) | `/api/message/forward` 11199, `/api/group/forward` 11818 [V] |
-| E2EE variants | `/api/e2ee/pc/message/forward` 16012, `/api/e2ee/pc/group/forward` 16112 [V], not used |
+| E2EE variants | `/api/e2ee/pc/message/forward` 16012, `/api/e2ee/pc/group/forward` 16112 [V], used for new cards, videos and voice messages (e2ee.md §5.6); forwarding a message does not use them |
 
-Into an E2EE chat (a peer on E2EE, a group with sender keys) zalor sends a forwarded **text**, and
-the note, as a new encrypted text (`/api/e2ee/pc/message/sms`, `/api/e2ee/pc/group/sms`) and adds
-the row itself (the echo of an E2EE send does not come back to the sending device); other kinds are
+Into an E2EE chat (a peer on E2EE, a group with sender keys) zalor sends the message again,
+encrypted, by its kind, and adds the row itself (the echo of an E2EE send does not come back to the
+sending device): a text (and the note) as a new text; photos, files, videos and voice messages
+downloaded to a temporary folder (decrypted when they came from an encrypted chat) and sent as new
+attachments; stickers, GIFs, links, contact cards and locations from their fields. Other kinds are
 refused for those targets. An attachment of an E2EE chat (its URL carries `e2esession`) is not
-forwarded to plain chats.
+forwarded to plain chats. **Unverified.**
 
 Params of the multi forward [V: `forwardMultiMessage`, `transformForwardMessage`]:
 
