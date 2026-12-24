@@ -714,3 +714,41 @@ fn the_profile_editor_works_under_a_finger_at_every_size() {
         asked = ui.ctx().cumulative_frame_nr() < 5;
     });
 }
+
+/// Conversation details: a page on a phone, a drawer on a tablet, docked on a desktop. It
+/// stays open across the first two, and Back counts it as one level.
+#[test]
+fn details_follow_the_window_width() {
+    let (model, _commands) = model(0, 3);
+    let mut bench = Bench::new(model, vec2(360.0, 740.0));
+    open(&bench, "g:1");
+    let output = frames(&mut bench, 2);
+    let closed = bench.app.back_depth(&bench.ctx);
+    let pos = last_text_at(&output, icons::SIDEBAR_SIMPLE).expect("header toggle");
+    let output = click_at(&mut bench, pos);
+    assert!(painted(&output, "Group Info"), "{:?}", texts(&output));
+    assert_eq!(bench.app.back_depth(&bench.ctx), closed + 1);
+    for width in [719.0, 720.0, 1179.0, 700.0] {
+        bench.size = vec2(width, 740.0);
+        let output = frames(&mut bench, 3);
+        let title = text_at(&output, "Group Info").expect("still open");
+        let page = width < 720.0;
+        assert_eq!(painted(&output, icons::CARET_LEFT), page, "{width}");
+        assert!(
+            page || title.x > width - crate::info_panel::WIDTH,
+            "{width}"
+        );
+    }
+    assert_eq!(bench.app.back(&bench.ctx), crate::app::Back::Escape);
+    let escape = Event::Key {
+        key: egui::Key::Escape,
+        physical_key: None,
+        pressed: true,
+        repeat: false,
+        modifiers: egui::Modifiers::NONE,
+    };
+    bench.run(vec![escape]);
+    let output = frames(&mut bench, 4);
+    assert!(!painted(&output, "Group Info"));
+    assert_eq!(bench.app.back_depth(&bench.ctx), closed);
+}
