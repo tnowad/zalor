@@ -28,6 +28,8 @@ use std::sync::{Arc, Mutex, PoisonError};
 use egui::{ColorImage, Context, Id, TextureHandle, TextureOptions, Ui};
 use zalor_model::{Command, Media, State};
 
+use crate::picture;
+
 /// Textures kept at most; the least recently used go first. This is a hard ceiling on the
 /// number of entries, but [`MAX_CACHE_BYTES`] is what normally binds (see [`evict`]).
 const MAX_TEXTURES: usize = 300;
@@ -74,6 +76,8 @@ enum Entry {
     },
     /// The bytes were not a picture `image` can decode.
     Broken,
+    /// The picture declares a size past [`crate::picture`]'s limits.
+    TooLarge(u32, u32),
 }
 
 impl Entry {
@@ -81,7 +85,7 @@ impl Entry {
     fn bytes(&self) -> usize {
         match self {
             Self::Ready { texture, .. } => texture_bytes(texture),
-            Self::Decoding | Self::Broken => 0,
+            Self::Decoding | Self::Broken | Self::TooLarge(..) => 0,
         }
     }
 }
@@ -102,7 +106,7 @@ struct Job {
 }
 
 #[cfg(not(target_arch = "wasm32"))]
-type Done = Arc<Mutex<Vec<(Key, Result<ColorImage, String>)>>>;
+type Done = Arc<Mutex<Vec<(Key, Result<ColorImage, picture::Error>)>>>;
 
 #[derive(Default)]
 struct Cache {
@@ -141,8 +145,8 @@ fn shared(ctx: &Context) -> Shared {
 }
 
 /// Decodes `bytes` into an image no larger than `max_side` on its longer side.
-pub fn decode_max(bytes: &[u8], max_side: u32) -> Result<ColorImage, String> {
-    let image = image::load_from_memory(bytes).map_err(|e| e.to_string())?;
+pub fn decode_max(bytes: &[u8], max_side: u32) -> Result<ColorImage, picture::Error> {
+    let image = picture::decode(bytes)?;
     let image = if image.width() > max_side || image.height() > max_side {
         image.thumbnail(max_side, max_side)
     } else {
@@ -154,7 +158,7 @@ pub fn decode_max(bytes: &[u8], max_side: u32) -> Result<ColorImage, String> {
 }
 
 /// Decodes `bytes` into an inline-sized image.
-pub fn decode(bytes: &[u8]) -> Result<ColorImage, String> {
+pub fn decode(bytes: &[u8]) -> Result<ColorImage, picture::Error> {
     decode_max(bytes, MAX_SIDE)
 }
 
@@ -205,26 +209,35 @@ fn collect(ctx: &Context, cache: &mut Cache) {
     let finished = std::mem::take(&mut *cache.done.lock().unwrap_or_else(PoisonError::into_inner));
     let frame = cache.frame;
     for (key, result) in finished {
-        let texture = result.and_then(|image| {
-            crate::texture::load(
-                ctx,
-                format!("media:{:?}:{}", key.1, key.0),
-                image,
-                TextureOptions::LINEAR,
-            )
-            .ok_or_else(|| "the picture has no pixels".to_owned())
-        });
-        let entry = match texture {
-            Ok(texture) => Entry::Ready {
-                texture,
-                used: frame,
-            },
-            Err(e) => {
-                log::debug!("cannot decode a picture: {e}");
-                Entry::Broken
-            }
-        };
+        let entry = uploaded(ctx, &key, result, frame);
         cache.insert(key, entry);
+    }
+}
+
+/// The cache entry for a decode's result, uploading the picture.
+fn uploaded(
+    ctx: &Context,
+    key: &Key,
+    result: Result<ColorImage, picture::Error>,
+    frame: u64,
+) -> Entry {
+    let image = match result {
+        Ok(image) => image,
+        Err(e) => {
+            log::debug!("cannot decode a picture: {e}");
+            return match e {
+                picture::Error::TooLarge { width, height } => Entry::TooLarge(width, height),
+                picture::Error::Bad(_) => Entry::Broken,
+            };
+        }
+    };
+    let name = format!("media:{:?}:{}", key.1, key.0);
+    match crate::texture::load(ctx, name, image, TextureOptions::LINEAR) {
+        Some(texture) => Entry::Ready {
+            texture,
+            used: frame,
+        },
+        None => Entry::Broken,
     }
 }
 
@@ -248,8 +261,20 @@ pub fn failed(ctx: &Context, state: &State, url: &str) -> bool {
     [Size::Inline, Size::Full].iter().any(|s| {
         matches!(
             cache.entries.get(&(url.to_owned(), *s)),
-            Some(Entry::Broken)
+            Some(Entry::Broken | Entry::TooLarge(..))
         )
+    })
+}
+
+/// The declared size of the picture at `url`, if it was not shown for being too large.
+pub fn oversized(ctx: &Context, url: &str) -> Option<(u32, u32)> {
+    let shared = shared(ctx);
+    let cache = shared.lock().unwrap_or_else(PoisonError::into_inner);
+    [Size::Inline, Size::Full].iter().find_map(|s| {
+        match cache.entries.get(&(url.to_owned(), *s)) {
+            Some(Entry::TooLarge(w, h)) => Some((*w, *h)),
+            _ => None,
+        }
     })
 }
 
@@ -268,7 +293,7 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
             *used = frame;
             return Some(texture.clone());
         }
-        Some(Entry::Broken | Entry::Decoding) => return None,
+        Some(Entry::Broken | Entry::TooLarge(..) | Entry::Decoding) => return None,
         None => {}
     }
     match state.media(url) {
@@ -308,25 +333,8 @@ fn lookup(ctx: &Context, state: &State, url: &str, size: Size) -> Option<Texture
                 // one-frame hitch rather than a frozen tab.
                 cache.insert(key.clone(), Entry::Decoding);
                 cache.taken.push(url.to_owned());
-                let texture = decode_max(&bytes, key.1.max_side()).and_then(|image| {
-                    crate::texture::load(
-                        ctx,
-                        format!("media:{:?}:{}", key.1, key.0),
-                        image,
-                        TextureOptions::LINEAR,
-                    )
-                    .ok_or_else(|| "the picture has no pixels".to_owned())
-                });
-                let entry = match texture {
-                    Ok(texture) => Entry::Ready {
-                        texture,
-                        used: frame,
-                    },
-                    Err(e) => {
-                        log::debug!("cannot decode a picture: {e}");
-                        Entry::Broken
-                    }
-                };
+                let result = decode_max(&bytes, key.1.max_side());
+                let entry = uploaded(ctx, &key, result, frame);
                 cache.insert(key, entry);
             }
             None
@@ -369,7 +377,7 @@ fn evict_to(cache: &mut Cache, max_bytes: usize, max_textures: usize) {
         .iter()
         .filter_map(|(key, e)| match e {
             Entry::Ready { used, .. } => Some((*used, key.clone())),
-            Entry::Broken | Entry::Decoding => None,
+            Entry::Broken | Entry::TooLarge(..) | Entry::Decoding => None,
         })
         .collect();
     ready.sort_unstable_by_key(|(used, _)| *used);

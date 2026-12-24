@@ -14,7 +14,7 @@ const PICTURE_SIDE: u32 = 600;
 pub fn to_color_image(image: &QrImage) -> Result<ColorImage, String> {
     match image {
         QrImage::Png(bytes) => {
-            let rgba = image::load_from_memory_with_format(bytes, image::ImageFormat::Png)
+            let rgba = crate::picture::decode(bytes)
                 .map_err(|e| format!("QR image: {e}"))?
                 .to_rgba8();
             let size = [rgba.width() as usize, rgba.height() as usize];

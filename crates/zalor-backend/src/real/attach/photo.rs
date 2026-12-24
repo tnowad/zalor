@@ -36,6 +36,10 @@ pub struct Prepared {
     pub gif: bool,
 }
 
+/// The most pixels of a picture to send: its samples are held whole while it is resized, and an
+/// allocation that fails aborts the app, whatever a file of a few bytes claims.
+const MAX_INPUT_PIXELS: u64 = 200_000_000;
+
 /// Prepares `bytes` (any format `image` reads) named `name`, at HD size with `hd`.
 pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     if bytes.len() as u64 > PHOTO_MAX_INPUT_BYTES {
@@ -48,7 +52,10 @@ pub fn prepare(bytes: &[u8], name: &str, hd: bool) -> Result<Prepared, String> {
     let mut decoder = reader.into_decoder().map_err(|e| e.to_string())?;
     let orientation = decoder.orientation().ok();
     let (w, h) = decoder.dimensions();
-    if w > PHOTO_MAX_INPUT_DIMENSION || h > PHOTO_MAX_INPUT_DIMENSION {
+    if w > PHOTO_MAX_INPUT_DIMENSION
+        || h > PHOTO_MAX_INPUT_DIMENSION
+        || u64::from(w) * u64::from(h) > MAX_INPUT_PIXELS
+    {
         return Err(zalor_ui::i18n::t("err.photo_pixels").to_owned());
     }
     if format == Some(ImageFormat::Gif) {
@@ -218,6 +225,20 @@ fn jpeg_name(name: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A file received and sent on can claim any size; none of it is allocated.
+    #[test]
+    fn a_file_that_claims_a_huge_picture_is_refused() {
+        // A 1 x 1 GIF whose screen is 20000 x 20000, and one past the side limit.
+        for side in [20_000u16, u16::MAX] {
+            let mut gif = b"GIF89a".to_vec();
+            gif.extend_from_slice(&side.to_le_bytes());
+            gif.extend_from_slice(&side.to_le_bytes());
+            gif.extend_from_slice(&[0x80, 0, 0, 0, 0, 0, 255, 255, 255]);
+            gif.extend_from_slice(&[0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 2, 0x44, 0x01, 0, 0x3b]);
+            assert!(prepare(&gif, "a.gif", false).is_err(), "{side}");
+        }
+    }
 
     fn png(w: u32, h: u32, alpha: bool) -> Vec<u8> {
         let img = if alpha {

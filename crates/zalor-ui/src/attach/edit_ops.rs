@@ -85,12 +85,8 @@ pub fn working_copy(img: RgbaImage) -> RgbaImage {
 
 /// Decodes a picked photo, upright (EXIF) and at the working size.
 pub fn decode(bytes: &[u8]) -> Result<RgbaImage, String> {
-    use image::{ImageDecoder as _, ImageReader};
-    let mut decoder = ImageReader::new(std::io::Cursor::new(bytes))
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .into_decoder()
-        .map_err(|e| e.to_string())?;
+    use image::ImageDecoder as _;
+    let mut decoder = crate::picture::decoder(bytes).map_err(|e| e.to_string())?;
     let orientation = decoder.orientation().ok();
     let mut img = image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string())?;
     if let Some(o) = orientation {
