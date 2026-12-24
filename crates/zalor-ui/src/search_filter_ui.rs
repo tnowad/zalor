@@ -81,6 +81,16 @@ impl FilterRow {
                 ui.text_edit_singleline(&mut self.from_text);
                 ui.label(t("search.to_date"));
                 ui.text_edit_singleline(&mut self.to_text);
+                ui.horizontal_wrapped(|ui| {
+                    for (key, first, last) in PRESETS {
+                        if ui.button(t(key)).clicked() {
+                            (filter.from, filter.to) =
+                                preset_range(Local::now().date_naive(), first, last);
+                            self.bad_date = false;
+                            ui.close();
+                        }
+                    }
+                });
                 if self.bad_date {
                     ui.colored_label(Color32::from_rgb(0xd9, 0x30, 0x25), t("search.bad_date"));
                 }
@@ -212,6 +222,21 @@ pub fn parse_range(from: &str, to: &str) -> Option<(Option<Timestamp>, Option<Ti
     Some((a.and_then(day_start), b.and_then(day_end)))
 }
 
+/// The ready ranges: label, then how many days back the first and the last day are.
+const PRESETS: [(&str, u64, u64); 3] = [
+    ("search.yesterday", 1, 1),
+    ("search.last_7_days", 6, 0),
+    ("search.last_30_days", 29, 0),
+];
+
+fn preset_range(today: NaiveDate, first: u64, last: u64) -> (Option<Timestamp>, Option<Timestamp>) {
+    let back = |n| today.checked_sub_days(chrono::Days::new(n));
+    (
+        back(first).and_then(day_start),
+        back(last).and_then(day_end),
+    )
+}
+
 fn day_start(d: NaiveDate) -> Option<Timestamp> {
     at(d, NaiveTime::MIN)
 }
@@ -256,6 +281,18 @@ pub fn senders_of<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn presets_cover_whole_days_up_to_the_last_one() {
+        let today = NaiveDate::from_ymd_opt(2026, 3, 1).unwrap();
+        let yesterday = NaiveDate::from_ymd_opt(2026, 2, 28).unwrap();
+        assert_eq!(
+            preset_range(today, 1, 1),
+            (day_start(yesterday), day_end(yesterday))
+        );
+        let week = NaiveDate::from_ymd_opt(2026, 2, 23).unwrap();
+        assert_eq!(preset_range(today, 6, 0), (day_start(week), day_end(today)));
+    }
 
     #[test]
     fn dates_parse_as_dd_mm_yyyy() {

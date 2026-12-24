@@ -1897,3 +1897,6 @@ list.filter_mentions = Nhắc đến tôi
 list.mention_days = {n} ngày
 list.no_mention_conversations = Không có trò chuyện nào nhắc đến bạn trong thời gian này
 list.delete_all = Xóa tất cả
+search.yesterday = Hôm qua
+search.last_7_days = 7 ngày qua
+search.last_30_days = 30 ngày qua
