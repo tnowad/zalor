@@ -722,9 +722,6 @@ pub struct MessageLog {
     heights: HashMap<HeightKey, f32>,
     /// The text scale [`Self::heights`] were measured with (its bits).
     heights_scale: u32,
-    /// The conversation just opened that still has to scroll to its first unread message
-    /// ("Open chats at the first unread message"), and since when.
-    open_unread: Option<(ConvId, f64)>,
     rows: Option<Rows>,
     /// Per conversation, so switching back keeps the place.
     views: HashMap<ConvId, View>,
@@ -765,8 +762,6 @@ fn highlight_id() -> egui::Id {
     egui::Id::NULL.with("zalor-log-highlight")
 }
 
-/// How long an opened chat waits for its first unread message to scroll to.
-const OPEN_UNREAD_SECS: f64 = 5.0;
 /// How long a row jumped to stays highlighted.
 const FLASH_SECS: f64 = 2.0;
 
@@ -924,25 +919,6 @@ impl MessageLog {
                     .is_some_and(|(c, before)| c == conv && *before != uid)
         }) || std::mem::take(&mut self.to_bottom);
         self.newest = newest.map(|(uid, _)| (conv.clone(), uid));
-
-        // The divider appears once the history has arrived: wait for it a few seconds, unless
-        // the user scrolls in the meantime.
-        let now = ui.input(|i| i.time);
-        if self.open_unread.as_ref().is_some_and(|(c, at)| {
-            c != conv
-                || now - at > OPEN_UNREAD_SECS
-                || (now > *at && view.placed && !view.at_bottom)
-        }) || self.jump.is_some()
-        {
-            self.open_unread = None;
-        }
-        let unread = self
-            .open_unread
-            .as_ref()
-            .and_then(|_| rows.uids.iter().position(|u| Some(*u) == divider));
-        if unread.is_some() {
-            self.open_unread = None;
-        }
 
         let mut area = ScrollArea::vertical()
             .id_salt(("zalor-log", conv.as_str()))
