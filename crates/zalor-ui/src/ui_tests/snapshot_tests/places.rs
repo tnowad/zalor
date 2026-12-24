@@ -159,7 +159,7 @@ fn places_draw_at_every_size() {
             });
             let near = state();
             let uid = uid_of(&near, "p0");
-            let long = render_with((near, conv()), theme, size, None, |ctx| {
+            let full = render_with((near, conv()), theme, size, None, |ctx| {
                 crate::place_ui::request(ctx, uid);
             });
             let list = panel(&state(), theme, size);
@@ -174,7 +174,7 @@ fn places_draw_at_every_size() {
                 for (name, canvas) in [
                     ("chat", chat),
                     ("dialog", dialog),
-                    ("long", long),
+                    ("long", full),
                     ("panel", list),
                 ] {
                     canvas.save(&dir.join(format!("{name}-{lang}-{t}-{w}x{h}.png")));

@@ -57,15 +57,12 @@ fn live_lines(place: &Location, sharer: &str) -> Vec<String> {
     };
     let mut lines = vec![tf("place.shared_by", &[("name", sharer)])];
     let at = place.coords_text();
-    match live.ended_at {
-        Some(when) => {
-            lines.push(tf("place.ended", &[("time", &clock(when))]));
-            lines.extend(at.map(|at| tf("place.last", &[("at", &at)])));
-        }
-        None => {
-            lines.push(t("place.follow").to_owned());
-            lines.extend(at.map(|at| tf("place.reported", &[("at", &at)])));
-        }
+    if let Some(when) = live.ended_at {
+        lines.push(tf("place.ended", &[("time", &clock(when))]));
+        lines.extend(at.map(|at| tf("place.last", &[("at", &at)])));
+    } else {
+        lines.push(t("place.follow").to_owned());
+        lines.extend(at.map(|at| tf("place.reported", &[("at", &at)])));
     }
     lines
 }
@@ -128,7 +125,7 @@ impl PlaceDialog {
         let blocked = state.sharing_blocked(conv);
         let ((), closed) =
             modal::show(ctx, "zalor-place", t("parts.location"), 400.0, true, |ui| {
-                self.body(ui, state, message, place, blocked)
+                self.body(ui, state, message, place, blocked);
             });
         closed
     }

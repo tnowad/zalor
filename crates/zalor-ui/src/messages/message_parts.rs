@@ -698,13 +698,12 @@ pub(crate) fn paint_card(
     let mut y = rect.min.y;
     if let Some((url, h)) = &card.banner {
         let banner = Rect::from_min_size(rect.min, vec2(rect.width(), *h));
-        match media::texture(ui, state, url) {
-            Some(texture) => paint_cover(ui, &texture, banner, 6.0),
-            None => {
-                let pin = matches!(card.lead, Some(Lead::Icon(icon, _)) if icon == icons::MAP_PIN);
-                let icon = if pin { icons::MAP_PIN } else { icons::LINK };
-                placeholder(ui, banner, icon, 6);
-            }
+        if let Some(texture) = media::texture(ui, state, url) {
+            paint_cover(ui, &texture, banner, 6.0);
+        } else {
+            let pin = matches!(card.lead, Some(Lead::Icon(icon, _)) if icon == icons::MAP_PIN);
+            let icon = if pin { icons::MAP_PIN } else { icons::LINK };
+            placeholder(ui, banner, icon, 6);
         }
         y = banner.max.y + 8.0;
     }

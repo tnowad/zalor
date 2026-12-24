@@ -487,6 +487,20 @@ mod tests {
         }
     }
 
+    /// A message update maps to an update of the message it names, never to a row's text.
+    #[test]
+    fn a_live_location_end_names_its_message() {
+        let msg = from_value_lenient::<GroupMsg>(json!({"msgId": "1", "uidFrom": "42",
+            "msgType": "chat.msg.update", "ts": "1",
+            "content": {"action": "live.location.end",
+                "params": "{\"globalMsgId\":9,\"lat\":21.5,\"long\":105.8}"}}))
+        .unwrap();
+        assert!(matches!(
+            body(&msg, false),
+            MessageBody::Location(l) if l.update_of().is_some_and(|m| m.as_str() == "9")
+        ));
+    }
+
     /// Every content type maps to its model body; quotes and spans make rich text, and a call
     /// log's direction follows the sender.
     #[test]
@@ -500,13 +514,6 @@ mod tests {
             from_value_lenient::<GroupMsg>(v).unwrap()
         };
         let none = json!({});
-        // A message update maps to an update of the message it names, never to a row's text.
-        let end = json!({"action": "live.location.end",
-            "params": "{\"globalMsgId\":9,\"lat\":21.5,\"long\":105.8}"});
-        assert!(matches!(
-            body(&msg("chat.msg.update", end, none.clone()), false),
-            MessageBody::Location(l) if l.update_of().is_some_and(|m| m.as_str() == "9")
-        ));
         assert_eq!(
             body(&msg("webchat", json!("hi"), none.clone()), false),
             MessageBody::Text("hi".into())
