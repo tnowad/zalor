@@ -20,7 +20,7 @@ use zalo_realtime::ThreadKind;
 const TILES: usize = 4;
 
 /// Looks the members up in the background; the chat list does not wait for it.
-pub(super) fn spawn<T: Transport + 'static>(
+pub(in crate::real) fn spawn<T: Transport + 'static>(
     live: &Arc<Live<T>>,
     groups: &BTreeMap<String, GroupInfo>,
 ) {
@@ -34,7 +34,10 @@ pub(super) fn spawn<T: Transport + 'static>(
 /// Per group without a picture: the `memVerList` entries of the members to show. A group of
 /// more than four shows three members and a counter, a smaller one all of them; the creator
 /// comes first, and a big group's tiles skip the account itself (the official `topMember` rule).
-pub(super) fn wanted(groups: &BTreeMap<String, GroupInfo>, me: &str) -> Vec<(String, Vec<String>)> {
+pub(in crate::real) fn wanted(
+    groups: &BTreeMap<String, GroupInfo>,
+    me: &str,
+) -> Vec<(String, Vec<String>)> {
     groups
         .iter()
         .filter(|(_, g)| g.avt.is_empty())
@@ -93,7 +96,7 @@ async fn load<T: Transport + 'static>(live: Arc<Live<T>>, wanted: Vec<(String, V
 
 /// The members of each group, with `lookup(uid)` = (name, avatar url) of the ones found. A
 /// member that was not found still gets a tile (a placeholder), so the layout matches.
-pub(super) fn top_members(
+pub(in crate::real) fn top_members(
     wanted: &[(String, Vec<String>)],
     lookup: impl Fn(&str) -> Option<(String, String)>,
 ) -> Vec<(String, Vec<TopMember>)> {

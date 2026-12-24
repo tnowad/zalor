@@ -23,6 +23,12 @@
 //! local timer (and from the server's `remind_topic` / `remind_reminder11`), once per
 //! occurrence.
 
+mod convert;
+use convert::{
+    group_reminder, note, poll, poll_option, reminder_draft_topic, user, user_draft, user_reminder,
+};
+mod events;
+pub(in crate::real) use events::*;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex, PoisonError, Weak};
 use std::time::Duration;
@@ -54,7 +60,7 @@ const DEDUPE_MS: i64 = 10 * 60 * 1000;
 
 /// Reminders the timer watches, and the occurrences already announced.
 #[derive(Default)]
-pub(super) struct Tools {
+pub(in crate::real) struct Tools {
     reminders: Mutex<HashMap<(ConvId, String), Reminder>>,
     fired: Mutex<HashMap<(ConvId, String), i64>>,
 }
@@ -128,7 +134,7 @@ fn due_event(r: &Reminder, at: i64) -> ClientEvent {
 }
 
 /// Fires due reminders while the session lives (the app is open).
-pub(super) fn spawn_timer<T: Transport + 'static>(live: &Arc<Live<T>>) {
+pub(in crate::real) fn spawn_timer<T: Transport + 'static>(live: &Arc<Live<T>>) {
     let weak: Weak<Live<T>> = Arc::downgrade(live);
     tokio::spawn(async move {
         let mut last = map::now().millis();
@@ -145,151 +151,6 @@ pub(super) fn spawn_timer<T: Transport + 'static>(live: &Arc<Live<T>>) {
             last = now;
         }
     });
-}
-
-fn user(id: &NumStr, me: &str) -> UserId {
-    map::sender(id.as_str(), me)
-}
-
-fn ts(ms: i64) -> Timestamp {
-    Timestamp(ms)
-}
-
-fn poll_option(o: &api::PollOption, me: &str) -> PollOption {
-    PollOption {
-        id: o.option_id,
-        content: o.content.clone(),
-        votes: u32::try_from(o.votes.max(0)).unwrap_or(u32::MAX),
-        voted: o.voted,
-        voters: o.voters.iter().map(|v| user(v, me)).collect(),
-    }
-}
-
-fn poll(p: &PollDetail, conv: &ConvId, me: &str) -> Poll {
-    Poll {
-        id: p.poll_id,
-        conv: conv.clone(),
-        creator: user(&p.creator, me),
-        question: p.question.clone(),
-        options: p.options.iter().map(|o| poll_option(o, me)).collect(),
-        multi: p.allow_multi_choices,
-        allow_add: p.allow_add_new_option,
-        anonymous: p.is_anonymous,
-        hide_results: p.is_hide_vote_preview,
-        closed: p.closed,
-        deadline: (p.expired_time > 0).then(|| ts(p.expired_time)),
-        created: ts(p.created_time),
-        joined: p.joined || p.options.iter().any(|o| o.voted),
-        voter_count: u32::try_from(p.num_vote.max(0)).unwrap_or(u32::MAX),
-    }
-}
-
-/// The first rule of `repeatRule` or `repeatData`: a list, a JSON list in a string, or one rule.
-fn first_rule(extra: &serde_json::Map<String, Value>) -> String {
-    fn rule(v: &Value) -> Option<String> {
-        match v {
-            Value::Array(a) => a.iter().find_map(rule),
-            Value::String(s) if s.starts_with("RRULE:") => Some(s.clone()),
-            Value::String(s) => serde_json::from_str::<Vec<String>>(s)
-                .ok()?
-                .into_iter()
-                .find(|r| r.starts_with("RRULE:")),
-            _ => None,
-        }
-    }
-    ["repeatRule", "repeatData"]
-        .iter()
-        .find_map(|k| rule(extra.get(*k)?))
-        .unwrap_or_default()
-}
-
-/// How a reminder repeats, from its number and rule.
-fn repeat_of(repeat: i64, start: i64, extra: &serde_json::Map<String, Value>) -> Repeat {
-    Repeat::from_rule(
-        repeat,
-        &first_rule(extra),
-        weekday(ts(start), utc_offset_s()),
-    )
-}
-
-/// `onlyMe` in the topic's params or beside them.
-fn only_me(
-    params: &serde_json::Map<String, Value>,
-    extra: &serde_json::Map<String, Value>,
-) -> bool {
-    [params, extra].iter().any(|m| {
-        m.get("onlyMe")
-            .is_some_and(|v| v.as_i64() == Some(1) || v.as_bool() == Some(true))
-    })
-}
-
-fn group_reminder(t: &Topic, conv: &ConvId, me: &str) -> Reminder {
-    let resp = t.response_mem.clone().unwrap_or_default();
-    Reminder {
-        id: t.id.to_string(),
-        conv: conv.clone(),
-        creator: user(&t.creator_id, me),
-        title: t.title().to_owned(),
-        emoji: t.emoji.clone(),
-        color: t.color,
-        start: ts(t.start_time),
-        repeat: repeat_of(t.repeat, t.start_time, &t.extra),
-        only_me: only_me(&t.params.extra, &t.extra),
-        accepted: u32::try_from(resp.accept_member.max(0)).unwrap_or(0),
-        declined: u32::try_from(resp.reject_member.max(0)).unwrap_or(0),
-        my_response: ReminderResponse::from_wire(resp.my_resp),
-    }
-}
-
-fn user_reminder(r: &UserReminder, conv: &ConvId, me: &str) -> Reminder {
-    Reminder {
-        id: r.reminder_id.to_string(),
-        conv: conv.clone(),
-        creator: user(&r.creator_uid, me),
-        title: r.params.title.clone(),
-        emoji: r.emoji.clone(),
-        color: r.color,
-        start: ts(r.start_time),
-        repeat: repeat_of(r.repeat, r.start_time, &r.extra),
-        only_me: only_me(&r.params.extra, &r.extra),
-        ..Reminder::default()
-    }
-}
-
-fn note(t: &Topic, conv: &ConvId, me: &str, pinned: bool) -> Note {
-    Note {
-        id: t.id.to_string(),
-        conv: conv.clone(),
-        title: t.title().to_owned(),
-        creator: user(&t.creator_id, me),
-        editor: user(&t.editor_id, me),
-        created: ts(t.create_time),
-        edited: ts(t.edit_time.max(t.create_time)),
-        pinned,
-    }
-}
-
-fn reminder_draft_topic(d: &ReminderDraft) -> TopicDraft {
-    let emoji = if d.emoji.is_empty() { "⏰" } else { &d.emoji };
-    TopicDraft::reminder(&d.title, emoji, d.at.millis(), d.repeat.to_wire())
-        .with_rule(&d.repeat.rule(), d.only_me)
-}
-
-fn user_draft(uid: &str, d: &ReminderDraft) -> UserReminderDraft {
-    UserReminderDraft {
-        to_uid: uid.to_owned(),
-        color: api::REMINDER_COLOR,
-        emoji: if d.emoji.is_empty() {
-            "⏰".to_owned()
-        } else {
-            d.emoji.clone()
-        },
-        start_time: d.at.millis(),
-        title: d.title.clone(),
-        repeat: d.repeat.to_wire(),
-        rule: d.repeat.rule(),
-        only_me: d.only_me,
-    }
 }
 
 impl<T: Transport + 'static> Live<T> {
@@ -310,7 +171,7 @@ impl<T: Transport + 'static> Live<T> {
 }
 
 /// Runs one [`ToolCommand`] in its own task.
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: ToolCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: ToolCommand) {
     tokio::spawn(run(live, command));
 }
 
@@ -703,212 +564,6 @@ async fn load<T: Transport + 'static>(live: &Arc<Live<T>>, conv: ConvId) {
         },
         None => {}
     }
-}
-
-// ---- realtime ----------------------------------------------------------------------------------
-
-/// The poll id of a `group.poll` message (`content.params` is a JSON string with `pollId`).
-pub(super) fn poll_id_of(m: &ChatMessage) -> Option<PollId> {
-    if m.msg_type != "group.poll" {
-        return None;
-    }
-    let params = m.content.get("params")?;
-    let params: Value = match params {
-        Value::String(s) => serde_json::from_str(s).ok()?,
-        v => v.clone(),
-    };
-    match params.get("pollId")? {
-        Value::Number(n) => n.as_i64(),
-        Value::String(s) => s.parse().ok(),
-        _ => None,
-    }
-}
-
-/// A realtime message: a `group.poll` message refreshes its poll.
-pub(super) fn on_message<T: Transport + 'static>(live: &Arc<Live<T>>, m: &ChatMessage) {
-    if let Some(id) = poll_id_of(m) {
-        let conv = map::conv_id(m.thread, &m.thread_id);
-        let live = live.clone();
-        tokio::spawn(async move { refresh_poll(&live, conv, id).await });
-    }
-}
-
-/// Whether [`control`] handles `c`.
-pub(super) fn handles(c: &ControlEvent) -> bool {
-    match c.act_type.as_str() {
-        "poll" => true,
-        "oneone" => c.act.ends_with("_reminder11"),
-        "group" => matches!(
-            c.act.as_str(),
-            "update_board"
-                | "remove_board"
-                | "update_topic"
-                | "remove_topic"
-                | "accept_remind"
-                | "reject_remind"
-                | "remind_topic"
-        ),
-        _ => false,
-    }
-}
-
-fn str_of(v: &Value, keys: &[&str]) -> Option<String> {
-    keys.iter().find_map(|k| match v.get(*k)? {
-        Value::String(s) if !s.is_empty() => Some(s.clone()),
-        Value::Number(n) => Some(n.to_string()),
-        _ => None,
-    })
-}
-
-/// A topic from a control (`groupTopic` or `topic`), parsed leniently.
-fn topic_of(data: &Value) -> Option<Topic> {
-    let t = data.get("groupTopic").or_else(|| data.get("topic"))?;
-    zalo_client::api::from_value_lenient(t.clone()).ok()
-}
-
-/// A `group` / `oneone` / `poll` control (shapes from the PC bundle; unverified).
-pub(super) fn control<T: Transport + 'static>(live: &Arc<Live<T>>, c: &ControlEvent) {
-    let me = live.uid.clone();
-    let d = &c.data;
-    match (c.act_type.as_str(), c.act.as_str()) {
-        ("group", "update_board" | "update_topic") => {
-            let (Some(group), Some(t)) = (str_of(d, &["groupId", "group_id"]), topic_of(d)) else {
-                return reload_from(live, d);
-            };
-            let conv = map::conv_id(ThreadKind::Group, &group);
-            if t.is_reminder() {
-                let r = group_reminder(&t, &conv, &me);
-                live.tools.watch(&r);
-                live.tool(ToolEvent::ReminderUpdated(r));
-            } else if t.kind == api::TOPIC_TEXT || t.kind == api::TOPIC_LINK {
-                // The pin flag is not in the event; reload to keep it right.
-                reload(live, conv);
-            }
-        }
-        ("group", "remove_board" | "remove_topic") => {
-            let Some(group) = str_of(d, &["groupId", "group_id"]) else {
-                return;
-            };
-            let conv = map::conv_id(ThreadKind::Group, &group);
-            match topic_of(d).map(|t| (t.id.to_string(), t.is_reminder())) {
-                Some((id, true)) => {
-                    live.tools.unwatch(&conv, &id);
-                    live.tool(ToolEvent::ReminderRemoved { conv, id });
-                }
-                Some((id, false)) => live.tool(ToolEvent::NoteRemoved { conv, id }),
-                None => reload(live, conv),
-            }
-        }
-        ("group", "accept_remind" | "reject_remind") => {
-            let (Some(group), Some(id)) = (
-                str_of(d, &["groupId", "group_id"]),
-                str_of(d, &["topicId", "eventId"]),
-            ) else {
-                return;
-            };
-            let conv = map::conv_id(ThreadKind::Group, &group);
-            let live = live.clone();
-            tokio::spawn(async move {
-                run(live, ToolCommand::LoadReminderResponses { conv, id }).await;
-            });
-        }
-        ("group", "remind_topic") => {
-            let (Some(group), Some(id)) = (
-                str_of(d, &["group_id", "groupId"]),
-                str_of(d, &["topicId", "id"]),
-            ) else {
-                return;
-            };
-            let conv = map::conv_id(ThreadKind::Group, &group);
-            remind(live, &conv, &id, d, c.ts);
-        }
-        ("oneone", act) => {
-            let Some(peer) = str_of(d, &["toUid", "creatorUid"]).map(|to| {
-                // The chat is with whoever is not us.
-                if map::sender(&to, &me).as_str() == me {
-                    str_of(d, &["creatorUid", "editorUid"]).unwrap_or(to)
-                } else {
-                    to
-                }
-            }) else {
-                return;
-            };
-            let conv = map::conv_id(ThreadKind::User, &peer);
-            let id = str_of(d, &["reminderId", "id"]).unwrap_or_default();
-            match act {
-                "remove_reminder11" => {
-                    live.tools.unwatch(&conv, &id);
-                    live.tool(ToolEvent::ReminderRemoved { conv, id });
-                }
-                "remind_reminder11" => remind(live, &conv, &id, d, c.ts),
-                _ => match zalo_client::api::from_value_lenient::<UserReminder>(d.clone()) {
-                    Ok(r) if !r.reminder_id.is_empty() => {
-                        let r = user_reminder(&r, &conv, &me);
-                        live.tools.watch(&r);
-                        live.tool(ToolEvent::ReminderUpdated(r));
-                    }
-                    _ => reload(live, conv),
-                },
-            }
-        }
-        ("poll", _) => {
-            let (Some(group), Some(id)) = (
-                str_of(d, &["group_id", "groupId"]),
-                str_of(d, &["pollId", "poll_id"]).and_then(|s| s.parse::<PollId>().ok()),
-            ) else {
-                return;
-            };
-            let conv = map::conv_id(ThreadKind::Group, &group);
-            let live = live.clone();
-            tokio::spawn(async move { refresh_poll(&live, conv, id).await });
-        }
-        _ => {}
-    }
-}
-
-/// The server says a reminder is due: announce it unless the timer already did.
-fn remind<T: Transport + 'static>(
-    live: &Arc<Live<T>>,
-    conv: &ConvId,
-    id: &str,
-    data: &Value,
-    ts: Option<i64>,
-) {
-    let known = live
-        .tools
-        .reminders
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .get(&(conv.clone(), id.to_owned()))
-        .cloned();
-    let at = ts.unwrap_or_else(|| map::now().millis());
-    if !live.tools.first_fire(conv, id, at) {
-        return;
-    }
-    let title = known
-        .as_ref()
-        .map(|r| r.title.clone())
-        .or_else(|| str_of(data, &["msg", "title"]))
-        .unwrap_or_default();
-    let emoji = known.map(|r| r.emoji).unwrap_or_default();
-    live.tool(ToolEvent::ReminderDue {
-        conv: conv.clone(),
-        id: id.to_owned(),
-        title,
-        emoji,
-        at: Timestamp(at),
-    });
-}
-
-fn reload_from<T: Transport + 'static>(live: &Arc<Live<T>>, data: &Value) {
-    if let Some(group) = str_of(data, &["groupId", "group_id"]) {
-        reload(live, map::conv_id(ThreadKind::Group, &group));
-    }
-}
-
-fn reload<T: Transport + 'static>(live: &Arc<Live<T>>, conv: ConvId) {
-    let live = live.clone();
-    tokio::spawn(async move { load(&live, conv).await });
 }
 
 #[cfg(test)]

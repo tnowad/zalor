@@ -24,7 +24,7 @@ use super::{Live, photo};
 const AVATAR_SIDE: u32 = 640;
 const AVATAR_MAX_BYTES: u64 = 1 << 20;
 
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
+pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
     tokio::spawn(create(live, group));
 }
 
@@ -36,7 +36,7 @@ fn row(id: &str, name: &str, members: usize, avatar: &str) -> ChatRow {
     r
 }
 
-pub(super) fn notice<T: Transport + 'static>(
+pub(in crate::real) fn notice<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     key: &str,
@@ -144,7 +144,7 @@ async fn create<T: Transport + 'static>(live: Arc<Live<T>>, group: NewGroup) {
     refresh(&live, &id, false).await;
 }
 
-pub(super) async fn upload_avatar<T: Transport + 'static>(
+pub(in crate::real) async fn upload_avatar<T: Transport + 'static>(
     live: &Live<T>,
     group: &str,
     bytes: &[u8],
@@ -167,7 +167,7 @@ pub(super) async fn upload_avatar<T: Transport + 'static>(
 }
 
 /// Fetches group `id` (`getmg-v2`) and updates its row: name, photo, member count.
-pub(super) async fn refresh<T: Transport + 'static>(live: &Live<T>, id: &str, open: bool) {
+pub(in crate::real) async fn refresh<T: Transport + 'static>(live: &Live<T>, id: &str, open: bool) {
     let info = match live
         .api
         .call_api(&GetGroupInfo::all([id]), &live.codec)
@@ -195,7 +195,10 @@ pub(super) async fn refresh<T: Transport + 'static>(live: &Live<T>, id: &str, op
 /// group when the event was about the account joining: the caller then calls
 /// [`refresh_later`] once the event's own effects (member joins, the system line) are emitted,
 /// so the server's member count lands after them and is not counted twice.
-pub(super) fn joined<T: Transport + 'static>(live: &Arc<Live<T>>, data: &Value) -> Option<String> {
+pub(in crate::real) fn joined<T: Transport + 'static>(
+    live: &Arc<Live<T>>,
+    data: &Value,
+) -> Option<String> {
     let group = zalo_client::content::group_event_group(data)?;
     let me = live.uid.as_str();
     let ids: Vec<String> = data
@@ -235,7 +238,7 @@ pub(super) fn joined<T: Transport + 'static>(live: &Arc<Live<T>>, data: &Value) 
 }
 
 /// Reads the group joined in [`joined`] and updates its row, in the background.
-pub(super) fn refresh_later<T: Transport + 'static>(live: &Arc<Live<T>>, group: String) {
+pub(in crate::real) fn refresh_later<T: Transport + 'static>(live: &Arc<Live<T>>, group: String) {
     let live = live.clone();
     tokio::spawn(async move { refresh(&live, &group, false).await });
 }

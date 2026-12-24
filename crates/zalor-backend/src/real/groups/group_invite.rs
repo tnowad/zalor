@@ -23,7 +23,7 @@ const MAX_PHONES: usize = 30;
 
 impl<T: Transport + 'static> Live<T> {
     /// Whether `user` was found by phone number in this sign-in.
-    pub(super) fn found_by_phone(&self, user: &str) -> bool {
+    pub(in crate::real) fn found_by_phone(&self, user: &str) -> bool {
         self.phone_found
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
@@ -36,7 +36,7 @@ impl<T: Transport + 'static> Live<T> {
 }
 
 /// `error_data` (error code -> member ids) as refusals.
-pub(super) fn refusals(error_data: &Map<String, Value>) -> Vec<Refusal> {
+pub(in crate::real) fn refusals(error_data: &Map<String, Value>) -> Vec<Refusal> {
     error_data
         .iter()
         .filter_map(|(code, ids)| {
@@ -54,12 +54,12 @@ pub(super) fn refusals(error_data: &Map<String, Value>) -> Vec<Refusal> {
 }
 
 /// The reason a whole invitation failed, when the server's code is one about the people.
-pub(super) fn problem_of(e: &Error) -> Option<InviteProblem> {
+pub(in crate::real) fn problem_of(e: &Error) -> Option<InviteProblem> {
     let code = e.api_code()?.code();
     Some(InviteProblem::from_code(code)).filter(|p| !matches!(p, InviteProblem::Other(_)))
 }
 
-pub(super) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: InviteCommand) {
+pub(in crate::real) fn command<T: Transport + 'static>(live: Arc<Live<T>>, command: InviteCommand) {
     tokio::spawn(run(live, command));
 }
 
