@@ -318,3 +318,41 @@ fn what_is_here_wins_over_a_backup() {
     assert!(!s.arrangement().snoozed.contains_key(&b));
     assert_eq!(s.arrangement().snoozed.get(&a), Some(&Timestamp(900)));
 }
+
+/// The tabs' counts are taken in one pass: they must be what each folder lists.
+#[test]
+fn folder_counts_agree_with_what_the_folders_list() {
+    let mut s = signed_in();
+    let _ = s.create_label("work", "#D91B1B", Timestamp(1));
+    let label = s.labels()[0].id;
+    let _ = s.assign_label(&ConvId::new("u:a"), Some(label));
+    for rules in [
+        FolderRules {
+            kind: ChatKind::People,
+            ..FolderRules::default()
+        },
+        FolderRules {
+            labels: [label].into(),
+            chats: [ConvId::new("g:b")].into(),
+            ..FolderRules::default()
+        },
+        FolderRules::default(),
+    ] {
+        s.arrange(|a| {
+            a.put_folder(Folder {
+                name: "f".into(),
+                rules,
+                ..Folder::default()
+            })
+        });
+    }
+    s.set_archived(&ConvId::new("u:c"), true);
+    let listed: Vec<(u32, usize)> = s
+        .arrangement()
+        .folders
+        .iter()
+        .map(|f| (f.id, s.matching(&f.rules).filter(|c| c.has_unread()).count()))
+        .collect();
+    assert_eq!(s.folder_unread(), listed);
+    assert_eq!(listed, [(1, 1), (2, 2), (3, 0)]);
+}

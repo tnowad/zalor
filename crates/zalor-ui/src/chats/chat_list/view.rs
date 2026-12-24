@@ -59,9 +59,10 @@ impl Counts {
             return;
         }
         self.at = Some(at);
+        let folders = state.folder_unread();
         self.by = slots
             .iter()
-            .map(|slot| (*slot, unread_in(state, *slot)))
+            .map(|slot| (*slot, unread_in(state, &folders, *slot)))
             .collect();
     }
 
@@ -73,14 +74,12 @@ impl Counts {
     }
 }
 
-fn unread_in(state: &State, slot: Slot) -> usize {
+fn unread_in(state: &State, folders: &[(u32, usize)], slot: Slot) -> usize {
     match slot {
         Slot::Focused => state.unread_in(ChatTab::Focused),
         Slot::Other => state.unread_in(ChatTab::Other),
         Slot::MediaBox => official(state).filter(|c| c.has_unread()).count(),
-        Slot::Folder(id) => state.arrangement().folder(id).map_or(0, |f| {
-            state.matching(&f.rules).filter(|c| c.has_unread()).count()
-        }),
+        Slot::Folder(id) => folders.iter().find(|f| f.0 == id).map_or(0, |f| f.1),
     }
 }
 

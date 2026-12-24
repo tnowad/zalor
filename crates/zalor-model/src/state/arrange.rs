@@ -24,6 +24,19 @@ pub struct DueSnooze {
 
 zalo_redact::redacted_debug!(struct DueSnooze { at });
 
+/// Whether a folder with `rules` takes `c`; `labelled` are the chats of its labels.
+fn takes(rules: &FolderRules, labelled: &HashSet<&ConvId>, c: &Conversation) -> bool {
+    let by_any = !rules.labels.is_empty() || rules.kind != ChatKind::Any;
+    let by_rule = by_any
+        && (rules.labels.is_empty() || labelled.contains(&c.id))
+        && match rules.kind {
+            ChatKind::Any => true,
+            ChatKind::People => !c.is_group() && c.special == SpecialChat::None,
+            ChatKind::Groups => c.is_group(),
+        };
+    by_rule || rules.chats.contains(&c.id)
+}
+
 impl State {
     pub fn arrangement(&self) -> &Arrangement {
         &self.arrangement
@@ -270,26 +283,37 @@ impl State {
         &'a self,
         rules: &'a FolderRules,
     ) -> impl Iterator<Item = &'a Conversation> + 'a {
-        // Once, not a search of every label's list for every chat.
-        let labelled: HashSet<&ConvId> = self
-            .labels()
+        let labelled = self.labelled(rules);
+        self.conversations()
+            .filter(move |c| takes(rules, &labelled, c) && self.counts_unread(&c.id))
+    }
+
+    /// How many unread chats each folder has, in the order of the folders: what
+    /// [`Self::matching`] would give, but looking at the unread chats only, once. The tabs ask
+    /// after every change.
+    pub fn folder_unread(&self) -> Vec<(u32, usize)> {
+        let folders = &self.arrangement.folders;
+        let labelled: Vec<_> = folders.iter().map(|f| self.labelled(&f.rules)).collect();
+        let mut counts: Vec<(u32, usize)> = folders.iter().map(|f| (f.id, 0)).collect();
+        for c in self.conversations.values() {
+            if !c.has_unread() || !self.counts_unread(&c.id) {
+                continue;
+            }
+            for (at, folder) in folders.iter().enumerate() {
+                counts[at].1 += usize::from(takes(&folder.rules, &labelled[at], c));
+            }
+        }
+        counts
+    }
+
+    /// The chats of the labels of `rules`: once, not a search of every label's list for every
+    /// chat.
+    fn labelled<'a>(&'a self, rules: &FolderRules) -> HashSet<&'a ConvId> {
+        self.labels()
             .iter()
             .filter(|l| rules.labels.contains(&l.id))
             .flat_map(|l| &l.conversations)
-            .collect();
-        let by_any = !rules.labels.is_empty() || rules.kind != ChatKind::Any;
-        self.conversations().filter(move |c| {
-            let by_rule = by_any
-                && (rules.labels.is_empty() || labelled.contains(&c.id))
-                && match rules.kind {
-                    ChatKind::Any => true,
-                    ChatKind::People => !c.is_group() && c.special == SpecialChat::None,
-                    ChatKind::Groups => c.is_group(),
-                };
-            (by_rule || rules.chats.contains(&c.id))
-                && !self.is_hidden(&c.id)
-                && !self.is_set_aside(&c.id)
-        })
+            .collect()
     }
 
     /// Whether the newest message of `c` is someone else's: nothing was sent since. Official
