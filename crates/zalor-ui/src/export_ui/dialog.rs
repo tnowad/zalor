@@ -22,7 +22,7 @@ use crate::components::dialog::{Choice, ConfirmDialog};
 use crate::components::radio::Radio;
 use crate::components::scroll::finger_scroll;
 use crate::components::text_field::TextField;
-use crate::i18n::{language, t, tf};
+use crate::i18n::{language, t, t_dyn, tf};
 use crate::model::ModelCore;
 use crate::theme;
 use crate::tokens::{space, text};
@@ -94,21 +94,41 @@ impl Form {
             .all(|d| d.trim().is_empty() || parse_date(d, false, None).is_some())
     }
 
-    /// Whether the export may start.
-    pub(super) fn ready(&self, state: &State) -> bool {
+    /// Why the export may not start: the key of the line said next to the button.
+    pub(super) fn blocked(&self, state: &State) -> Option<&'static str> {
         let f = self.formats;
-        !self.selected.is_empty()
-            && !state.hidden_withheld()
-            && (f.html || f.text || f.json)
-            && self.dates_ok()
-            && (!self.needs_pin(state) || state.is_hidden_pin(&self.pin))
-            && (!self.warns_encrypted(state) || self.unencrypted_ok)
+        if state.hidden_withheld() {
+            Some("export.hidden_unknown")
+        } else if self.selected.is_empty() {
+            Some("export.need_chat")
+        } else if !(f.html || f.text || f.json) {
+            Some("export.need_format")
+        } else if !self.dates_ok() {
+            Some("export.bad_date")
+        } else if self.needs_pin(state) && !state.is_hidden_pin(&self.pin) {
+            Some("export.need_pin")
+        } else if self.warns_encrypted(state) && !self.unencrypted_ok {
+            Some("export.need_e2ee_ok")
+        } else if state.sharing_read().is_none() {
+            Some("export.sharing_checking")
+        } else {
+            None
+        }
     }
 
-    fn options(&self, me: &str) -> Options {
-        let mut options = Options::new(UserId::new(me), crate::time_fmt::now().millis());
+    /// What to write for the account of `loaded`.
+    pub(super) fn options(&self, loaded: &Loaded) -> Options {
+        let mut options = Options::new(
+            UserId::new(loaded.uid.as_str()),
+            crate::time_fmt::now().millis(),
+        );
         options.formats = self.formats;
         options.include = self.include;
+        // It is not known which chats block sharing: none may give its pictures away.
+        if loaded.media_held {
+            options.include.pictures = false;
+            options.include.videos = false;
+        }
         options.initials = self.initials;
         options.from = parse_date(&self.from, false, None);
         options.to = parse_date(&self.to, true, None);
@@ -166,6 +186,8 @@ enum Stage {
 struct Dialog {
     form: Form,
     stage: Stage,
+    /// Where sharing is blocked was asked for, if it was not known.
+    asked: bool,
 }
 
 /// The export dialog of the window, if one is open.
@@ -253,7 +275,7 @@ fn prepare(
 ) -> Option<Receiver<Prepared>> {
     let (tx, rx) = mpsc::channel();
     let ctx = ctx.clone();
-    let options = form.options(&loaded.uid);
+    let options = form.options(&loaded);
     let download = form.download;
     std::thread::Builder::new()
         .name("zalor-export-prepare".into())
@@ -301,7 +323,7 @@ fn write(ctx: &Context, loaded: Loaded, form: &Form, path: PathBuf, total: u64) 
     let cancel = Arc::new(AtomicBool::new(false));
     let progress = Arc::new(Mutex::new(Progress::default()));
     let (tx, done) = mpsc::channel();
-    let options = form.options(&loaded.uid);
+    let options = form.options(&loaded);
     let target = if form.zip {
         Target::Zip {
             path,
@@ -351,6 +373,7 @@ impl ExportUi {
             self.dialog = Some(Dialog {
                 form: Form::new(chat),
                 stage: Stage::Form,
+                asked: false,
             });
         }
     }
@@ -403,13 +426,23 @@ impl ExportUi {
         let Some(dialog) = &mut self.dialog else {
             return;
         };
+        if !dialog.asked {
+            dialog.asked = true;
+            if let Some(command) = core.state_mut().request_sharing() {
+                core.dispatch_all(Some(command));
+            }
+        }
         let state = core.state();
         let choice = match &dialog.stage {
             Stage::Form | Stage::Choosing(_) => {
-                let ready = matches!(dialog.stage, Stage::Form) && dialog.form.ready(state);
+                let blocked = dialog.form.blocked(state);
+                let ready = matches!(dialog.stage, Stage::Form) && blocked.is_none();
+                // The form says it itself while there is nothing else in it.
+                let note = blocked.filter(|_| !state.hidden_withheld()).map(t_dyn);
                 let (choice, ()) =
                     ConfirmDialog::new("zalor-export", t("export.title"), t("export.start"))
                         .width(WIDTH)
+                        .note(note)
                         .enabled(ready)
                         .show(ctx, |ui| form_ui(ui, state, &mut dialog.form));
                 choice
@@ -651,6 +684,11 @@ fn form_ui(ui: &mut Ui, state: &State, form: &mut Form) {
     if state.hidden_withheld() {
         caption(ui, t("export.hidden_unknown"));
         return;
+    }
+    if state.sharing_read() == Some(false) {
+        let p = theme::palette(ui);
+        let line = RichText::new(t("export.sharing_unknown")).color(p.error);
+        ui.add(egui::Label::new(line).wrap());
     }
     if form.single.is_none() {
         chat_list(ui, state, form);

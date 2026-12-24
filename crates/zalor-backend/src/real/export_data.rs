@@ -52,7 +52,14 @@ pub fn local_file(data_dir: &Path, uid: &str, url: &str) -> Option<PathBuf> {
         .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
     download_index::load(data_dir, uid)
         .lookup(url, now)
-        .or_else(|| files::media::cached_picture_path(url))
+        .or_else(|| cached_plain(url, files::media::cached_picture_path))
+}
+
+/// The picture cache's file for `url`, unless it is of an encrypted chat: the cache holds
+/// bodies as served, so only its download, which is decrypted, counts.
+fn cached_plain(url: &str, cached: impl FnOnce(&str) -> Option<PathBuf>) -> Option<PathBuf> {
+    let plain = matches!(super::e2ee::media_target(url), Ok((_, None)));
+    plain.then(|| cached(url)).flatten()
 }
 
 /// The two above, for the app's export dialog.
@@ -72,5 +79,19 @@ pub fn local_data() -> LocalData {
                 .ok()
                 .map(|dir| dir.join("export-tmp"))
         },
+    }
+}
+
+#[cfg(test)]
+mod cached_tests {
+    use super::*;
+
+    #[test]
+    fn a_still_encrypted_cached_picture_is_not_taken_for_the_file() {
+        let cached = |_: &str| Some(PathBuf::from("cached"));
+        assert!(cached_plain("https://f.zadn.vn/a.jpg", cached).is_some());
+        let key = "A".repeat(43);
+        let url = format!("https://f.zadn.vn/a.jpg?e2esession={key}");
+        assert!(cached_plain(&url, cached).is_none());
     }
 }

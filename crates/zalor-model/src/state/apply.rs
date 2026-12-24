@@ -383,6 +383,7 @@ impl State {
         self.todo.clear();
         self.vanish.clear();
         self.sharing_blocked.clear();
+        self.sharing_read = None;
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;

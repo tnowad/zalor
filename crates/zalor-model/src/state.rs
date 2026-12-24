@@ -252,6 +252,8 @@ pub struct State {
     vanish: crate::vanish::Vanish,
     /// The conversations with block sharing on ([`crate::sharing`]).
     sharing_blocked: std::collections::HashSet<ConvId>,
+    /// Whether that list was read (`Some(true)`), could not be, or has not answered yet.
+    sharing_read: Option<bool>,
     /// Important / urgent marks ([`crate::urgency`]).
     urgency: crate::urgency::Urgencies,
     /// Auto-reply rules ([`crate::auto_reply`]).

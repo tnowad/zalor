@@ -156,3 +156,35 @@ fn a_chat_that_blocks_sharing_is_protected_once_zalo_has_said() {
     assert!(l.chat(false, "2").unwrap().protected);
     assert!(!l.chat(false, "3").unwrap().protected);
 }
+
+#[test]
+fn the_chat_list_shows_no_disappearing_message() {
+    let preview = |ts: i64| {
+        Some(zalor_model::Preview {
+            sender: UserId::new("2"),
+            text: "secret".into(),
+            ts: Timestamp(ts),
+        })
+    };
+    // (the preview's time, the chat has disappearing messages on, shown)
+    for (ts, chat_timed, shown) in [
+        // Message 3 disappears, message 2 does not.
+        (3_000, false, false),
+        (2_000, false, true),
+        (2_000, true, true),
+        // One the cache does not hold.
+        (9_000, false, true),
+        (9_000, true, false),
+    ] {
+        let mut s = snapshot(Some(Vec::new()));
+        s.conversations[0].last_message = preview(ts);
+        if chat_timed {
+            s.vanish.conversations = vec![(ConvId::new("u:2"), 1)];
+        }
+        let dir = std::env::temp_dir().join("zalor-cli-no-such-directory");
+        let local = Local::from_parts("100".into(), dir, Some(s));
+        let rows = crate::read::device_chats(&local).unwrap();
+        let shows = rows.iter().any(|r| r.last_message.contains("secret"));
+        assert_eq!(shows, shown, "{ts} {chat_timed}");
+    }
+}
