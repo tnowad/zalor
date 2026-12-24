@@ -1404,6 +1404,7 @@ applock.row = Zalo Lock
 applock.row_hint = Lock screen with {key} + L, when you are not using a computer.
 applock.with_screen = Lock zalor with the screen
 applock.with_screen_hint = When your desktop locks the screen, zalor locks too (once a passcode is set).
+applock.notices_stay = Notifications already shown stay in the system notification list when zalor locks. Clear them there, or turn off message previews.
 applock.on = Lock on
 applock.off = Lock off
 applock.damaged_title = zalor cannot check your passcode

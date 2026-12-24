@@ -1404,6 +1404,7 @@ applock.row = Khóa màn hình Zalo
 applock.row_hint = Khóa màn hình Zalo của bạn bằng {key} + L, khi bạn không sử dụng máy tính.
 applock.with_screen = Khóa zalor cùng màn hình
 applock.with_screen_hint = Khi máy tính khóa màn hình, zalor cũng khóa theo (khi đã đặt mã khóa).
+applock.notices_stay = Thông báo đã hiện vẫn còn trong danh sách thông báo của hệ thống khi zalor khóa. Hãy xóa chúng ở đó, hoặc tắt xem trước tin nhắn.
 applock.on = Đang bật
 applock.off = Đã tắt
 applock.damaged_title = zalor không thể kiểm tra mã khóa
