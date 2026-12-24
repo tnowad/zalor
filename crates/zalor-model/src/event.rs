@@ -296,6 +296,11 @@ pub enum ClientEvent {
         url: String,
         reason: String,
     },
+    /// The end of a [`Command::KeepFile`]: where the file is, `None` if it could not be had.
+    FileKept {
+        url: String,
+        path: Option<String>,
+    },
     /// Files of earlier sessions that are still on this computer (url, path), sent after
     /// signing in.
     FilesOnDevice {
@@ -567,6 +572,8 @@ zalo_redact::redacted_debug!(
         NoticeUpdated,
         FileDownloaded,
         FileFailed,
+        FileKept,
+        FileKept,
         FilesOnDevice,
         FileProgress,
         MediaProgress,

@@ -8125,6 +8125,7 @@ dependencies = [
  "xcap",
  "zalo-redact",
  "zalor-audio",
+ "zalor-export",
  "zalor-model",
  "zalor-video",
 ]

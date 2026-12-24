@@ -68,10 +68,9 @@ pub trait Words {
 }
 
 /// Every key [`Words::word`] is asked for.
-pub const KEYS: [&str; 17] = [
+pub const KEYS: [&str; 16] = [
     "export.you",
     "export.someone",
-    "export.reply_to",
     "export.reactions",
     "export.exported_on",
     "export.messages",

@@ -166,6 +166,8 @@ pub struct UiApp {
     card_actions: crate::card_actions::CardActions,
     qr_scan: crate::qr_scan::QrScan,
     catalog_ui: crate::catalog_ui::CatalogUi,
+    #[cfg(not(target_arch = "wasm32"))]
+    export: crate::export_ui::ExportUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -320,6 +322,8 @@ impl UiApp {
             card_actions: crate::card_actions::CardActions::default(),
             qr_scan: crate::qr_scan::QrScan::default(),
             catalog_ui: crate::catalog_ui::CatalogUi::default(),
+            #[cfg(not(target_arch = "wasm32"))]
+            export: crate::export_ui::ExportUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),

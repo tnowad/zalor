@@ -55,6 +55,8 @@ pub enum DialogAction {
     CancelSync,
     DismissSync,
     Backup(BackupRequest),
+    /// Close the settings and open "Export chat".
+    Export,
     /// A storage job (scan, clear cache, delete chat data, remove other accounts' data).
     Storage(crate::StorageJob),
     /// Ask for the privacy settings (the page is open and they are not loaded).
