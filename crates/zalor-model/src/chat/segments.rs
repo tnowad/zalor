@@ -224,6 +224,16 @@ impl SegmentLog {
         self.convs.remove(conv);
     }
 
+    /// Puts the row of `conv` back to what it was.
+    pub(crate) fn set(&mut self, conv: &ConvId, segment: Option<CloudSegment>) {
+        match segment {
+            Some(segment) => {
+                self.convs.insert(conv.clone(), segment);
+            }
+            None => self.forget(conv),
+        }
+    }
+
     /// Keeps only the conversations `keep` accepts (a restored cache of unknown chats).
     pub fn retain(&mut self, mut keep: impl FnMut(&ConvId) -> bool) {
         self.convs.retain(|c, _| keep(c));

@@ -11,6 +11,7 @@
 
 use crate::i18n::{t, tf};
 use crate::time_fmt::{Duration, Instant};
+use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::mpsc::{Receiver, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
@@ -200,8 +201,13 @@ impl ModelCore {
     /// time) for a new message from someone else.
     pub fn apply(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
         let pending = match &event {
+            // A panic here costs the notification, not the message.
             ClientEvent::MessageReceived { conv, message } => {
-                PendingNotice::check(&self.state, conv, message)
+                catch_unwind(AssertUnwindSafe(|| {
+                    PendingNotice::check(&self.state, conv, message)
+                }))
+                .ok()
+                .flatten()
             }
             _ => None,
         };
@@ -243,7 +249,12 @@ impl ModelCore {
         let extra = self.extra_notice(&event);
         let ringing = self.ringing_call_id();
         self.collect_call_notice(&event, ringing);
+        #[cfg(test)]
+        let seam =
+            matches!(&event, ClientEvent::Error { message } if message == zalor_model::PANIC_SEAM);
         let follow_ups = self.state.apply(event);
+        #[cfg(test)]
+        assert!(!seam, "the panic a test asked for");
         if let Some((conv, known)) = target {
             log::debug!(
                 "applied messages for {conv} (in the chat list before: {known}): {} in its log, \
@@ -256,7 +267,7 @@ impl ModelCore {
         }
         self.dispatch_all(follow_ups);
         pending
-            .map(|p| p.finish(&self.state))
+            .and_then(|p| catch_unwind(AssertUnwindSafe(|| p.finish(&self.state))).ok())
             .or(extra)
             .map(|notice| (notice, self.status()))
     }
@@ -460,6 +471,17 @@ impl ModelCore {
         sent
     }
 
+    /// [`Self::apply`] for the queue of events: a panic costs that event, not the model. The
+    /// model is locked and stays usable, and a message that panics is undone and set aside by
+    /// the state itself ([`State::take_rejected`]).
+    fn apply_caught(&mut self, event: ClientEvent) -> Option<(MessageNotice, ShellStatus)> {
+        catch_unwind(AssertUnwindSafe(|| self.apply(event))).unwrap_or_else(|_| {
+            log::warn!("an event could not be applied");
+            self.state.repair();
+            None
+        })
+    }
+
     /// Applies `first` and then queued events until the batch cap or an empty queue.
     fn apply_batch(
         &mut self,
@@ -475,7 +497,7 @@ impl ModelCore {
         let cap = self.max_events_per_batch.max(1);
         if let Some(event) = first {
             pump.applied += 1;
-            notices.extend(self.apply(event));
+            notices.extend(self.apply_caught(event));
         }
         // Also bounded in time: a burst of heavy events (history pages during a sync) must not
         // hold the lock the UI draws under for longer than a frame's slice.
@@ -484,7 +506,7 @@ impl ModelCore {
             match events.try_recv() {
                 Ok(event) => {
                     pump.applied += 1;
-                    notices.extend(self.apply(event));
+                    notices.extend(self.apply_caught(event));
                 }
                 Err(TryRecvError::Empty) => return pump,
                 Err(TryRecvError::Disconnected) => {
@@ -631,6 +653,48 @@ mod tests {
 
     use super::*;
     use crate::wiring::event_channel;
+
+    /// A panic while the model is locked leaves it unlocked and usable, undoes what the
+    /// message had changed, and the events behind it are applied.
+    #[test]
+    fn a_panic_under_the_lock_costs_one_event() {
+        let (shared, _commands) = model(100);
+        let (tx, rx) = event_channel();
+        let message = |id: &str, text: &str| ClientEvent::MessageReceived {
+            conv: ConvId::new("a"),
+            message: IncomingMessage {
+                server_id: MsgId::new(id),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_000),
+                body: MessageBody::Text(text.into()),
+                reactions: zalor_model::Reactions::default(),
+            },
+        };
+        tx.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("me"),
+            display_name: "Me".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        tx.send(message("1", "hi"));
+        // Halfway through: the row already counts it.
+        tx.send(message("2", zalor_model::PANIC_SEAM));
+        // Outside the message's own guard, after the state took the event.
+        tx.send(ClientEvent::Error {
+            message: zalor_model::PANIC_SEAM.into(),
+        });
+        tx.send(message("3", "again"));
+        let mut notices = Vec::new();
+        let pump = shared.pump(&rx, &mut notices);
+        assert_eq!(pump.applied, 5);
+        assert!(!shared.0.is_poisoned());
+        let mut core = shared.lock();
+        let held = core.state().messages(&ConvId::new("a")).unwrap().len();
+        assert_eq!(held, 2);
+        assert_eq!(core.state().conversations().next().unwrap().unread, 2);
+        assert_eq!(core.state_mut().take_rejected().len(), 1);
+    }
 
     fn model(cap: usize) -> (SharedModel, mpsc::Receiver<Command>) {
         let (tx, rx) = mpsc::channel();
