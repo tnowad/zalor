@@ -109,7 +109,11 @@ impl UiApp {
             video: core.video(),
         };
         for action in dialogs::show(ui.ctx(), &mut self.dialog, core.state(), &mut extra) {
-            if let DialogAction::Backup(request) = action {
+            if matches!(action, DialogAction::Export) {
+                self.dialog = None;
+                #[cfg(not(target_arch = "wasm32"))]
+                self.export.open(None);
+            } else if let DialogAction::Backup(request) = action {
                 if let Some(desktop) = &mut self.desktop {
                     desktop.hooks.backup_request(request);
                     self.backup_status.busy = true;
@@ -181,6 +185,8 @@ impl UiApp {
             None => {}
         }
         self.catalog_ui.show(&ctx, core);
+        #[cfg(not(target_arch = "wasm32"))]
+        self.export.show(&ctx, core, &self.app_prefs.files);
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core
@@ -486,6 +492,11 @@ impl UiApp {
         crate::composer::outbox_without_chat(ui, core);
         let mutes = self.info.take_mutes();
         self.apply_mutes(mutes);
+        #[cfg(not(target_arch = "wasm32"))]
+        if let Some(conv) = self.info.take_export() {
+            self.info_drawer = false;
+            self.export.open(Some(conv));
+        }
         if self.info.take_add_members()
             && let Some(conv) = core.state().active().cloned()
         {

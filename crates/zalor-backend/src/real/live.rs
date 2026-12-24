@@ -12,8 +12,28 @@ use zalo_realtime::ChatMessage;
 
 impl<T: Transport + 'static> Live<T> {
     pub(in crate::real) fn emit(&self, event: ClientEvent) {
+        // The synced history outlives the model's copy: what was taken back or deleted must
+        // not come back from it, in the app or in an export. Done before the model hears.
+        match &event {
+            ClientEvent::MessageRecalled { conv, msg } => self.retract_stored(conv, msg, true),
+            ClientEvent::MessageDeleted { conv, msg } => self.retract_stored(conv, msg, false),
+            _ => {}
+        }
         if self.outbox.observe(&event, &self.events, &self.fence) {
             self.fence.send(|| emit_to(&self.events, event));
+        }
+    }
+
+    fn retract_stored(&self, conv: &ConvId, msg: &MsgId, recalled: bool) {
+        let (Some(store), Some((kind, id))) = (self.history_store(), map::parse_conv(conv)) else {
+            return;
+        };
+        let group = kind == ThreadKind::Group;
+        if let Some(Err(e)) = self
+            .fence
+            .write(|| store.retract(group, id, msg.as_str(), recalled))
+        {
+            log::warn!("cannot take a message out of the synced history: {e}");
         }
     }
 

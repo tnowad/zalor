@@ -147,6 +147,10 @@ impl<P: Platform> Runner<P> {
             }
             Command::OpenFile { url, name } => self.download(live, url, name, true),
             Command::SaveFile { url, name } => self.download(live, url, name, false),
+            Command::KeepFile { url, name } => match live {
+                Some(live) => files::autodl::keep(&live, url, name),
+                None => self.emit(ClientEvent::FileKept { url, path: None }),
+            },
             c @ (Command::React { .. }
             | Command::LoadPins { .. }
             | Command::Pin { .. }
@@ -233,6 +237,12 @@ impl<P: Platform> Runner<P> {
                 if let Some(live) = live {
                     e2ee::off::command(live, conv);
                 }
+            }
+            // Asked while a stored session is still signing in: the dialog that waits is told.
+            Command::Vanish(zalor_model::vanish::VanishCommand::LoadSharing) if live.is_none() => {
+                self.emit(ClientEvent::Sharing(
+                    zalor_model::sharing::SharingEvent::Failed,
+                ));
             }
             Command::Vanish(c) => match live {
                 Some(live) => vanish::command(live, c),

@@ -12,6 +12,37 @@ pub const EXIT_SESSION_EXPIRED: u8 = 3;
 /// Exit code of every other failure.
 pub const EXIT_FAILURE: u8 = 1;
 
+pub const EXIT_NOT_LOGGED_IN: u8 = 4;
+pub const EXIT_NOT_FOUND: u8 = 5;
+pub const EXIT_OFFLINE: u8 = 6;
+pub const EXIT_HIDDEN: u8 = 7;
+pub const EXIT_CANCELLED: u8 = 130;
+
+/// A failure with its own exit code ([`crate::cli::EXIT_HELP`]).
+#[derive(Debug)]
+pub struct Failure {
+    pub code: u8,
+    pub message: String,
+}
+
+impl Failure {
+    pub fn err(code: u8, message: impl Into<String>) -> anyhow::Error {
+        Self {
+            code,
+            message: message.into(),
+        }
+        .into()
+    }
+}
+
+impl std::fmt::Display for Failure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for Failure {}
+
 /// What is printed when the session expired.
 pub const SESSION_EXPIRED_MESSAGE: &str = "Session expired — run `zalor login`";
 
@@ -41,6 +72,8 @@ pub fn is_session_expired(error: &anyhow::Error) -> bool {
 pub fn describe(error: &anyhow::Error) -> (String, u8) {
     if is_session_expired(error) {
         (SESSION_EXPIRED_MESSAGE.to_owned(), EXIT_SESSION_EXPIRED)
+    } else if let Some(f) = error.downcast_ref::<Failure>() {
+        (f.message.clone(), f.code)
     } else {
         (format!("Error: {error:?}"), EXIT_FAILURE)
     }

@@ -191,6 +191,7 @@ impl State {
             | ClientEvent::FileDownloaded { .. }
             | ClientEvent::FilesOnDevice { .. }
             | ClientEvent::FileFailed { .. }) => self.apply_media(event),
+            ClientEvent::FileKept { url, path } => self.file_kept(url, path),
             event @ (ClientEvent::FileProgress { .. }
             | ClientEvent::MediaProgress { .. }
             | ClientEvent::FileCancelled { .. }) => self.apply_transfer(event),
@@ -363,6 +364,7 @@ impl State {
         self.todo.clear();
         self.vanish.clear();
         self.sharing_blocked.clear();
+        self.sharing_read = None;
         self.urgency = crate::urgency::Urgencies::default();
         self.my_profile.clear();
         self.active = None;

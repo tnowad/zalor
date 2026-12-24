@@ -184,6 +184,8 @@ pub struct State {
     expired: HashSet<String>,
     voice_texts: HashMap<String, crate::voice_text::VoiceText>,
     voice_text_rev: u64,
+    /// URLs [`Command::KeepFile`] could not get.
+    keep_failed: HashSet<String>,
     /// Bytes received so far of the files and pictures downloading ([`crate::transfer`]).
     transfers: HashMap<String, crate::transfer::Transfer>,
     /// URLs whose download the user cancelled, until they start it again.
@@ -246,6 +248,8 @@ pub struct State {
     vanish: crate::vanish::Vanish,
     /// The conversations with block sharing on ([`crate::sharing`]).
     sharing_blocked: std::collections::HashSet<ConvId>,
+    /// Whether that list was read (`Some(true)`), could not be, or has not answered yet.
+    sharing_read: Option<bool>,
     /// Important / urgent marks ([`crate::urgency`]).
     urgency: crate::urgency::Urgencies,
     /// Auto-reply rules ([`crate::auto_reply`]).
