@@ -142,7 +142,7 @@ pub(super) fn serve_until(
         let Ok(Some(f)) = frame else {
             continue;
         };
-        others.frames.push(f.payload.to_vec());
+        others.frames.push(f.payload.clone());
         let v: Value = serde_json::from_slice(&f.payload).unwrap_or_default();
         let data = match f.cmd {
             541 => {

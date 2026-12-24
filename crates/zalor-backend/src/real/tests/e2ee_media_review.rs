@@ -312,7 +312,7 @@ fn trying_again_does_not_turn_a_chat_on_again() {
 /// it would have been on arrival.
 #[test]
 fn a_revealed_message_keeps_the_not_encrypted_mark() {
-    let (mut h, mut conn, mut others) = group_of_three();
+    let (mut h, conn, mut others) = group_of_three();
     let to_pc = Address::new(UID, 2);
     let store = others.get("u4");
     store.reset_own_sender_key("g1", "u4", 0);
