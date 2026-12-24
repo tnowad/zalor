@@ -19,6 +19,7 @@
 mod autostart;
 mod backup;
 mod backup_crypt;
+mod backup_scope;
 mod call_media;
 mod dbus_extras;
 mod desktop;
@@ -163,6 +164,41 @@ fn start_session_watchers(
     network::spawn(nudge(model));
 }
 
+/// Gives what earlier versions stored for every account together to its owner, or sets it
+/// aside.
+fn migrate_account_data(config: Option<&std::path::Path>) {
+    let Ok(data) = zalo_client::session::data_dir() else {
+        return;
+    };
+    let mut known = zalo_client::accounts::known_accounts(&data);
+    if let Some(config) = config {
+        let file = config.join(settings::FILE_NAME);
+        known.extend(zalor_ui::account_prefs::accounts_named(config, &file));
+    }
+    // The imported history of earlier versions can say whose it is.
+    known.extend(
+        backup::load_history(&backup::history_path(&data))
+            .ok()
+            .and_then(|history| history.owner()),
+    );
+    if let Err(e) =
+        zalo_client::accounts::remember_accounts(&data, known.iter().map(String::as_str))
+    {
+        log::warn!("cannot note the accounts: {e}");
+        // Without the note an account could be forgotten: nothing is given away now.
+        return;
+    }
+    if let Err(e) = zalor_ui::attach::store::PrefsStore::locate().migrate() {
+        log::warn!("cannot move the saved bank accounts: {e}");
+    }
+    if let Some(config) = config
+        && let Err(e) =
+            zalor_ui::account_prefs::migrate(config, &config.join(settings::FILE_NAME), &known)
+    {
+        log::warn!("cannot move the accounts' settings: {e}");
+    }
+}
+
 #[expect(clippy::too_many_lines, reason = "the bootstrap, step by step")]
 fn main() -> ExitCode {
     logging::init();
@@ -242,6 +278,10 @@ fn main() -> ExitCode {
     }
 
     let config_dir = dirs.as_ref().map(|d| d.config.clone());
+    if !fake {
+        // Before the client: its start removes what earlier sign-outs left, traces included.
+        migrate_account_data(dirs.as_ref().map(|d| d.config.as_path()));
+    }
     let loaded = config_dir
         .as_deref()
         .map(settings::load)
@@ -319,7 +359,21 @@ fn main() -> ExitCode {
     }
     // Before the model thread starts: nothing the backend reports can come first.
     let cache_saver = if fake { None } else { start_cache(&model) };
+    // The cached account's own mutes hold for notifications before the first frame.
+    let cached = model
+        .lock()
+        .state()
+        .account()
+        .map(|a| a.user_id.as_str().to_owned());
+    if let Some(uid) = cached {
+        settings.update(|s| {
+            let mut prefs = s.app_prefs();
+            prefs.switch_account(Some(&uid));
+            s.set_app_prefs(&prefs);
+        });
+    }
     let data_dir = zalo_client::session::data_dir().ok();
+    let storage_config = config_dir.clone();
     let backups = backup::BackupRunner::new(
         model.clone(),
         backup::Dirs {
@@ -353,7 +407,8 @@ fn main() -> ExitCode {
     if let Some(system) = system {
         integration = integration.with_system(system);
     }
-    if let Some(dirs) = storage::Dirs::system() {
+    if let Some(mut dirs) = storage::Dirs::system() {
+        dirs.config = storage_config;
         integration = integration.with_storage(storage::StorageRunner::new(dirs, waker.clone()));
     }
     if let Some(guard) = start_guard {

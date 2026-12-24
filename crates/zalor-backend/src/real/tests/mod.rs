@@ -213,6 +213,10 @@ impl Platform for TestPlatform {
         QrOptions {
             poll_delay: Duration::from_millis(1),
             server_hints: device.server_hints,
+            // Used only where the server turns device linking on.
+            trust_store: Some(Arc::new(zalo_client::login::trust::TrustStore::open(
+                self.sync_root.join("trust.json"),
+            ))),
             ..QrOptions::default()
         }
     }
@@ -623,6 +627,7 @@ mod message_actions;
 mod password_login;
 mod profile_social;
 mod reactions;
+mod relink;
 mod row_sync;
 mod sign_out;
 mod startup;

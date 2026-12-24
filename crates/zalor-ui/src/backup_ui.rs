@@ -19,6 +19,8 @@ pub enum BackupRequest {
     Restore { path: PathBuf, password: Password },
     /// The imported history that names no account is the signed-in one's.
     ClaimHistory,
+    /// Delete the imported history that names no account.
+    DeleteUnownedHistory,
 }
 
 /// The password of an archive; empty for none. Never printed.
@@ -41,6 +43,7 @@ zalo_redact::redacted_debug!(
         Export,
         Restore,
         ClaimHistory,
+        DeleteUnownedHistory,
     }
 );
 
@@ -54,8 +57,10 @@ pub enum BackupOutcome {
     },
     /// The archive was written.
     Exported,
+    /// The history without an owner was deleted.
+    Deleted,
     /// The archive was restored; zalor must restart to use it.
-    Restored,
+    Restored(LeftOut),
     /// The archive has a password and none or a wrong one was given.
     WrongPassword,
     /// The backup is not a ZDB4.0 file, or the key is wrong.
@@ -66,11 +71,23 @@ pub enum BackupOutcome {
     Failed(String),
 }
 
+/// What a restore did not take from the archive: it is for the signed-in account only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// How many other accounts had data in it.
+    pub other_accounts: usize,
+    /// Imported messages in it name no account: they were set aside.
+    pub history_aside: bool,
+    /// Its mutes, quick contacts and the like name no account: they were left.
+    pub account_settings: bool,
+}
+
 zalo_redact::redacted_debug!(
     enum BackupOutcome {
         WrongPassword,
         Imported,
         Exported,
+        Deleted,
         Restored,
         WrongKeyOrFile,
         NothingFound,

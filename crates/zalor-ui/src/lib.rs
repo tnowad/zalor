@@ -10,6 +10,7 @@
 //! (`[patch.crates-io]`), for its Vietnamese IME patches and its windowless root, which is what
 //! lets the window close to the tray on Wayland.
 
+pub mod account_prefs;
 mod account_security_ui;
 mod activation;
 #[cfg(target_os = "android")]
@@ -112,6 +113,7 @@ mod my_profile_ui;
 mod new_group;
 mod noti_center;
 pub mod notify_rules;
+mod ownerless;
 mod password_ui;
 #[cfg(test)]
 mod perf_tests;
@@ -124,6 +126,7 @@ mod presence;
 mod privacy_ui;
 #[cfg(test)]
 mod privacy_ui_tests;
+mod private_file;
 mod profile_media_ui;
 mod qr;
 mod qr_scan;
@@ -194,11 +197,12 @@ mod window_state;
 mod wiring;
 pub mod zalo_icons;
 
+pub use account_prefs::AccountPrefs;
 #[cfg(target_os = "android")]
 pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
-pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
+pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;

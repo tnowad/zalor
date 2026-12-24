@@ -6,10 +6,12 @@
 //! [`crate::DesktopHooks::app_prefs_changed`]. This module has no egui types besides the theme
 //! conversion, so the app's notification logic can use the same types.
 
+use std::collections::BTreeMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
+use crate::account_prefs::AccountPrefs;
 use crate::i18n::Lang;
 use crate::mute::MuteList;
 
@@ -230,6 +232,16 @@ pub struct AppPrefs {
     pub quick_reaction: String,
     /// The react button on a message bubble.
     pub react_button: bool,
+    /// Whose `mutes`, `mute_exceptions`, `muted_callers`, `favorites`, `translate_allowed` and
+    /// `mutes_synced` above are: the signed-in account. `None`, with all of them empty, while
+    /// nobody is signed in ([`Self::switch_account`]).
+    pub account: Option<String>,
+    /// [`AccountPrefs::unowned_declined`] of [`Self::account`].
+    pub unowned_declined: String,
+    /// The same for every other account (without [`Self::account`]).
+    pub accounts: Arc<BTreeMap<String, AccountPrefs>>,
+    /// What an earlier version kept without saying whose it is.
+    pub unowned: Option<Arc<AccountPrefs>>,
 }
 
 /// Where the login secrets are, for the Settings status line.
@@ -278,6 +290,10 @@ impl Default for AppPrefs {
             keyring: false,
             quick_reaction: String::new(),
             react_button: true,
+            account: None,
+            unowned_declined: String::new(),
+            accounts: Arc::default(),
+            unowned: None,
             login_storage: LoginStorage::default(),
             app_lock: Arc::default(),
             files: zalor_model::storage::FilePrefs::default(),
@@ -286,6 +302,87 @@ impl Default for AppPrefs {
 }
 
 impl AppPrefs {
+    /// The preferences of [`Self::account`], as shown.
+    fn view(&self) -> AccountPrefs {
+        AccountPrefs {
+            mutes: (*self.mutes).clone(),
+            mute_exceptions: (*self.mute_exceptions).clone(),
+            muted_callers: (*self.muted_callers).clone(),
+            favorites: (*self.favorites).clone(),
+            translate_allowed: (*self.translate_allowed).clone(),
+            mutes_synced: self.mutes_synced,
+            unowned_declined: self.unowned_declined.clone(),
+        }
+    }
+
+    fn set_view(&mut self, prefs: AccountPrefs) {
+        self.mutes = Arc::new(prefs.mutes);
+        self.mute_exceptions = Arc::new(prefs.mute_exceptions);
+        self.muted_callers = Arc::new(prefs.muted_callers);
+        self.favorites = Arc::new(prefs.favorites);
+        self.translate_allowed = Arc::new(prefs.translate_allowed);
+        self.mutes_synced = prefs.mutes_synced;
+        self.unowned_declined = prefs.unowned_declined;
+    }
+
+    /// Puts the account's own preferences away and shows those of `account`, the one signed in
+    /// now. Returns whether it was another.
+    pub fn switch_account(&mut self, account: Option<&str>) -> bool {
+        if self.account.as_deref() == account {
+            return false;
+        }
+        if self.account.is_some() {
+            self.accounts = Arc::new(self.all_accounts());
+        }
+        let next = account.and_then(|uid| Arc::make_mut(&mut self.accounts).remove(uid));
+        self.set_view(next.unwrap_or_default());
+        self.account = account.map(str::to_owned);
+        true
+    }
+
+    /// Every account's preferences, the shown one's included.
+    pub fn all_accounts(&self) -> BTreeMap<String, AccountPrefs> {
+        let mut all = (*self.accounts).clone();
+        if let Some(uid) = &self.account {
+            all.insert(uid.clone(), self.view());
+        }
+        all
+    }
+
+    /// Drops the preferences of every account but the signed-in one ("Remove other accounts'
+    /// data"). Whether a sync was suggested to them goes too; a passcode stays with its login.
+    pub fn forget_other_accounts(&mut self) {
+        self.accounts = Arc::default();
+        let account = self.account.clone();
+        Arc::make_mut(&mut self.sync_handled).retain(|uid| Some(uid) == account.as_ref());
+    }
+
+    /// Replaces the preferences of `uid` (a restore).
+    pub fn put_account(&mut self, uid: &str, prefs: AccountPrefs) {
+        if self.account.as_deref() == Some(uid) {
+            self.set_view(prefs);
+        } else {
+            Arc::make_mut(&mut self.accounts).insert(uid.to_owned(), prefs);
+        }
+    }
+
+    /// Whether quick contacts or call exceptions wait for their owner.
+    pub fn claimable(&self) -> bool {
+        self.account.is_some() && self.unowned.as_ref().is_some_and(|u| u.claimable())
+    }
+
+    /// The user says what waits is the signed-in account's ([`crate::account_prefs::claim`]).
+    pub fn claim_unowned(&mut self) {
+        if !self.claimable() {
+            return;
+        }
+        let mut view = self.view();
+        if let Some(unowned) = &mut self.unowned {
+            crate::account_prefs::claim(&mut view, Arc::make_mut(unowned));
+        }
+        self.set_view(view);
+    }
+
     /// The language to show: the chosen one, else the system's.
     pub fn effective_language(&self) -> Lang {
         self.language.unwrap_or_else(crate::i18n::detect_system)

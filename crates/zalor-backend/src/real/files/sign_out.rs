@@ -253,6 +253,9 @@ pub(in crate::real) fn owe<P: Platform>(platform: &P, uid: &str) {
     let Ok(root) = platform.sync_root() else {
         return;
     };
+    if let Err(e) = zalo_client::accounts::remember_accounts(&root, [uid]) {
+        log::warn!("cannot note the account: {e}");
+    }
     if let Err(e) = note_signed_out(&root, uid) {
         log::warn!("cannot note what is to be removed: {e}");
     }

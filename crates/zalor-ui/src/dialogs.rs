@@ -487,14 +487,17 @@ fn settings(
                 crate::settings_ui::shortcuts_page(body, extra.prefs, extra.page);
             }
             Page::Calls => crate::call_devices_ui::calls_page(body, &mut extra.page.calls),
-            Page::Storage => crate::storage_ui::storage_page(
-                body,
-                extra.prefs,
-                extra.storage,
-                state,
-                &mut extra.page.storage,
-                actions,
-            ),
+            Page::Storage => {
+                crate::storage_ui::storage_page(
+                    body,
+                    extra.prefs,
+                    extra.storage,
+                    state,
+                    &mut extra.page.storage,
+                    actions,
+                );
+                crate::ownerless::card(body, &mut extra.page.ownerless);
+            }
             Page::Sync => {
                 sync(body, state, extra.prefs, actions);
                 crate::settings_ui::backup(body, extra.backup, extra.page, actions);

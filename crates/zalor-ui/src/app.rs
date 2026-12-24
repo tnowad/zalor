@@ -6,6 +6,7 @@
 //! status to the desktop hooks on every pass, with or without a window.
 
 use crate::clock::Instant;
+use crate::ownerless::{self, Ownerless};
 use std::sync::Arc;
 
 use egui::{Color32, Ui, Vec2, ViewportBuilder, ViewportCommand, ViewportId};
@@ -229,6 +230,12 @@ pub struct UiApp {
     launches: Vec<LaunchIntent>,
     /// The signed-in account of the last frame: what was shared to it does not outlive it.
     account: Option<String>,
+    /// The latest account to be signed in, kept while nobody is: another one gets none of what
+    /// this window holds for it ([`UiApp::forget_previous_account`]).
+    last_account: Option<String>,
+    /// The question about data without an owner was closed unanswered: not asked again in this
+    /// run.
+    ownerless_later: bool,
     /// Since when files to send have waited with nobody signed in.
     send_files_since: Option<i64>,
     /// A conversation a notification asked for, held while it cannot be opened: the app lock is
@@ -326,6 +333,8 @@ impl UiApp {
             dialog: None,
             launches: Vec::new(),
             account: None,
+            last_account: None,
+            ownerless_later: false,
             send_files_since: None,
             held_open: None,
             send_to: None,
@@ -538,7 +547,14 @@ impl UiApp {
             let mut core = model.lock();
             core.set_presence(self.lifecycle.visible(), self.lifecycle.focused());
             let now = time_fmt::now().millis();
-            self.sync_mutes(&mut core, now);
+            let account = core
+                .state()
+                .account()
+                .map(|a| a.user_id.as_str().to_owned());
+            self.follow_account_prefs(account.as_deref());
+            if account.is_some() {
+                self.sync_mutes(&mut core, now);
+            }
             crate::sync_suggest::record(core.state(), &mut self.app_prefs);
             let mut status = core.status();
             let (unread, top) = counted_unread(core.state(), &self.app_prefs.mutes, now);
@@ -898,16 +914,16 @@ impl UiApp {
     pub fn draw(&mut self, ui: &mut Ui) {
         let started = Instant::now();
         layout::zoom_keys(ui.ctx());
+        let model = self.model.clone();
+        let mut core = model.lock();
+        let lock_wait = started.elapsed();
+        self.follow_account(&core);
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),
             &self.app_prefs.mute_exceptions,
             self.app_prefs.notify.muted_mentions,
         );
-        let model = self.model.clone();
-        let mut core = model.lock();
-        let lock_wait = started.elapsed();
-        self.follow_account(&core);
         if self.lock_gate(ui, &mut core) {
             // A question left open behind the lock is not asked again after it.
             self.expired_logout = false;
@@ -988,6 +1004,60 @@ impl UiApp {
         self.end_frame(ui, started, lock_wait);
     }
 
+    /// What waits for an owner; `history` is whether imported messages do.
+    fn ownerless(&self, history: bool) -> Ownerless {
+        Ownerless::of(
+            self.app_prefs.unowned.as_deref(),
+            self.attach.unowned_banks(),
+            history,
+        )
+    }
+
+    /// Asks the signed-in account, once, whether what an earlier version saved is its own.
+    fn ask_ownerless(&mut self, ctx: &egui::Context, state: &State) {
+        if self.dialog.is_some()
+            || self.ownerless_later
+            || state.session_expired()
+            // It would lie over the buttons of a call.
+            || state.call().is_some()
+            || self.account.is_none()
+            || self.app_prefs.account != self.account
+        {
+            return;
+        }
+        let found = self.ownerless(false);
+        if !found.askable() || self.app_prefs.unowned_declined == found.mark() {
+            return;
+        }
+        match ownerless::ask(ctx, &found) {
+            Some(ownerless::Answer::Mine) => self.claim_ownerless(),
+            Some(ownerless::Answer::NotMine) => self.app_prefs.unowned_declined = found.mark(),
+            Some(ownerless::Answer::Later) => self.ownerless_later = true,
+            None => return,
+        }
+        ctx.request_repaint();
+    }
+
+    fn claim_ownerless(&mut self) {
+        self.attach.claim_banks();
+        self.app_prefs.claim_unowned();
+    }
+
+    fn delete_ownerless(&mut self) {
+        self.attach.delete_unowned_banks();
+        // Written over with nothing: the settings never remove a file.
+        if self.app_prefs.unowned.is_some() {
+            self.app_prefs.unowned = Some(Arc::default());
+        }
+        if self.backup_status.unowned_history
+            && let Some(desktop) = &mut self.desktop
+        {
+            desktop
+                .hooks
+                .backup_request(crate::BackupRequest::DeleteUnownedHistory);
+        }
+    }
+
     /// Over everything once the server has ended the session: log in again, or log out, which
     /// removes the account's files.
     fn expired_prompt(&mut self, ctx: &egui::Context, core: &mut ModelCore) {
@@ -1057,7 +1127,56 @@ impl UiApp {
             self.leaving = None;
             self.gated = None;
         }
+        if let Some(account) = &account
+            && self.last_account.as_ref() != Some(account)
+        {
+            if self.last_account.is_some() {
+                self.forget_previous_account();
+            }
+            self.last_account = Some(account.clone());
+        }
+        self.attach.set_account(account.as_deref());
+        self.follow_account_prefs(account.as_deref());
         self.account = account;
+    }
+
+    /// What the views hold in memory is the previous account's: unsent text and recent emoji
+    /// in the composer, searches, open forms and lists. Conversation ids repeat across
+    /// accounts (a friend or a group of both), so none of it may stay.
+    fn forget_previous_account(&mut self) {
+        self.conversation = ConversationView::default();
+        self.chat_list = ChatList::default();
+        self.contacts = ContactsView::default();
+        self.info = InfoPanel::default();
+        self.starred = StarredList::default();
+        self.my_docs = MyDocs::default();
+        self.noti = NotiCenter::default();
+        self.todo = crate::todo_ui::TodoUi::default();
+        self.auto_reply = crate::autoreply_ui::AutoReplyUi::default();
+        self.tools_ui = crate::tools_menu::ToolsUi::default();
+        self.translate_ui = crate::translate_ui::TranslateUi::default();
+        self.tools = GroupToolsUi::default();
+        self.admin = GroupAdminUi::default();
+        self.invite = GroupInviteUi::default();
+        self.card_actions = crate::card_actions::CardActions::default();
+        self.qr_scan = crate::qr_scan::QrScan::default();
+        self.catalog_ui = crate::catalog_ui::CatalogUi::default();
+        self.vanish = crate::vanish_ui::VanishUi::default();
+        self.my_profile = crate::my_profile_ui::MyProfileUi::default();
+        self.add_members = AddPicker::default();
+        self.settings_page = SettingsState::default();
+        self.ownerless_later = false;
+        self.pending_jump = None;
+        self.noti_open = false;
+        self.dialog = None;
+    }
+
+    /// Shows the account's own mutes, quick contacts and the like. What another account muted
+    /// is not a decision to send to this one's server ([`Self::sync_mutes`]).
+    fn follow_account_prefs(&mut self, account: Option<&str>) {
+        if self.app_prefs.switch_account(account) {
+            self.mutes_known = (*self.app_prefs.mutes).clone();
+        }
     }
 
     /// While nobody is signed in: what was shared or handed over to send is kept for
@@ -1764,6 +1883,9 @@ impl UiApp {
         if let Some(desktop) = &mut self.desktop {
             crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
         }
+        if matches!(self.dialog, Some(Dialog::Settings(_))) {
+            self.settings_page.ownerless.found = self.ownerless(self.backup_status.unowned_history);
+        }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,
@@ -1783,6 +1905,12 @@ impl UiApp {
                     .account()
                     .map(|a| a.user_id.as_str().to_owned());
                 if let (Some(desktop), Some(account)) = (&mut self.desktop, account) {
+                    if job == crate::StorageJob::ClearOtherAccounts {
+                        // Out of the settings before the files go, so no save brings them back.
+                        self.app_prefs.forget_other_accounts();
+                        desktop.hooks.app_prefs_changed(&self.app_prefs);
+                        self.reported_app_prefs = self.app_prefs.clone();
+                    }
                     desktop
                         .hooks
                         .storage_request(crate::StorageRequest { account, job });
@@ -1793,6 +1921,12 @@ impl UiApp {
                 Self::dialog_action(core, &action);
             }
         }
+        match self.settings_page.ownerless.request.take() {
+            Some(ownerless::Request::Claim) => self.claim_ownerless(),
+            Some(ownerless::Request::Delete) => self.delete_ownerless(),
+            None => {}
+        }
+        self.ask_ownerless(ui.ctx(), core.state());
         if let Some((url, name)) = self.open_gate.show(ui.ctx(), &mut self.app_prefs.files) {
             let command = core.state_mut().open_file(&url, &name);
             core.dispatch_all(command);
@@ -4429,6 +4563,7 @@ mod tests {
         }
         let model = rig.app.model().clone();
         rig.app = UiApp::new(model).with_app_prefs(AppPrefs {
+            account: Some("me".into()),
             mutes: Arc::new(mutes),
             mutes_synced: synced,
             ..AppPrefs::default()
@@ -4530,6 +4665,281 @@ mod tests {
         Arc::make_mut(&mut rig.app.app_prefs.mutes).unmute("u:a");
         rig.app.sync();
         assert_eq!(set_commands(&rig), [("u:a".to_owned(), None)]);
+    }
+
+    fn sign_in_as(rig: &mut Rig, uid: &str) {
+        rig.events.send(ClientEvent::LoggedOut { reason: None });
+        rig.events.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new(uid),
+            display_name: uid.into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        rig.pump();
+    }
+
+    /// One account's mutes, quick contacts and consent are never another's, and none of its
+    /// mutes is written to the other's server settings.
+    #[test]
+    fn another_account_gets_none_of_the_mutes_and_none_are_sent_for_it() {
+        use crate::mute::FOREVER;
+        // Not yet synced: its first server list is what would push local mutes up.
+        let mut rig = mute_rig(&[("u:mine", FOREVER)], false);
+        Arc::make_mut(&mut rig.app.app_prefs.translate_allowed).insert("u:mine".into());
+        Arc::make_mut(&mut rig.app.app_prefs.favorites).insert("u:mine".into());
+        rig.app.sync();
+        // The news of a mute the first account's server sent last, not yet applied.
+        rig.events
+            .send(ClientEvent::List(zalor_model::ListEvent::MuteChanged {
+                conv: ConvId::new("u:late"),
+                until_ms: Some(FOREVER),
+            }));
+        rig.pump();
+        sign_in_as(&mut rig, "other");
+        rig.commands.try_iter().for_each(drop);
+        rig.app.sync();
+        let prefs = &rig.app.app_prefs;
+        assert!(prefs.mutes.is_empty() && !prefs.mutes_synced);
+        assert!(prefs.translate_allowed.is_empty() && prefs.favorites.is_empty());
+        server_mutes(&rig, &[("g:theirs", FOREVER)]);
+        rig.app.sync();
+        assert!(
+            set_commands(&rig).is_empty(),
+            "nothing of the first account"
+        );
+        let prefs = &rig.app.app_prefs;
+        assert_eq!(prefs.mutes.len(), 1);
+        assert_eq!(prefs.accounts["me"].mutes.len(), 1);
+        // Back to the first: everything is as it was, and still nothing to send.
+        sign_in_as(&mut rig, "me");
+        rig.commands.try_iter().for_each(drop);
+        rig.app.sync();
+        let prefs = &rig.app.app_prefs;
+        assert!(prefs.mutes.is_muted("u:mine", 0) && !prefs.mutes.is_muted("g:theirs", 0));
+        assert!(prefs.translate_allowed.contains("u:mine"));
+        assert!(set_commands(&rig).is_empty());
+    }
+
+    fn account_prefs(mutes: &[&str]) -> crate::AccountPrefs {
+        let mut prefs = crate::AccountPrefs::default();
+        for conv in mutes {
+            prefs.mutes.mute(conv, crate::mute::FOREVER);
+        }
+        prefs
+    }
+
+    /// A session that expired and is signed in again by somebody else: nothing of the first
+    /// account is sent, before, during or after.
+    #[test]
+    fn another_account_after_an_expired_session_is_sent_none_of_the_mutes() {
+        let mut rig = mute_rig(&[("u:mine", crate::mute::FOREVER)], false);
+        rig.app.sync();
+        rig.events.send(ClientEvent::SessionExpired);
+        rig.pump();
+        rig.app.sync();
+        assert!(rig.app.model().lock().state_mut().log_in_again().is_some());
+        rig.app.sync();
+        assert!(rig.app.app_prefs.mutes.is_empty(), "nobody is signed in");
+        rig.events.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("other"),
+            display_name: "Khác".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        rig.pump();
+        rig.app.sync();
+        server_mutes(&rig, &[("g:theirs", crate::mute::FOREVER)]);
+        rig.app.sync();
+        assert!(set_commands(&rig).is_empty());
+        assert_eq!(rig.app.app_prefs.mutes.len(), 1);
+        assert!(rig.app.app_prefs.accounts["me"].mutes.is_muted("u:mine", 0));
+    }
+
+    /// At start, before and after the cached account is known and until the server's list is
+    /// read, however late: only that account's own mutes are ever held, and nothing is sent
+    /// while offline.
+    #[test]
+    fn a_slow_or_offline_start_sends_nothing_of_another_account() {
+        let mut rig = Rig::new();
+        let accounts = [
+            ("me".to_owned(), account_prefs(&["u:mine"])),
+            ("other".to_owned(), account_prefs(&["u:theirs"])),
+        ];
+        let model = rig.app.model().clone();
+        rig.app = UiApp::new(model).with_app_prefs(AppPrefs {
+            accounts: Arc::new(accounts.into()),
+            ..AppPrefs::default()
+        });
+        for _ in 0..3 {
+            rig.app.sync();
+        }
+        assert!(rig.app.app_prefs.mutes.is_empty() && set_commands(&rig).is_empty());
+        rig.events.send(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new("other"),
+            display_name: "Khác".into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        rig.pump();
+        for _ in 0..3 {
+            rig.app.sync();
+        }
+        assert!(rig.app.app_prefs.mutes.is_muted("u:theirs", 0));
+        assert!(!rig.app.app_prefs.mutes.is_muted("u:mine", 0));
+        assert!(set_commands(&rig).is_empty(), "no list from the server yet");
+        server_mutes(&rig, &[]);
+        rig.app.sync();
+        let sent: Vec<String> = set_commands(&rig).into_iter().map(|c| c.0).collect();
+        assert_eq!(sent, ["u:theirs"]);
+    }
+
+    /// A window signed in as "me" with one quick contact and one bank account of an earlier
+    /// version waiting for an owner.
+    fn ownerless_rig(dir: &std::path::Path) -> (Rig, Headless) {
+        use crate::attach::store::PrefsStore;
+        let file = dir.join("attachments.json");
+        std::fs::write(
+            &file,
+            r#"{"bank_accounts":[{"bin":"970436","bank_name":"Vietcombank",
+                "account_number":"0123456789","holder":"NGUYEN VAN A","is_default":true}]}"#,
+        )
+        .unwrap();
+        PrefsStore::at(&file).migrate().unwrap();
+        let mut unowned = crate::AccountPrefs::default();
+        unowned.favorites.insert("u:c".into());
+        let mut rig = Rig::new();
+        let model = rig.app.model().clone();
+        rig.app = UiApp::new(model).with_app_prefs(AppPrefs {
+            unowned: Some(Arc::new(unowned)),
+            ..AppPrefs::default()
+        });
+        rig.app.attach = AttachUi::new(
+            PrefsStore::at(&file),
+            Box::new(crate::attach::capture::NoCapture),
+        );
+        rig.signed_in();
+        let mut ui = Headless::new();
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        (rig, ui)
+    }
+
+    fn press_text(rig: &mut Rig, ui: &mut Headless, text: &str) {
+        let shown = ui.painted(rig);
+        let pos = *shown
+            .get(text)
+            .unwrap_or_else(|| panic!("{text}: {:?}", shown.keys()));
+        ui.click(rig, pos);
+        ui.frame(rig, Vec::new());
+    }
+
+    #[test]
+    fn data_without_an_owner_is_asked_about_once_and_taken_only_on_a_yes() {
+        use crate::i18n::t;
+        for yes in [true, false] {
+            let dir = tempfile::tempdir().unwrap();
+            let (mut rig, mut ui) = ownerless_rig(dir.path());
+            let shown = ui.painted(&mut rig);
+            let joined: String = shown.keys().cloned().collect();
+            assert!(joined.contains("\u{2022}\u{2022}6789"), "{joined}");
+            assert!(!joined.contains("0123456789") && !joined.contains("NGUYEN"));
+            assert!(rig.app.app_prefs.favorites.is_empty(), "not before a yes");
+            let answer = if yes {
+                t("ownerless.mine")
+            } else {
+                t("ownerless.not_mine")
+            };
+            press_text(&mut rig, &mut ui, answer);
+            assert!(!ui.painted(&mut rig).contains_key(t("ownerless.not_mine")));
+            assert_eq!(rig.app.app_prefs.favorites.contains("u:c"), yes);
+            assert_eq!(rig.app.attach.unowned_banks().is_empty(), yes);
+            let unowned = rig.app.app_prefs.unowned.clone().unwrap();
+            assert_eq!(unowned.favorites.is_empty(), yes, "kept aside on a no");
+            assert_eq!(rig.app.app_prefs.unowned_declined.is_empty(), yes);
+            // The settings card still reaches it, and only a confirmed delete removes it.
+            let found = rig.app.ownerless(false);
+            assert_eq!(found.any(), !yes);
+            if !yes {
+                rig.app.delete_ownerless();
+                assert!(!rig.app.ownerless(false).any());
+                assert!(!dir.path().join("attachments/unowned-data.json").exists());
+            }
+        }
+    }
+
+    #[test]
+    fn closing_the_question_answers_nothing_and_another_account_is_asked_too() {
+        use crate::i18n::t;
+        let dir = tempfile::tempdir().unwrap();
+        let (mut rig, mut ui) = ownerless_rig(dir.path());
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui.frame(&mut rig, vec![escape]);
+        assert!(!ui.painted(&mut rig).contains_key(t("ownerless.mine")));
+        assert!(rig.app.app_prefs.unowned_declined.is_empty());
+        assert_eq!(rig.app.attach.unowned_banks().len(), 1);
+        sign_in_as(&mut rig, "other");
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        press_text(&mut rig, &mut ui, t("ownerless.not_mine"));
+        // Back to the first account: it has not said no.
+        sign_in_as(&mut rig, "me");
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        assert!(ui.painted(&mut rig).contains_key(t("ownerless.mine")));
+    }
+
+    /// Text typed and not sent, and a search, stay with the account that typed them, also for
+    /// a conversation both accounts have.
+    #[test]
+    fn unsent_text_does_not_reach_the_next_account() {
+        let mut rig = Rig::new();
+        let mut ui = Headless::new();
+        let conv = ConvId::new("u:both");
+        let open = |rig: &mut Rig, ui: &mut Headless| {
+            rig.events
+                .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                    ConvId::new("u:both"),
+                    ConversationKind::Direct {
+                        peer: UserId::new("both"),
+                    },
+                    "Bạn chung",
+                )]));
+            rig.events.send(ClientEvent::DraftsLoaded(Vec::new()));
+            rig.pump();
+            rig.app
+                .model()
+                .lock()
+                .state_mut()
+                .open_conversation(&ConvId::new("u:both"));
+            for _ in 0..3 {
+                ui.frame(rig, Vec::new());
+            }
+        };
+        rig.signed_in();
+        open(&mut rig, &mut ui);
+        rig.app.model().lock().state_mut().open_conversation(&conv);
+        crate::composer::request_prefill(&ui.ctx, conv.clone(), "riêng của tôi".into());
+        for _ in 0..3 {
+            ui.frame(&mut rig, Vec::new());
+        }
+        let first = ui.painted(&mut rig);
+        assert!(first.contains_key("riêng của tôi"), "{:?}", first.keys());
+
+        sign_in_as(&mut rig, "other");
+        ui.frame(&mut rig, Vec::new());
+        open(&mut rig, &mut ui);
+        let shown = ui.painted(&mut rig);
+        assert!(shown.contains_key("Bạn chung"), "{:?}", shown.keys());
+        assert!(!shown.contains_key("riêng của tôi"), "{:?}", shown.keys());
     }
 
     /// A friend request raises a desktop notice of its own kind.

@@ -228,8 +228,11 @@ async fn first_link_through_a_second_qr() {
         ("555", "8412345678")
     );
     assert_eq!(saved.link_id, 42);
-    let again = LinkingState::create(&store, None);
+    let again = LinkingState::create(&store, None, Some("555"));
     assert!(again.is_relink() && again.link_uid() == Some("555"));
+    // Not for another account, nor when nobody can say who will scan.
+    assert!(!LinkingState::create(&store, None, Some("556")).is_relink());
+    assert!(!LinkingState::create(&store, None, None).is_relink());
 }
 
 /// With a stored link the first QR is a re-link: no secret, a relink id, the same key.
@@ -237,7 +240,7 @@ async fn first_link_through_a_second_qr() {
 async fn the_next_login_shows_a_relink_qr() {
     let store = Arc::new(TrustStore::in_memory());
     // Link once the short way, through the state API.
-    let mut state = LinkingState::create(&store, None);
+    let mut state = LinkingState::create(&store, None, None);
     let qr = LinkingQr::parse(&state.generate_qr("T", 1)).unwrap();
     let primary = Primary::new();
     let (data, mac) = primary.link_data(&qr, 7);
@@ -254,18 +257,38 @@ async fn the_next_login_shows_a_relink_qr() {
     server_info(&t, 1);
     reqqr(&t);
     let c = client(t);
-    let mut flow = QrLogin::new(&c, codecs(), opts(&store));
+    let expected = QrOptions {
+        expected_uid: Some("555".into()),
+        ..opts(&store)
+    };
+    let mut flow = QrLogin::new(&c, codecs(), expected);
     let qr1 = qr_of(&next_event(&mut flow).await);
     assert!(qr1.linking_secret.is_none());
     assert_eq!(qr1.relink_id.as_ref().map(Vec::len), Some(32));
     assert_eq!(qr1.identity_key, qr.identity_key);
+
+    // Another account, or nobody known: a new link, nothing of the first account in it.
+    for expected_uid in [Some("556".to_owned()), None] {
+        let t = ScriptedTransport::new();
+        server_info(&t, 1);
+        reqqr(&t);
+        let c = client(t);
+        let other = QrOptions {
+            expected_uid,
+            ..opts(&store)
+        };
+        let mut flow = QrLogin::new(&c, codecs(), other);
+        let fresh = qr_of(&next_event(&mut flow).await);
+        assert!(fresh.linking_secret.is_some() && fresh.relink_id.is_none());
+        assert_ne!(fresh.identity_key, qr.identity_key);
+    }
 }
 
 /// -21 on the second QR: the stored link is forgotten and the flow fails.
 #[tokio::test(start_paused = true)]
 async fn a_refused_relink_clears_the_stored_link() {
     let store = Arc::new(TrustStore::in_memory());
-    let mut state = LinkingState::create(&store, None);
+    let mut state = LinkingState::create(&store, None, None);
     let qr = LinkingQr::parse(&state.generate_qr("T", 1)).unwrap();
     let primary = Primary::new();
     let (data, mac) = primary.link_data(&qr, 7);
@@ -294,7 +317,11 @@ async fn a_refused_relink_clears_the_stored_link() {
         r#"{"error_code":-21,"error_message":"relink failed"}"#,
     );
     let c = client(t);
-    let mut flow = QrLogin::new(&c, codecs(), opts(&store));
+    let expected = QrOptions {
+        expected_uid: Some("555".into()),
+        ..opts(&store)
+    };
+    let mut flow = QrLogin::new(&c, codecs(), expected);
     next_event(&mut flow).await;
     let second = qr_of(&next_event(&mut flow).await);
     assert!(
@@ -372,7 +399,7 @@ async fn scan_without_link_data_keeps_the_confirm_url() {
 #[tokio::test(start_paused = true)]
 async fn flags_off_is_the_classic_flow_and_marks_the_link_dormant() {
     let store = Arc::new(TrustStore::in_memory());
-    let mut state = LinkingState::create(&store, None);
+    let mut state = LinkingState::create(&store, None, None);
     let qr = LinkingQr::parse(&state.generate_qr("T", 1)).unwrap();
     let primary = Primary::new();
     let (data, mac) = primary.link_data(&qr, 7);
