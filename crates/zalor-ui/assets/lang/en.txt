@@ -1797,3 +1797,9 @@ editor.err_open = Could not open the photo: {e}
 # Extended reaction picker
 react.more = More reactions
 react.pick_hint = React (right-click: make it the default)
+
+# Message types only the phone sends
+msg.theme_changed = The chat theme was changed
+msg.video_memo = Video message: open it on your phone
+msg.live_video = Live video: open it on your phone
+msg.live_location = Live location: open it on your phone

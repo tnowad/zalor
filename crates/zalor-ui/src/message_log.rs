@@ -1491,7 +1491,16 @@ fn body_text(body: &MessageBody) -> (String, bool) {
         MessageBody::Unsupported { msg_type } if msg_type == "chat.vanish" => {
             (t("vanish.deleted").to_owned(), true)
         }
-        MessageBody::Unsupported { msg_type } => (zalor_model::unsupported_text(msg_type), true),
+        MessageBody::Unsupported { msg_type } => {
+            let known = match msg_type.as_str() {
+                "chat.sync.theme" => "msg.theme_changed",
+                "chat.video.memo" => "msg.video_memo",
+                "chat.video.live.msg" => "msg.live_video",
+                "chat.livelocation" => "msg.live_location",
+                _ => return (zalor_model::unsupported_text(msg_type), true),
+            };
+            (t(known).to_owned(), true)
+        }
         other => (other.preview_text(), false),
     }
 }

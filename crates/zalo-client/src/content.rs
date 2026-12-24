@@ -638,6 +638,26 @@ fn location(c: &Value, p: &Value) -> Location {
     }
 }
 
+/// The title of a live location or live video that has none of its own.
+pub const LIVE_LOCATION_LABEL: &str = "Live location";
+pub const LIVE_VIDEO_LABEL: &str = "Live video";
+
+/// `chat.video.live.msg`: a link to the stream's playback (or, while it runs, live) address.
+fn live_video(c: &Value, p: &Value) -> Option<Content> {
+    let pick = |key: &str| or(first(p, &[key]), s(c, key));
+    let url = or(pick("streamUrlPlayback"), pick("streamUrlLive"));
+    // The address is opened in a browser: only web ones.
+    if !(url.starts_with("https://") || url.starts_with("http://")) {
+        return None;
+    }
+    Some(Content::Link(Link {
+        url,
+        title: or(s(c, "title"), LIVE_VIDEO_LABEL.to_owned()),
+        thumb: s(c, "thumb"),
+        ..Link::default()
+    }))
+}
+
 fn call_log(p: &Value, action: &str) -> CallLog {
     CallLog {
         // `calltype` 1 is video (`recommened.calltime` / `.misscall` params).
@@ -1032,6 +1052,29 @@ fn parse_object(m: &GroupMsg, kind: &str, content: &Value, names: Names<'_>) -> 
         "share.file" | "chat.file" => Content::File(file(content, &params)),
         "chat.sticker" | "chat.sticker.ext" => Content::Sticker(sticker(content)),
         "chat.location.new" | "chat.location" => Content::Location(location(content, &params)),
+        // Android's round video message: a video when it names a file.
+        "chat.video.memo" => {
+            let v = video(content, &params);
+            if v.url.is_empty() {
+                unsupported(kind)
+            } else {
+                Content::Video(v)
+            }
+        }
+        "chat.video.live.msg" => live_video(content, &params).unwrap_or_else(|| unsupported(kind)),
+        // Where someone sharing their live location is; `action` also reports the end.
+        "chat.livelocation" => {
+            let mut l = location(content, &params);
+            if l.lat.is_empty() || l.lng.is_empty() {
+                return unsupported(kind);
+            }
+            if l.label.is_empty() {
+                LIVE_LOCATION_LABEL.clone_into(&mut l.label);
+            }
+            Content::Location(l)
+        }
+        // A new shared chat theme: nothing to show but the fact (no card of its picture).
+        "chat.sync.theme" => unsupported(kind),
         "chat.todo" => {
             let item = params.get("item").cloned().unwrap_or(Value::Null);
             let has_id = item.get("id").is_some_and(|i| match i {

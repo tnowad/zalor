@@ -1797,3 +1797,9 @@ editor.err_open = Không mở được ảnh: {e}
 # Bảng cảm xúc mở rộng
 react.more = Thêm cảm xúc
 react.pick_hint = Thả cảm xúc (bấm chuột phải: đặt làm mặc định)
+
+# Loại tin nhắn chỉ điện thoại gửi
+msg.theme_changed = Hình nền trò chuyện đã được đổi
+msg.video_memo = Tin nhắn video: mở trên điện thoại
+msg.live_video = Video trực tiếp: mở trên điện thoại
+msg.live_location = Vị trí trực tiếp: mở trên điện thoại
