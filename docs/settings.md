@@ -64,9 +64,13 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   available); it does not read this setting.
 - The E2EE key store's wrapping key (`e2ee:<uid>`) is separate and always uses the keyring when
   there is one.
-- Backups never contain the session or any keyring item (`apps/zalor/src/backup.rs`: only the
-  chat caches and `settings.json` are archived). After a restore on a new machine you sign in
-  again. A restore keeps this machine's `store_in_keyring`.
+- Backups never contain the session or any keyring item (`apps/zalor/src/backup.rs`). After a
+  restore on a new machine you sign in again. A restore keeps this machine's `store_in_keyring`.
+- Export and restore are for the signed-in account (`apps/zalor/src/backup_scope.rs`): its chat
+  cache, drafts and imported history, and `settings.json` without other accounts' app-lock
+  hashes and sync notes. A restore takes the same from an archive, also from one of an earlier
+  version that holds every account, writes no other account's file, keeps a passcode set on this
+  computer, sets imported messages that name no account aside, and says what it left out.
 
 ## Signing out
 

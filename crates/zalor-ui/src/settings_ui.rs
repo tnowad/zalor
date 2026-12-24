@@ -977,7 +977,19 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
             p.text,
         ),
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
-        BackupOutcome::Restored => (t("backup.done_restored").to_owned(), p.text),
+        BackupOutcome::Restored(left_out) => {
+            let mut said = t("backup.done_restored").to_owned();
+            if left_out.other_accounts > 0 {
+                let n = left_out.other_accounts.to_string();
+                said.push(' ');
+                said.push_str(&tf("backup.left_out_accounts", &[("n", &n)]));
+            }
+            if left_out.history_aside {
+                said.push(' ');
+                said.push_str(t("backup.left_out_history"));
+            }
+            (said, p.text)
+        }
         BackupOutcome::WrongPassword => (t("backup.err_password").to_owned(), p.error),
         BackupOutcome::WrongKeyOrFile => (t("backup.err_key").to_owned(), p.error),
         BackupOutcome::NothingFound => (t("backup.err_nothing").to_owned(), p.warn),
@@ -1554,6 +1566,21 @@ mod tests {
             assert!(painted(&shapes, en), "{:?}", texts(&shapes));
             let shapes = with_lang(Lang::Vi, || h.settle());
             assert!(painted(&shapes, vi), "{:?}", texts(&shapes));
+        }
+        h.status.outcome = Some(BackupOutcome::Restored(crate::backup_ui::LeftOut {
+            other_accounts: 2,
+            history_aside: true,
+        }));
+        for (lang, words) in [
+            (Lang::En, "2 other account(s)"),
+            (Lang::Vi, "2 tài khoản khác"),
+        ] {
+            let shapes = with_lang(lang, || h.settle());
+            assert!(
+                texts(&shapes).iter().any(|t| t.contains(words)),
+                "{:?}",
+                texts(&shapes)
+            );
         }
     }
 }

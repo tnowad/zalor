@@ -193,7 +193,7 @@ pub mod zalo_icons;
 pub use android::{AndroidApp, launch_android};
 pub use app::UiApp;
 pub use app_prefs::{AppPrefs, DoNotDisturb, LoginStorage, NotifyPrefs, SheetPaste, ThemeChoice};
-pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
+pub use backup_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, Password};
 pub use i18n::Lang;
 pub use layout::UiPrefs;
 pub use lifecycle::Surface;

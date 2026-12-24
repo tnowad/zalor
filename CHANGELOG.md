@@ -6,6 +6,8 @@
 - Saved bank accounts belong to the account that saved them. Those saved by an earlier version go
   to the only account ever used on this computer; with several, they wait in the bank account
   dialog until one takes them.
+- Export holds the signed-in account's data only. Restore takes only that account's part of a
+  backup, also of one made by an earlier version, and says what it left out.
 
 ## 0.1.1-nightly.20261224
 

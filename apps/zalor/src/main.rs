@@ -19,6 +19,7 @@
 mod autostart;
 mod backup;
 mod backup_crypt;
+mod backup_scope;
 mod call_media;
 mod dbus_extras;
 mod desktop;

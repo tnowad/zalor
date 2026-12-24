@@ -55,7 +55,7 @@ pub enum BackupOutcome {
     /// The archive was written.
     Exported,
     /// The archive was restored; zalor must restart to use it.
-    Restored,
+    Restored(LeftOut),
     /// The archive has a password and none or a wrong one was given.
     WrongPassword,
     /// The backup is not a ZDB4.0 file, or the key is wrong.
@@ -64,6 +64,15 @@ pub enum BackupOutcome {
     NothingFound,
     /// An I/O or format problem, with the technical detail.
     Failed(String),
+}
+
+/// What a restore did not take from the archive: it is for the signed-in account only.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct LeftOut {
+    /// How many other accounts had data in it.
+    pub other_accounts: usize,
+    /// Imported messages in it name no account: they were set aside.
+    pub history_aside: bool,
 }
 
 zalo_redact::redacted_debug!(
