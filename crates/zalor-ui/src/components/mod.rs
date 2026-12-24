@@ -38,5 +38,35 @@ pub(crate) fn focus_ring(
     }
 }
 
+/// egui's own buttons, menu items and checkboxes in `ui` grow to a finger target in touch mode.
+pub(crate) fn touch_rows(ui: &mut egui::Ui) {
+    let height = crate::input_mode::target(ui.ctx(), ui.spacing().interact_size.y);
+    ui.spacing_mut().interact_size.y = height;
+}
+
+/// The body of a popup or context menu: finger-sized items, scrolling in a window shorter than
+/// the list.
+pub(crate) fn menu_body<T>(ui: &mut egui::Ui, body: impl FnOnce(&mut egui::Ui) -> T) -> T {
+    touch_rows(ui);
+    let room = ui.ctx().content_rect().height() - 2.0 * crate::tokens::space::XL;
+    egui::ScrollArea::vertical()
+        .max_height(room)
+        .show(ui, |ui| {
+            touch_rows(ui);
+            body(ui)
+        })
+        .inner
+}
+
+/// A widget at `rect` inside room a painted layout already set aside: the cursor stays put.
+pub(crate) fn place(
+    ui: &mut egui::Ui,
+    rect: egui::Rect,
+    widget: impl egui::Widget,
+) -> egui::Response {
+    ui.new_child(egui::UiBuilder::new().max_rect(rect))
+        .add(widget)
+}
+
 #[cfg(test)]
 mod tests;

@@ -3,7 +3,7 @@
 use egui::{Color32, CornerRadius, Response, Role, Sense, Ui, Vec2, Widget, WidgetInfo};
 
 use crate::tokens::{overlay, radius, size};
-use crate::widgets::{icon_glyph_size, paint_icon};
+use crate::widgets::{IconPaint, icon_glyph_size, paint_icon};
 use crate::{input_mode, theme};
 
 #[must_use = "a button does nothing until shown"]
@@ -21,6 +21,7 @@ pub struct IconButton<'a> {
     round: bool,
     overlay: bool,
     fixed: bool,
+    paint: Option<IconPaint<'a>>,
 }
 
 impl<'a> IconButton<'a> {
@@ -36,6 +37,16 @@ impl<'a> IconButton<'a> {
             round: false,
             overlay: false,
             fixed: false,
+            paint: None,
+        }
+    }
+
+    /// A button whose picture `paint` draws (centre, colour) instead of a glyph: the thin icons
+    /// of the chat list's header.
+    pub fn painted(hint: &'a str, paint: IconPaint<'a>) -> Self {
+        Self {
+            paint: Some(paint),
+            ..Self::new("", hint)
         }
     }
 
@@ -141,13 +152,12 @@ impl Widget for IconButton<'_> {
             } else {
                 self.color.unwrap_or(base)
             };
-            paint_icon(
-                painter,
-                rect.center(),
-                self.icon,
-                icon_glyph_size(self.size),
-                fg,
-            );
+            if let Some(paint) = self.paint {
+                paint(painter, rect.center(), fg);
+            } else {
+                let glyph = icon_glyph_size(self.size);
+                paint_icon(painter, rect.center(), self.icon, glyph, fg);
+            }
             let ring = if self.overlay { overlay::FG } else { p.primary };
             crate::components::focus_ring(ui, &response, rect, corner, ring);
         }
