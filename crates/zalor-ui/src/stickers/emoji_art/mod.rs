@@ -420,6 +420,10 @@ pub fn paint(painter: &Painter, galley: &egui::Galley, pos: Pos2, fallback_color
     let sheet = installed(painter.ctx());
     for spot in spots {
         let rect = spot.rect.translate(pos.to_vec2());
+        // A message can hold thousands; only what shows is drawn.
+        if !painter.clip_rect().intersects(rect) {
+            continue;
+        }
         let what = What {
             key: &spot.key,
             fallback: &spot.fallback,

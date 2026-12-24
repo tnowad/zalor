@@ -1,6 +1,7 @@
 //! The log's unit and headless tests; their shared fixtures are here.
 
 mod bubbles;
+mod hostile;
 mod gestures;
 mod rows;
 mod scrolling;
