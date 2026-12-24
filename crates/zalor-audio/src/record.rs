@@ -10,7 +10,7 @@
 
 #![allow(clippy::cast_precision_loss, clippy::cast_sign_loss)]
 
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError, Weak};
 
 use audio2mp3_core::{Bitrate, EncoderConfig, Mp3Encoder};
 
@@ -143,15 +143,35 @@ impl Capture {
     }
 }
 
+/// What keeps a microphone stream open; emptied by [`release_microphones`].
+type Guard = Mutex<Option<Box<dyn std::any::Any + Send>>>;
+
+/// The guards of the recordings that are alive.
+static OPEN: Mutex<Vec<Weak<Guard>>> = Mutex::new(Vec::new());
+
+/// Closes the microphone of every running recording, from any thread, for a platform that must
+/// not wait for the UI (Android's pause). What was captured stays in its [`Recorder`].
+pub fn release_microphones() {
+    let open = std::mem::take(&mut *OPEN.lock().unwrap_or_else(PoisonError::into_inner));
+    for guard in open.iter().filter_map(Weak::upgrade) {
+        let stream = guard.lock().unwrap_or_else(PoisonError::into_inner).take();
+        drop(stream);
+    }
+}
+
 /// A running recording: the capture and what keeps the microphone stream open. Dropping it
 /// stops the microphone.
 pub struct Recorder {
     pub capture: Capture,
-    _guard: Box<dyn std::any::Any>,
+    _guard: Arc<Guard>,
 }
 
 impl Recorder {
-    pub fn new(capture: Capture, guard: Box<dyn std::any::Any>) -> Self {
+    pub fn new(capture: Capture, guard: Box<dyn std::any::Any + Send>) -> Self {
+        let guard = Arc::new(Mutex::new(Some(guard)));
+        let mut open = OPEN.lock().unwrap_or_else(PoisonError::into_inner);
+        open.retain(|g| g.strong_count() > 0);
+        open.push(Arc::downgrade(&guard));
         Self {
             capture,
             _guard: guard,
@@ -266,6 +286,18 @@ pub fn classify_device_error(text: &str) -> RecordError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn releasing_closes_the_stream_and_keeps_the_samples() {
+        let open = Arc::new(());
+        let capture = Capture::new(16_000);
+        capture.push(&vec![0.2; 32_000], 1);
+        let recorder = Recorder::new(capture, Box::new(Arc::clone(&open)));
+        assert_eq!(Arc::strong_count(&open), 2);
+        std::thread::spawn(release_microphones).join().unwrap();
+        assert_eq!(Arc::strong_count(&open), 1);
+        assert_eq!(recorder.capture.finish().unwrap().duration_ms, 2000);
+    }
     use crate::{Format, decode, detect};
 
     fn sine(rate: u32, ms: u64, amp: f32) -> Vec<f32> {

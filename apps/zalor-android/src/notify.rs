@@ -661,6 +661,11 @@ extern "system" fn Java_io_github_tnowad_zalor_Notify_nativeForeground<'local>(
     foreground: bool,
 ) {
     FOREGROUND.store(foreground, Ordering::SeqCst);
+    if !foreground {
+        // Here, not on the next frame, which may only come when the user returns. The UI then
+        // keeps the recording as a preview. Calls record through `CallAudio`, not this.
+        zalor_audio::release_microphones();
+    }
     let Some((model, _, waker)) = model() else {
         return;
     };

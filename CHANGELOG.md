@@ -12,6 +12,7 @@
 - "Mark as read" and "Reply" on a notification do nothing while zalor is locked.
 - `zalor chats` warns when it cannot read which chats are hidden.
 - Accepting a call from its notification while zalor is locked answers only after unlocking.
+- Android: a voice recording releases the microphone as soon as the app goes to the background.
 
 ## 0.1.1-nightly.20261224.1
 
