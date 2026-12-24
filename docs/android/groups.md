@@ -40,7 +40,7 @@ Flags: [MONEY], [ID] government ID, [BAN] account risk.
 
 ## 3. Groups: joining, members, administration
 
-- [ ] Admin deletes another member's message for everyone — ❌ — "Admin deleted"; `recall.rs` documents `canDFE` / `deletemsg` with `onlyMe` 0 and says "not offered" (zalor table `/api/group/deletemsg`) — S — yes — `str_admin_deleted_msg`, `str_delete_multi_for_all_members_message`
+- [x] Admin deletes another member's message for everyone — ✅ — owner: anybody's; deputy: a member's; within the PC's default 30 minutes; `deletemsg` with `onlyMe` 0; the line then reads as recalled (no separate "Admin deleted" wording), one message at a time. The server flag `enable_DFE_admin` is not read, so the server may refuse — `str_admin_deleted_msg`, `str_delete_multi_for_all_members_message`
 - [ ] Membership question: admin sets it, joiners answer it — ❌ — the answer shows in the approval list; zalor approves/rejects without it — M — yes — `str_join_pending_question_title`, `str_msg_mem_join_group`; `joinQuestion` in `bn2.java`, `j6c.java`; layout `group_members_approval_join_question`
 - [ ] Cancel my pending join request — ❌ — S — yes — `str_cancel_request_group_title`
 - [ ] "Block from being added to this group again" when leaving — ❌ — zalor's leave has the silent switch only — S — yes — `str_leave_group_prevent_add_setting_title`, `str_checkbox_dont_add_group_again_v2`

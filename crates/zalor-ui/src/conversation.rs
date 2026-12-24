@@ -40,6 +40,8 @@ pub enum ConversationAction {
     Forward(ForwardRequest),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// Admin deletion of another member's message, confirmed.
+    DeleteForAll(u64),
     /// Recall these rows (own messages) for everyone.
     Recall(Vec<u64>),
     /// A message dialog's request (report).
@@ -491,6 +493,10 @@ impl ConversationView {
                         LogAction::Forward(uid) => {
                             self.forward = Some(ForwardDialog::new(conv.clone(), uid));
                         }
+                        LogAction::DeleteForAll(uid) => {
+                            self.confirm = Some(crate::multi_actions::Confirm::DeleteForAll(uid));
+                        }
+                        LogAction::LoadMembers => actions.push(ConversationAction::LoadMembers),
                         LogAction::DeleteForMe(uid) => {
                             actions.push(ConversationAction::DeleteForMe(uid));
                         }
@@ -673,6 +679,9 @@ impl ConversationView {
                     match yes {
                         crate::multi_actions::Confirm::Recall(uids) => {
                             actions.push(ConversationAction::Recall(uids));
+                        }
+                        crate::multi_actions::Confirm::DeleteForAll(uid) => {
+                            actions.push(ConversationAction::DeleteForAll(uid));
                         }
                         crate::multi_actions::Confirm::DeleteForMe(uids) => {
                             actions.extend(uids.into_iter().map(ConversationAction::DeleteForMe));

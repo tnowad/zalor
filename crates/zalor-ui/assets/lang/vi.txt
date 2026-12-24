@@ -1767,3 +1767,5 @@ composer.sheet_text = Dán dạng văn bản
 composer.sheet_remember = Đặt làm mặc định
 settings.sheet_paste = Dán ô sao chép từ bảng tính
 settings.sheet_paste_ask = Hỏi mỗi lần
+recall.delete_all = Xóa với mọi người
+recall.delete_all_confirm = Xóa tin nhắn của thành viên này với mọi người trong nhóm?

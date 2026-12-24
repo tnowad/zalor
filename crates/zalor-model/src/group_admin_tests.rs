@@ -620,3 +620,49 @@ fn link_parsing() {
         assert_eq!(parse_group_link(bad), None, "{bad}");
     }
 }
+
+#[test]
+fn admins_delete_others_messages_by_rank_and_age() {
+    let received = |s: &mut State, id: &str, sender: &str| {
+        s.apply(ClientEvent::MessageReceived {
+            conv: conv(),
+            message: IncomingMessage {
+                server_id: MsgId::new(id),
+                local_id: None,
+                sender: u(sender),
+                ts: Timestamp(10_000),
+                body: MessageBody::Text("x".into()),
+                reactions: Reactions::default(),
+            },
+        });
+        s.messages(&conv())
+            .and_then(|w| w.by_server_id(&MsgId::new(id)))
+            .map(|m| m.uid)
+            .unwrap()
+    };
+    for (me, allowed) in [
+        ("o", [true, true]),
+        ("d", [true, false]),
+        ("m2", [false, false]),
+    ] {
+        let mut s = state(me);
+        let by_member = received(&mut s, "1", "m1");
+        let by_owner_or_deputy = received(&mut s, "2", if me == "o" { "d" } else { "o" });
+        let can = |s: &State, uid| s.can_delete_for_all(&conv(), uid, 11_000);
+        assert_eq!(
+            [can(&s, by_member), can(&s, by_owner_or_deputy)],
+            allowed,
+            "{me}"
+        );
+        assert!(!s.can_delete_for_all(&conv(), by_member, 10_000 + 1_800_000));
+        let command = s.delete_for_all(&conv(), by_member, 11_000);
+        assert_eq!(
+            command,
+            allowed[0].then(|| Command::DeleteMessage {
+                conv: conv(),
+                msg: MsgId::new("1"),
+                only_me: false,
+            })
+        );
+    }
+}

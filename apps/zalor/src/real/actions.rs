@@ -441,7 +441,9 @@ async fn delete<T: Transport + 'static>(
         }
     };
     match result {
-        Ok(()) => live.emit(ClientEvent::MessageDeleted { conv, msg }),
+        Ok(()) if only_me => live.emit(ClientEvent::MessageDeleted { conv, msg }),
+        // Deleted for everyone: the line stays, as other devices show it (`remote_delete.rs`).
+        Ok(()) => live.emit(ClientEvent::MessageRecalled { conv, msg }),
         Err(e) => live.emit(fail(format!("Could not delete the message: {e}"))),
     }
 }

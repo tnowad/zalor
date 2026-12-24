@@ -1815,6 +1815,8 @@ impl UiApp {
                             | LogAction::Report(_)
                             | LogAction::Forward(_)
                             | LogAction::DeleteForMe(_)
+                            | LogAction::DeleteForAll(_)
+                            | LogAction::LoadMembers
                             | LogAction::Recall(_)
                             | LogAction::RecallSelected(_)
                             | LogAction::DeleteSelected(_)
@@ -1871,6 +1873,10 @@ impl UiApp {
                                     None
                                 }
                             }
+                        }
+                        ConversationAction::DeleteForAll(uid) => {
+                            core.state_mut()
+                                .delete_for_all(conv, uid, time_fmt::now().millis())
                         }
                         ConversationAction::DeleteForMe(uid) => {
                             core.state_mut().delete_for_me(conv, uid)

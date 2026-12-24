@@ -125,6 +125,10 @@ pub enum LogAction {
     Forward(u64),
     /// Delete the message with this row id for this account only.
     DeleteForMe(u64),
+    /// An admin asks to delete another member's message for everyone.
+    DeleteForAll(u64),
+    /// The member list is wanted (who is an admin).
+    LoadMembers,
     /// The "Message detail" dialog of this message.
     Details(u64),
     /// Report this message.
@@ -3722,6 +3726,20 @@ fn menu_items(
             && ui.button(t("recall.menu")).clicked()
         {
             actions.push(LogAction::Recall(vec![m.uid]));
+            ui.close();
+        }
+        if !m.outgoing
+            && state
+                .conversation(conv)
+                .is_some_and(zalor_model::Conversation::is_group)
+            && state.composer().members(conv).is_none()
+        {
+            actions.push(LogAction::LoadMembers);
+        }
+        if state.can_delete_for_all(conv, m.uid, time_fmt::now().millis())
+            && ui.button(t("recall.delete_all")).clicked()
+        {
+            actions.push(LogAction::DeleteForAll(m.uid));
             ui.close();
         }
         if ui

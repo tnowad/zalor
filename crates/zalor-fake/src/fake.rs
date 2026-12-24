@@ -479,8 +479,12 @@ impl Backend for FakeBackend {
                         });
                     }
                 }
-                Command::DeleteMessage { conv, msg, .. } => {
-                    shared.emit(ClientEvent::MessageDeleted { conv, msg });
+                Command::DeleteMessage { conv, msg, only_me } => {
+                    shared.emit(if only_me {
+                        ClientEvent::MessageDeleted { conv, msg }
+                    } else {
+                        ClientEvent::MessageRecalled { conv, msg }
+                    });
                 }
                 Command::AddMembers { conv, users } => shared.emit(ClientEvent::MembersAdded {
                     conv,
