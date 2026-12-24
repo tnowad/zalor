@@ -164,6 +164,8 @@ pub struct State {
     composer: ComposerData,
     /// Unsent composer text per conversation ([`crate::drafts`]).
     pub(crate) drafts: crate::drafts::Drafts,
+    /// [`crate::recent_search`].
+    pub(crate) recent_searches: Vec<crate::ids::ConvId>,
     /// Quick-message manager bookkeeping ([`crate::quick`]).
     pub(crate) quick: crate::quick::QuickManage,
     /// What a retry of an own send needs that the message does not keep.
@@ -1039,6 +1041,7 @@ impl State {
             ClientEvent::QuickMessagesLoaded(list) => self.composer.quick_loaded(list),
             ClientEvent::QuickMessageChanged { op, error } => self.quick_changed(op, error),
             ClientEvent::DraftsLoaded(list) => self.drafts_read(list),
+            ClientEvent::RecentSearchesLoaded(list) => self.recent_searches_read(list),
             ClientEvent::ComposerLoadFailed { what, reason: _ } => {
                 self.composer.load_failed(&what);
             }
@@ -1401,6 +1404,7 @@ impl State {
             | ClientEvent::QuickMessagesLoaded(_)
             | ClientEvent::QuickMessageChanged { .. }
             | ClientEvent::DraftsLoaded(_)
+            | ClientEvent::RecentSearchesLoaded(_)
             | ClientEvent::ComposerLoadFailed { .. }) => self.apply_composer(event),
             ClientEvent::Attach(event) => self.apply_attach(event),
             ClientEvent::Link(event) => self.apply_link(event),
@@ -1868,6 +1872,7 @@ impl State {
                 | ClientEvent::EmojiSheetLoaded { .. }
                 | ClientEvent::QuickMessageChanged { .. }
                 | ClientEvent::DraftsLoaded(_)
+                | ClientEvent::RecentSearchesLoaded(_)
                 | ClientEvent::CallPhase { .. }
                 | ClientEvent::CallPeerMuted { .. }
                 | ClientEvent::CallPeerCamera { .. }

@@ -99,7 +99,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Persist drafts across restarts — ✅ — saved on disk, local only as in the official client (`composer/persist.rs`, `draft_store.rs`); it syncs none to the server — — STR_DRAFT_*
 - [x] Unread-only filter / "unread messages" quick view — ✅ — "Unread" in the Labels dropdown, combines with a label; the open chat stays listed — — STR_UNREAD_LABEL (FilterSrcType.UNREAD)
 - [ ] Open a conversation in its own window (child window) — ❌ — one window, one open chat — L — STR_ACTIVE_IN_NEW_WINDOW @16405292
-- [ ] Suggested / recent conversations (suggestconvers, recent search list) — ❌ — — S — `/api/suggestconvers/list`, `/api/recentsearch/list`; STR_RECENT_SEARCH @13650869
+- [ ] Suggested / recent conversations (suggestconvers, recent search list) — 🟡 — recent searches done (section 8); `suggestconvers/list` (the PC's "night chat" suggestions, `getNightChat`) not built: no capture of its answer — S — `/api/suggestconvers/list`; STR_RECENT_SEARCH @13650869
 - [ ] Broadcast a message to many people or a label — ❌ — limits and per-recipient failure handling — M — STR_BROADCAST_*, Modal BROADCAST_COMPSE @4561614, BROADCAST_RESEND
 - [x] Notification center tab (mentions, reactions) — ✅ — the "Mention" and "Emotion" chips under the focused search box open it (`noti_center.rs`); important / urgent messages are not listed — — STR_EMOTE_NOTIFICATION_TAB @13452179
 - [ ] Hide the "muted conversations" banner and other banner toggles — ❌ — — S — STR_HIDE_MUTE_BANNER
@@ -279,7 +279,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Search inside a conversation with next/previous and match count — ✅ — — — STR_SEARCH_IN_CONV_PLACEHOLDER @11718163
 - [x] Search filters: by sender, date range (in chat and global) and file type (global Files tab) — ✅ — `search_filter_ui.rs`, `zalor-model/src/search_filter.rs`; local, like the PC; the conversation / status / label filters are not in the search bar — — STR_SEARCH_IN_CONV_FILTER, STR_FILTER_SEND_DATE; compact-app-pc @9146500, @13728000
 - [x] Search files by name across conversations (global search "Files" tab) — ✅ — the per-chat media / files / links view with sender and date filters already exists (storage view) — — STR_SEARCH_RESULTS_TAB_FILE
-- [ ] Recent searches list — ❌ — — S — `/api/recentsearch/*`; PC@13650869
+- [x] Recent searches list — ✅ — conversations opened from the results, listed under the empty search box, removable; kept on this computer (the PC can also sync them with `/api/recentsearch/*`, response shape not captured) — — PC@13650869
 - [x] Desktop search integration (KRunner, GNOME) — ✅ — plus for zalor — — `launcher_search.rs`
 - [ ] Server-side message search — ⛔ — Zalo PC has none either: it searches its local database; zalor searches its cache and the synced history — — STR_PREVIEW_SYNC_*
 

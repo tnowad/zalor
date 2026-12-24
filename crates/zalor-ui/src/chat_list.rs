@@ -127,6 +127,9 @@ struct ListOutput {
     intents: Vec<ListIntent>,
     commands: Vec<Command>,
     jump: Option<(ConvId, MsgId)>,
+    /// A conversation opened from the search results, and one to take off the recent list.
+    searched: Option<ConvId>,
+    forget: Option<ConvId>,
     /// A person found by search with no chat yet: their id, name and picture.
     person: Option<(zalor_model::UserId, String, Option<String>)>,
 }
@@ -233,8 +236,11 @@ impl ChatList {
         if !self.search.trim().is_empty() {
             return self.show_search(ui, state);
         }
-        self.notification_chips(ui);
+        let search_panel_open = self.notification_chips(ui);
         ui.add_space(16.0);
+        if search_panel_open && crate::recent_panel::known(state).next().is_some() {
+            return self.show_recent(ui, state);
+        }
         let (picked, tab_rect) = tabs(ui, state, self.tab);
         if let Some(tab) = picked {
             self.tab = tab;
@@ -346,7 +352,7 @@ impl ChatList {
     /// The "Message filtering" chips under the focused, empty search box (the original shows
     /// them in its recent-search panel). A click that moves the focus away keeps them until it
     /// is over, so the chip it lands on (or the row below) does not move under the pointer.
-    fn notification_chips(&mut self, ui: &mut Ui) {
+    fn notification_chips(&mut self, ui: &mut Ui) -> bool {
         let active = ui.input(|i| i.pointer.any_down() || i.pointer.any_released());
         if self.search_focused {
             self.chips_held = true;
@@ -362,6 +368,23 @@ impl ChatList {
         }
         if !shown || (!self.search_focused && !active) {
             self.chips_held = false;
+        }
+        shown
+    }
+
+    /// The recent searches, in place of the list while the search box is focused and empty.
+    fn show_recent(&mut self, ui: &mut Ui, state: &State) -> Option<ConvId> {
+        match crate::recent_panel::show(ui, state)? {
+            crate::recent_panel::Pick::Open(conv) => {
+                self.out.searched = Some(conv.clone());
+                Some(conv)
+            }
+            crate::recent_panel::Pick::Remove(conv) => {
+                self.out.forget = Some(conv);
+                // The panel belongs to the search box: give it the cursor back.
+                self.focus_search = true;
+                None
+            }
         }
     }
 
@@ -514,6 +537,7 @@ impl ChatList {
         self.search.clear();
         match pick {
             SearchPick::Conv { conv, msg } => {
+                self.out.searched = Some(conv.clone());
                 if let Some(msg) = msg {
                     self.out.jump = Some((conv.clone(), msg));
                 }
@@ -571,6 +595,17 @@ impl ChatList {
                     .open_direct(&user, Some(&name), avatar.as_deref())
         {
             core.dispatch_all(commands);
+            self.out.searched = core.state().active().cloned();
+        }
+        if let Some(conv) = self.out.searched.take()
+            && let Some(c) = core.state_mut().add_recent_search(&conv)
+        {
+            core.dispatch(c);
+        }
+        if let Some(conv) = self.out.forget.take()
+            && let Some(c) = core.state_mut().remove_recent_search(&conv)
+        {
+            core.dispatch(c);
         }
         self.out.jump.take()
     }

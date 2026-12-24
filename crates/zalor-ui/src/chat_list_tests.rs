@@ -546,3 +546,29 @@ fn pinning_past_the_limit_opens_the_dialog() {
         "{shown:?}"
     );
 }
+
+#[test]
+fn a_search_result_is_remembered_and_listed_under_the_empty_search_box() {
+    let mut rig = Rig::new();
+    load(&rig);
+    let ctx = rig.ctx.clone();
+    rig.list.out.searched = Some(conv("b"));
+    rig.list.drive(&ctx, &mut rig.model.lock());
+    assert_eq!(rig.model.lock().state().recent_searches(), [conv("b")]);
+    assert!(
+        rig.commands
+            .try_iter()
+            .any(|c| matches!(c, Command::SaveRecentSearches(l) if l == [conv("b")]))
+    );
+
+    rig.list.focus_search();
+    rig.frame(vec![]);
+    let (out, _) = rig.frame(vec![]);
+    let shown = texts(&out);
+    assert!(shown.iter().any(|t| t == "Recent searches"), "{shown:?}");
+    assert!(!shown.iter().any(|t| t == "Trần Văn An"), "{shown:?}");
+
+    rig.list.out.forget = Some(conv("b"));
+    rig.list.drive(&ctx, &mut rig.model.lock());
+    assert!(rig.model.lock().state().recent_searches().is_empty());
+}

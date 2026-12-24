@@ -38,6 +38,7 @@ pub mod privacy;
 pub mod quick;
 mod reactions;
 pub mod recall;
+pub mod recent_search;
 pub mod search;
 pub mod search_filter;
 pub mod segments;

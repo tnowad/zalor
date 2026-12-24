@@ -698,6 +698,7 @@ search.groups = Nhóm
 search.messages = Tin nhắn
 search.no_results = Không tìm thấy kết quả
 search.show_all = Xem tất cả
+search.recent = Tìm kiếm gần đây
 search.show_less = Thu gọn
 search.section_count = {title} ({count})
 search.filter = Lọc theo:

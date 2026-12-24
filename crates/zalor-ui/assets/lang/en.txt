@@ -698,6 +698,7 @@ search.groups = Groups
 search.messages = Messages
 search.no_results = No results
 search.show_all = Show all
+search.recent = Recent searches
 search.show_less = Show less
 search.section_count = {title} ({count})
 search.filter = Filter by:

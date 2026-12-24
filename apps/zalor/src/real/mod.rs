@@ -67,6 +67,7 @@ mod platform;
 mod presence;
 mod privacy;
 mod quick_manage;
+mod recent_store;
 mod remote_delete;
 mod resp_cache;
 mod row_sync;
@@ -1691,6 +1692,13 @@ impl<P: Platform> Runner<P> {
         self.emit(ClientEvent::LoggedIn(account));
         if let Some(live) = &self.live {
             self.emit(ClientEvent::DraftsLoaded(live.drafts.list()));
+            if let Some(root) = live.sync_root.clone() {
+                let uid = live.uid.clone();
+                let stored = tokio::task::spawn_blocking(move || recent_store::load(&root, &uid))
+                    .await
+                    .unwrap_or_default();
+                self.emit(ClientEvent::RecentSearchesLoaded(stored));
+            }
         }
         if let Some(me) = &me {
             self.emit(ClientEvent::MyProfile(zalor_model::MyProfileEvent::Loaded(
@@ -1873,6 +1881,7 @@ impl<P: Platform> Runner<P> {
                 download_index::remove(&root, &uid);
                 versions_store::remove(&root, &uid);
                 draft_store::remove(&root, &uid);
+                recent_store::remove(&root, &uid);
                 todo_store::remove(&root, &uid);
                 if let Err(e) = SyncIdentity::remove(&root.join(IDENTITY_FILE)) {
                     log::warn!("cannot remove the sync key: {e}");
@@ -2092,6 +2101,21 @@ impl<P: Platform> Runner<P> {
                 if let Some(live) = live {
                     live.drafts
                         .set(live.sync_root.clone(), &live.uid, &conv, draft);
+                }
+            }
+            Command::SaveRecentSearches(list) => {
+                if let Some(live) = live
+                    && let Some(root) = live.sync_root.clone()
+                {
+                    // One small write, awaited so that they land in order.
+                    let uid = live.uid.clone();
+                    let written = tokio::task::spawn_blocking(move || {
+                        recent_store::save(&root, &uid, &list);
+                    })
+                    .await;
+                    if let Err(e) = written {
+                        log::warn!("the recent searches were not written: {e}");
+                    }
                 }
             }
             Command::Shutdown => {}
