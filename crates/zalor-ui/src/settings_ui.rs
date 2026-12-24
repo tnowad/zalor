@@ -20,6 +20,7 @@ use crate::app_prefs::{
 use crate::backup_ui::{BackupOutcome, BackupRequest, BackupStatus, Password};
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
+use crate::components::claim;
 use crate::components::dropdown::Dropdown;
 use crate::components::list_row::ListRow;
 use crate::components::section::{self, card};
@@ -64,6 +65,8 @@ pub(crate) struct SettingsState {
     pub(crate) calls: crate::call_devices_ui::PageState,
     /// The Data & storage page: the clean-up list and the question being asked.
     pub(crate) storage: crate::storage_ui::PageState,
+    /// The Data & storage page's card for the data that names no owner.
+    pub(crate) ownerless: crate::ownerless::Card,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -849,32 +852,19 @@ pub(crate) fn backup(
         note(ui, t("backup.import_scope"));
     });
 
-    if status.unowned_history {
-        card(ui, t("backup.unowned_title"), |ui| {
-            note(ui, t("backup.unowned_hint"));
-            if page.claiming {
-                ui.label(RichText::new(t("backup.unowned_confirm")).color(p.warn));
-                ui.horizontal_wrapped(|ui| {
-                    if Button::primary(t("backup.unowned_yes"))
-                        .enabled(idle)
-                        .show(ui)
-                        .clicked()
-                    {
-                        page.claiming = false;
-                        actions.push(DialogAction::Backup(BackupRequest::ClaimHistory));
-                    }
-                    if Button::secondary(t("common.cancel")).show(ui).clicked() {
-                        page.claiming = false;
-                    }
-                });
-            } else if Button::secondary(t("backup.unowned_add"))
-                .enabled(idle)
-                .show(ui)
-                .clicked()
-            {
-                page.claiming = true;
-            }
-        });
+    if status.unowned_history
+        && claim::card(
+            ui,
+            &mut page.claiming,
+            idle,
+            claim::Words {
+                title: t("backup.unowned_title"),
+                hint: t("backup.unowned_hint"),
+                confirm: t("backup.unowned_confirm"),
+            },
+        )
+    {
+        actions.push(DialogAction::Backup(BackupRequest::ClaimHistory));
     }
 
     card(ui, t("backup.own_title"), |ui| {
@@ -992,7 +982,24 @@ fn outcome_text(outcome: &BackupOutcome, p: &theme::Palette) -> (String, egui::C
             p.text,
         ),
         BackupOutcome::Exported => (t("backup.done_exported").to_owned(), p.text),
-        BackupOutcome::Restored => (t("backup.done_restored").to_owned(), p.text),
+        BackupOutcome::Deleted => (t("backup.done_deleted").to_owned(), p.text),
+        BackupOutcome::Restored(left_out) => {
+            let mut said = t("backup.done_restored").to_owned();
+            if left_out.other_accounts > 0 {
+                let n = left_out.other_accounts.to_string();
+                said.push(' ');
+                said.push_str(&tf("backup.left_out_accounts", &[("n", &n)]));
+            }
+            if left_out.history_aside {
+                said.push(' ');
+                said.push_str(t("backup.left_out_history"));
+            }
+            if left_out.account_settings {
+                said.push(' ');
+                said.push_str(t("backup.left_out_settings"));
+            }
+            (said, p.text)
+        }
         BackupOutcome::WrongPassword => (t("backup.err_password").to_owned(), p.error),
         BackupOutcome::WrongKeyOrFile => (t("backup.err_key").to_owned(), p.error),
         BackupOutcome::NothingFound => (t("backup.err_nothing").to_owned(), p.warn),
@@ -1589,6 +1596,22 @@ mod tests {
             assert!(painted(&shapes, en), "{:?}", texts(&shapes));
             let shapes = with_lang(Lang::Vi, || h.settle());
             assert!(painted(&shapes, vi), "{:?}", texts(&shapes));
+        }
+        h.status.outcome = Some(BackupOutcome::Restored(crate::backup_ui::LeftOut {
+            other_accounts: 2,
+            history_aside: true,
+            account_settings: true,
+        }));
+        for (lang, words) in [
+            (Lang::En, "2 other account(s)"),
+            (Lang::Vi, "2 tài khoản khác"),
+        ] {
+            let shapes = with_lang(lang, || h.settle());
+            assert!(
+                texts(&shapes).iter().any(|t| t.contains(words)),
+                "{:?}",
+                texts(&shapes)
+            );
         }
     }
 }

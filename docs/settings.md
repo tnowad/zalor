@@ -4,11 +4,13 @@ What the Settings dialog (rail gear, `Ctrl+,`) holds, where each preference is s
 and is not supported. The pages follow the official Zalo PC Settings: General settings,
 Notification settings, Hotkeys, and Export & sync.
 
-All preferences live in `settings.json` in the config directory (`~/.config/zalor` on Linux;
+App preferences live in `settings.json` in the config directory (`~/.config/zalor` on Linux;
 `ZALOR_CONFIG_DIR` overrides it). Unknown fields are ignored and missing ones take their default,
 so the file survives upgrades and downgrades. Code: `apps/zalor/src/settings.rs` (storage),
 `crates/zalor-ui/src/settings_ui.rs` (pages), `crates/zalor-ui/src/app_prefs.rs` (the types the
-dialog edits).
+dialog edits). The preferences that are one account's (mutes, mute exceptions, muted callers,
+quick contacts, translation consent) live in `accounts/<uid>.json` beside it; see
+[Accounts sharing a computer](#accounts-sharing-a-computer).
 
 ## General
 
@@ -64,9 +66,13 @@ timestamps) and a `secrets_in` marker, `keyring` or `file`. Code: `crates/zalo-c
   available); it does not read this setting.
 - The E2EE key store's wrapping key (`e2ee:<uid>`) is separate and always uses the keyring when
   there is one.
-- Backups never contain the session or any keyring item (`apps/zalor/src/backup.rs`: only the
-  chat caches and `settings.json` are archived). After a restore on a new machine you sign in
-  again. A restore keeps this machine's `store_in_keyring`.
+- Backups never contain the session or any keyring item (`apps/zalor/src/backup.rs`). After a
+  restore on a new machine you sign in again. A restore keeps this machine's `store_in_keyring`.
+- Export and restore are for the signed-in account (`apps/zalor/src/backup_scope.rs`): its chat
+  cache, drafts and imported history, and `settings.json` without other accounts' app-lock
+  hashes and sync notes. A restore takes the same from an archive, also from one of an earlier
+  version that holds every account, writes no other account's file, keeps a passcode set on this
+  computer, sets imported messages that name no account aside, and says what it left out.
 
 ## Signing out
 
@@ -78,7 +84,7 @@ on its prompt. `crates/zalor-backend/src/real/files/sign_out.rs` does the work.
 |---|---|
 | The login (session and its keyring item) | The end-to-end encryption key store (`<data>/e2ee/<uid>.json`) and its keyring key `e2ee:<uid>` |
 | The account's chat list and messages, synced history, search index, drafts, to-dos, recent searches, sticker list, settings cache | Files you saved ("Save to Downloads", "Save as"), and history you imported from a backup (`imported-history/<uid>.json`): only that account is shown it ("Imported history" below) |
-| Files opened or downloaded ahead (`<data>/media/<uid>/ZaloDownloads/`) | App settings (`settings.json`, `attachments.json` with saved bank accounts, call devices) |
+| Files opened or downloaded ahead (`<data>/media/<uid>/ZaloDownloads/`) | App settings (`settings.json`, `attachments.json`, call devices). Saved bank accounts (`attachments/<uid>.json`), which exist nowhere else: only that account is shown them |
 | Queue cursors; the sync key (`sync2.json`) when it is this account's | Other accounts' files; the device identity and trusted-device links (`device.json`, `trust.json`) |
 | The whole picture and avatar cache and the "not found" list, **other accounts' pictures included**: files are named by URL, not by account; they are downloaded again when needed | Zalo's emoji sheet |
 | Videos for the in-app player and other passing copies (`<cache>/tmp/<process>`), calendar files of reminders, on Android `cacheDir/shared` | |
@@ -97,6 +103,59 @@ earlier versions (only if it is yours and not a link) and calendar files older t
 `zalor logout` (CLI) removes the login, this account's queue cursors, sync key and synced history,
 and notes the account in `signed-out/`: the desktop app removes the rest the next time it starts.
 
+## Accounts sharing a computer
+
+What earlier versions kept for every account together is moved at the first start of a newer
+one, before anything is removed. One account leaving the only trace here does not show the data is
+its: an account that signed out of an earlier version may have left none. So:
+
+- The muted chats go to the only account known here, so that they stay quiet. A wrong guess shows
+  nothing: Zalo keeps each account's own mute list, which replaces them when it is read. With
+  several accounts, or none known, they are set aside.
+- Saved bank accounts, quick contacts, muted callers and mute exceptions are set aside. The
+  signed-in account is asked once, in one question, whether they are its own ("These are mine" /
+  "Not mine"), with the bank name and the last digits only. Closing the question answers nothing
+  and it is asked again at the next start. "Not mine" keeps them hidden; another account that signs
+  in is asked too.
+- Translation consent is set aside and never taken: zalor asks again for each chat.
+
+Settings > Data & storage shows what is set aside ("Data without an owner"), imported messages
+included, and can take it back ("These are mine") or delete it, each after a confirmation.
+
+Which accounts have been here is noted in `accounts.json` in the data directory, which sign-out
+keeps, and read from the traces accounts left (per-account files, the stored session,
+trusted-device links, the sync key, queue cursors). A list that cannot be read counts as an
+unknown account.
+
+The new files are written before the old ones are changed, so a move cut short, or stopped by a
+full or read-only disk or a damaged file, is tried again at the next start. An earlier version run
+again does not touch the new files; what it stores for every account together is moved by the same
+rules at the next start of a newer one.
+
+"Remove other accounts' data" removes their chats and synced history, drafts, to-dos, recent
+searches, downloads, imported history, saved bank accounts and preferences. Their login, keys and
+app passcode stay. The signed-in account is not touched.
+
+Trusted-device links (`trust.json`) carry their account's id and are not moved. The newest one
+is used for a QR code only when that account is known to be signing in again (its session
+expired); after a sign-out the next QR code links anew, so that whoever scans it is not offered
+another account's link.
+
+| Data | Now | Taken at |
+|---|---|---|
+| Saved bank accounts | `attachments/<uid>.json` (0600); set aside in `attachments/unowned-data.json`. "HD photos" and "capture without zalor" stay in `attachments.json`, for the device | The one question; Settings > Data & storage |
+| Mutes, mute exceptions, muted callers, quick contacts, translation consent | `accounts/<uid>.json` (0600) in the config directory (Android: the app's files); set aside in `accounts/unowned-data.json` | The one question and Settings > Data & storage: quick contacts, muted callers and mute exceptions only |
+
+Set-aside mutes are never taken: a mute is written to the account's server settings, which keep
+each account's own list. Nothing of these is shown or sent while nobody is signed in.
+
+What the window holds only in memory (unsent text and pictures in the composer, recently used
+emoji, searches, open forms) is dropped when another account signs in.
+
+Kept for the whole computer: the appearance, language, notification, chat, call-device and file
+preferences, the download folder, the window's placement, the device identity and the two
+attachment switches.
+
 ## Notifications
 
 | Setting | Key | Notes |
@@ -109,7 +168,7 @@ and notes the account in `signed-out/`: the desktop app removes the rest the nex
 | Do not disturb | `dnd` (`enabled`, `start_minute`, `end_minute`) | Minutes after local midnight; a range may cross midnight (22:00 to 07:00). |
 | Follow system Do Not Disturb | `follow_system_dnd` | On (default): no message notifications while the desktop's own Do Not Disturb is on, checked every 5 s (`apps/zalor/src/system.rs`): GNOME `show-banners` off (through the portal), KDE `org.freedesktop.Notifications` `Inhibited`, and for mako `makoctl mode` listing `do-not-disturb`. Calls still ring. |
 | Timed do not disturb | `dnd_until_ms` (0 is off) | Set from the tray's "Do not disturb" submenu (1 hour, until 08:00 tomorrow morning, off) and "Mute all notifications" (until switched off). Messages only; calls ring. |
-| Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced` | See Muting. |
+| Muted conversations | `mutes` (conversation id to end time, ms), `mutes_synced`, in `accounts/<uid>.json` | See Muting. |
 | Sync suggestion | `sync_suggest`, `sync_handled` | On (default): "Sync recent messages" shows until this computer has synced from the phone for the account or the suggestion was closed (`sync_handled`, account ids). |
 
 The decision for one message is `notify::should_notify` (switch on and the user is not looking at
@@ -159,7 +218,7 @@ bundle, `compact-app-pc.*.js`; details in docs/re/chat-list-actions.md §10):
 - A `mute` control from another device changes the list at once.
 
 The first server list read after this was added is merged with the local mutes, and the local ones
-the server lacks are pushed once (`mutes_synced` in the file records it); from then on the server's
+the server lacks are pushed once (`mutes_synced` in the account's file records it); from then on the server's
 list replaces the local one at each sign-in.
 
 ## Language
@@ -316,7 +375,8 @@ direct chats keyed by the id in the backup; a conversation the account already h
 ### Export and restore zalor's own data
 
 Export writes one `.zalorbak` file (gzip-compressed JSON) holding the chat cache
-(`chat-cache.json`), the imported history and `settings.json`. The login session and anything else
+(`chat-cache/<uid>.json`), drafts, the imported history, the account's `accounts/<uid>.json` and
+`settings.json`. The login session and anything else
 in the data directory are never included. Restore reads such a file back after a confirmation,
 into the running app: the chat cache and history are merged into the open model, the settings apply
 at once, and the files on disk are replaced. This machine's start-at-login switches are kept. The

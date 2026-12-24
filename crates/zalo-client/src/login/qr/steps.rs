@@ -35,7 +35,8 @@ impl<T: Transport> QrLogin<'_, T> {
         self.submitted = None;
         if trusted {
             // `genFirstQR`: the code is ours, made from a fresh or stored identity.
-            let state = LinkingState::create(&self.trust_store, None);
+            let state =
+                LinkingState::create(&self.trust_store, None, self.opts.expected_uid.as_deref());
             state
                 .link_uid()
                 .unwrap_or_default()
@@ -115,7 +116,11 @@ impl<T: Transport> QrLogin<'_, T> {
                 if let (true, Some(u)) = (reuse, &uid) {
                     self.trust_store.delete_uid(u)?;
                 }
-                let state = LinkingState::create(&self.trust_store, master_id.as_deref());
+                let state = LinkingState::create(
+                    &self.trust_store,
+                    master_id.as_deref(),
+                    self.opts.expected_uid.as_deref(),
+                );
                 state
                     .link_uid()
                     .unwrap_or_default()

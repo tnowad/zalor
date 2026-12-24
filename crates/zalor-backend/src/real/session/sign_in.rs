@@ -84,6 +84,8 @@ impl<P: Platform> Runner<P> {
             self.platform.clone(),
             self.events.clone(),
             self.logged_in_tx.clone(),
+            // Set while the account is known: not after a sign-out.
+            self.account.clone(),
         )));
     }
 
@@ -110,6 +112,13 @@ impl<P: Platform> Runner<P> {
     ) {
         self.end_session();
         self.account = Some(session.uid.clone());
+        // Kept past sign-out: what an earlier version stored for every account together is
+        // given to one only if it was the only one ever here.
+        if let Ok(root) = self.platform.sync_root()
+            && let Err(e) = zalo_client::accounts::remember_accounts(&root, [session.uid.as_str()])
+        {
+            log::warn!("cannot note the account: {e}");
+        }
         let jar = CookieJar::from_cookies(session.cookies.iter().cloned());
         let transport = match self.platform.transport(&device.user_agent, jar) {
             Ok(t) => t,

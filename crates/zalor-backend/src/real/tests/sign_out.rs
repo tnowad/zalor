@@ -31,6 +31,14 @@ fn account_files_of(uid: &str) -> Vec<String> {
     files
 }
 
+/// [`account_files_of`] without the `.tmp` files, to look for those of an account this run has
+/// signed in: a cache write of its session still under way takes the `.tmp` with it.
+fn lasting_files_of(uid: &str) -> Vec<String> {
+    let mut files = account_files_of(uid);
+    files.retain(|f| Path::new(f).extension().is_none_or(|e| e != "tmp"));
+    files
+}
+
 /// What no sign-out of [`UID`] removes.
 fn kept_files() -> Vec<String> {
     let mut files = account_files_of(OTHER);
@@ -203,7 +211,7 @@ fn signing_out_after_the_session_expired_removes_the_same() {
     }
     h.run_until("the expiry", |s, _| s.session_expired());
     std::thread::sleep(Duration::from_millis(100));
-    assert_all_there(h.dir.path(), &account_files_of(UID));
+    assert_all_there(h.dir.path(), &lasting_files_of(UID));
     assert_all_there(h.dir.path(), &shared_files());
     sign_out(&mut h);
     assert_signed_out_cleanly(&h);
@@ -254,7 +262,7 @@ fn signing_out_of_the_next_account_leaves_the_expired_one() {
         present(h.dir.path(), &account_files_of(OTHER)),
         Vec::<String>::new()
     );
-    assert_all_there(h.dir.path(), &account_files_of(UID));
+    assert_all_there(h.dir.path(), &lasting_files_of(UID));
 }
 
 /// Copies an earlier run left are removed at start-up; an account's files are not.

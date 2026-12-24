@@ -5,6 +5,7 @@
 pub mod badge;
 pub mod button;
 pub mod checkbox;
+pub mod claim;
 pub mod dialog;
 pub mod dropdown;
 pub mod empty_state;

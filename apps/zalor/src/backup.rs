@@ -11,10 +11,12 @@
 //!    `imported-history.json`, which earlier versions wrote, does not say whose it is: it goes to
 //!    the account its messages identify ([`History::owner`]), else it stays hidden until a user
 //!    claims it in Settings. It is never deleted unless its messages are first saved elsewhere.
-//! 2. **Export and restore zalor's own data**: the per-account chat caches
-//!    (`chat-cache/<uid>.json`, plus the single `chat-cache.json` of earlier versions), the
-//!    imported history, the composer drafts (`drafts/<uid>.json`) and `settings.json`, in one gzip-compressed JSON file ([`write_archive`],
-//!    [`read_archive`]). The login session and everything else in the data directory are never put
+//! 2. **Export and restore zalor's own data**, of the signed-in account only
+//!    ([`crate::backup_scope`]): its chat cache (`chat-cache/<uid>.json`), imported history,
+//!    composer drafts (`drafts/<uid>.json`), its mutes and the like (`accounts/<uid>.json`) and
+//!    `settings.json` without other accounts' parts,
+//!    in one gzip-compressed JSON file ([`write_archive`], [`read_archive`]). An archive of an
+//!    earlier version, which holds every account, restores the signed-in one's part only. The login session and everything else in the data directory are never put
 //!    in it. The other per-account caches (`list-cache`, `settings-cache`, `sticker-store`,
 //!    `search-index`, `download-index`, `queues`, the media cache) are derived from the server or
 //!    from this machine's files and are rebuilt by the next sign-in, so they stay out: restoring a
@@ -40,23 +42,23 @@ use zalor_model::{
     ClientEvent, ConvId, Conversation, ConversationKind, IncomingMessage, MessageBody, MsgId,
     Reactions, Timestamp, UserId,
 };
-use zalor_ui::{BackupOutcome, BackupRequest, BackupStatus, SharedModel, Waker};
+use zalor_ui::{BackupOutcome, BackupRequest, BackupStatus, LeftOut, SharedModel, Waker};
 
-use crate::settings::{Settings, SharedSettings};
+use crate::settings::SharedSettings;
 
 /// The imported history of earlier versions, which has no owner, in the data directory.
 pub const HISTORY_FILE: &str = "imported-history.json";
 /// The imported histories by account.
-const HISTORY_DIR: &str = "imported-history";
+pub(crate) const HISTORY_DIR: &str = "imported-history";
 /// How often the signed-in account is looked at.
 const FOLLOW_INTERVAL: Duration = Duration::from_millis(250);
 /// The chat cache's file name ([`crate::cache`]).
-const CACHE_FILE: &str = "chat-cache.json";
+pub(crate) const CACHE_FILE: &str = "chat-cache.json";
 /// The per-account chat caches' directory in the data directory ([`crate::cache::path_for`]).
-const CACHE_DIR: &str = "chat-cache";
+pub(crate) const CACHE_DIR: &str = "chat-cache";
 /// The per-account composer drafts ([`crate::real`]'s `draft_store`): unlike the derived caches
 /// they cannot be rebuilt, so the archive holds them.
-const DRAFTS_DIR: &str = "drafts";
+pub(crate) const DRAFTS_DIR: &str = "drafts";
 const ARCHIVE_FORMAT: &str = "zalor-backup";
 const ARCHIVE_VERSION: u32 = 1;
 /// Messages per `HistoryLoaded` event when the history is put into the model.
@@ -240,6 +242,18 @@ fn adopt_unowned(data_dir: &Path, uid: &str) -> io::Result<()> {
     fs::remove_file(unowned)
 }
 
+/// Removes the history of earlier versions that names no account; one that does stays.
+fn delete_unowned_history(data_dir: &Path) -> io::Result<()> {
+    let path = history_path(data_dir);
+    if load_history(&path)?.owner().is_some() {
+        return Ok(());
+    }
+    match fs::remove_file(path) {
+        Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+        _ => Ok(()),
+    }
+}
+
 /// The history to show to `uid`, and whether there is one that nothing assigns to anybody.
 fn history_of(data_dir: &Path, uid: &str) -> (History, bool) {
     let warn = |e: io::Error| {
@@ -304,6 +318,8 @@ const ARCHIVE_FILES: &[(&str, Place)] = &[
     (HISTORY_FILE, Place::Data),
     ("settings.json", Place::Config),
 ];
+/// The accounts' own preferences in the config directory.
+const PREFS_DIR: &str = zalor_ui::account_prefs::DIR;
 
 /// Where an archive entry goes, or `None` for a name that is not allowed. Nothing else is ever
 /// written or read, so the session and other secrets in the data directory stay out, and a
@@ -312,14 +328,16 @@ pub fn place_of(name: &str) -> Option<Place> {
     if let Some((_, place)) = ARCHIVE_FILES.iter().find(|(n, _)| *n == name) {
         return Some(*place);
     }
+    let prefs = name.starts_with(PREFS_DIR);
     let uid = name
         .strip_prefix(CACHE_DIR)
+        .or_else(|| name.strip_prefix(PREFS_DIR))
         .or_else(|| name.strip_prefix(DRAFTS_DIR))
         .or_else(|| name.strip_prefix(HISTORY_DIR))?
         .strip_prefix('/')?
         .strip_suffix(".json")?;
     crate::cache::path_for(Path::new(""), uid)?;
-    Some(Place::Data)
+    Some(if prefs { Place::Config } else { Place::Data })
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -408,30 +426,33 @@ impl Dirs {
     }
 }
 
-/// Reads the files an archive would hold from `dirs`. Missing files are left out.
-pub fn collect_files(dirs: &Dirs) -> Vec<(String, Vec<u8>)> {
-    let mut files: Vec<(String, Vec<u8>)> = ARCHIVE_FILES
-        .iter()
-        .filter_map(|(name, place)| {
-            let bytes = fs::read(dirs.of(*place)?.join(name)).ok()?;
-            Some(((*name).to_owned(), bytes))
-        })
-        .collect();
-    for dir in [CACHE_DIR, DRAFTS_DIR, HISTORY_DIR] {
-        if let Some(data) = &dirs.data
-            && let Ok(entries) = fs::read_dir(data.join(dir))
-        {
-            let mut caches: Vec<(String, Vec<u8>)> = entries
-                .filter_map(Result::ok)
-                .filter_map(|e| {
-                    let file = e.file_name().into_string().ok()?;
-                    let name = format!("{dir}/{file}");
-                    place_of(&name)?;
-                    Some((name, fs::read(e.path()).ok()?))
-                })
-                .collect();
-            caches.sort();
-            files.extend(caches);
+/// Reads from `dirs` the files of account `uid` an archive holds. Missing files are left out.
+/// Nothing of another account is read, nor the files of earlier versions that name no account.
+pub fn collect_files(dirs: &Dirs, uid: &str) -> Vec<(String, Vec<u8>)> {
+    let mut files = Vec::new();
+    if crate::cache::path_for(Path::new(""), uid).is_none() {
+        return files;
+    }
+    if let Some(data) = &dirs.data {
+        files.extend(
+            crate::backup_scope::account_files(uid)
+                .into_iter()
+                .filter_map(|name| {
+                    let bytes = fs::read(data.join(&name)).ok()?;
+                    Some((name, bytes))
+                }),
+        );
+    }
+    if let Some(config) = &dirs.config
+        && let Ok(bytes) = fs::read(config.join("settings.json"))
+        && let Some(own) = crate::backup_scope::own_settings(&bytes, uid)
+    {
+        files.push(("settings.json".to_owned(), own));
+    }
+    if let Some(config) = &dirs.config {
+        let name = crate::backup_scope::prefs_file(uid);
+        if let Ok(bytes) = fs::read(config.join(&name)) {
+            files.push((name, bytes));
         }
     }
     files
@@ -609,6 +630,7 @@ impl BackupRunner {
         match request {
             BackupRequest::ImportZalo { path, key } => self.run_import(&path, &key),
             BackupRequest::ClaimHistory => self.run_claim(),
+            BackupRequest::DeleteUnownedHistory => self.run_delete_unowned(),
             BackupRequest::Export { path, password } => {
                 self.run_export(&path, &password.0).map_or_else(
                     |e| BackupOutcome::Failed(e.to_string()),
@@ -675,9 +697,29 @@ impl BackupRunner {
         }
     }
 
+    /// Deletes the history that no account can be told to own.
+    fn run_delete_unowned(&self) -> BackupOutcome {
+        let Some(data_dir) = &self.dirs.data else {
+            return BackupOutcome::Failed("no data directory".into());
+        };
+        let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Err(e) = delete_unowned_history(data_dir) {
+            return BackupOutcome::Failed(e.to_string());
+        }
+        self.update(|s| s.unowned_history = false);
+        BackupOutcome::Deleted
+    }
+
     fn run_export(&self, path: &Path, password: &str) -> io::Result<()> {
         self.step("backup.step_export", 0.3);
-        let files = collect_files(&self.dirs);
+        let uid = self
+            .account()
+            .ok_or_else(|| io::Error::other("not signed in"))?;
+        // Not while a history file is being moved or written.
+        let files = {
+            let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
+            collect_files(&self.dirs, &uid)
+        };
         let created = chrono::Utc::now().timestamp_millis();
         let mut archive = write_archive(&files, created)?;
         if !password.is_empty() {
@@ -703,57 +745,60 @@ impl BackupRunner {
             Err(e) => return Ok(BackupOutcome::Failed(e.to_string())),
         };
         self.step("backup.step_restore", 0.5);
-        // The machine-specific start-up switches stay as they are here.
-        let kept = self.settings.get();
-        let files: Vec<_> = files
-            .into_iter()
-            .map(|(name, data)| {
-                if name == "settings.json"
-                    && let Ok(mut restored) = serde_json::from_slice::<Settings>(&data)
-                {
-                    restored.autostart = kept.autostart;
-                    restored.start_minimized = kept.start_minimized;
-                    // Where this machine keeps the login is not the backup's to decide.
-                    restored.store_in_keyring = kept.store_in_keyring;
-                    if let Ok(data) = serde_json::to_vec_pretty(&restored) {
-                        return (name, data);
-                    }
-                }
-                (name, data)
-            })
-            .collect();
+        // The restore is this account's, whoever is signed in when it ends.
+        let Some(uid) = self.account() else {
+            return Ok(BackupOutcome::Failed("not signed in".into()));
+        };
+        let scoped = crate::backup_scope::scope(files, &uid);
         {
             // Not while a history without an owner is being moved.
             let _files = self.shown.lock().unwrap_or_else(PoisonError::into_inner);
-            write_files(&self.dirs, &files)?;
+            write_files(&self.dirs, &scoped.files)?;
+            if let (Some(unowned), Some(data_dir)) = (&scoped.unowned_history, &self.dirs.data) {
+                // Added to what already waits there, never written over it.
+                let path = history_path(data_dir);
+                let mut history = load_history(&path)?;
+                history.absorb(unowned);
+                save_history(&path, &history)?;
+            }
         }
         self.step("backup.step_restore", 0.8);
         // Into the running app: no restart needed.
-        for (name, data) in &files {
-            match name.as_str() {
-                // The signed-in account's own cache is applied; another account's is ignored by
-                // the model (it stays on disk for that account's next sign-in).
-                n if n == CACHE_FILE || n.starts_with("chat-cache/") => {
-                    if let Ok(snapshot) = serde_json::from_slice(data) {
-                        let mut core = self.model.lock();
-                        let follow_ups = core
-                            .state_mut()
-                            .apply(ClientEvent::Restored(Box::new(snapshot)));
-                        core.dispatch_all(follow_ups);
-                    }
+        for (name, data) in &scoped.files {
+            if name.starts_with("chat-cache/")
+                && let Ok(snapshot) = serde_json::from_slice::<zalor_model::Snapshot>(data)
+            {
+                let mut core = self.model.lock();
+                if core
+                    .state()
+                    .account()
+                    .is_some_and(|a| a.user_id.as_str() == uid)
+                {
+                    let follow_ups = core
+                        .state_mut()
+                        .apply(ClientEvent::Restored(Box::new(snapshot)));
+                    core.dispatch_all(follow_ups);
                 }
-                "settings.json" => {
-                    if let Ok(restored) = serde_json::from_slice::<Settings>(data) {
-                        self.settings.update(|s| *s = restored);
-                    }
-                }
-                _ => {}
             }
         }
+        self.settings.update(|s| {
+            if let Some(restored) = scoped.settings {
+                *s = crate::backup_scope::restored_settings(s, restored, &uid);
+            }
+            if let Some(prefs) = scoped.prefs {
+                let mut all = s.app_prefs();
+                all.put_account(&uid, prefs);
+                s.set_app_prefs(&all);
+            }
+        });
         // Restored imported history: read again, for the account it belongs to only.
         *self.shown.lock().unwrap_or_else(PoisonError::into_inner) = None;
         self.follow_account();
-        Ok(BackupOutcome::Restored)
+        Ok(BackupOutcome::Restored(LeftOut {
+            other_accounts: scoped.others.len(),
+            history_aside: scoped.unowned_history.is_some(),
+            account_settings: scoped.unowned_prefs,
+        }))
     }
 }
 
@@ -767,6 +812,7 @@ mod tests {
     use zalor_ui::{ModelOptions, event_channel};
 
     use super::*;
+    use crate::settings::Settings;
 
     /// The fixture `crates/zalo-backup/tests/fixtures/msg.db`: a `SQLite` file with 400 text
     /// messages (two conversations), one very long one and one blank one.
@@ -957,12 +1003,9 @@ mod tests {
         // Drafts cannot be rebuilt, so they are archived.
         fs::create_dir_all(data.join("drafts")).unwrap();
         fs::write(data.join("drafts/1.json"), b"draft").unwrap();
-        let files = collect_files(&dirs);
+        let files = collect_files(&dirs, "1");
         let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
-        assert_eq!(
-            names,
-            ["chat-cache/1.json", "chat-cache/2.json", "drafts/1.json"]
-        );
+        assert_eq!(names, ["chat-cache/1.json", "drafts/1.json"]);
         let back = read_archive(&write_archive(&files, 1).unwrap()).unwrap();
         assert_eq!(back, files);
         // Restoring into an empty data directory recreates the per-account files.
@@ -972,10 +1015,7 @@ mod tests {
         };
         write_files(&fresh, &back).unwrap();
         let fresh_data = fresh.data.as_ref().unwrap();
-        assert_eq!(
-            fs::read(fresh_data.join("chat-cache/2.json")).unwrap(),
-            b"two"
-        );
+        assert!(!fresh_data.join("chat-cache/2.json").exists());
         assert_eq!(
             fs::read(fresh_data.join("drafts/1.json")).unwrap(),
             b"draft"
@@ -1128,7 +1168,10 @@ mod tests {
             path: archive,
             password: zalor_ui::Password::default(),
         });
-        assert_eq!(wait(&fresh_runner).outcome, Some(BackupOutcome::Restored));
+        assert_eq!(
+            wait(&fresh_runner).outcome,
+            Some(BackupOutcome::Restored(LeftOut::default()))
+        );
         let model = fresh_model.lock();
         let stars = model.state().starred();
         assert_eq!(stars.len(), 1);
@@ -1241,7 +1284,6 @@ mod tests {
             names,
             [
                 "chat-cache/me.json",
-                "chat-cache/other.json",
                 "imported-history/me.json",
                 "settings.json"
             ]
@@ -1249,14 +1291,17 @@ mod tests {
 
         // Lose the data, then restore into a fresh app.
         fs::remove_file(account_history_path(dirs.data.as_ref().unwrap(), "me").unwrap()).unwrap();
-        fs::remove_dir_all(dirs.data.as_ref().unwrap().join("chat-cache")).unwrap();
+        fs::remove_file(data.join("chat-cache/me.json")).unwrap();
         let fresh = SharedSettings::new(Settings::default(), dirs.config.clone());
         let (fresh_runner, fresh_model) = new_runner(&dirs, &fresh);
         fresh_runner.start(BackupRequest::Restore {
             path: archive,
             password: zalor_ui::Password::default(),
         });
-        assert_eq!(wait(&fresh_runner).outcome, Some(BackupOutcome::Restored));
+        assert_eq!(
+            wait(&fresh_runner).outcome,
+            Some(BackupOutcome::Restored(LeftOut::default()))
+        );
         assert_eq!(
             load_history(&account_history_path(dirs.data.as_ref().unwrap(), "me").unwrap())
                 .unwrap()
@@ -1323,7 +1368,10 @@ mod tests {
             path: file,
             password: zalor_ui::Password::default(),
         });
-        assert_eq!(wait(&runner).outcome, Some(BackupOutcome::Restored));
+        assert_eq!(
+            wait(&runner).outcome,
+            Some(BackupOutcome::Restored(LeftOut::default()))
+        );
         assert!(!mine.get().autostart && !mine.get().start_minimized);
         fs::remove_dir_all(&root).unwrap();
     }
@@ -1479,6 +1527,182 @@ mod tests {
         ));
         assert_eq!(fs::read(&path).unwrap(), b"{ nope");
         assert_eq!(fs::read(history_path(&data)).unwrap(), b"{ nor this");
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn snapshot(uid: &str) -> Vec<u8> {
+        let mut state = State::new();
+        state.apply(ClientEvent::LoggedIn(Account {
+            user_id: UserId::new(uid),
+            display_name: uid.into(),
+            phone: None,
+            avatar_url: None,
+        }));
+        serde_json::to_vec(&state.snapshot(5).unwrap()).unwrap()
+    }
+
+    fn lock_entry() -> zalor_model::app_lock::LockEntry {
+        zalor_model::app_lock::LockEntry::with_iterations("1234", [1; 16], 10)
+    }
+
+    #[test]
+    fn an_export_holds_the_signed_in_accounts_data_only() {
+        let root = temp("export-own");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: Some(root.join("config")),
+        };
+        let data = dirs.data.as_ref().unwrap();
+        for uid in ["me", "other"] {
+            for name in crate::backup_scope::account_files(uid) {
+                fs::create_dir_all(data.join(&name).parent().unwrap()).unwrap();
+                fs::write(data.join(name), uid).unwrap();
+            }
+        }
+        fs::write(data.join(CACHE_FILE), snapshot("other")).unwrap();
+        save_history(&history_path(data), &history(&[("1", &["1"])])).unwrap();
+        let mut settings = Settings::default();
+        settings.app_lock.set("me", lock_entry());
+        settings.app_lock.set("other", lock_entry());
+        settings.sync_handled = ["me".to_owned(), "other".to_owned()].into();
+        crate::settings::save(dirs.config.as_ref().unwrap(), &settings).unwrap();
+
+        let files = collect_files(&dirs, "me");
+        let names: Vec<_> = files.iter().map(|(n, _)| n.as_str()).collect();
+        let mut own = crate::backup_scope::account_files("me").to_vec();
+        own.push("settings.json".to_owned());
+        assert_eq!(names, own);
+        assert!(files[..3].iter().all(|(_, bytes)| bytes == b"me"));
+        let exported: Settings = serde_json::from_slice(&files[3].1).unwrap();
+        assert_eq!(exported.app_lock.0.keys().collect::<Vec<_>>(), ["me"]);
+        assert_eq!(exported.sync_handled.iter().collect::<Vec<_>>(), ["me"]);
+        assert!(collect_files(&dirs, "../other").is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An archive of an earlier version holds every account's data.
+    #[test]
+    fn a_restore_takes_the_signed_in_accounts_part_and_touches_no_other() {
+        let root = temp("restore-own");
+        let dirs = Dirs {
+            data: Some(root.join("data")),
+            config: Some(root.join("config")),
+        };
+        let data = dirs.data.as_ref().unwrap();
+        fs::create_dir_all(data.join("drafts")).unwrap();
+        fs::write(data.join("drafts/other.json"), b"keep").unwrap();
+        save_history(&history_path(data), &history(&[("5", &["5"])])).unwrap();
+
+        let mut theirs = Settings::default();
+        theirs.app_lock.set("other", lock_entry());
+        theirs.sync_handled = ["other".to_owned()].into();
+        let nobodys = history(&[("9", &["9"])]);
+        let files = [
+            ("chat-cache/other.json".to_owned(), snapshot("other")),
+            // Named for one account, holding another's.
+            ("chat-cache/me.json".to_owned(), snapshot("third")),
+            ("chat-cache.json".to_owned(), snapshot("me")),
+            ("drafts/other.json".to_owned(), b"theirs".to_vec()),
+            ("drafts/me.json".to_owned(), b"mine".to_vec()),
+            ("imported-history/other.json".to_owned(), b"x".to_vec()),
+            (
+                HISTORY_FILE.to_owned(),
+                serde_json::to_vec(&nobodys).unwrap(),
+            ),
+            (
+                "settings.json".to_owned(),
+                serde_json::to_vec(&theirs).unwrap(),
+            ),
+        ];
+        fs::create_dir_all(&root).unwrap();
+        let file = root.join("old.zalorbak");
+        fs::write(&file, write_archive(&files, 0).unwrap()).unwrap();
+        let mine = SharedSettings::new(Settings::default(), dirs.config.clone());
+        mine.update(|s| s.app_lock.set("me", lock_entry()));
+        let (runner, _model) = new_runner(&dirs, &mine);
+        runner.start(BackupRequest::Restore {
+            path: file,
+            password: zalor_ui::Password::default(),
+        });
+        assert_eq!(
+            wait(&runner).outcome,
+            Some(BackupOutcome::Restored(LeftOut {
+                other_accounts: 2,
+                history_aside: true,
+                account_settings: false,
+            }))
+        );
+        assert_eq!(fs::read(data.join("drafts/other.json")).unwrap(), b"keep");
+        assert_eq!(fs::read(data.join("drafts/me.json")).unwrap(), b"mine");
+        assert_eq!(
+            fs::read(data.join("chat-cache/me.json")).unwrap(),
+            snapshot("me")
+        );
+        for absent in [
+            "chat-cache/other.json",
+            "imported-history/other.json",
+            CACHE_FILE,
+        ] {
+            assert!(!data.join(absent).exists(), "{absent}");
+        }
+        // The waiting messages of nobody are added to, not replaced.
+        assert_eq!(
+            load_history(&history_path(data)).unwrap().message_count(),
+            2
+        );
+        assert!(runner.status().unowned_history);
+        // No other account's passcode comes in, and this one's stays.
+        assert_eq!(mine.get().app_lock.0.keys().collect::<Vec<_>>(), ["me"]);
+        assert!(mine.get().sync_handled.is_empty());
+        fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A file named for the signed-in account is not taken on its name alone, and no name
+    /// reaches outside the folders of the archive.
+    #[test]
+    fn a_hostile_archive_cannot_pass_as_this_accounts() {
+        let other = history(&[("1", &["1", "other"])]);
+        let scoped = crate::backup_scope::scope(
+            vec![
+                (
+                    "imported-history/me.json".to_owned(),
+                    serde_json::to_vec(&other).unwrap(),
+                ),
+                (
+                    "chat-cache/me.json".to_owned(),
+                    b"not a chat cache".to_vec(),
+                ),
+                ("accounts/me.json".to_owned(), b"{half".to_vec()),
+            ],
+            "me",
+        );
+        assert!(scoped.files.is_empty() && scoped.prefs.is_none());
+        assert_eq!(scoped.others.iter().collect::<Vec<_>>(), ["other"]);
+        for name in [
+            "accounts/../settings.json",
+            "accounts/unowned-data.json",
+            "drafts/..\\x.json",
+            "drafts//etc/passwd.json",
+            "/chat-cache/me.json",
+            "attachments/me.json",
+            "e2ee/me.json",
+            "accountsx/me.json",
+        ] {
+            assert_eq!(place_of(name), None, "{name}");
+        }
+    }
+
+    #[test]
+    fn only_a_history_nobody_can_be_told_to_own_is_deleted() {
+        let root = temp("delete-unowned");
+        let path = history_path(&root);
+        save_history(&path, &history(&[("1", &["1", "7"])])).unwrap();
+        delete_unowned_history(&root).unwrap();
+        assert!(path.exists(), "it has an owner");
+        save_history(&path, &history(&[("9", &["9"])])).unwrap();
+        delete_unowned_history(&root).unwrap();
+        delete_unowned_history(&root).unwrap();
+        assert!(!path.exists());
         fs::remove_dir_all(&root).unwrap();
     }
 }
