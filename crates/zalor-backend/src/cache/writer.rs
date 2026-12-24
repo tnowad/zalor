@@ -550,6 +550,8 @@ struct Unstored {
     /// Whose they are.
     owner: Option<(String, u64)>,
     added: u64,
+    /// `ops` start with what was loaded before the history existed.
+    seeding: bool,
     /// What was last enforced, and on whose history.
     enforced: Option<((String, u64), Limits)>,
 }
@@ -558,14 +560,19 @@ impl Unstored {
     fn take(&mut self, account: &(String, u64), history: &History, state: &mut State) {
         if self.owner.as_ref() != Some(account) {
             self.ops.clear();
+            self.seeding = false;
             self.owner = Some(account.clone());
         }
         if !state.keeps_history() {
             return;
         }
-        // A new history starts with what is loaded.
-        if self.ops.is_empty() && !history.exists() {
-            self.ops = state.history_seed();
+        // A new history starts with what is loaded. Until that is all written, also after a
+        // restart, it is taken again: what leaves the cache would be in neither.
+        if !self.seeding && !history.seeded() {
+            let mut seed = state.history_seed();
+            seed.append(&mut self.ops);
+            self.ops = seed;
+            self.seeding = true;
         }
         self.ops.append(&mut state.take_history_ops());
     }
@@ -574,6 +581,10 @@ impl Unstored {
     fn write(&mut self, history: &History) -> io::Result<()> {
         self.added += history.apply(&self.ops)?;
         self.ops.clear();
+        if self.seeding {
+            history.set_seeded()?;
+            self.seeding = false;
+        }
         let prefs = crate::real::file_prefs::current();
         let limits = Limits {
             max_bytes: u64::from(prefs.history_max_mb) << 20,
@@ -782,8 +793,14 @@ impl Writer {
             history.as_ref(),
             &mut self.history,
         );
+        let damaged = history.as_ref().is_some_and(History::take_damaged);
         drop(files);
         model.lock().state_mut().note_unkept(dropped);
+        if damaged {
+            model.lock().state_mut().apply(ClientEvent::Error {
+                message: zalor_ui::i18n::t("history.damaged").into(),
+            });
+        }
         match written {
             Ok(()) => {
                 self.written = Some(changes);

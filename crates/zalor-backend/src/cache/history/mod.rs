@@ -18,10 +18,11 @@ mod tests;
 
 pub use archive::{Exported, export, import};
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, PoisonError};
 
 use serde::{Deserialize, Serialize};
 use zalor_model::{ConvId, HistoryOp, IncomingMessage, MessageBody, MsgId, Reactions, vanish};
@@ -33,7 +34,54 @@ use segment::{Info, Line, Seg, id_key};
 pub const DIR_NAME: &str = "messages";
 const SALT: &str = "salt";
 const META: &str = "meta";
+/// Present once what was loaded before the history existed is in it.
+const SEEDED: &str = "seeded";
+/// Held while the history is written, so that a second zalor cannot cut off what this one wrote.
+const LOCK: &str = "lock";
 const FORMAT: u32 = 1;
+
+/// Histories in which something could not be read since [`take_damaged`] last asked.
+static DAMAGED: Mutex<BTreeSet<PathBuf>> = Mutex::new(BTreeSet::new());
+
+/// `file` of a conversation in a history is damaged: the user is to be told.
+fn damaged(file: &Path) {
+    log::warn!("part of the message history is damaged");
+    if let Some(dir) = file.parent().and_then(Path::parent) {
+        let mut all = DAMAGED.lock().unwrap_or_else(PoisonError::into_inner);
+        all.insert(dir.to_path_buf());
+    }
+}
+
+/// The write steps left until one fails, to test an interruption at each.
+#[cfg(test)]
+pub(super) mod fault {
+    use std::cell::Cell;
+    use std::io;
+
+    thread_local!(static LEFT: Cell<Option<u32>> = const { Cell::new(None) });
+
+    pub fn after(steps: Option<u32>) {
+        LEFT.set(steps);
+    }
+
+    pub fn step() -> io::Result<()> {
+        match LEFT.get() {
+            Some(0) => Err(io::Error::from(io::ErrorKind::StorageFull)),
+            left => {
+                LEFT.set(left.map(|n| n - 1));
+                Ok(())
+            }
+        }
+    }
+}
+
+/// A place where a write can be interrupted.
+#[cfg_attr(not(test), expect(clippy::unnecessary_wraps))]
+fn step() -> io::Result<()> {
+    #[cfg(test)]
+    fault::step()?;
+    Ok(())
+}
 
 /// What is kept (Settings, Data & storage). Zero means no limit.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -48,6 +96,8 @@ pub struct Page {
     pub has_older: bool,
     /// Those of them that are marked "Not encrypted".
     pub unencrypted: Vec<MsgId>,
+    /// The disappearing time of those that have one: without it they would stay.
+    pub ttls: Vec<(MsgId, i64)>,
 }
 
 /// The history of one account.
@@ -105,7 +155,7 @@ impl Conv {
                 let meta: Option<Meta> = serde_json::from_slice(&bytes).ok();
                 let meta = meta.filter(|m| m.format == FORMAT);
                 if meta.is_none() {
-                    log::warn!("part of the message history is damaged");
+                    damaged(&meta_path);
                     store::set_aside(&meta_path);
                 }
                 meta
@@ -123,6 +173,10 @@ impl Conv {
             Err(e) => return Err(e),
         };
         numbers.sort_unstable();
+        // Text an interrupted rewrite left, possibly of messages that are gone since.
+        for name in store::temporary_files(&dir) {
+            store::remove_path(&dir.join(name));
+        }
         let mut changed = meta.is_none();
         let mut known = meta
             .as_ref()
@@ -302,11 +356,11 @@ impl Conv {
     }
 
     fn put(&mut self, new: &IncomingMessage, ttl: i64, plain: bool) -> io::Result<()> {
-        if self.meta.cleared_before != 0 && new.ts.millis() <= self.meta.cleared_before {
-            return Ok(());
-        }
         let line = |m: IncomingMessage, plain: bool| Line::M { m, ttl, plain };
         let Some((at, i)) = self.find(&new.server_id)? else {
+            if self.meta.cleared_before != 0 && new.ts.millis() <= self.meta.cleared_before {
+                return Ok(());
+            }
             return self.append(line(new.clone(), plain));
         };
         match &self.lines(at)?[i] {
@@ -367,6 +421,7 @@ impl Conv {
         while at < self.segments.len() {
             let path = self.path(at);
             if self.segments[at].empty() {
+                step()?;
                 remove_path(&path);
                 self.segments.remove(at);
                 self.changed = true;
@@ -379,11 +434,13 @@ impl Conv {
         if self.changed {
             self.meta.segments = self.segments.iter().map(|s| s.info.clone()).collect();
             let bytes = serde_json::to_vec(&self.meta).map_err(io::Error::other)?;
+            step()?;
             write_file(&self.dir.join(META), &bytes)?;
             self.changed = false;
             renamed = true;
         }
         if renamed {
+            step()?;
             sync_dir(&self.dir)?;
         }
         Ok(())
@@ -417,6 +474,39 @@ impl History {
 
     pub fn exists(&self) -> bool {
         store::is_real_dir(&self.dir)
+    }
+
+    /// Whether what was loaded before the history existed has all been written.
+    pub fn seeded(&self) -> bool {
+        fs::symlink_metadata(self.dir.join(SEEDED)).is_ok()
+    }
+
+    pub fn set_seeded(&self) -> io::Result<()> {
+        self.salt()?;
+        write_file(&self.dir.join(SEEDED), b"")?;
+        sync_dir(&self.dir)
+    }
+
+    /// Excludes another process from writing. Held until the file is dropped; never taken twice.
+    fn lock(&self) -> io::Result<fs::File> {
+        private_dir(&self.dir)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create(true).truncate(false);
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::mode(&mut options, 0o600);
+        let file = options.open(self.dir.join(LOCK))?;
+        match file.lock() {
+            Err(e) if e.kind() != io::ErrorKind::Unsupported => Err(e),
+            _ => Ok(file),
+        }
+    }
+
+    /// Whether something in it could not be read since this last asked.
+    pub fn take_damaged(&self) -> bool {
+        DAMAGED
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .remove(&self.dir)
     }
 
     /// The bytes on the disk.
@@ -489,11 +579,11 @@ impl History {
         if ops.is_empty() {
             return Ok(0);
         }
+        let _lock = self.lock()?;
         let salt = self.salt()?;
         // By conversation, each in its own order.
         let mut order: Vec<&ConvId> = Vec::new();
-        let mut by_conv: std::collections::HashMap<&ConvId, Vec<&HistoryOp>> =
-            std::collections::HashMap::default();
+        let mut by_conv: HashMap<&ConvId, Vec<&HistoryOp>> = HashMap::default();
         for op in ops {
             let conv = conv_of(op);
             by_conv
@@ -505,31 +595,35 @@ impl History {
                 .push(op);
         }
         let mut added = 0;
-        let mut new_folder = false;
         for conv in order {
             let dir = self.folder(&salt, conv);
-            new_folder |= !store::is_real_dir(&dir);
             let Some(mut open) = Conv::read(dir, Some(conv))? else {
                 continue;
             };
             let mut removes = false;
             for op in &by_conv[conv] {
                 open.apply(op)?;
-                removes |= matches!(
-                    op,
-                    HistoryOp::Recall { .. }
-                        | HistoryOp::Delete { .. }
-                        | HistoryOp::DropChat { .. }
-                );
+                removes |= match op {
+                    HistoryOp::Put { message, .. } => message.body == MessageBody::Recalled,
+                    HistoryOp::React { .. } => false,
+                    _ => true,
+                };
             }
             added += open.segments.iter().map(Seg::unwritten).sum::<u64>();
             open.write()?;
+            // Also when nothing changed: the try before may have failed after its rename.
+            if store::is_real_dir(&open.dir) {
+                sync_dir(&open.dir)?;
+            }
             if removes {
                 open.forget_copies();
             }
         }
-        if new_folder {
-            sync_dir(&self.dir)?;
+        // The names of new folders, for the same reason always.
+        step()?;
+        sync_dir(&self.dir)?;
+        if let Some(parent) = self.dir.parent() {
+            sync_dir(parent)?;
         }
         Ok(added)
     }
@@ -546,6 +640,7 @@ impl History {
             messages: Vec::new(),
             has_older: false,
             unencrypted: Vec::new(),
+            ttls: Vec::new(),
         };
         let Some(mut open) = self.conv(conv)? else {
             return Ok(empty);
@@ -578,6 +673,7 @@ impl History {
         segments.sort_by_key(|&at| std::cmp::Reverse(open.segments[at].info.max_ts));
         let mut found: Vec<IncomingMessage> = Vec::new();
         let mut marked: HashSet<MsgId> = HashSet::new();
+        let mut timed: HashMap<MsgId, i64> = HashMap::new();
         let newest_first = |a: &IncomingMessage, b: &IncomingMessage| {
             (b.ts, id_key(&b.server_id)).cmp(&(a.ts, id_key(&a.server_id)))
         };
@@ -600,6 +696,9 @@ impl History {
                     if *plain {
                         marked.insert(m.server_id.clone());
                     }
+                    if *ttl > 0 {
+                        timed.insert(m.server_id.clone(), *ttl);
+                    }
                     found.push(m.clone());
                 }
             }
@@ -614,10 +713,15 @@ impl History {
             .filter(|id| marked.contains(id))
             .cloned()
             .collect();
+        let ttls = found
+            .iter()
+            .filter_map(|m| Some((m.server_id.clone(), *timed.get(&m.server_id)?)))
+            .collect();
         Ok(Page {
             messages: found,
             has_older,
             unencrypted,
+            ttls,
         })
     }
 
@@ -664,6 +768,9 @@ impl History {
                 {
                     if *plain {
                         page.unencrypted.push(m.server_id.clone());
+                    }
+                    if *ttl > 0 {
+                        page.ttls.push((m.server_id.clone(), *ttl));
                     }
                     page.messages.push(m.clone());
                 }
@@ -729,13 +836,16 @@ impl History {
         Ok(first.or(newest).map(|(_, id)| id))
     }
 
-    /// The messages of `conv` that were removed: a copy kept elsewhere must not show them.
-    pub fn gone(&self, conv: &ConvId) -> io::Result<HashSet<MsgId>> {
-        Ok(self.conv(conv)?.map_or_else(HashSet::new, |open| {
-            open.segments
+    /// The messages of `conv` that were removed or recalled, and the time up to which all were
+    /// removed: a copy kept elsewhere must not show them.
+    pub fn removed(&self, conv: &ConvId) -> io::Result<(HashSet<MsgId>, i64)> {
+        Ok(self.conv(conv)?.map_or_else(Default::default, |open| {
+            let gone = open
+                .segments
                 .iter()
                 .flat_map(|s| s.info.gone.iter().cloned())
-                .collect()
+                .collect();
+            (gone, open.meta.cleared_before)
         }))
     }
 
@@ -745,6 +855,10 @@ impl History {
     }
 
     pub fn set_synced_at(&self, conv: &ConvId, at: u64) -> io::Result<()> {
+        if !self.exists() {
+            return Ok(());
+        }
+        let _lock = self.lock()?;
         let Some(mut open) = self.conv(conv)? else {
             return Ok(());
         };
@@ -753,14 +867,19 @@ impl History {
         open.write()
     }
 
-    /// Removes what has disappeared and what is over the limits, oldest first.
+    /// Removes what has disappeared and what is over the limits, oldest first. What a limit
+    /// removed is not stored again; ids removed before are still remembered.
     pub fn enforce(&self, limits: Limits, now: i64) -> io::Result<()> {
+        if !self.exists() {
+            return Ok(());
+        }
+        let _lock = self.lock()?;
         let cutoff = if limits.max_age_ms > 0 {
             now.saturating_sub(limits.max_age_ms)
         } else {
             i64::MIN
         };
-        // (newest time, bytes, segment file) of everything left.
+        // (newest time, bytes, segment file) of everything with messages.
         let mut all: Vec<(i64, u64, PathBuf)> = Vec::new();
         let mut total = 0;
         self.each_conv(|mut open| {
@@ -769,10 +888,18 @@ impl History {
                     || s.info.expires.is_some_and(|at| at <= now)
             });
             if due {
+                let mut aged = open.meta.cleared_before;
                 open.retain(|line| {
-                    !matches!(line, Line::M { m, ttl, .. }
-                        if m.ts.millis() < cutoff || vanish::expired(*ttl, m.ts, now))
+                    let Line::M { m, ttl, .. } = line else {
+                        return true;
+                    };
+                    let old = m.ts.millis() < cutoff;
+                    if old {
+                        aged = aged.max(m.ts.millis());
+                    }
+                    !old && !vanish::expired(*ttl, m.ts, now)
                 })?;
+                open.meta.cleared_before = aged;
                 open.write()?;
                 open.forget_copies();
             }
@@ -782,7 +909,9 @@ impl History {
             }
             for (at, seg) in open.segments.iter().enumerate() {
                 total += seg.info.len;
-                all.push((seg.info.max_ts, seg.info.len, open.path(at)));
+                if seg.info.messages > 0 {
+                    all.push((seg.info.max_ts, seg.info.len, open.path(at)));
+                }
             }
             Ok(())
         })?;
@@ -797,16 +926,26 @@ impl History {
             let Some(dir) = path.parent() else {
                 continue;
             };
+            let Some(mut open) = Conv::read(dir.to_path_buf(), None)? else {
+                continue;
+            };
+            let Some(at) = (0..open.segments.len()).find(|&at| open.path(at) == path) else {
+                continue;
+            };
             // So that a copy kept elsewhere does not put it back.
-            if let Some(mut open) = Conv::read(dir.to_path_buf(), None)? {
-                open.meta.cleared_before = open.meta.cleared_before.max(max_ts);
-                open.segments
-                    .retain(|s| dir.join(segment::name(s.info.number)) != path);
-                remove_path(&path);
-                open.changed = true;
-                open.write()?;
-            }
-            total -= len;
+            open.meta.cleared_before = open.meta.cleared_before.max(max_ts);
+            open.lines(at)?.retain(|l| !matches!(l, Line::M { .. }));
+            open.segments[at].rewrite();
+            open.changed = true;
+            let number = open.segments[at].info.number;
+            open.write()?;
+            open.forget_copies();
+            let left = open
+                .segments
+                .iter()
+                .find(|s| s.info.number == number)
+                .map_or(0, |s| s.info.len);
+            total = total.saturating_sub(len.saturating_sub(left));
         }
         Ok(())
     }

@@ -10,6 +10,7 @@ use zalo_client::Transport;
 use zalo_client::sync2::StoredConversation;
 use zalo_realtime::ThreadKind;
 use zalor_model::search_filter::Filter;
+use zalor_model::vanish::VanishEvent;
 use zalor_model::{ClientEvent, ConvId, HistoryOp, HistoryTarget, IncomingMessage, MsgId, search};
 
 use super::{Live, map};
@@ -25,13 +26,18 @@ pub(in crate::real) async fn with<T: Transport + 'static, R: Send + 'static>(
     f: impl FnOnce(&History) -> std::io::Result<R> + Send + 'static,
 ) -> Option<R> {
     let history = History::open(live.sync_root.as_deref()?, &live.uid)?;
-    let done = tokio::task::spawn_blocking(move || {
+    let (done, damaged) = tokio::task::spawn_blocking(move || {
         // A read can repair a damaged file.
         let _files = crate::cache::files();
-        f(&history)
+        (f(&history), history.take_damaged())
     })
     .await
     .ok()?;
+    if damaged {
+        live.emit(ClientEvent::Error {
+            message: zalor_ui::i18n::t("history.damaged").to_owned(),
+        });
+    }
     done.inspect_err(|e| log::warn!("cannot read the message history: {}", e.kind()))
         .ok()
 }
@@ -60,6 +66,14 @@ pub(in crate::real) async fn take_synced<T: Transport + 'static>(
     let Some(stored) = stored else {
         return;
     };
+    // What reactions, pins and "delete" need to know of a message.
+    let synced = stored.to_synced();
+    let known: Vec<_> = stored
+        .messages
+        .iter()
+        .map(|m| zalo_client::sync2::to_group_msg(&synced, m, &live.uid))
+        .collect();
+    live.know(conv, &known);
     let synced_at = stored.synced_at.max(1);
     let at = conv.clone();
     if with(live, move |h| h.synced_at(&at)).await.unwrap_or(0) >= synced_at {
@@ -138,6 +152,9 @@ pub(in crate::real) async fn page<T: Transport + 'static>(
 
 /// Puts a page into the model, its "Not encrypted" marks before the messages.
 pub(in crate::real) fn show<T: Transport + 'static>(live: &Live<T>, conv: ConvId, page: Page) {
+    if !page.ttls.is_empty() {
+        live.emit(ClientEvent::Vanish(VanishEvent::MessageTtls(page.ttls)));
+    }
     if !page.unencrypted.is_empty() {
         live.emit(ClientEvent::Unencrypted {
             msgs: page.unencrypted,

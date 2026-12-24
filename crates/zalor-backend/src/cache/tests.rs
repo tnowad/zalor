@@ -1520,6 +1520,37 @@ fn what_leaves_the_cache_is_in_the_history() {
     assert!(stored().iter().any(|m| m.server_id == MsgId::new("9000")));
 }
 
+/// The first write of a history can be interrupted: what was loaded is taken again at the next
+/// start, and no mark is called while the history lacks it.
+#[test]
+fn an_interrupted_first_history_write_is_taken_up_at_the_next_start() {
+    let d = dir("seed");
+    let model = populated();
+    model.lock().state_mut().keep_save_marks();
+    let calls = Calls::default();
+    let mut writer = writer_for(&model);
+    let real = d.path().join(history::DIR_NAME);
+    fs::remove_dir_all(&real).ok();
+    // As a kill part way leaves it: the folder is there, the loaded messages are not all.
+    fs::create_dir_all(real.join("me")).unwrap();
+    writer.tick(&model, d.path());
+    let history = history::History::open(d.path(), "me").unwrap();
+    let conv = ConvId::new("g:2");
+    assert_eq!(history.page(&conv, None, 10, 0).unwrap().messages.len(), 1);
+    assert!(history.seeded());
+
+    fs::remove_dir_all(&real).unwrap();
+    fs::write(&real, "in the way").unwrap();
+    let mark = mark(d.path(), &calls, "hello 5000", true);
+    deliver(&model, "5000", &mark);
+    assert!(!writer.tick(&model, d.path()));
+    assert!(calls.lock().unwrap().is_empty());
+    fs::remove_file(&real).unwrap();
+    assert!(writer.tick(&model, d.path()));
+    assert_eq!(calls.lock().unwrap().len(), 1);
+    assert_eq!(history.page(&conv, None, 10, 0).unwrap().messages.len(), 2);
+}
+
 /// A message that panics while it is applied: the others are saved and acknowledged, it is kept
 /// in the folder, and a recall or the account's removal takes it away again.
 #[test]

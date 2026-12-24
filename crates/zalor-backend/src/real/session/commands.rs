@@ -76,6 +76,13 @@ impl<P: Platform> Runner<P> {
             } => {
                 if let Some(live) = live {
                     tokio::spawn(local_history::load_until(live, conv, target, before));
+                } else {
+                    // The log waits for an answer before it loads anything else.
+                    self.emit(ClientEvent::HistoryLocated {
+                        conv,
+                        target,
+                        found: None,
+                    });
                 }
             }
             Command::SearchHistory {

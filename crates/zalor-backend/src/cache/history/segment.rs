@@ -5,7 +5,7 @@ use std::io::{self, Write as _};
 use std::path::Path;
 
 use serde::{Deserialize, Serialize};
-use zalor_model::{ConvId, IncomingMessage, MsgId};
+use zalor_model::{ConvId, IncomingMessage, MessageBody, MsgId};
 
 use super::super::store::{self, read_file, write_file};
 
@@ -90,6 +90,10 @@ impl Info {
         }
         match line {
             Line::M { m, ttl, .. } => {
+                // A copy elsewhere may still have its words.
+                if m.body == MessageBody::Recalled {
+                    self.gone.push(m.server_id.clone());
+                }
                 let ts = m.ts.millis();
                 if self.messages == 0 {
                     (self.min_ts, self.max_ts) = (ts, ts);
@@ -204,7 +208,7 @@ impl Seg {
         });
         let mut pending = Pending::Nothing;
         if damaged {
-            log::warn!("part of the message history is damaged");
+            super::damaged(path);
             if !store::set_aside(path) {
                 return Err(io::Error::other("a damaged file is in the way"));
             }
@@ -300,8 +304,15 @@ impl Seg {
                 if file.metadata()?.len() > self.info.len {
                     file.set_len(self.info.len)?;
                 }
-                file.write_all(&bytes)?;
-                file.sync_data()?;
+                let written = super::step()
+                    .and_then(|()| file.write_all(&bytes))
+                    .and_then(|()| super::step())
+                    .and_then(|()| file.sync_data());
+                if let Err(e) = written {
+                    // Left in place, the next try would take them as stored and never sync them.
+                    drop(file.set_len(self.info.len));
+                    return Err(e);
+                }
                 self.info.len += bytes.len() as u64;
                 false
             }
@@ -309,6 +320,7 @@ impl Seg {
                 for line in lines {
                     encode(&mut bytes, line)?;
                 }
+                super::step()?;
                 write_file(path, &bytes)?;
                 self.info.len = bytes.len() as u64;
                 true

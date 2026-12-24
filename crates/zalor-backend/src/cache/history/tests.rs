@@ -192,8 +192,9 @@ fn edits_reach_old_segments_and_the_text_leaves_the_disk() {
     let again = history.page(&conv(), Some(&id(1003)), 10, 0).unwrap();
     assert_eq!(again.messages[1].reactions, wanted);
     assert_eq!(
-        history.gone(&conv()).unwrap(),
-        [id(1001)].into_iter().collect()
+        history.removed(&conv()).unwrap().0,
+        // The recalled one too: a copy elsewhere may still have its words.
+        [id(1000), id(1001)].into_iter().collect()
     );
 }
 
@@ -487,4 +488,175 @@ fn the_not_encrypted_mark_stays_through_changes_and_export() {
     import(to.path(), "me", &out.data).unwrap();
     let back = open(to.path()).page(&conv(), None, 10, 0).unwrap();
     assert_eq!(back.unencrypted, [id(1)]);
+}
+
+/// An interruption at every write step, then the retry the writer makes: nothing is missing,
+/// nothing removed is left on the disk, and the steps really were interrupted.
+#[test]
+fn a_write_interrupted_at_any_step_is_completed_by_the_next_try() {
+    let other = ConvId::new("u:2");
+    let first: Vec<_> = (1000..1600).map(|n| put(n, &format!("t{n}."))).collect();
+    let mut second: Vec<_> = (1600..2200).map(|n| put(n, &format!("t{n}."))).collect();
+    second.extend([
+        HistoryOp::Recall {
+            conv: conv(),
+            msg: id(1001),
+        },
+        HistoryOp::Delete {
+            conv: conv(),
+            msg: id(1599),
+        },
+        put_in(&other, msg(1, 10, "elsewhere")),
+    ]);
+    let mut interrupted = 0;
+    for steps in 0.. {
+        let d = tempfile::tempdir().unwrap();
+        let history = open(d.path());
+        history.apply(&first).unwrap();
+        fault::after(Some(steps));
+        let tried = history.apply(&second);
+        fault::after(None);
+        // Read what a crash here would leave: no old message is missing.
+        let left = all(&history);
+        assert!(left.len() >= 598, "step {steps}: {}", left.len());
+        if tried.is_ok() {
+            break;
+        }
+        interrupted += 1;
+        history.apply(&second).unwrap();
+        let after = all(&history);
+        assert_eq!(after.len(), 1199, "step {steps}");
+        assert!(!on_disk(d.path(), "t1001."), "step {steps}");
+        assert!(!on_disk(d.path(), "t1599."), "step {steps}");
+        assert_eq!(
+            texts(&history.page(&other, None, 5, 0).unwrap()),
+            ["elsewhere"]
+        );
+    }
+    assert!(interrupted > 8, "{interrupted}");
+}
+
+/// Lines that reached the file but were never synced must not pass for stored.
+#[test]
+fn an_append_whose_sync_fails_is_taken_back() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one")]).unwrap();
+    let before = fs::read(&segments(d.path())[0]).unwrap();
+    // Before the write, then before the sync.
+    fault::after(Some(1));
+    history.apply(&[put(2, "two")]).unwrap_err();
+    fault::after(None);
+    assert_eq!(fs::read(&segments(d.path())[0]).unwrap(), before);
+}
+
+#[test]
+fn what_an_interrupted_rewrite_left_is_removed() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "secret-one"), put(2, "two")]).unwrap();
+    let segment = segments(d.path())[0].clone();
+    let tmp = segment.with_extension("seg.tmp");
+    fs::copy(&segment, &tmp).unwrap();
+    history
+        .apply(&[HistoryOp::DropChat {
+            conv: conv(),
+            up_to: Timestamp(100),
+        }])
+        .unwrap();
+    assert!(!on_disk(d.path(), "secret-one"));
+}
+
+#[test]
+fn a_size_limit_remembers_what_was_deleted() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history.apply(&[put(1, "one"), put(2, "gone for good")]).unwrap();
+    history
+        .apply(&[HistoryOp::Delete {
+            conv: conv(),
+            msg: id(2),
+        }])
+        .unwrap();
+    let limits = Limits {
+        max_bytes: 1,
+        max_age_ms: 0,
+    };
+    history.enforce(limits, 0).unwrap();
+    assert!(all(&history).is_empty());
+    // From the phone or a backup: the deleted one is newer than all the limit removed.
+    history
+        .apply(&[put(1, "one"), put(2, "gone for good")])
+        .unwrap();
+    assert!(all(&history).is_empty(), "{:?}", all(&history));
+}
+
+#[test]
+fn an_age_limit_does_not_store_again_what_it_removed_and_stored_messages_still_change() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history
+        .apply(&[put(1, "too old"), put(5, "kept")])
+        .unwrap();
+    let limits = Limits {
+        max_bytes: 0,
+        max_age_ms: 60,
+    };
+    history.enforce(limits, 100).unwrap();
+    assert_eq!(all(&history), ["kept"]);
+    history.apply(&[put(1, "too old")]).unwrap();
+    assert!(!on_disk(d.path(), "too old"));
+    // A stored message below the floor (another segment's, or recalled early) still changes.
+    let mut meta_floor = Conv::read(history.folder(&history.salt().unwrap(), &conv()), None)
+        .unwrap()
+        .unwrap();
+    meta_floor.meta.cleared_before = 1_000;
+    meta_floor.changed = true;
+    meta_floor.write().unwrap();
+    history.apply(&[put(5, "kept, edited")]).unwrap();
+    assert_eq!(all(&history), ["kept, edited"]);
+}
+
+#[test]
+fn two_writers_do_not_cut_off_each_others_messages() {
+    let d = tempfile::tempdir().unwrap();
+    std::thread::scope(|scope| {
+        for writer in 0..2 {
+            let dir = d.path();
+            scope.spawn(move || {
+                let history = open(dir);
+                for n in 0..100 {
+                    let n = 1000 + n * 2 + writer;
+                    history.apply(&[put(n, &format!("t{n}"))]).unwrap();
+                }
+            });
+        }
+    });
+    assert_eq!(all(&open(d.path())).len(), 200);
+}
+
+#[test]
+fn a_damaged_file_is_reported_once_and_a_page_keeps_disappearing_times() {
+    let d = tempfile::tempdir().unwrap();
+    let history = open(d.path());
+    history
+        .apply(&[HistoryOp::Put {
+            conv: conv(),
+            message: Box::new(msg(1, 10, "brief")),
+            ttl: 1_000,
+            plain: false,
+        }])
+        .unwrap();
+    let page = history.page(&conv(), None, 10, 20).unwrap();
+    assert_eq!(page.ttls, [(id(1), 1_000)]);
+    let until = history.until(&conv(), &id(1), None, 0, 20).unwrap().unwrap();
+    assert_eq!(until.ttls, [(id(1), 1_000)]);
+    assert!(!history.take_damaged());
+    let segment = segments(d.path())[0].clone();
+    let mut bytes = fs::read(&segment).unwrap();
+    bytes.extend_from_slice(b"not a record\n");
+    fs::write(&segment, bytes).unwrap();
+    assert_eq!(all(&history), ["brief"]);
+    assert!(history.take_damaged());
+    assert!(!history.take_damaged());
 }

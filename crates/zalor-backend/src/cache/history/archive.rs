@@ -108,8 +108,11 @@ pub fn import(data_dir: &Path, uid: &str, data: &[u8]) -> io::Result<usize> {
     };
     let mut records: Vec<Read> = data
         .split(|b| *b == b'\n')
-        .filter_map(|line| serde_json::from_slice(line).ok())
+        .filter_map(|line| serde_json::from_slice::<Read>(line).ok())
         .collect();
+    // One whose time is over since the export is not written back to the disk.
+    let now = crate::cache::now_ms();
+    records.retain(|r| !vanish::expired(r.ttl, r.m.ts, now));
     records.sort_by_key(|r| r.m.ts);
     let count = records.len();
     let mut records = records.into_iter().peekable();

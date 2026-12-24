@@ -613,12 +613,12 @@ fn with_local_hits(
         (Vec::new(), Vec::new())
     });
     unencrypted.extend(marked);
-    let mut gone: HashMap<ConvId, HashSet<MsgId>> = HashMap::new();
+    let mut removed: HashMap<ConvId, (HashSet<MsgId>, i64)> = HashMap::new();
     hits.retain(|hit| {
-        !gone
+        let (gone, before) = removed
             .entry(hit.conv.clone())
-            .or_insert_with(|| history.gone(&hit.conv).unwrap_or_default())
-            .contains(&hit.message.server_id)
+            .or_insert_with(|| history.removed(&hit.conv).unwrap_or_default());
+        hit.message.ts.millis() > *before && !gone.contains(&hit.message.server_id)
     });
     // The copy here is the newer one: it has the edits.
     let here: HashSet<(&ConvId, &MsgId)> = found.iter().map(|(c, m)| (c, &m.server_id)).collect();
