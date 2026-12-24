@@ -31,6 +31,7 @@
 use std::fs::{self, File, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -146,6 +147,8 @@ impl std::error::Error for InstanceError {}
 
 /// How long a second instance keeps trying to reach the first.
 const CONNECT_PATIENCE: Duration = Duration::from_secs(3);
+/// How long it waits for the answer on one connection.
+const REPLY_PATIENCE: Duration = Duration::from_secs(2);
 
 /// Becomes the primary, calling `on_activate` (on a listener thread) for every later launch, or
 /// hands off to the running primary.
@@ -218,16 +221,33 @@ fn serve(
         // `PrimaryGuard` removes the file while it still holds the lock.
         .reclaim_name(false)
         .create_sync()?;
+    // A thread per connection: where reads have no timeout (see `bound_reads`), a silent client
+    // must not keep the next launch waiting.
+    let on_activate = Arc::new(Mutex::new(on_activate));
     thread::Builder::new()
         .name("zalor-instance".into())
         .spawn(move || {
             for conn in listener.incoming() {
-                match conn {
-                    Ok(conn) => match answer(conn) {
-                        Ok(activation) => on_activate(activation),
+                let conn = match conn {
+                    Ok(conn) => conn,
+                    Err(e) => {
+                        log::warn!("single-instance accept failed: {e}");
+                        continue;
+                    }
+                };
+                let on_activate = Arc::clone(&on_activate);
+                let spawned = thread::Builder::new()
+                    .name("zalor-instance-conn".into())
+                    .spawn(move || match answer(conn) {
+                        Ok(activation) => {
+                            (on_activate.lock().unwrap_or_else(PoisonError::into_inner))(
+                                activation,
+                            );
+                        }
                         Err(e) => log::warn!("bad single-instance request: {e}"),
-                    },
-                    Err(e) => log::warn!("single-instance accept failed: {e}"),
+                    });
+                if let Err(e) = spawned {
+                    log::warn!("cannot answer another launch: {e}");
                 }
             }
         })?;
@@ -235,7 +255,7 @@ fn serve(
 }
 
 fn answer(conn: Stream) -> io::Result<Activation> {
-    conn.set_recv_timeout(Some(Duration::from_secs(2)))?;
+    bound_reads(&conn, REPLY_PATIENCE)?;
     let mut reader = BufReader::new(conn);
     let line = read_line(&mut reader)?;
     let mut activation = parse_request(&line)
@@ -243,9 +263,7 @@ fn answer(conn: Stream) -> io::Result<Activation> {
     // The arguments, up to `end`. A second launch of the version before arguments sends none
     // and waits for `ok` at once, so a closed or silent connection simply ends the list.
     // (so a short wait for them, not the full timeout).
-    reader
-        .get_mut()
-        .set_recv_timeout(Some(Duration::from_millis(300)))?;
+    bound_reads(reader.get_ref(), Duration::from_millis(300))?;
     while activation.args.len() < MAX_ARGS {
         let Ok(line) = read_line(&mut reader) else {
             break;
@@ -260,6 +278,15 @@ fn answer(conn: Stream) -> io::Result<Activation> {
         .get_mut()
         .write_all(format!("{MAGIC} ok\n").as_bytes())?;
     Ok(activation)
+}
+
+/// Bounds the following reads where the OS can. Windows named pipes have no receive timeout and
+/// asking for one is an `Unsupported` error; a request there ends with `end` or a closed pipe.
+fn bound_reads(conn: &Stream, timeout: Duration) -> io::Result<()> {
+    if cfg!(windows) {
+        return Ok(());
+    }
+    conn.set_recv_timeout(Some(timeout))
 }
 
 fn read_line(reader: &mut BufReader<Stream>) -> io::Result<String> {
@@ -357,14 +384,25 @@ fn activate_running(
 
 fn try_activate(paths: &InstancePaths, token: Option<&str>, args: &[String]) -> io::Result<()> {
     let conn = Stream::connect(paths.name()?)?;
-    conn.set_recv_timeout(Some(Duration::from_secs(2)))?;
+    let request = request_text(token, args);
+    // On a thread of its own: a hung primary must not hang this launch, and a named pipe has no
+    // receive timeout.
+    let (tx, rx) = mpsc::channel();
+    thread::Builder::new()
+        .name("zalor-hand-off".into())
+        .spawn(move || {
+            let _ = tx.send(exchange(conn, &request));
+        })?;
+    rx.recv_timeout(REPLY_PATIENCE)
+        .unwrap_or_else(|_| Err(io::Error::new(io::ErrorKind::TimedOut, "no reply")))
+}
+
+/// Sends the request and reads the answer.
+fn exchange(conn: Stream, request: &str) -> io::Result<()> {
     let mut reader = BufReader::new(conn);
     // A primary of the version before arguments answers after the first line and closes, which
     // can make the rest of this write fail; the reply is still there to read.
-    if let Err(e) = reader
-        .get_mut()
-        .write_all(request_text(token, args).as_bytes())
-    {
+    if let Err(e) = reader.get_mut().write_all(request.as_bytes()) {
         log::debug!("the running instance closed early: {e}");
     }
     let reply = read_line(&mut reader)?;
@@ -387,8 +425,6 @@ pub fn launch_token() -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::mpsc;
-
     use super::*;
 
     fn paths(test: &str) -> (PathBuf, InstancePaths) {
@@ -482,13 +518,49 @@ mod tests {
         let first = acquire(&paths, None, &[], |_| {});
         assert!(matches!(first, Ok(Instance::Primary(_))));
         drop(first);
-        // The guard cleaned up, so the next start is primary again.
+        // The guard cleaned up, so the next start is primary again. Unix only: a named pipe
+        // lasts as long as the listener thread, which in the app ends with the process.
         #[cfg(unix)]
-        assert!(!Path::new(&paths.socket).exists());
+        {
+            assert!(!Path::new(&paths.socket).exists());
+            assert!(matches!(
+                acquire(&paths, None, &[], |_| {}),
+                Ok(Instance::Primary(_))
+            ));
+        }
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_silent_client_does_not_block_the_next_launch() {
+        let (dir, paths) = paths("mute");
+        let Ok(Instance::Primary(guard)) = acquire(&paths, None, &[], |_| {}) else {
+            panic!("first launch should be primary");
+        };
+        let silent = Stream::connect(paths.name().unwrap()).unwrap();
         assert!(matches!(
             acquire(&paths, None, &[], |_| {}),
-            Ok(Instance::Primary(_))
+            Ok(Instance::Secondary)
         ));
+        drop(silent);
+        drop(guard);
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_primary_that_listens_but_never_answers_is_an_error() {
+        let (dir, paths) = paths("hung");
+        fs::create_dir_all(&dir).unwrap();
+        let holder = File::create(&paths.lock).unwrap();
+        holder.lock().unwrap();
+        let listener = ListenerOptions::new()
+            .name(paths.name().unwrap())
+            .create_sync()
+            .unwrap();
+        let result = acquire_with(&paths, None, &[], Duration::ZERO, |_| {});
+        assert!(matches!(result, Err(InstanceError::NoAnswer(_))));
+        drop(listener);
+        drop(holder);
         let _ = fs::remove_dir_all(&dir);
     }
 

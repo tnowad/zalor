@@ -41,7 +41,7 @@ pub fn path_from_uri(uri: &str) -> Option<PathBuf> {
     #[cfg(unix)]
     let path = <std::ffi::OsString as std::os::unix::ffi::OsStringExt>::from_vec(bytes);
     #[cfg(not(unix))]
-    let path = String::from_utf8(bytes).ok()?;
+    let path = without_drive_slash(String::from_utf8(bytes).ok()?);
     Some(PathBuf::from(path))
 }
 
@@ -50,16 +50,37 @@ pub fn uri_from_path(path: &Path) -> String {
     #[cfg(unix)]
     let bytes = std::os::unix::ffi::OsStrExt::as_bytes(path.as_os_str()).to_vec();
     #[cfg(not(unix))]
-    let bytes = path.to_string_lossy().into_owned().into_bytes();
+    let bytes = drive_uri_path(&path.to_string_lossy()).into_bytes();
     let mut out = String::from("file://");
     for b in bytes {
-        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) {
+        // The drive's colon stays as it is on Windows: `file:///C:/...`.
+        if b.is_ascii_alphanumeric() || b"/-_.~".contains(&b) || (cfg!(windows) && b == b':') {
             out.push(char::from(b));
         } else {
             let _ = write!(out, "%{b:02X}");
         }
     }
     out
+}
+
+/// A Windows path as the path part of a URI: `C:\a` is `/C:/a`.
+#[cfg(any(not(unix), test))]
+fn drive_uri_path(path: &str) -> String {
+    let path = path.replace('\\', "/");
+    if path.starts_with('/') {
+        path
+    } else {
+        format!("/{path}")
+    }
+}
+
+/// The other way: a URI's `/C:/a` is the Windows path `C:/a`.
+#[cfg(any(not(unix), test))]
+fn without_drive_slash(mut path: String) -> String {
+    if matches!(path.as_bytes(), [b'/', drive, b':', ..] if drive.is_ascii_alphabetic()) {
+        path.remove(0);
+    }
+    path
 }
 
 fn percent_decode(s: &str) -> Option<Vec<u8>> {
@@ -93,6 +114,14 @@ mod tests {
         assert_eq!(path_from_uri("file://other/x"), None);
         assert_eq!(path_from_uri("https://x/y"), None);
         assert_eq!(path_from_uri("file:///bad%2"), None);
+    }
+
+    #[test]
+    fn windows_drives_in_uris() {
+        assert_eq!(drive_uri_path(r"C:\a b\c.txt"), "/C:/a b/c.txt");
+        assert_eq!(drive_uri_path("/tmp/x"), "/tmp/x");
+        assert_eq!(without_drive_slash("/C:/a b/c.txt".into()), "C:/a b/c.txt");
+        assert_eq!(without_drive_slash("/tmp/x".into()), "/tmp/x");
     }
 
     #[test]

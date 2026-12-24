@@ -40,6 +40,8 @@ mod emoji_picker;
 pub mod expired_ui;
 #[cfg(not(target_arch = "wasm32"))]
 mod files;
+#[cfg(not(target_arch = "wasm32"))]
+pub use files::uri::path_from_uri;
 pub mod fonts;
 mod forward_dialog;
 mod frame_stats;

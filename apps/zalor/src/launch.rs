@@ -259,12 +259,8 @@ fn link_intent(text: &str) -> Option<LaunchIntent> {
 /// A file argument: a path, or a `file://` URI as file managers and portals pass for `%u`.
 /// Whether it is a readable file is checked when the picker opens.
 fn file_arg(text: &str) -> Option<PathBuf> {
-    if let Some(rest) = text.strip_prefix("file://") {
-        // `file:///home/x` and `file://localhost/home/x`.
-        let path = rest.strip_prefix("localhost").unwrap_or(rest);
-        return path
-            .starts_with('/')
-            .then(|| PathBuf::from(percent_decode(path)));
+    if text.starts_with("file://") {
+        return zalor_ui::path_from_uri(text);
     }
     if text.contains("://") {
         return None;
@@ -357,14 +353,29 @@ mod tests {
         }
     }
 
+    /// `path` (`/x/y`) as an absolute path of this system: Windows needs a drive.
+    fn absolute(path: &str) -> String {
+        if cfg!(windows) {
+            format!("C:{path}")
+        } else {
+            path.to_owned()
+        }
+    }
+
     #[test]
     fn a_command_line_becomes_a_plan() {
+        let a = absolute("/tmp/a.txt");
+        let b_uri = if cfg!(windows) {
+            "file:///C:/tmp/b%20c.txt"
+        } else {
+            "file:///tmp/b%20c.txt"
+        };
         let p = plan(&args(&[
             "--fake",
             "https://zalo.me/g/abc",
             "zalo://phone/0912345678",
-            "/tmp/a.txt",
-            "file:///tmp/b%20c.txt",
+            &a,
+            b_uri,
             "relative.txt",
             "https://example.com/x",
         ]));
@@ -373,7 +384,7 @@ mod tests {
             [
                 LaunchIntent::JoinGroup("https://zalo.me/g/abc".into()),
                 LaunchIntent::FindPhone("0912345678".into()),
-                LaunchIntent::SendFiles(vec!["/tmp/a.txt".into(), "/tmp/b c.txt".into()]),
+                LaunchIntent::SendFiles(vec![a.clone().into(), absolute("/tmp/b c.txt").into()]),
             ]
         );
         assert!(p.raises());
@@ -396,10 +407,12 @@ mod tests {
             ]),
             Path::new("/home/me"),
         );
+        // The joined path has this system's separator.
+        let joined = Path::new("/home/me").join("a.txt");
         assert_eq!(
             out,
             [
-                "/home/me/a.txt",
+                joined.to_str().unwrap(),
                 "--minimized",
                 "https://zalo.me/g/x",
                 "/abs",

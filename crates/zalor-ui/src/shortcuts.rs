@@ -382,6 +382,7 @@ mod tests {
     #[test]
     fn keys_are_written_for_people() {
         let ctx = Context::default();
+        ctx.set_os(egui::os::OperatingSystem::Nix);
         let text = |action| keys_text(&ctx, action);
         assert_eq!(text(Action::FocusSearch), "Ctrl+F");
         assert_eq!(text(Action::OpenSettings), "Ctrl+,");
@@ -395,6 +396,16 @@ mod tests {
             text(Action::PreviousConversation),
             "Ctrl+Shift+Tab / Ctrl+PgUp"
         );
+
+        // macOS names the command key. The formatting looks at the fonts, which exist from the
+        // first frame on.
+        ctx.set_os(egui::os::OperatingSystem::Mac);
+        crate::fonts::install(&ctx);
+        ctx.run_ui(egui::RawInput::default(), |_| {})
+            .textures_delta
+            .clear();
+        assert_eq!(text(Action::FocusSearch), "Cmd+F");
+        assert_eq!(text(Action::ToggleSidebar), "Shift+Cmd+B");
     }
 
     #[test]
