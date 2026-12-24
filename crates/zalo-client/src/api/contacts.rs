@@ -26,9 +26,9 @@ use crate::http::{ClientInfo, Method};
 /// `avatar_size` the PC asks for in a phone lookup.
 pub const LOOKUP_AVATAR_SIZE: u32 = 240;
 
-/// `reqsrc` of a request sent from a phone-number search (zca-js; the PC's
-/// `FRIEND_REQUEST_SRC_GLOBAL_PHONE`). Inferred.
-pub const SRC_GLOBAL_PHONE: i64 = 30;
+/// `reqsrc` of a request sent from a phone-number search (the PC's
+/// `FRIEND_REQUEST_SRC_GLOBAL_PHONE`, read from the bundle).
+pub const SRC_GLOBAL_PHONE: i64 = 85;
 /// `reqsrc` when there is none (the PC default).
 pub const SRC_NONE: i64 = -1;
 
@@ -164,6 +164,8 @@ pub struct SentRequest {
 pub struct RequestInfo {
     pub message: String,
     pub time: i64,
+    /// Where it was sent from (`FRIEND_REQUEST_SRC_*`).
+    pub src: IntOrStr,
     #[serde(flatten)]
     pub extra: Map<String, Value>,
 }

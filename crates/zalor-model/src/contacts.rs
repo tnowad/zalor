@@ -133,6 +133,47 @@ impl Birthday {
     }
 }
 
+/// Where a friend request came from (the PC's `FRIEND_REQUEST_SRC_*`, sent as `reqsrc`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub enum RequestSource {
+    Phone,
+    Username,
+    Group,
+    NameCard,
+    Chat,
+    Suggestion,
+    Qr,
+}
+
+impl RequestSource {
+    /// The `reqsrc` zalor sends.
+    pub fn code(self) -> i64 {
+        match self {
+            Self::Phone => 85,
+            Self::Username => 86,
+            Self::Group => 31,
+            Self::NameCard => 32,
+            Self::Chat => 30,
+            Self::Suggestion => 90,
+            Self::Qr => 47,
+        }
+    }
+
+    /// The source behind any of the PC's codes; `None` for those the list shows no line for.
+    pub fn from_code(code: i64) -> Option<Self> {
+        Some(match code {
+            40 | 41 | 85 | 91 | 93 | 94 => Self::Phone,
+            86 | 92 => Self::Username,
+            21 | 31 => Self::Group,
+            32 => Self::NameCard,
+            30 => Self::Chat,
+            90 | 96 => Self::Suggestion,
+            47 => Self::Qr,
+            _ => return None,
+        })
+    }
+}
+
 /// A friend request, received or sent.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub struct FriendRequest {
@@ -143,6 +184,8 @@ pub struct FriendRequest {
     pub message: String,
     /// When it was made, if the server said.
     pub at: Option<Timestamp>,
+    #[serde(default)]
+    pub source: Option<RequestSource>,
 }
 
 /// A person on the block list.
@@ -262,6 +305,12 @@ pub enum ContactsEvent {
         user: UserId,
         friends: bool,
     },
+    /// The server refused a friend request (sending or accepting) with `error_code` `code`
+    /// (the PC's `STR_FRIEND_REQUEST_FAIL_*`). 222 and 225 mean the two are friends already.
+    RequestFailed {
+        user: UserId,
+        code: i64,
+    },
     /// An action on `user` failed: its busy mark goes away and `reason` is shown.
     ActionFailed {
         user: UserId,
@@ -328,6 +377,7 @@ pub enum ContactsCommand {
     SendRequest {
         user: UserId,
         message: String,
+        source: RequestSource,
     },
     Accept {
         user: UserId,
@@ -387,6 +437,8 @@ pub struct Contacts {
     birthdays: HashMap<UserId, Birthday>,
     lookup: Lookup,
     lookup_relation: Relation,
+    /// The last friend request the server refused, and its error code.
+    request_error: Option<(UserId, i64)>,
     busy: HashSet<UserId>,
     details: HashMap<UserId, Details>,
     /// Empty 1-1 conversations opened from Contacts: kept out of the chat list until they have
@@ -535,6 +587,27 @@ impl Contacts {
         self.upcoming_birthdays(today, 0)
     }
 
+    /// The error code of the last refused friend request, if it was with `user`.
+    pub fn request_error(&self, user: &UserId) -> Option<i64> {
+        self.request_error
+            .as_ref()
+            .filter(|(u, _)| u == user)
+            .map(|(_, code)| *code)
+    }
+
+    /// The code of the last refused friend request, whoever it was with.
+    pub fn last_request_error(&self) -> Option<i64> {
+        self.request_error.as_ref().map(|(_, code)| *code)
+    }
+
+    /// Where a request to `user` would come from: the search that found them, else the chat.
+    pub(crate) fn source_of(&self, user: &UserId) -> RequestSource {
+        match &self.lookup {
+            Lookup::Found(c) if &c.user == user => RequestSource::Phone,
+            _ => RequestSource::Chat,
+        }
+    }
+
     // ---- intents -----------------------------------------------------------------------------
 
     pub fn is_received(&self, user: &UserId) -> bool {
@@ -547,6 +620,7 @@ impl Contacts {
 
     /// Marks `user` busy; `false` if an action on them is already running.
     pub(crate) fn begin(&mut self, user: &UserId) -> bool {
+        self.request_error = None;
         self.busy.insert(user.clone())
     }
 
@@ -638,6 +712,17 @@ impl Contacts {
                 }
                 Notice::None
             }
+            ContactsEvent::RequestFailed { user, code } => {
+                if code == ALREADY_FRIENDS || code == NOW_FRIENDS {
+                    self.apply(ContactsEvent::FriendshipChanged {
+                        user: user.clone(),
+                        friends: true,
+                    });
+                }
+                self.busy.remove(&user);
+                self.request_error = Some((user, code));
+                Notice::None
+            }
             ContactsEvent::ActionFailed { user, reason } => {
                 self.busy.remove(&user);
                 Notice::Error(reason)
@@ -721,6 +806,11 @@ impl Contacts {
         }
     }
 }
+
+/// "Make friend successful since this user sent you a friend invitation."
+pub const NOW_FRIENDS: i64 = 222;
+/// "This user is currently your friend in Contact list."
+pub const ALREADY_FRIENDS: i64 = 225;
 
 /// What `Contacts::apply` wants the user told.
 #[derive(Clone, Debug, PartialEq, Eq)]

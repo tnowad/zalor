@@ -1,7 +1,9 @@
 //! Contacts intents on [`State`] (`crate::contacts`) and opening a chat with anyone.
 
 use super::State;
-use crate::contacts::{Contacts, ContactsCommand, ContactsEvent, Notice, Resolution};
+use crate::contacts::{
+    ALREADY_FRIENDS, Contacts, ContactsCommand, ContactsEvent, NOW_FRIENDS, Notice, Resolution,
+};
 use crate::domain::{Conversation, ConversationKind};
 use crate::event::Command;
 use crate::ids::{ConvId, UserId};
@@ -32,6 +34,10 @@ impl State {
             | ContactsEvent::FriendshipChanged {
                 user,
                 friends: true,
+            }
+            | ContactsEvent::RequestFailed {
+                user,
+                code: NOW_FRIENDS | ALREADY_FRIENDS,
             } => self.clear_stranger(user),
             _ => {}
         }
@@ -83,6 +89,7 @@ impl State {
         Some(Command::Contacts(ContactsCommand::SendRequest {
             user: user.clone(),
             message: message.trim().to_owned(),
+            source: self.contacts.source_of(user),
         }))
     }
 

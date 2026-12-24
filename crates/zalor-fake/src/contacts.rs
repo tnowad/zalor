@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    GroupInvitation, PersonCard, Relation, Resolution, UserId,
+    GroupInvitation, PersonCard, Relation, RequestSource, Resolution, UserId,
 };
 
 use crate::fake::{Shared, now};
@@ -17,6 +17,7 @@ fn request(id: &str, name: &str, message: &str) -> FriendRequest {
         avatar_url: None,
         message: message.into(),
         at: Some(now()),
+        source: Some(RequestSource::Phone),
     }
 }
 
@@ -55,7 +56,7 @@ pub(super) fn command(shared: &Arc<Shared>, command: ContactsCommand) {
             phone,
             relation: Relation::Stranger,
         }),
-        ContactsCommand::SendRequest { user, message } => {
+        ContactsCommand::SendRequest { user, message, .. } => {
             emit(ContactsEvent::RequestResolved {
                 request: Some(FriendRequest {
                     message,

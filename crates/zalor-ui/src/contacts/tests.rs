@@ -190,6 +190,7 @@ fn request(id: &str, name: &str, message: &str) -> FriendRequest {
         avatar_url: None,
         message: message.into(),
         at: None,
+        source: None,
     }
 }
 
@@ -600,7 +601,7 @@ fn find_by_phone_shows_the_card_and_sends_a_request() {
     click(&mut bench, "Send request");
     let sent = drain(&commands);
     assert!(
-        matches!(&sent[..], [ContactsCommand::SendRequest { user, message }]
+        matches!(&sent[..], [ContactsCommand::SendRequest { user, message, .. }]
             if user.as_str() == "77" && message.starts_with("Hi, my name is Tôi")),
         "{sent:?}"
     );

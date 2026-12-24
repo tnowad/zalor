@@ -5,7 +5,7 @@ use egui::{RichText, Sense, Ui, vec2};
 use zalor_model::{ConvId, Gender, Relation, State, UserId};
 
 use super::ContactsAction;
-use super::pages::{button, default_greeting};
+use super::pages::{button, default_greeting, request_error_text};
 use crate::i18n::{t, tf};
 use crate::{avatar, modal, theme};
 
@@ -194,6 +194,9 @@ impl ProfileDialog {
                 }
             }
         });
+        if let Some(code) = contacts.request_error(&user) {
+            ui.label(RichText::new(request_error_text(code)).color(p.badge));
+        }
         if relation == Relation::Stranger
             && let Some(text) = &mut self.greeting
         {

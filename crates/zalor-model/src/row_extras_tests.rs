@@ -321,6 +321,7 @@ fn request(id: &str) -> FriendRequest {
         avatar_url: None,
         message: String::new(),
         at: None,
+        source: None,
     }
 }
 

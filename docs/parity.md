@@ -257,7 +257,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Find by my QR / scan a friend's QR — ❌ — — M — STR_PRIVACY_MY_QR @8725792; `/api/friend/mget-qr`; STR_FRIEND_REQ_MSG_SRC_QR_CODE @17608538
 - [ ] Find friends nearby / on the same network (LAN radar) — ❌ — — M — `/api/lan/*`; STR_FRIEND_REQ_SRC_FRIEND_RADAR
 - [ ] Import phonebook contacts — ⛔ — needs the phone's address book — — `/api/social/friend/phonebook`
-- [ ] Request source line ("from mutual group", "from name card", "from suggestion") — ❌ — — S — STR_PROFILE_SRC_REQ_*
+- [x] Request source line ("from mutual group", "from name card", "from suggestion") — ✅ — shown on received and sent requests; unverified on the wire — — STR_PROFILE_SRC_REQ_*
 - [x] Block messages and calls / unblock, block list page — ✅ — — — STR_BLOCK_MSG_CALL; `/api/friend/block`
 - [x] "Do not allow this user to view my feed" (diary hide) — ✅ — — — `/api/friend/feed/block`
 - [x] Nicknames (alias) — ✅ — — — `/api/alias/*`; STR_ALIAS_HIHT
@@ -271,7 +271,7 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [ ] Official Accounts: follow / unfollow, block, OA profile, bot info — ❌ — templates render; no OA profile actions — M — STR_BLOCK_OA_TOAST_SUCCESS, STR_PROFILE_OA_*; `/api/social/oa/block`
 - [ ] Recent updates / online friends strip ("Recent Updates", friends online) — ❌ — — S — STR_CONTACT_SECTION_ONLINE; `/api/social/friend/onlines`
 - [x] Last active / online status in the chat header — ✅ — — — STR_LAST_SEEN @11709521
-- [ ] Friend request limits and error mapping (210, 221, 224, 232) — 🟡 — generic error — S — STR_FRIEND_REQUEST_FAIL_*
+- [x] Friend request limits and error mapping (210, 221, 224, 232) — ✅ — — — STR_FRIEND_REQUEST_FAIL_*
 
 ## 8. Search
 
@@ -364,8 +364,8 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 - [ ] App lock / passcode (Zalo Lock, lock screen shortcut) — ❌ — — M — Modal SET_APP_LOCK @5710762; STR_PASS_CODE_*, STR_SET_SETTINGS_LOCK_*
 - [ ] Two-factor authentication on / off (OTP) — ❌ — turn-off is not supported on Zalo PC either — S — STR_2FA @8654554, Modal TWO_FACTOR_AUTHENTICATION_OTP @8647604; `/api/update/setting/2FA`
 - [ ] Change or create login password — ❌ — — S — Modal CHANGE_PW @74163; `/api/update/password`
-- [ ] Edit profile (name, avatar, birthday, gender, bio) — ❌ — the account dialog is read-only — M — Modal UPDATE_PROFILE @5711366, CHANGE_AVT @5409722; `/api/update/profile`, `/api/profile/upavatar`
-- [ ] Status text ("What is on your mind") — ❌ — — S — STR_USER_STATUS_HOLDER; `/api/social/profile/status`
+- [x] Edit profile (name, avatar, birthday, gender, bio) — ✅ — name, gender, birthday, avatar with crop; unverified on the wire. PC has no bio or cover edit — — Modal UPDATE_PROFILE @5711366, CHANGE_AVT @5409722; `/api/update/profile`, `/api/profile/upavatar`
+- [ ] Status text ("What is on your mind") — ⛔ — Zalo PC has the request builder and the string but no screen for it — — STR_USER_STATUS_HOLDER; `/api/social/profile/status`
 - [ ] Health center (CPU/memory, title-bar info) — ⛔ — Zalo PC's own diagnostics — — STR_HEALTH_CENTER_*
 - [x] Safe mode / crash guard — ✅ — plus for zalor — — start_guard.rs
 - [x] Keyring status and storage options — ✅ — plus for zalor — — docs/settings.md
@@ -386,7 +386,7 @@ Export and sync, Data management, Themes. zalor has General, Notifications, Shor
 
 ## 15. Profile, status, stories and everything else
 
-- [ ] Account dialog (avatar, name, phone, id) — 🟡 — read-only; editing is in section 13 — S — Modal FRIEND_PROFILE (own)
+- [x] Account dialog (avatar, name, phone, id) — ✅ — edits through "Edit your profile" and the avatar badge — — Modal FRIEND_PROFILE (own)
 - [ ] Zalo diary / stories viewing and posting — ⛔ — the PC client has no feed screen either (only block-from-feed); stories live in the phone app — — Modal BLOCK_STORIES, STR_BLOCK_STORIES_POPUP_DES
 - [ ] Zalo AI assistant (Kiki, AI summary) — ⛔ — external service and plan-gated — — STR_TAB_KIKI_ASSISTANT, STR_KIKI_*
 - [ ] zBusiness tools: product catalog, business profile, quick pay — ❌ — niche, business accounts only — L — STR_BUSINESS_TOOL @13287390, Modal CREATE_CATALOG_POPUP, CATALOG_LIST; `/api/prodcatalog/*`

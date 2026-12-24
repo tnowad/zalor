@@ -3202,6 +3202,7 @@ mod tests {
             avatar_url: None,
             message: "Chào bạn".into(),
             at: Some(Timestamp(5)),
+            source: None,
         };
         let mut core = rig.app.model().lock();
         let notice = core

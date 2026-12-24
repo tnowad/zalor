@@ -64,7 +64,8 @@ pub use compose::{
 };
 pub use contacts::{
     Birthday, BirthdayEntry, BlockedUser, Contacts, ContactsCommand, ContactsEvent, Date, Details,
-    FriendRequest, Gender, GroupInvitation, Lookup, PersonCard, Relation, Resolution,
+    FriendRequest, Gender, GroupInvitation, Lookup, PersonCard, Relation, RequestSource,
+    Resolution,
 };
 pub use content::{Album, ContactCard, LinkPreview, Location, Poll, ReplyQuote};
 pub use domain::{

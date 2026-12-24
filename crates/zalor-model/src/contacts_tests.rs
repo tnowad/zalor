@@ -20,6 +20,7 @@ fn request(id: &str, name: &str) -> FriendRequest {
         avatar_url: None,
         message: "hi".into(),
         at: None,
+        source: None,
     }
 }
 
@@ -364,4 +365,25 @@ fn details_are_asked_once() {
         },
     );
     assert_eq!(s.contacts().details(&u).unwrap().mutual_groups.len(), 1);
+}
+
+#[test]
+fn a_refused_request_keeps_the_code_and_222_makes_friends() {
+    let mut s = signed_in();
+    let user = UserId::new("7");
+    assert!(s.send_friend_request(&user, "Hi").is_some());
+    s.apply(ClientEvent::Contacts(ContactsEvent::RequestFailed {
+        user: user.clone(),
+        code: 221,
+    }));
+    assert_eq!(s.contacts().request_error(&user), Some(221));
+    assert!(!s.contacts().is_busy(&user));
+    // A new try clears the line.
+    assert!(s.send_friend_request(&user, "Hi").is_some());
+    assert_eq!(s.contacts().request_error(&user), None);
+    s.apply(ClientEvent::Contacts(ContactsEvent::RequestFailed {
+        user: user.clone(),
+        code: crate::contacts::NOW_FRIENDS,
+    }));
+    assert_eq!(s.contacts().request_error(&user), Some(222));
 }

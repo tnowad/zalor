@@ -3,7 +3,10 @@
 use chrono::Datelike;
 use egui::{RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
-use zalor_model::{Conversation, ConversationKind, Date, Lookup, PersonCard, Relation, State};
+use zalor_model::{
+    Conversation, ConversationKind, Date, FriendRequest, Lookup, PersonCard, Relation,
+    RequestSource, State,
+};
 
 use super::{Button, ContactsAction, Row, RowEvent, card, empty, page, section_title};
 use crate::i18n::{t, tf};
@@ -140,12 +143,60 @@ pub(super) fn groups(
     });
 }
 
+/// "From phone number" and the like.
+pub(super) fn source_text(source: RequestSource) -> &'static str {
+    match source {
+        RequestSource::Phone => t("contacts.src_phone"),
+        RequestSource::Username => t("contacts.src_username"),
+        RequestSource::Group => t("contacts.src_group"),
+        RequestSource::NameCard => t("contacts.src_namecard"),
+        RequestSource::Chat => t("contacts.src_chat"),
+        RequestSource::Suggestion => t("contacts.src_suggestion"),
+        RequestSource::Qr => t("contacts.src_qr"),
+    }
+}
+
+/// A request row's second line: where it came from, then the greeting (or `empty`).
+fn request_line(r: &FriendRequest, empty: &'static str) -> String {
+    let message = if r.message.is_empty() {
+        t(empty)
+    } else {
+        r.message.as_str()
+    };
+    match r.source {
+        Some(source) => format!("{} \u{b7} {message}", source_text(source)),
+        None => message.to_owned(),
+    }
+}
+
+/// What a refused friend request's `error_code` means.
+pub(super) fn request_error_text(code: i64) -> String {
+    let key = match code {
+        210 => "contacts.fr_fail_210",
+        215 => "contacts.fr_fail_215",
+        216 => "contacts.fr_fail_216",
+        221 => "contacts.fr_fail_221",
+        222 => "contacts.fr_fail_222",
+        223 => "contacts.fr_fail_223",
+        224 => "contacts.fr_fail_224",
+        225 => "contacts.fr_fail_225",
+        231..=235 => "contacts.fr_fail_privacy",
+        251 => "contacts.fr_fail_251",
+        _ => return tf("contacts.fr_fail_other", &[("code", &code.to_string())]),
+    };
+    t(key).to_owned()
+}
+
 pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     let title = t("contacts.requests");
     page(ui, icons::USER_PLUS, title, |ui, _| {
         let contacts = state.contacts();
         card(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                if let Some(code) = contacts.last_request_error() {
+                    let color = theme::palette(ui).badge;
+                    ui.label(RichText::new(request_error_text(code)).color(color));
+                }
                 section_title(
                     ui,
                     &tf(
@@ -162,11 +213,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         id: r.user.as_str(),
                         name: &r.name,
                         avatar_url: r.avatar_url.as_deref(),
-                        subtitle: Some(if r.message.is_empty() {
-                            t("contacts.wants_friend").to_owned()
-                        } else {
-                            r.message.clone()
-                        }),
+                        subtitle: Some(request_line(r, "contacts.wants_friend")),
                         menu: &[],
                         buttons: &[
                             Button::new(t("contacts.decline"), false).enabled(!busy),
@@ -202,11 +249,7 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                         id: r.user.as_str(),
                         name: &r.name,
                         avatar_url: r.avatar_url.as_deref(),
-                        subtitle: Some(if r.message.is_empty() {
-                            t("contacts.invitation_sent").to_owned()
-                        } else {
-                            r.message.clone()
-                        }),
+                        subtitle: Some(request_line(r, "contacts.invitation_sent")),
                         menu: &[],
                         buttons: &[Button::new(t("contacts.cancel_request"), false).enabled(!busy)],
                     }
@@ -570,6 +613,9 @@ fn result_card(
             }
         }
     });
+    if let Some(code) = state.contacts().request_error(&user) {
+        ui.label(RichText::new(request_error_text(code)).color(p.badge));
+    }
     if relation == Relation::Stranger
         && let Some(text) = greeting
     {

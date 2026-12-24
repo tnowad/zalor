@@ -25,13 +25,13 @@ use zalo_client::api::contact_tab::{
 use zalo_client::api::contacts::{
     AcceptFriend, BlockFeed, BlockUser, FindUser, FoundUser, GetRequestStatus, ListBlocked,
     ListRecommendations, ListSentRequests, RejectFriend, RelatedGroups, RemoveFriend,
-    SRC_GLOBAL_PHONE, SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
+    SendFriendRequest, UnblockUser, UndoFriendRequest, normalize_phone,
 };
 use zalo_client::api::{GetFriends, Profile as ApiProfile};
 use zalo_realtime::{ControlEvent, ThreadKind};
 use zalor_model::{
     Birthday, BlockedUser, ClientEvent, ContactsCommand, ContactsEvent, Details, FriendRequest,
-    Gender, GroupInvitation, PersonCard, Relation, Resolution, Timestamp, UserId,
+    Gender, GroupInvitation, PersonCard, Relation, RequestSource, Resolution, Timestamp, UserId,
 };
 
 use super::{Live, map};
@@ -198,11 +198,15 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
         }
         ContactsCommand::LoadBlocked => load_blocked(&live).await,
         ContactsCommand::FindByPhone { phone } => find(&live, phone).await,
-        ContactsCommand::SendRequest { user, message } => {
+        ContactsCommand::SendRequest {
+            user,
+            message,
+            source,
+        } => {
             let call = SendFriendRequest {
                 to: user.to_string(),
                 message,
-                req_src: SRC_GLOBAL_PHONE,
+                req_src: source.code(),
             };
             match live.api.call_api_raw(&call, &live.codec).await {
                 Ok(_) => {
@@ -215,11 +219,12 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
                             avatar_url: None,
                             message: call.message.clone(),
                             at: Some(map::now()),
+                            source: Some(source),
                         }),
                     });
                     load_requests(&live, None).await;
                 }
-                Err(e) => call_err(user.as_str(), "send the friend request", &e),
+                Err(e) => request_failed(&live, &user, "send the friend request", &e),
             }
         }
         ContactsCommand::Accept { user } => {
@@ -235,7 +240,7 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
                     });
                     reload_friends(&live).await;
                 }
-                Err(e) => call_err(user.as_str(), "accept the friend request", &e),
+                Err(e) => request_failed(&live, &user, "accept the friend request", &e),
             }
         }
         ContactsCommand::Decline { user } => {
@@ -311,6 +316,25 @@ async fn run<T: Transport + 'static>(live: Arc<Live<T>>, command: ContactsComman
     }
 }
 
+/// A refused friend request: the server's code is what the UI explains.
+fn request_failed<T: Transport + 'static>(
+    live: &Live<T>,
+    user: &UserId,
+    what: &str,
+    e: &zalo_client::Error,
+) {
+    match e {
+        zalo_client::Error::Api { code, .. } => {
+            log::warn!("could not {what}: {e}");
+            live.contact(ContactsEvent::RequestFailed {
+                user: user.clone(),
+                code: code.code(),
+            });
+        }
+        _ => live.contact_failed(user.as_str(), what, e),
+    }
+}
+
 /// The name the account has for `user`, for rows made before the lists arrive.
 fn sent_name<T: Transport + 'static>(live: &Live<T>, user: &UserId) -> String {
     live.names()
@@ -360,6 +384,11 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
                         .map(|i| i.message.clone())
                         .unwrap_or_default(),
                     at: seconds(d.recomm_time.as_i64().unwrap_or(0)),
+                    source: d
+                        .recomm_info
+                        .as_ref()
+                        .and_then(|i| i.source.as_i64())
+                        .and_then(RequestSource::from_code),
                 })
                 .collect()
         })
@@ -382,6 +411,11 @@ async fn load_requests<T: Transport + 'static>(live: &Arc<Live<T>>, announce: Op
                         .map(|i| i.message.clone())
                         .unwrap_or_default(),
                     at: s.f_req_info.as_ref().and_then(|i| seconds(i.time)),
+                    source: s
+                        .f_req_info
+                        .as_ref()
+                        .and_then(|i| i.src.as_i64())
+                        .and_then(RequestSource::from_code),
                 })
                 .collect();
             v.sort_by_key(|r| std::cmp::Reverse(r.at));
