@@ -6,6 +6,7 @@ use super::*;
 
 fn item(server: &str, text: &str) -> StarredMessage {
     StarredMessage {
+        encrypted: false,
         conv: ConvId::new("a"),
         server_id: MsgId::new(server),
         sender: UserId::new("bob"),

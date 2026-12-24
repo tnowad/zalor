@@ -25,9 +25,11 @@ impl State {
         let Some(server_id) = m.server_id.clone() else {
             return false;
         };
+        let encrypted = self.e2ee(conv).is_some() && !self.unencrypted.contains(&server_id);
         let changed = if star {
             starrable(m)
                 && self.stars.star(StarredMessage {
+                    encrypted,
                     conv: conv.clone(),
                     server_id,
                     sender: m.sender.clone(),
