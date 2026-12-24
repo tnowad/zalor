@@ -6,6 +6,7 @@
 //! by `build-apk.sh` next to this crate.
 #![cfg(target_os = "android")]
 
+mod diagnostics;
 mod gallery;
 mod live;
 mod media;
@@ -36,16 +37,23 @@ extern "Rust" fn android_main(app: AndroidApp) {
         filter.push_str(target);
         filter.push_str("=warn");
     }
-    android_logger::init_once(
+    let logger = android_logger::AndroidLogger::new(
         android_logger::Config::default()
             .with_tag("zalor")
             .with_max_level(log::LevelFilter::Info)
             .with_filter(android_logger::FilterBuilder::new().parse(&filter).build()),
     );
+    // Also kept on the phone, where the user cannot read logcat. A second activity in the
+    // same process finds the logger already set.
+    zalor_ui::diagnostics::ring::RingLogger::init(Box::new(logger), log::LevelFilter::Info);
     // Panic messages can quote message text: scrubbed, and to logcat (stderr is discarded).
     zalo_redact::install_panic_hook_to(|text| log::error!("{text}"));
+    zalor_ui::diagnostics::crash::install_hook();
     let status = match run(app) {
-        Ok(()) => 0,
+        Ok(()) => {
+            zalor_ui::diagnostics::crash::clean_exit();
+            0
+        }
         Err(e) => {
             log::error!("zalor stopped: {e}");
             1
@@ -113,12 +121,18 @@ fn run(app: AndroidApp) -> Result<(), Box<dyn std::error::Error>> {
     }
 
     platform::install(&app);
+    if !live::DEMO {
+        diagnostics::install(&app);
+    }
     notify::install_call_hook();
     if !live::DEMO {
         // Before anything reads a secret. Without it the files stay plain in the app's own
         // directory, and sealed ones ask for a new sign-in.
         match vault::install(&app) {
-            Ok(()) => zalo_client::seal::seal_key_files(),
+            Ok(()) => {
+                diagnostics::KEYSTORE.store(true, std::sync::atomic::Ordering::Relaxed);
+                zalo_client::seal::seal_key_files();
+            }
             Err(e) => log::error!("the Android Keystore is unavailable: {e}"),
         }
         // Before the client starts, which removes what earlier sign-outs left.

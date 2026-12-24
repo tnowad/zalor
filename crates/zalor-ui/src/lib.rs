@@ -18,6 +18,7 @@ mod chats;
 mod components;
 mod contacts;
 mod conversation;
+pub mod diagnostics;
 mod groups;
 pub mod i18n;
 mod media;

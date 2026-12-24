@@ -18,6 +18,7 @@
 
 mod backup;
 mod desktop;
+mod diagnostics;
 mod fake;
 mod launcher_search;
 mod media;
@@ -293,6 +294,10 @@ fn main() -> ExitCode {
     }
     real::file_prefs::set(&loaded.files);
     let settings = SharedSettings::new(loaded, config_dir.clone());
+    // The fake backend leaves the user's own data alone.
+    if !fake {
+        diagnostics::install(settings.clone());
+    }
     if let Err(e) = launch::spawn_worker(launch_rx, shell.clone(), settings.clone()) {
         log::warn!("later launches cannot be handled: {e}");
     }
@@ -451,6 +456,7 @@ fn main() -> ExitCode {
     match result {
         Ok(surface) => {
             log::debug!("quit ({surface:?})");
+            zalor_ui::diagnostics::crash::clean_exit();
             ExitCode::SUCCESS
         }
         Err(e) => {

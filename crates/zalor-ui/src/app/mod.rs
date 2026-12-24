@@ -210,6 +210,8 @@ pub struct UiApp {
     /// The "open this file?" question for unusual extensions.
     open_gate: crate::storage_ui::OpenGate,
     stats: FrameStats,
+    /// The welcome, the crash offer and "What's new".
+    notices: crate::diagnostics::welcome::Notices,
     section: Section,
     dialog: Option<Dialog>,
     /// The expired-session prompt is asking whether to log out.
@@ -344,6 +346,7 @@ impl UiApp {
             expired_logout: false,
             open_gate: crate::storage_ui::OpenGate::default(),
             stats: FrameStats::from_env(),
+            notices: crate::diagnostics::welcome::Notices::default(),
             section: Section::default(),
             dialog: None,
             launches: Vec::new(),
@@ -633,6 +636,7 @@ impl UiApp {
         let mut core = model.lock();
         let lock_wait = started.elapsed();
         self.follow_account(&core);
+        crate::diagnostics::report::observe(core.state());
         crate::mute::publish(ui.ctx(), &self.app_prefs.mutes);
         crate::mute::publish_exceptions(
             ui.ctx(),
@@ -649,6 +653,10 @@ impl UiApp {
         if matches!(core.state().session(), Session::SignedIn(_)) {
             self.open_held(&mut core);
             self.main_screen(ui, &mut core);
+            if let Some(view) = self.notices.over_main(ui.ctx()) {
+                crate::diagnostics::page::open(ui.ctx(), view);
+                self.dialog = Some(Dialog::Settings(Page::Help));
+            }
         } else {
             self.signed_out_screen(ui, &mut core);
         }
@@ -818,10 +826,21 @@ impl UiApp {
         } else {
             LOGIN_BG
         };
+        self.notices.signed_out(ui, core.state());
         egui::CentralPanel::default()
             .frame(egui::Frame::new().fill(fill))
             .show(ui, |ui| {
-                self.login_screen(ui, core);
+                // Only once it is sure a sign-in is needed, not while one is restored.
+                let asking = matches!(core.state().session(), Session::QrLogin(_));
+                let mut language = None;
+                if asking && self.notices.welcome(ui, &mut language) {
+                    if let Some(lang) = language {
+                        self.app_prefs.language = Some(lang);
+                        crate::i18n::set_language(lang);
+                    }
+                } else {
+                    self.login_screen(ui, core);
+                }
             });
     }
 

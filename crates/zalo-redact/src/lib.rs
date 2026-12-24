@@ -9,6 +9,8 @@
 //! - [`install_panic_hook`]: panic messages go through [`scrub`].
 //! - [`QUIET_TARGETS`]: libraries whose debug logs carry payloads or cookies.
 
+pub mod report;
+
 /// Implements `Debug` without printing contents.
 ///
 /// An enum prints the variant's name; a variant behind a `#[cfg]` repeats it here. A variant listed in `nested` (a one-field tuple variant

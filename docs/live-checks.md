@@ -4,6 +4,11 @@ Nothing on this page has been tried against Zalo's servers. The tests run on a m
 so only you can do these. Use an account you can afford to have trouble with, and send harmless
 text.
 
+The same checks, shorter, are a guided page in the app under Settings, Help, Diagnostics, "Live
+checks". Each step is marked Pass, Fail or Skip with a note, and the results go into the
+diagnostics report. zalor does nothing by itself there. Keep the two in step when you change one
+(`crates/zalor-ui/src/diagnostics/live.rs`).
+
 ## Before you start (desktop)
 
 Encrypted chats work only when this computer has registered its own keys. That changes the

@@ -422,3 +422,18 @@ forgotten. Without one the file is readable by anyone who has it, so keep it som
   notification click sends). A friend with no conversation yet opens an empty one.
 - With zalor not running there is no owner of the name, so the shells show nothing from it.
 - Switching the setting off makes every call answer empty at once; no restart.
+
+## Help and diagnostics
+
+Settings, Help holds the diagnostics page and "What's new". The diagnostics files are in
+`diagnostics/` in zalor's data folder, readable by the user only, and are removed at sign-out:
+
+| File | What |
+| --- | --- |
+| `log.txt`, `log.old.txt` | The log, at most 256 KiB each. A message built from values is kept only as fixed error words, short codes and salted id codes (`zalo_redact::report`). |
+| `detail-until` | When the detailed level turns itself off. |
+| `crash.txt`, `last-crash.txt` | A panic's place and stack names (never its message), and on Android the system's exit reason. |
+| `live-checks.json` | The results and notes of the live checks. |
+| `welcome-seen`, `seen-version` | So the welcome and "What's new" show once. These stay at sign-out. |
+
+A report is made only when asked and leaves the device only if the user shares it.
