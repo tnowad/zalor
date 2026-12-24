@@ -199,6 +199,7 @@ fn banners(state: &State, client_gone: bool, now: Timestamp) -> Vec<Banner> {
                 close: None,
                 whole: false,
             }),
+            ConnectionState::Offline if !state.connection_reported() => {}
             ConnectionState::Offline => out.push(Banner {
                 icon: Some(icons::WIFI_SLASH),
                 text: t("banners.offline").into(),
@@ -508,6 +509,9 @@ mod tests {
     #[test]
     fn banners_follow_the_state() {
         let mut s = signed_in();
+        // Nothing is known yet: not "no internet".
+        assert!(texts(&s, false).is_empty());
+        s.apply(ClientEvent::Connection(ConnectionState::Offline));
         assert_eq!(texts(&s, false), [t("banners.offline")]);
         assert_eq!(button(&s), Some(BannerAction::Reconnect));
         s.apply(ClientEvent::Connection(ConnectionState::Reconnecting {
@@ -566,7 +570,8 @@ mod tests {
             let ctx = egui::Context::default();
             crate::fonts::install(&ctx);
             theme::apply(&ctx);
-            let state = signed_in();
+            let mut state = signed_in();
+            state.apply(ClientEvent::Connection(ConnectionState::Offline));
             let mut list = crate::chat_list::ChatList::default();
             let mut banner_rect = Rect::NOTHING;
             for _ in 0..2 {

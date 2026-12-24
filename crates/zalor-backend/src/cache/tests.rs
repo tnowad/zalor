@@ -1630,3 +1630,89 @@ fn a_message_recalled_under_an_older_version_leaves_its_collection() {
     assert!(kept.collections.all()[0].items.is_empty());
     assert_eq!(kept.note(&UserId::new("an")), Some("likes tea"));
 }
+
+/// An account with `chats` conversations of one message each: several batches of files.
+fn many(chats: usize) -> SharedModel {
+    let model = populated();
+    for n in 0..chats {
+        receive(&model, &format!("u:{n}"), &format!("m{n}"));
+    }
+    model
+}
+
+fn chat_files_in(data: &Path) -> usize {
+    store::chat_files(&folder(data)).map_or(0, |names| names.len())
+}
+
+/// Runs `other` on a thread of its own once a batch of chat files is on the disk and the next
+/// is being synced, and holds the write there until `other` waits for the files.
+fn in_the_middle_of_a_write(
+    data: &Path,
+    other: impl FnOnce(&Path) + Send + 'static,
+) -> Arc<Mutex<Option<thread::JoinHandle<()>>>> {
+    let started = Arc::new(Mutex::new(None));
+    let other = Mutex::new(Some(other));
+    let (handle, data_dir) = (Arc::clone(&started), data.to_owned());
+    store::on_sync(
+        data,
+        Arc::new(move || {
+            if chat_files_in(&data_dir) < store::BATCH {
+                return;
+            }
+            let Some(other) = other.lock().unwrap().take() else {
+                return;
+            };
+            let dir = data_dir.clone();
+            *handle.lock().unwrap() = Some(thread::spawn(move || other(&dir)));
+            while lock_of(&data_dir).waiting.load(Ordering::SeqCst) == 0 {
+                thread::yield_now();
+            }
+        }),
+    );
+    started
+}
+
+fn join(started: &Mutex<Option<thread::JoinHandle<()>>>) {
+    let handle = started.lock().unwrap().take();
+    handle.expect("the write got that far").join().unwrap();
+}
+
+#[test]
+fn a_sign_in_does_not_wait_for_the_whole_of_a_slow_write() {
+    let d = dir("fair");
+    let model = many(4 * store::BATCH);
+    let seen = Arc::new(AtomicUsize::new(0));
+    let at_sign_in = Arc::clone(&seen);
+    let started = in_the_middle_of_a_write(d.path(), move |data| {
+        signed_in(data, "someone");
+        at_sign_in.store(chat_files_in(data), Ordering::SeqCst);
+    });
+    save_model(&model, d.path());
+    join(&started);
+    let total = chat_files_in(d.path());
+    assert!(total > 3 * store::BATCH, "{total}");
+    let seen = seen.load(Ordering::SeqCst);
+    assert!(seen < total, "let in at {seen} of {total}");
+}
+
+#[test]
+fn a_removal_in_the_middle_of_a_write_leaves_nothing_of_it() {
+    let d = dir("removed");
+    let model = many(4 * store::BATCH);
+    let started = in_the_middle_of_a_write(d.path(), |data| {
+        let files = signing_out(data, "me");
+        fs::remove_dir_all(folder(data)).unwrap();
+        // There again, empty: writes into it would succeed.
+        fs::create_dir(folder(data)).unwrap();
+        drop(files);
+        // Signed in again at once: the write must not go on into the empty folder.
+        signed_in(data, "me");
+    });
+    let mut writer = save_model(&model, d.path());
+    join(&started);
+    let left = fs::read_dir(folder(d.path())).unwrap().count();
+    assert_eq!(left, 0, "nothing was written after it");
+    writer.tick(&model, d.path());
+    // Those, and the two chats of the sample account that have messages.
+    assert_eq!(chat_files_in(d.path()), 4 * store::BATCH + 2);
+}
