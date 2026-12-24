@@ -2307,6 +2307,9 @@ impl UiApp {
         }
         let mut core = self.model.lock();
         if core.state().active().is_some() {
+            if crate::msg_select::text_mode(ctx).is_some() {
+                return Back::Escape;
+            }
             core.state_mut().close_conversation();
             return Back::Done;
         }
@@ -2564,6 +2567,108 @@ mod tests {
         assert!(rig.app.model().lock().state().active().is_none());
         assert_eq!(rig.app.back_depth(&ctx), 0);
         assert_eq!(rig.app.back(&ctx), Back::Leave);
+    }
+
+    /// Back over a media viewer is Escape, which closes it: the chat under it stays.
+    #[test]
+    fn back_closes_the_media_viewers() {
+        let mut rig = Rig::new();
+        rig.signed_in();
+        rig.pump();
+        let ctx = egui::Context::default();
+        crate::fonts::install(&ctx);
+        let escape = egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed: true,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        let mut state = zalor_model::State::new();
+        let frame = |events: Vec<egui::Event>, state: &mut zalor_model::State| {
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| {
+                image_viewer::show(ui.ctx(), state);
+                crate::video_viewer::show(ui.ctx(), state);
+            });
+            output.textures_delta.clear();
+        };
+
+        let photo = image_viewer::ViewerItem {
+            url: "https://p.test/back.png".into(),
+            name: "back.png".into(),
+            thumb_url: String::new(),
+            origin: None,
+        };
+        image_viewer::open(&ctx, vec![photo], 0);
+        frame(Vec::new(), &mut state);
+        assert_eq!(rig.app.back(&ctx), Back::Escape);
+        frame(vec![escape.clone()], &mut state);
+        assert!(!image_viewer::is_open(&ctx));
+
+        let _ = crate::video_viewer::open(&ctx, &mut state, "https://p.test/b.mp4", "b.mp4");
+        frame(Vec::new(), &mut state);
+        assert_eq!(rig.app.back(&ctx), Back::Escape);
+        frame(vec![escape], &mut state);
+        assert!(!crate::video_viewer::is_open());
+        assert_eq!(rig.app.back(&ctx), Back::Leave);
+    }
+
+    #[test]
+    fn back_leaves_select_text_before_the_conversation() {
+        let mut rig = Rig::new();
+        let mut ui = Headless::new();
+        rig.signed_in();
+        let conv = ConvId::new("g");
+        rig.events
+            .send(ClientEvent::ConversationsLoaded(vec![Conversation::new(
+                conv.clone(),
+                ConversationKind::Group { member_count: 3 },
+                "g",
+            )]));
+        rig.events.send(ClientEvent::HistoryLoaded {
+            conv: conv.clone(),
+            messages: vec![IncomingMessage {
+                server_id: MsgId::new("m"),
+                local_id: None,
+                sender: UserId::new("lan"),
+                ts: Timestamp(1_700_000_000_000),
+                body: MessageBody::Text("hello".into()),
+                reactions: zalor_model::Reactions::default(),
+            }],
+            has_older: false,
+        });
+        rig.pump();
+        rig.app.model().lock().state_mut().open_conversation(&conv);
+        ui.frame(&mut rig, Vec::new());
+        let uid = rig
+            .app
+            .model()
+            .lock()
+            .state()
+            .messages(&conv)
+            .and_then(|w| w.iter().next().map(|m| m.uid))
+            .expect("the message");
+        crate::msg_select::begin_text(&ui.ctx, conv.as_str(), uid);
+        ui.frame(&mut rig, Vec::new());
+        assert_eq!(rig.app.back(&ui.ctx), Back::Escape);
+        // What `android.rs` then sends.
+        let escape = |pressed| egui::Event::Key {
+            key: egui::Key::Escape,
+            physical_key: None,
+            pressed,
+            repeat: false,
+            modifiers: egui::Modifiers::NONE,
+        };
+        ui.frame(&mut rig, vec![escape(true), escape(false)]);
+        ui.frame(&mut rig, Vec::new());
+        assert_eq!(crate::msg_select::text_mode(&ui.ctx), None);
+        assert!(rig.app.model().lock().state().active().is_some());
+        assert_eq!(rig.app.back(&ui.ctx), Back::Done);
+        assert!(rig.app.model().lock().state().active().is_none());
     }
 
     fn older_pages(commands: &mpsc::Receiver<Command>) -> Vec<Command> {
