@@ -1,5 +1,5 @@
 //! How the chat looks, as the user chose it: accent colour, message density and what is behind
-//! the messages. The app hands it to the widgets every frame ([`set`]).
+//! the messages. The app hands it to the widgets every frame.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -74,11 +74,11 @@ pub enum Backdrop {
     /// The theme's chat colour (and the avatar picture, where that is on).
     #[default]
     Default,
-    /// An index into [`crate::chat_bg::COLOURS`].
+    /// An index into `chat_bg::COLOURS`.
     Colour(u8),
-    /// An index into [`crate::chat_bg::GRADIENTS`].
+    /// An index into `chat_bg::GRADIENTS`.
     Gradient(u8),
-    /// An index into [`crate::chat_bg::PATTERNS`].
+    /// An index into `chat_bg::PATTERNS`.
     Pattern(u8),
     /// A picture of the user's own, read from where it is.
     Picture { path: String, dim: u8 },
