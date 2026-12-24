@@ -137,19 +137,17 @@ fn entries(value: &Map<String, Value>, other: Option<&LockStore>) -> LockStore {
 
 /// What the settings file says of the lock; `None` when it cannot.
 fn lock_in_settings(bytes: &[u8]) -> Option<LockStore> {
-    match serde_json::from_slice::<Map<String, Value>>(bytes) {
-        Ok(file) => match file.get(LOCK_FIELD) {
-            None => Some(LockStore::default()),
-            Some(Value::Object(lock)) => Some(entries(lock, None)),
-            Some(_) => None,
-        },
+    let Ok(file) = serde_json::from_slice::<Map<String, Value>>(bytes) else {
         // Damaged, but the empty lock may still be there to read.
-        Err(_) => {
-            let text = String::from_utf8_lossy(bytes);
-            let (_, after) = text.split_once("\"app_lock\"")?;
-            let after = after.trim_start().strip_prefix(':')?.trim_start();
-            after.starts_with("{}").then(LockStore::default)
-        }
+        let text = String::from_utf8_lossy(bytes);
+        let (_, after) = text.split_once("\"app_lock\"")?;
+        let after = after.trim_start().strip_prefix(':')?.trim_start();
+        return after.starts_with("{}").then(LockStore::default);
+    };
+    match file.get(LOCK_FIELD) {
+        None => Some(LockStore::default()),
+        Some(Value::Object(lock)) => Some(entries(lock, None)),
+        Some(_) => None,
     }
 }
 

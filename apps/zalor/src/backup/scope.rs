@@ -213,6 +213,7 @@ fn legacy_prefs(fields: &serde_json::Map<String, Value>) -> Option<AccountPrefs>
 /// The settings after a restore by `uid`. An archive can come from anyone, so this takes from
 /// it only what is named here, over this computer's settings. The pattern lists every field: a
 /// new setting does not compile until it is put on one side.
+#[expect(clippy::too_many_lines, reason = "every setting, named once or twice")]
 pub fn restored_settings(kept: &Settings, restored: Settings, uid: &str) -> Settings {
     let Settings {
         // Looks and habits: the archive's.
