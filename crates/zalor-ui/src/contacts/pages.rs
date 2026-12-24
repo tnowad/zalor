@@ -2,14 +2,21 @@
 
 use crate::components::button::{Button as TextButton, ButtonKind};
 use chrono::Datelike;
-use egui::{RichText, ScrollArea, Ui};
+use egui::{Id, Pos2, RichText, ScrollArea, Ui};
 use zalor_model::text::{fold_vietnamese, matches_search};
 use zalor_model::{
     Conversation, ConversationKind, Date, FriendRequest, Lookup, PersonCard, Relation,
     RequestSource, State, UserId,
 };
 
-use super::{Button, ContactsAction, MenuItem, Row, RowEvent, card, empty, page, section_title};
+use super::{ContactsAction, more_menu, page};
+use crate::components::checkbox::Checkbox;
+use crate::components::dropdown::Dropdown;
+use crate::components::empty_state::EmptyState;
+use crate::components::list_row::ListRow;
+use crate::components::text_field::TextField;
+use crate::components::{loading, section};
+use crate::tokens::{size, space, text};
 use crate::i18n::{t, tf};
 use crate::{avatar, icons, theme};
 
@@ -106,29 +113,46 @@ pub(super) fn groups(
             .color(p.text),
         );
         ui.add_space(20.0);
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                ui.vertical(|ui| {
-                    ui.set_width((ui.available_width() - 180.0).max(120.0));
-                    super::search_field(ui, "zalor-groups-search", t("chats.search"), search);
+        section::page_card(ui, |ui| {
+            let search_box = |ui: &mut Ui, search: &mut String| {
+                TextField::search("zalor-groups-search", search)
+                    .hint(t("chats.search"))
+                    .show(ui);
+            };
+            let dropdown = |ui: &mut Ui, sort: &mut GroupSort| {
+                let sorts = GroupSort::ALL.map(|s| (s, s.label()));
+                Dropdown::new("zalor-groups-sort", sorts[0].1)
+                    .width(180.0)
+                    .show(ui, &sorts, sort);
+            };
+            // Beside the search field where there is room for both, else under it.
+            if ui.available_width() < 400.0 {
+                search_box(ui, search);
+                dropdown(ui, sort);
+            } else {
+                ui.horizontal(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(ui.available_width() - 188.0);
+                        search_box(ui, search);
+                    });
+                    dropdown(ui, sort);
                 });
-                crate::settings_ui::dropdown(ui, "zalor-groups-sort", sort.label(), |ui| {
-                    for option in GroupSort::ALL {
-                        ui.selectable_value(sort, option, option.label());
-                    }
-                });
-            });
-            ui.checkbox(owned_only, t("contacts.owned_groups"));
-            ui.add_space(8.0);
+            }
+            let owned = Id::unique("contacts-owned-groups");
+            if Checkbox::new(owned, *owned_only, t("contacts.owned_groups"))
+                .show(ui)
+                .clicked()
+            {
+                *owned_only = !*owned_only;
+            }
+            ui.add_space(space::M);
             if list.is_empty() {
-                empty(
-                    ui,
-                    if search.is_empty() && !*owned_only {
-                        t("contacts.no_groups")
-                    } else {
-                        t("common.no_matches")
-                    },
-                );
+                EmptyState::new(if search.is_empty() && !*owned_only {
+                    t("contacts.no_groups")
+                } else {
+                    t("common.no_matches")
+                })
+                .show(ui);
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -137,18 +161,14 @@ pub(super) fn groups(
                     let ConversationKind::Group { member_count } = c.kind else {
                         continue;
                     };
-                    let event = Row {
-                        id: c.id.as_str(),
-                        name: &c.name,
-                        avatar_url: c.avatar_url.as_deref(),
-                        subtitle: Some(members_text(member_count)),
-                        menu: &[],
-                        buttons: &[],
-                    }
-                    .show_with(ui, |ui, center| {
-                        avatar::Avatar::conversation(c).paint(ui, state, center, 48.0);
-                    });
-                    if event == RowEvent::Row {
+                    let paint = |ui: &Ui, center: Pos2| {
+                        avatar::Avatar::conversation(c).paint(ui, state, center, size::AVATAR);
+                    };
+                    let members = members_text(member_count);
+                    let row = ListRow::new(Id::unique(("contacts-group", c.id.as_str())), &c.name)
+                        .subtitle(&members)
+                        .avatar(&paint);
+                    if row.show(ui).clicked() {
                         actions.push(ContactsAction::Open(c.id.clone()));
                     }
                 }
@@ -205,13 +225,13 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
     let title = t("contacts.requests");
     page(ui, icons::USER_PLUS, title, |ui, _| {
         let contacts = state.contacts();
-        card(ui, |ui| {
+        section::page_card(ui, |ui| {
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 if let Some(code) = contacts.last_request_error() {
                     let color = theme::palette(ui).badge;
                     ui.label(RichText::new(request_error_text(code)).color(color));
                 }
-                section_title(
+                section::title(
                     ui,
                     &tf(
                         "contacts.received_n",
@@ -219,36 +239,31 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                     ),
                 );
                 if contacts.received().is_empty() {
-                    empty(ui, t("contacts.no_received"));
+                    EmptyState::new(t("contacts.no_received")).show(ui);
                 }
                 for r in contacts.received() {
                     let busy = contacts.is_busy(&r.user);
-                    let event = Row {
-                        id: r.user.as_str(),
-                        name: &r.name,
-                        avatar_url: r.avatar_url.as_deref(),
-                        subtitle: Some(request_line(r, "contacts.wants_friend")),
-                        menu: &[],
-                        buttons: &[
-                            Button::new(t("contacts.decline"), false).enabled(!busy),
-                            Button::new(t("contacts.accept"), true).enabled(!busy),
-                        ],
+                    let line = request_line(r, "contacts.wants_friend");
+                    let paint = person_avatar(state, &r.name, &r.user, r.avatar_url.as_deref());
+                    let response = ListRow::new(row_id("received", &r.user), &r.name)
+                        .subtitle(&line)
+                        .avatar(&paint)
+                        .stack_trailing()
+                        .show_with(ui, |ui| {
+                            if action(ui, t("contacts.accept"), true, !busy) {
+                                actions.push(ContactsAction::Accept(r.user.clone()));
+                            }
+                            if action(ui, t("contacts.decline"), false, !busy) {
+                                actions.push(ContactsAction::Decline(r.user.clone()));
+                            }
+                        });
+                    if response.clicked() {
+                        actions.push(ContactsAction::Profile(r.user.clone()));
                     }
-                    .show(ui, state);
                     crate::profile_media_ui::activities_box(ui, state, &r.user, actions);
-                    match event {
-                        RowEvent::Button(0) => {
-                            actions.push(ContactsAction::Decline(r.user.clone()));
-                        }
-                        RowEvent::Button(1) => {
-                            actions.push(ContactsAction::Accept(r.user.clone()));
-                        }
-                        RowEvent::Row => actions.push(ContactsAction::Profile(r.user.clone())),
-                        _ => {}
-                    }
                 }
-                ui.add_space(16.0);
-                section_title(
+                ui.add_space(space::XL);
+                section::title(
                     ui,
                     &tf(
                         "contacts.sent_n",
@@ -256,23 +271,23 @@ pub(super) fn requests(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
                     ),
                 );
                 if contacts.sent().is_empty() {
-                    empty(ui, t("contacts.no_sent"));
+                    EmptyState::new(t("contacts.no_sent")).show(ui);
                 }
                 for r in contacts.sent() {
                     let busy = contacts.is_busy(&r.user);
-                    let event = Row {
-                        id: r.user.as_str(),
-                        name: &r.name,
-                        avatar_url: r.avatar_url.as_deref(),
-                        subtitle: Some(request_line(r, "contacts.invitation_sent")),
-                        menu: &[],
-                        buttons: &[Button::new(t("contacts.cancel_request"), false).enabled(!busy)],
-                    }
-                    .show(ui, state);
-                    match event {
-                        RowEvent::Button(_) => actions.push(ContactsAction::Undo(r.user.clone())),
-                        RowEvent::Row => actions.push(ContactsAction::Profile(r.user.clone())),
-                        RowEvent::Menu(_) | RowEvent::None => {}
+                    let line = request_line(r, "contacts.invitation_sent");
+                    let paint = person_avatar(state, &r.name, &r.user, r.avatar_url.as_deref());
+                    let response = ListRow::new(row_id("sent", &r.user), &r.name)
+                        .subtitle(&line)
+                        .avatar(&paint)
+                        .stack_trailing()
+                        .show_with(ui, |ui| {
+                            if action(ui, t("contacts.cancel_request"), false, !busy) {
+                                actions.push(ContactsAction::Undo(r.user.clone()));
+                            }
+                        });
+                    if response.clicked() {
+                        actions.push(ContactsAction::Profile(r.user.clone()));
                     }
                 }
                 suggestions(ui, state, actions);
@@ -287,32 +302,26 @@ fn suggestions(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAction>) {
     if contacts.suggestions().is_empty() {
         return;
     }
-    ui.add_space(16.0);
+    ui.add_space(space::XL);
     let count = contacts.suggestions().len().to_string();
-    section_title(ui, &tf("contacts.suggested_n", &[("count", &count)]));
+    section::title(ui, &tf("contacts.suggested_n", &[("count", &count)]));
     for s in contacts.suggestions() {
         let busy = contacts.is_busy(&s.user);
-        let event = Row {
-            id: s.user.as_str(),
-            name: &s.name,
-            avatar_url: s.avatar_url.as_deref(),
-            subtitle: Some(t("contacts.src_suggestion").to_owned()),
-            menu: &[],
-            buttons: &[
-                Button::new(t("contacts.not_interested"), false).enabled(!busy),
-                Button::new(t("contacts.add_friend"), true).enabled(!busy),
-            ],
-        }
-        .show(ui, state);
-        match event {
-            RowEvent::Button(0) => {
-                actions.push(ContactsAction::DismissSuggestion(s.user.clone()));
-            }
-            // The profile dialog has the greeting to edit before anything is sent.
-            RowEvent::Button(_) | RowEvent::Row => {
-                actions.push(ContactsAction::Profile(s.user.clone()));
-            }
-            RowEvent::Menu(_) | RowEvent::None => {}
+        let paint = person_avatar(state, &s.name, &s.user, s.avatar_url.as_deref());
+        // "Add friend" opens the profile dialog, which has the greeting to edit first.
+        let mut open = false;
+        let response = ListRow::new(row_id("suggested", &s.user), &s.name)
+            .subtitle(t("contacts.src_suggestion"))
+            .avatar(&paint)
+            .stack_trailing()
+            .show_with(ui, |ui| {
+                open = action(ui, t("contacts.add_friend"), true, !busy);
+                if action(ui, t("contacts.not_interested"), false, !busy) {
+                    actions.push(ContactsAction::DismissSuggestion(s.user.clone()));
+                }
+            });
+        if open || response.clicked() {
+            actions.push(ContactsAction::Profile(s.user.clone()));
         }
     }
 }
@@ -327,20 +336,17 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                 "contacts.invites_n",
                 &[("count", &contacts.invites().len().to_string())],
             ))
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(text::BODY))
             .color(p.text),
         );
-        ui.add_space(12.0);
-        card(ui, |ui| {
+        ui.add_space(space::L);
+        section::page_card(ui, |ui| {
             if contacts.invites().is_empty() {
-                empty(
-                    ui,
-                    if contacts.invites_loaded() {
-                        t("contacts.no_invites")
-                    } else {
-                        t("common.loading")
-                    },
-                );
+                if contacts.invites_loaded() {
+                    EmptyState::new(t("contacts.no_invites")).show(ui);
+                } else {
+                    loading::show(ui, Some(t("common.loading")));
+                }
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
@@ -351,32 +357,34 @@ pub(super) fn invitations(ui: &mut Ui, state: &State, actions: &mut Vec<Contacts
                     } else {
                         tf("contacts.invited_by", &[("name", &i.inviter)])
                     };
-                    let block = [MenuItem::new(t("contacts.decline_block")).danger(true)];
-                    let menu: &[MenuItem<'_>] = if busy { &[] } else { &block };
-                    let event = Row {
-                        id: &i.group,
-                        name: &i.name,
-                        avatar_url: i.avatar_url.as_deref(),
-                        subtitle: Some(format!("{by} - {}", members_text(i.members))),
-                        menu,
-                        buttons: &[
-                            Button::new(t("contacts.decline"), false).enabled(!busy),
-                            Button::new(t("contacts.join"), true).enabled(!busy),
-                        ],
-                    }
-                    .show(ui, state);
-                    match event {
-                        RowEvent::Button(0) => {
-                            actions.push(ContactsAction::DeclineInvite(i.group.clone()));
-                        }
-                        RowEvent::Button(1) => {
-                            actions.push(ContactsAction::AcceptInvite(i.group.clone()));
-                        }
-                        RowEvent::Menu(0) => {
-                            actions.push(ContactsAction::BlockInvite(i.group.clone()));
-                        }
-                        _ => {}
-                    }
+                    let line = format!("{by} - {}", members_text(i.members));
+                    let paint = |ui: &Ui, center: Pos2| {
+                        avatar::show(
+                            ui,
+                            state,
+                            center,
+                            size::AVATAR,
+                            (&i.name, &i.group),
+                            i.avatar_url.as_deref(),
+                        );
+                    };
+                    ListRow::new(Id::unique(("contacts-invite", &i.group)), &i.name)
+                        .passive()
+                        .subtitle(&line)
+                        .avatar(&paint)
+                        .stack_trailing()
+                        .show_with(ui, |ui| {
+                            let block = [(t("contacts.decline_block"), true)];
+                            if !busy && more_menu(ui, &block).is_some() {
+                                actions.push(ContactsAction::BlockInvite(i.group.clone()));
+                            }
+                            if action(ui, t("contacts.join"), true, !busy) {
+                                actions.push(ContactsAction::AcceptInvite(i.group.clone()));
+                            }
+                            if action(ui, t("contacts.decline"), false, !busy) {
+                                actions.push(ContactsAction::DeclineInvite(i.group.clone()));
+                            }
+                        });
                 }
             });
         });
@@ -406,26 +414,38 @@ fn when(days: u32) -> String {
     }
 }
 
-/// "Message", and "Send wishes" on the day and after it.
-fn birthday_buttons(may_wish: bool) -> Vec<Button> {
-    let mut buttons = vec![Button::new(t("contacts.message"), false)];
-    if may_wish {
-        buttons.push(Button::new(t("contacts.wish"), true));
-    }
-    buttons
-}
-
-fn birthday_action(
-    event: RowEvent,
+/// A birthday row: "Message" (also a click on the row), and "Send wishes" on the day and
+/// after it.
+#[allow(clippy::too_many_arguments)] // two callers, one row
+fn birthday_row(
+    ui: &mut Ui,
+    state: &State,
     user: &UserId,
     name: String,
     avatar: Option<String>,
-) -> Option<ContactsAction> {
+    line: &str,
+    may_wish: bool,
+    actions: &mut Vec<ContactsAction>,
+) {
+    let paint = person_avatar(state, &name, user, avatar.as_deref());
+    let mut wish = false;
+    let mut message = false;
+    let response = ListRow::new(row_id("birthday", user), &name)
+        .subtitle(line)
+        .avatar(&paint)
+        .stack_trailing()
+        .show_with(ui, |ui| {
+            if may_wish {
+                wish = action(ui, t("contacts.wish"), true, true);
+            }
+            message = action(ui, t("contacts.message"), false, true);
+        });
+    drop(paint);
     let user = user.clone();
-    match event {
-        RowEvent::None => None,
-        RowEvent::Button(1) => Some(ContactsAction::Wish { user, name, avatar }),
-        _ => Some(ContactsAction::Message { user, name, avatar }),
+    if wish {
+        actions.push(ContactsAction::Wish { user, name, avatar });
+    } else if message || response.clicked() {
+        actions.push(ContactsAction::Message { user, name, avatar });
     }
 }
 
@@ -437,28 +457,26 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
         let recent = state
             .contacts()
             .recent_birthdays(today, RECENT_BIRTHDAY_DAYS);
-        card(ui, |ui| {
+        section::page_card(ui, |ui| {
             if list.is_empty() && recent.is_empty() {
-                empty(
-                    ui,
-                    &tf(
-                        "contacts.no_birthdays",
-                        &[("n", &BIRTHDAY_DAYS.to_string())],
-                    ),
-                );
+                EmptyState::new(&tf(
+                    "contacts.no_birthdays",
+                    &[("n", &BIRTHDAY_DAYS.to_string())],
+                ))
+                .show(ui);
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
-                let mut section = None;
+                let mut heading_shown = None;
                 for e in list {
                     let heading = if e.days == 0 {
                         t("time.today")
                     } else {
                         t("contacts.coming_up")
                     };
-                    if section != Some(heading) {
-                        section_title(ui, heading);
-                        section = Some(heading);
+                    if heading_shown != Some(heading) {
+                        section::title(ui, heading);
+                        heading_shown = Some(heading);
                     }
                     let name = state.display_name(e.user).to_owned();
                     let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());
@@ -469,33 +487,17 @@ pub(super) fn birthdays(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAc
                             tf("contacts.turns", &[("age", &age.to_string())])
                         );
                     }
-                    let event = Row {
-                        id: e.user.as_str(),
-                        name: &name,
-                        avatar_url: avatar_url.as_deref(),
-                        subtitle: Some(line),
-                        menu: &[],
-                        buttons: &birthday_buttons(e.days == 0),
-                    }
-                    .show(ui, state);
-                    actions.extend(birthday_action(event, e.user, name, avatar_url));
+                    let wish = e.days == 0;
+                    birthday_row(ui, state, e.user, name, avatar_url, &line, wish, actions);
                 }
                 if !recent.is_empty() {
-                    section_title(ui, t("contacts.recent_birthdays"));
+                    section::title(ui, t("contacts.recent_birthdays"));
                 }
                 for e in &recent {
                     let name = state.display_name(e.user).to_owned();
                     let avatar_url = state.profile(e.user).and_then(|p| p.avatar_url.clone());
-                    let event = Row {
-                        id: e.user.as_str(),
-                        name: &name,
-                        avatar_url: avatar_url.as_deref(),
-                        subtitle: Some(e.birthday.text()),
-                        menu: &[],
-                        buttons: &birthday_buttons(true),
-                    }
-                    .show(ui, state);
-                    actions.extend(birthday_action(event, e.user, name, avatar_url));
+                    let line = e.birthday.text();
+                    birthday_row(ui, state, e.user, name, avatar_url, &line, true, actions);
                 }
             });
         });
@@ -517,23 +519,32 @@ pub(super) fn official(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsAct
     let title = t("contacts.official");
     page(ui, icons::CHECK, title, |ui, _| {
         let list = official_chats(state);
-        card(ui, |ui| {
+        section::page_card(ui, |ui| {
             if list.is_empty() {
-                empty(ui, t("contacts.no_official"));
+                EmptyState::new(t("contacts.no_official")).show(ui);
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for c in list {
-                    let event = Row {
-                        id: c.id.as_str(),
-                        name: &c.name,
-                        avatar_url: c.avatar_url.as_deref(),
-                        subtitle: None,
-                        menu: &[],
-                        buttons: &[Button::new(t("contacts.message"), false)],
-                    }
-                    .show(ui, state);
-                    if event != RowEvent::None {
+                    let paint = |ui: &Ui, center: Pos2| {
+                        avatar::show(
+                            ui,
+                            state,
+                            center,
+                            size::AVATAR,
+                            (&c.name, c.id.as_str()),
+                            c.avatar_url.as_deref(),
+                        );
+                    };
+                    let mut message = false;
+                    let response =
+                        ListRow::new(Id::unique(("contacts-official", c.id.as_str())), &c.name)
+                            .avatar(&paint)
+                            .stack_trailing()
+                            .show_with(ui, |ui| {
+                                message = action(ui, t("contacts.message"), false, true);
+                            });
+                    if message || response.clicked() {
                         actions.push(ContactsAction::Open(c.id.clone()));
                     }
                 }
@@ -551,40 +562,34 @@ pub(super) fn blocked(ui: &mut Ui, state: &State, actions: &mut Vec<ContactsActi
                 "contacts.blocked_n",
                 &[("count", &contacts.blocked().len().to_string())],
             ))
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(text::BODY))
             .color(p.text),
         );
-        ui.add_space(12.0);
-        card(ui, |ui| {
+        ui.add_space(space::L);
+        section::page_card(ui, |ui| {
             if contacts.blocked().is_empty() {
-                empty(
-                    ui,
-                    if contacts.blocked_loaded() {
-                        t("contacts.no_blocked")
-                    } else {
-                        t("common.loading")
-                    },
-                );
+                if contacts.blocked_loaded() {
+                    EmptyState::new(t("contacts.no_blocked")).show(ui);
+                } else {
+                    loading::show(ui, Some(t("common.loading")));
+                }
                 return;
             }
             ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
                 for b in contacts.blocked() {
                     let busy = contacts.is_busy(&b.user);
-                    let event = Row {
-                        id: b.user.as_str(),
-                        name: &b.name,
-                        avatar_url: b.avatar_url.as_deref(),
-                        subtitle: Some(t("contacts.blocked_desc").to_owned()),
-                        menu: &[],
-                        buttons: &[Button::new(t("contacts.unblock"), false).enabled(!busy)],
-                    }
-                    .show(ui, state);
-                    match event {
-                        RowEvent::Button(_) => {
-                            actions.push(ContactsAction::Unblock(b.user.clone()));
-                        }
-                        RowEvent::Row => actions.push(ContactsAction::Profile(b.user.clone())),
-                        RowEvent::Menu(_) | RowEvent::None => {}
+                    let paint = person_avatar(state, &b.name, &b.user, b.avatar_url.as_deref());
+                    let response = ListRow::new(row_id("blocked", &b.user), &b.name)
+                        .subtitle(t("contacts.blocked_desc"))
+                        .avatar(&paint)
+                        .stack_trailing()
+                        .show_with(ui, |ui| {
+                            if action(ui, t("contacts.unblock"), false, !busy) {
+                                actions.push(ContactsAction::Unblock(b.user.clone()));
+                            }
+                        });
+                    if response.clicked() {
+                        actions.push(ContactsAction::Profile(b.user.clone()));
                     }
                 }
             });
@@ -608,30 +613,53 @@ pub(super) fn find(
 ) {
     let title = t("contacts.find_title");
     page(ui, icons::MAGNIFYING_GLASS, title, |ui, p| {
-        card(ui, |ui| {
-            ui.horizontal(|ui| {
-                let edit = ui.add(
-                    egui::TextEdit::singleline(phone)
-                        .id_salt("zalor-find-phone")
-                        .hint_text(t("contacts.phone_number"))
-                        .desired_width(260.0),
-                );
-                let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
-                let searching = matches!(state.contacts().lookup(), Lookup::Searching { .. });
-                if (button(
-                    ui,
-                    t("chats.search"),
-                    true,
-                    !searching && !phone.trim().is_empty(),
-                )
-                .clicked()
-                    || enter)
-                    && !phone.trim().is_empty()
-                {
-                    *greeting = None;
-                    actions.push(ContactsAction::Find(phone.trim().to_owned()));
-                }
+        section::page_card(ui, |ui| {
+            // Scrolls: the QR code and a found person are taller than a short window.
+            ScrollArea::vertical().auto_shrink(false).show(ui, |ui| {
+                find_body(ui, state, p, phone, greeting, show_qr, actions);
             });
+        });
+    });
+}
+
+fn find_body(
+    ui: &mut Ui,
+    state: &State,
+    p: &theme::Palette,
+    phone: &mut String,
+    greeting: &mut Option<String>,
+    show_qr: &mut bool,
+    actions: &mut Vec<ContactsAction>,
+) {
+            let searching = matches!(state.contacts().lookup(), Lookup::Searching { .. });
+            let field = |ui: &mut Ui, phone: &mut String| {
+                TextField::new("zalor-find-phone", phone)
+                    .hint(t("contacts.phone_number"))
+                    .show(ui)
+            };
+            let search = |ui: &mut Ui, phone: &str| {
+                let ready = !searching && !phone.trim().is_empty();
+                action(ui, t("chats.search"), true, ready)
+            };
+            // The button beside the field where there is room for both, else under it.
+            let (edit, pressed) = if ui.available_width() < 360.0 {
+                let edit = field(ui, phone);
+                (edit, search(ui, phone))
+            } else {
+                ui.horizontal(|ui| {
+                    let edit = ui
+                        .allocate_ui(egui::vec2(260.0, 0.0), |ui| field(ui, phone))
+                        .inner;
+                    let pressed = search(ui, phone);
+                    (edit, pressed)
+                })
+                .inner
+            };
+            let enter = edit.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
+            if (pressed || enter) && !phone.trim().is_empty() {
+                *greeting = None;
+                actions.push(ContactsAction::Find(phone.trim().to_owned()));
+            }
             if button(ui, t("contacts.my_qr"), false, true).clicked() {
                 *show_qr = !*show_qr;
                 if *show_qr {
@@ -669,8 +697,6 @@ pub(super) fn find(
                     result_card(ui, state, found, relation, greeting, actions);
                 }
             }
-        });
-    });
 }
 
 /// The account's own QR code, for a friend to scan with the phone app.
@@ -718,7 +744,7 @@ pub(super) fn online_strip(ui: &mut Ui, state: &State, actions: &mut Vec<Contact
     let count = online.len().to_string();
     ui.label(
         RichText::new(tf("contacts.online_n", &[("count", &count)]))
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(text::BODY))
             .color(p.text),
     );
     ScrollArea::horizontal()
@@ -759,6 +785,27 @@ pub(crate) fn button(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> 
     TextButton::new(kind, label).enabled(enabled).show(ui)
 }
 
+/// A button of a row or card; returns whether it was clicked.
+fn action(ui: &mut Ui, label: &str, primary: bool, enabled: bool) -> bool {
+    button(ui, label, primary, enabled).clicked()
+}
+
+fn row_id(list: &str, user: &UserId) -> Id {
+    Id::unique(("contacts-row", list, user.as_str()))
+}
+
+/// Paints a person's picture on a row.
+fn person_avatar<'a>(
+    state: &'a State,
+    name: &'a str,
+    user: &'a UserId,
+    url: Option<&'a str>,
+) -> impl Fn(&Ui, Pos2) + 'a {
+    move |ui, center| {
+        avatar::show(ui, state, center, size::AVATAR, (name, user.as_str()), url);
+    }
+}
+
 /// The card of a found person: picture, name, what is known, and the actions.
 fn result_card(
     ui: &mut Ui,
@@ -797,7 +844,7 @@ fn result_card(
     let user = found.user.clone();
     let is_me = state.account().is_some_and(|a| a.user_id == user);
     let busy = state.contacts().is_busy(&user);
-    ui.horizontal(|ui| {
+    ui.horizontal_wrapped(|ui| {
         if !is_me && button(ui, t("contacts.message"), false, true).clicked() {
             actions.push(ContactsAction::Message {
                 user: user.clone(),
@@ -847,11 +894,11 @@ fn result_card(
             egui::TextEdit::multiline(text)
                 .id_salt("zalor-find-greeting")
                 .desired_rows(3)
-                .desired_width(360.0),
+                .desired_width(360.0_f32.min(ui.available_width())),
         );
         crate::profile_media_ui::activities_box(ui, state, &user, actions);
         let mut cancel = false;
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             if button(ui, t("contacts.send_request"), true, !busy).clicked() {
                 actions.push(ContactsAction::Send {
                     user: user.clone(),

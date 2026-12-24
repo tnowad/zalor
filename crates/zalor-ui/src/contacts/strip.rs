@@ -65,7 +65,7 @@ pub(crate) fn show(ui: &mut Ui, state: &State, c: &Conversation) -> Vec<Contacts
                 stranger(ui, state, c, &lines.peer, &mut actions);
             }
             if lines.blocked {
-                ui.horizontal(|ui| {
+                ui.horizontal_wrapped(|ui| {
                     ui.label(RichText::new(t("contacts.you_blocked")).color(p.text));
                     let busy = state.contacts().is_busy(&lines.peer);
                     if action_button(ui, t("contacts.unblock"), false, !busy).clicked() {
@@ -90,7 +90,7 @@ fn stranger(
     let busy = contacts.is_busy(peer);
     ui.label(
         RichText::new(t("contacts.stranger_title"))
-            .font(theme::semibold(14.0))
+            .font(theme::semibold(crate::tokens::text::BODY))
             .color(p.text),
     );
     ui.label(RichText::new(t("contacts.stranger_warning")).color(p.text_secondary));
