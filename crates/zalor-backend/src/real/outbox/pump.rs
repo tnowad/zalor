@@ -54,6 +54,7 @@ fn queued_file(item: &OutgoingItem) -> (QueuedFile, Option<Arc<[u8]>>) {
 type Bytes = Vec<Option<Arc<[u8]>>>;
 
 /// What the send command `command` asks for, or gives it back when it is no send.
+#[allow(clippy::too_many_lines)] // one arm for each kind of send
 fn payload(command: Command) -> Result<(ConvId, Vec<u64>, Payload, Bytes), Box<Command>> {
     let one = |conv, local_id: LocalId, payload| Ok((conv, vec![local_id.0], payload, Vec::new()));
     let files = |conv, items: Vec<OutgoingItem>, wrap: &dyn Fn(Vec<QueuedFile>) -> Payload| {
