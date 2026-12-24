@@ -77,6 +77,9 @@ pub enum ConversationAction {
     AddMember,
     /// The answer to "turn end-to-end encryption off?".
     E2eeOffer(bool),
+    /// The encryption notice under the header was closed; `true` when it said encryption was
+    /// turned off.
+    CloseSecurityNotice(bool),
     /// Start a new group (the full encrypted group's dialog).
     NewGroup,
 }

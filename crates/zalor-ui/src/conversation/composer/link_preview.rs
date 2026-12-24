@@ -26,6 +26,9 @@ pub(super) fn show(ui: &mut Ui, state: &State, conv: &ConvId) -> bool {
     let Some(link) = state.link_preview(conv) else {
         return false;
     };
+    crate::widgets::chip_inset().show(ui, |ui| {
+        crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_link");
+    });
     card(ui, state, link)
 }
 

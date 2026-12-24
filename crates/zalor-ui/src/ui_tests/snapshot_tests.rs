@@ -433,6 +433,111 @@ fn snapshot_new_screens() {
     }
 }
 
+/// Where a click or a dialog copies text of an encrypted chat into something Zalo keeps
+/// unencrypted, one line says so.
+#[test]
+fn copying_out_of_an_encrypted_chat_is_said() {
+    let pin = format!("{} {}", crate::icons::PUSH_PIN, crate::i18n::t("msg.pin"));
+    let forward = format!(
+        "{} {}",
+        crate::log_extras::icons::ARROW_BEND_UP_RIGHT,
+        crate::i18n::t("chat.forward")
+    );
+    for (name, item, line) in [
+        ("task", crate::i18n::t("todo.assign"), "e2ee.copy_task"),
+        (
+            "reminder",
+            crate::i18n::t("tools.create_reminder"),
+            "e2ee.copy_reminder",
+        ),
+        ("pin", pin.as_str(), "e2ee.copy_pin"),
+        ("forward", forward.as_str(), "e2ee.copy_forward"),
+    ] {
+        let mut shell = shell::trust_key([1200, 900]);
+        shell.frames(4);
+        let message = shell.text_at("The tickets are booked").expect(name);
+        shell.right_click_at(message);
+        shell.click_text(item);
+        shell.frames(20);
+        if name == "forward" {
+            // Said once a chat without encryption is picked.
+            let row = shell.rightmost_text("Dang Quan").expect("a row");
+            shell.click_at(row);
+            shell.frames(10);
+        }
+        if let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") {
+            let file = std::path::Path::new(&dir).join(format!("e2ee-copy-{name}.png"));
+            shell.canvas().save(&file);
+        }
+        assert!(shell.text_at(crate::i18n::t(line)).is_some(), "{name}");
+    }
+}
+
+/// The notice's button says what was closed: agreeing to send without encryption only when
+/// the notice said it was off.
+#[test]
+fn the_security_notice_buttons_close_it() {
+    for (conv, label, make) in [
+        (
+            "u:1",
+            "e2ee.off_confirm",
+            shell::trust_off as fn([usize; 2]) -> shell::Shell,
+        ),
+        ("g:0", "e2ee.dismiss", shell::trust_key),
+    ] {
+        let mut shell = make([1200, 900]);
+        shell.frames(4);
+        shell.commands();
+        assert!(shell.security_notice(conv).is_some());
+        shell.click_text(crate::i18n::t(label));
+        shell.frames(4);
+        let closed: Vec<bool> = shell
+            .commands()
+            .into_iter()
+            .filter_map(|c| match c {
+                zalor_model::Command::AcknowledgeSecurity { conv: id, off }
+                    if id.as_str() == conv =>
+                {
+                    Some(off)
+                }
+                _ => None,
+            })
+            .collect();
+        assert_eq!(closed, [label == "e2ee.off_confirm"]);
+        assert!(shell.security_notice(conv).is_none());
+    }
+}
+
+/// The encryption notices and marks, at desktop and phone size.
+#[test]
+fn snapshot_e2ee_trust() {
+    let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {
+        return;
+    };
+    let dir = std::path::Path::new(&dir);
+    std::fs::create_dir_all(dir).expect("create the snapshot folder");
+    for (size, device) in [([1200, 900], "desktop"), ([390, 780], "phone")] {
+        for (name, row, make) in [
+            (
+                "key",
+                "Weekend hiking club",
+                shell::trust_key as fn([usize; 2]) -> shell::Shell,
+            ),
+            ("off", "Dang Quan", shell::trust_off),
+        ] {
+            let mut shell = make(size);
+            // A phone starts on the chat list.
+            if device == "phone" {
+                shell.click_text(row);
+                shell.frames(6);
+            }
+            shell
+                .canvas()
+                .save(&dir.join(format!("e2ee-{name}-{device}.png")));
+        }
+    }
+}
+
 #[test]
 fn snapshot_full_shell() {
     let Some(dir) = std::env::var_os("ZALOR_SNAPSHOT_DIR") else {

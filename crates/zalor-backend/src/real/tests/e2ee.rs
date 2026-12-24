@@ -12,10 +12,10 @@ use zalor_model::E2eeStatus;
 use super::*;
 use crate::real::e2ee::{NOT_SET_UP, store_path};
 
-const PEER: &str = "u3";
+pub(super) const PEER: &str = "u3";
 
 /// `restored()` with `store` (when given) as this computer's E2EE store.
-fn restored_with(store: Option<&E2eeStore>) -> (Harness, ServerConn) {
+pub(super) fn restored_with(store: Option<&E2eeStore>) -> (Harness, ServerConn) {
     let device = device();
     let session = stored_session(&device);
     let mut h = Harness::start_with(
@@ -43,7 +43,7 @@ fn restored_with(store: Option<&E2eeStore>) -> (Harness, ServerConn) {
 
 /// Waits for the next client request with `cmd` and answers `{reqId, data}`. Returns the
 /// request's `data`.
-fn answer(h: &Harness, conn: &mut ServerConn, cmd: u16, data: &Value) -> Value {
+pub(super) fn answer(h: &Harness, conn: &mut ServerConn, cmd: u16, data: &Value) -> Value {
     let frame =
         h.rt.block_on(async {
             tokio::time::timeout(WAIT, async {
@@ -63,20 +63,20 @@ fn answer(h: &Harness, conn: &mut ServerConn, cmd: u16, data: &Value) -> Value {
     v["data"].clone()
 }
 
-fn list_answer(peer_reg: u32) -> Value {
+pub(super) fn list_answer(peer_reg: u32) -> Value {
     json!({"ts": 1, "threads": [{"uid": PEER, "devices": [{"di": 0, "iid": peer_reg}]}],
            "uids": [], "waitUids": [], "pendingUids": [], "hasMore": 0, "lastId": ""})
 }
 
 /// The peer's phone (device 0) and this computer's registered store.
-fn devices() -> (E2eeStore, E2eeStore) {
+pub(super) fn devices() -> (E2eeStore, E2eeStore) {
     let phone = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
     let mut local = LocalIdentity::generate(&mut OsRng, 2, 0);
     local.registered = true;
     (phone, E2eeStore::with_identity(local))
 }
 
-fn reg(s: &E2eeStore) -> u32 {
+pub(super) fn reg(s: &E2eeStore) -> u32 {
     s.local.as_ref().unwrap().registration_id
 }
 
@@ -302,7 +302,7 @@ fn session_init_and_message_from_the_phone_are_decrypted() {
 // ---- lifecycle, media, stickers, replies, groups -------------------------------------------
 
 /// A store with this computer registered and ready, its 563/564 answered.
-fn ready(mine: &E2eeStore, phone: &E2eeStore) -> (Harness, ServerConn) {
+pub(super) fn ready(mine: &E2eeStore, phone: &E2eeStore) -> (Harness, ServerConn) {
     let (mut h, mut conn) = restored_with(Some(mine));
     answer(&h, &mut conn, 563, &list_answer(reg(phone)));
     answer(
@@ -317,7 +317,13 @@ fn ready(mine: &E2eeStore, phone: &E2eeStore) -> (Harness, ServerConn) {
     (h, conn)
 }
 
-fn session_push(cmd: u16, msg_id: &str, uid_from: &str, device: u32, extra: &Value) -> Value {
+pub(super) fn session_push(
+    cmd: u16,
+    msg_id: &str,
+    uid_from: &str,
+    device: u32,
+    extra: &Value,
+) -> Value {
     let mut sd = json!({"uidFrom": uid_from, "uidTo": UID, "deviceId": device,
         "reqServerTs": "1800000000000", "msgId": msg_id});
     for (k, v) in extra.as_object().unwrap() {
@@ -327,7 +333,7 @@ fn session_push(cmd: u16, msg_id: &str, uid_from: &str, device: u32, extra: &Val
 }
 
 /// The phone's 541 answer item for `store`.
-fn bundle_item(store: &E2eeStore) -> Value {
+pub(super) fn bundle_item(store: &E2eeStore) -> Value {
     protocol::submit_bundle_body(store.local.as_ref().unwrap(), false)["key"].clone()
 }
 
@@ -709,7 +715,7 @@ fn group_sender_keys_messages_and_sends() {
 }
 
 /// An E2EE group `g1` that member `u2` has sent its sender key to: the account's lock is on.
-fn locked_group() -> (Harness, ServerConn) {
+pub(super) fn locked_group() -> (Harness, ServerConn) {
     const MEMBER: &str = "u2";
     let (_, mine) = devices();
     let mut member = E2eeStore::with_identity(LocalIdentity::generate(&mut OsRng, 0, 0));
@@ -850,6 +856,8 @@ fn an_unsupported_device_offers_to_turn_encryption_off() {
     assert_eq!(sent["deviceUids"], json!([{"uid": PEER, "deviceId": 0}]));
     assert_eq!(sent["forward"], 0);
     h.run_until("no lock", |s, _| s.e2ee(&u3()).is_none());
+    // The user asked for it: no notice and nothing held.
+    assert!(h.state.security_notice(&u3()).is_none());
 }
 
 #[test]

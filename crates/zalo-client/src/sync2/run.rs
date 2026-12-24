@@ -125,6 +125,9 @@ pub struct SyncResult {
     pub failures: Vec<BatchFailure>,
     /// Set when the run stopped after the conversation list; what arrived before is kept.
     pub incomplete: Option<String>,
+    /// The identity keys (public) the phone signed the sync with, each once. The official
+    /// client does not check them (`docs/re/sync-v2-flow.md` §1.3).
+    pub sender_keys: Vec<Vec<u8>>,
 }
 
 zalo_redact::redacted_debug!(
@@ -187,7 +190,7 @@ impl<I: SyncIo> SyncRun<'_, I> {
         let mut ussidx = 0;
 
         // ---- conversations ----
-        let (convs, mut failures) =
+        let (convs, mut failures, mut sender_keys) =
             list_conversations(&mut ctx, std::mem::take(&mut temp_key)).await?;
         ussidx += 1;
 
@@ -220,6 +223,11 @@ impl<I: SyncIo> SyncRun<'_, I> {
                     }
                 };
                 failures.extend(out.failures);
+                for key in out.sender_keys {
+                    if !sender_keys.contains(&key) {
+                        sender_keys.push(key);
+                    }
+                }
                 count += add_messages(&mut messages, &out.chunks)?;
                 ctx.emit(SyncEvent::MessagesProgress {
                     done: ((n + 1) * per).min(queries.len()),
@@ -247,7 +255,8 @@ impl<I: SyncIo> SyncRun<'_, I> {
         }
         log::debug!("sync2: resolved {}/{} id(s)", ids.len(), wanted.len());
 
-        let result = build_result(&convs, messages, &ids, failures, incomplete);
+        let mut result = build_result(&convs, messages, &ids, failures, incomplete);
+        result.sender_keys = sender_keys;
         ctx.emit(SyncEvent::Finished {
             conversations: result.conversations.len(),
             messages: result.message_count(),
@@ -264,7 +273,7 @@ type Conversations = BTreeMap<String, history::Conversation>;
 async fn list_conversations<I: SyncIo>(
     ctx: &mut Ctx<'_, I>,
     temp_key: String,
-) -> Result<(Conversations, Vec<BatchFailure>), SyncError> {
+) -> Result<(Conversations, Vec<BatchFailure>, Vec<Vec<u8>>), SyncError> {
     let options = ctx.options;
     let out = run_session(
         ctx,
@@ -292,7 +301,7 @@ async fn list_conversations<I: SyncIo>(
     }
     log::debug!("sync2: {} conversation(s) listed", convs.len());
     ctx.emit(SyncEvent::ConversationsListed { total: convs.len() });
-    Ok((convs, out.failures))
+    Ok((convs, out.failures, out.sender_keys))
 }
 
 /// One query per conversation, up to its last message (zca-js: `to = lastTs`).
@@ -494,5 +503,6 @@ fn build_result(
         conversations: out,
         failures,
         incomplete,
+        sender_keys: Vec::new(),
     }
 }

@@ -5,7 +5,8 @@ pub(super) use scenes::{
     account, add_members, cloud, contacts, direct, emoji, emoji_inline, emoji_recent, empty, group,
     login, manage_group, members, message_hover, message_menu, name_card, panel_bottom, poll_card,
     poll_card_vi, poll_create, poll_create_advanced, poll_create_advanced_vi, poll_create_filled,
-    poll_details, poll_panel, polls, rich, settings, stickers, stickers_filled, storage, viewer,
+    poll_details, poll_panel, polls, rich, settings, stickers, stickers_filled, storage, trust_key,
+    trust_off, viewer,
 };
 use std::sync::mpsc;
 
@@ -34,6 +35,8 @@ pub(super) struct Shell {
     ctx: egui::Context,
     app: UiApp,
     textures: Textures,
+    /// The window's size.
+    size: [usize; 2],
     time: f64,
     last: Option<(Vec<egui::epaint::ClippedShape>, f32)>,
     commands: mpsc::Receiver<Command>,
@@ -47,6 +50,10 @@ impl Shell {
 
     /// A shell whose settings mute `muted` conversations.
     pub(super) fn with_mutes(setup: impl FnOnce(&mut ModelCore), muted: &[&str]) -> Self {
+        Self::build(setup, muted, SIZE)
+    }
+
+    fn build(setup: impl FnOnce(&mut ModelCore), muted: &[&str], size: [usize; 2]) -> Self {
         let (tx, commands) = mpsc::channel();
         let model = SharedModel::new(
             Box::new(tx),
@@ -81,6 +88,7 @@ impl Shell {
                 ..crate::app_prefs::AppPrefs::default()
             }),
             textures: Textures::default(),
+            size,
             time: 0.0,
             last: None,
             commands,
@@ -92,7 +100,8 @@ impl Shell {
 
     pub(super) fn frame(&mut self, events: Vec<egui::Event>) {
         self.time += 1.0 / 60.0;
-        let screen = Rect::from_min_size(Pos2::ZERO, vec2(SIZE[0] as f32, SIZE[1] as f32));
+        let screen =
+            Rect::from_min_size(Pos2::ZERO, vec2(self.size[0] as f32, self.size[1] as f32));
         let raw = egui::RawInput {
             screen_rect: Some(screen),
             events,
@@ -125,7 +134,7 @@ impl Shell {
     }
 
     /// The centre of the first painted text equal to `want`.
-    fn text_at(&self, want: &str) -> Option<Pos2> {
+    pub(super) fn text_at(&self, want: &str) -> Option<Pos2> {
         fn walk(shape: &egui::Shape, want: &str) -> Option<Pos2> {
             match shape {
                 egui::Shape::Text(t) if t.galley.text() == want => {
@@ -137,6 +146,24 @@ impl Shell {
         }
         let (shapes, _) = self.last.as_ref()?;
         shapes.iter().find_map(|s| walk(&s.shape, want))
+    }
+
+    /// The rightmost place `want` is painted: in a dialog rather than the chat list.
+    pub(super) fn rightmost_text(&self, want: &str) -> Option<Pos2> {
+        fn walk(shape: &egui::Shape, want: &str, out: &mut Vec<Pos2>) {
+            match shape {
+                egui::Shape::Text(t) if t.galley.text() == want => {
+                    out.push(t.pos + t.galley.rect.center().to_vec2());
+                }
+                egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, want, out)),
+                _ => {}
+            }
+        }
+        let mut out = Vec::new();
+        for s in &self.last.as_ref()?.0 {
+            walk(&s.shape, want, &mut out);
+        }
+        out.into_iter().max_by(|a, b| a.x.total_cmp(&b.x))
     }
 
     pub(super) fn click_at(&mut self, pos: Pos2) {
@@ -224,6 +251,19 @@ impl Shell {
         }
     }
 
+    /// The commands the window has given the client so far.
+    pub(super) fn commands(&mut self) -> Vec<Command> {
+        std::iter::from_fn(|| self.commands.try_recv().ok()).collect()
+    }
+
+    pub(super) fn security_notice(&self, conv: &str) -> Option<zalor_model::e2ee::SecurityNotice> {
+        self.model
+            .lock()
+            .state()
+            .security_notice(&ConvId::new(conv))
+            .cloned()
+    }
+
     pub(super) fn dialog(&self) -> Option<Dialog> {
         self.app.dialog()
     }
@@ -231,7 +271,7 @@ impl Shell {
     pub(super) fn canvas(&self) -> Canvas {
         let (shapes, ppp) = self.last.clone().expect("a frame");
         let primitives = self.ctx.tessellate(shapes, ppp);
-        let mut canvas = Canvas::new(SIZE, Color32::WHITE);
+        let mut canvas = Canvas::new(self.size, Color32::WHITE);
         canvas.draw(&primitives, &self.textures);
         canvas
     }

@@ -476,6 +476,13 @@ impl SessionRecord {
         self.sessions.iter_mut().find(|s| s.closed.is_none())
     }
 
+    /// The peer's identity in the open session, else in the last one kept.
+    pub fn newest_remote_identity(&self) -> Option<&[u8]> {
+        self.open()
+            .or_else(|| self.sessions.last())
+            .map(SessionState::remote_identity)
+    }
+
     pub fn is_empty(&self) -> bool {
         self.sessions.is_empty()
     }
@@ -577,7 +584,7 @@ impl SessionRecord {
         body: &[u8],
         max_keys: u32,
         now_ms: i64,
-    ) -> Result<(Vec<u8>, Option<UsedPrekey>)> {
+    ) -> Result<(Vec<u8>, Option<UsedPrekey>, Vec<u8>)> {
         let m = PreKeyMessage::parse(body)?;
         let our_identity = local.identity_public().to_vec();
         let existing = self.theirs_by_base_key(&m.base_key);
@@ -611,8 +618,9 @@ impl SessionRecord {
         if existing.is_none() {
             self.archive_current(now_ms);
         }
+        let identity = session.remote_identity().to_vec();
         self.put(session);
-        Ok((plain, used))
+        Ok((plain, used, identity))
     }
 }
 

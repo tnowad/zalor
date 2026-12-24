@@ -35,6 +35,47 @@ impl E2eeStatus {
     }
 }
 
+/// What an encrypted chat has to tell the user until they close it
+/// ([`crate::ClientEvent::E2eeNotice`]; `docs/re/e2ee.md` §13).
+#[derive(Clone, Default, PartialEq, Eq)]
+pub struct SecurityNotice {
+    /// End-to-end encryption was turned off. Sends wait until the user closes the notice.
+    pub off: bool,
+    /// People whose security key changed (the account's own id: one of its devices).
+    pub changed: Vec<crate::UserId>,
+    /// People with a new device that receives encrypted messages.
+    pub added: Vec<crate::UserId>,
+}
+
+impl SecurityNotice {
+    pub fn is_empty(&self) -> bool {
+        !self.off && self.changed.is_empty() && self.added.is_empty()
+    }
+}
+
+zalo_redact::redacted_debug!(struct SecurityNotice { off });
+
+/// Unencrypted messages remembered at most; the lowest ids (the oldest) go first.
+pub const MAX_UNENCRYPTED: usize = 5000;
+
+/// Whether `body` is something a person wrote or sent. System lines, calls, polls, tasks,
+/// recalls and template cards (greetings, official accounts) are made by the server and are
+/// never encrypted, so they are not marked.
+fn from_a_person(body: &crate::MessageBody) -> bool {
+    use crate::MessageBody as B;
+    matches!(
+        body,
+        B::Text(_)
+            | B::RichText(_)
+            | B::Attachment(_)
+            | B::Sticker(_)
+            | B::Link(_)
+            | B::Contact(_)
+            | B::Location(_)
+            | B::BankAccount(_)
+    )
+}
+
 /// Zalo's member limit for an end-to-end encrypted group (`e2ee.group.max_members`).
 pub const GROUP_MAX_MEMBERS: u32 = 10;
 
@@ -48,6 +89,57 @@ impl crate::State {
     pub fn answer_e2ee_offer(&mut self, accept: bool) -> Option<crate::Command> {
         let conv = self.e2ee_offer.take()?;
         accept.then_some(crate::Command::DisableE2ee(conv))
+    }
+
+    /// Whether message `id` of an encrypted chat came without encryption and is to be marked.
+    pub fn not_encrypted(&self, id: Option<&crate::MsgId>, body: &crate::MessageBody) -> bool {
+        id.is_some_and(|id| self.unencrypted.contains(id)) && from_a_person(body)
+    }
+
+    /// As [`Self::not_encrypted`], where only the id is at hand (a quote, a search hit).
+    pub fn is_unencrypted(&self, id: &crate::MsgId) -> bool {
+        self.unencrypted.contains(id)
+    }
+
+    pub(crate) fn mark_unencrypted(&mut self, msgs: Vec<crate::MsgId>) {
+        self.unencrypted.extend(msgs);
+        while self.unencrypted.len() > MAX_UNENCRYPTED {
+            self.unencrypted.pop_first();
+        }
+    }
+
+    /// The notice of `conv`, when there is something to tell.
+    pub fn security_notice(&self, conv: &crate::ConvId) -> Option<&SecurityNotice> {
+        self.e2ee_notices.get(conv)
+    }
+
+    pub(crate) fn set_security_notice(&mut self, conv: crate::ConvId, notice: SecurityNotice) {
+        if notice.is_empty() {
+            self.e2ee_notices.remove(&conv);
+        } else {
+            self.e2ee_notices.insert(conv, notice);
+        }
+    }
+
+    /// The user closed the notice: the command to send. `saw_off`: what they closed said
+    /// encryption was off, so they accept sending without it; else that part stays.
+    pub fn acknowledge_security(
+        &mut self,
+        conv: &crate::ConvId,
+        saw_off: bool,
+    ) -> Option<crate::Command> {
+        let notice = self.e2ee_notices.remove(conv)?;
+        if notice.off && !saw_off {
+            let kept = SecurityNotice {
+                off: true,
+                ..SecurityNotice::default()
+            };
+            self.e2ee_notices.insert(conv.clone(), kept);
+        }
+        Some(crate::Command::AcknowledgeSecurity {
+            conv: conv.clone(),
+            off: saw_off,
+        })
     }
 
     /// Whether adding members to `conv` is refused because it is a full encrypted group.
@@ -88,6 +180,51 @@ mod tests {
         s.apply(ClientEvent::E2eeDowngradeOffer { conv });
         assert_eq!(s.answer_e2ee_offer(false), None);
         assert!(s.e2ee_offer().is_none());
+    }
+
+    #[test]
+    fn only_what_a_person_sent_is_marked_and_the_marks_are_bounded() {
+        use crate::{MessageBody, MsgId};
+        let mut s = State::new();
+        let id = MsgId::new("1000000");
+        s.apply(ClientEvent::Unencrypted {
+            msgs: vec![id.clone()],
+        });
+        assert!(s.not_encrypted(Some(&id), &MessageBody::Text("a".into())));
+        assert!(!s.not_encrypted(Some(&id), &MessageBody::Notice("joined".into())));
+        assert!(!s.not_encrypted(Some(&id), &MessageBody::Recalled));
+        assert!(!s.not_encrypted(None, &MessageBody::Text("a".into())));
+        s.apply(ClientEvent::Unencrypted {
+            msgs: (0..MAX_UNENCRYPTED)
+                .map(|i| MsgId::new(format!("2{i:06}")))
+                .collect(),
+        });
+        assert!(!s.not_encrypted(Some(&id), &MessageBody::Text("a".into())));
+    }
+
+    #[test]
+    fn a_notice_is_closed_once() {
+        let mut s = State::new();
+        let conv = ConvId::new("u:42");
+        s.apply(ClientEvent::E2eeNotice {
+            conv: conv.clone(),
+            notice: SecurityNotice {
+                off: true,
+                ..SecurityNotice::default()
+            },
+        });
+        assert!(s.security_notice(&conv).is_some_and(|n| n.off));
+        // Closed before "off" was shown: it keeps standing.
+        assert!(s.acknowledge_security(&conv, false).is_some());
+        assert!(s.security_notice(&conv).is_some_and(|n| n.off));
+        assert_eq!(
+            s.acknowledge_security(&conv, true),
+            Some(crate::Command::AcknowledgeSecurity {
+                conv: conv.clone(),
+                off: true
+            })
+        );
+        assert_eq!(s.acknowledge_security(&conv, true), None);
     }
 
     #[test]

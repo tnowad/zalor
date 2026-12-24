@@ -3,6 +3,77 @@
 
 use super::*;
 
+/// An encrypted chat with what it tells about trust: the notices, and messages that came in
+/// the clear.
+fn trust(conv: &str, notice: zalor_model::e2ee::SecurityNotice, size: [usize; 2]) -> Shell {
+    Shell::build(
+        |core| {
+            main_shell(core);
+            let id = ConvId::new(conv);
+            open(core, conv);
+            core.apply(ClientEvent::E2eeStatus {
+                conv: id.clone(),
+                status: Some(zalor_model::E2eeStatus::Ready),
+            });
+            core.apply(ClientEvent::Unencrypted {
+                msgs: vec![MsgId::new("s2"), MsgId::new("s4")],
+            });
+            let base = day_at(0, 9, 10);
+            let text = |t: &str| MessageBody::Text(t.into());
+            core.apply(ClientEvent::HistoryLoaded {
+                conv: id.clone(),
+                messages: vec![
+                    msg(1, "f0", ts(base, 0), text("The tickets are booked")),
+                    msg(2, "f0", ts(base, 1), text("Send the money to this account")),
+                    msg(3, "me", ts(base, 3), text("Which one?")),
+                    msg(
+                        4,
+                        "f1",
+                        ts(base, 5),
+                        photo("https://cdn.test/a.jpg", 240, 160),
+                    ),
+                    msg(
+                        5,
+                        "me",
+                        ts(base, 6),
+                        MessageBody::RichText(zalor_model::RichText {
+                            text: "Is this one from you?".into(),
+                            quote: Some(zalor_model::ReplyQuote {
+                                sender: Some(UserId::new("f0")),
+                                msg: Some(MsgId::new("s2")),
+                                text: "Send the money to this account".into(),
+                                thumb_url: None,
+                            }),
+                            ..zalor_model::RichText::default()
+                        }),
+                    ),
+                ],
+                has_older: false,
+            });
+            core.apply(ClientEvent::E2eeNotice { conv: id, notice });
+        },
+        &[],
+        size,
+    )
+}
+
+pub(in crate::ui_tests::snapshot_tests) fn trust_key(size: [usize; 2]) -> Shell {
+    let notice = zalor_model::e2ee::SecurityNotice {
+        changed: vec![UserId::new("f0")],
+        added: vec![UserId::new("f1"), UserId::new("f2")],
+        off: false,
+    };
+    trust("g:0", notice, size)
+}
+
+pub(in crate::ui_tests::snapshot_tests) fn trust_off(size: [usize; 2]) -> Shell {
+    let notice = zalor_model::e2ee::SecurityNotice {
+        off: true,
+        ..Default::default()
+    };
+    trust("u:1", notice, size)
+}
+
 pub(in crate::ui_tests::snapshot_tests) fn login() -> Shell {
     Shell::new(|core| {
         let command = core.state_mut().start_qr_login();

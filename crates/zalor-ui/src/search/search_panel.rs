@@ -380,7 +380,10 @@ fn message_row(ui: &mut Ui, state: &State, hit: &MessageHit) -> bool {
         None => Avatar::new(&hit.conv_name, hit.conv.as_str()).paint(ui, state, center, AVATAR),
     }
     let left = center.x + AVATAR / 2.0 + 12.0;
-    let when = time_fmt::list_time_relative(hit.ts, time_fmt::now());
+    let mut when = time_fmt::list_time_relative(hit.ts, time_fmt::now());
+    if state.is_unencrypted(&hit.msg) {
+        when = format!("{} \u{b7} {when}", crate::i18n::t("e2ee.plain_mark"));
+    }
     let when = ui
         .painter()
         .layout_no_wrap(when, theme::regular(text::CAPTION), p.text_secondary);

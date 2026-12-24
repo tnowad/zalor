@@ -52,8 +52,14 @@ impl<P: Platform> Runner<P> {
                 }
             }
             RealtimeEvent::Message(mut m) => {
-                if !e2ee::incoming(&live, &mut m) {
+                let Some(plain) = e2ee::incoming(&live, &mut m) else {
                     return;
+                };
+                if plain {
+                    // Before the message, so that it and its notification show the mark.
+                    live.emit(ClientEvent::Unencrypted {
+                        msgs: vec![MsgId::new(m.msg_id.as_str())],
+                    });
                 }
                 group_tools::on_message(&live, &m);
                 let g = map::group_msg(&m);

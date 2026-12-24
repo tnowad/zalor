@@ -233,6 +233,10 @@ pub struct State {
     e2ee: HashMap<ConvId, crate::E2eeStatus>,
     /// The chat whose "turn encryption off?" question is open.
     pub(crate) e2ee_offer: Option<ConvId>,
+    /// Messages of encrypted chats that came in the clear; kept in the snapshot.
+    pub(crate) unencrypted: std::collections::BTreeSet<crate::MsgId>,
+    /// Notices about keys and encryption, kept by the backend.
+    pub(crate) e2ee_notices: HashMap<ConvId, crate::e2ee::SecurityNotice>,
     /// The phone-and-password login form, when open ([`crate::password_login`]).
     pub(crate) password_form: Option<crate::PasswordForm>,
     /// Which stretches of each group's history the cloud verified ([`crate::segments`]).

@@ -456,6 +456,9 @@ async fn send_text<T: Transport + 'static>(
     client_id: i64,
     text: &str,
 ) -> Result<MsgId, String> {
+    if let Some(why) = super::e2ee::trust::held(live, &map::conv_id(kind, id)) {
+        return Err(why.to_owned());
+    }
     let sent = if kind == ThreadKind::User && super::e2ee::attach::is_peer(live, id) {
         return composer::send_text_e2ee(live, id, client_id, text).await;
     } else if kind == ThreadKind::Group && super::e2ee::attach::encrypted_group(live, id) {

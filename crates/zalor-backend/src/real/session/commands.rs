@@ -13,6 +13,12 @@ impl<P: Platform> Runner<P> {
     pub(in crate::real) async fn command(&mut self, command: Command) {
         log::debug!("command: {command:?}");
         let live = self.live.clone();
+        if live
+            .as_ref()
+            .is_some_and(|l| e2ee::trust::refuse(l, &command))
+        {
+            return;
+        }
         match command {
             Command::StartQrLogin if live.is_some() => {
                 log::info!("already signed in; not starting a QR login");
@@ -209,6 +215,11 @@ impl<P: Platform> Runner<P> {
                     message: "Not signed in.".into(),
                 }),
             },
+            Command::AcknowledgeSecurity { conv, off } => {
+                if let Some(live) = live {
+                    e2ee::trust::acknowledge(&live, &conv, off);
+                }
+            }
             Command::DisableE2ee(conv) => {
                 if let Some(live) = live {
                     e2ee::off::command(live, conv);

@@ -3,7 +3,7 @@
 use super::{
     Address, Arc, ClientEvent, DeleteKind, E2eeSessionEvent, Live, OsRng, PrekeyAction,
     PrekeyRequest, RealtimeHandle, SessionControl, SessionItem, Transport, Value, cmd, conv,
-    device, ensure_sessions, group, learn_peer, map, off, protocol, registered,
+    device, ensure_sessions, group, learn_peer, map, off, protocol, registered, trust,
 };
 
 /// An `eesession` item: a session init or ack (543/544), a prekey request (549), a key
@@ -24,7 +24,7 @@ pub(in crate::real) fn session_event<T: Transport + 'static>(
     match control {
         SessionControl::Disable if !item.ignore => {
             if let Some(peer) = &item.thread_id {
-                disable_peer(live, peer);
+                disable_peer(live, peer, false);
             }
         }
         SessionControl::Enable if !item.ignore => learn_peer(live, &item.data, None),
@@ -95,12 +95,17 @@ pub(super) async fn done<T: Transport + 'static>(live: &Live<T>, item: &SessionI
     }
 }
 
-/// 580: E2EE was turned off with `peer` (by them or by our other device).
-pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) {
+/// 580: E2EE was turned off with `peer`. Unless the user asked for it here (`by_user`), the
+/// chat says so and holds sends until they have seen it.
+pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str, by_user: bool) {
     let was = {
         let mut store = live.e2ee.store();
         let was = store.disable_peer(peer);
         if was {
+            // Under the same lock: no send may find the chat plain and not held.
+            if !by_user {
+                store.trust.set_off(conv(peer).as_str());
+            }
             live.e2ee.save(&store);
         }
         was
@@ -111,6 +116,9 @@ pub(super) fn disable_peer<T: Transport + 'static>(live: &Live<T>, peer: &str) {
             conv: conv(peer),
             status: None,
         });
+        if !by_user {
+            trust::announce_off(live, &conv(peer));
+        }
     }
 }
 
@@ -250,6 +258,7 @@ pub(super) async fn delete_key<T: Transport + 'static>(
             log::info!("e2ee: forced re-init failed: {why}");
         }
     }
+    trust::deliver(&live, None, &[]);
     done(&live, &item).await;
 }
 
@@ -302,6 +311,7 @@ pub(super) async fn process_session_item<T: Transport + 'static>(
         }
         r
     };
+    trust::deliver(&live, None, &[]);
     let Some(rt) = live.e2ee.realtime() else {
         return;
     };

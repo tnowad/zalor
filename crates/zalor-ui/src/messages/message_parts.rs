@@ -125,7 +125,12 @@ pub(crate) fn paint_quote(ui: &Ui, state: &State, quote: &ReplyQuote, rect: Rect
         job.wrap = egui::text::TextWrapping::truncate_at_width(width);
         painter.layout_job(job)
     };
-    let header = line(name, theme::semibold(text::SMALL), p.text);
+    let name = if quote.msg.as_ref().is_some_and(|m| state.is_unencrypted(m)) {
+        format!("{name} \u{b7} {}", t("e2ee.plain_mark"))
+    } else {
+        name.to_owned()
+    };
+    let header = line(&name, theme::semibold(text::SMALL), p.text);
     let body = line(
         quote.text.lines().next().unwrap_or_default(),
         theme::regular(text::SMALL),

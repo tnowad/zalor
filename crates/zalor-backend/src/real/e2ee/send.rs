@@ -18,6 +18,9 @@ pub(in crate::real) async fn send_user_text<T: Transport + 'static>(
     text: String,
 ) {
     if !live.e2ee.is_peer(&peer) {
+        if super::trust::refused_plain(&live, &conv, local_id) {
+            return;
+        }
         return super::super::send_user_text(live, conv, peer, local_id, text).await;
     }
     let event = match send_encrypted(&live, &peer, local_id, &text).await {
@@ -163,7 +166,9 @@ pub(in crate::real) async fn send_to_peer<T: Transport + 'static>(
     build: &mut BuildEntry<'_>,
 ) -> Result<MsgId, String> {
     let _work = live.e2ee.work.lock().await;
-    prepare_peer(live, peer).await?;
+    let prepared = prepare_peer(live, peer).await;
+    super::trust::deliver(live, Some(&conv(peer)), &[peer.to_owned()]);
+    prepared?;
     let list = {
         let mut store = live.e2ee.store();
         let ours = store.local.as_ref().map(|l| l.registration_id);

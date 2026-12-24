@@ -33,6 +33,20 @@
 - Android: the app follows the phone's font size, its dark mode while the theme is "System", and
   a change of the phone's language while the language is "System", without a restart.
 
+### End-to-end encrypted chats
+- A message that arrives live without encryption in an encrypted chat or group is marked "Not
+  encrypted", also in replies that quote it, search results and notifications. Older messages
+  loaded from history are not marked.
+- If encryption is turned off other than by you, the chat says so and nothing is sent to it until
+  you confirm. Encryption changing while a file uploads stops the send.
+- A contact the server's list of encrypted chats omits stays encrypted.
+- zalor remembers the security key of each device and says once when a key changes or a new
+  device appears. Messages are not blocked. Zalo has no security code to compare, so zalor does
+  not show one.
+- Pinning an encrypted photo, video or file no longer sends its key to the server.
+- zalor says when text of an encrypted chat goes into something Zalo keeps unencrypted: tasks,
+  reminders, pins, reports, link previews, forwards and My Documents.
+
 ### Security
 - Linux: only the desktop's notification server can send a reply typed in a notification, and only
   the system's session manager can lock or quit zalor over D-Bus.

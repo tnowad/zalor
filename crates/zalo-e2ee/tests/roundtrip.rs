@@ -182,3 +182,35 @@ fn one_time_prekey_is_used_once() {
     p.b_reads(&first).unwrap();
     assert_eq!(p.b.local.as_ref().unwrap().prekeys.len(), before - 1);
 }
+
+/// A store written before keys were remembered takes the keys of its sessions as known: no
+/// notice, and the next change is noticed. Registering again keeps what is remembered.
+#[test]
+fn an_older_store_learns_its_keys_without_a_notice() {
+    use zalo_e2ee::{Address, E2eeStore, LocalIdentity};
+
+    let mut rng = rand_core::OsRng;
+    let phone = E2eeStore::with_identity(LocalIdentity::generate(&mut rng, 0, 0));
+    let mut mine = E2eeStore::with_identity(LocalIdentity::generate(&mut rng, 2, 0));
+    let bundle = phone.local.as_ref().unwrap().bundle().unwrap();
+    mine.build_session(&mut rng, &Address::new("u3", 0), &bundle, 1)
+        .unwrap();
+
+    let dir = std::env::temp_dir().join(format!("zalor-trust-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let path = dir.join("store.json");
+    mine.save(&path).unwrap();
+    let mut old: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    old.as_object_mut().unwrap().remove("trust");
+    std::fs::write(&path, serde_json::to_vec(&old).unwrap()).unwrap();
+
+    let mut loaded = E2eeStore::load(&path).unwrap();
+    std::fs::remove_dir_all(&dir).unwrap();
+    let key = bundle.identity_key.to_bytes();
+    assert!(loaded.trust.knows("u3", &key));
+    assert_eq!(loaded.trust.notices().count(), 0);
+    loaded.reset_identity(LocalIdentity::generate(&mut rng, 2, 0));
+    assert!(loaded.trust.knows("u3", &key));
+    assert!(loaded.trust.observe("u3", 0, &[7; 33]).is_some());
+}

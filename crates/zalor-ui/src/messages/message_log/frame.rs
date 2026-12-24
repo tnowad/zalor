@@ -110,6 +110,7 @@ impl MessageLog {
                 board,
                 divider,
                 touch,
+                &|m| state.not_encrypted(m.server_id.as_ref(), &m.body),
                 &self.expanded,
                 &self.heights,
             ));

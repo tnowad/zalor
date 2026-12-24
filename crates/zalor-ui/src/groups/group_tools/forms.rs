@@ -278,13 +278,21 @@ fn repeat_row(ui: &mut Ui, form: &mut ReminderForm, start: Option<Timestamp>) {
     }
 }
 
-fn reminder_form(ui: &mut Ui, form: &mut ReminderForm, group: bool, now: Timestamp) {
+fn reminder_form(
+    ui: &mut Ui,
+    state: &State,
+    form: &mut ReminderForm,
+    conv: &ConvId,
+    group: bool,
+    now: Timestamp,
+) {
     body(ui, |ui| {
         heading(ui, t("tools.content"));
         TextArea::new("reminder-title", t("tools.content"), &mut form.title)
             .hint(t("tools.enter_content_link"))
             .char_limit(TOPIC_MAX_TEXT)
             .show(ui);
+        crate::e2ee::copy_line(ui, state, conv, "e2ee.copy_reminder");
         heading(ui, t("tools.select_time"));
         form.time.show(ui, "reminder-time");
         let at = form.time.resolve(now);
@@ -498,6 +506,7 @@ fn confirm_delete(ui: &mut Ui, conv: &ConvId, id: &str) -> Outcome {
 /// The reminder form over its buttons.
 fn reminder_dialog(
     ctx: &Context,
+    state: &State,
     form: &mut ReminderForm,
     conv: &ConvId,
     group: bool,
@@ -515,7 +524,7 @@ fn reminder_dialog(
         440.0,
         true,
         &mut *form,
-        |ui, form| reminder_form(ui, form, group, now),
+        |ui, form| reminder_form(ui, state, form, conv, group, now),
         |ui, _| footer(ui, label),
     );
     let mut error = form.error.take();
@@ -605,7 +614,7 @@ pub fn show(ctx: &Context, dialog: &mut ToolDialog, state: &State, now: Timestam
             let group = state
                 .conversation(conv)
                 .is_some_and(zalor_model::Conversation::is_group);
-            reminder_dialog(ctx, form, conv, group, now)
+            reminder_dialog(ctx, state, form, conv, group, now)
         }
         ToolDialog::ReminderInfo { conv, id } => {
             let (pressed, closed) = modal::show_form(

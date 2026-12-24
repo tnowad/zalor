@@ -43,7 +43,7 @@ use super::rows::status_top;
 use crate::avatar;
 use crate::group_tools::cards;
 use crate::group_tools::cards::PollAction;
-use crate::i18n::tf;
+use crate::i18n::{t_dyn, tf};
 use crate::input_mode;
 use crate::log_extras as extras;
 use crate::message_parts::QUOTE_GAP;
@@ -470,7 +470,7 @@ pub(super) fn retry_target(ui: &Ui, m: &Message, rect: Rect) -> Option<LogAction
     let retry = ui
         .interact(rect, ui.scope_id().with(("retry", m.uid)), Sense::click())
         .on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text(tf("msg.not_sent_tip", &[("reason", reason)]));
+        .on_hover_text(tf("msg.not_sent_tip", &[("reason", t_dyn(reason))]));
     retry.clicked().then_some(LogAction::Retry(local_id))
 }
 

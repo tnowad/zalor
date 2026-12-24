@@ -308,6 +308,17 @@ pub(in crate::real) async fn load_group_history<T: Transport + 'static>(
                 page.has_more != 0,
                 map::now(),
             ));
+            // Not marked (`docs/re/e2ee.md` §13.1); counted to check the rule later.
+            let bare = page
+                .group_msgs
+                .iter()
+                .filter(|m| !e2ee::is_e2ee_msg(m))
+                .count();
+            if bare > 0 && e2ee::trust::known_encrypted(&live, &conv) {
+                log::info!(
+                    "e2ee: {bare} message(s) without an encryption marker in an encrypted group's history"
+                );
+            }
             live.emit(ClientEvent::HistoryLoaded {
                 conv: conv.clone(),
                 messages: page

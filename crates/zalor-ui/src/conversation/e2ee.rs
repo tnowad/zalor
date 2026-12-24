@@ -3,12 +3,13 @@
 
 use crate::tokens::size;
 use egui::{Pos2, Rect, Sense, Ui, vec2};
-use zalor_model::{ConvId, E2eeStatus, State};
+use zalor_model::e2ee::SecurityNotice;
+use zalor_model::{ConvId, E2eeStatus, State, UserId};
 
 use crate::components::button::Button;
 use crate::components::dialog::{self, Choice, ConfirmDialog};
 use crate::conversation::ConversationAction;
-use crate::i18n::{t, t_dyn};
+use crate::i18n::{t, t_dyn, tf};
 use crate::tokens::space;
 use crate::{icons, theme};
 
@@ -74,6 +75,12 @@ pub(crate) fn dialogs(
     {
         actions.push(ConversationAction::E2eeOffer(accept));
     }
+    if let Some((closed, off)) = ctx.data(|d| d.get_temp::<(ConvId, bool)>(closed_id()))
+        && closed == *conv
+    {
+        ctx.data_mut(|d| d.remove::<(ConvId, bool)>(closed_id()));
+        actions.push(ConversationAction::CloseSecurityNotice(off));
+    }
     if add_members.is_some() && state.e2ee_group_full(conv) {
         let (create, closed) = group_full(ctx);
         if create {
@@ -134,7 +141,7 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
     .width(480.0)
     .cancel_label(t("common.close"))
     .show(ctx, |ui| {
-        ui.label(crate::i18n::tf(
+        ui.label(tf(
             "e2ee.group_full_desc",
             &[("max", &zalor_model::e2ee::GROUP_MAX_MEMBERS.to_string())],
         ));
@@ -142,21 +149,102 @@ fn group_full(ctx: &egui::Context) -> (bool, bool) {
     (choice == Some(Choice::Confirm), choice.is_some())
 }
 
-/// The notice strip for a chat this computer cannot take part in yet.
+/// One line where text of an encrypted chat `conv` is about to go somewhere Zalo keeps it
+/// unencrypted (`docs/re/e2ee.md` §13.4). Nothing for other chats.
+pub(crate) fn copy_line(ui: &mut Ui, state: &State, conv: &ConvId, key: &'static str) {
+    if state.e2ee(conv).is_some() {
+        ui.add(egui::Label::new(egui::RichText::new(t(key)).weak().small()).wrap());
+    }
+}
+
+/// Whether message `uid` of `conv` has text written in an encrypted chat.
+pub(crate) fn copies_text(state: &State, conv: &ConvId, uid: u64) -> bool {
+    state.e2ee(conv).is_some()
+        && state
+            .messages(conv)
+            .and_then(|w| w.by_uid(uid))
+            .is_some_and(|m| match &m.body {
+                zalor_model::MessageBody::Attachment(a) => a.caption().is_some(),
+                body => body.text().is_some(),
+            })
+}
+
+/// The notice strips under the header: a chat this computer cannot take part in yet, and
+/// what changed about its encryption.
 pub(crate) fn notice(ui: &mut Ui, state: &State, conv: &ConvId) {
-    let Some(text) = state.e2ee(conv).and_then(E2eeStatus::notice) else {
+    if let Some(text) = state.e2ee(conv).and_then(E2eeStatus::notice) {
+        let text = t_dyn(text).to_owned();
+        strip(ui, "zalor-e2ee-notice", |ui, p| {
+            ui.label(egui::RichText::new(icons::LOCK).color(p.warn));
+            ui.weak(text);
+        });
+    }
+    let Some(notice) = state.security_notice(conv) else {
         return;
     };
-    let text = t_dyn(text).to_owned();
-    egui::Panel::top("zalor-e2ee-notice").show(ui, |ui| {
+    strip(ui, "zalor-e2ee-trust", |ui, p| {
+        ui.vertical(|ui| {
+            for line in notice_lines(state, notice) {
+                ui.label(egui::RichText::new(line).color(p.text));
+            }
+            let (explain, button) = if notice.off {
+                ("e2ee.off_explain", "e2ee.off_confirm")
+            } else {
+                ("e2ee.key_explain", "e2ee.dismiss")
+            };
+            ui.weak(t(explain));
+            if Button::text(t(button)).show(ui).clicked() {
+                ui.data_mut(|d| d.insert_temp(closed_id(), (conv.clone(), notice.off)));
+            }
+        });
+    });
+}
+
+fn closed_id() -> egui::Id {
+    egui::Id::unique("zalor-e2ee-notice-closed")
+}
+
+fn strip(ui: &mut Ui, id: &str, content: impl FnOnce(&mut Ui, &theme::Palette)) {
+    let p = theme::palette(ui);
+    egui::Panel::top(egui::Id::unique(id)).show(ui, |ui| {
         ui.add_space(space::XS);
         ui.horizontal_wrapped(|ui| {
             ui.spacing_mut().item_spacing = vec2(space::S, space::XXS);
-            ui.label(egui::RichText::new(icons::LOCK).color(theme::palette(ui).warn));
-            ui.weak(text);
+            ui.add_space(space::S);
+            content(ui, p);
         });
         ui.add_space(space::XS);
     });
+}
+
+/// What the notice says: one line for encryption turned off, one for changed keys and one for
+/// new devices, however many people they are about.
+fn notice_lines(state: &State, notice: &SecurityNotice) -> Vec<String> {
+    let me = state.account().map(|a| &a.user_id);
+    let line = |who: &[UserId], one: &'static str, own: &'static str, many: &'static str| match who
+    {
+        [] => None,
+        [uid] if Some(uid) == me => Some(t(own).to_owned()),
+        [uid] => Some(tf(one, &[("name", state.display_name(uid))])),
+        _ => Some(tf(many, &[("count", &who.len().to_string())])),
+    };
+    notice
+        .off
+        .then(|| t("e2ee.off").to_owned())
+        .into_iter()
+        .chain(line(
+            &notice.changed,
+            "e2ee.key_changed",
+            "e2ee.key_changed_own",
+            "e2ee.key_changed_many",
+        ))
+        .chain(line(
+            &notice.added,
+            "e2ee.new_device",
+            "e2ee.new_device_own",
+            "e2ee.new_device_many",
+        ))
+        .collect()
 }
 
 #[cfg(test)]

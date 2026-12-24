@@ -183,6 +183,10 @@ impl ForwardDialog {
         );
         ui.separator();
         dialog::body(ui, |ui| {
+            let plain = |key: &String| state.e2ee(&ConvId::new(key.as_str())).is_none();
+            if self.picked.iter().any(plain) {
+                crate::e2ee::copy_line(ui, state, &self.conv, "e2ee.copy_forward");
+            }
             TextField::new("zalor-forward-note", &mut self.note)
                 .hint(t("chat.forward_note"))
                 .show(ui);

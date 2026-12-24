@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use crate::group::{GroupInfo, SenderKeyRecord};
 use crate::identity::{LocalIdentity, PreKeyBundle};
 use crate::session::{MAX_MESSAGE_KEYS, SessionRecord, SessionState};
+use crate::trust::Trust;
 use crate::wire::{Envelope, TYPE_PREKEY, TYPE_WHISPER};
 use crate::{Error, Result};
 
@@ -82,6 +83,9 @@ pub struct E2eeStore {
     /// E2EE groups by raw group id.
     #[serde(default)]
     pub(crate) groups: BTreeMap<String, GroupInfo>,
+    /// Remembered identity keys and unread notices.
+    #[serde(default = "Trust::before")]
+    pub trust: Trust,
 }
 
 impl std::fmt::Debug for E2eeStore {
@@ -103,6 +107,17 @@ impl E2eeStore {
         Self {
             local: Some(local),
             ..Self::default()
+        }
+    }
+
+    /// New keys for this computer: every session and sender key is void, the chats that are
+    /// encrypted and what is remembered about other people's keys stay.
+    pub fn reset_identity(&mut self, local: LocalIdentity) {
+        let old = std::mem::replace(self, Self::with_identity(local));
+        self.peers = old.peers;
+        self.trust = old.trust;
+        for group in old.groups.keys() {
+            self.learn_group(group);
         }
     }
 
@@ -147,6 +162,8 @@ impl E2eeStore {
     ) -> Result<()> {
         let identity = self.local()?.identity_pair()?;
         let session = SessionState::initiate(rng, &identity, bundle)?;
+        self.trust
+            .observe(&addr.uid, addr.device, &bundle.identity_key.to_bytes());
         let record = self.sessions.entry(addr.key()).or_default();
         record.archive_current(now_ms);
         record.put(session);
@@ -186,7 +203,10 @@ impl E2eeStore {
             TYPE_PREKEY => {
                 let local = self.local.as_ref().ok_or(Error::NoIdentity)?;
                 let mut record = self.sessions.get(&addr.key()).cloned().unwrap_or_default();
-                let (plain, used) = record.decrypt_prekey(rng, local, &env.body, max, now_ms)?;
+                let (plain, used, identity) =
+                    record.decrypt_prekey(rng, local, &env.body, max, now_ms)?;
+                // It decrypted: the sender holds this identity's private key.
+                self.trust.observe(&addr.uid, addr.device, &identity);
                 self.sessions.insert(addr.key(), record);
                 if let (Some((spk, id)), Some(local)) = (used, self.local.as_mut()) {
                     local.remove_prekey_for(spk, id);
@@ -253,7 +273,9 @@ impl E2eeStore {
         let value: serde_json::Value =
             serde_json::from_slice(&bytes).map_err(|e| Error::Store(e.to_string()))?;
         if value.get(SEALED).is_none() {
-            return serde_json::from_value(value).map_err(|e| Error::Store(e.to_string()));
+            return serde_json::from_value(value)
+                .map(Self::migrated)
+                .map_err(|e| Error::Store(e.to_string()));
         }
         let key =
             key.ok_or_else(|| Error::Store("the store is sealed and no key is available".into()))?;
@@ -283,7 +305,29 @@ impl E2eeStore {
             .map_err(|_| Error::Store("the store does not open with this key".into()))?;
         let store = serde_json::from_slice(&data).map_err(|e| Error::Store(e.to_string()));
         zeroize::Zeroize::zeroize(&mut data);
-        store
+        store.map(Self::migrated)
+    }
+
+    /// A store written before [`Trust`]: the identities of its sessions count as known, so
+    /// nothing is announced. Its devices are not taken as the peer's full list, so the next
+    /// 541 adds the others silently.
+    fn migrated(mut self) -> Self {
+        if !std::mem::take(&mut self.trust.legacy) {
+            return self;
+        }
+        for (key, record) in &self.sessions {
+            // `"<uid>_<device>.<device>"` ([`Address::key`]).
+            let Some((uid, device)) = key
+                .rsplit_once('.')
+                .and_then(|(name, d)| Some((name.rsplit_once('_')?.0, d.parse::<u32>().ok()?)))
+            else {
+                continue;
+            };
+            if let Some(identity) = record.newest_remote_identity() {
+                self.trust.observe(uid, device, identity);
+            }
+        }
+        self
     }
 
     /// Writes the store sealed with `key`, readable by the user only.
