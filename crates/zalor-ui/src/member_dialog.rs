@@ -3,6 +3,7 @@
 use egui::{Align, Context, Layout, RichText, Ui, vec2};
 use zalor_model::{ConvId, State, UserId};
 
+use crate::group_invite::PhoneFind;
 use crate::i18n::{t, tf};
 use crate::picker::{self, PickAvatar, PickRow};
 use crate::{modal, theme};
@@ -12,6 +13,7 @@ pub struct AddMemberDialog {
     conv: ConvId,
     search: String,
     picked: Vec<String>,
+    phones: PhoneFind,
 }
 
 /// The people the dialog offers for group `conv`: friends and recent chats
@@ -37,6 +39,7 @@ impl AddMemberDialog {
             conv,
             search: String::new(),
             picked: Vec::new(),
+            phones: PhoneFind::default(),
         }
     }
 
@@ -47,6 +50,11 @@ impl AddMemberDialog {
     /// The people picked so far.
     pub fn picked(&self) -> Vec<UserId> {
         self.picked.iter().map(UserId::new).collect()
+    }
+
+    /// Phone numbers to look up.
+    pub fn take_lookup(&mut self) -> Option<Vec<String>> {
+        self.phones.take()
     }
 
     /// Shows the dialog. Returns the people to add when Add was clicked, and whether the dialog
@@ -72,6 +80,18 @@ impl AddMemberDialog {
         let mut add = false;
         ui.add_space(12.0);
         picker::search_field(ui, &mut self.search, t("chat.add_members_search"));
+        if let Some(found) = self.phones.answer(state) {
+            let members = state.composer().members(&self.conv);
+            for (id, _) in found {
+                if !members.is_some_and(|m| m.members.contains(&id))
+                    && !self.picked.iter().any(|p| p == id.as_str())
+                {
+                    self.picked.push(id.as_str().to_owned());
+                }
+            }
+            self.search.clear();
+        }
+        self.phones.ui(ui, &self.search);
         ui.add_space(6.0);
         ui.separator();
         let rows = candidates(state, &self.conv, &self.search);
@@ -193,7 +213,7 @@ mod tests {
         s.apply(ClientEvent::MembersAdded {
             conv: g.clone(),
             added: vec![UserId::new("2"), UserId::new("3")],
-            refused: 0,
+            refused: vec![],
         });
         assert!(matches!(
             s.conversation(&g).unwrap().kind,

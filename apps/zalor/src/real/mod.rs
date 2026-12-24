@@ -55,6 +55,7 @@ mod group_admin;
 mod group_avatars;
 mod group_cache;
 mod group_create;
+mod group_invite;
 mod group_tools;
 mod known;
 mod link;
@@ -230,6 +231,8 @@ struct Live<T> {
     tools: group_tools::Tools,
     /// End-to-end encrypted chats ([`e2ee`]).
     e2ee: e2ee::E2ee,
+    /// People found by phone number ([`group_invite`]): invitations say so.
+    phone_found: Mutex<std::collections::HashSet<String>>,
     /// The disappearing-message time of each conversation ([`vanish`]).
     vanish: vanish::Ttls,
 }
@@ -1672,6 +1675,7 @@ impl<P: Platform> Runner<P> {
             codec,
             events: self.events.clone(),
             names: Mutex::new(Names::new()),
+            phone_found: Mutex::default(),
             list_cache: Mutex::new(list_cache),
             versions: Mutex::new(versions),
             versions_writer: list_store::Writer::default(),
@@ -2055,6 +2059,12 @@ impl<P: Platform> Runner<P> {
             },
             Command::CreateGroup(group) => match live {
                 Some(live) => group_create::command(live, group),
+                None => self.emit(ClientEvent::Error {
+                    message: t("sync.not_signed_in").into(),
+                }),
+            },
+            Command::Invite(c) => match live {
+                Some(live) => group_invite::command(live, c),
                 None => self.emit(ClientEvent::Error {
                     message: t("sync.not_signed_in").into(),
                 }),

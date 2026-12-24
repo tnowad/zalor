@@ -263,7 +263,12 @@ impl State {
     }
 
     /// An empty local conversation with `peer`, kept out of the chat list until it has a message.
-    fn make_draft(&mut self, peer: &UserId, name: Option<&str>, avatar: Option<&str>) -> ConvId {
+    pub(super) fn make_draft(
+        &mut self,
+        peer: &UserId,
+        name: Option<&str>,
+        avatar: Option<&str>,
+    ) -> ConvId {
         let profile = self.profiles.get(peer);
         let name = profile
             .map(|p| p.display_name.clone())
@@ -286,7 +291,7 @@ impl State {
         id
     }
 
-    fn direct_draft(&self, peer: &UserId) -> Option<ConvId> {
+    pub(super) fn direct_draft(&self, peer: &UserId) -> Option<ConvId> {
         self.contacts
             .drafts
             .iter()

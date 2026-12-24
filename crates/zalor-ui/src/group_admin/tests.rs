@@ -863,6 +863,28 @@ fn an_empty_storage_view_says_so() {
     ));
 }
 
+#[test]
+fn the_storage_view_offers_older_messages() {
+    let ctx = context();
+    let (model, _rx) = rig("me");
+    model.lock().apply(ClientEvent::HistoryLoaded {
+        conv: conv(),
+        messages: vec![incoming(
+            1,
+            "m1",
+            time_fmt::now().millis(),
+            MessageBody::Text("hi".into()),
+        )],
+        has_older: true,
+    });
+    let core = model.lock();
+    let mut view = StorageView::new(conv(), StorageTab::Media);
+    let shown = frame(&ctx, |_| {
+        view.show(&ctx, core.state());
+    });
+    assert!(has(&shown, "Load older messages"), "{shown:?}");
+}
+
 // ---- avatars ---------------------------------------------------------------------------------------
 
 #[test]

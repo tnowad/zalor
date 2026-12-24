@@ -6,6 +6,7 @@ use zalor_model::{AdminCommand, ConvId, State};
 
 use super::glyphs;
 use super::{Out, error_line};
+use crate::group_invite as invite;
 use crate::i18n::{t, tf};
 use crate::{modal, theme};
 
@@ -80,6 +81,18 @@ impl LinkDialog {
                 {
                     ui.ctx().copy_text(url.to_owned());
                     self.copied = true;
+                }
+            });
+            pad(ui, |ui| {
+                if ui.button(t("ginvite.share_title")).clicked() {
+                    invite::request(
+                        ui.ctx(),
+                        invite::Request::ShareLink {
+                            conv: conv.clone(),
+                            to: Vec::new(),
+                        },
+                    );
+                    out.close = true;
                 }
             });
             if self.copied {

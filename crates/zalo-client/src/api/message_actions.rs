@@ -395,12 +395,16 @@ impl ApiCall for DeleteGroupMessage {
 
 /// `memberTypes` entry of a member picked from the friend list.
 pub const MEMBER_FROM_FRIENDS: i64 = -1;
+/// `memberTypes` entry of a member found by phone number.
+pub const MEMBER_FROM_PHONE: i64 = 85;
 
 /// `POST {group}/api/group/invite/v2` (12444): add `members` to group `grid`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct InviteMembers {
     pub grid: String,
     pub members: Vec<String>,
+    /// The members found by phone number (`memberTypes` 85); the rest count as friends.
+    pub by_phone: Vec<String>,
 }
 
 impl ApiCall for InviteMembers {
@@ -415,7 +419,19 @@ impl ApiCall for InviteMembers {
             Params::new()
                 .with("grid", self.grid.as_str())
                 .with("members", self.members.clone())
-                .with("memberTypes", vec![MEMBER_FROM_FRIENDS; self.members.len()])
+                .with(
+                    "memberTypes",
+                    self.members
+                        .iter()
+                        .map(|m| {
+                            if self.by_phone.contains(m) {
+                                MEMBER_FROM_PHONE
+                            } else {
+                                MEMBER_FROM_FRIENDS
+                            }
+                        })
+                        .collect::<Vec<_>>(),
+                )
                 .with("imei", info.imei.as_str())
                 .with("clientLang", info.language.as_str()),
         )

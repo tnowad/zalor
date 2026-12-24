@@ -159,6 +159,7 @@ fn delete_payloads_differ_by_thread() {
 #[test]
 fn invite_payload_and_refusals() {
     let call = InviteMembers {
+        by_phone: Vec::new(),
         grid: "77".into(),
         members: vec!["1".into(), "2".into()],
     };

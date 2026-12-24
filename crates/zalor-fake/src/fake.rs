@@ -473,8 +473,9 @@ impl Backend for FakeBackend {
                 Command::AddMembers { conv, users } => shared.emit(ClientEvent::MembersAdded {
                     conv,
                     added: users,
-                    refused: 0,
+                    refused: Vec::new(),
                 }),
+                Command::Invite(c) => crate::group_invite::command(&shared, c),
                 Command::Shutdown => break,
             }
         }

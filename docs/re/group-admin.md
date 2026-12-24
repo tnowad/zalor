@@ -240,7 +240,8 @@ zalor does what PC does: it builds the view from the messages it has loaded or s
 once, at its newest message), newest first, grouped by local day (`by_day`), filtered by
 sender and by range (any time, 7, 30, 90 days). Photos open in the browser (the same as the
 info panel's tiles) or save with the context menu; files open and save with `OpenFile` and
-`SaveFile`; links open or copy.
+`SaveFile`; links open or copy. "Load older messages" pages further back through the history,
+and an item's menu has "Delete for me" (the message behind it).
 
 ## 7. Live checks
 
@@ -257,3 +258,38 @@ including `link/new` (it would revoke the group's link).
 To check later in a throwaway group the user owns: the `setting/update` key order, whether
 `blockedmems/add` also removes, `blockedmems/remove` keys, the description call, and the
 `change_owner` and `disperse` realtime acts.
+
+## 8. Inviting (`zalor_model::group_invite`, `zalor-ui/src/group_invite.rs`)
+
+All **B** (read in the 26.12.10 bundle), none seen on the wire.
+
+- **Refusals.** `invite/v2` and `create/v2` answer `error_data: {code: [uid]}`. The codes are
+  the bundle's `GROUP_MEMBER_ERROR`: 178 already a member, 166 not allowed, 175/306 blocked by
+  an admin, 247/248 ignores the group, 173/177 too many groups, 172/183 group full, 240 sent
+  for approval, 252 already waiting, 245 link sent, 262/263 invited before, 264 invitation
+  only, 257/259 restricted, 120/122 refuses strangers, 244 not in the phone book, 190/246/317
+  link off. A report dialog lists each person with the reason; for the reasons a join link gets
+  around it offers to send the link.
+- **Several groups.** `GET /api/group/invite/multi` (12605): `{grids[], member, memberType -1,
+  srcInteraction 0 (profile), clientLang}`. The answer is `{grid_message_map: {grid:
+  {error_code}}}`; the bundle also logs it as `grid_error_map`, so both are read. A group with
+  no entry, or code 0, took the person.
+- **By phone.** The member pickers ("Create group", "Add members") take a number or a list of
+  numbers (comma, semicolon or line separated), look each up with `friend/profile/get`, and pick
+  who is found. The invitation then sends `memberTypes` 85 for them.
+- **Share the link.** As PC's `SHARE_MSG_COMPOSE`: the link as a text message to each picked
+  chat, then the optional note.
+- **Copy group.** PC's `STR_COPY_GROUP`: "Create group" with this group's members picked.
+
+## 9. Communities
+
+A community is `getmg-v2` `type` 2 (`GroupType {NORMAL: 1, COMMUNITY: 2}`, **B**).
+
+- **Mentions.** PC's `isAllowMentionAll` is false in a community; zalor keeps `@All` for the
+  owner and deputies only.
+- **Hidden member list** (`lockViewMember`, PC's `GroupPrivacy` notes): only the owner and
+  deputies are offered as mentions and senders, and "Seen by" says it is private.
+- **Analyzer.** `GET /api/group/analyse` (12407) `{grid}` answers a JSON string `{data: [{time,
+  txtmsg, totalmsg, photomsg, stickermsg, filemsg, useractive, usernew, userleft}]}` (**B**).
+  The figures are per day for the current week (from Monday); the percentage compares the
+  week's sum so far with the whole week before, as PC does.

@@ -211,11 +211,11 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 ## 6. Groups and communities
 
 - [x] Create a group (name, photo, pick friends) — ✅ — unverified on the wire — — Modal CREATE_GROUP_COMPOSE; `/api/group/create/v2`
-- [ ] Create a group by phone numbers or from a list of numbers — ❌ — friends only — S — STR_CREATE_GROUP_PLACEHOLDER
+- [x] Create a group by phone numbers or from a list of numbers — ✅ — numbers typed or pasted in the search field; unverified on the wire — — STR_CREATE_GROUP_PLACEHOLDER
 - [x] Member list with owner, deputies, search, role badges — ✅ — — — Modal GROUP_PROFILE
 - [x] Add members (friends and recent chats) — ✅ — — — Modal ADD_MEMBER_COMPOSE
-- [ ] Invite a stranger by phone or by sending the group link — ❌ — — M — Modal INVITE_STRANGER @288369, STR_INVITE_STRANGER
-- [ ] Invite multiple, invite results summary (already members, limits, blocked) — 🟡 — errors are generic — S — STR_ADD_MEMBER_*, STR_SUMMARY_INVITE_*; Modal INVITE_MULTI
+- [x] Invite a stranger by phone or by sending the group link — ✅ — phone lookup in "Add members"; the invite report offers the link; unverified on the wire — — STR_INVITE_STRANGER
+- [x] Invite multiple, invite results summary (already members, limits, blocked) — ✅ — "Add to group" on a profile picks several groups; a report lists each refusal and why; unverified on the wire — — STR_ADD_MEMBER_*; Modal INVITE_MULTI; `/api/group/invite/multi`
 - [x] Remove member, block from group, unblock — ✅ — — — STR_BLOCK_GROUP_MEMBER; `/api/group/kickout`
 - [x] Add / remove deputy, transfer ownership — ✅ — — — Modal ADD_ADMIN_COMPOSE, CHANGE_OWNER
 - [x] Group settings (name, photo, description, the nine "members may" switches, approval, join by link) — ✅ — — — Modal GROUP_PROFILE
@@ -229,19 +229,21 @@ test modals in the bundle (`*_DEBUG_TOOL`, `SEND_STRESSED_TEST`, `TAKE_HEAP_SNAP
 - [x] Reminders: create, edit, delete, repeat, join / decline, responses — ✅ — — — Modal REMINDER_COMPOSE(_V2), REMINDER_DETAIL
 - [x] Notes: create, edit, pin as notice — ✅ — — — Modal NOTICE_COMPOSE, VIEW_NOTICE
 - [x] Photos/videos, files, links galleries with "View all" and date ranges — ✅ — from loaded messages — — `/api/mediastore/list`
-- [ ] Galleries from the server (full history, filters by sender and date, delete from store) — 🟡 — shows only what is loaded in the chat — M — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP, STR_COMMUNITY_DEL_ITEM_IN_MEDIA_STORE_IN_GR
-- [ ] Pin Media Box to the top / media box for a conversation — ❌ — — S — STR_PIN_MEDIA_BOX
+- [x] Share the group invite link into chats — ✅ — from the link dialog, with an optional note — — STR_SHARE_GROUP_LINK
+- [x] Copy group (new group with the same members) — ✅ — in the group info panel — — STR_COPY_GROUP
+- [x] Galleries: full history, filters by sender and date, delete — ✅ — sender and date filters; "Load older messages" pages the history; "Delete for me" from the item menu. PC builds these lists from its local database, not from `/api/mediastore/list` (not used) — — `/api/mediastore/list`, `remove`; STR_FILTER_MEDIA_TIP
+- [ ] Pin Media Box to the top / media box for a conversation — ❌ — needs the "Media Box" folder of official accounts in the chat list, which zalor does not have — STR_PIN_MEDIA_BOX
 - [x] Group calls (voice and video, screen share) — ✅ — unverified live — — Modal GROUP_CALL
 - [ ] Group call: add members during the call, member list actions — 🟡 — "Add members" rings more of the group into a running call (12435, unverified); no other member actions (the PC picker is the only one found) — S — STR_TITLE_GROUP_CALL_ADD_MEMBERS
 - [x] Highlight messages from owner/admins, admin-only sending, admin-only pins — ✅ — — — STR_MARK_ADMIN_MESSAGE, STR_LOCK_SEND_MESSAGE_MESSAGE_FULL
-- [ ] Mute participants on entry; "new members can read recent messages" — 🟡 — read-recent switch exists via settings; mute-on-entry missing — S — STR_MUTE_PARTICIPANT
+- [x] Mute participants on entry; "new members can read recent messages" — ✅ — the read-recent switch is in settings; STR_MUTE_PARTICIPANT is a string no PC 26.12.10 code uses, so there is nothing to mirror — — STR_MUTE_PARTICIPANT
 - [x] Mutual groups with a person — ✅ — in the profile dialog — — STR_MUTUAL_GROUP
 - [ ] Upgrade a group to a community (limits, quotas, KYC verification) — ❌ — — L — Modal COMMUNITY_UPGRADE @722462, COMMUNITY_ACCOUNT_VERIFY; `/api/group/upgrade/community`
-- [ ] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — 🟡 — communities show as groups with no special rules — M — STR_COMMUNITY_GROUP_PRIVACY_*
-- [ ] Community analyzer (statistics) — ❌ — — M — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
+- [ ] Community: large-member behaviour (member list limits, "can only call owner/admins", mention limits) — 🟡 — communities are recognised: no @All for members; with the member list hidden only owner/deputies can be mentioned, listed as senders, and receipts are hidden. "Can only call owner/admins" is not enforced (group calls ring the whole group) — S — STR_COMMUNITY_GROUP_PRIVACY_*
+- [x] Community analyzer (statistics) — ✅ — owner and deputies, five weekly figures and two charts; unverified on the wire — — STR_COMMUNITY_ANALYZE; `/api/group/analyse`
 - [ ] Group chat "waiting room" / lobby for communities — ❌ — — M — STR_COMMUNITY_GROUP_LOBBY_INFO
 - [x] Disappearing messages in groups (owner only) — ✅ — done (creator only, as `canSetTTL`) — M — STR_VANISH_ONLY_FOR_OWNER
-- [ ] Block sharing (no screenshot, no save, no forward) — ❌ — Zalo gates it as a premium feature; a client can only honour the cover notice — M — STR_BLOCK_SHARING_* @263988
+- [ ] Block sharing (no screenshot, no save, no forward) — ❌ — not started. Shapes are in the bundle (`/api/conv/blocksharing/getConvers` -> `{convers:[{destId,isGroup,isActor,createdAt}]}`); honouring it means closing every forward, copy and save path; screenshots cannot be blocked — M — STR_BLOCK_SHARING_* @263988
 - [ ] E2EE for groups (upgrade, sender keys) — 🟡 — implemented, unverified; upgrade UI limited — L — Modal E2EE_GROUP_*; docs/re/e2ee.md
 - [x] Group size limit and role-gated UI — ✅ — — — `State::may`
 

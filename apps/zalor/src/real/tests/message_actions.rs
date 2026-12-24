@@ -6,6 +6,7 @@ use zalo_client::api::message_actions::{
 };
 use zalo_client::api::unverified::SendText;
 use zalor_model::GroupMembers;
+use zalor_model::group_invite::{InviteProblem, ReportLine};
 
 use super::*;
 
@@ -191,9 +192,14 @@ fn adding_members_invites_them_and_reports_who_was_refused() {
         seen.iter()
             .any(|e| matches!(e, ClientEvent::MembersAdded { .. }))
     });
+    let report = h.state.invites().report.clone().unwrap();
+    assert_eq!(report.added, 1);
     assert_eq!(
-        h.state.info(),
-        Some("Added 1 member (1 could not be added)")
+        report.lines,
+        [ReportLine::Person(
+            UserId::new("u8"),
+            InviteProblem::ApprovalSent
+        )]
     );
     let members = h.state.composer().members(&g1()).unwrap();
     assert!(members.members.contains(&UserId::new("u3")));

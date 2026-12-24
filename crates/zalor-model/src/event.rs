@@ -429,8 +429,10 @@ pub enum ClientEvent {
     MembersAdded {
         conv: ConvId,
         added: Vec<UserId>,
-        refused: usize,
+        refused: Vec<crate::group_invite::Refusal>,
     },
+    /// Phone lookups and invitations ([`crate::group_invite`]).
+    Invite(crate::group_invite::InviteEvent),
 }
 
 /// Something the UI asks the client to do.
@@ -696,6 +698,7 @@ pub enum Command {
         conv: ConvId,
         users: Vec<UserId>,
     },
+    Invite(crate::group_invite::InviteCommand),
     /// The app is closing.
     Shutdown,
 }

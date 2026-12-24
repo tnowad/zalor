@@ -27,6 +27,8 @@ mod file_types;
 pub mod gif;
 pub mod group_admin;
 pub mod group_create;
+pub mod group_invite;
+pub mod group_stats;
 pub mod group_tools;
 mod ids;
 pub mod link_preview;

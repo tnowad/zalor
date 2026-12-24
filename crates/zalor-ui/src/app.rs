@@ -24,6 +24,7 @@ use crate::dialogs::{self, Dialog, DialogAction, DialogContext, Page};
 use crate::frame_stats::FrameStats;
 use crate::group_admin::GroupAdminUi;
 use crate::group_call_add::AddPicker;
+use crate::group_invite::GroupInviteUi;
 use crate::group_tools::GroupToolsUi;
 use crate::i18n::Lang;
 use crate::info_panel::{self, InfoPanel};
@@ -127,6 +128,7 @@ pub struct UiApp {
     /// Poll, reminder and note dialogs.
     tools: GroupToolsUi,
     admin: GroupAdminUi,
+    invite: GroupInviteUi,
     /// Disappearing messages: the picker and the clock ([`crate::vanish_ui`]).
     vanish: crate::vanish_ui::VanishUi,
     my_profile: crate::my_profile_ui::MyProfileUi,
@@ -245,6 +247,7 @@ impl UiApp {
             file_jobs: crate::files::FileJobs::default(),
             tools: GroupToolsUi::default(),
             admin: GroupAdminUi::default(),
+            invite: GroupInviteUi::default(),
             vanish: crate::vanish_ui::VanishUi::default(),
             my_profile: crate::my_profile_ui::MyProfileUi::default(),
             lock: crate::app_lock_ui::AppLock::new(&zalor_model::app_lock::LockStore::default()),
@@ -1378,6 +1381,10 @@ impl UiApp {
         let ctx = ui.ctx().clone();
         self.tools.show(&ctx, core);
         self.admin.show(&ctx, core);
+        self.invite.show(&ctx, core);
+        if let Some(conv) = self.invite.take_copy() {
+            self.chat_list.open_copy_group(conv);
+        }
         self.vanish.show(&ctx, core);
         self.my_profile.show(&ctx, core);
         let user = core
@@ -1509,7 +1516,12 @@ impl UiApp {
             self.contacts.open_find();
             self.section = Section::Contacts;
         }
-        if let Some(group) = self.chat_list.new_group_dialog(ui.ctx(), core.state()) {
+        let group = self.chat_list.new_group_dialog(ui.ctx(), core.state());
+        if let Some(phones) = self.chat_list.take_phone_lookup() {
+            let find = core.state_mut().find_phones(phones);
+            core.dispatch_all(find);
+        }
+        if let Some(group) = group {
             match core.state_mut().create_group(group) {
                 Ok(command) => core.dispatch(command),
                 Err(problem) => log::warn!("group not created: {problem}"),
@@ -1746,6 +1758,9 @@ impl UiApp {
                         }
                         ConversationAction::DeleteForMe(uid) => {
                             core.state_mut().delete_for_me(conv, uid)
+                        }
+                        ConversationAction::FindPhones(phones) => {
+                            core.state_mut().find_phones(phones)
                         }
                         ConversationAction::AddMembers(users) => {
                             core.state_mut().add_members(conv, &users)

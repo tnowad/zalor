@@ -46,6 +46,8 @@ pub enum ConversationAction {
     Message(MsgRequest),
     /// Add people to the group (the add-members dialog's Add).
     AddMembers(Vec<UserId>),
+    /// Look these phone numbers up (the "Add members" dialog).
+    FindPhones(Vec<String>),
     /// Load the open group's members (the "seen by" dialog lists them).
     LoadMembers,
     /// The header's search button.
@@ -614,6 +616,9 @@ impl ConversationView {
         if let Some(dialog) = &mut self.add_members {
             if dialog.is_for(conv) {
                 let (users, closed) = dialog.show(ctx, state);
+                if let Some(phones) = dialog.take_lookup() {
+                    actions.push(ConversationAction::FindPhones(phones));
+                }
                 if let Some(users) = users {
                     actions.push(ConversationAction::AddMembers(users));
                 }

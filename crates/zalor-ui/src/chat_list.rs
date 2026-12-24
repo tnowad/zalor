@@ -621,6 +621,16 @@ impl ChatList {
         self.out.jump.take()
     }
 
+    /// "Copy group": the dialog with the members of `conv` picked.
+    pub fn open_copy_group(&mut self, conv: ConvId) {
+        self.new_group = Some(crate::new_group::NewGroupDialog::copy_of(conv));
+    }
+
+    /// Phone numbers the dialog wants looked up.
+    pub fn take_phone_lookup(&mut self) -> Option<Vec<String>> {
+        self.new_group.as_mut()?.take_lookup()
+    }
+
     /// The "Create group" dialog, when open. Returns the group to create once it is confirmed.
     pub fn new_group_dialog(
         &mut self,

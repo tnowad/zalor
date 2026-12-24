@@ -7,6 +7,7 @@
 //! need no plumbing); the app calls [`GroupAdminUi::show`] once per frame, after everything else.
 //! Links to `zalo.me/g/...` that a click would open in the browser open the join dialog instead.
 
+mod analyzer;
 mod confirm;
 pub mod glyphs;
 mod link;
@@ -44,6 +45,8 @@ pub enum Request {
     JoinLink(Option<String>),
     Leave(ConvId),
     Disband(ConvId),
+    /// The community analyzer.
+    Analyzer(ConvId),
     Storage(ConvId, StorageTab),
 }
 
@@ -84,6 +87,7 @@ pub(crate) enum Dialog {
     Join(link::JoinDialog),
     Confirm(confirm::Confirm),
     Storage(storage::StorageView),
+    Analyzer(analyzer::AnalyzerDialog),
 }
 
 impl Dialog {
@@ -95,6 +99,7 @@ impl Dialog {
             Self::Join(_) => None,
             Self::Confirm(c) => Some(c.conv()),
             Self::Storage(v) => Some(&v.conv),
+            Self::Analyzer(d) => Some(&d.conv),
         }
     }
 }
@@ -109,6 +114,10 @@ pub(crate) struct Out {
     pub open: Option<Dialog>,
     /// The settings dialog wants a photo.
     pub pick_photo: bool,
+    /// The storage view wants the page before the oldest loaded message.
+    pub older: Option<ConvId>,
+    /// Messages (conversation, row) the storage view deletes for the account only.
+    pub delete: Vec<(ConvId, u64)>,
 }
 
 /// A red error line, when there is one.
@@ -174,6 +183,11 @@ impl GroupAdminUi {
                 Self::load(core, &conv);
                 Dialog::Settings(settings::SettingsDialog::new(conv, core.state()))
             }
+            Request::Analyzer(conv) => {
+                Self::load(core, &conv);
+                Self::send(core, AdminCommand::Analyze { conv: conv.clone() });
+                Dialog::Analyzer(analyzer::AnalyzerDialog::new(conv))
+            }
             Request::Link(conv) => {
                 Self::load(core, &conv);
                 Dialog::Link(link::LinkDialog::new(conv))
@@ -234,6 +248,7 @@ impl GroupAdminUi {
             Dialog::Settings(d) => d.show(ctx, state, error),
             Dialog::Link(d) => d.show(ctx, state, error),
             Dialog::Join(d) => d.show(ctx, state, error),
+            Dialog::Analyzer(d) => d.show(ctx, state, error),
             Dialog::Confirm(c) => c.show(ctx, state, error),
             Dialog::Storage(v) => v.show(ctx, state),
         };
@@ -247,6 +262,16 @@ impl GroupAdminUi {
             Self::send(core, command);
         }
         core.dispatch_all(out.raw);
+        if let Some(conv) = out.older {
+            let older = core
+                .state_mut()
+                .request_older_at(&conv, crate::time_fmt::now());
+            core.dispatch_all(older);
+        }
+        for (conv, uid) in out.delete {
+            let delete = core.state_mut().delete_for_me(&conv, uid);
+            core.dispatch_all(delete);
+        }
         if let Some(next) = out.open {
             self.dialog = Some(next);
         } else if out.close {

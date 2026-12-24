@@ -173,6 +173,7 @@ pub struct BlockedMember {
 
 /// What the dialogs know about one group besides its roster.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent facts about the group
 pub struct GroupAdminInfo {
     pub description: String,
     pub settings: GroupSettings,
@@ -186,6 +187,10 @@ pub struct GroupAdminInfo {
     pub removed: bool,
     /// The group was disbanded.
     pub disbanded: bool,
+    /// A community: members' mentions are limited.
+    pub community: bool,
+    /// The analyzer's figures, once asked for.
+    pub stats: Option<Vec<crate::group_stats::DayStats>>,
 }
 
 /// The per-group store of [`crate::State`].
@@ -379,6 +384,10 @@ pub enum AdminCommand {
     Disband {
         conv: ConvId,
     },
+    /// The community analyzer's figures.
+    Analyze {
+        conv: ConvId,
+    },
 }
 
 impl AdminCommand {
@@ -399,7 +408,8 @@ impl AdminCommand {
             | Self::EnableLink { conv }
             | Self::DisableLink { conv }
             | Self::Leave { conv, .. }
-            | Self::Disband { conv } => Some(conv),
+            | Self::Disband { conv }
+            | Self::Analyze { conv } => Some(conv),
             Self::PreviewLink { .. } | Self::JoinLink { .. } => None,
         }
     }
@@ -407,7 +417,7 @@ impl AdminCommand {
     /// The failure kind for this command.
     pub fn what(&self) -> AdminWhat {
         match self {
-            Self::Load { .. } => AdminWhat::Load,
+            Self::Load { .. } | Self::Analyze { .. } => AdminWhat::Load,
             Self::Rename { .. } => AdminWhat::Rename,
             Self::SetDescription { .. } => AdminWhat::Description,
             Self::SetAvatar { .. } => AdminWhat::Avatar,
@@ -432,6 +442,15 @@ impl AdminCommand {
 /// (realtime group controls).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum AdminEvent {
+    /// Whether the group is a community (`type` 2 of `getmg-v2`).
+    Community {
+        conv: ConvId,
+        community: bool,
+    },
+    Analyzed {
+        conv: ConvId,
+        days: Vec<crate::group_stats::DayStats>,
+    },
     Loaded {
         conv: ConvId,
         description: String,

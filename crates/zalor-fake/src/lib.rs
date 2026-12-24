@@ -12,6 +12,7 @@ pub mod backend;
 mod contacts;
 mod fake;
 mod group_admin;
+mod group_invite;
 mod privacy;
 pub mod rt;
 mod todo;
