@@ -23,6 +23,10 @@ const FOLD_TABLE: &[(&str, char)] = &[
 /// (which belongs to the letter before it). Covers Vietnamese and the Latin letters of Latin-1
 /// and Latin Extended-A; any other character only changes case.
 pub fn fold_char(c: char) -> Option<char> {
+    // Most of what is folded; none of it is in the table.
+    if c.is_ascii() {
+        return Some(c.to_ascii_lowercase());
+    }
     if ('\u{300}'..='\u{36f}').contains(&c) {
         return None;
     }
@@ -38,7 +42,11 @@ pub fn fold_char(c: char) -> Option<char> {
 /// every search: the chat list's, the global search's and the in-chat search's
 /// ([`crate::search`]).
 pub fn fold_vietnamese(s: &str) -> String {
-    s.chars().filter_map(fold_char).collect()
+    // Folding never makes a letter longer, so one allocation holds it; a search folds every
+    // loaded message.
+    let mut folded = String::with_capacity(s.len());
+    folded.extend(s.chars().filter_map(fold_char));
+    folded
 }
 
 /// Whether `haystack` contains `needle`, ignoring case and Vietnamese diacritics.

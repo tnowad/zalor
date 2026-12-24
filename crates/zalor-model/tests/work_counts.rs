@@ -1,5 +1,5 @@
 //! What a heavy account costs, counted in allocations so that the result is the same on every
-//! machine: nothing per message may copy the whole chat list.
+//! machine: nothing per message or per search may copy the whole chat list.
 #![allow(unsafe_code)] // the counting allocator
 
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -112,4 +112,39 @@ fn a_message_does_not_copy_the_chat_list() {
     let order: Vec<&str> = s.conversations().take(2).map(|c| c.id.as_str()).collect();
     assert_eq!(order, ["u:1801", "u:1802"]);
     assert_eq!(s.conversations().len(), CHATS);
+}
+
+/// A search that finds nothing costs a few allocations per name, not a chat list per person.
+#[test]
+fn a_search_folds_each_name_once() {
+    let s = heavy();
+    let spent = allocations(|| {
+        assert!(zalor_model::search::search(&s, "khong co gi").is_empty());
+    });
+    let names = u64::try_from(PEOPLE + CHATS).unwrap();
+    assert!(spent < 3 * names, "{spent} allocations for {names} names");
+}
+
+/// Each loaded message costs a search one allocation, its folded text.
+#[test]
+fn a_search_copies_no_message() {
+    let mut s = heavy();
+    for n in 0..2_000 {
+        s.apply(received(n % 100, n));
+    }
+    let empty = heavy();
+    let search = |s: &State| {
+        allocations(|| {
+            assert!(
+                zalor_model::search::search(s, "khong co gi")
+                    .messages
+                    .is_empty()
+            );
+        })
+    };
+    let (without, with) = (search(&empty), search(&s));
+    assert!(
+        with - without < 3_000,
+        "{without} without messages, {with} with 2000"
+    );
 }
