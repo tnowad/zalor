@@ -63,7 +63,13 @@ pub(crate) fn paint(ui: &Ui, rect: Rect, s: &OwnSticker) {
 }
 
 /// One own sticker in a grid: the picture and its click.
-pub(crate) fn cell(ui: &mut Ui, cell: Rect, side: f32, s: &OwnSticker, salt: &str) -> egui::Response {
+pub(crate) fn cell(
+    ui: &mut Ui,
+    cell: Rect,
+    side: f32,
+    s: &OwnSticker,
+    salt: &str,
+) -> egui::Response {
     let id = ui.scope_id().with(("own-sticker", salt, s.id));
     let r = ui
         .interact(cell, id, Sense::click())
@@ -74,7 +80,11 @@ pub(crate) fn cell(ui: &mut Ui, cell: Rect, side: f32, s: &OwnSticker, salt: &st
         ui.painter()
             .rect_filled(cell.shrink(2.0), radius::CONTROL, p.row_hover);
     }
-    paint(ui, Rect::from_center_size(cell.center(), vec2(side, side)), s);
+    paint(
+        ui,
+        Rect::from_center_size(cell.center(), vec2(side, side)),
+        s,
+    );
     crate::components::focus_ring(ui, &r, cell.shrink(2.0), radius::CONTROL, p.primary);
     r
 }

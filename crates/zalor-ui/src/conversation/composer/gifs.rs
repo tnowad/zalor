@@ -110,9 +110,7 @@ fn body(
 ) -> Option<GifItem> {
     let chrome_top = ui.cursor().min.y;
     search_row(ui, state, me, requests);
-    let note = RichText::new(t("gif.note"))
-        .weak()
-        .size(text::CAPTION);
+    let note = RichText::new(t("gif.note")).weak().size(text::CAPTION);
     ui.add(egui::Label::new(note).wrap());
     let asks = crate::e2ee::search_asks(ui.ctx()) || me.ask_first;
     if asks && me.search != me.sent_text && me.search.trim().chars().count() > 1 {
@@ -261,8 +259,7 @@ fn favorite(
     if on {
         let at = response.rect.right_top() + vec2(-space::M, space::M);
         let p = crate::theme::palette(ui);
-        ui.painter()
-            .circle_filled(at, space::M, p.surface);
+        ui.painter().circle_filled(at, space::M, p.surface);
         ui.painter().text(
             at,
             Align2::CENTER_CENTER,

@@ -9,8 +9,8 @@ use crate::components::{loading, tabs};
 use crate::input_mode;
 use crate::tokens::{size, space};
 use egui::{Context, Id, RichText, ScrollArea, Sense, Ui, vec2};
-use zalor_model::sticker::PackEdit;
 use zalor_model::my_stickers::{MAX_OWN, MyStickers, MyStickersEdit};
+use zalor_model::sticker::PackEdit;
 use zalor_model::{State, StickerPack};
 
 use crate::components::scroll::finger_scroll;
@@ -375,11 +375,12 @@ impl StickerStoreDialog {
                         "sticker.hide"
                     });
                     if Button::text(label).show(ui).clicked() {
-                        out.requests
-                            .push(Request::MyStickers(Box::new(MyStickersEdit::HidePack {
+                        out.requests.push(Request::MyStickers(Box::new(
+                            MyStickersEdit::HidePack {
                                 pack: id,
                                 hidden: !hidden,
-                            })));
+                            },
+                        )));
                     }
                 }
             }

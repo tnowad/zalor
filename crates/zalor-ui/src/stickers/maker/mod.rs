@@ -15,11 +15,11 @@ use egui::{
 use image::{DynamicImage, ImageDecoder as _, RgbaImage};
 use zalor_model::my_stickers::OwnSticker;
 
+use crate::attach::pick::{PickKind, spawn_dialog};
 use crate::components::button::Button;
 use crate::components::checkbox::Checkbox;
 use crate::components::dialog::{Choice, Footer};
 use crate::components::{loading, tabs};
-use crate::attach::pick::{PickKind, spawn_dialog};
 use crate::i18n::t;
 use crate::tokens::{radius, space, text};
 use crate::{modal, theme};
@@ -146,11 +146,7 @@ impl Editing {
                 if started {
                     self.remember();
                 }
-                let from = if started {
-                    at
-                } else {
-                    self.drag.unwrap_or(at)
-                };
+                let from = if started { at } else { self.drag.unwrap_or(at) };
                 if ops::erase(&mut self.image, pixel(from), pixel(at), self.brush) {
                     self.canvas_stale = true;
                     self.preview_stale = true;
@@ -360,7 +356,14 @@ fn chooser(ui: &mut Ui, e: &mut Editing) {
         Tool::Colour => "maker.color_hint",
         Tool::Erase => "maker.erase_hint",
     });
-    ui.add(egui::Label::new(RichText::new(hint).size(text::SMALL).color(p.text_secondary)).wrap());
+    ui.add(
+        egui::Label::new(
+            RichText::new(hint)
+                .size(text::SMALL)
+                .color(p.text_secondary),
+        )
+        .wrap(),
+    );
     ui.add_space(space::S);
 }
 
@@ -457,9 +460,7 @@ fn canvas(ui: &mut Ui, e: &mut Editing, chrome: f32) {
         egui::Id::unique("sticker-maker-canvas"),
         Sense::click_and_drag(),
     );
-    response.widget_info(|| {
-        egui::WidgetInfo::labeled(egui::Role::Image, true, t("maker.title"))
-    });
+    response.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Image, true, t("maker.title")));
     let fraction = |at: egui::Pos2| {
         let v = (at - rect.min) / rect.size();
         (v.x.clamp(0.0, 1.0), v.y.clamp(0.0, 1.0))
@@ -493,10 +494,7 @@ fn canvas(ui: &mut Ui, e: &mut Editing, chrome: f32) {
     let p = theme::palette(ui);
     if e.crop != Crop::default() {
         let at = |x: f32, y: f32| rect.min + vec2(x, y) * rect.size();
-        let kept = Rect::from_min_max(
-            at(e.crop.left, e.crop.top),
-            at(e.crop.right, e.crop.bottom),
-        );
+        let kept = Rect::from_min_max(at(e.crop.left, e.crop.top), at(e.crop.right, e.crop.bottom));
         ui.painter().rect_stroke(
             kept,
             CornerRadius::same(radius::HAIR),

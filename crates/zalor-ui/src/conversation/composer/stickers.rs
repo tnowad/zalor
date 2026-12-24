@@ -39,8 +39,8 @@ use crate::tokens::{radius, text};
 use crate::tokens::{size, space};
 use crate::{emoji_picker, input_mode};
 use egui::{Align2, Key, Modifiers, Rect, Sense, Ui, pos2, vec2};
-use zalor_model::sticker::StickerSource;
 use zalor_model::my_stickers::OwnSticker;
+use zalor_model::sticker::StickerSource;
 use zalor_model::{State, StickerInfo};
 
 use super::Request;
@@ -239,8 +239,7 @@ impl StickerPanel {
             crate::sticker_store_dialog::request_make(ui.ctx());
             ui.close();
         }
-        let mut edit_ui =
-            ui.new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(right)));
+        let mut edit_ui = ui.new_child(egui::UiBuilder::new().max_rect(inner.with_max_x(right)));
         let had_text = !self.search.is_empty();
         let edit = TextField::search("zalor-sticker-search", &mut self.search)
             .hint(t("composer.search_stickers"))
@@ -641,9 +640,7 @@ impl StickerPanel {
                 )
                 .on_hover_text(section.title)
                 .on_hover_cursor(egui::CursorIcon::PointingHand);
-            r.widget_info(|| {
-                egui::WidgetInfo::labeled(egui::Role::Button, true, section.title)
-            });
+            r.widget_info(|| egui::WidgetInfo::labeled(egui::Role::Button, true, section.title));
             if active {
                 clip.rect_filled(cell, 0.0, p.row_selected);
                 clip.rect_filled(
@@ -724,12 +721,13 @@ pub(crate) fn favorite_on_right_click(
     if r.secondary_clicked() {
         requests.push(Request::Favorite(Box::new(sticker.clone()), !favorite));
     }
-    r.clone().on_hover_text(t(match (favorite, input_mode::is_touch(&r.ctx)) {
-        (true, false) => "sticker.unfavorite_hint",
-        (false, false) => "sticker.favorite_hint",
-        (true, true) => "sticker.unfavorite_touch",
-        (false, true) => "sticker.favorite_touch",
-    }));
+    r.clone()
+        .on_hover_text(t(match (favorite, input_mode::is_touch(&r.ctx)) {
+            (true, false) => "sticker.unfavorite_hint",
+            (false, false) => "sticker.favorite_hint",
+            (true, true) => "sticker.unfavorite_touch",
+            (false, true) => "sticker.favorite_touch",
+        }));
 }
 
 /// The search's state while the box has text.
