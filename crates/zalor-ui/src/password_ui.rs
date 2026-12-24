@@ -1,13 +1,16 @@
 //! The "Sign in with phone number" form of the login card: phone, password, the captcha the
 //! user reads, and the security question when the server asks one.
 
-use egui::{TextEdit, TextureHandle, TextureOptions, Ui, vec2};
+use egui::{TextureHandle, TextureOptions, Ui, vec2};
 use zalor_model::{
     PasswordCommand, PasswordForm, QrImage, ResetStep, Secret, SecurityQuestion, SignIn,
 };
 
+use crate::components::button::Button;
+use crate::components::checkbox::Checkbox;
+use crate::components::text_field::{FieldStyle, TextField};
 use crate::i18n::{t, tf};
-use crate::login::primary_button;
+use crate::tokens::space;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum PasswordAction {
@@ -92,7 +95,7 @@ impl PasswordInput {
     }
 
     pub(crate) fn show(&mut self, ui: &mut Ui, form: &PasswordForm) -> Option<PasswordAction> {
-        ui.spacing_mut().item_spacing.y = 8.0;
+        ui.spacing_mut().item_spacing.y = space::M;
         let width = 260.0_f32.min(ui.available_width() - 24.0);
         let mut action = match (form.reset, &form.question) {
             (None, Some(q)) => self.question_page(ui, form, q),
@@ -109,7 +112,7 @@ impl PasswordInput {
         if let Some(error) = &form.error {
             ui.colored_label(ui.visuals().error_fg_color, error);
         }
-        if ui.link(t("password.back")).clicked() {
+        if Button::text(t("password.back")).show(ui).clicked() {
             action = Some(PasswordAction::Back);
         }
         action
@@ -120,17 +123,18 @@ impl PasswordInput {
         ui.label(&q.content);
         ui.weak(tf("password.pick", &[("n", &q.answer_type.to_string())]));
         for choice in &q.choices {
-            let mut on = self.picked.contains(&choice.value);
+            let on = self.picked.contains(&choice.value);
             let label = if choice.title.is_empty() {
                 &choice.value
             } else {
                 &choice.title
             };
-            if ui.checkbox(&mut on, label).changed() {
+            let id = ui.scope_id().with(("answer", &choice.value));
+            if Checkbox::new(id, on, label).show_row(ui, None).clicked() {
                 if on {
-                    self.picked.insert(choice.value.clone());
-                } else {
                     self.picked.remove(&choice.value);
+                } else {
+                    self.picked.insert(choice.value.clone());
                 }
             }
             if !choice.thumb.is_empty() {
@@ -147,28 +151,32 @@ impl PasswordInput {
         q: &SecurityQuestion,
     ) -> Option<PasswordAction> {
         let enough = self.choices(ui, q);
-        ui.add_enabled(enough && !form.busy, primary_button(t("password.confirm")))
+        Button::primary(t("password.confirm"))
+            .enabled(enough && !form.busy)
+            .show(ui)
             .clicked()
             .then(|| self.sign_in("", Some(q)))
     }
 
     fn phone_row(&mut self, ui: &mut Ui, width: f32) {
-        ui.horizontal(|ui| {
-            ui.add_space((ui.available_width() - width).max(0.0) / 2.0);
-            let iso = ui.add(
-                TextEdit::singleline(&mut self.iso)
-                    .desired_width(34.0)
-                    .char_limit(2),
-            );
-            crate::keyboard::set(&iso, crate::keyboard::Kind::Code);
-            iso.on_hover_text(t("password.country"));
-            let field = ui.add(
-                TextEdit::singleline(&mut self.phone)
-                    .desired_width(width - 58.0)
-                    .hint_text(t("password.phone")),
-            );
-            crate::keyboard::set(&field, crate::keyboard::Kind::Phone);
-        });
+        let height = crate::input_mode::target(ui.ctx(), crate::tokens::size::CONTROL);
+        ui.allocate_ui_with_layout(
+            vec2(width, height),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = space::S;
+                TextField::new("password-country", &mut self.iso)
+                    .char_limit(2)
+                    .kind(crate::keyboard::Kind::Code)
+                    .style(FieldStyle::Filled)
+                    .width(COUNTRY_WIDTH)
+                    .show(ui)
+                    .on_hover_text(t("password.country"));
+                field(&mut self.phone, "password-phone", "password.phone")
+                    .kind(crate::keyboard::Kind::Phone)
+                    .show(ui);
+            },
+        );
     }
 
     /// The captcha picture and the field for its text. Returns whether Enter was pressed there.
@@ -189,15 +197,13 @@ impl PasswordInput {
                 ui.add_sized(vec2(width, 40.0), egui::Spinner::new());
             }
         }
-        if ui.small_button(t("password.reload")).clicked() {
+        if Button::text(t("password.reload")).show(ui).clicked() {
             *action = Some(PasswordAction::ReloadCaptcha);
         }
-        let entered = ui.add(
-            TextEdit::singleline(&mut self.captcha)
-                .desired_width(width)
-                .hint_text(t("password.captcha")),
-        );
-        crate::keyboard::set(&entered, crate::keyboard::Kind::Code);
+        let entered = field(&mut self.captcha, "password-captcha", "password.captcha")
+            .kind(crate::keyboard::Kind::Code)
+            .width(width)
+            .show(ui);
         entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter))
     }
 
@@ -211,12 +217,10 @@ impl PasswordInput {
         let token = form.captcha.as_ref().map_or("", |(_, t)| t.as_str());
         self.picked.clear();
         self.phone_row(ui, width);
-        ui.add(
-            TextEdit::singleline(&mut self.password)
-                .password(true)
-                .desired_width(width)
-                .hint_text(t("password.password")),
-        );
+        field(&mut self.password, "password-password", "password.password")
+            .password()
+            .width(width)
+            .show(ui);
         let pressed = self.captcha_row(ui, form, width, &mut action);
         // PC's rule: 6 digits, 3 characters of password and a captcha.
         let ready = self.phone.trim().len() >= 6
@@ -227,7 +231,7 @@ impl PasswordInput {
         if submit(ui, t("password.sign_in"), ready, pressed) {
             action = Some(self.sign_in(token, None));
         }
-        if ui.link(t("password.forgot")).clicked() {
+        if Button::text(t("password.forgot")).show(ui).clicked() {
             action = Some(PasswordAction::Forgot);
         }
         action
@@ -267,12 +271,10 @@ impl PasswordInput {
         width: f32,
     ) -> Option<PasswordAction> {
         ui.label(t("password.code_sent"));
-        let entered = ui.add(
-            TextEdit::singleline(&mut self.code)
-                .desired_width(width)
-                .hint_text(t("password.code")),
-        );
-        crate::keyboard::set(&entered, crate::keyboard::Kind::Number);
+        let entered = field(&mut self.code, "password-code", "password.code")
+            .kind(crate::keyboard::Kind::Number)
+            .width(width)
+            .show(ui);
         let pressed = entered.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter));
         let ready = self.code.trim().len() >= 4 && !form.busy;
         submit(ui, t("password.confirm"), ready, pressed).then(|| {
@@ -294,12 +296,7 @@ impl PasswordInput {
             (&mut self.new_password, "password.new"),
             (&mut self.again, "password.again"),
         ] {
-            ui.add(
-                TextEdit::singleline(value)
-                    .password(true)
-                    .desired_width(width)
-                    .hint_text(t(hint)),
-            );
+            field(value, hint, hint).password().width(width).show(ui);
         }
         if !self.again.is_empty() && self.again != self.new_password {
             ui.weak(t("password.mismatch"));
@@ -314,7 +311,17 @@ impl PasswordInput {
     }
 }
 
+/// How wide the country code's field is.
+const COUNTRY_WIDTH: f32 = 64.0;
+
+/// One field of the form, hinted by the translation of `hint`.
+fn field<'a>(value: &'a mut String, id: &'a str, hint: &'static str) -> TextField<'a> {
+    TextField::new(id, value)
+        .hint(t(hint))
+        .style(FieldStyle::Filled)
+}
+
 /// A button that Enter (`pressed`) stands for, both only when `ready`.
 fn submit(ui: &mut Ui, label: &str, ready: bool, pressed: bool) -> bool {
-    ui.add_enabled(ready, primary_button(label)).clicked() || (pressed && ready)
+    Button::primary(label).enabled(ready).show(ui).clicked() || (pressed && ready)
 }
