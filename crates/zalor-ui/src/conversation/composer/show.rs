@@ -356,8 +356,8 @@ impl Composer {
                         .id(id)
                         .hint_text(hint)
                         .frame(egui::Frame::NONE.inner_margin(egui::Margin {
-                            left: 4,
-                            right: 4,
+                            left: pad::XS,
+                            right: pad::XS,
                             top: INPUT_PAD_TOP,
                             bottom: INPUT_PAD_BOTTOM,
                         }))

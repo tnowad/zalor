@@ -11,7 +11,7 @@ pub(crate) const HEIGHT: f32 = 24.0;
 pub(crate) const GAP: f32 = 6.0;
 const ICON: f32 = 16.0;
 const ICON_GAP: f32 = 8.0;
-const TEXT: f32 = 14.0;
+const TEXT: f32 = crate::tokens::text::BODY;
 
 fn label(u: Urgency) -> &'static str {
     match u {

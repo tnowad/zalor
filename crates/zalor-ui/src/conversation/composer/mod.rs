@@ -291,7 +291,7 @@ pub fn input_id() -> Id {
 }
 
 /// Base font size of the input.
-const FONT: f32 = 15.0;
+const FONT: f32 = text::SUBTITLE;
 /// The input row's height with one line; it grows to [`MAX_LINES`] lines when typing more.
 const INPUT_HEIGHT: f32 = 50.0;
 /// Padding above the input's text: with a 15 px font it puts the first baseline about 27 px into

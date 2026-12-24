@@ -151,16 +151,14 @@ impl MyDocs {
             ui.ctx().request_repaint();
         }
 
+        let side = if ui.available_width() < NARROW {
+            pad::L
+        } else {
+            pad::XXL
+        };
         egui::Frame::new()
             .fill(p.page_bg)
-            .inner_margin(egui::Margin::symmetric(
-                if ui.available_width() < NARROW {
-                    pad::L
-                } else {
-                    pad::XXL
-                },
-                pad::XL,
-            ))
+            .inner_margin(egui::Margin::symmetric(side, pad::XL))
             .show(ui, |ui| {
                 ui.set_min_size(ui.available_size());
                 let scrolled = ScrollArea::vertical()

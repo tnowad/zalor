@@ -72,8 +72,9 @@ The composer and message bubbles have no component.
   Login stays light on purpose.
 - `ui_guard_tests/values.rs` fails on a font size, gap, radius or colour written in a screen.
   Values that are data (avatar palette, drawing colours, chart series, an illustration) are
-  listed there, a count per file with the reason. It does not see a number first put in a
-  `const`: keep those for the geometry of one drawing.
+  listed there, a count per file with the reason. A `const` holding a number counts where it
+  is given as a font size, gap or radius, in a second list in that file: keep those for the
+  geometry of one drawing.
 - A dialog whose buttons must stay on screen uses `modal::show_pinned` and `dialog::Footer`.
 
 ## Touch and size

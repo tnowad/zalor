@@ -24,7 +24,7 @@ const PITCH: f32 = 44.0;
 /// Between two buttons before one of them moves into More.
 const MIN_GAP: f32 = 4.0;
 /// Between the outer buttons and the window's edges.
-const EDGE: f32 = 8.0;
+const EDGE: f32 = crate::tokens::space::M;
 /// The official toolbar draws thin 20 px icons.
 const GLYPH: f32 = 23.0;
 const QUICK_WIDTH: f32 = 280.0;

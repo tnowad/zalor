@@ -123,7 +123,7 @@ pub(super) const MEDIA_TIME: f32 = 26.0;
 
 pub(super) const MAX_PICTURE: f32 = 320.0;
 
-pub(super) const PICTURE_RADIUS: u8 = 8;
+pub(super) const PICTURE_RADIUS: u8 = radius::CARD;
 
 /// A caption under a picture: its side padding, the space above and below it, and the narrowest
 /// it wraps at (a small picture still gets a readable line).
