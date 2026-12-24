@@ -222,6 +222,11 @@ winit or egui change, no GameActivity, no androidx.
   app's own changes (text sent, suggestion accepted, cursor tapped) back to the keyboard. It is
   tested on the desktop against a real `TextEdit` (`ime_bridge_tests.rs`).
 - The composing underline is not drawn in the field; the text itself appears as it is typed.
+- A field says what it takes with `keyboard::set` (`crates/zalor-ui/src/keyboard.rs`), which
+  picks the keyboard (search, phone, number, date, time, code); passwords are never learned. In
+  the message composer the soft keyboard's Return starts a new line and only the send button
+  sends; elsewhere it is the Enter key. A hardware keyboard's Enter reaches egui through winit,
+  so it still sends, unless the soft keyboard takes the key and types it itself.
 
 What the app does for the phone:
 
