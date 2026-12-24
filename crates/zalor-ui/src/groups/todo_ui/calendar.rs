@@ -1,7 +1,7 @@
 //! The board's month view and due-date filter. Both work on the tasks already read.
 
 use chrono::{Datelike, Days, Months, NaiveDate};
-use egui::{Align2, Role, Sense, Ui, WidgetInfo, vec2};
+use egui::{Align2, Rect, Role, Sense, Ui, WidgetInfo, pos2, vec2};
 
 use crate::components::focus_ring;
 use crate::components::icon_button::IconButton;
@@ -105,70 +105,79 @@ pub(super) fn show(ui: &mut Ui, selected: &mut NaiveDate, count: impl Fn(NaiveDa
                 .unwrap_or(*selected);
         }
     });
-    let width = (ui.available_width() / 7.0).floor();
+    // Seven columns a finger wide are a few points more than the narrowest window leaves
+    // between its margins: the grid then reaches into them.
+    let available = ui.available_width();
+    let width = (available / 7.0)
+        .floor()
+        .max(input_mode::target(ui.ctx(), 0.0));
+    let left = ((available - 7.0 * width) / 2.0).min(0.0);
     let height = input_mode::target(ui.ctx(), size::TABS).max(36.0);
-    let names = t("todo.weekdays");
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 0.0;
-        for name in names.split(' ').take(7) {
-            let (rect, _) = ui.allocate_exact_size(vec2(width, 18.0), Sense::hover());
-            ui.painter().text(
-                rect.center(),
-                Align2::CENTER_CENTER,
-                name,
-                egui::FontId::proportional(text::CAPTION),
-                p.text_secondary,
-            );
+    // One row of the parent's width; the cells are placed over it, so that reaching into
+    // the margins widens nothing below.
+    let row = |ui: &mut Ui, height: f32| {
+        let (rect, _) = ui.allocate_exact_size(vec2(available, height), Sense::hover());
+        move |column: usize| {
+            let x = rect.min.x + left + width * column as f32;
+            Rect::from_min_size(pos2(x, rect.min.y), vec2(width, height))
         }
-    });
+    };
+    let cell = row(ui, 18.0);
+    for (column, name) in t("todo.weekdays").split(' ').take(7).enumerate() {
+        ui.painter().text(
+            cell(column).center(),
+            Align2::CENTER_CENTER,
+            name,
+            egui::FontId::proportional(text::CAPTION),
+            p.text_secondary,
+        );
+    }
     let now = today();
     for week in weeks(*selected) {
-        ui.horizontal(|ui| {
-            ui.spacing_mut().item_spacing.x = 0.0;
-            for day in week {
-                let Some(day) = day else {
-                    ui.allocate_exact_size(vec2(width, height), Sense::hover());
-                    continue;
-                };
-                let (rect, response) = ui.allocate_exact_size(vec2(width, height), Sense::click());
-                let response = response.on_hover_cursor(egui::CursorIcon::PointingHand);
-                let n = count(day);
-                let on = day == *selected;
-                let name = tf(
-                    "todo.day",
-                    &[
-                        ("date", &day.format("%d/%m/%Y").to_string()),
-                        ("n", &n.to_string()),
-                    ],
-                );
-                response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
-                if on {
-                    ui.painter()
-                        .rect_filled(rect.shrink(1.0), radius::SMALL, p.row_selected);
-                }
-                let color = if day == now { p.primary } else { p.text };
-                ui.painter().text(
-                    rect.center() - vec2(0.0, space::S),
-                    Align2::CENTER_CENTER,
-                    day.day(),
-                    egui::FontId::proportional(text::SMALL),
-                    color,
-                );
-                if n > 0 {
-                    ui.painter().text(
-                        rect.center() + vec2(0.0, space::M),
-                        Align2::CENTER_CENTER,
-                        n,
-                        theme::semibold(text::CAPTION),
-                        p.primary,
-                    );
-                }
-                focus_ring(ui, &response, rect, radius::SMALL, p.primary);
-                if response.clicked() {
-                    *selected = day;
-                }
+        let cell = row(ui, height);
+        for (column, day) in week.into_iter().enumerate() {
+            let Some(day) = day else { continue };
+            let rect = cell(column);
+            let id = ui.scope_id().with(("todo-day", day));
+            let response = ui
+                .interact(rect, id, Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            let n = count(day);
+            let on = day == *selected;
+            let name = tf(
+                "todo.day",
+                &[
+                    ("date", &day.format("%d/%m/%Y").to_string()),
+                    ("n", &n.to_string()),
+                ],
+            );
+            response.widget_info(|| WidgetInfo::selected(Role::Button, true, on, &name));
+            if on {
+                ui.painter()
+                    .rect_filled(rect.shrink(1.0), radius::SMALL, p.row_selected);
             }
-        });
+            let color = if day == now { p.primary } else { p.text };
+            ui.painter().text(
+                rect.center() - vec2(0.0, space::S),
+                Align2::CENTER_CENTER,
+                day.day(),
+                egui::FontId::proportional(text::SMALL),
+                color,
+            );
+            if n > 0 {
+                ui.painter().text(
+                    rect.center() + vec2(0.0, space::M),
+                    Align2::CENTER_CENTER,
+                    n,
+                    theme::semibold(text::CAPTION),
+                    p.primary,
+                );
+            }
+            focus_ring(ui, &response, rect, radius::SMALL, p.primary);
+            if response.clicked() {
+                *selected = day;
+            }
+        }
     }
 }
 

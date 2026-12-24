@@ -46,29 +46,42 @@ impl State {
         })
     }
 
-    /// The to-do tasks to remind of now, each once: unfinished ones assigned to or made by
-    /// the account that fall due within the next hour or fell due in the last day.
+    /// Every to-do reminder still to come or still worth giving, with the time it is due to be
+    /// given (an hour ahead) and the key that says it was: unfinished tasks assigned to or made
+    /// by the account that fall due later or fell due in the last day.
+    fn task_reminders(&self, now: i64) -> impl Iterator<Item = (String, i64, &crate::Task)> {
+        let me = self
+            .account()
+            .map(|a| &a.user_id)
+            .filter(|_| !self.organizer.task_reminders_off);
+        me.into_iter().flat_map(move |me| {
+            self.todo().all().filter_map(move |t| {
+                let at = t.due.filter(|d| *d > 0 && *d >= now - TASK_BEHIND)?;
+                let c = t.class(me, now);
+                if !(c.assignee || c.creator) || c.completed {
+                    return None;
+                }
+                let key = format!("{}:{at}", t.id);
+                (!self.organizer.tasks_reminded.contains(&key)).then_some((key, at - TASK_AHEAD, t))
+            })
+        })
+    }
+
+    /// When the next to-do reminder is to be given (in the past when one is overdue).
+    pub fn next_task_reminder(&self, now: Timestamp) -> Option<Timestamp> {
+        self.task_reminders(now.millis())
+            .map(|(_, at, _)| at)
+            .min()
+            .map(Timestamp)
+    }
+
+    /// The to-do tasks to remind of now, each once.
     pub fn take_task_reminders(&mut self, now: Timestamp) -> Vec<crate::Task> {
-        const AHEAD: i64 = 3_600_000;
-        const BEHIND: i64 = 86_400_000;
-        if self.organizer.task_reminders_off {
-            return Vec::new();
-        }
-        let Some(me) = self.account().map(|a| a.user_id.clone()) else {
-            return Vec::new();
-        };
         let now = now.millis();
         let due: Vec<(String, crate::Task)> = self
-            .todo()
-            .all()
-            .filter_map(|t| {
-                let at = t.due.filter(|d| *d > 0)?;
-                let c = t.class(&me, now);
-                let mine = c.assignee || c.creator;
-                (mine && !c.completed && (now - BEHIND..=now + AHEAD).contains(&at))
-                    .then(|| (format!("{}:{at}", t.id), t.clone()))
-            })
-            .filter(|(key, _)| !self.organizer.tasks_reminded.contains(key))
+            .task_reminders(now)
+            .filter(|(_, at, _)| *at <= now)
+            .map(|(key, _, t)| (key, t.clone()))
             .collect();
         if due.is_empty() {
             return Vec::new();
@@ -77,7 +90,7 @@ impl State {
         self.organizer.tasks_reminded.retain(|key| {
             key.rsplit_once(':')
                 .and_then(|(_, at)| at.parse::<i64>().ok())
-                .is_some_and(|at| at >= now - BEHIND)
+                .is_some_and(|at| at >= now - TASK_BEHIND)
         });
         self.organizer
             .tasks_reminded
@@ -86,13 +99,15 @@ impl State {
         due.into_iter().map(|(_, task)| task).collect()
     }
 
-    /// Takes the organizer of a cache; one changed since start-up stays.
+    /// Takes the organizer of a cache, keeping what changed since start-up.
     pub(super) fn restore_organizer(&mut self, organizer: Organizer) {
-        if self.organizer.is_empty() {
-            self.organizer = organizer;
-        }
+        self.organizer.merge_cached(organizer);
     }
 }
+
+/// How long before it falls due a task is reminded of, and how long after it still is.
+const TASK_AHEAD: i64 = 3_600_000;
+const TASK_BEHIND: i64 = 86_400_000;
 
 #[cfg(test)]
 #[path = "organizer_tests.rs"]

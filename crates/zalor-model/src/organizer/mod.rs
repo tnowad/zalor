@@ -28,8 +28,6 @@ pub struct Organizer {
     pub birthday_days_before: u8,
     /// No local notification when a to-do task falls due.
     pub task_reminders_off: bool,
-    /// The to-do board has been opened, so it may be read again for reminders.
-    pub todo_used: bool,
     /// Tasks already reminded of, as `id:due`.
     pub tasks_reminded: BTreeSet<String>,
 }
@@ -40,6 +38,28 @@ pub const MAX_NOTE: usize = 1000;
 impl Organizer {
     pub fn is_empty(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// Takes in what a cache holds: as it is while nothing was changed since start-up, else
+    /// what the cache has and this one says nothing about.
+    pub(crate) fn merge_cached(&mut self, cached: Self) {
+        if self.is_empty() {
+            *self = cached;
+            return;
+        }
+        self.media_box_off |= cached.media_box_off;
+        self.media_box_pinned |= cached.media_box_pinned;
+        self.task_reminders_off |= cached.task_reminders_off;
+        if self.birthday_days_before == 0 {
+            self.birthday_days_before = cached.birthday_days_before;
+        }
+        if self.collections.all().is_empty() {
+            self.collections = cached.collections;
+        }
+        for (user, note) in cached.notes {
+            self.notes.entry(user).or_insert(note);
+        }
+        self.tasks_reminded.extend(cached.tasks_reminded);
     }
 
     /// The note about `user`, if any.

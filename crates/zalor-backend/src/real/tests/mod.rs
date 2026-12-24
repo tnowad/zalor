@@ -659,5 +659,6 @@ mod row_sync;
 mod sign_out;
 mod startup;
 mod sync;
+mod todo_board;
 mod unusable_session;
 mod versions;

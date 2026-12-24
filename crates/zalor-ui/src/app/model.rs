@@ -12,7 +12,7 @@
 use crate::i18n::{t, tf};
 use crate::time_fmt::{Duration, Instant};
 use std::panic::{AssertUnwindSafe, catch_unwind};
-use std::sync::mpsc::{Receiver, RecvTimeoutError, TryRecvError};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender, TryRecvError};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::thread::{self, JoinHandle};
 
@@ -105,6 +105,10 @@ pub struct ModelCore {
     /// The day whose birthdays were announced.
     birthdays_noticed: Option<zalor_model::contacts::Date>,
     birthdays_ahead_noticed: Option<zalor_model::contacts::Date>,
+    /// Tells the reminder thread when to look next; `None` where there is none.
+    reminders: Option<Sender<Option<zalor_model::Timestamp>>>,
+    /// What it was told last.
+    scheduled: Option<zalor_model::Timestamp>,
     state: State,
     commands: Box<dyn CommandSink>,
     max_events_per_batch: usize,
@@ -196,6 +200,8 @@ impl ModelCore {
             self.went_to_background = true;
             self.set_presence(false, false);
         }
+        // No wake-ups for reminders while in the background.
+        self.reschedule();
     }
 
     /// Applies one event and dispatches its follow-ups. Returns a notice (with the status at the
@@ -458,18 +464,51 @@ impl ModelCore {
         self.call_notices.push(notice);
     }
 
-    /// The local reminders that have come due: to-do tasks and birthdays ahead. Also asks
-    /// for the to-do board once, when the account uses it, so there is something to remind of.
+    /// When the reminders are next to be looked at (in the past when one is overdue); `None`
+    /// while there is nothing to remind of, and in the background.
+    pub fn next_reminder(
+        &self,
+        now: zalor_model::Timestamp,
+        today: zalor_model::contacts::Date,
+    ) -> Option<zalor_model::Timestamp> {
+        if self.background {
+            return None;
+        }
+        let birthday = crate::extra_notices::next_birthday_ahead(
+            &self.state,
+            today,
+            self.state.organizer().birthday_days_before,
+            self.birthdays_ahead_noticed,
+        );
+        self.state
+            .next_task_reminder(now)
+            .into_iter()
+            .chain(birthday)
+            .min()
+    }
+
+    /// Call after a change that may move the next reminder: tells the reminder thread.
+    pub(crate) fn reschedule(&mut self) {
+        if self.reminders.is_none() {
+            return;
+        }
+        let next = self.next_reminder(crate::time_fmt::now(), crate::extra_notices::today());
+        if next != self.scheduled {
+            self.scheduled = next;
+            if let Some(tx) = &self.reminders {
+                // A reminder thread that is gone has nothing to be told.
+                let _ = tx.send(next);
+            }
+        }
+    }
+
+    /// The local reminders that have come due: to-do tasks and birthdays ahead. Nothing is
+    /// asked of Zalo.
     pub fn due_notices(&mut self, now: zalor_model::Timestamp) -> Vec<MessageNotice> {
         if self.state.account().is_none() {
             return Vec::new();
         }
-        let organizer = self.state.organizer();
-        let days = organizer.birthday_days_before;
-        if organizer.todo_used && !organizer.task_reminders_off {
-            let command = self.state.request_todos(false);
-            self.dispatch_all(command);
-        }
+        let days = self.state.organizer().birthday_days_before;
         let mut notices: Vec<MessageNotice> = self
             .state
             .take_task_reminders(now)
@@ -575,6 +614,8 @@ impl SharedModel {
             max_events_per_batch: options.max_events_per_batch,
             birthdays_noticed: None,
             birthdays_ahead_noticed: None,
+            reminders: None,
+            scheduled: None,
             client_gone: false,
             visible: false,
             focused: false,
@@ -608,8 +649,56 @@ impl SharedModel {
     }
 }
 
-/// How often the model thread looks for due reminders.
-const REMINDER_TICK: Duration = Duration::from_secs(30);
+/// The longest the reminder thread sleeps while a reminder is set: its timer does not run while
+/// the computer sleeps, and the clock can be changed.
+const MAX_REMINDER_SLEEP: Duration = Duration::from_secs(5 * 60);
+
+type SharedSink = Arc<Mutex<Box<dyn NoticeSink>>>;
+
+/// Gives the local reminders when they fall due, also with no window. Sleeps until the next one,
+/// or until the model says it moved; ends when the model thread drops its sender.
+fn remind(
+    model: &SharedModel,
+    moved: &Receiver<Option<zalor_model::Timestamp>>,
+    sink: &SharedSink,
+) {
+    let mut next: Option<zalor_model::Timestamp> = None;
+    let mut fired = false;
+    loop {
+        let got = match next {
+            None => moved.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            Some(at) => {
+                let ms = u64::try_from(at.millis() - crate::time_fmt::now().millis()).unwrap_or(0);
+                // Never a busy loop, should something stay overdue.
+                let floor = if fired { 1_000 } else { 0 };
+                let wait = Duration::from_millis(ms.max(floor)).min(MAX_REMINDER_SLEEP);
+                moved.recv_timeout(wait)
+            }
+        };
+        fired = false;
+        match got {
+            Ok(at) => next = at,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+        let now = crate::time_fmt::now();
+        if next.is_none_or(|at| at > now) {
+            continue;
+        }
+        fired = true;
+        let (due, status) = {
+            let mut core = model.lock();
+            let due = core.due_notices(now);
+            next = core.next_reminder(now, crate::extra_notices::today());
+            core.scheduled = next;
+            (due, core.status())
+        };
+        let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
+        for notice in due {
+            sink.message_arrived(notice, &status);
+        }
+    }
+}
 
 /// The thread that applies client events to a [`SharedModel`].
 pub struct ModelThread {
@@ -622,45 +711,43 @@ impl ModelThread {
         model: SharedModel,
         events: Receiver<ClientEvent>,
         waker: Waker,
-        mut notices: Option<Box<dyn NoticeSink>>,
+        notices: Option<Box<dyn NoticeSink>>,
     ) -> std::io::Result<Self> {
+        let notices: Option<SharedSink> = notices.map(|sink| Arc::new(Mutex::new(sink)));
+        if let Some(sink) = &notices {
+            let (tx, moved) = std::sync::mpsc::channel();
+            let (shared, sink) = (model.clone(), sink.clone());
+            thread::Builder::new()
+                .name("zalor-reminders".into())
+                .spawn(move || remind(&shared, &moved, &sink))?;
+            let mut core = model.lock();
+            core.reminders = Some(tx);
+            core.reschedule();
+        }
         let handle = thread::Builder::new()
             .name("zalor-model".into())
             .spawn(move || {
                 let mut batch = Vec::new();
                 let mut tone = None;
-                let mut reminded = Instant::now();
                 loop {
-                    // Local reminders are looked for between events, also with no window.
-                    if reminded.elapsed() >= REMINDER_TICK
-                        && let Some(sink) = &mut notices
-                    {
-                        reminded = Instant::now();
-                        let (due, status) = {
-                            let mut core = model.lock();
-                            (core.due_notices(crate::time_fmt::now()), core.status())
-                        };
-                        for notice in due {
-                            sink.message_arrived(notice, &status);
-                        }
-                    }
-                    let first = match events.recv_timeout(REMINDER_TICK) {
-                        Ok(first) => first,
-                        Err(RecvTimeoutError::Timeout) => continue,
-                        Err(RecvTimeoutError::Disconnected) => {
-                            model.lock().client_gone = true;
-                            waker.wake();
-                            log::debug!("model thread finished");
-                            return;
-                        }
+                    let Ok(first) = events.recv() else {
+                        let mut core = model.lock();
+                        core.client_gone = true;
+                        core.reminders = None;
+                        drop(core);
+                        waker.wake();
+                        log::debug!("model thread finished");
+                        return;
                     };
                     let (pump, calls, status, now_tone) = {
                         let mut core = model.lock();
                         let pump = core.apply_batch(Some(first), &events, &mut batch);
+                        core.reschedule();
                         let now_tone = CallTone::of(core.state());
                         (pump, core.take_call_notices(), core.status(), now_tone)
                     };
-                    if let Some(sink) = &mut notices {
+                    if let Some(sink) = &notices {
+                        let mut sink = sink.lock().unwrap_or_else(PoisonError::into_inner);
                         for (notice, status) in batch.drain(..) {
                             sink.message_arrived(notice, &status);
                         }
@@ -678,6 +765,7 @@ impl ModelThread {
                     batch.clear();
                     waker.wake();
                     if pump.disconnected {
+                        model.lock().reminders = None;
                         log::debug!("model thread finished");
                         return;
                     }
@@ -851,6 +939,78 @@ mod tests {
         };
         assert!(core.apply(request()).is_some());
         assert!(core.apply(request()).is_none());
+    }
+
+    fn task_due(id: &str, due: i64) -> zalor_model::Task {
+        zalor_model::Task {
+            id: id.into(),
+            creator: UserId::new("me"),
+            assignees: Vec::new(),
+            watchers: Vec::new(),
+            content: "Nộp báo cáo".into(),
+            description: String::new(),
+            due: Some(due),
+            date_type: 0,
+            status: zalor_model::TodoStatus::Waiting,
+            updated: 0,
+            conv: None,
+            msg_id: None,
+            schedule: None,
+        }
+    }
+
+    fn stored(tasks: Vec<zalor_model::Task>) -> ClientEvent {
+        ClientEvent::Todo(zalor_model::TodoEvent::Stored(tasks))
+    }
+
+    #[test]
+    fn nothing_is_scheduled_without_a_reminder_or_in_the_background() {
+        let (model, _commands) = model(64);
+        let (tx, rx) = event_channel();
+        signed_in_with(&tx, &[("an", 0)]);
+        model.pump(&rx, &mut Vec::new());
+        let mut core = model.lock();
+        let now = crate::time_fmt::now();
+        let today = crate::extra_notices::today();
+        assert_eq!(core.next_reminder(now, today), None);
+        core.apply(stored(vec![task_due("t", now.millis() + 7_200_000)]));
+        assert!(core.next_reminder(now, today) > Some(now));
+        core.set_background(true);
+        assert_eq!(core.next_reminder(now, today), None);
+    }
+
+    struct Heard(mpsc::Sender<String>);
+
+    impl NoticeSink for Heard {
+        fn message_arrived(&mut self, notice: MessageNotice, _status: &ShellStatus) {
+            let _ = self.0.send(notice.preview);
+        }
+    }
+
+    /// A due task is announced with no window, and Zalo is asked for nothing.
+    #[test]
+    fn the_reminder_thread_gives_a_due_task_without_asking_for_the_board() {
+        let (model, commands) = model(64);
+        let (tx, rx) = event_channel();
+        let (heard, hears) = mpsc::channel();
+        let thread = ModelThread::spawn(
+            model.clone(),
+            rx,
+            Waker::default(),
+            Some(Box::new(Heard(heard))),
+        )
+        .unwrap();
+        signed_in_with(&tx, &[("an", 0)]);
+        let now = crate::time_fmt::now().millis();
+        tx.send(stored(vec![task_due("t", now + 60_000)]));
+        let said = hears.recv_timeout(Duration::from_secs(20)).unwrap();
+        assert!(said.contains("Nộp báo cáo"), "{said}");
+        assert!(
+            commands.try_iter().all(|c| !matches!(c, Command::Todo(_))),
+            "the board is read only when it is opened"
+        );
+        drop(tx);
+        assert!(thread.join(Duration::from_secs(10)));
     }
 
     #[test]

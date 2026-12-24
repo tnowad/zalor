@@ -703,6 +703,7 @@ impl ContactsView {
             };
             core.dispatch_all(command);
         }
+        core.reschedule();
         open
     }
 

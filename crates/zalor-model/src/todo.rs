@@ -235,6 +235,8 @@ pub enum TodoNotice {
 /// What the real client reports back.
 #[derive(Clone, PartialEq, Eq)]
 pub enum TodoEvent {
+    /// The board as this computer last saw it, shown to reminders until the board is read.
+    Stored(Vec<Task>),
     /// Tasks read from the service (`updated` replace or add, `deleted` go).
     Synced {
         tasks: Vec<Task>,
@@ -261,6 +263,7 @@ pub enum TodoEvent {
 
 zalo_redact::redacted_debug!(
     enum TodoEvent {
+        Stored,
         Synced,
         SyncFailed,
         Enabled,
@@ -585,6 +588,14 @@ impl TodoState {
                 }
                 for t in tasks {
                     self.tasks.insert(t.id.clone(), t);
+                }
+            }
+            TodoEvent::Stored(tasks) => {
+                // Never over what was read or changed since.
+                if !self.loaded {
+                    for t in tasks {
+                        self.tasks.entry(t.id.clone()).or_insert(t);
+                    }
                 }
             }
             TodoEvent::Enabled(on) => self.disabled = !on,

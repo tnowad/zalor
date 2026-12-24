@@ -184,3 +184,108 @@ fn a_due_task_is_reminded_of_once() {
     });
     assert!(ids(&mut s, now).is_empty());
 }
+
+fn task(id: &str, due: i64) -> Task {
+    Task {
+        id: id.into(),
+        creator: UserId::new("me"),
+        assignees: Vec::new(),
+        watchers: Vec::new(),
+        content: "x".into(),
+        description: String::new(),
+        due: Some(due),
+        date_type: 0,
+        status: TodoStatus::Waiting,
+        updated: 0,
+        conv: None,
+        msg_id: None,
+        schedule: None,
+    }
+}
+
+#[test]
+fn the_next_reminder_is_an_hour_before_the_next_due_task() {
+    let mut s = state();
+    let now = 1_800_000_000_000;
+    assert_eq!(s.next_task_reminder(Timestamp(now)), None);
+    // The board as last seen: not read, so opening it still asks.
+    s.apply(ClientEvent::Todo(TodoEvent::Stored(vec![
+        task("b", now + 10_000_000),
+        task("a", now + 5_000_000),
+    ])));
+    assert!(!s.todo().is_loaded());
+    assert!(s.request_todos(false).is_some());
+    assert_eq!(
+        s.next_task_reminder(Timestamp(now)),
+        Some(Timestamp(now + 1_400_000))
+    );
+    assert_eq!(s.take_task_reminders(Timestamp(now + 1_400_000)).len(), 1);
+    assert_eq!(
+        s.next_task_reminder(Timestamp(now + 1_400_000)),
+        Some(Timestamp(now + 6_400_000))
+    );
+    s.organize(|o| {
+        o.task_reminders_off = true;
+        true
+    });
+    assert_eq!(s.next_task_reminder(Timestamp(now)), None);
+}
+
+#[test]
+fn what_was_stored_never_replaces_what_was_read() {
+    let mut s = state();
+    s.apply(ClientEvent::Todo(TodoEvent::Synced {
+        deleted: Vec::new(),
+        tasks: vec![task("a", 2)],
+    }));
+    s.apply(ClientEvent::Todo(TodoEvent::Stored(vec![
+        task("a", 1),
+        task("gone", 1),
+    ])));
+    assert_eq!(s.todo().task("a").and_then(|t| t.due), Some(2));
+    assert!(s.todo().task("gone").is_none());
+}
+
+#[test]
+fn a_change_before_the_cache_arrives_does_not_drop_the_cached_organizer() {
+    let mut s = state();
+    s.organize(|o| o.collections.create("Kept").is_some());
+    s.organize(|o| o.set_note(&UserId::new(A), "note"));
+    let snapshot = s.snapshot(10).unwrap();
+    let mut back = State::new();
+    back.apply(ClientEvent::LoggedIn(s.account().unwrap().clone()));
+    back.organize(|o| {
+        o.media_box_pinned = true;
+        true
+    });
+    back.restore(snapshot);
+    assert!(back.organizer().media_box_pinned);
+    assert_eq!(back.organizer().collections.all().len(), 1);
+    assert_eq!(back.organizer().note(&UserId::new(A)), Some("note"));
+}
+
+#[test]
+fn a_recall_that_comes_with_history_empties_the_collection_too() {
+    let mut s = state();
+    let conv = ConvId::new(A);
+    let mut id = 0;
+    s.organize(|o| {
+        id = o.collections.create("x").unwrap();
+        true
+    });
+    let one = uid(&s, "1");
+    assert!(s.collect_message(id, &conv, one, Timestamp(100)));
+    s.apply(ClientEvent::HistoryLoaded {
+        conv,
+        messages: vec![IncomingMessage {
+            server_id: MsgId::new("1"),
+            local_id: None,
+            sender: UserId::new(A),
+            ts: Timestamp(1),
+            body: MessageBody::Recalled,
+            reactions: Reactions::default(),
+        }],
+        has_older: false,
+    });
+    assert!(s.organizer().collections.get(id).unwrap().items.is_empty());
+}
