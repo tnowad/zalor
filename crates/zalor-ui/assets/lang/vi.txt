@@ -1903,3 +1903,5 @@ storage.items_confirm = {n} file đã tải ({size}) sẽ bị xoá khỏi máy 
 storage.disk = Còn trống {free} trên {total}; Zalor dùng {used}
 storage.disk_low = Máy tính sắp hết dung lượng.
 storage.free_up = Giải phóng dung lượng
+speech.read = Đọc tin nhắn
+speech.stop = Dừng đọc

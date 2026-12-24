@@ -38,6 +38,7 @@ mod service;
 mod session;
 mod settings;
 mod signals;
+mod speech;
 mod single_instance;
 mod sound;
 mod start_guard;

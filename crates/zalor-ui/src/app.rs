@@ -1483,6 +1483,9 @@ impl UiApp {
             self.backup_status = desktop.hooks.backup_status();
             self.storage_status = desktop.hooks.storage_status();
         }
+        if let Some(desktop) = &mut self.desktop {
+            crate::speech_ui::sync(ui.ctx(), desktop.hooks.as_mut());
+        }
         let mut extra = DialogContext {
             prefs: &mut self.app_prefs,
             backup: &self.backup_status,

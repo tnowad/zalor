@@ -55,6 +55,7 @@ mod group_call_add;
 mod group_invite;
 mod group_tools;
 mod hidden_chats;
+mod speech_ui;
 pub mod i18n;
 pub mod icons;
 mod image_viewer;
@@ -166,6 +167,7 @@ pub use shell::{
     ShellSender, ShellStatus, SystemAppearance, UnreadConv, shell_channel, usable_token,
 };
 pub use storage_job::{StorageJob, StorageJobKind, StorageOutcome, StorageRequest, StorageStatus};
+pub use speech_ui::Speech;
 pub use template_card::GREET_URL;
 pub use window_state::WindowState;
 pub use wiring::{CommandSink, EventSink, Waker, event_channel};

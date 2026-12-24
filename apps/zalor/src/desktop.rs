@@ -31,6 +31,7 @@ pub struct DesktopIntegration {
     last_model: TrayModel,
     backups: Option<BackupRunner>,
     storage: Option<crate::storage::StorageRunner>,
+    speaker: crate::speech::Speaker,
     /// `--minimized`: close the window to the tray as soon as the tray is up.
     start_hidden: bool,
     /// The latest placement the window reported but has not been stored yet.
@@ -62,6 +63,7 @@ impl DesktopIntegration {
             last_model: TrayModel::default(),
             backups: None,
             storage: None,
+            speaker: crate::speech::Speaker::default(),
             start_hidden: false,
             pending_window: None,
             window_saved_at: Instant::now(),
@@ -234,6 +236,14 @@ impl DesktopHooks for DesktopIntegration {
             Some(storage) => storage.start(request),
             None => log::warn!("no storage runner: {request:?}"),
         }
+    }
+
+    fn speak(&mut self, text: Option<String>) {
+        self.speaker.speak(text.as_deref());
+    }
+
+    fn speech(&mut self) -> zalor_ui::Speech {
+        self.speaker.status()
     }
 
     fn storage_status(&mut self) -> zalor_ui::StorageStatus {

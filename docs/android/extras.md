@@ -54,7 +54,7 @@ assembled at runtime, so most evidence is string keys and action names; OA/catal
 ## 5. AI features
 
 - [ ] Voice typing (dictation) in the composer, with "composing via dictation" for the other side — ❌ — record, transcribe, edit, send as text; Zalo AI server (capture) or a local model; needs a microphone only — M — yes — `str_record_dictation*`, `typing_dictation`; zalor has voice-message-to-text only (`api/voice_text.rs`) **Left:** needs user decision / no endpoint: Android dictation has no path on the web session (PC has only `voice2text` for a received message's URL).
-- [ ] Read a message aloud ("Speak") — ❌ — Zalo server TTS with quota, or OS speech (speech-dispatcher / SAPI / Android `TextToSpeech`) — S (OS) / M (Zalo) — yes — `str_item_cm_text_to_speech`, `str_text_to_speech_*`
+- [x] ✅ Read a message aloud ("Speak") — ❌ — Zalo server TTS with quota, or OS speech (speech-dispatcher / SAPI / Android `TextToSpeech`) — S (OS) / M (Zalo) — yes — `str_item_cm_text_to_speech`, `str_text_to_speech_*` — **Done:** "Read aloud" on a text message, system voice only (speech-dispatcher, `say`, Windows speech); Zalo's server voice is not used; no voice on web or Android yet.
 - [ ] AI photo categorisation and search by content — ❌ — on-device models over saved photos — L — adapted — `str_ai_*photo*`, `ai_search_media.db`, `com/zing/zalo/aisearch`
 - [ ] AI birthday card / wishes — ⛔ Zalo AI service, rendered with the runtime — M — no — `str_birthday_hub_friend_birthday_send_card_button`
 - [ ] AI consent settings ("Improve Zalo AI", dictation) — ❌ — only needed if the features above are built — S — yes — `str_title_setting_consent`, `str_setting_consent_voice`

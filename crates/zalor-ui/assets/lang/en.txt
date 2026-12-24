@@ -1903,3 +1903,5 @@ storage.items_confirm = {n} downloaded files ({size}) will be deleted from this 
 storage.disk = {free} free of {total}; Zalor uses {used}
 storage.disk_low = This computer is running low on space.
 storage.free_up = Free up space
+speech.read = Read aloud
+speech.stop = Stop reading
